@@ -1,3 +1,4 @@
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const one = (s) => document.querySelector(s),
   all = (s) => Array.from(document.querySelectorAll(s));
 const root = document.documentElement,
@@ -43,7 +44,7 @@ const cases = [
     ],
   ],
   [
-    "“Give volunteers a check-in app for our meetup. Close it on Friday at 6 pm.”",
+    "“Build a check-in app for our meetup. Give volunteers access until Friday at 6 pm.”",
     [
       "AI builds a guest list with a check-in button and tests duplicate entries.",
       "Lets volunteers check in guests. Only the organizer can export the list.",
@@ -64,7 +65,7 @@ const cases = [
     ],
   ],
   [
-    "“Track our 300 customer migrations this weekend. Give support a read-only view for 48 hours.”",
+    "“Track 300 migrations for 48 hours. Give support read-only access and cap AI spend at $20.”",
     [
       "AI builds a progress tracker and checks it against sample migration events.",
       "Gives support read-only access. Engineering can flag issues.",
@@ -73,7 +74,7 @@ const cases = [
     ],
     [
       "AI matched 298 completed migrations and flagged 2 for follow-up.",
-      "Keeps account changes disabled and tracks the 48-hour limit.",
+      "Keeps the dashboard read-only and checks each model call against the $20 limit.",
       "The dashboard is live. The worker is watching for failed migrations.",
       "Skip to 48 hours",
     ],
@@ -85,18 +86,36 @@ const cases = [
     ],
   ],
 ];
+// Example costs and context for the three simulated jobs. No provider calls are made.
+const projects = [
+  {
+    context: "GitHub · Web team’s review rules",
+    output: "GitHub · Review comments and report",
+    spend: [0.42, 2.38, 2.45],
+  },
+  {
+    context: "Sheets · Guest list and volunteer roles",
+    output: "Sheets · Attendance report for the organizer",
+    spend: [0.28, 0.74, 0.8],
+  },
+  {
+    context: "Linear · Account IDs and team roles",
+    output: "Linear · Migration report and 2 issues",
+    spend: [0.65, 11.36, 11.84],
+  },
+];
 const layers = [
   [
-    "AI agent",
-    "Turns your request into a working app, watches for problems and saves the results before shutdown.",
+    "A sandbox for each job",
+    "AI builds your app on isolated infrastructure. At the deadline, Untl saves your results and releases the sandbox.",
   ],
   [
-    "Agent harness",
-    "Gives AI the tools and permissions it needs, checks the work and enforces the stopping rule you set.",
+    "AI runs the workflow",
+    "The harness gives AI a job, an approved model and a budget. It checks the work and enforces your stopping rule.",
   ],
   [
-    "Infrastructure",
-    "Runs each app in a separate sandbox. When the job ends, the runtime releases the compute and temporary storage.",
+    "Your workspace stays",
+    "Untl maps your teams, tools and permissions once. Each new app gets only the context it needs.",
   ],
 ];
 function showLayer(n) {
@@ -104,13 +123,13 @@ function showLayer(n) {
   all(".layer").forEach((b, i) => b.setAttribute("aria-pressed", n === i));
   one("#layer-title").textContent = layers[n][0];
   one("#layer-copy").textContent = layers[n][1];
+  showChange(one("figcaption"));
 }
 all(".layer").forEach((b, i) => (b.onclick = () => showLayer(i)));
 const art = one("#stack");
 const small = matchMedia("(max-width:680px)");
 function fit() {
-  art.setAttribute("viewBox", small.matches ? "292 0 676 398" : "0 0 1260 408");
-  art.querySelector("#leaders").style.display = small.matches ? "none" : "";
+  art.setAttribute("viewBox", small.matches ? "148 0 964 398" : "0 0 1260 408");
 }
 small.addEventListener("change", fit);
 fit();
@@ -125,12 +144,12 @@ for (let side of [-1, 1]) {
     '<g transform="translate(630 0) scale(' +
     side +
     ' 1)" stroke="var(--accent)" stroke-width="1" fill="none">';
-  for (let j = -7; j <= 7; j++) {
+  for (let j = -5; j <= 5; j++) {
     const start = 210 + j * 7,
       dx = 160 + (7 - Math.abs(j)) * 8,
-      dy = j * 12,
+      dy = j * 16,
       end = start + dy;
-    const length = 395 + rand() * 258,
+    const length = 485 + rand() * 173,
       highlight = j === 0 || Math.abs(j) === 4;
     const line =
       "M58 " + start + "H" + dx + "l" + Math.abs(dy) + " " + dy + "H" + length;
@@ -138,7 +157,7 @@ for (let side of [-1, 1]) {
       '<path d="' +
       line +
       '" opacity="' +
-      (highlight ? 0.85 : 0.19 + rand() * 0.17) +
+      (highlight ? 0.48 : 0.12 + rand() * 0.1) +
       '"/><circle cx="' +
       length +
       '" cy="' +
@@ -152,11 +171,11 @@ for (let side of [-1, 1]) {
         -rand() * 4 +
         's"/>';
   }
-  for (let i = 0; i < 430; i++) {
+  for (let i = 0; i < 185; i++) {
     const d = rand(),
-      x = 290 + 340 * d,
+      x = 315 + 310 * d,
       y = 210 + (rand() - 0.49) * (105 + d * 310);
-    const size = 1.5 + rand() * rand() * 9;
+    const size = 1 + rand() * rand() * 6;
     lines +=
       '<rect x="' +
       Math.floor(x) +
@@ -167,7 +186,7 @@ for (let side of [-1, 1]) {
       '" height="' +
       size +
       '" fill="var(--accent)" stroke="none" opacity="' +
-      (0.08 + rand() * 0.85) +
+      (0.08 + rand() * 0.5) +
       '"/>';
   }
   lines += "</g>";
@@ -225,7 +244,7 @@ const records = [
 ];
 let selected = 0,
   phase = 0;
-function update() {
+function update(animate = true) {
   const [result, permissions, infra, button] = cases[selected][phase + 1];
   all(".tabs button").forEach((el, i) =>
     el.setAttribute("aria-pressed", i === selected),
@@ -234,10 +253,18 @@ function update() {
   all(".steps button").forEach((el, i) =>
     el.setAttribute("aria-pressed", i === phase),
   );
+  const project = projects[selected];
+  const cost = project.spend[phase];
+  const budget = one("#budget");
+  budget.value = cost;
+  one("#spend").textContent = `$${cost.toFixed(2)} of $${budget.max}`;
+  one("#context-state").textContent =
+    phase === 2 ? project.output : project.context;
   one("#harness-state").textContent = permissions;
   one("#infra-state").textContent = infra;
   one("#result").textContent = result;
   one("#next span").textContent = button;
+  if (animate) showChange(one(".scene [aria-live]"));
   const file = one("#output"),
     [name, header, rows] = records[selected];
   file.hidden = phase !== 2;
@@ -261,7 +288,7 @@ one("#next").onclick = () => {
   phase = (phase + 1) % 3;
   update();
 };
-update();
+update(false);
 
 all(".steps button").forEach(
   (b, i) =>
@@ -270,3 +297,106 @@ all(".steps button").forEach(
       update();
     }),
 );
+
+// The workspace remains in place while the app is built and retired.
+// Only redraw the slice of the top plate that is changing.
+const visual = one(".visual");
+const motion = one(".motion");
+const reveal = one("#reveal");
+const fragments = one("#fragments");
+const whole = "M-160 -100H160V100H-160Z";
+const strips = Array.from({ length: 40 }, () => rand() * 36 - 18);
+const pixels = Array.from({ length: 380 }, () => {
+  const u = rand() - 0.5,
+    v = rand() - 0.5;
+  return {
+    x: (u - v) * 150,
+    y: (u + v) * 74 + rand() * 14,
+    reach: 60 + rand() * 160,
+    rise: rand() * 130 - 80,
+    size: 2 + rand() * 4,
+  };
+});
+function drawPlate(progress) {
+  const edge = 188 - progress * 376;
+  let mask = "",
+    dust = "";
+  for (let row = 0; row < strips.length; row++) {
+    const width = Math.max(0, Math.min(320, edge + strips[row] + 160));
+    mask += `M-160 ${-100 + row * 5}h${width.toFixed(1)}v5.1h-${width.toFixed(1)}Z`;
+  }
+  for (const p of pixels) {
+    const t = (p.x - edge) / 166;
+    if (t <= 0 || t >= 1) continue;
+    const x = p.x + p.reach * t * t;
+    const y = p.y + p.rise * t;
+    const w = Math.round(p.size * (1 - t * t) * 10) / 10;
+    const half = w / 2;
+    dust += `M${x.toFixed(1)} ${y.toFixed(1)}l${w} ${half}v${w}l-${w} ${half}-${w} -${half}v-${w}Z`;
+  }
+  reveal.setAttribute("d", mask);
+  fragments.setAttribute("d", dust);
+  fragments.style.opacity = String((1 - progress ** 6) * 0.94);
+}
+let elapsed = 0,
+  previousTime = 0,
+  frame = 0,
+  visible = true,
+  paused = false;
+function restorePlate() {
+  reveal.setAttribute("d", whole);
+  fragments.removeAttribute("d");
+}
+function renderFrame(time) {
+  if (!previousTime) previousTime = time;
+  const dt = time - previousTime;
+  if (dt >= 32) {
+    previousTime = time;
+    elapsed = (elapsed + Math.min(dt, 60)) % 11000;
+    if (elapsed < 1550) drawPlate(1 - elapsed / 1550);
+    else if (elapsed >= 9000) drawPlate((elapsed - 9000) / 2000);
+    else if (reveal.getAttribute("d") !== whole) restorePlate();
+  }
+  frame = requestAnimationFrame(renderFrame);
+}
+function syncMotion() {
+  cancelAnimationFrame(frame);
+  previousTime = 0;
+  motion.hidden = reducedMotion.matches;
+  visual.classList.toggle("paused", paused);
+  visual.classList.toggle("offscreen", !visible);
+  motion.setAttribute(
+    "aria-label",
+    paused ? "Play animation" : "Pause animation",
+  );
+  if (reducedMotion.matches || paused) {
+    restorePlate();
+    elapsed = 1700;
+    return;
+  }
+  if (visible && !document.hidden) frame = requestAnimationFrame(renderFrame);
+}
+if (motion)
+  motion.onclick = () => {
+    paused = !paused;
+    syncMotion();
+  };
+if (motion) {
+  document.addEventListener("visibilitychange", syncMotion);
+  reducedMotion.addEventListener("change", syncMotion);
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    syncMotion();
+  }).observe(art);
+  syncMotion();
+}
+function showChange(target) {
+  if (reducedMotion.matches) return;
+  target.animate(
+    [
+      { opacity: 0.4, transform: "translateY(5px)" },
+      { opacity: 1, transform: "translateY(0)" },
+    ],
+    { duration: 320, easing: "cubic-bezier(.22,.7,.2,1)" },
+  );
+}
