@@ -43,7 +43,7 @@ const cases = [
     ],
   ],
   [
-    "“Give volunteers a check-in app for our meetup. Close it on Friday at 6 pm.”",
+    "“Build a check-in app for our meetup. Give volunteers access until Friday at 6 pm.”",
     [
       "AI builds a guest list with a check-in button and tests duplicate entries.",
       "Lets volunteers check in guests. Only the organizer can export the list.",
@@ -64,7 +64,7 @@ const cases = [
     ],
   ],
   [
-    "“Track our 300 customer migrations this weekend. Give support a read-only view for 48 hours.”",
+    "“Track 300 migrations for 48 hours. Give support read-only access and cap AI spend at $20.”",
     [
       "AI builds a progress tracker and checks it against sample migration events.",
       "Gives support read-only access. Engineering can flag issues.",
@@ -73,7 +73,7 @@ const cases = [
     ],
     [
       "AI matched 298 completed migrations and flagged 2 for follow-up.",
-      "Keeps account changes disabled and tracks the 48-hour limit.",
+      "Keeps the dashboard read-only and checks each model call against the $20 limit.",
       "The dashboard is live. The worker is watching for failed migrations.",
       "Skip to 48 hours",
     ],
@@ -85,18 +85,36 @@ const cases = [
     ],
   ],
 ];
+// Example costs and context for the three simulated jobs. No provider calls are made.
+const projects = [
+  {
+    context: "GitHub · Web team’s review rules",
+    output: "GitHub · Review comments and report",
+    spend: [0.42, 2.38, 2.45],
+  },
+  {
+    context: "Sheets · Guest list and volunteer roles",
+    output: "Sheets · Attendance report for the organizer",
+    spend: [0.28, 0.74, 0.8],
+  },
+  {
+    context: "Linear · Account IDs and team roles",
+    output: "Linear · Migration report and 2 issues",
+    spend: [0.65, 11.36, 11.84],
+  },
+];
 const layers = [
   [
-    "AI agent",
-    "Turns your request into a working app, watches for problems and saves the results before shutdown.",
+    "Your workspace stays",
+    "Untl maps your teams, tools and permissions once. Each new app gets only the context it needs.",
   ],
   [
-    "Agent harness",
-    "Gives AI the tools and permissions it needs, checks the work and enforces the stopping rule you set.",
+    "AI runs the workflow",
+    "The harness gives AI a job, an approved model and a budget. It checks the work and enforces your stopping rule.",
   ],
   [
-    "Infrastructure",
-    "Runs each app in a separate sandbox. When the job ends, the runtime releases the compute and temporary storage.",
+    "The sandbox expires",
+    "Each app runs on isolated infrastructure. Untl saves the results, revokes access and releases the compute when the job ends.",
   ],
 ];
 function showLayer(n) {
@@ -234,6 +252,13 @@ function update() {
   all(".steps button").forEach((el, i) =>
     el.setAttribute("aria-pressed", i === phase),
   );
+  const project = projects[selected];
+  const cost = project.spend[phase];
+  const budget = one("#budget");
+  budget.value = cost;
+  one("#spend").textContent = `$${cost.toFixed(2)} of $${budget.max}`;
+  one("#context-state").textContent =
+    phase === 2 ? project.output : project.context;
   one("#harness-state").textContent = permissions;
   one("#infra-state").textContent = infra;
   one("#result").textContent = result;
