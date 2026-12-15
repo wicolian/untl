@@ -388,13 +388,6 @@ footer svg {
   .wrap {
     width: 90%;
   }
-  .hero {
-    min-height: 485px;
-    padding: 40px 0 56px;
-  }
-  h1 {
-    font-size: 6.95vw;
-  }
   .actions {
     gap: 18px;
   }
@@ -494,23 +487,13 @@ footer svg {
   }
   nav[data-open] a:nth-child(3) {
     top: 176px;
-    border-radius: 0 0 14px 14px;
   }
-  .hero {
-    display: block;
-    min-height: 0;
-    padding: 44px 0 0;
+  nav[data-open] a:nth-child(4) {
+    top: 231px;
+    border-radius: 0 0 14px 14px;
   }
   .copy {
     width: 100%;
-  }
-  h1 {
-    font-size: clamp(42px, 12.9vw, 72px);
-    line-height: 1.03;
-  }
-  .kicker {
-    margin-bottom: 20px;
-    font-size: 12px;
   }
   .actions {
     gap: 24px;
@@ -692,10 +675,9 @@ h1 i {
 }
 .visual {
   position: relative;
-  width: min(99vw, 1440px);
+
   left: 50%;
   transform: translateX(-50%);
-  aspect-ratio: 1260/408;
 }
 #stack {
   width: 100%;
@@ -738,39 +720,6 @@ h1 i {
 .visual[data-layer="2"] .base,
 .visual:has(.infra:hover) .base {
   translate: 0 9px;
-}
-.layer {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font: 460 clamp(12px, 1vw, 15px) Mono;
-  letter-spacing: -0.03em;
-  padding: 0 13px;
-  height: 38px;
-  color: var(--body);
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  translate: 0 -50%;
-}
-.layer:hover,
-.layer[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--paper));
-  background: var(--tint);
-}
-.agent {
-  left: 71%;
-  top: 19.36%;
-}
-.harness {
-  right: 71%;
-  top: 39.46%;
-}
-.infra {
-  left: 71%;
-  top: 76.48%;
 }
 figcaption {
   max-width: 640px;
@@ -864,26 +813,6 @@ figcaption span {
   .brand {
     font-size: 21px;
   }
-  .intro {
-    max-width: 32em;
-  }
-  .visual {
-    width: 100vw;
-    max-width: 100vw;
-  }
-  h1 {
-    font-size: clamp(50px, 7vw, 63px);
-  }
-  .layer {
-    font-size: 12px;
-    height: 36px;
-  }
-  .hero {
-    padding-block: 48px 36px;
-  }
-  #how {
-    margin-top: 32px;
-  }
   figcaption {
     margin-top: 10px;
   }
@@ -898,22 +827,8 @@ figcaption span {
   header {
     height: 72px;
   }
-  .hero {
-    padding-top: 40px;
-  }
   .copy {
     margin: 0 -6px;
-  }
-  h1 {
-    font-size: clamp(32px, 9.55vw, 56px);
-    line-height: 1.06;
-    letter-spacing: -0.06em;
-  }
-  .intro {
-    font-size: 16px;
-    margin-block: 20px 24px;
-    max-width: 95%;
-    text-wrap: pretty;
   }
   .actions {
     gap: 16px;
@@ -926,39 +841,6 @@ figcaption span {
   }
   .cta {
     padding-inline: 16px;
-  }
-  #how {
-    margin-top: 28px;
-  }
-  .visual {
-    width: 100%;
-    max-width: none;
-    aspect-ratio: auto;
-    left: auto;
-    transform: none;
-    display: flex;
-    justify-content: center;
-    gap: 4px;
-    flex-wrap: wrap;
-  }
-  #stack {
-    width: calc(100% + 44px);
-    max-width: none;
-    flex: none;
-    height: auto;
-    aspect-ratio: 1.7;
-    overflow: hidden;
-  }
-  .layer {
-    position: static;
-    font-size: 12px;
-    translate: none;
-    height: 44px;
-    padding-inline: 7px;
-    letter-spacing: -0.055em;
-  }
-  .visual {
-    margin-bottom: 22px;
   }
   figcaption {
     min-height: 116px;
@@ -1006,10 +888,6 @@ figcaption span {
   }
 }
 @media (max-width: 370px) {
-  .layer {
-    font-size: 11px;
-    padding-inline: 5px;
-  }
   .actions {
     gap: 12px;
   }
@@ -1035,9 +913,7 @@ figcaption span {
 body {
   container-type: inline-size;
 }
-.visual {
-  width: min(100cqw, 1440px);
-}
+
 h1 {
   letter-spacing: -0.057em;
   word-spacing: 0.014em;
@@ -1045,47 +921,10 @@ h1 {
 .brand {
   letter-spacing: -0.048em;
 }
-.intro {
-  max-width: 34em;
-}
-@media (min-width: 861px) and (max-height: 910px) {
-  .hero {
-    padding-top: 38px;
-  }
-  h1 {
-    font-size: min(6vw, 76px);
-  }
-  #how {
-    margin-top: 4px;
-  }
-  .visual {
-    max-width: 1160px;
-  }
-}
+
 @media (max-width: 680px) {
-  .visual {
-    width: 100%;
-  }
-  .intro {
-    max-width: 97%;
-    text-wrap: balance;
-  }
-  .hero {
-    padding-bottom: 18px;
-  }
   figcaption {
     min-height: 102px;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .pulse {
-    animation: travel 4s linear 2;
-  }
-  @keyframes travel {
-    to {
-      stroke-dashoffset: -682;
-    }
   }
 }
 
@@ -1095,19 +934,10 @@ header .brand {
 h1 span {
   display: block;
 }
-.intro {
-  max-width: 32em;
-}
-@media (max-width: 680px) {
-  h1 {
-    font-size: clamp(26px, 8.1vw, 50px);
-  }
 
+@media (max-width: 680px) {
   header .brand {
     font-size: 25px;
-  }
-  .intro {
-    max-width: 98%;
   }
 }
 .shared {
@@ -1246,14 +1076,555 @@ meter::-moz-meter-bar {
   }
 }
 @media (max-width: 370px) {
-  .layer {
-    font-size: 10.5px;
-    padding-inline: 4px;
-  }
   .runtime {
     display: block;
   }
   .runtime dt {
     margin: 10px 0 2px;
+  }
+}
+
+/* Icons from Lucide (https://lucide.dev).
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+
+/* Room for the running app, with the workspace kept in place below it. */
+:root {
+  --ease: cubic-bezier(0.22, 0.7, 0.2, 1);
+  --shadow: 0 1px 2px #1c33580a, 0 6px 15px #152b5d0c, 0 18px 36px #1f4fec09;
+}
+header.wrap {
+  height: 88px;
+  max-width: 1240px;
+}
+header .brand {
+  letter-spacing: -0.062em;
+  font-weight: 660;
+  gap: 8px;
+}
+.repo,
+.products,
+.products span,
+.layer-controls,
+.layer,
+.motion,
+.node {
+  align-items: center;
+  justify-content: center;
+}
+.repo {
+  display: inline-flex;
+  gap: 8px;
+}
+nav .repo {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.repo svg {
+  width: 15px;
+  height: 15px;
+  color: var(--quiet);
+}
+.logo {
+  display: block;
+  object-fit: contain;
+  width: 18px;
+  height: 18px;
+}
+.linear {
+  border-radius: 24%;
+}
+[data-mode="dark"] .github {
+  filter: invert(1);
+}
+nav .theme {
+  margin-left: -18px;
+}
+.hero {
+  padding: clamp(58px, 8vh, 116px) 0 80px;
+}
+h1 {
+  font-weight: 520;
+  line-height: 1.04;
+  letter-spacing: -0.058em;
+  font-size: clamp(54px, min(6.2vw, 9.6vh), 98px);
+}
+h1 span:nth-child(2) {
+  color: var(--accent);
+}
+.intro {
+  line-height: 1.6;
+  margin: 26px auto 30px;
+  max-width: 33em;
+}
+.cta,
+.plain {
+  min-height: 50px;
+}
+.cta:hover {
+  transform: translateY(-2px);
+}
+.cta:active {
+  transform: translateY(0);
+}
+.cta .start {
+  fill: currentColor;
+  stroke-width: 1.3;
+}
+#how {
+  margin-top: clamp(22px, 4vh, 54px);
+}
+.visual {
+  position: relative;
+  width: min(100cqw, 1380px);
+  max-width: none;
+  display: block;
+  aspect-ratio: auto;
+  margin-bottom: 24px;
+}
+#stack {
+  aspect-ratio: 1260/408;
+  width: 100%;
+  height: auto;
+}
+#stack .plate {
+  transition: translate 0.55s var(--ease);
+}
+.plate.top {
+  filter: drop-shadow(0 15px 14px rgba(26, 62, 242, 0.14));
+}
+.node {
+  display: flex;
+  position: absolute;
+  translate: -50% -50%;
+  background: var(--panel);
+  border-radius: 27%;
+  width: clamp(44px, 4.6vw, 68px);
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+.node img {
+  width: 55%;
+  height: 55%;
+}
+.node .fireworks,
+.node .sheets {
+  width: 68%;
+  height: 68%;
+}
+.github-node,
+.fireworks-node {
+  top: calc((100% - 60px) * 0.29);
+}
+.linear-node,
+.sheets-node {
+  top: calc((100% - 60px) * 0.74);
+}
+.github-node {
+  left: 22%;
+}
+.linear-node {
+  left: 14%;
+}
+.fireworks-node {
+  left: 78%;
+}
+.sheets-node {
+  left: 86%;
+}
+.layer-controls {
+  display: flex;
+  width: fit-content;
+  margin: 10px auto 0;
+  gap: 4px;
+  min-height: 50px;
+}
+.layer,
+.motion {
+  display: inline-flex;
+  gap: 8px;
+  padding: 0 16px;
+  font-size: 14px;
+  min-height: 42px;
+  border-radius: 9px;
+  letter-spacing: -0.018em;
+  font-weight: 500;
+  color: var(--body);
+  transition:
+    color 0.2s,
+    background-color 0.2s;
+}
+.layer svg,
+.motion svg {
+  width: 17px;
+  height: 17px;
+}
+.layer:hover,
+.motion:hover {
+  color: var(--ink);
+  background: var(--well);
+}
+.layer[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.motion {
+  padding: 0;
+  width: 42px;
+  margin-left: 12px;
+  position: relative;
+}
+.motion:before {
+  content: "";
+  width: 1px;
+  height: 18px;
+  position: absolute;
+  left: -8px;
+  background: var(--line);
+}
+.motion[hidden],
+.motion .play-icon,
+.paused .motion .pause-icon {
+  display: none;
+}
+.paused .motion .play-icon {
+  display: block;
+}
+figcaption {
+  min-height: 98px;
+}
+figcaption strong {
+  font-size: 26px;
+  letter-spacing: -0.047em;
+}
+#examples {
+  padding-block: 108px;
+}
+.demo-head {
+  margin-bottom: 42px;
+}
+.products {
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+.products span {
+  display: inline-flex;
+  gap: 6px;
+  font-size: 14px;
+}
+.products small {
+  color: var(--quiet);
+  font: 12px Mono;
+}
+.products .sheets,
+.products .fireworks {
+  width: 21px;
+  height: 21px;
+}
+.shared dt {
+  margin-top: 22px;
+}
+.shared dd {
+  margin-top: 9px;
+}
+.shared {
+  border-color: color-mix(in srgb, var(--quiet) 21%, transparent);
+}
+.tabs button {
+  transition:
+    background-color 0.28s var(--ease),
+    color 0.28s;
+}
+#budget::-webkit-meter-optimum-value {
+  transition: width 0.55s var(--ease);
+}
+@media (max-height: 900px) and (min-width: 861px) {
+  .hero {
+    padding-top: clamp(38px, 6vh, 58px);
+  }
+  #how {
+    margin-top: 20px;
+  }
+  .visual {
+    max-width: 1230px;
+  }
+}
+@media (max-width: 860px) {
+  nav .theme {
+    margin-left: -8px;
+  }
+  .shared dt,
+  .shared dd {
+    margin: 0;
+  }
+  .shared dl {
+    grid-template-columns: 1.25fr 1fr 0.65fr;
+    row-gap: 6px;
+  }
+  .products {
+    gap: 8px;
+  }
+  .products span {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .hero {
+    padding: 60px 0 52px;
+  }
+  #examples {
+    padding-block: 72px;
+  }
+}
+@media (max-width: 680px) {
+  header.wrap {
+    height: 72px;
+  }
+  nav .repo {
+    display: none;
+  }
+  nav[data-open] .repo {
+    display: flex;
+    justify-content: flex-start;
+    padding-left: 20px;
+    border-radius: 0 0 14px 14px;
+  }
+  .hero {
+    padding: 42px 0 36px;
+  }
+  h1 {
+    font-size: clamp(26px, 8.15vw, 51px);
+    line-height: 1.09;
+  }
+  .intro {
+    font-size: 16px;
+    line-height: 1.53;
+    max-width: 95%;
+    margin: 22px auto 25px;
+  }
+  #how {
+    margin-top: 38px;
+  }
+  .visual {
+    left: 50%;
+    transform: translateX(-50%);
+    margin-bottom: 16px;
+  }
+  #stack {
+    aspect-ratio: 964/398;
+  }
+  .layer-controls {
+    min-height: 44px;
+    margin-top: 18px;
+    gap: 2px;
+  }
+  .layer,
+  .motion {
+    font-size: 13px;
+    min-height: 44px;
+    padding: 0 9px;
+    gap: 5px;
+  }
+  .layer svg,
+  .motion svg {
+    width: 15px;
+    height: 15px;
+  }
+  .motion {
+    width: 40px;
+    padding: 0;
+    margin-left: 8px;
+  }
+  .node {
+    width: clamp(28px, 8.3vw, 42px);
+  }
+  .github-node,
+  .fireworks-node {
+    top: calc((100% - 62px) * 0.29);
+  }
+  .linear-node,
+  .sheets-node {
+    top: calc((100% - 62px) * 0.74);
+  }
+  .github-node {
+    left: 17%;
+  }
+  .linear-node {
+    left: 9%;
+  }
+  .fireworks-node {
+    left: 83%;
+  }
+  .sheets-node {
+    left: 91%;
+  }
+  figcaption span {
+    font-size: 15px;
+    text-wrap: balance;
+  }
+  .shared dl {
+    grid-template-columns: auto 1fr;
+    gap: 9px 10px;
+    align-items: center;
+  }
+  .shared .products {
+    justify-content: flex-end;
+  }
+  .products span {
+    font-size: 12px;
+  }
+  .products .logo {
+    width: 14px;
+    height: 14px;
+  }
+  .products .sheets,
+  .products .fireworks {
+    width: 16px;
+    height: 16px;
+  }
+  #examples {
+    padding-block: 58px;
+  }
+  .demo-head {
+    margin-bottom: 25px;
+  }
+}
+@media (max-width: 390px) {
+  .layer {
+    padding: 0 7px;
+  }
+  .shared .products {
+    gap: 6px;
+  }
+  .products span {
+    gap: 2px;
+  }
+}
+@media (max-width: 359px) {
+  .layer svg {
+    display: none;
+  }
+  .shared .products {
+    justify-content: flex-end;
+  }
+  .shared dl {
+    grid-template-columns: 1fr;
+  }
+  .shared dt {
+    display: none;
+  }
+  .shared .products,
+  .shared dd {
+    text-align: left;
+    justify-content: flex-start;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes lift-in {
+    from {
+      transform: translateY(15px);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+  @keyframes trace {
+    to {
+      stroke-dashoffset: -682;
+    }
+  }
+  @keyframes drift {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+  .copy h1 span {
+    animation: lift-in 0.65s var(--ease) backwards;
+  }
+  .copy h1 span + span {
+    animation-delay: 0.09s;
+  }
+  .copy .intro {
+    animation: lift-in 0.62s 0.16s var(--ease) backwards;
+  }
+  .copy .actions {
+    animation: lift-in 0.6s 0.22s var(--ease) backwards;
+  }
+  .node {
+    animation: drift 6s ease-in-out infinite;
+  }
+  .linear-node,
+  .fireworks-node {
+    animation-delay: -3s;
+  }
+  .pulse {
+    animation: trace 5s linear infinite;
+  }
+  #wires g:first-child .pulse {
+    animation-direction: reverse;
+  }
+  .paused .node,
+  .paused .pulse,
+  .offscreen .node,
+  .offscreen .pulse {
+    animation-play-state: paused;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #stack .plate {
+    transition: none;
   }
 }
