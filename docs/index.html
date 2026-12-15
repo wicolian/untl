@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Untl | Temporary apps, built and run by AI</title>
+    <meta
+      name="description"
+      content="A proposed open-source AI harness for temporary team apps. Describe the job, set the end condition, and walk away with the results. Explore an interactive concept demo."
+    />
+    <meta name="theme-color" content="#fafbfc" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%232b55fb' fill-rule='evenodd' d='M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./site.css" />
+    <link rel="canonical" href="https://wicolian.github.io/untl/" />
+    <meta
+      property="og:title"
+      content="Untl | Temporary apps, built and run by AI"
+    />
+    <meta
+      property="og:description"
+      content="Give AI a task and a stopping rule. Explore how a temporary app runs in a sandbox and leaves you with the results."
+    />
+    <meta property="og:url" content="https://wicolian.github.io/untl/" />
+    <meta property="og:type" content="website" />
+    <meta
+      property="og:image"
+      content="https://wicolian.github.io/untl/preview.png"
+    />
+    <meta
+      property="og:image:alt"
+      content="Untl and the three layers of a temporary app"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script defer src="./site.js"></script>
+  </head>
+  <body>
+    <svg
+      width="0"
+      height="0"
+      style="position: absolute; width: 0; height: 0"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <defs>
+        <symbol id="mark" viewBox="0 0 36 36">
+          <path
+            fill-rule="evenodd"
+            d="M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z"
+          />
+        </symbol>
+        <symbol id="down" viewBox="0 0 24 24">
+          <path d="M12 4v16m-7-7 7 7 7-7" />
+        </symbol>
+        <symbol id="arrow" viewBox="0 0 24 24">
+          <path d="M4 12h16m-7-7 7 7-7 7" />
+        </symbol>
+      </defs>
+    </svg>
+    <header class="wrap row" id="top">
+      <a href="#top" class="brand"
+        ><svg aria-hidden="true"><use href="#mark" /></svg>Untl</a
+      >
+      <nav aria-label="Main">
+        <a href="#how">The stack</a><a href="#examples">Use cases</a
+        ><a href="#faq">FAQ</a>
+        <button class="theme" aria-label="Switch to dark mode">
+          <svg class="moon" viewBox="0 0 24 24">
+            <path d="M20.6 14.2A9 9 0 0 1 9.8 3.4a9 9 0 1 0 10.8 10.8Z" /></svg
+          ><svg class="sun" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="4" />
+            <path
+              d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"
+            />
+          </svg>
+        </button>
+        <button class="menu" aria-label="Toggle menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M3 8h18M3 16h18" /></svg>
+        </button>
+      </nav>
+    </header>
+    <main class="wrap">
+      <section class="hero" aria-labelledby="title">
+        <div class="copy">
+          <h1 id="title">
+            Run this <span>until Friday<i>.</i></span>
+          </h1>
+          <p class="intro">
+            Untl is an AI harness for temporary apps. AI builds your app, runs
+            it in a sandbox, saves the results and shuts it down.
+          </p>
+          <div class="actions">
+            <a class="cta" href="#examples"
+              ><svg
+                viewBox="0 0 20 20"
+                style="fill: currentColor; stroke: none"
+              >
+                <path
+                  d="M4 3.5a1.5 1.5 0 0 1 2.3-1.3l11 6.5a1.5 1.5 0 0 1 0 2.6l-11 6.5A1.5 1.5 0 0 1 4 16.5z"
+                /></svg
+              >Try the demo</a
+            ><a class="plain" href="#how"
+              >Explore the stack <svg><use href="#down" /></svg
+            ></a>
+          </div>
+        </div>
+        <figure
+          id="how"
+          aria-label="Explore the three layers behind a temporary app"
+        >
+          <div class="visual">
+            <svg
+              id="stack"
+              viewBox="0 0 1260 408"
+              aria-hidden="true"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <defs>
+                <pattern
+                  id="dots"
+                  width="18"
+                  height="18"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <circle
+                    cx="2"
+                    cy="2"
+                    r=".95"
+                    fill="var(--quiet)"
+                    opacity=".24"
+                  />
+                </pattern>
+                <pattern
+                  id="pins"
+                  width="8"
+                  height="12"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <path
+                    d="M0 0v12"
+                    stroke="currentColor"
+                    opacity=".45"
+                    stroke-width="2"
+                  />
+                </pattern>
+                <pattern
+                  id="tiles"
+                  width="24"
+                  height="24"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <path
+                    d="M24 0H0V24"
+                    fill="none"
+                    stroke="currentColor"
+                    opacity=".24"
+                    stroke-width="1.3"
+                  />
+                </pattern>
+                <radialGradient id="halo">
+                  <stop stop-color="white" />
+                  <stop offset=".72" stop-color="white" stop-opacity=".77" />
+                  <stop offset="1" stop-color="white" stop-opacity="0" />
+                </radialGradient>
+                <mask id="soft">
+                  <ellipse
+                    cx="630"
+                    cy="227"
+                    rx="666"
+                    ry="224"
+                    fill="url(#halo)"
+                  />
+                </mask>
+                <path
+                  id="slab"
+                  d="M-145 -6 -12 -72Q0 -78 12 -72L145 -6Q157 0 145 6L12 72Q0 78 -12 72L-145 6Q-157 0 -145 -6Z"
+                />
+                <path
+                  id="edge"
+                  d="M-151 0V15Q-151 19 -145 22L-12 88Q0 94 12 88L145 22Q151 19 151 15V0"
+                />
+                <g id="layer">
+                  <use href="#edge" fill="var(--edge)" />
+                  <use href="#edge" fill="url(#pins)" />
+                  <use href="#slab" fill="var(--surface)" />
+                  <use
+                    href="#slab"
+                    transform="scale(.945)"
+                    fill="none"
+                    opacity=".58"
+                  />
+                </g>
+              </defs>
+              <path d="M0 0H1260V408H0Z" mask="url(#soft)" fill="url(#dots)" />
+              <g id="wires" mask="url(#soft)"></g>
+              <g transform="translate(630,262)">
+                <use
+                  href="#slab"
+                  transform="translate(0 40) scale(1.24)"
+                  fill="none"
+                  stroke="var(--accent)"
+                  stroke-dasharray="4 4"
+                  opacity=".38"
+                />
+                <use
+                  href="#slab"
+                  transform="translate(0 32) scale(1.08)"
+                  fill="var(--tint)"
+                  opacity=".95"
+                />
+              </g>
+              <g class="plate base" transform="translate(630,269)">
+                <use href="#layer" />
+                <use href="#slab" fill="url(#tiles)" transform="scale(.88)" />
+                <path
+                  d="M76 58l5-2.5m4-2 5-2.5m4-2 5-2.5"
+                  stroke="var(--panel)"
+                  stroke-width="3"
+                />
+              </g>
+              <g class="plate mid" transform="translate(630,191)">
+                <use href="#layer" />
+                <g transform="matrix(1 .5 -1 .5 0 0)" fill="none">
+                  <rect
+                    x="-65"
+                    y="-65"
+                    width="130"
+                    height="130"
+                    rx="6"
+                    fill="url(#tiles)"
+                  />
+                  <rect
+                    x="-38"
+                    y="-38"
+                    width="76"
+                    height="76"
+                    rx="5"
+                    fill="var(--edge)"
+                  />
+                </g>
+              </g>
+              <g class="plate top" transform="translate(630,112)">
+                <use href="#layer" />
+                <g transform="matrix(1 .5 -1 .5 0 0)" class="chip-mark">
+                  <use href="#mark" x="-34" y="-34" width="68" height="68" />
+                </g>
+              </g>
+              <g
+                id="leaders"
+                fill="none"
+                stroke="var(--accent)"
+                stroke-width="1.25"
+                opacity=".75"
+              >
+                <path
+                  d="M763 111h52l32-32h50M496 191h-49l-30-30h-54M765 280h44l32 32h56"
+                />
+                <g fill="var(--accent)">
+                  <circle cx="763" cy="111" r="3" />
+                  <circle cx="496" cy="191" r="3" />
+                  <circle cx="765" cy="280" r="3" />
+                </g>
+              </g>
+            </svg>
+            <button class="layer agent" aria-pressed="true">AI agent</button>
+            <button class="layer harness" aria-pressed="false">Harness</button>
+            <button class="layer infra" aria-pressed="false">
+              Infrastructure
+            </button>
+          </div>
+          <figcaption aria-live="polite">
+            <strong id="layer-title">AI agent</strong
+            ><span id="layer-copy"
+              >Turns your request into a working app, watches for problems and
+              saves the results before shutdown.</span
+            >
+          </figcaption>
+        </figure>
+      </section>
+      <section id="examples" aria-labelledby="demo-title">
+        <div class="demo-head row">
+          <h2 id="demo-title">See an AI agent at work.</h2>
+          <span class="badge">Concept demo · Sample data</span>
+        </div>
+        <noscript
+          >Enable JavaScript to step through the three sample apps.</noscript
+        >
+        <div class="demo">
+          <div class="tabs" role="group" aria-label="Choose a use case">
+            <button aria-pressed="true">
+              <svg viewBox="0 0 24 24">
+                <circle cx="5" cy="5" r="2.5" />
+                <circle cx="19" cy="19" r="2.5" />
+                <path d="M5 8v13M19 16V9a4 4 0 0 0-4-4h-4m3-3-3 3 3 3" /></svg
+              >PR reviewer<small>On recovery</small>
+            </button>
+            <button aria-pressed="false">
+              <svg viewBox="0 0 24 24">
+                <path d="M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 14h3v3H8z" /></svg
+              >Event check-in<small>1 day</small>
+            </button>
+            <button aria-pressed="false">
+              <svg viewBox="0 0 24 24">
+                <path d="M3 20h18M5 16v-5m6 5V4m6 12V8" /></svg
+              >Migration tracker<small>48 hrs</small>
+            </button>
+          </div>
+          <div class="scene">
+            <p class="quote"></p>
+            <div class="steps" role="group" aria-label="App lifecycle">
+              <button aria-pressed="true">01 Build</button
+              ><button aria-pressed="false">02 Run</button
+              ><button aria-pressed="false">03 Retire</button>
+            </div>
+            <div aria-live="polite" aria-atomic="true">
+              <p id="result"></p>
+              <dl class="runtime">
+                <dt>Harness</dt>
+                <dd id="harness-state"></dd>
+                <dt>Infrastructure</dt>
+                <dd id="infra-state"></dd>
+              </dl>
+            </div>
+            <div class="finish">
+              <button id="next" class="cta">
+                <span>Build reviewer</span
+                ><svg><use href="#arrow" /></svg></button
+              ><a id="output" hidden download
+                ><svg viewBox="0 0 24 24">
+                  <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg
+                >Sample CSV</a
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="faq">
+        <h2>FAQ</h2>
+        <div>
+          <details>
+            <summary>What makes an app temporary?</summary>
+            <p>
+              You give it an end condition, like Friday at 6 pm or the moment
+              your usual code reviewer comes back online. Untl is designed to
+              check for that condition, save the outputs you picked and stop the
+              app.
+            </p>
+          </details>
+          <details>
+            <summary>Where does each app run?</summary>
+            <p>
+              Each app is designed to run in its own temporary sandbox. A simple
+              app can run as one process. A tracker might also need a background
+              worker. The harness controls which tools they can use and when the
+              sandbox shuts down.
+            </p>
+          </details>
+          <details>
+            <summary>What happens to my data?</summary>
+            <p>
+              The plan is to keep your original records in your own tools. You
+              choose which new results to save before the app retires. Its
+              temporary workspace and access can then be removed.
+            </p>
+          </details>
+          <details>
+            <summary>Can I use this today?</summary>
+            <p>
+              Untl is in development. We plan to release the harness and runtime
+              as open source. This demo uses sample data in your browser. It
+              walks through a deployment without connecting to your accounts or
+              running infrastructure.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap row">
+      <a href="#top" class="brand"
+        ><svg aria-hidden="true"><use href="#mark" /></svg>Untl</a
+      ><a href="https://github.com/wicolian/untl">GitHub ↗</a
+      ><a href="#top"
+        >Back to top
+        <svg style="transform: rotate(180deg)"><use href="#down" /></svg
+      ></a>
+    </footer>
+  </body>
+</html>
