@@ -1,0 +1,13 @@
+{
+  "format": "untl/v1",
+  "kind": "review",
+  "people": 5,
+  "reviewsPerItem": 3,
+  "rubric": [
+    "Feasibility",
+    "Urgency of the problem",
+    "Evidence from users"
+  ],
+  "durationMinutes": 4320,
+  "topN": 1
+}

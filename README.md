@@ -1,25 +1,76 @@
 # Untl
 
-[Try the interactive demo](https://untl.fyi/)
+Describe a temporary web app. Attach only the records it needs, try it in a preview, then launch it with an end time. Share one link and save the results. Reuse a working app as a skill without generating it again.
 
-Untl is a proposed open-source platform for temporary apps. The workspace remembers how your organization works. Each app gets its own sandbox, an AI budget and an end condition. Give the agent a job and a stopping rule, like “review pull requests until our usual reviewer comes back online.”
+[Product site](https://untl.fyi/) · [Guided workflows and sample data](templates/README.md)
 
-The design separates three responsibilities.
+## Run privately on Linux
 
-- **Workspace.** Maps teams, connected tools and business records into a shared ontology. The planned AI gateway lets each team bring its own provider key.
-- **Harness.** Directs the AI agent as it builds and operates each app. Controls tool access, checks spending and enforces the stopping rule.
-- **Runtime.** Gives each app an isolated sandbox and releases its resources when the job ends.
+Use a current stable Rust toolchain (edition 2024), a C compiler, Node 22.23 or newer with npm, and a checkout that preserves symlinks. From the repository root run
 
-## What runs today
+```sh
+(cd web && npm ci && npm run build)
+cargo run --locked
+```
 
-This repository contains the project site and an interactive browser demo. The reviewer, event check-in and migration tracker use simulated data and illustrative model costs. You can step through each lifecycle and download the sample results. No model, external account or sandbox is connected.
+Open the loopback address on port 4317. Each local account owns one workspace. The Rust server serves the built React client and stores state in SQLite. It has no default user or bundled credentials.
 
-Open `docs/index.html` in a browser to run it locally. No build or API key is required.
+## Three ways to start
 
-The site uses Geist and Geist Mono under the [SIL Open Font License](docs/fonts/OFL.txt).
+- **New app** generates an interactive HTML, CSS and JavaScript document from a prompt using the selected model. Source data is optional. Try “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Preview edits are temporary. Review the source, give it a deadline, then launch.
+- **My skills** stores reusable documents. Campaign studio prepares newsletter drafts, checks subscriber lists and archives campaigns. Customer lifecycle prepares welcome, reply and offboarding drafts. Neither sends email or handles mail delivery. Reopen a skill without an inference call. Revisions or repairs use the selected provider. To move a skill to another workspace, download its JSON and paste it under **Use your own HTML or skill JSON**. Skills carry title and code only. Review code for private text before sharing.
+- **Workflows** offers dedicated review, check-in and awards screens with per-person grants, scoring, automatic completion and the versioned untl/v1 manifest. These use a separate list importer and planner. The guided planner supports the host's Nexus key or local template mode. [Try the five-project walkthrough](templates/README.md).
 
-## Design assets
+## Connect existing business context
 
-The concept shows example tools using the marks from [GitHub](https://brand.github.com/foundations/logo), [Linear](https://linear.app/brand), [Google Sheets](https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png) and [Fireworks AI](https://fireworks.ai/icon.svg). These marks belong to their respective owners. The demo does not connect to those services.
+Go to **Connections → Add data**. You can try two linked fictional datasets without credentials. The sample registrations have a team_id that links to teams.id. Choose **New app → Attach data**. Pick the team name and city, pick the registration role, then include both keys. Ask for a lunch checklist with one meal per registration, grouped by team and city. The demo has ten registrations across four teams.
 
-Interface icons come from [Lucide](https://github.com/lucide-icons/lucide). License notices are included in the stylesheet.
+- **Databricks Genie** takes a workspace URL, space ID, a question and a token authorized for that space. It starts a conversation, polls the message and reads one query attachment. Your question is sent to Databricks. Space title and description are offered as context where permitted. The connector imports a snapshot, not the entire Genie space or catalog. [Genie API](https://docs.databricks.com/api/genie/v1/genie-start-conversation)
+- **Snowflake** takes the account host, a fully qualified semantic view, comma-separated dimensions and optionally metrics after a vertical bar. For example, use `teams.city | registrations.total_people`. Supply an OAuth token with read permissions and a default warehouse. This submits a bounded [semantic view query](https://docs.snowflake.com/en/sql-reference/constructs/semantic_view) via the [SQL API](https://docs.snowflake.com/en/developer-guide/sql-api/submitting-requests).
+- **Google Sheets** reads a [single range](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/get) using a spreadsheet ID, A1 range with column headings, and an OAuth access token with read access.
+- **CSV or JSON** accepts a pasted or uploaded table. Choose fields to keep. Set a unique key for datasets you want to reference and describe what the records represent.
+
+External reads use the provider token for the current pull only. The server stores the approved snapshot, field labels, description, key and source reference. There is no scheduled refresh or OAuth consent flow. Remote calls can consume provider resources. Use only data you can share. The preview accepts up to 500 rows and 40 fields per dataset. Select up to eight datasets per custom app. Both ends of a relationship must be selected to include it.
+
+Deleting a source removes its links in the workspace. Previously launched apps have a separate snapshot. No write-back to source systems occurs.
+
+## Models and credentials
+
+**Model keys** lets an operator supply an OpenAI, Anthropic or Fireworks API key and model ID for custom app generation. Untl keeps that key in memory in the open tab until forgotten, signed out or reloaded. Generation passes it through the private server to the selected provider. Use only a trusted installation over HTTPS. Provider billing applies. A local key overrides Nexus for custom apps, so choose Nexus Auto for a Nexus demonstration.
+
+For host-managed Nexus Auto set UNTL_FIREWORKS_KEY in the service environment using a secret store. The server shares a default allowance of 20 generation attempts per process. Set UNTL_PLAN_LIMIT to change it. A restart resets the counter. This is not a dollar limit. Leave the key unset to use skills, custom HTML, local guided templates or BYOK.
+
+Generation sends the prompt, schema, descriptions, counts and eligible relationships to the chosen model. Data rows are excluded. Revision sends the current document, and optional repair uses a bounded set of exact substitutions. Prompts, descriptions and app code can themselves contain sensitive data. Keep secrets out of all three.
+
+## App runtime and boundaries
+
+The operator stays private. [Configure the AWS runtime](infra/README.md) for public guest links and server actions. [Connect Slack](slack/README.md) to request a plan in a thread and approve a launch there. Try `@Untl create seat booking for 20 minutes` or `/untl use skill "Stock check" for 2 hours`. The built-in booking example and named skills bypass inference. Other Slack requests use the operator’s Nexus Auto allowance.
+
+A sandboxed browser frame renders the HTML, CSS and client JavaScript. It receives the selected snapshot through a message channel. All viewers of a custom app see the same selected fields and shared state. With AWS enabled, anyone with the link can participate over the internet. Use non-sensitive records. Use guided review for per-person grants. Close or expiry stops further access but cannot recall copies. The operator retains source and results. Save eligible result tables as new sources or export the state.
+
+- Read `untl.data`, `untl.links` and `untl.state`. For client-only apps use `await untl.save(next)` to replace state. Local state is limited to 256 KB. Cloud state is limited to 64 KB and must fit with the deployed snapshot. Resolve conflicting edits by reloading.
+- With a server action call `await untl.run(input)`. A fresh QuickJS worker runs `function handle(input, state, data, links)` and expects `{state, output}`. Only the function can update state. The browser receives the output and updated state. Keep the function synchronous, validate inputs and never include credentials. The worker has no host APIs. Launch checks syntax and the entry point. It cannot guarantee correct logic. Test your app before sharing.
+- Actions are disabled in draft preview. The runtime accepts 32 KB of server code and the operator limits the combined payload to 345 KB. Each action runs on demand, with no persistent container. See [execution limits](runtime/README.md).
+- Saved skills carry a title, HTML and optional server code. They do not bundle the attached datasets, access grant or saved state. Review literal text in code before sharing.
+
+UNTL_ADDR can override the loopback listener. UNTL_DB sets the private SQLite file, default .untl/state.sqlite3. UNTL_TAILNET_LOGIN optionally restricts access to an identity supplied by a trusted Tailscale Serve proxy. Do not expose the listener directly. Registration lacks email verification, password recovery, organization membership and public abuse controls. Keep it private.
+
+## Verify
+
+```sh
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+(cd web && npm test && npm run build)
+(cd runtime && npm ci --ignore-scripts && npm test)
+(cd slack && npm ci && npm test)
+```
+
+## Buildathon disclosure
+
+The landing page, illustrative demo and planning preceded Nexus activation. Development used a custom coding harness calling Fireworks Nexus Auto to generate core implementation drafts including the manifest compiler, provider adapter, workflow editor, operator controls, template codec, custom app generation prompt, projection helpers, Slack pairing, deadline parsing and email skills. Codex and Claude assisted with the runtime, design, source import, guest screens, integration, corrections and verification. The live app can also use Nexus Auto for planning. Each use is distinct.
+
+Geist and Geist Mono use the [SIL Open Font License](docs/fonts/OFL.txt). The interface uses Lucide icons. The landing page uses marks from GitHub, Linear, Google Sheets and Fireworks AI. All marks belong to their respective owners.
+
+## Release scope
+
+This checkout is a private preview. No open-source license has been selected for the new application yet. Existing third-party licenses continue to apply.

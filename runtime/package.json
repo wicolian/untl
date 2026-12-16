@@ -1,0 +1,19 @@
+{
+  "name": "untl-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "package": "python3 package.py",
+    "test": "python3 package.py --test",
+    "local": "node local.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "3.1191.0",
+    "@aws-sdk/util-dynamodb": "3.996.10",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0"
+  }
+}

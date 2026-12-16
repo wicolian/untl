@@ -1,0 +1,89 @@
+.slack-panel {
+  font-size: 14px;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.slack-panel > p,
+.slack-panel section > p {
+  line-height: 1.6;
+}
+.slack-panel h3 {
+  margin: 22px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.slack-state {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.slack-state strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.slack-state p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+.slack-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  margin-top: 7px;
+  flex-shrink: 0;
+}
+.slack-command {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--well);
+}
+.slack-command code {
+  flex: 1;
+  min-width: 0;
+  font:
+    600 15px/1.4 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  color: var(--ink);
+  user-select: all;
+}
+.slack-code .u-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.slack-agree {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--tint);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.slack-agree input {
+  margin-top: 3px;
+}
+.slack-unlink {
+  margin-top: 24px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.slack-unlink p {
+  margin: 0;
+  font-size: 13px;
+}

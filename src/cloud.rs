@@ -1,0 +1,258 @@
+// Only the private operator process has IAM permission to deploy and retire apps.
+use crate::{
+    api::{Error, Outcome},
+    db::Database,
+};
+use aws_sdk_lambda::{Client, primitives::Blob};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::sync::OnceCell;
+static CLIENT: OnceCell<Client> = OnceCell::const_new();
+
+pub fn origin() -> Option<String> {
+    std::env::var("UNTL_GUEST_ORIGIN")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_owned())
+}
+fn trusted(url: &str) -> Outcome<()> {
+    let value = reqwest::Url::parse(url).map_err(|_| Error::internal())?;
+    if value.scheme() != "https"
+        || value.path() != "/"
+        || value.query().is_some()
+        || value.fragment().is_some()
+        || !value.username().is_empty()
+        || value.password().is_some()
+        || !value.host_str().is_some_and(|s| {
+            s == "run.untl.fyi" || s.ends_with(".execute-api.us-east-1.amazonaws.com")
+        })
+    {
+        return Err(Error::bad("Check the configured AWS guest origin."));
+    }
+    Ok(())
+}
+pub fn init(db: &Connection) -> Outcome<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS deployments (
+ id TEXT PRIMARY KEY, origin TEXT NOT NULL, server TEXT NOT NULL,
+ retired INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS skill_actions(id TEXT PRIMARY KEY,server TEXT NOT NULL);",
+    )?;
+    Ok(())
+}
+pub fn deployment(conn: &Connection, id: &str) -> Outcome<Option<(String, String, bool)>> {
+    Ok(conn
+        .query_row(
+            "SELECT origin,server,retired FROM deployments WHERE id=?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?)
+}
+
+async fn call(body: Value) -> Outcome<Value> {
+    if origin().is_none() {
+        return Err(Error::bad("The AWS runtime is offline."));
+    }
+    let client = CLIENT
+        .get_or_init(|| async {
+            let settings = aws_config::defaults(aws_config::BehaviorVersion::latest())
+                .region(aws_sdk_lambda::config::Region::new("us-east-1"))
+                .load()
+                .await;
+            Client::new(&settings)
+        })
+        .await;
+    let result = tokio::time::timeout(
+        Duration::from_secs(23),
+        client
+            .invoke()
+            .function_name("untl-runtime-v1")
+            .payload(Blob::new(body.to_string().into_bytes()))
+            .send(),
+    )
+    .await
+    .map_err(|_| Error::bad("AWS did not respond in time. Check the app before retrying."))?
+    .map_err(|_| Error::bad("Could not reach the Untl Lambda. Check the operator role."))?;
+    if result.function_error().is_some() {
+        return Err(Error::bad(
+            "The cloud runtime failed. No new access was granted.",
+        ));
+    }
+    let reply: Value =
+        serde_json::from_slice(result.payload().ok_or_else(Error::internal)?.as_ref())?;
+    if reply["ok"] == true {
+        return Ok(reply["result"].clone());
+    }
+    Err(match reply["status"].as_u64() {
+        Some(404 | 410) => Error::gone(),
+        Some(413) => Error::bad("The app exceeds the cloud size limit. Attach less data."),
+        Some(400 | 422) => {
+            Error::bad("The runtime could not validate the app or its server action.")
+        }
+        _ => Error::bad("AWS could not complete the operation. Check the deployment status."),
+    })
+}
+pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
+    let url = origin().ok_or_else(Error::internal)?;
+    trusted(&url)?;
+    let obj = app.as_object_mut().ok_or_else(Error::internal)?;
+    obj.retain(|k, _| {
+        matches!(
+            k.as_str(),
+            "id" | "title"
+                | "html"
+                | "data"
+                | "links"
+                | "createdAt"
+                | "deadline"
+                | "token"
+                | "state"
+                | "version"
+        )
+    });
+    obj.insert("server".into(), json!(server));
+    if app.to_string().len() > 345_000 {
+        return Err(Error::bad(
+            "Use less than 345 KB for the app, action and data combined.",
+        ));
+    }
+    call(json!({"op":"deploy","app":app})).await?;
+    Ok(url)
+}
+
+pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()> {
+    let ident = id.to_string();
+    let op = db
+        .transact(move |conn, _| {
+            let Some((_, _, retired)) = deployment(conn, &ident)? else {
+                return Ok(None);
+            };
+            let closed = conn
+                .query_row(
+                    "SELECT closed IS NOT NULL FROM custom_apps WHERE owner=? AND id=?",
+                    params![user, ident],
+                    |r| r.get::<_, bool>(0),
+                )
+                .optional()?
+                .ok_or_else(Error::missing)?;
+            Ok(if retired {
+                None
+            } else if close || closed {
+                Some("close")
+            } else {
+                Some("read")
+            })
+        })
+        .await?;
+    let Some(op) = op else { return Ok(()) };
+    let response = call(json!({"op":op,"id":id})).await?;
+    let state = response["state"].as_object().ok_or_else(Error::internal)?;
+    let state = serde_json::to_string(state)?;
+    let version = response["version"].as_i64().ok_or_else(Error::internal)?;
+    let ended = response["closedAt"].as_i64();
+    if op == "close" && ended.is_none() {
+        return Err(Error::internal());
+    }
+    let ident = id.to_string();
+    db.transact(move |conn, _| {
+        conn.execute(
+            "UPDATE custom_apps SET state=?1,version=?2 WHERE id=?3 AND owner=?4 AND version<=?2",
+            params![state, version, ident, user],
+        )?;
+        if let Some(when) = ended {
+            conn.execute(
+                "UPDATE custom_apps SET closed=?1,access=NULL WHERE id=?2 AND owner=?3",
+                params![when, ident, user],
+            )?;
+            if op == "close" {
+                conn.execute("UPDATE deployments SET retired=1 WHERE id=?", [ident])?;
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+pub async fn reclaim(db: Database) {
+    let mut tick = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        tick.tick().await;
+        if origin().is_none() {
+            continue;
+        }
+        let pending = db
+            .transact(|db, now| {
+                let mut stmt = db.prepare(
+                    "SELECT a.owner,d.id FROM deployments d JOIN custom_apps a ON a.id=d.id
+    WHERE d.retired=0 AND a.closed IS NOT NULL AND d.retry_at<=? LIMIT 12",
+                )?;
+                let jobs = stmt
+                    .query_map([now], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for (_, id) in &jobs {
+                    db.execute(
+                        "UPDATE deployments SET retry_at=? WHERE id=?",
+                        params![now + 60_000, id],
+                    )?;
+                }
+                Ok(jobs)
+            })
+            .await;
+        if let Ok(jobs) = pending {
+            for (owner, id) in jobs {
+                if sync(&db, owner, &id, true).await.is_err() {
+                    eprintln!("Cloud retirement will retry.")
+                }
+            }
+        }
+    }
+}
+pub async fn proxy(
+    db: &Database,
+    key: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Outcome<Option<Value>> {
+    let id = key.to_string();
+    let endpoint=db.transact(move|conn,_|{
+   Ok(conn.query_row("SELECT d.origin FROM custom_apps a JOIN deployments d ON d.id=a.id WHERE a.access=? AND a.closed IS NULL",[id],|r|r.get::<_,String>(0)).optional()?)
+ }).await?;
+    let Some(host) = endpoint else {
+        return Ok(None);
+    };
+    trusted(&host)?;
+    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::gone());
+    }
+    let url = format!("{host}/api/share/{key}{path}");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| Error::internal())?;
+    let reply = match body {
+        Some(b) => client.post(url).json(&b),
+        None => client.get(url),
+    }
+    .send()
+    .await
+    .map_err(|_| Error::bad("The runtime did not respond."))?;
+    match reply.status().as_u16() {
+        200 => Ok(Some(reply.json().await.map_err(|_| Error::internal())?)),
+        409 => Err(Error::conflict(
+            "A newer change is available. Reload the app.",
+        )),
+        404 | 410 => Err(Error::gone()),
+        400 | 422 => Err(Error::bad(
+            "The server rejected the action. Check the current state and try again.",
+        )),
+        _ => Err(Error::bad("The runtime could not process this request.")),
+    }
+}
+
+pub async fn discard(id: &str) {
+    if call(json!({"op":"close","id":id})).await.is_err() {
+        eprintln!("Cloud deployment cleanup failed. The grant will expire on its deadline.")
+    }
+}

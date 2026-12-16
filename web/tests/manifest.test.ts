@@ -1,0 +1,185 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { draftManifest, parseManifest } from "../src/manifest";
+import { readProposal } from "../src/planner";
+const source = {
+  id: "review-list",
+  name: "Spring",
+  createdAt: 1,
+  items: [{ id: "1", title: "Alpha", detail: "", team: "A" }],
+};
+const now = +new Date(2026, 11, 16, 20, 38);
+const deadline = +new Date(2026, 11, 18, 18, 0);
+const plan = {
+  version: 1,
+  kind: "review",
+  title: "Spring",
+  reviewers: ["Asha", "Noor"],
+  reviewsPerItem: 2,
+  sourceId: source.id,
+  deadline,
+  topN: 1,
+  rubric: ["Craft"],
+};
+test("import accepts a plan for the selected source and rejects authority or timing changes", () => {
+  assert.deepEqual(parseManifest(JSON.stringify(plan), [source], now), plan);
+  for (const change of [
+    { version: 2 },
+    { sourceId: "other" },
+    { sendEmail: true },
+    { reviewers: ["Asha", " asha "] },
+    { reviewsPerItem: 3 },
+    { deadline: now },
+    { kind: "exec" },
+  ]) {
+    assert.throws(() => parseManifest({ ...plan, ...change }, [source], now));
+  }
+});
+test("bind a generated plan to the current list and preserve the requested local time", () => {
+  const response = {
+    ...plan,
+    sourceId: "active",
+    deadline: "2026-12-18T18:00",
+  };
+  assert.deepEqual(
+    readProposal("```json\n" + JSON.stringify(response) + "\n```", source, now),
+    plan,
+  );
+  for (const change of [
+    { sourceId: "guess" },
+    { deadline: "2027-02-30T18:00" },
+    { deadline: "2026-12-18T24:01" },
+  ]) {
+    assert.throws(() =>
+      readProposal(JSON.stringify({ ...response, ...change }), source, now),
+    );
+  }
+});
+test("a template assigns the named people and requested coverage until Friday", () => {
+  const m = draftManifest(
+    "Create a judging room with Maya, Leo and Sam. Two reviews per project, close Friday at 6pm.",
+    source,
+    now,
+  );
+  assert.equal(m.kind, "review");
+  assert.deepEqual(m.reviewers, ["Maya", "Leo", "Sam"]);
+  assert.equal(m.reviewsPerItem, 2);
+  assert.equal(m.deadline, deadline);
+});
+test("an explicit interval overrides a rounded model deadline", () => {
+  const prompt = "Make a review with Asha and Noor. Close in two days.";
+  const m = readProposal(
+    JSON.stringify({
+      ...plan,
+      sourceId: "active",
+      deadline: "2026-12-18T18:00",
+    }),
+    source,
+    now,
+    prompt,
+  );
+  assert.equal(m.deadline, +new Date(2026, 11, 18, 20, 38));
+});
+
+import { exportTemplate, importTemplate } from "../src/template";
+test("portable templates carry structure only, then bind new names, data and time", () => {
+  const now = +new Date(2026, 11, 16, 12, 40); // Wed 12:40 to Fri 18:00 is 53h 20m.
+  const exported = exportTemplate(plan, now);
+  assert.deepEqual(JSON.parse(exported), {
+    format: "untl/v1",
+    kind: "review",
+    people: 2,
+    reviewsPerItem: 2,
+    rubric: ["Craft"],
+    durationMinutes: 3200,
+    topN: 1,
+  });
+  const copy = importTemplate(
+    exported,
+    { ...source, id: "second", name: "Fall" },
+    now + 60000,
+  );
+  assert.equal(copy.sourceId, "second");
+  assert.deepEqual(copy.reviewers, ["Reviewer 1", "Reviewer 2"]);
+  assert.equal(copy.deadline, deadline + 60000);
+  assert.throws(() =>
+    importTemplate(
+      JSON.stringify({ ...JSON.parse(exported), sourceId: "other" }),
+      source,
+      now,
+    ),
+  );
+});
+
+import { preview, resultTables } from "../src/projection";
+test("custom app preview omits unselected columns and dangling relationships", () => {
+  const context = {
+    datasets: [
+      {
+        id: "teams",
+        name: "Teams",
+        provider: "csv" as const,
+        description: "",
+        fields: ["id", "phone"],
+        key: "id",
+        rows: [{ id: 1, phone: "hidden" }],
+        origin: "",
+        createdAt: now,
+      },
+      {
+        id: "seats",
+        name: "Seats",
+        provider: "csv" as const,
+        description: "",
+        fields: ["team", "count"],
+        key: "",
+        rows: [{ team: 1, count: 12 }],
+        origin: "",
+        createdAt: now,
+      },
+    ],
+    edges: [
+      {
+        id: "assignment",
+        label: "belongs to",
+        fromId: "seats",
+        fromField: "team",
+        toId: "teams",
+        toField: "id",
+      },
+    ],
+  };
+  const a = { id: "teams", fields: ["id"] },
+    b = { id: "seats", fields: ["count"] };
+  assert.deepEqual(preview(context, [a, b]), {
+    data: { Teams: [{ id: 1 }], Seats: [{ count: 12 }] },
+    links: [],
+  });
+  assert.deepEqual(
+    preview(context, [a, { ...b, fields: ["count", "team"] }]).links,
+    [
+      {
+        from: "Seats",
+        fromField: "team",
+        to: "Teams",
+        toField: "id",
+        label: "belongs to",
+      },
+    ],
+  );
+  assert.throws(() => preview(context, [{ ...b, fields: ["phone"] }]));
+});
+test("app output offers flat result collections for reuse without flattening unrelated private state", () => {
+  const rows = [
+    { team: "A", count: 2 },
+    { team: "B", count: 3 },
+  ];
+  assert.deepEqual(
+    resultTables({
+      orders: rows,
+      notes: "private",
+      mixed: [{ id: 1 }, { name: "A" }],
+    }),
+    [{ name: "orders", rows }],
+  );
+});

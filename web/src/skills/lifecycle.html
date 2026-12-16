@@ -1,0 +1,821 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Customer lifecycle</title>
+    <style>
+      :root {
+        --paper: #fff;
+        --panel: #f7f8fb;
+        --ink: #101828;
+        --body: #344054;
+        --quiet: #667085;
+        --line: #d9dde6;
+        --tint: #eef2ff;
+        --accent: #2f4fd8;
+        --btn: #2f4fd8;
+        --on: #fff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--body);
+        font:
+          15px/1.5 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .cl-shell {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 28px 20px 48px;
+      }
+      .cl-head {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 16px;
+        align-items: baseline;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 14px;
+        margin-bottom: 20px;
+      }
+      .cl-head h1 {
+        margin: 0;
+        font-size: 22px;
+        letter-spacing: -0.01em;
+        color: var(--ink);
+        font-weight: 650;
+      }
+      .cl-sub {
+        margin: 0;
+        color: var(--quiet);
+        font-size: 13px;
+      }
+      .cl-note {
+        background: var(--tint);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: 13px;
+        color: var(--body);
+        margin-bottom: 20px;
+      }
+      .cl-grid {
+        display: grid;
+        gap: 20px;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      @media (min-width: 900px) {
+        .cl-grid {
+          grid-template-columns: minmax(0, 380px) minmax(0, 1fr);
+          align-items: start;
+        }
+      }
+      .cl-pane {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 16px;
+      }
+      .cl-pane h2 {
+        margin: 0 0 12px;
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--quiet);
+        font-weight: 600;
+      }
+      .cl-search {
+        width: 100%;
+        padding: 9px 11px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--paper);
+        color: var(--ink);
+        font: inherit;
+        margin-bottom: 10px;
+      }
+      .cl-search:focus,
+      .cl-input:focus,
+      .cl-area:focus {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+        border-color: var(--accent);
+      }
+      .cl-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 320px;
+        overflow: auto;
+        margin-bottom: 12px;
+      }
+      .cl-person {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        text-align: left;
+        padding: 9px 11px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--paper);
+        color: var(--ink);
+        font: inherit;
+        cursor: pointer;
+      }
+      .cl-person:hover {
+        border-color: var(--accent);
+      }
+      .cl-person[aria-pressed="true"] {
+        background: var(--tint);
+        border-color: var(--accent);
+      }
+      .cl-person-name {
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .cl-person-mail {
+        color: var(--quiet);
+        font-size: 12px;
+        word-break: break-all;
+      }
+      .cl-empty {
+        color: var(--quiet);
+        font-size: 13px;
+        padding: 6px 2px;
+      }
+      .cl-manual {
+        display: grid;
+        gap: 8px;
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      .cl-label {
+        font-size: 12px;
+        color: var(--quiet);
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .cl-input,
+      .cl-area {
+        width: 100%;
+        padding: 9px 11px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--paper);
+        color: var(--ink);
+        font: inherit;
+      }
+      .cl-area {
+        min-height: 150px;
+        resize: vertical;
+      }
+      .cl-row {
+        display: grid;
+        gap: 8px;
+        grid-template-columns: 1fr 1fr;
+      }
+      @media (max-width: 560px) {
+        .cl-row {
+          grid-template-columns: 1fr;
+        }
+      }
+      .cl-templates {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .cl-tpl {
+        padding: 7px 12px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--paper);
+        color: var(--body);
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .cl-tpl[aria-pressed="true"] {
+        background: var(--tint);
+        border-color: var(--accent);
+        color: var(--ink);
+      }
+      .cl-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin-top: 14px;
+      }
+      .cl-btn {
+        padding: 9px 16px;
+        border-radius: 7px;
+        border: 1px solid var(--btn);
+        background: var(--btn);
+        color: var(--on);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .cl-btn:hover {
+        filter: brightness(1.06);
+      }
+      .cl-btn:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .cl-btn-ghost {
+        padding: 9px 14px;
+        border-radius: 7px;
+        border: 1px solid var(--line);
+        background: var(--paper);
+        color: var(--body);
+        font: inherit;
+        cursor: pointer;
+      }
+      .cl-msg {
+        font-size: 13px;
+        color: var(--quiet);
+      }
+      .cl-msg-err {
+        color: #b42318;
+      }
+      .cl-hist {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 4px;
+      }
+      .cl-hist-item {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        text-align: left;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--paper);
+        color: var(--ink);
+        font: inherit;
+        cursor: pointer;
+      }
+      .cl-hist-item:hover {
+        border-color: var(--accent);
+      }
+      .cl-hist-item[aria-pressed="true"] {
+        background: var(--tint);
+        border-color: var(--accent);
+      }
+      .cl-hist-top {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .cl-hist-subj {
+        font-weight: 600;
+        font-size: 14px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .cl-badge {
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--tint);
+        color: var(--accent);
+        border: 1px solid var(--line);
+        white-space: nowrap;
+      }
+      .cl-hist-meta {
+        color: var(--quiet);
+        font-size: 12px;
+        word-break: break-all;
+      }
+      .cl-sep {
+        height: 1px;
+        background: var(--line);
+        margin: 18px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="cl-shell">
+      <header class="cl-head">
+        <h1>Customer lifecycle</h1>
+        <p class="cl-sub">
+          Onboarding &amp; offboarding queue · transactional email drafts
+        </p>
+      </header>
+      <div class="cl-note">
+        Drafts are shared with everyone who can access this app. Nothing is sent
+        — prepared drafts are saved as history only.
+      </div>
+      <div class="cl-grid">
+        <section class="cl-pane" aria-label="People">
+          <h2>Person</h2>
+          <input
+            class="cl-search"
+            id="clSearch"
+            type="search"
+            placeholder="Search name or email"
+            aria-label="Search people"
+          />
+          <div class="cl-list" id="clList"></div>
+          <div class="cl-manual">
+            <span class="cl-label">Add a person manually</span>
+            <div class="cl-row">
+              <input
+                class="cl-input"
+                id="clName"
+                type="text"
+                placeholder="Name"
+                aria-label="Name"
+              />
+              <input
+                class="cl-input"
+                id="clEmail"
+                type="email"
+                placeholder="Email"
+                aria-label="Email"
+              />
+            </div>
+            <div>
+              <button class="cl-btn-ghost" id="clAdd" type="button">
+                Add to list
+              </button>
+            </div>
+          </div>
+          <div class="cl-sep"></div>
+          <h2>History</h2>
+          <div class="cl-hist" id="clHist"></div>
+        </section>
+        <section class="cl-pane" aria-label="Draft">
+          <h2>Draft</h2>
+          <div class="cl-templates" id="clTemplates">
+            <button
+              class="cl-tpl"
+              type="button"
+              data-tpl="welcome"
+              aria-pressed="false"
+            >
+              Welcome
+            </button>
+            <button
+              class="cl-tpl"
+              type="button"
+              data-tpl="reply"
+              aria-pressed="false"
+            >
+              Reply
+            </button>
+            <button
+              class="cl-tpl"
+              type="button"
+              data-tpl="offboarding"
+              aria-pressed="false"
+            >
+              Offboarding
+            </button>
+          </div>
+          <div style="display: grid; gap: 10px">
+            <div>
+              <label class="cl-label" for="clTo">To</label>
+              <input class="cl-input" id="clTo" type="text" readonly />
+            </div>
+            <div>
+              <label class="cl-label" for="clSubject">Subject</label>
+              <input
+                class="cl-input"
+                id="clSubject"
+                type="text"
+                placeholder="Subject"
+              />
+            </div>
+            <div>
+              <label class="cl-label" for="clBody">Body</label>
+              <textarea
+                class="cl-area"
+                id="clBody"
+                placeholder="Write the message…"
+              ></textarea>
+            </div>
+          </div>
+          <div class="cl-actions">
+            <button class="cl-btn" id="clPrepare" type="button">
+              Mark prepared
+            </button>
+            <button class="cl-btn-ghost" id="clUpdate" type="button" hidden>
+              Save changes
+            </button>
+            <span
+              class="cl-msg"
+              id="clMsg"
+              role="status"
+              aria-live="polite"
+            ></span>
+          </div>
+        </section>
+      </div>
+    </div>
+    <script>
+      (function () {
+        "use strict";
+        var untl = window.untl;
+        var state = untl && untl.state ? untl.state : {};
+        var drafts = Array.isArray(state.drafts) ? state.drafts.slice() : [];
+        var people = [];
+        var selected = null;
+        var editingId = null;
+        var activeTpl = null;
+
+        function el(id) {
+          return document.getElementById(id);
+        }
+        var searchEl = el("clSearch"),
+          listEl = el("clList"),
+          nameEl = el("clName"),
+          emailEl = el("clEmail"),
+          addEl = el("clAdd");
+        var histEl = el("clHist"),
+          toEl = el("clTo"),
+          subjEl = el("clSubject"),
+          bodyEl = el("clBody");
+        var prepEl = el("clPrepare"),
+          updEl = el("clUpdate"),
+          msgEl = el("clMsg"),
+          tplWrap = el("clTemplates");
+
+        function say(text, isErr) {
+          msgEl.textContent = text || "";
+          msgEl.className = "cl-msg" + (isErr ? " cl-msg-err" : "");
+        }
+        function uid() {
+          return (
+            "d" +
+            Date.now().toString(36) +
+            Math.random().toString(36).slice(2, 7)
+          );
+        }
+        function firstName(name) {
+          var n = String(name || "").trim();
+          if (!n) return "there";
+          return n.split(/\s+/)[0];
+        }
+        function findCol(fields, wanted) {
+          var w = wanted.toLowerCase();
+          for (var i = 0; i < fields.length; i++) {
+            if (String(fields[i]).toLowerCase() === w) return fields[i];
+          }
+          for (var j = 0; j < fields.length; j++) {
+            if (String(fields[j]).toLowerCase().indexOf(w) >= 0)
+              return fields[j];
+          }
+          return null;
+        }
+        function loadPeople() {
+          var data = untl && untl.data ? untl.data : {};
+          var names = Object.keys(data);
+          if (!names.length) return [];
+          var first = data[names[0]];
+          if (!Array.isArray(first)) return [];
+          var fields = [];
+          first.forEach(function (r) {
+            if (r && typeof r === "object") {
+              Object.keys(r).forEach(function (k) {
+                if (fields.indexOf(k) < 0) fields.push(k);
+              });
+            }
+          });
+          var emailCol = findCol(fields, "email") || findCol(fields, "mail");
+          var nameCol =
+            findCol(fields, "name") ||
+            findCol(fields, "full name") ||
+            findCol(fields, "contact");
+          var statusCol = findCol(fields, "status");
+          var out = [];
+          first.forEach(function (r, i) {
+            if (!r || typeof r !== "object") return;
+            var email = emailCol ? r[emailCol] : null;
+            if (
+              email === null ||
+              email === undefined ||
+              String(email).trim() === ""
+            )
+              return;
+            var name = nameCol ? r[nameCol] : null;
+            var status = statusCol ? r[statusCol] : null;
+            out.push({
+              id: "p" + i,
+              name: name === null || name === undefined ? "" : String(name),
+              email: String(email).trim(),
+              status:
+                status === null || status === undefined ? "" : String(status),
+            });
+          });
+          return out;
+        }
+        people = loadPeople();
+
+        var templates = {
+          welcome: {
+            subject: "Welcome aboard, {first}!",
+            body: "Hi {first},\n\nWelcome! We're glad to have you with us. Your account is being set up and you'll hear from us shortly with next steps.\n\nIf anything comes up in the meantime, just reply to this email.\n\nBest,\nThe team",
+          },
+          reply: {
+            subject: "Re: your recent message",
+            body: "Hi {first},\n\nThanks for reaching out. We've received your message and are looking into it — expect an update from us soon.\n\nBest,\nThe team",
+          },
+          offboarding: {
+            subject: "Sorry to see you go, {first}",
+            body: "Hi {first},\n\nWe're sorry to see you go. Your account has been scheduled for closure and we'll confirm once it's complete.\n\nIf this was a mistake, reply to this email and we'll sort it out.\n\nBest,\nThe team",
+          },
+        };
+
+        function renderPeople() {
+          var q = (searchEl.value || "").trim().toLowerCase();
+          listEl.textContent = "";
+          var shown = people.filter(function (p) {
+            if (!q) return true;
+            return (
+              (p.name + " " + p.email + " " + p.status)
+                .toLowerCase()
+                .indexOf(q) >= 0
+            );
+          });
+          if (!shown.length) {
+            var empty = document.createElement("div");
+            empty.className = "cl-empty";
+            empty.textContent = people.length
+              ? "No matches."
+              : "No connected people yet — add one manually.";
+            listEl.appendChild(empty);
+            return;
+          }
+          shown.forEach(function (p) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.className = "cl-person";
+            b.setAttribute(
+              "aria-pressed",
+              selected && selected.id === p.id ? "true" : "false",
+            );
+            var nm = document.createElement("span");
+            nm.className = "cl-person-name";
+            nm.textContent = p.name || "(no name)";
+            var ml = document.createElement("span");
+            ml.className = "cl-person-mail";
+            ml.textContent = p.email + (p.status ? " · " + p.status : "");
+            b.appendChild(nm);
+            b.appendChild(ml);
+            b.addEventListener("click", function () {
+              selected = p;
+              editingId = null;
+              updEl.hidden = true;
+              toEl.value = p.email;
+              renderPeople();
+              say(
+                "Selected " +
+                  (p.name || p.email) +
+                  ". Choose a template to begin.",
+              );
+            });
+            listEl.appendChild(b);
+          });
+        }
+
+        function renderHistory() {
+          histEl.textContent = "";
+          if (!drafts.length) {
+            var empty = document.createElement("div");
+            empty.className = "cl-empty";
+            empty.textContent = "No prepared drafts yet.";
+            histEl.appendChild(empty);
+            return;
+          }
+          drafts
+            .slice()
+            .reverse()
+            .forEach(function (d) {
+              var b = document.createElement("button");
+              b.type = "button";
+              b.className = "cl-hist-item";
+              b.setAttribute(
+                "aria-pressed",
+                editingId === d.id ? "true" : "false",
+              );
+              var top = document.createElement("span");
+              top.className = "cl-hist-top";
+              var subj = document.createElement("span");
+              subj.className = "cl-hist-subj";
+              subj.textContent = d.subject || "(no subject)";
+              var badge = document.createElement("span");
+              badge.className = "cl-badge";
+              badge.textContent = d.template || "draft";
+              top.appendChild(subj);
+              top.appendChild(badge);
+              var meta = document.createElement("span");
+              meta.className = "cl-hist-meta";
+              var when = d.updatedAt
+                ? new Date(Number(d.updatedAt)).toLocaleString()
+                : "";
+              meta.textContent =
+                (d.name || d.email) + (when ? " · " + when : "");
+              b.appendChild(top);
+              b.appendChild(meta);
+              b.addEventListener("click", function () {
+                editingId = d.id;
+                selected = {
+                  id: "h" + d.id,
+                  name: d.name || "",
+                  email: d.email || "",
+                  status: "",
+                };
+                toEl.value = d.email || "";
+                subjEl.value = d.subject || "";
+                bodyEl.value = d.body || "";
+                updEl.hidden = false;
+                setTplActive(d.template || null);
+                renderPeople();
+                renderHistory();
+                say("Editing a prepared draft. Use Save changes to update it.");
+              });
+              histEl.appendChild(b);
+            });
+        }
+
+        function setTplActive(key) {
+          activeTpl = key;
+          var btns = tplWrap.querySelectorAll("button[data-tpl]");
+          for (var i = 0; i < btns.length; i++) {
+            btns[i].setAttribute(
+              "aria-pressed",
+              btns[i].getAttribute("data-tpl") === key ? "true" : "false",
+            );
+          }
+        }
+
+        function applyTemplate(key) {
+          if (!selected) {
+            say("Choose a person first.", true);
+            return;
+          }
+          if (editingId) {
+            say(
+              "You are editing a saved draft. Finish or pick a template to start fresh.",
+              true,
+            );
+          }
+          var t = templates[key];
+          if (!t) return;
+          editingId = null;
+          updEl.hidden = true;
+          setTplActive(key);
+          var first = firstName(selected.name);
+          subjEl.value = t.subject.replace(/\{first\}/g, first);
+          bodyEl.value = t.body.replace(/\{first\}/g, first);
+          toEl.value = selected.email;
+          say(
+            "Template loaded. Edit the subject and body, then mark prepared.",
+          );
+        }
+
+        tplWrap.addEventListener("click", function (ev) {
+          var b =
+            ev.target && ev.target.closest
+              ? ev.target.closest("button[data-tpl]")
+              : null;
+          if (!b) return;
+          applyTemplate(b.getAttribute("data-tpl"));
+        });
+
+        addEl.addEventListener("click", function () {
+          var name = (nameEl.value || "").trim();
+          var email = (emailEl.value || "").trim();
+          if (!name || !email) {
+            say("Enter both a name and an email to add a person.", true);
+            return;
+          }
+          var p = {
+            id: "m" + Date.now().toString(36),
+            name: name,
+            email: email,
+            status: "manual",
+          };
+          people.unshift(p);
+          nameEl.value = "";
+          emailEl.value = "";
+          selected = p;
+          toEl.value = p.email;
+          renderPeople();
+          say("Added " + name + ".");
+        });
+
+        searchEl.addEventListener("input", renderPeople);
+
+        function persist(next, okText) {
+          if (!untl || typeof untl.save !== "function") {
+            say("This app cannot save right now.", true);
+            return;
+          }
+          untl
+            .save(next)
+            .then(function (saved) {
+              var d =
+                saved && Array.isArray(saved.drafts)
+                  ? saved.drafts
+                  : next.drafts;
+              drafts = d.slice();
+              renderHistory();
+              say(okText, false);
+            })
+            .catch(function (err) {
+              say(
+                "Could not save: " +
+                  (err && err.message ? err.message : "unknown error"),
+                true,
+              );
+            });
+        }
+
+        prepEl.addEventListener("click", function () {
+          if (!selected) {
+            say("Choose a person first.", true);
+            return;
+          }
+          var subject = (subjEl.value || "").trim();
+          var body = (bodyEl.value || "").trim();
+          if (!subject || !body) {
+            say("Add a subject and body before marking prepared.", true);
+            return;
+          }
+          var now = Date.now();
+          var entry = {
+            id: editingId || uid(),
+            template: activeTpl || (editingId ? "draft" : "reply"),
+            name: selected.name || "",
+            email: selected.email || "",
+            subject: subject,
+            body: body,
+            updatedAt: now,
+          };
+          var nextList = drafts.slice();
+          var idx = -1;
+          for (var i = 0; i < nextList.length; i++) {
+            if (nextList[i].id === entry.id) {
+              idx = i;
+              break;
+            }
+          }
+          if (idx >= 0) nextList[idx] = entry;
+          else nextList.push(entry);
+          editingId = entry.id;
+          updEl.hidden = false;
+          persist(
+            Object.assign({}, untl.state, { drafts: nextList }),
+            "Prepared and saved to shared history.",
+          );
+        });
+
+        updEl.addEventListener("click", function () {
+          if (!editingId) {
+            say("Select a history entry to edit.", true);
+            return;
+          }
+          var subject = (subjEl.value || "").trim();
+          var body = (bodyEl.value || "").trim();
+          if (!subject || !body) {
+            say("Add a subject and body before saving.", true);
+            return;
+          }
+          var nextList = drafts.map(function (d) {
+            if (d.id !== editingId) return d;
+            return Object.assign({}, d, {
+              subject: subject,
+              body: body,
+              email: toEl.value || d.email,
+              updatedAt: Date.now(),
+            });
+          });
+          persist(
+            Object.assign({}, untl.state, { drafts: nextList }),
+            "Changes saved to shared history.",
+          );
+        });
+
+        renderPeople();
+        renderHistory();
+        say("Choose a person, then a template.");
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,1770 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, DragEvent, FormEvent, ReactNode } from "react";
+import Papa from "papaparse";
+import {
+  AlertTriangle,
+  AppWindow,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  Database,
+  Eye,
+  EyeOff,
+  FileBraces,
+  FileSpreadsheet,
+  FileText,
+  KeyRound,
+  Link,
+  Lock,
+  Plus,
+  ShieldCheck,
+  Snowflake,
+  Sparkles,
+  Trash,
+  Upload,
+  X,
+} from "lucide-react";
+import { api } from "./api";
+import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
+import "./connections.css";
+
+type Cell = string | number | boolean | null;
+type Source = "genie" | "snowflake" | "sheets" | "csv" | "json";
+type Remote = "genie" | "snowflake" | "sheets";
+type Sample = {
+  provider: Source;
+  fields: string[];
+  rows: DataRow[];
+  description: string;
+  origin: string;
+  name: string;
+};
+type ConnectReply = {
+  fields: string[];
+  rows: DataRow[];
+  description: string;
+  origin: string;
+};
+
+const MAX_RECORDS = 500;
+const MAX_FIELDS = 40;
+const MAX_BYTES = 5 * 1024 * 1024;
+
+const PROVIDER_LABEL: Record<Provider, string> = {
+  genie: "Databricks Genie",
+  snowflake: "Snowflake semantic view",
+  sheets: "Google Sheets",
+  csv: "CSV file",
+  json: "JSON",
+  result: "App result",
+};
+
+const SOURCES: {
+  id: Source;
+  title: string;
+  line: string;
+  icon: ReactNode;
+}[] = [
+  {
+    id: "genie",
+    title: "Databricks Genie",
+    line: "Ask a Genie space one question and keep the answer table.",
+    icon: <Sparkles size={18} />,
+  },
+  {
+    id: "snowflake",
+    title: "Snowflake semantic view",
+    line: "Pull named dimensions and metrics from one semantic view.",
+    icon: <Snowflake size={18} />,
+  },
+  {
+    id: "sheets",
+    title: "Google Sheets",
+    line: "Read one range from one spreadsheet.",
+    icon: <FileSpreadsheet size={18} />,
+  },
+  {
+    id: "csv",
+    title: "CSV file",
+    line: "Upload or paste a table. Review fields before saving.",
+    icon: <FileText size={18} />,
+  },
+  {
+    id: "json",
+    title: "JSON array",
+    line: "Paste or upload an array of flat records.",
+    icon: <FileBraces size={18} />,
+  },
+];
+
+/* ---------- small data helpers ---------- */
+
+const text = (v: Cell | undefined) =>
+  v === null || v === undefined ? "" : String(v);
+const blank = (v: Cell | undefined) =>
+  v === null || v === undefined || (typeof v === "string" && v.trim() === "");
+
+function isUnique(rows: DataRow[], field: string): boolean {
+  if (rows.length === 0) return false;
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const v = r[field];
+    if (blank(v)) return false;
+    const k = text(v);
+    if (seen.has(k)) return false;
+    seen.add(k);
+  }
+  return true;
+}
+
+function slug(name: string): string {
+  return (
+    name
+      .replace(/\.[a-z0-9]+$/i, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 48) || "data"
+  );
+}
+
+function when(n: number): string {
+  const ms = n < 1e12 ? n * 1000 : n;
+  return new Date(ms).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+  });
+}
+
+function toCell(v: unknown): Cell {
+  if (v === null || v === undefined) return null;
+  if (typeof v === "string" || typeof v === "boolean") return v;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  return JSON.stringify(v);
+}
+
+function checkSize(fields: string[], rows: DataRow[]) {
+  if (rows.length === 0)
+    throw new Error("No records found. Check the source has data rows.");
+  if (rows.length > MAX_RECORDS)
+    throw new Error(
+      `This has ${rows.length} records. Untl keeps at most ${MAX_RECORDS}. Filter it down and try again.`,
+    );
+  if (fields.length === 0) throw new Error("No columns found.");
+}
+
+/** Headers trimmed, blanks named, repeats numbered. Numeric columns become numbers. */
+function fromTable(headers: string[], body: string[][]) {
+  const used = new Map<string, number>();
+  const fields = headers.map((h, i) => {
+    const base = h.trim() || `column_${i + 1}`;
+    const n = used.get(base) ?? 0;
+    used.set(base, n + 1);
+    return n === 0 ? base : `${base}_${n + 1}`;
+  });
+  const numeric = fields.map((_, i) => {
+    let any = false;
+    for (const r of body) {
+      const v = (r[i] ?? "").trim();
+      if (v === "") continue;
+      if (!/^-?(0|[1-9]\d*)(\.\d+)?$/.test(v)) return false;
+      any = true;
+    }
+    return any;
+  });
+  const rows = body
+    .filter((r) => r.some((c) => c.trim() !== ""))
+    .map((r) => {
+      const row: DataRow = {};
+      fields.forEach((f, i) => {
+        const v = (r[i] ?? "").trim();
+        row[f] = v === "" ? null : numeric[i] ? Number(v) : v;
+      });
+      return row;
+    });
+  return { fields, rows };
+}
+
+function parseCsv(raw: string) {
+  const out = Papa.parse<string[]>(raw.replace(/^﻿/, ""), {
+    skipEmptyLines: "greedy",
+  });
+  if (out.errors.length && out.data.length === 0)
+    throw new Error(`Could not read this CSV: ${out.errors[0].message}`);
+  const [headers, ...body] = out.data;
+  if (!headers) throw new Error("This CSV is empty.");
+  return fromTable(headers, body);
+}
+
+function parseJson(raw: string) {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      "This is not valid JSON. Check for a missing comma or quote.",
+    );
+  }
+  if (!Array.isArray(value) && value && typeof value === "object") {
+    const inner = Object.values(value as Record<string, unknown>).find(
+      Array.isArray,
+    );
+    if (inner) value = inner;
+  }
+  if (!Array.isArray(value))
+    throw new Error('Expected an array of records, like [{"id": 1}].');
+  const fields: string[] = [];
+  const rows: DataRow[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item))
+      throw new Error("Every item in the array must be an object of fields.");
+    const row: DataRow = {};
+    for (const [k, v] of Object.entries(item as Record<string, unknown>)) {
+      if (!fields.includes(k)) fields.push(k);
+      row[k] = toCell(v);
+    }
+    rows.push(row);
+  }
+  for (const r of rows) for (const f of fields) if (!(f in r)) r[f] = null;
+  return { fields, rows };
+}
+
+/* ---------- sample pair ---------- */
+
+const SAMPLE_TEAMS: DataRow[] = [
+  { id: "T1", name: "Harbor Lights", city: "Chennai", lead: "Asha" },
+  { id: "T2", name: "Quiet Engines", city: "Pune", lead: "Ravi" },
+  { id: "T3", name: "Paper Kites", city: "Kochi", lead: "Meera" },
+  { id: "T4", name: "North Desk", city: "Delhi", lead: "Kabir" },
+];
+const SAMPLE_REGS: DataRow[] = [
+  ["R01", "T1", "Asha", "Lead"],
+  ["R02", "T1", "Dev", "Engineer"],
+  ["R03", "T1", "Nila", "Designer"],
+  ["R04", "T2", "Ravi", "Lead"],
+  ["R05", "T2", "Ishaan", "Engineer"],
+  ["R06", "T3", "Meera", "Lead"],
+  ["R07", "T3", "Tara", "Engineer"],
+  ["R08", "T3", "Omar", "Analyst"],
+  ["R09", "T4", "Kabir", "Lead"],
+  ["R10", "T4", "Zoya", "Designer"],
+].map(([id, team, person, role]) => ({
+  registration_id: id,
+  team_id: team,
+  person,
+  role,
+}));
+
+/* ---------- page ---------- */
+
+export default function Connections({
+  context,
+  onRefresh,
+  onUse,
+}: {
+  context: ContextData;
+  onRefresh: () => Promise<void>;
+  onUse: (id: string) => void;
+}) {
+  const { datasets, edges } = context;
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [hot, setHot] = useState<string | null>(null);
+
+  const byId = useMemo(
+    () => new Map(datasets.map((d) => [d.id, d])),
+    [datasets],
+  );
+  const linkCount = (id: string) =>
+    edges.filter((e) => e.fromId === id || e.toId === id).length;
+
+  async function run(tag: string, work: () => Promise<unknown>) {
+    setBusy(tag);
+    setError("");
+    try {
+      await work();
+      await onRefresh();
+      setConfirm(null);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const seed = () =>
+    run("seed", async () => {
+      const teams = await api<Dataset>("/api/datasets", {
+        name: "teams",
+        provider: "json",
+        description:
+          "Sample data. One record per hackathon team, with its home city and team lead.",
+        fields: ["id", "name", "city", "lead"],
+        rows: SAMPLE_TEAMS,
+        key: "id",
+        origin: "Untl sample",
+      });
+      const regs = await api<Dataset>("/api/datasets", {
+        name: "registrations",
+        provider: "json",
+        description:
+          "Sample data. One record per person registered, with the team they joined and their role.",
+        fields: ["registration_id", "team_id", "person", "role"],
+        rows: SAMPLE_REGS,
+        key: "registration_id",
+        origin: "Untl sample",
+      });
+      await api<Edge>("/api/edges", {
+        fromId: regs.id,
+        fromField: "team_id",
+        toId: teams.id,
+        toField: "id",
+        label: "registered for",
+      });
+      setFresh(regs.id);
+    });
+
+  return (
+    <div className="cx">
+      <header className="cx-head">
+        <div className="cx-head-text">
+          <h1 className="cx-title">Connections</h1>
+          <p className="cx-sub">
+            Bring in only what an app needs. Each dataset is a saved snapshot of
+            the fields you approve, never a live link to the source.
+          </p>
+        </div>
+        {datasets.length > 0 && (
+          <button className="u-primary" onClick={() => setAdding(true)}>
+            <Plus size={16} /> Add data
+          </button>
+        )}
+      </header>
+
+      <ul className="cx-promises" aria-label="How your data is handled">
+        <li>
+          <ShieldCheck size={15} /> Apps see approved fields only
+        </li>
+        <li>
+          <Lock size={15} /> Tokens are used for one pull, never stored
+        </li>
+        <li>
+          <Database size={15} /> No automatic refresh
+        </li>
+      </ul>
+
+      {error && (
+        <p className="cx-error" role="alert">
+          <AlertTriangle size={15} /> {error}
+          <button
+            className="u-icon"
+            aria-label="Dismiss"
+            onClick={() => setError("")}
+          >
+            <X size={14} />
+          </button>
+        </p>
+      )}
+
+      {datasets.length === 0 ? (
+        <section className="cx-empty">
+          <div className="cx-empty-icon">
+            <Database size={22} />
+          </div>
+          <h2>No data yet</h2>
+          <p>
+            Apps can only use data you add here. Connect a source or upload a
+            file, pick the fields an app may read, and save a snapshot.
+          </p>
+          <div className="cx-empty-actions">
+            <button className="u-primary" onClick={() => setAdding(true)}>
+              <Plus size={16} /> Add data
+            </button>
+            <button
+              className="cx-btn"
+              onClick={seed}
+              disabled={busy === "seed"}
+            >
+              {busy === "seed" ? "Adding samples…" : "Try two sample datasets"}
+            </button>
+          </div>
+          <p className="cx-quiet">
+            The samples are made up: 4 teams and 10 registrations, already
+            linked by team.
+          </p>
+        </section>
+      ) : (
+        <section className="cx-section" aria-labelledby="cx-sets">
+          <div className="cx-section-head">
+            <h2 id="cx-sets">Datasets</h2>
+            <span className="cx-count">{datasets.length}</span>
+          </div>
+          <ul className="cx-sets">
+            {datasets.map((d) => {
+              const links = linkCount(d.id);
+              const isOpen = open === d.id;
+              return (
+                <li
+                  key={d.id}
+                  className={"cx-set" + (fresh === d.id ? " cx-fresh" : "")}
+                >
+                  <div className="cx-set-main">
+                    <div className="cx-set-icon">
+                      <SourceIcon provider={d.provider} />
+                    </div>
+                    <div className="cx-set-text">
+                      <div className="cx-set-name">
+                        <strong>{d.name}</strong>
+                        {d.origin === "Untl sample" && (
+                          <span className="cx-tag">Sample</span>
+                        )}
+                      </div>
+                      <p className="cx-meta">
+                        {PROVIDER_LABEL[d.provider]}, {d.rows.length} records,{" "}
+                        {d.fields.length} fields
+                        {d.key ? (
+                          <>
+                            , key <code>{d.key}</code>
+                          </>
+                        ) : (
+                          ", no key"
+                        )}
+                        , saved {when(d.createdAt)}
+                      </p>
+                      {d.description && (
+                        <p className="cx-desc">{d.description}</p>
+                      )}
+                    </div>
+                    <div className="cx-set-actions">
+                      <button
+                        className="cx-btn"
+                        aria-expanded={isOpen}
+                        onClick={() => setOpen(isOpen ? null : d.id)}
+                      >
+                        <ChevronDown
+                          size={15}
+                          className={isOpen ? "cx-flip" : ""}
+                        />
+                        {isOpen ? "Hide" : "Inspect"}
+                      </button>
+                      <button className="cx-btn" onClick={() => onUse(d.id)}>
+                        <AppWindow size={15} /> Use in new app
+                      </button>
+                      <button
+                        className="u-icon"
+                        aria-label={`Remove ${d.name}`}
+                        onClick={() => setConfirm(d.id)}
+                      >
+                        <Trash size={15} />
+                      </button>
+                    </div>
+                  </div>
+                  {confirm === d.id && (
+                    <Confirm
+                      busy={busy === d.id}
+                      action="Remove dataset"
+                      onCancel={() => setConfirm(null)}
+                      onConfirm={() =>
+                        run(d.id, () =>
+                          api(
+                            `/api/datasets/${encodeURIComponent(d.id)}/remove`,
+                            {},
+                          ),
+                        )
+                      }
+                    >
+                      Remove <strong>{d.name}</strong>?{" "}
+                      {links > 0 &&
+                        `This also removes ${links} relationship${links > 1 ? "s" : ""}. `}
+                      Apps you already shared keep their own copy.
+                    </Confirm>
+                  )}
+                  {isOpen && <Preview fields={d.fields} rows={d.rows} />}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {datasets.length > 0 && (
+        <section className="cx-section" aria-labelledby="cx-rels">
+          <div className="cx-section-head">
+            <h2 id="cx-rels">Relationships</h2>
+            <span className="cx-count">{edges.length}</span>
+          </div>
+          <p className="cx-quiet cx-section-sub">
+            Tell apps how records connect, for example each registration points
+            to one team. Apps receive these links with the data.
+          </p>
+          <RelationMap datasets={datasets} edges={edges} hot={hot} />
+          {edges.length > 0 && (
+            <ul className="cx-edges">
+              {edges.map((e) => {
+                const from = byId.get(e.fromId);
+                const to = byId.get(e.toId);
+                if (!from || !to) return null;
+                const tag = "edge:" + e.id;
+                return (
+                  <li
+                    key={e.id}
+                    className="cx-edge"
+                    onMouseEnter={() => setHot(e.id)}
+                    onMouseLeave={() => setHot(null)}
+                  >
+                    <div className="cx-edge-row">
+                      <Link size={15} className="cx-quiet-icon" />
+                      <span className="cx-edge-path">
+                        <code>
+                          {from.name}.{e.fromField}
+                        </code>
+                        <ArrowRight size={13} />
+                        <code>
+                          {to.name}.{e.toField}
+                        </code>
+                      </span>
+                      <span className="cx-edge-label">{e.label}</span>
+                      <span className="cx-quiet cx-edge-match">
+                        {matchLine(from, e.fromField, to, e.toField)}
+                      </span>
+                      <button
+                        className="u-icon"
+                        aria-label={`Remove link ${from.name} to ${to.name}`}
+                        onClick={() => setConfirm(tag)}
+                      >
+                        <Trash size={15} />
+                      </button>
+                    </div>
+                    {confirm === tag && (
+                      <Confirm
+                        busy={busy === tag}
+                        action="Remove link"
+                        onCancel={() => setConfirm(null)}
+                        onConfirm={() =>
+                          run(tag, () =>
+                            api(
+                              `/api/edges/${encodeURIComponent(e.id)}/remove`,
+                              {},
+                            ),
+                          )
+                        }
+                      >
+                        New apps will no longer know that {from.name} {e.label}{" "}
+                        {to.name}. Both datasets stay.
+                      </Confirm>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <EdgeForm
+            datasets={datasets}
+            edges={edges}
+            busy={busy === "edge-new"}
+            onAdd={(body) =>
+              run("edge-new", () => api<Edge>("/api/edges", body))
+            }
+          />
+        </section>
+      )}
+
+      {adding && (
+        <AddDialog
+          taken={datasets.map((d) => d.name.toLowerCase())}
+          onClose={() => setAdding(false)}
+          onSaved={async (d) => {
+            await onRefresh();
+            setFresh(d.id);
+            setAdding(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function SourceIcon({ provider }: { provider: Provider }) {
+  switch (provider) {
+    case "genie":
+      return <Sparkles size={17} />;
+    case "snowflake":
+      return <Snowflake size={17} />;
+    case "sheets":
+      return <FileSpreadsheet size={17} />;
+    case "csv":
+      return <FileText size={17} />;
+    case "json":
+      return <FileBraces size={17} />;
+    default:
+      return <AppWindow size={17} />;
+  }
+}
+
+function matchLine(from: Dataset, ff: string, to: Dataset, tf: string) {
+  const targets = new Set(to.rows.map((r) => text(r[tf])));
+  const filled = from.rows.filter((r) => !blank(r[ff]));
+  const hit = filled.filter((r) => targets.has(text(r[ff]))).length;
+  return `${hit} of ${from.rows.length} match`;
+}
+
+function Confirm({
+  children,
+  action,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  children: ReactNode;
+  action: string;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="cx-confirm" role="group" aria-live="polite">
+      <p>{children}</p>
+      <div className="cx-confirm-actions">
+        <button className="cx-btn" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        <button className="cx-danger" onClick={onConfirm} disabled={busy}>
+          {busy ? "Removing…" : action}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Preview({
+  fields,
+  rows,
+  limit = 6,
+}: {
+  fields: string[];
+  rows: DataRow[];
+  limit?: number;
+}) {
+  if (fields.length === 0)
+    return (
+      <p className="cx-preview-empty">
+        Approve at least one field to see what apps will receive.
+      </p>
+    );
+  return (
+    <div className="cx-preview">
+      <div className="cx-table-wrap">
+        <table className="cx-table">
+          <thead>
+            <tr>
+              {fields.map((f) => (
+                <th key={f} scope="col">
+                  {f}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(0, limit).map((r, i) => (
+              <tr key={i}>
+                {fields.map((f) => (
+                  <td key={f} className={blank(r[f]) ? "cx-null" : ""}>
+                    {blank(r[f]) ? "empty" : text(r[f])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="cx-quiet">
+        Showing {Math.min(limit, rows.length)} of {rows.length} records.
+      </p>
+    </div>
+  );
+}
+
+/* ---------- relationship map ---------- */
+
+const NW = 168;
+const NH = 50;
+
+function RelationMap({
+  datasets,
+  edges,
+  hot,
+}: {
+  datasets: Dataset[];
+  edges: Edge[];
+  hot: string | null;
+}) {
+  const W = 776;
+  const H = datasets.length <= 2 ? 150 : datasets.length <= 4 ? 230 : 290;
+  const shown = datasets.slice(0, 12);
+  const pos = new Map<string, { x: number; y: number }>();
+  const n = shown.length;
+  shown.forEach((d, i) => {
+    if (n === 1) pos.set(d.id, { x: W / 2, y: H / 2 });
+    else {
+      const a = Math.PI + (i * 2 * Math.PI) / n;
+      pos.set(d.id, {
+        x: W / 2 + (W / 2 - NW / 2 - 12) * Math.cos(a),
+        y: H / 2 + (H / 2 - NH / 2 - 12) * Math.sin(a),
+      });
+    }
+  });
+  const pairs = new Map<string, number>();
+  const linked = new Set(edges.flatMap((e) => [e.fromId, e.toId]));
+  const summary =
+    edges.length === 0
+      ? `${n} datasets, not linked yet`
+      : `${n} datasets with ${edges.length} links`;
+
+  return (
+    <figure className="cx-map">
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={summary}
+        preserveAspectRatio="xMidYMid meet"
+      >
+        <defs>
+          <marker
+            id="cx-arrow"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0 1 L9 5 L0 9 z" className="cx-arrowhead" />
+          </marker>
+          <marker
+            id="cx-arrow-hot"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0 1 L9 5 L0 9 z" className="cx-arrowhead-hot" />
+          </marker>
+        </defs>
+        {edges.map((e) => {
+          const p = pos.get(e.fromId);
+          const q = pos.get(e.toId);
+          if (!p || !q) return null;
+          const isHot = hot === e.id;
+          const cls = "cx-link" + (isHot ? " cx-link-hot" : "");
+          const label = `${e.fromField} → ${e.toField}`;
+          if (e.fromId === e.toId) {
+            const x = p.x + NW / 2 - 20;
+            const y = p.y - NH / 2;
+            return (
+              <g key={e.id} className={cls}>
+                <path
+                  d={`M${x} ${y} C ${x + 10} ${y - 40}, ${x + 50} ${y - 10}, ${x + 20} ${y + 6}`}
+                  fill="none"
+                  markerEnd={`url(#${isHot ? "cx-arrow-hot" : "cx-arrow"})`}
+                />
+                <text x={x + 30} y={y - 26} className="cx-link-text">
+                  {label}
+                </text>
+              </g>
+            );
+          }
+          const key = [e.fromId, e.toId].sort().join("|");
+          const k = pairs.get(key) ?? 0;
+          pairs.set(key, k + 1);
+          const dx = q.x - p.x;
+          const dy = q.y - p.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const off = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 16;
+          const ox = (-dy / len) * off;
+          const oy = (dx / len) * off;
+          const clip = (sx: number, sy: number) =>
+            Math.min(
+              NW / 2 / Math.max(Math.abs(sx), 1e-6),
+              NH / 2 / Math.max(Math.abs(sy), 1e-6),
+            );
+          const t = clip(dx, dy) + 3 / len;
+          const x1 = p.x + ox + dx * t;
+          const y1 = p.y + oy + dy * t;
+          const x2 = q.x + ox - dx * t;
+          const y2 = q.y + oy - dy * t;
+          return (
+            <g key={e.id} className={cls}>
+              <line
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                markerEnd={`url(#${isHot ? "cx-arrow-hot" : "cx-arrow"})`}
+              />
+              <text
+                x={(x1 + x2) / 2}
+                y={(y1 + y2) / 2 - 6}
+                textAnchor="middle"
+                className="cx-link-text"
+              >
+                {label}
+              </text>
+            </g>
+          );
+        })}
+        {shown.map((d) => {
+          const p = pos.get(d.id)!;
+          const name = d.name.length > 20 ? d.name.slice(0, 19) + "…" : d.name;
+          return (
+            <g
+              key={d.id}
+              className={"cx-node" + (linked.has(d.id) ? "" : " cx-node-alone")}
+              transform={`translate(${p.x - NW / 2} ${p.y - NH / 2})`}
+            >
+              <title>{d.name}</title>
+              <rect width={NW} height={NH} rx={9} />
+              <text x={14} y={21} className="cx-node-name">
+                {name}
+              </text>
+              <text x={14} y={38} className="cx-node-meta">
+                {d.rows.length} records{d.key ? `, key ${d.key}` : ""}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      {datasets.length > shown.length && (
+        <figcaption className="cx-quiet">
+          The map shows the first {shown.length} datasets. Every link is listed
+          below.
+        </figcaption>
+      )}
+      {edges.length === 0 && datasets.length > 1 && (
+        <figcaption className="cx-quiet">
+          No links yet. Add one below so apps can join these datasets.
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
+function EdgeForm({
+  datasets,
+  edges,
+  busy,
+  onAdd,
+}: {
+  datasets: Dataset[];
+  edges: Edge[];
+  busy: boolean;
+  onAdd: (body: Omit<Edge, "id">) => Promise<boolean>;
+}) {
+  const uid = useId();
+  const [fromId, setFromId] = useState("");
+  const [fromField, setFromField] = useState("");
+  const [toId, setToId] = useState("");
+  const [toField, setToField] = useState("");
+  const [label, setLabel] = useState("");
+
+  const from = datasets.find((d) => d.id === fromId);
+  const to = datasets.find((d) => d.id === toId);
+  const targets = useMemo(() => {
+    if (!to) return [];
+    return to.key ? [to.key] : [];
+  }, [to]);
+
+  useEffect(() => {
+    setToField(targets[0] ?? "");
+  }, [targets]);
+
+  const dupe = edges.some(
+    (e) =>
+      e.fromId === fromId &&
+      e.fromField === fromField &&
+      e.toId === toId &&
+      e.toField === toField,
+  );
+  const ready =
+    !!from && !!to && !!fromField && !!toField && label.trim() !== "" && !dupe;
+
+  async function submit(ev: FormEvent) {
+    ev.preventDefault();
+    if (!ready) return;
+    if (
+      await onAdd({ fromId, fromField, toId, toField, label: label.trim() })
+    ) {
+      setFromField("");
+      setLabel("");
+    }
+  }
+
+  return (
+    <form className="cx-edge-form" onSubmit={submit}>
+      <p className="cx-form-title">Add a link</p>
+      <div className="cx-edge-grid">
+        <label className="cx-field">
+          <span className="cx-label">Records in</span>
+          <select
+            className="cx-input"
+            value={fromId}
+            onChange={(e) => {
+              setFromId(e.target.value);
+              setFromField("");
+            }}
+          >
+            <option value="">Choose dataset</option>
+            {datasets.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="cx-field">
+          <span className="cx-label">use the field</span>
+          <select
+            className="cx-input"
+            value={fromField}
+            disabled={!from}
+            onChange={(e) => setFromField(e.target.value)}
+          >
+            <option value="">Choose field</option>
+            {from?.fields.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="cx-field">
+          <span className="cx-label">to point to one record in</span>
+          <select
+            className="cx-input"
+            value={toId}
+            onChange={(e) => setToId(e.target.value)}
+          >
+            <option value="">Choose dataset</option>
+            {datasets.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="cx-field">
+          <span className="cx-label">by its saved key</span>
+          <select
+            className="cx-input"
+            value={toField}
+            disabled={!to || targets.length === 0}
+            onChange={(e) => setToField(e.target.value)}
+          >
+            {targets.length === 0 && (
+              <option value="">Choose a dataset with a key</option>
+            )}
+            {targets.map((f) => (
+              <option key={f} value={f}>
+                {f}
+                {to?.key === f ? " (key)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="cx-edge-foot">
+        <label className="cx-field cx-grow" htmlFor={`${uid}-label`}>
+          <span className="cx-label">What the link means</span>
+          <input
+            id={`${uid}-label`}
+            className="cx-input"
+            value={label}
+            maxLength={60}
+            placeholder={
+              from && to
+                ? `${from.name} belongs to ${to.name}`
+                : "registered for"
+            }
+            onChange={(e) => setLabel(e.target.value)}
+          />
+        </label>
+        <button className="u-primary" type="submit" disabled={!ready || busy}>
+          {busy ? "Linking…" : "Add link"}
+        </button>
+      </div>
+      {to && targets.length === 0 && (
+        <p className="cx-hint-warn">
+          <AlertTriangle size={14} /> {to.name} has no field with a different,
+          non-empty value in every record, so nothing can point to it. Add it
+          again with a unique key.
+        </p>
+      )}
+      {dupe && <p className="cx-hint-warn">This link already exists.</p>}
+      {from && to && fromField && toField && !dupe && (
+        <p className="cx-quiet">
+          {matchLine(from, fromField, to, toField)}: records in {from.name}{" "}
+          whose {fromField} is found in {to.name}.{toField}.
+        </p>
+      )}
+    </form>
+  );
+}
+
+/* ---------- add dialog ---------- */
+
+function Dialog({
+  label,
+  onClose,
+  children,
+}: {
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+    return () => {
+      if (d?.open) d.close();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="cx-dialog"
+      aria-label={label}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      <button className="u-icon cx-close" aria-label="Close" onClick={onClose}>
+        <X size={18} />
+      </button>
+      {children}
+    </dialog>
+  );
+}
+
+function AddDialog({
+  taken,
+  onClose,
+  onSaved,
+}: {
+  taken: string[];
+  onClose: () => void;
+  onSaved: (d: Dataset) => Promise<void>;
+}) {
+  const [source, setSource] = useState<Source | null>(null);
+  const [sample, setSample] = useState<Sample | null>(null);
+
+  return (
+    <Dialog label="Add data" onClose={onClose}>
+      {sample ? (
+        <Review
+          sample={sample}
+          taken={taken}
+          onBack={() => setSample(null)}
+          onSaved={onSaved}
+        />
+      ) : source === "genie" ||
+        source === "snowflake" ||
+        source === "sheets" ? (
+        <Connect
+          provider={source}
+          onBack={() => setSource(null)}
+          onFetched={setSample}
+        />
+      ) : source === "csv" || source === "json" ? (
+        <FileStep
+          kind={source}
+          onBack={() => setSource(null)}
+          onRead={setSample}
+        />
+      ) : (
+        <div className="cx-step">
+          <DialogHead
+            title="Add data"
+            sub="Choose where it comes from. Next you approve the fields apps may read."
+          />
+          <div className="cx-sources">
+            {SOURCES.map((s) => (
+              <button
+                key={s.id}
+                className="cx-source"
+                onClick={() => setSource(s.id)}
+              >
+                <span className="cx-source-icon">{s.icon}</span>
+                <span className="cx-source-text">
+                  <strong>{s.title}</strong>
+                  <span>{s.line}</span>
+                </span>
+                <ArrowRight size={15} className="cx-quiet-icon" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function DialogHead({
+  title,
+  sub,
+  onBack,
+  step,
+}: {
+  title: string;
+  sub: string;
+  onBack?: () => void;
+  step?: string;
+}) {
+  return (
+    <header className="cx-dialog-head">
+      {onBack && (
+        <button type="button" className="cx-back" onClick={onBack}>
+          <ChevronLeft size={15} /> Back
+        </button>
+      )}
+      {step && <span className="cx-step-tag">{step}</span>}
+      <h2 className="cx-dialog-title">{title}</h2>
+      <p className="cx-sub">{sub}</p>
+    </header>
+  );
+}
+
+const CONNECT_COPY: Record<
+  Remote,
+  {
+    title: string;
+    host?: { label: string; hint: string; placeholder: string };
+    resource: { label: string; hint: string; placeholder: string };
+    question: { label: string; hint: string; placeholder: string };
+    token: { label: string; hint: string };
+    note: string;
+  }
+> = {
+  genie: {
+    title: "Ask Databricks Genie",
+    host: {
+      label: "Workspace URL",
+      hint: "The address you open Databricks at.",
+      placeholder: "https://adb-1234567890123456.7.azuredatabricks.net",
+    },
+    resource: {
+      label: "Genie space ID",
+      hint: "In the space URL after /genie/rooms/. You can paste the whole URL.",
+      placeholder: "01ef2a3b4c5d6e7f8a9b0c1d2e3f4a5b",
+    },
+    question: {
+      label: "Question",
+      hint: "Genie starts a new conversation with this question and runs its SQL. It can take up to a minute.",
+      placeholder: "Registrations per team this month",
+    },
+    token: {
+      label: "Access token",
+      hint: "A Databricks personal access token or OAuth token that can use this space.",
+    },
+    note: "This creates a conversation in Genie. Untl imports the answer table and space description for your review.",
+  },
+  snowflake: {
+    title: "Read a Snowflake semantic view",
+    host: {
+      label: "Account host",
+      hint: "Your account address, without https://.",
+      placeholder: "myorg-myaccount.snowflakecomputing.com",
+    },
+    resource: {
+      label: "Semantic view",
+      hint: "Full name: database, schema and view.",
+      placeholder: "ANALYTICS.EVENTS.REGISTRATIONS_VIEW",
+    },
+    question: {
+      label: "Dimensions",
+      hint: "Dimension names from the view, separated by commas. To add metrics, put them after a bar: dimensions | metrics.",
+      placeholder: "teams.team_name, teams.city | registrations.total_people",
+    },
+    token: {
+      label: "OAuth access token",
+      hint: "A short-lived Snowflake OAuth token for a role that can read this view.",
+    },
+    note: "Untl builds the query from these names. You cannot send your own SQL.",
+  },
+  sheets: {
+    title: "Read Google Sheets",
+    resource: {
+      label: "Spreadsheet ID",
+      hint: "The long part of the URL between /d/ and /edit. You can paste the whole URL.",
+      placeholder: "1A2b3C4d5E6f7G8h9I0jKlMnOpQrStUvWxYz",
+    },
+    question: {
+      label: "Range",
+      hint: "An A1 range. The first row must be the column names.",
+      placeholder: "Sheet1!A1:F200",
+    },
+    token: {
+      label: "OAuth access token",
+      hint: "A Google OAuth token with read-only Sheets access.",
+    },
+    note: "Untl reads this one range once.",
+  },
+};
+
+function tidyResource(provider: Remote, v: string): string {
+  const s = v.trim();
+  if (provider === "sheets") {
+    const m = s.match(/\/spreadsheets\/d\/([A-Za-z0-9_-]+)/);
+    return m ? m[1] : s;
+  }
+  if (provider === "genie") {
+    const m = s.match(/\/rooms\/([A-Za-z0-9]+)/);
+    return m ? m[1] : s;
+  }
+  return s;
+}
+
+function tidyHost(provider: Remote, v: string): string {
+  const s = v.trim().replace(/\/+$/, "");
+  if (provider === "snowflake") return s.replace(/^https?:\/\//i, "");
+  if (provider === "genie" && s && !/^https?:\/\//i.test(s))
+    return "https://" + s;
+  return s;
+}
+
+function Connect({
+  provider,
+  onBack,
+  onFetched,
+}: {
+  provider: Remote;
+  onBack: () => void;
+  onFetched: (s: Sample) => void;
+}) {
+  const uid = useId();
+  const copy = CONNECT_COPY[provider];
+  const [host, setHost] = useState("");
+  const [resource, setResource] = useState("");
+  const [question, setQuestion] = useState("");
+  const [token, setToken] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  // The token lives in this component only. Clear it when the step closes.
+  useEffect(() => () => setToken(""), []);
+
+  const ready =
+    (!copy.host || host.trim() !== "") &&
+    resource.trim() !== "" &&
+    question.trim() !== "" &&
+    token.trim() !== "";
+
+  async function submit(ev: FormEvent) {
+    ev.preventDefault();
+    if (!ready || busy) return;
+    const secret = token.trim();
+    setToken("");
+    setShow(false);
+    setBusy(true);
+    setError("");
+    try {
+      const res = tidyResource(provider, resource);
+      const out = await api<ConnectReply>("/api/connect", {
+        provider,
+        host: copy.host ? tidyHost(provider, host) : "",
+        resource: res,
+        question: question.trim(),
+        token: secret,
+      });
+      checkSize(out.fields, out.rows);
+      onFetched({
+        provider,
+        fields: out.fields,
+        rows: out.rows,
+        description: out.description,
+        origin: out.origin || res,
+        name: slug(
+          provider === "snowflake" ? (res.split(".").pop() ?? res) : question,
+        ),
+      });
+    } catch (e) {
+      setError(
+        (e instanceof Error ? e.message : "Could not fetch data.") +
+          " The token was cleared for safety. Paste it again to retry.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const field = (
+    key: "host" | "resource" | "question",
+    value: string,
+    set: (v: string) => void,
+  ) => {
+    const c = copy[key];
+    if (!c) return null;
+    return (
+      <div className="cx-field">
+        <label className="cx-label" htmlFor={`${uid}-${key}`}>
+          {c.label}
+        </label>
+        <input
+          id={`${uid}-${key}`}
+          className="cx-input"
+          value={value}
+          placeholder={c.placeholder}
+          spellCheck={false}
+          autoComplete="off"
+          aria-describedby={`${uid}-${key}-hint`}
+          onChange={(e) => set(e.target.value)}
+        />
+        <p id={`${uid}-${key}-hint`} className="cx-hint">
+          {c.hint}
+        </p>
+      </div>
+    );
+  };
+
+  return (
+    <form className="cx-step" onSubmit={submit} autoComplete="off">
+      <DialogHead
+        title={copy.title}
+        sub={copy.note}
+        onBack={onBack}
+        step="Step 1 of 2"
+      />
+      {field("host", host, setHost)}
+      {field("resource", resource, setResource)}
+      {field("question", question, setQuestion)}
+      <div className="cx-field">
+        <label className="cx-label" htmlFor={`${uid}-token`}>
+          {copy.token.label}
+        </label>
+        <div className="cx-secret">
+          <KeyRound size={15} className="cx-quiet-icon" />
+          <input
+            id={`${uid}-token`}
+            className="cx-input cx-secret-input"
+            type={show ? "text" : "password"}
+            value={token}
+            spellCheck={false}
+            autoComplete="off"
+            data-1p-ignore
+            data-lpignore="true"
+            aria-describedby={`${uid}-token-hint`}
+            onChange={(e) => setToken(e.target.value)}
+          />
+          <button
+            type="button"
+            className="u-icon"
+            aria-label={show ? "Hide token" : "Show token"}
+            onClick={() => setShow(!show)}
+          >
+            {show ? <EyeOff size={15} /> : <Eye size={15} />}
+          </button>
+        </div>
+        <p id={`${uid}-token-hint`} className="cx-hint">
+          {copy.token.hint} It is sent once for this pull, then cleared. Untl
+          never saves it.
+        </p>
+      </div>
+      {error && (
+        <p className="cx-error" role="alert">
+          <AlertTriangle size={15} /> {error}
+        </p>
+      )}
+      <footer className="cx-dialog-foot">
+        <span className="cx-quiet">
+          At most {MAX_RECORDS} records and {MAX_FIELDS} fields.
+        </span>
+        <button className="u-primary" type="submit" disabled={!ready || busy}>
+          {busy ? "Fetching sample…" : "Fetch sample"}
+        </button>
+      </footer>
+    </form>
+  );
+}
+
+function FileStep({
+  kind,
+  onBack,
+  onRead,
+}: {
+  kind: "csv" | "json";
+  onBack: () => void;
+  onRead: (s: Sample) => void;
+}) {
+  const uid = useId();
+  const [paste, setPaste] = useState("");
+  const [drag, setDrag] = useState(false);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+
+  function take(raw: string, origin: string) {
+    setError("");
+    try {
+      const { fields, rows } = kind === "csv" ? parseCsv(raw) : parseJson(raw);
+      checkSize(fields, rows);
+      onRead({
+        provider: kind,
+        fields,
+        rows,
+        description: "",
+        origin,
+        name: slug(origin === "Pasted" ? "" : origin),
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not read this data.");
+    }
+  }
+
+  async function readFile(file: File | undefined) {
+    if (!file) return;
+    if (file.size > MAX_BYTES) {
+      setError("This file is over 5 MB. Trim it and try again.");
+      return;
+    }
+    take(await file.text(), file.name);
+  }
+
+  return (
+    <div className="cx-step">
+      <DialogHead
+        title={kind === "csv" ? "Upload a CSV" : "Add a JSON array"}
+        sub="It is read in this browser. Nothing is sent until you approve fields and save."
+        onBack={onBack}
+        step="Step 1 of 2"
+      />
+      <div
+        className={"cx-drop" + (drag ? " cx-drop-on" : "")}
+        onDragOver={(e: DragEvent) => {
+          e.preventDefault();
+          setDrag(true);
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e: DragEvent) => {
+          e.preventDefault();
+          setDrag(false);
+          void readFile(e.dataTransfer.files[0]);
+        }}
+      >
+        <Upload size={18} className="cx-quiet-icon" />
+        <p>Drop a {kind === "csv" ? ".csv" : ".json"} file here</p>
+        <button
+          type="button"
+          className="cx-btn"
+          onClick={() => input.current?.click()}
+        >
+          Choose file
+        </button>
+        <p className="cx-hint">
+          Up to {MAX_RECORDS} records
+          {kind === "csv" ? ", first row as column names" : ""}.
+        </p>
+        <input
+          ref={input}
+          type="file"
+          className="cx-hidden"
+          accept={kind === "csv" ? ".csv,text/csv" : ".json,application/json"}
+          onChange={(e: ChangeEvent<HTMLInputElement>) => {
+            void readFile(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+      </div>
+      <div className="cx-field">
+        <label className="cx-label" htmlFor={`${uid}-paste`}>
+          Or paste {kind === "csv" ? "CSV" : "JSON"}
+        </label>
+        <textarea
+          id={`${uid}-paste`}
+          className="cx-input cx-textarea"
+          value={paste}
+          spellCheck={false}
+          placeholder={
+            kind === "csv"
+              ? "id,name,city\nT1,Harbor Lights,Chennai"
+              : '[{"id": "T1", "name": "Harbor Lights"}]'
+          }
+          onChange={(e) => setPaste(e.target.value)}
+        />
+      </div>
+      {error && (
+        <p className="cx-error" role="alert">
+          <AlertTriangle size={15} /> {error}
+        </p>
+      )}
+      <footer className="cx-dialog-foot">
+        <span />
+        <button
+          className="u-primary"
+          disabled={paste.trim() === ""}
+          onClick={() => take(paste, "Pasted")}
+        >
+          Read pasted data
+        </button>
+      </footer>
+    </div>
+  );
+}
+
+function Review({
+  sample,
+  taken,
+  onBack,
+  onSaved,
+}: {
+  sample: Sample;
+  taken: string[];
+  onBack: () => void;
+  onSaved: (d: Dataset) => Promise<void>;
+}) {
+  const uid = useId();
+  const [name, setName] = useState(sample.name);
+  const [meaning, setMeaning] = useState(sample.description);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const info = useMemo(
+    () =>
+      sample.fields.map((f) => {
+        const vals: string[] = [];
+        let empty = 0;
+        for (const r of sample.rows) {
+          if (blank(r[f])) empty++;
+          else if (vals.length < 3 && !vals.includes(text(r[f])))
+            vals.push(text(r[f]));
+        }
+        return { f, vals, empty, unique: isUnique(sample.rows, f) };
+      }),
+    [sample],
+  );
+
+  const fields = sample.fields.filter((f) => picked.includes(f));
+  const rows = useMemo(
+    () =>
+      sample.rows
+        .map((r) => {
+          const o: DataRow = {};
+          for (const f of fields) o[f] = r[f] ?? null;
+          return o;
+        })
+        .filter((r) => fields.some((f) => !blank(r[f]))),
+    [sample, picked],
+  );
+  const dropped = sample.rows.length - rows.length;
+  const keyOptions = info.filter((i) => picked.includes(i.f) && i.unique);
+
+  useEffect(() => {
+    if (key && !picked.includes(key)) setKey("");
+  }, [picked, key]);
+
+  const cleanName = name.trim();
+  const nameError =
+    cleanName === ""
+      ? "Give it a name apps can refer to."
+      : taken.includes(cleanName.toLowerCase())
+        ? "A dataset with this name exists. Choose another."
+        : "";
+  const tooMany = fields.length > MAX_FIELDS;
+  const ready =
+    !nameError &&
+    meaning.trim() !== "" &&
+    fields.length > 0 &&
+    !tooMany &&
+    rows.length > 0;
+
+  function toggle(f: string) {
+    setPicked((p) => (p.includes(f) ? p.filter((x) => x !== f) : [...p, f]));
+  }
+
+  async function save(ev: FormEvent) {
+    ev.preventDefault();
+    if (!ready || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const keyOk = key && isUnique(rows, key) ? key : "";
+      const saved = await api<Dataset>("/api/datasets", {
+        name: cleanName,
+        provider: sample.provider,
+        description: meaning.trim(),
+        fields,
+        rows,
+        key: keyOk,
+        origin: sample.origin,
+      });
+      await onSaved(saved);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="cx-step" onSubmit={save}>
+      <DialogHead
+        title="Approve what apps may read"
+        sub={`${sample.rows.length} records and ${sample.fields.length} fields from ${PROVIDER_LABEL[sample.provider]}. Nothing is checked yet: pick only the fields an app needs.`}
+        onBack={onBack}
+        step="Step 2 of 2"
+      />
+
+      <div className="cx-two">
+        <div className="cx-field">
+          <label className="cx-label" htmlFor={`${uid}-name`}>
+            Name
+          </label>
+          <input
+            id={`${uid}-name`}
+            className="cx-input"
+            value={name}
+            maxLength={60}
+            aria-invalid={!!nameError}
+            aria-describedby={`${uid}-name-hint`}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <p
+            id={`${uid}-name-hint`}
+            className={nameError && cleanName ? "cx-hint-warn" : "cx-hint"}
+          >
+            {nameError && cleanName
+              ? nameError
+              : `Apps read it as untl.data["${cleanName || "name"}"].`}
+          </p>
+        </div>
+        <div className="cx-field">
+          <label className="cx-label" htmlFor={`${uid}-key`}>
+            Unique key
+          </label>
+          <select
+            id={`${uid}-key`}
+            className="cx-input"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+          >
+            <option value="">No key</option>
+            {keyOptions.map((i) => (
+              <option key={i.f} value={i.f}>
+                {i.f}
+              </option>
+            ))}
+          </select>
+          <p className="cx-hint">
+            {keyOptions.length
+              ? "One value per record. Other datasets can link to it."
+              : "Approve a field with a different value in every record to use it as a key."}
+          </p>
+        </div>
+      </div>
+
+      <div className="cx-field">
+        <label className="cx-label" htmlFor={`${uid}-meaning`}>
+          What this data means
+        </label>
+        <textarea
+          id={`${uid}-meaning`}
+          className="cx-input cx-textarea cx-textarea-short"
+          value={meaning}
+          maxLength={500}
+          placeholder="One record per person registered for the event, with their team and role."
+          onChange={(e) => setMeaning(e.target.value)}
+        />
+        <p className="cx-hint">
+          Apps are built from this. Say what one record is and anything a reader
+          would misread.
+        </p>
+      </div>
+
+      <fieldset className="cx-fields">
+        <legend className="cx-fields-head">
+          <span className="cx-label">Fields apps may read</span>
+          <span className="cx-quiet">
+            {fields.length} of {sample.fields.length} approved
+            {tooMany && `, max ${MAX_FIELDS}`}
+          </span>
+          <span className="cx-fields-tools">
+            <button
+              type="button"
+              className="u-link"
+              onClick={() => setPicked(sample.fields.slice(0, MAX_FIELDS))}
+            >
+              Select all
+            </button>
+            <button
+              type="button"
+              className="u-link"
+              onClick={() => setPicked([])}
+            >
+              Clear
+            </button>
+          </span>
+        </legend>
+        <ul className="cx-field-list">
+          {info.map((i) => {
+            const on = picked.includes(i.f);
+            return (
+              <li key={i.f}>
+                <label className={"cx-pick" + (on ? " cx-pick-on" : "")}>
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() => toggle(i.f)}
+                  />
+                  <span className="cx-box" aria-hidden>
+                    {on && <Check size={12} />}
+                  </span>
+                  <code className="cx-pick-name">{i.f}</code>
+                  <span className="cx-pick-sample">
+                    {i.vals.length ? i.vals.join(", ") : "all empty"}
+                  </span>
+                  {i.unique && <span className="cx-tag">unique</span>}
+                  {i.empty > 0 && !i.unique && (
+                    <span className="cx-quiet cx-pick-empty">
+                      {i.empty} empty
+                    </span>
+                  )}
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      </fieldset>
+
+      <div>
+        <p className="cx-label">What apps will receive</p>
+        <Preview fields={fields} rows={rows} limit={5} />
+      </div>
+
+      {error && (
+        <p className="cx-error" role="alert">
+          <AlertTriangle size={15} /> {error}
+        </p>
+      )}
+      <footer className="cx-dialog-foot">
+        <span className="cx-quiet">
+          {fields.length === 0
+            ? "Approve at least one field."
+            : `Saves ${rows.length} records with ${fields.length} field${fields.length > 1 ? "s" : ""}${dropped ? `. ${dropped} empty record${dropped > 1 ? "s" : ""} skipped` : ""}.`}
+        </span>
+        <button className="u-primary" type="submit" disabled={!ready || busy}>
+          {busy ? "Saving…" : "Save dataset"}
+        </button>
+      </footer>
+    </form>
+  );
+}

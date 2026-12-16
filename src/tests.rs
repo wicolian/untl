@@ -1,0 +1,503 @@
+use crate::{
+    api::router,
+    db::Database,
+    model::{now, token},
+};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode, header},
+};
+use serde_json::{Value, json};
+use std::{path::PathBuf, time::Duration};
+use tower::ServiceExt;
+
+// Exercise the HTTP boundary and real disk persistence without a listener.
+struct Fixture {
+    path: PathBuf,
+    db: Database,
+    app: Router,
+}
+impl Fixture {
+    fn new() -> Self {
+        let path = PathBuf::from("target")
+            .join(format!("test-{}", token()))
+            .join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        Self {
+            app: router(db.clone(), path.with_extension("dist")),
+            path,
+            db,
+        }
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(self.path.parent().unwrap()).unwrap();
+    }
+}
+async fn call(app: &Router, cookie: &str, path: &str, body: Value) -> (u16, Value, String) {
+    let mut req = if body.is_null() {
+        Request::get(path)
+    } else {
+        Request::post(path)
+    };
+    req = req
+        .header("host", "test.ts.net")
+        .header("origin", "https://test.ts.net")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, cookie);
+    let response = app
+        .clone()
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let code = response.status().as_u16();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .map(|h| h.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let out: Value = serde_json::from_slice(&bytes).unwrap();
+    if code >= 400 {
+        assert!(out["error"].is_string());
+    }
+    (code, out, cookie)
+}
+async fn ok(app: &Router, cookie: &str, path: &str, body: Value) -> Value {
+    let (code, out, _) = call(app, cookie, path, body).await;
+    assert_eq!(code, 200, "{path} returned {out}");
+    out
+}
+async fn signup(app: &Router, name: &str) -> String {
+    let (code, out, cookie) = call(
+        app,
+        "",
+        "/api/signup",
+        json!({"name":name,"email":format!("{name}@example.test"),"password":"test-password"}),
+    )
+    .await;
+    assert_eq!(code, 200, "{out}");
+    assert!(
+        cookie.contains("HttpOnly") && cookie.contains("Secure") && cookie.contains("SameSite=Lax")
+    );
+    cookie.split(';').next().unwrap().into()
+}
+async fn import(app: &Router, cookie: &str) -> Value {
+    let items:Vec<_>=["a","b","c"].into_iter().map(|id|json!({"id":id,"title":format!("Demo {id}"),"team":format!("Team {id}"),"detail":"private notes"})).collect();
+    ok(
+        app,
+        cookie,
+        "/api/sources",
+        json!({"name":"Demos","items":items}),
+    )
+    .await
+}
+fn manifest(source: &Value, kind: &str) -> Value {
+    json!({"manifest":{"version":1,"title":"Showcase","kind":kind,"sourceId":source["id"],
+        "reviewers":if kind=="awards"{vec![]}else{vec!["Ari","Bea"]},
+        "reviewsPerItem":if kind=="review"{2}else{1},"topN":1,
+        "rubric":if kind=="review"{vec!["craft","impact"]}else{vec![]},
+        "deadline":now()+60_000}})
+}
+fn link(run: &Value, index: usize) -> String {
+    format!(
+        "/api/guest/{}",
+        run["guests"][index]["token"].as_str().unwrap()
+    )
+}
+fn action(run: &Value, action: &str) -> String {
+    format!("/api/runs/{}/{action}", run["id"].as_str().unwrap())
+}
+fn vote(id: &str) -> Value {
+    json!({"itemId":id,"scores":[4,5]})
+}
+
+#[tokio::test]
+async fn workspace_sessions_survive_reopen_and_revoke_on_logout() {
+    let f = Fixture::new();
+    let a = &f.app;
+    assert_eq!(call(a, "", "/api/state", Value::Null).await.0, 401);
+    let first = signup(a, "owner").await;
+    let second = signup(a, "other").await;
+    let source = import(a, &first).await;
+    let spec = manifest(&source, "review");
+    let run = ok(a, &first, "/api/runs", spec.clone()).await;
+    assert_eq!(call(a, &second, "/api/runs", spec).await.0, 404);
+    assert_eq!(
+        call(a, &second, &action(&run, "close"), json!({})).await.0,
+        404
+    );
+    let state = ok(a, &second, "/api/state", Value::Null).await;
+    assert_eq!(state["sources"], json!([]));
+    assert_eq!(state["runs"], json!([]));
+    let reopened = router(
+        Database::open(f.path.clone()).unwrap(),
+        f.path.with_extension("dist"),
+    );
+    let saved = ok(&reopened, &first, "/api/state", Value::Null).await;
+    assert_eq!(saved["runs"][0], run);
+    ok(&reopened, &first, "/api/logout", json!({})).await;
+    assert_eq!(call(a, &first, "/api/state", Value::Null).await.0, 401);
+    let mut login = json!({"email":"OWNER@example.test","password":"wrong-password"});
+    assert_eq!(call(a, "", "/api/login", login.clone()).await.0, 401);
+    login["password"] = json!("test-password");
+    let (code, back, cookie) = call(a, "", "/api/login", login).await;
+    assert_eq!(code, 200);
+    assert_eq!(back, saved);
+    assert!(!cookie.starts_with(&first));
+}
+
+#[tokio::test]
+async fn replacement_preserves_scores_and_awards_only_use_completed_ranked_items() {
+    let f = Fixture::new();
+    let a = &f.app;
+    let c = signup(a, "judge").await;
+    let source = import(a, &c).await;
+    assert_eq!(
+        call(a, &c, "/api/runs", manifest(&source, "awards"))
+            .await
+            .0,
+        400
+    );
+    let spec = manifest(&source, "review");
+    let mut duplicate = spec.clone();
+    duplicate["manifest"]["reviewers"] = json!(["Ari", " ari "]);
+    assert_eq!(call(a, &c, "/api/runs", duplicate).await.0, 400);
+    let run = ok(a, &c, "/api/runs", spec).await;
+    let ari = link(&run, 0);
+    let bea = link(&run, 1);
+    assert_eq!(
+        call(a, "", &ari, json!({"itemId":"a","scores":[1,6]}))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        call(a, "", &ari, json!({"itemId":"a","scores":[1]}))
+            .await
+            .0,
+        400
+    );
+    let guest = ok(a, "", &ari, vote("a")).await;
+    assert_eq!(guest["done"], 1);
+    assert_eq!(call(a, "", &ari, vote("a")).await.0, 409);
+    let changed = ok(
+        a,
+        &c,
+        &action(&run, "replace"),
+        json!({"name":"Ari","replacement":"Cal"}),
+    )
+    .await;
+    assert_eq!(call(a, "", &ari, Value::Null).await.0, 410);
+    assert_eq!(call(a, "", &ari, vote("b")).await.0, 410);
+    let cal = link(&changed, 1);
+    let pending = ok(a, "", &cal, Value::Null).await;
+    assert_eq!(pending["total"], 2);
+    assert_eq!(pending["items"][0]["id"], "b");
+    assert_eq!(call(a, "", &cal, vote("a")).await.0, 404);
+    ok(a, "", &cal, vote("b")).await;
+    for id in ["a", "b", "c"] {
+        ok(a, "", &bea, vote(id)).await;
+    }
+    let closed = ok(a, &c, &action(&run, "close"), json!({})).await;
+    assert_eq!(closed["done"], 5);
+    assert_eq!(closed["total"], 6);
+    assert_eq!(closed["results"][0]["score"], 4.5);
+    assert_eq!(closed["results"][0]["rank"], 1);
+    assert_eq!(closed["results"][1]["rank"], 1);
+    assert_eq!(closed["results"][2]["rank"], Value::Null);
+    assert_eq!(call(a, "", &cal, vote("c")).await.0, 410);
+    let state = ok(a, &c, "/api/state", Value::Null).await;
+    let derived = &state["sources"][0];
+    assert_eq!(derived["id"], closed["resultSourceId"]);
+    assert_eq!(derived["items"].as_array().unwrap().len(), 2);
+    assert!(!derived.to_string().contains("private notes"));
+    assert_ne!(derived["items"][0]["id"], "a");
+    let awards = ok(a, &c, "/api/runs", manifest(derived, "awards")).await;
+    assert_eq!(awards["guests"].as_array().unwrap().len(), 1);
+    let cert = link(&awards, 0);
+    let view = ok(a, "", &cert, Value::Null).await;
+    assert_eq!(
+        view,
+        json!({"title":"Showcase","name":"Team a","kind":"awards","deadline":awards["manifest"]["deadline"],
+        "rubric":[],"done":0,"total":1,"items":[derived["items"][0]],"closed":false})
+    );
+    assert_eq!(view["items"][0]["detail"], "Rank #1");
+    let receipt = ok(
+        a,
+        "",
+        &cert,
+        json!({"itemId":view["items"][0]["id"],"scores":[]}),
+    )
+    .await;
+    assert_eq!(receipt["closed"], true);
+    assert_eq!(receipt["items"], json!([]));
+    assert_eq!(call(a, "", &cert, Value::Null).await.0, 410);
+}
+
+#[tokio::test]
+async fn checkin_counts_a_race_once_and_closes_on_last_item() {
+    let f = Fixture::new();
+    let a = &f.app;
+    let c = signup(a, "staff").await;
+    let run = ok(
+        a,
+        &c,
+        "/api/runs",
+        manifest(&import(a, &c).await, "checkin"),
+    )
+    .await;
+    let first = link(&run, 0);
+    let second = link(&run, 1);
+    assert_eq!(call(a, "", &first, vote("a")).await.0, 400);
+    let check = |id: &str| json!({"itemId":id,"scores":[]});
+    let (left, right) = tokio::join!(
+        call(a, "", &first, check("a")),
+        call(a, "", &second, check("a"))
+    );
+    let mut codes = [left.0, right.0];
+    codes.sort();
+    assert_eq!(codes, [200, 409]);
+    let guest = ok(a, "", &second, check("b")).await;
+    assert_eq!(guest["done"], 2);
+    assert_eq!(guest["items"][0]["id"], "c");
+    assert_eq!(ok(a, "", &first, check("c")).await["closed"], true);
+    let state = ok(a, &c, "/api/state", Value::Null).await;
+    assert_eq!(state["runs"][0]["done"], 3);
+    assert_eq!(state["runs"][0]["status"], "closed");
+    assert_eq!(state["sources"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn idle_sweep_persists_expiry_without_an_http_request() {
+    let f = Fixture::new();
+    let a = &f.app;
+    let c = signup(a, "idle").await;
+    let mut spec = manifest(&import(a, &c).await, "review");
+    spec["manifest"]["deadline"] = json!(now() + 1000);
+    spec["manifest"]["reviewsPerItem"] = json!(1);
+    let run = ok(a, &c, "/api/runs", spec).await;
+    let guest = link(&run, 0);
+    assert_eq!(call(a, "", &guest, vote("b")).await.0, 404);
+    ok(a, "", &guest, vote("a")).await;
+    let until = now() + 1200;
+    let extended = ok(a, &c, &action(&run, "extend"), json!({"deadline":until})).await;
+    assert_eq!(extended["manifest"]["deadline"], until);
+    let sweep = tokio::spawn(f.db.clone().sweep());
+    // Observe independently, since the normal router also expires due runs on access.
+    let observer = rusqlite::Connection::open(&f.path).unwrap();
+    let mut poll = tokio::time::interval(Duration::from_millis(100));
+    tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            poll.tick().await;
+            let count: i64 = observer
+                .query_row("SELECT count(*) FROM grants", [], |row| row.get(0))
+                .unwrap();
+            if count == 0 {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    sweep.abort();
+    assert!(now() >= until);
+    let state = ok(a, &c, "/api/state", Value::Null).await;
+    assert_eq!(state["runs"][0]["closedAt"], until);
+    assert_eq!(state["runs"][0]["reason"], "expired");
+    assert_eq!(state["sources"][0]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(call(a, "", &guest, vote("c")).await.0, 410);
+    assert_eq!(
+        call(
+            a,
+            &c,
+            &action(&run, "extend"),
+            json!({"deadline":now()+60_000})
+        )
+        .await
+        .0,
+        410
+    );
+}
+
+#[tokio::test]
+async fn reject_cross_origin_and_private_paths() {
+    let f = Fixture::new();
+    let req = Request::post("/api/signup")
+        .header("host", "test.ts.net")
+        .header("origin", "https://other.ts.net")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        f.app.clone().oneshot(req).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let dist = f.path.with_extension("dist");
+    std::fs::create_dir_all(dist.join("assets")).unwrap();
+    std::fs::write(dist.join("index.html"), "application").unwrap();
+    std::fs::write(dist.join("assets/main.js"), "javascript").unwrap();
+    std::os::unix::fs::symlink(
+        f.path.canonicalize().unwrap(),
+        dist.join("assets/private.js"),
+    )
+    .unwrap();
+    for (path, expected) in [
+        ("/", "application"),
+        ("/g/recipient", "application"),
+        ("/assets/main.js", "javascript"),
+    ] {
+        let req = Request::get(path).body(Body::empty()).unwrap();
+        let response = f.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(to_bytes(response.into_body(), 256).await.unwrap(), expected);
+    }
+    for path in [
+        "/assets/private.js",
+        "/.untl/state.sqlite3",
+        "/assets/../index.html",
+        "/assets/%2e%2e/Cargo.toml",
+        "/api/missing",
+    ] {
+        let req = Request::get(path).body(Body::empty()).unwrap();
+        assert_eq!(
+            f.app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+}
+
+#[tokio::test]
+async fn late_submission_triggers_closure_even_without_the_sweeper() {
+    let f = Fixture::new();
+    let app = &f.app;
+    let owner = signup(app, "deadline").await;
+    let mut spec = manifest(&import(app, &owner).await, "review");
+    let deadline = now() + 1000;
+    spec["manifest"]["deadline"] = json!(deadline);
+    spec["manifest"]["reviewsPerItem"] = json!(1);
+    let review = ok(app, &owner, "/api/runs", spec).await;
+    let first = link(&review, 0);
+    let second = link(&review, 1);
+    ok(app, "", &first, json!({"itemId":"a", "scores":[2,3]})).await;
+    ok(app, "", &second, vote("b")).await;
+    // Wait for the actual wall-clock boundary used by a persisted deadline.
+    while now() < deadline {
+        tokio::time::sleep(Duration::from_millis((deadline - now()).max(1) as u64)).await;
+    }
+    assert_eq!(call(app, "", &first, vote("c")).await.0, 410);
+    let state = ok(app, &owner, "/api/state", Value::Null).await;
+    assert_eq!(state["sources"].as_array().unwrap().len(), 2);
+    let source = &state["sources"][0];
+    assert_eq!(source["items"][0]["title"], "Demo b");
+    assert_eq!(source["items"][1]["detail"], "Rank #2");
+    let mut awards = manifest(source, "awards");
+    awards["manifest"]["topN"] = json!(2);
+    let awards = ok(app, &owner, "/api/runs", awards).await;
+    let recipient = link(&awards, 0);
+    let certificate = ok(app, "", &recipient, Value::Null).await;
+    assert_eq!(certificate["items"], json!([source["items"][0]]));
+    let accept = |index: usize| json!({"itemId":source["items"][index]["id"],"scores":[]});
+    assert_eq!(call(app, "", &recipient, accept(1)).await.0, 404);
+    let receipt = ok(app, "", &recipient, accept(0)).await;
+    assert_eq!(receipt["closed"], true);
+    assert_eq!(receipt["items"], json!([]));
+    let other = ok(app, "", &link(&awards, 1), Value::Null).await;
+    assert_eq!(other["items"], json!([source["items"][1]]));
+}
+
+#[tokio::test]
+async fn custom_app_is_a_scoped_snapshot_with_conflict_checked_shared_state() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let c = signup(a, "operations").await;
+    let other = signup(a, "other").await;
+    let source=ok(a,&c,"/api/datasets",json!({"provider":"json","name":"work","fields":["area","notes"],"rows":[{"area":"Design","notes":"Only for management"}]})).await;
+    let body = json!({"selection":[{"id":source["id"],"fields":["area"]}],"deadline":now()+60000,"html":"<!doctype html><html><title>Staffing</title><body></body></html>\n","title":"Staffing"});
+    assert_ne!(call(a, &other, "/api/apps", body.clone()).await.0, 200);
+    let live = ok(a, &c, "/api/apps", body).await;
+    let access = format!("/api/share/{}", live["token"].as_str().unwrap());
+    let private = format!("/api/apps/{}", live["id"].as_str().unwrap());
+    assert_eq!(call(a, &other, &private, Value::Null).await.0, 404);
+    ok(
+        a,
+        &c,
+        &format!("/api/datasets/{}/remove", source["id"].as_str().unwrap()),
+        json!({}),
+    )
+    .await;
+    let visible = ok(a, "", &access, Value::Null).await;
+    assert_eq!(visible["data"], json!({"work":[{"area":"Design"}]}));
+    assert!(visible.get("token").is_none());
+    let update = json!({"version":0,"state":{"seats":5}});
+    assert_eq!(ok(a, "", &access, update.clone()).await["version"], 1);
+    assert_eq!(
+        call(a, "", &access, json!({"version":0,"state":{"seats":4}}))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(a, &other, &format!("{private}/close"), json!({}))
+            .await
+            .0,
+        404
+    );
+    ok(a, &c, &format!("{private}/close"), json!({})).await;
+    assert_eq!(call(a, "", &access, Value::Null).await.0, 410);
+    assert_eq!(call(a, "", &access, update).await.0, 410);
+    assert_eq!(
+        ok(a, &c, &private, Value::Null).await["state"],
+        json!({"seats":5})
+    );
+}
+
+#[tokio::test]
+async fn provider_operations_require_a_workspace_and_never_echo_credentials() {
+    let fx = Fixture::new();
+    let app = &fx.app;
+    let c = signup(app, "private").await;
+    for (endpoint, body) in [
+        (
+            "/api/connect",
+            json!({"provider":"genie","host":"not-a-workspace","resource":"abc","question":"How many?","token":"fixture-never-return"}),
+        ),
+        (
+            "/api/generate",
+            json!({"provider":"unsupported","model":"fake","selection":[],"prompt":"Make a counter","key":"fixture-never-return"}),
+        ),
+    ] {
+        assert_eq!(call(app, "", endpoint, body.clone()).await.0, 401);
+        let (code, result, _) = call(app, &c, endpoint, body).await;
+        assert_eq!(code, 400);
+        assert!(!result.to_string().contains("fixture-never-return"));
+    }
+}
+
+#[tokio::test]
+async fn saved_skill_reuses_code_without_connecting_the_original_data_or_credentials() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "design").await;
+    let other = signup(a, "sales").await;
+    let body =
+        json!({"title":"Counter","html":"<!doctype html><html><title>Counter</title></html>"});
+    let mut extra = body.clone();
+    extra["state"] = json!({"count":8});
+    assert_eq!(call(a, &owner, "/api/skills", extra).await.0, 422);
+    let skill = ok(a, &owner, "/api/skills", body.clone()).await;
+    let path = format!("/api/skills/{}", skill["id"].as_str().unwrap());
+    assert_eq!(ok(a, &owner, &path, Value::Null).await, body);
+    assert_eq!(call(a, &other, &path, Value::Null).await.0, 404);
+    assert_eq!(
+        ok(a, &other, "/api/context", Value::Null).await["skills"],
+        json!([])
+    );
+    assert_eq!(
+        ok(a, &owner, "/api/context", Value::Null).await["skills"],
+        json!([skill])
+    );
+    ok(a, &owner, &format!("{path}/remove"), json!({})).await;
+    assert_eq!(call(a, &owner, &path, Value::Null).await.0, 404);
+}

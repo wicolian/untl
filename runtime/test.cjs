@@ -1,0 +1,189 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { memoryStore } = require('./local');
+const { createHandler, handler } = require(process.env.RUNTIME_TEST_ROOT + '/index.js');
+
+const start = 1_800_000_000_000, deadline = start + 60000;
+const id = '1'.repeat(64), token = '2'.repeat(64);
+const share = '/api/share/' + token;
+const app = {
+  id, token, title: 'Poll', html: '<h1>Poll</h1>', createdAt: start, deadline,
+  version: 0, state: {}, server: '', data: { A: [{ n: 3 }], B: [{}, {}] }, links: [{ label: 'team' }],
+};
+const read = { op: 'read', id }, close = { op: 'close', id };
+const action = (version = 0, input = {}) => http(share + '/action', { input, version });
+function http(rawPath, body) {
+  return {
+    version: '2.0', requestContext: { http: { method: body ? 'POST' : 'GET' } },
+    rawPath, body: JSON.stringify(body),
+  };
+}
+async function setup(server = '') {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  assert.deepEqual(await run({ op: 'deploy', app: { ...app, server } }), { ok: true, result: { id, version: 0 } });
+  return { run, store, advance: time => { now = time; } };
+}
+function body(response, status = 200) {
+  assert.equal(response.statusCode, status);
+  if (status !== 200) assert.deepEqual(Object.keys(JSON.parse(response.body)), ['error']);
+  return JSON.parse(response.body);
+}
+
+test('only direct control can deploy and close, with no grant or code in guest responses', async () => {
+  const { run, store } = await setup('function handle(){throw "private source"}');
+  for (const event of [
+    { ...close, ...http('/api/apps/' + id + '/close', close) },
+    { ...close, requestContext: null },
+    { ...http(share, { op: 'deploy', app }), ...close },
+    { ...close, ...http('/control', { op: 'read', id }) },
+  ]) assert.ok((await run(event)).statusCode >= 400);
+  for (const collision of [{ id: '3'.repeat(64) }, { token: '4'.repeat(64) }]) {
+    assert.equal((await run({ op: 'deploy', app: { ...app, ...collision } })).status, 409);
+  }
+  assert.equal(JSON.stringify(store.read(id)).includes(token), false);
+  const { server, token: omitted, ...visible } = app;
+  assert.deepEqual(body(await run(http(share))), { ...visible, closedAt: null, serverEnabled: true });
+  body(await run(http('/api/share/' + id)), 410);
+  body(await run(http(share, { state: {}, version: 0 })), 403);
+  body(await run(action()), 422);
+  assert.deepEqual(body(await run(http(share + '/status'))), { closed: false, version: 0 });
+});
+
+test('the zip serves the actual guest shell and its assets only', async () => {
+  const { run } = await setup();
+  const page = await run(http('/a/' + token));
+  assert.equal(page.statusCode, 200);
+  assert.equal(page.body, readFileSync('../web/dist/index.html', 'utf8'));
+  assert.equal(page.headers['referrer-policy'], 'no-referrer');
+  for (const [, url] of page.body.matchAll(/(?:src|href)="(\/[^"]+)"/g)) {
+    const response = await handler(http(url));
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(Buffer.from(response.body, 'base64'), readFileSync('../web/dist' + url));
+  }
+  for (const path of ['/', '/index.html', '/assets/../index.js', '/fonts/%2e%2e/index.js', '/assets/test.js.map']) {
+    body(await handler(http(path)), 404);
+  }
+  body(await handler(http('/mark.svg', {})), 405);
+});
+
+test('legacy saves accept binary HTTP payloads and the default engine counts every snapshot row', async () => {
+  const { run } = await setup();
+  const state = { note: 'café' };
+  const save = http(share, { version: 0, state });
+  save.body = Buffer.from(save.body).toString('base64');
+  save.isBase64Encoded = true;
+  assert.deepEqual(body(await run(save)), { version: 1 });
+  body(await run(save), 409);
+  assert.deepEqual(body(await run(action(1))), { state, version: 2, output: { count: 3 } });
+  assert.deepEqual((await run(read)).result, { state, version: 2, deadline, closedAt: null });
+});
+
+test('each action runs in a fresh QuickJS context with JSON arguments and no host bindings', async () => {
+  const { run } = await setup(`function handle(input,state,data,links) {
+    globalThis.calls = (globalThis.calls || 0) + 1;
+    return {
+      state: { n: (state.n || 0) + input.delta + data.A[0].n },
+      output: [calls, links[0].label, typeof process, typeof require, typeof fetch, typeof console]
+    };
+  }`);
+  for (const version of [0, 1]) {
+    assert.deepEqual(body(await run(action(version, { delta: 2 }))), {
+      version: version + 1, state: { n: (version + 1) * 5 },
+      output: [1, 'team', 'undefined', 'undefined', 'undefined', 'undefined'],
+    });
+  }
+});
+
+test('failed, asynchronous, non-JSON and over-budget reducers never commit or echo guest errors', async () => {
+  for (const source of [
+    'async function handle(){return {state:{},output:1}}',
+    'function handle(){throw Error("private detail")}',
+    'function handle(){return {state:{n:Infinity},output:1}}',
+    'function handle(){return {state:{},output:undefined}}',
+    'function handle(){while(true){}}',
+    'function handle(){return {state:{},output:"x".repeat(24000000)}}',
+  ]) {
+    const { run } = await setup(source);
+    const response = await run(action());
+    body(response, 422);
+    assert.doesNotMatch(response.body, /private detail/);
+    assert.equal((await run(read)).result.version, 0);
+  }
+});
+
+test('concurrent actions at the same version have one winner, even after both read', async () => {
+  const { run } = await setup('function handle(i){return {state:i,output:i.vote}}');
+  const responses = await Promise.all(['A', 'B'].map(vote => run(action(0, { vote }))));
+  assert.deepEqual(responses.map(r => r.statusCode).sort(), [200, 409]);
+  const winner = body(responses.find(r => r.statusCode === 200));
+  assert.deepEqual((await run(read)).result.state, { vote: winner.output });
+});
+
+test('close wins over an in-flight commit, strips the snapshot and preserves the last state', async () => {
+  const { run, advance, store } = await setup();
+  body(await run(http(share, { version: 0, state: { n: 2 } })));
+  const save = store.save;
+  store.save = async (...args) => {
+    await run(close);
+    return save(...args);
+  };
+  body(await run(action(1)), 410);
+  advance(start + 100);
+  const final = { ok: true, result: { closedAt: start, state: { n: 2 }, version: 1, deadline } };
+  assert.deepEqual(await run(close), final);
+  assert.deepEqual(await run(read), final);
+  assert.equal(store.read(id).snapshot, undefined);
+  assert.equal(store.read(id).grant, undefined);
+  body(await run(http(share)), 410);
+});
+
+test('deadline during a reducer prevents save and all guest reads before sweep', async () => {
+  const { run, advance, store } = await setup();
+  store.allowAction = () => { advance(deadline); return true; };
+  body(await run(action()), 410);
+  for (const request of [http('/a/' + token), http(share), http(share + '/status'), action(), http(share, { state: {}, version: 0 })]) {
+    body(await run(request), 410);
+  }
+  assert.deepEqual((await run(read)).result, { state: {}, version: 0, closedAt: null, deadline });
+  advance(deadline + 5000);
+  assert.equal((await run(close)).result.closedAt, deadline);
+});
+
+test('reject invalid requests, excessive UTF-8 bytes and throttled actions without writing', async () => {
+  const { run, store } = await setup();
+  for (const payload of [{ state: [], version: 0 }, { state: {}, version: -1 }, { state: {}, version: 0, op: 'close' }]) {
+    body(await run(http(share, payload)), 400);
+  }
+  body(await run({ ...action(), body: '{' }), 400);
+  body(await run(http(share, { state: { text: '€'.repeat(22000) }, version: 0 })), 413);
+  assert.equal((await run({ op: 'deploy', app: { ...app, html: 'x'.repeat(350000) } })).status, 413);
+  store.allowAction = () => false;
+  body(await run(action()), 429);
+  assert.equal((await run(read)).result.version, 0);
+});
+
+test('expired browser navigation keeps 410 and gives the guest an HTML exit page', async () => {
+  const {run, advance} = await setup();
+  advance(deadline);
+  const result = await run({...http('/a/' + token), headers: {accept:'text/html,application/xhtml+xml'}});
+  assert.equal(result.statusCode, 410);
+  assert.match(result.headers['content-type'], /^text\/html/);
+  assert.equal(result.body.includes(token), false);
+  assert.equal(result.body.includes(app.html), false);
+});
+
+test('a broken generated action fails before a guest grant exists', async () => {
+  const run = createHandler(memoryStore(), () => start);
+  const deploy = server => run({ op:'deploy', app:{ ...app, server } });
+  for (const source of ['function handle(){}</html>', 'const handle=0']) {
+    assert.equal((await deploy(source)).status, 422);
+    body(await run(http(share)), 410);
+  }
+  assert.equal((await deploy('function handle(i,s){return {state:s,output:42}}')).ok,true);
+  assert.equal(body(await run(action())).output,42);
+});
