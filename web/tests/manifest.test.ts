@@ -183,3 +183,26 @@ test("app output offers flat result collections for reuse without flattening unr
     [{ name: "orders", rows }],
   );
 });
+
+test("a closed app can reuse its namespaced signoffs separately from other state", () => {
+  const rows = [
+    { PR: "#8", change: "Studio signup" },
+    { PR: "#10", change: "Idle app closeout" },
+    { PR: "#11", change: "Worker inbox" },
+  ];
+  assert.deepEqual(
+    resultTables({
+      releaseChecklist: {
+        signoffs: rows,
+        settings: { private: true },
+        mixed: [{ PR: "#8" }, { change: "Worker inbox" }],
+        prototype: { hidden: rows },
+      },
+      "releaseChecklist.signoffs": [{ other: true }],
+    }),
+    [
+      { name: "releaseChecklist.signoffs (2)", rows },
+      { name: "releaseChecklist.signoffs", rows: [{ other: true }] },
+    ],
+  );
+});
