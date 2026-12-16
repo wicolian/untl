@@ -28,6 +28,8 @@ Supply the following settings to the process or use an untracked local `.env` wi
 
 For a repeatable job, save a skill with a unique name in the web workspace. Run `/untl use skill "Stock check" for 2 hours`. The approval references the exact saved version. A missing or ambiguous name fails without spending inference. For a built-in example, use `@Untl create seat booking for 20 minutes`. Other requests go to Nexus Auto. Put the duration last, or specify `until YYYY-MM-DD HH:MM UTC`. The default is one day. Approval must happen within 30 minutes and before the deadline.
 
+For synced product views, review the version beside each source on the approval card. A refresh that changes a version, or disconnecting a selected product view, invalidates a pending request. Send a new request to review the current view. Repeating a sync with the same revision leaves the card valid. An app that is already live keeps its original snapshot.
+
 Pairing is personal. Selected fields are reused on every request until you unlink or pair again. Use public-safe demo data only. Outside the private pilot, approving a slash command posts its link in the channel.
 
 | Variable | Needed | Meaning |

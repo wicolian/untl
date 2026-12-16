@@ -10,9 +10,10 @@ use crate::{
 };
 use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use subtle::ConstantTimeEq;
 type Reply = Outcome<Json<Value>>;
 
@@ -87,12 +88,53 @@ struct Event {
     request_id: String,
     text: String,
 }
+// A retry must read the revision seen on the first plan. Pairing only
+// determines which fields are permitted, not which revision was reviewed.
+#[derive(Serialize, Deserialize)]
+struct ReviewedData {
+    selection: Value,
+    versions: BTreeMap<String, i64>,
+}
+impl ReviewedData {
+    fn capture(db: &Connection, owner: i64, selection: Value) -> Outcome<Self> {
+        let fields: Vec<Selection> = serde_json::from_value(selection.clone())?;
+        let versions = crate::products::versions(db, owner, &fields)?
+            .into_iter()
+            .collect();
+        Ok(Self {
+            selection,
+            versions,
+        })
+    }
+    fn read(raw: &str) -> Outcome<Self> {
+        let stored: Value = serde_json::from_str(raw)?;
+        // Older requests stored a bare selection. They can proceed only if
+        // the selected sources are still static.
+        if stored.is_array() {
+            return Ok(Self {
+                selection: stored,
+                versions: BTreeMap::new(),
+            });
+        }
+        Ok(serde_json::from_value(stored)?)
+    }
+}
+fn stale_card(e: &Event) -> Value {
+    let mut card = response(
+        e,
+        "failed",
+        "The product data changed. Send a new request to review the latest data.",
+    );
+    card["requiresNewRequest"] = json!(true);
+    card
+}
+
 enum Next {
     Respond(Value),
     Publish {
         owner: i64,
         prompt: String,
-        scope: Value,
+        scope: ReviewedData,
         deadline: i64,
     },
     Existing {
@@ -167,17 +209,28 @@ fn booking(prompt: &str) -> bool {
             ]
         )
 }
-fn plan(e: &Event, deadline: i64, prompt: &str, meta: &Value, saved: bool) -> Value {
+fn plan(
+    e: &Event,
+    deadline: i64,
+    prompt: &str,
+    meta: &Value,
+    saved: bool,
+    fields: &[Selection],
+    versions: &BTreeMap<String, i64>,
+) -> Value {
     let datasets = meta["datasets"].as_array().into_iter().flatten();
     let labels = datasets
-        .map(|d| {
+        .zip(fields)
+        .map(|(d, selection)| {
             let name = d["name"].as_str().unwrap_or_default();
             let short: String = name.chars().take(24).collect();
-            format!(
-                "{} ({} fields)",
-                short,
-                d["fields"].as_array().map_or(0, Vec::len)
-            )
+            let count = selection.fields.len();
+            let plural = if count == 1 { "" } else { "s" };
+            let version = versions
+                .get(&selection.id)
+                .map(|v| format!(", version {v}"))
+                .unwrap_or_default();
+            format!("{short} ({count} field{plural}{version})")
         })
         .collect::<Vec<_>>();
     let data = if labels.is_empty() {
@@ -224,9 +277,10 @@ fn decide(db: &Connection, now: i64, e: &Event) -> Outcome<Next> {
             return Err(Error::bad("Use a request up to 1600 characters."));
         }
         let deadline = duration::deadline(prompt, now)?;
+        let binding = ReviewedData::capture(db, user, selection.clone())?;
         let inserted=db.execute("INSERT INTO slack_requests(team,request,channel,actor,owner,prompt,selection,deadline,status,created)
    VALUES(?,?,?,?,?,?,?,?,'pending',?) ON CONFLICT(team,request) DO NOTHING",
-   params![e.team,e.request_id,e.channel,e.user,user,prompt,selection.to_string(),deadline,now])?;
+   params![e.team,e.request_id,e.channel,e.user,user,prompt,serde_json::to_string(&binding)?,deadline,now])?;
         if inserted == 1
             && let Some(name) = named_skill(prompt)?
         {
@@ -275,6 +329,9 @@ fn decide(db: &Connection, now: i64, e: &Event) -> Outcome<Next> {
         )?;
         return Ok(Next::Respond(response(e, "closed", "Request closed.")));
     }
+    if status == "stale" {
+        return Ok(Next::Respond(stale_card(e)));
+    }
     if status != "pending" {
         return Ok(Next::Respond(response(
             e,
@@ -287,12 +344,21 @@ fn decide(db: &Connection, now: i64, e: &Event) -> Outcome<Next> {
             },
         )));
     }
-    if serde_json::from_str::<Value>(&raw)? != selection {
+    let reviewed = ReviewedData::read(&raw)?;
+    if reviewed.selection != selection {
         return Err(Error::bad(
             "Your selected data changed. Make a new request.",
         ));
     }
     let fields: Vec<Selection> = serde_json::from_value(selection.clone())?;
+    let current = crate::products::versions(db, user, &fields)?;
+    if reviewed.versions != current.into_iter().collect() {
+        db.execute(
+            "UPDATE slack_requests SET status='stale',prompt='' WHERE team=? AND request=?",
+            params![e.team, e.request_id],
+        )?;
+        return Ok(Next::Respond(stale_card(e)));
+    }
     let meta = context::describe(db, user, &fields)?;
     if e.op == "prepare" {
         return Ok(Next::Respond(
@@ -310,6 +376,8 @@ fn decide(db: &Connection, now: i64, e: &Event) -> Outcome<Next> {
             &text,
             &meta,
             named_skill(&text)?.is_some(),
+            &fields,
+            &reviewed.versions,
         )));
     }
     if cloud::origin().is_none() {
@@ -324,7 +392,7 @@ fn decide(db: &Connection, now: i64, e: &Event) -> Outcome<Next> {
     Ok(Next::Publish {
         owner: user,
         prompt: text,
-        scope: selection,
+        scope: reviewed,
         deadline,
     })
 }
@@ -334,10 +402,10 @@ async fn build(
     e: &Event,
     user: i64,
     prompt: String,
-    scope: Value,
+    scope: ReviewedData,
     deadline: i64,
 ) -> Outcome<Value> {
-    let selected: Vec<Selection> = serde_json::from_value(scope.clone())?;
+    let selected: Vec<Selection> = serde_json::from_value(scope.selection.clone())?;
     let sel = selected.clone();
     let meta = db
         .transact(move |conn, _| context::describe(conn, user, &sel))
@@ -369,7 +437,7 @@ async fn build(
     let ev = e.clone();
     db.transact(move |conn, _| {
         let (who, still) = pairing::resolve(conn, &ev.team, &ev.user)?;
-        if user != who || scope != still {
+        if user != who || scope.selection != still {
             return Err(Error::bad("Slack connection changed."));
         }
         let valid: bool = conn.query_row(
@@ -388,7 +456,7 @@ async fn build(
         db,
         user,
         apps::Launch {
-            product_versions: None,
+            product_versions: Some(scope.versions),
             title,
             html,
             server,
@@ -499,6 +567,9 @@ async fn hosted(mut e: Event) -> Reply {
     if e.op == "approve" {
         e.op = "prepare".into();
         let plan = hosted_call(&e).await?;
+        if plan["status"] == "failed" {
+            return Ok(Json(plan));
+        }
         if plan["generate"] == true {
             let prompt = plan["prompt"]
                 .as_str()
@@ -639,5 +710,66 @@ mod tests {
         ] {
             assert!(duration::deadline(bad, t).is_err())
         }
+    }
+    #[test]
+    fn a_product_refresh_requires_a_fresh_request_even_when_the_fields_match() {
+        let db = Connection::open_in_memory().unwrap();
+        init(&db).unwrap();
+        context::init(&db).unwrap();
+        let t = 1_800_000_000_000;
+        let id = crate::model::token();
+        db.execute(
+            "INSERT INTO products(id,owner,name,spec,digest,expires,feedback,version)
+            VALUES(?,1,'Stock','{}',X'00',?,0,1)",
+            params![id, t + 60_000],
+        )
+        .unwrap();
+        let refresh = |qty: i64| {
+            context::save_dataset(
+                &db,
+                1,
+                json!({"name":"Stock","provider":"product","fields":["qty"],
+                "rows":[{"qty":qty}]}),
+                t,
+                Some(&id),
+            )
+            .unwrap();
+        };
+        refresh(18);
+        let fields = json!([{"id":id,"fields":["qty"]}]);
+        let code = pairing::issue(&db, 1, fields.clone(), t).unwrap();
+        decide(&db, t, &event("U1", "link", code["code"].as_str().unwrap())).unwrap();
+        let ask = |op: &str, request: &str| {
+            let mut e = event("U1", op, "Display the available stock");
+            e.request_id = request.into();
+            let Next::Respond(v) = decide(&db, t + 1, &e).unwrap() else {
+                panic!("Expected a card")
+            };
+            v
+        };
+        for request in ["pending", "building", "replayed", "legacy"] {
+            assert_eq!(ask("plan", request)["status"], "pending");
+        }
+        assert_eq!(ask("prepare", "building")["generate"], true);
+        db.execute(
+            "UPDATE slack_requests SET selection=? WHERE request='legacy'",
+            [fields.to_string()],
+        )
+        .unwrap();
+        refresh(23);
+        db.execute("UPDATE products SET version=2 WHERE id=?", [&id])
+            .unwrap();
+        for (op, request) in [
+            ("prepare", "pending"),
+            ("approve", "building"),
+            ("plan", "replayed"),
+            ("prepare", "legacy"),
+        ] {
+            let card = ask(op, request);
+            assert_eq!(card["status"], "failed", "{op}");
+            assert!(card.get("generate").is_none());
+        }
+        assert_eq!(ask("plan", "fresh")["status"], "pending");
+        assert_eq!(ask("prepare", "fresh")["generate"], true);
     }
 }
