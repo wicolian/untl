@@ -93,3 +93,60 @@ test('the stdio contract routes stand-in calls without forwarding credentials to
   assert.equal(bad.result.isError, true);
   assert.equal(requests.length, 6);
 });
+
+test('coordinated clients send claim receipts separately from the recorded outcome', async (t) => {
+  const before = process.env;
+  process.env = {
+    ...before,
+    UNTL_AGENT_TOKEN: 'synthetic',
+    UNTL_OPERATOR_URL: 'https://operator.example',
+  };
+  t.after(() => {
+    process.env = before;
+  });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push([
+      new URL(url).pathname,
+      options.body ? JSON.parse(options.body) : undefined,
+    ]);
+    return Response.json(
+      options.method === 'GET' ? { items: [] } : { id: 's1' },
+    );
+  });
+  const event = {
+    eventId: 'pr-4',
+    summary: 'Read patch',
+    outcome: 'Checked',
+    inputTokens: 0,
+    outputTokens: 0,
+    costMicros: 0,
+  };
+  const messages = [
+    { id: 1, method: 'tools/list' },
+    call(2, 'enqueue', {
+      id: 's1',
+      eventId: 'pr-4',
+      instruction: 'Read patch',
+    }),
+    call(3, 'inbox', { id: 's1' }),
+    call(4, 'claim', { id: 's1', eventId: 'pr-4', worker: 'A' }),
+    call(5, 'complete', { id: 's1', claimId: 'lease', ...event }),
+    call(6, 'complete', { id: 's1', ...event }),
+  ];
+  const result = [];
+  await serve(
+    Readable.from(
+      messages.map((m) => JSON.stringify({ ...m, jsonrpc: '2.0' }) + '\n'),
+    ),
+    { write: (s) => result.push(JSON.parse(s)) },
+    { inbox: true },
+  );
+  assert(result[0].result.tools.some((t) => t.name === 'untl_claim'));
+  assert.deepEqual(
+    requests.map((r) => r[0]),
+    ['inbox', 'inbox', 'claim', 'complete'].map((p) => '/api/standins/s1/' + p),
+  );
+  assert.deepEqual(requests[3][1], { claimId: 'lease', event });
+  assert.equal(result.at(-1).result.isError, true);
+});

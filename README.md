@@ -19,6 +19,8 @@ Open the loopback address on port 4317. Each local account owns one workspace. T
 
 Open **Stand-ins** to reserve a slot for a temporary job. Record the gap, deadline and optional run limit. Give your [CLI or MCP client](agent/README.md) a short-lived token under **Connect an agent**. The agent does the work, then submits the result with a stable event ID. Duplicate delivery counts once. A stand-in retires on the goal, the deadline or manual handback. Restarting creates a new scorecard and keeps earlier revisions.
 
+When multiple agents share a job, use the [inbox](agent/README.md#coordinate-workers-with-an-inbox) to claim each input before execution. A replacement can claim it when the first attempt expires. Check the downstream service for earlier side effects before retrying.
+
 The account can have one active stand-in per slot. The slot is a name, not permission to write to a third-party system. Vendor recovery signals, direct GitHub checks and subscription changes require separate integrations. Only report comparison results when an independent reference exists.
 
 ## Three ways to start
