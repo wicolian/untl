@@ -1,3 +1,4 @@
+mod rehearsal;
 // New cloud apps execute server actions in AWS. Existing local apps retain their original grants.
 use crate::{
     api::{Error, Outcome, owner},
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 type Reply = Outcome<Json<Value>>;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
+    rehearsal::init(conn)?;
     crate::assignments::init(conn)?;
     crate::sheets::init(conn)?;
     crate::agent::init(conn)?;
@@ -48,6 +50,7 @@ pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
 }
 pub fn routes() -> Router<Database> {
     Router::new()
+        .merge(rehearsal::routes())
         .merge(crate::assignments::routes())
         .merge(crate::sheets::routes())
         .route("/api/context", get(workspace))
@@ -161,6 +164,8 @@ async fn generate(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Launch {
+    #[serde(default)]
+    pub checks: Option<Vec<String>>,
     #[serde(default, rename = "accessPlan")]
     pub access_plan: Option<Value>,
     #[serde(default, rename = "embedOrigin")]
@@ -180,43 +185,26 @@ async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Laun
 }
 
 pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> {
-    label(&input.title)?;
-    generator::check(&input.html)?;
-    if input.server.len() > 32_000 {
-        return Err(Error::bad("Keep the action under 32 KB."));
-    }
     let remote = crate::cloud::origin().is_some();
-    if !remote && !input.server.is_empty() {
-        return Err(Error::bad("Server actions need a configured AWS runtime."));
+    if !remote
+        && (!input.server.is_empty() || input.checks.is_some() || input.access_plan.is_some())
+    {
+        return Err(Error::bad(
+            "Server actions, checked launches and assigned access require a configured cloud runtime.",
+        ));
     }
+    let (mut launch, versions, input, evidence) = db
+        .transact(move |conn, now| {
+            let prepared = rehearsal::prepare(conn, user, now, &input)?;
+            let evidence = input
+                .checks
+                .as_ref()
+                .map(|ids| prepared.approve(conn, user, now, ids))
+                .transpose()?;
+            Ok((prepared.app, prepared.versions, input, evidence))
+        })
+        .await?;
     let access_plan = input.access_plan;
-    if input.embed_origin.is_some() && access_plan.is_none() {
-        return Err(Error::bad("Assign recipients before enabling embeds."));
-    }
-    if access_plan.is_some() && !remote {
-        return Err(Error::bad("Assigned access requires the cloud runtime."));
-    }
-    let selection = input.selection;
-    let (mut launch,versions,access_plan)=db.transact(move|conn,now|{
-        if input.deadline<=now || input.deadline>now+365*86_400_000{return Err(Error::bad("Choose an end time within the next year."))}
-        let snap=context::project(conn,user,&selection)?;
-        if snap.to_string().len()>5_000_000{return Err(Error::bad("Reduce the selected data to under 5 MB."))}
-        let versions=crate::products::versions(conn,user,&selection)?;
-        if let Some(expected)=input.product_versions &&
-          expected!=versions.iter().cloned().collect() {
-            return Err(Error::conflict("A product view changed. Refresh the attached data and review the new preview before launching."));
-        }
-        let assignments=access_plan.as_ref().map(|plan|crate::scope::project(conn,user,&selection,plan,now,input.deadline)).transpose()?;
-        let mut payload=json!({"id":token(),"token":token(),"createdAt":now,"deadline":input.deadline,
-        "title":input.title.trim(),"html":input.html,"version":0,"state":{},"data":snap["data"],"links":snap["links"]});
-        if let Some(slots)=assignments {
-            payload["data"]=json!({});
-            payload["links"]=json!([]);
-            payload["assignments"]=slots;
-            if let Some(origin)=input.embed_origin{payload["embedOrigin"]=json!(origin);}
-        }
-        Ok((payload,versions,access_plan))
-    }).await?;
     let ident = launch["id"]
         .as_str()
         .ok_or_else(Error::internal)?
@@ -229,6 +217,7 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
     let id = ident.clone();
     let saved=db.transact(move|conn,_|{
       let mut snap=json!({"data":launch["data"].take(),"links":launch["links"].take()});
+      if let Some(proof)=evidence{snap["verification"]=proof;}
       let mut initial=json!({});
       if let Some(plan)=access_plan {
         // No local public grant or unsliced snapshot for assigned deployments.
@@ -283,6 +272,9 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     value["links"] = snapshot["links"].take();
     value["state"] = serde_json::from_str(&r.get::<_, String>(8)?)?;
     if user.is_some() {
+        if snapshot["verification"].is_object() {
+            value["verification"] = snapshot["verification"].take();
+        }
         if snapshot["accessPlan"].is_object() {
             value["accessPlan"] = snapshot["accessPlan"].take();
             value["embedOrigin"] = snapshot["embedOrigin"].take();

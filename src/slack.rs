@@ -456,6 +456,7 @@ async fn build(
         db,
         user,
         apps::Launch {
+            checks: None,
             access_plan: None,
             embed_origin: None,
             product_versions: Some(scope.versions),

@@ -38,6 +38,12 @@ impl Error {
     pub fn bad(message: &'static str) -> Self {
         Self(StatusCode::BAD_REQUEST, message)
     }
+    pub fn invalid_action() -> Self {
+        Self(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The action failed or returned an invalid result. Check the input or repair the action.",
+        )
+    }
     pub fn conflict(message: &'static str) -> Self {
         Self(StatusCode::CONFLICT, message)
     }

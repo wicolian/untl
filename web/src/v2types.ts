@@ -74,6 +74,11 @@ export type AppRun = AppSummary &
     state: SharedState;
     token?: string;
     view?: string;
+    verification?: {
+      revision: string;
+      approvedAt: number;
+      checks: { compared: boolean }[];
+    };
     embedOrigin?: string;
     accessPlan?: import("./Assignments").AccessPlan;
     // Owner reads only. Guests get serverEnabled, never the source.

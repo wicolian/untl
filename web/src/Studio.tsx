@@ -1,3 +1,4 @@
+import Rehearsal, { type Candidate } from "./Rehearsal";
 import { SheetDelivery } from "./SheetDelivery";
 import "./sheets.css";
 import {
@@ -674,7 +675,9 @@ export function Studio({
       (access.plan !== null
         ? !embedHost || !!hostOrigin(embedHost)
         : allowPublic));
-  async function publish() {
+  const [trial, test] = useState<Candidate>();
+  const requiresTest = context.runtime === "aws" && !!draft?.server?.trim();
+  async function publish(preview = false) {
     if (!draft || busy || !canLaunch) return;
     work("Launching…");
     fail("");
@@ -706,7 +709,7 @@ export function Studio({
           }
         }
       }
-      const app = await api<AppRun>("/api/apps", {
+      const candidate = {
         selection: launchSelection,
         productVersions: layout
           ? Object.fromEntries(
@@ -728,8 +731,12 @@ export function Studio({
         html: draft.html,
         server: draft.server?.trim() || "",
         deadline: +new Date(deadline),
-      });
-      launch(app);
+      };
+      if (preview || requiresTest) {
+        test(candidate);
+        return;
+      }
+      launch(await api<AppRun>("/api/apps", candidate));
     } catch (e) {
       if (
         e instanceof ApiError &&
@@ -1195,6 +1202,16 @@ export function Studio({
           </div>
         </Modal>
       )}
+      {trial && (
+        <Rehearsal
+          original={trial}
+          config={config}
+          provider={active}
+          canRepair={!layout && !needsKey}
+          onBack={() => test(undefined)}
+          launch={launch}
+        />
+      )}
       {modal === "publish" && draft && (
         <Modal title="Launch this app" close={() => open(null)}>
           <strong>{draft.title}</strong>
@@ -1292,6 +1309,17 @@ export function Studio({
             <button className="u-link" onClick={() => open(null)}>
               Keep editing
             </button>
+            {!requiresTest && context.runtime === "aws" && !outdated && (
+              <button
+                className="studio-tool"
+                disabled={
+                  !!busy || !canLaunch || !(+new Date(deadline) > Date.now())
+                }
+                onClick={() => void publish(true)}
+              >
+                Preview privately
+              </button>
+            )}
             <button
               className="u-primary"
               disabled={
@@ -1312,10 +1340,15 @@ export function Studio({
                         work("");
                       }
                     }
-                  : publish
+                  : () => void publish()
               }
             >
-              {busy || (outdated ? "Review latest data" : "Launch app")}
+              {busy ||
+                (outdated
+                  ? "Review latest data"
+                  : requiresTest
+                    ? "Test before launch"
+                    : "Launch app")}
             </button>
           </div>
         </Modal>
@@ -1749,6 +1782,15 @@ export function CustomApp({
             ? "Closed " + date(app.closedAt!)
             : "Access ends " + date(app.deadline)}
         </span>
+        {!guest && app.verification && (
+          <span title="The owner reviewed this version before launch. Only the tested examples were checked.">
+            {app.verification.checks.length}{" "}
+            {app.verification.checks.length === 1 ? "view" : "views"} reviewed
+            {app.verification.checks.every((c) => c.compared)
+              ? " · Replay matched"
+              : ""}
+          </span>
+        )}
         <span role="status">
           {message ||
             (app.accessPlan

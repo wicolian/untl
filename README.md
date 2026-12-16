@@ -35,6 +35,16 @@ In **Stand-ins → Worker activity**, queue a task for a connected worker and in
 
 After attaching data, choose **Component view** to have Nexus or your own provider arrange a review queue, comparison, summary and searchable table. Untl renders a validated layout with local shadcn/ui components. Change themes and reuse a saved skill without another model call. [Try a layout without AI and see the supported bindings](web/src/ui/README.md).
 
+## Test a version before sharing
+
+Choose **Launch** and set the audience, fields, embed origin and end time. In cloud Studio, choose **Test before launch** for a server action or **Preview privately** for a browser-only app. Switch between desktop and phone widths. Check the rows and fields for each person. The preview shows the selected data, so share your screen only with people allowed to see it.
+
+For a server action, try up to three steps in the preview or enter sample JSON. The private runtime starts from empty state on each run. It accepts object state and an object result without an explicit failure. **Replay and compare** checks the structure and values of each output and state against the first run. This checks repeatability on your examples. You decide whether the answers are right.
+
+If the action fails to execute, a configured provider can propose one repair to custom server code per rehearsal. It receives the action source and a general failure description. Keep sensitive values out of the source. Untl reruns the failed sequence and checks earlier successful steps before showing the proposal. Review both versions. Applying a repair clears all approvals, and you can restore the original.
+
+Confirm each view and approve the launch. A check lasts up to 15 minutes. Changing code, data, access, host or deadline requires a fresh check. The owner keeps a summary with hashes of test inputs and results. The live app starts empty. Direct API and Slack launches can still run without a checked review.
+
 ## Give people separate records
 
 To put the review inside your own product, see [Embed an assigned miniapp](sdk/README.md#embed-an-assigned-miniapp-in-your-product).
