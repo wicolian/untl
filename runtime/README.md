@@ -30,3 +30,14 @@ The default reducer returns `{"state":{},"output":{"count":2}}` for this input. 
 - A save conditions on the active grant, deadline and version. Time is sampled immediately before the database request. A write already in transit can finish across the deadline. The handler checks the time again before returning the result.
 - State is limited to 64,000 UTF-8 bytes. The serialized state and snapshot together have a 350,000-byte budget including 512 bytes reserved for metadata. JSON bodies and engine replies are bounded at 132,000 bytes. Nesting is limited to 100 levels.
 - Each reducer has a fresh QuickJS runtime with a 16 MiB heap, 320 KiB stack, 300 ms execution deadline and a 3.5 second outer worker timeout. The runtime provides no host bindings or module loader. A grant allows 30 action attempts per fixed 10-second window, in addition to the gateway throttle.
+
+## Assigned apps
+
+An assigned deployment includes a nonempty `app.assignments` array and empty top-level data, links and state. Each entry supplies a stable slot `id`, a `label`, a verified account identifier `member`, a `deadline` within the app lifetime, and the slot's projected `data` and `links`. Both identifiers are lowercase 64-character hexadecimal strings. The operator must project the rows and links before deployment. HTML and server source are common to all slots and must contain no private participant data. An assigned deployment's token cannot open a guest route.
+
+Use direct IAM invocation for both operations below. The operator verifies the signed-in account before calling the runtime and derives the member identifier itself.
+
+- `participant` takes `id`, `member` and a `method` of `read`, `status`, `save` or `action`. Writes include a `body` object with the slot's `version` and either `state` or `input`. Responses use the guest DTO scoped to that slot. Action limits apply separately to each member.
+- `access` takes the organizer's app `id`, global `version`, target `slot`, `deadline` and `member`. Set `member` to null to revoke access. A new member starts with empty state, and the previous entry moves to owner history. Extending the same member keeps their state. Revoke or replace an account's previous assignment before moving it to another slot.
+
+Owner `read`, `access` and `close` return the global version and combined state with `assignments` and `history`. The 64,000-byte state limit applies to the entire archive, including metadata and history. Slot writes condition on the global version and can merge across unrelated writes without rerunning a reducer. Closing the app removes all projections and keeps the owner archive subject to the existing TTL.

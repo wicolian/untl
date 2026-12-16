@@ -7,6 +7,7 @@ const { dynamo } = require('./dynamo');
 const { reduce, preflight } = require('./sandbox');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
+const identity = value => hex(value) && value === value.toLowerCase();
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const epoch = value => Number.isSafeInteger(value) && value >= 0;
 const grantKey = token => 'grant:' + createHash('sha256').update(token).digest('hex');
@@ -52,6 +53,25 @@ function encodeState(state, snapshot) {
     413, 'App exceeds 350 KB.');
   return text;
 }
+function assignedDeployment(app, now) {
+  check(Array.isArray(app.assignments) && app.assignments.length > 0 &&
+    !Object.keys(app.data).length && !app.links.length && object(app.state) && !Object.keys(app.state).length);
+  const members = new Set(), projections = {}, assignments = [];
+  for (const slot of app.assignments) {
+    check(object(slot));
+    const { id, member, label, deadline, data, links } = slot;
+    check(identity(id) && identity(member) && !members.has(member) && !Object.hasOwn(projections, id) &&
+      typeof label === 'string' && label.trim() && epoch(deadline) &&
+      deadline > Math.max(now, app.createdAt) && deadline <= app.deadline &&
+      object(data) && Object.values(data).every(Array.isArray) && Array.isArray(links));
+    members.add(member);
+    projections[id] = { data, links };
+    assignments.push({ id, member, label, deadline, state: {}, revoked: false, version: 0 });
+  }
+  validate(projections);
+  return { projections, state: { assignments, history: [] } };
+}
+
 function deployment(app, now) {
   check(object(app) && hex(app.id) && hex(app.token) && app.id !== app.token &&
     typeof app.title === 'string' && typeof app.html === 'string' &&
@@ -60,9 +80,12 @@ function deployment(app, now) {
     app.version === 0 && typeof app.server === 'string');
   const { id, title, html, createdAt, deadline, data, links, server } = app;
   validate({ data, links });
-  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server });
-  return { id, deadline, grant: grantKey(app.token), snapshot,
-    state: encodeState(app.state, snapshot), closedAt: null, version: 0 };
+  const assigned = Object.hasOwn(app, 'assignments') ? assignedDeployment(app, now) : null;
+  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server, projections: assigned?.projections });
+  // Private grants can never match the public grant: digest, even with the original token.
+  const grant = (assigned ? 'private:' : '') + grantKey(app.token);
+  return { id, deadline, grant, snapshot,
+    state: encodeState(assigned ? assigned.state : app.state, snapshot), closedAt: null, version: 0 };
 }
 
 function requestBody(event, field) {
@@ -76,6 +99,9 @@ function requestBody(event, field) {
   } catch {
     throw new Failure(400, 'Invalid JSON.');
   }
+  return validateBody(body, field);
+}
+function validateBody(body, field) {
   check(object(body) && Object.keys(body).length === 2 && object(body[field]) && epoch(body.version));
   validate(body);
   return body;
@@ -104,6 +130,30 @@ async function serve(root, file) {
   };
 }
 
+function ownerResult(app) {
+  const { state, version, closedAt, deadline } = app;
+  return { state: JSON.parse(state), version, closedAt, deadline };
+}
+
+function privateState(app, now) {
+  check(app && app.closedAt === null && app.deadline > now, 410, 'This app has closed.');
+  check(app.grant.startsWith('private:'), 403, 'No assignment for this account.');
+  return JSON.parse(app.state);
+}
+
+function assignment(app, member, now) {
+  const archive = privateState(app, now);
+  const slot = archive.assignments.find(s => s.member === member && !s.revoked);
+  if (!slot) {
+    const known = archive.assignments.some(s => s.member === member) || archive.history.some(s => s.member === member);
+    throw known ? new Failure(410, 'This assignment has ended.') : new Failure(403, 'No assignment for this account.');
+  }
+  check(slot.deadline > now, 410, 'This assignment has ended.');
+  return { slot, archive };
+}
+
+const conflict = 'Another viewer saved changes. Reload before editing.';
+
 function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static')) {
   async function control(event) {
     check(object(event));
@@ -120,14 +170,115 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(await store.create(app), 409, 'App or grant already exists.');
       return { id: app.id, version: 0 };
     }
-    check((event.op === 'read' || event.op === 'close') && hex(event.id));
+    check(['read', 'close', 'participant', 'access'].includes(event.op) && hex(event.id));
+    if (event.op === 'participant') {
+      check(identity(event.member) && ['read', 'status', 'save', 'action'].includes(event.method));
+      if (event.method === 'read' || event.method === 'status') check(event.body == null);
+    }
     let app = await store.read(event.id);
     check(app, 404, 'App not found.');
+    if (event.op === 'participant') return participate(app, event);
+    if (event.op === 'access') return access(app, event);
     if (event.op === 'close' && app.closedAt === null) {
       app = await store.close(app.id, Math.min(clock(), app.deadline));
     }
-    const { state, version, closedAt, deadline } = app;
-    return { state: JSON.parse(state), version, closedAt, deadline };
+    return ownerResult(app);
+  }
+
+  async function access(app, event) {
+    const { member, deadline, version } = event;
+    check(identity(event.slot) && (member === null || identity(member)) && epoch(version) &&
+      epoch(deadline) && deadline <= app.deadline);
+    const now = clock();
+    const archive = privateState(app, now);
+    check(version === app.version, 409, conflict);
+    const slot = archive.assignments.find(s => s.id === event.slot);
+    check(slot, 404, 'Assignment not found.');
+    if (member === null) {
+      slot.revoked = true;
+    } else {
+      check(deadline > now);
+      check(!archive.assignments.some(s => s !== slot && !s.revoked && s.member === member),
+        409, 'This account already has an assignment.');
+      if (member !== slot.member) {
+        archive.history.push({ ...slot, revoked: true });
+        slot.state = {};
+        slot.member = member;
+      }
+      // Forms carry only a member and a version. A move must invalidate every
+      // previous form for this member, including ones from a different slot.
+      for (const prior of [...archive.assignments, ...archive.history]) {
+        if (prior.member === member) slot.version = Math.max(slot.version, prior.version);
+      }
+      slot.revoked = false;
+      slot.deadline = deadline;
+    }
+    slot.version++;
+    const state = encodeState(archive, app.snapshot);
+    const commitTime = clock();
+    check(slot.revoked || slot.deadline > commitTime, 410, 'This assignment has ended.');
+    if (!await store.save(app, state, commitTime)) {
+      privateState(await store.read(app.id), clock());
+      throw new Failure(409, conflict);
+    }
+    return ownerResult({ ...app, state, version: version + 1 });
+  }
+
+  async function participate(app, { member, method, body }) {
+    const { slot } = assignment(app, member, clock());
+    if (method === 'status') return { closed: false, version: slot.version };
+    const { projections, title, html, createdAt, server } = JSON.parse(app.snapshot);
+    const { data, links } = projections[slot.id];
+    if (method === 'read') return { id: app.id, title, html, createdAt, data, links, state: slot.state,
+      deadline: slot.deadline, version: slot.version, closedAt: null, serverEnabled: !!server };
+
+    const action = method === 'action';
+    check(action || !server, 403, 'Use an action to update this app.');
+    validateBody(body, action ? 'input' : 'state');
+    check(Buffer.byteLength(JSON.stringify(body)) <= 132_000, 413, 'Request too large.');
+    check(body.version === slot.version, 409, conflict);
+    const result = await update(app.id, app.grant + ':' + member, server, body, slot.state, data, links);
+    check(object(result.state), 400, 'State must be an object.');
+
+    // Another slot may have committed while the reducer ran. Merge only this
+    // result into the latest archive, never rerun code or cross a slot change.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { slot: current, archive } = assignment(app, member, clock());
+      check(current.id === slot.id && current.version === slot.version, 409, conflict);
+      current.state = result.state;
+      current.version++;
+      const state = encodeState(archive, app.snapshot);
+      const now = clock();
+      check(current.deadline > now, 410, 'This assignment has ended.');
+      if (await store.save(app, state, now)) {
+        check(current.deadline > clock(), 410, 'This assignment has ended.');
+        return action ? { ...result, version: current.version } : { version: current.version };
+      }
+      app = await store.read(app.id);
+    }
+    assignment(app, member, clock());
+    throw new Failure(409, conflict);
+  }
+
+  async function update(id, grant, server, body, current, data, links) {
+    let state = body.state, output;
+    if (body.input) {
+      // One-time proofs are hashed at the runtime boundary. The reducer never receives the raw code.
+      let input = body.input;
+      if (Object.hasOwn(input, '_untlProof')) {
+        const code = input._untlProof;
+        check(typeof code === 'string' && /^[a-f0-9]{32}$/.test(code), 400, 'Use a 32-character cancellation code.');
+        input = { ...input, _untlProof: createHash('sha256').update(id + ':' + code).digest('hex') };
+      }
+      check(await store.allowAction(grant, clock()), 429, 'Too many actions. Try again shortly.');
+      try {
+        ({ state, output } = await reduce(server, input, current, data, links));
+        validate(output);
+      } catch {
+        throw new Failure(422, 'The app could not complete this action.');
+      }
+    }
+    return { state, output };
   }
 
   async function guest(event) {
@@ -175,29 +326,14 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
 
     check(action || !server, 403, 'Use an action to update this app.');
     const body = requestBody(event, action ? 'input' : 'state');
-    check(body.version === app.version, 409, 'Another viewer saved changes. Reload before editing.');
-    let state = body.state, output;
-    if (action) {
-      // One-time proofs are hashed at the runtime boundary. The reducer never receives the raw code.
-      if (Object.hasOwn(body.input, '_untlProof')) {
-        const code=body.input._untlProof;
-        check(typeof code==='string' && /^[a-f0-9]{32}$/.test(code),400,'Use a 32-character cancellation code.');
-        body.input._untlProof=createHash('sha256').update(id+':'+code).digest('hex');
-      }
-      check(await store.allowAction(grant, clock()), 429, 'Too many actions. Try again shortly.');
-      try {
-        ({ state, output } = await reduce(server, body.input, current, data, links));
-        validate(output);
-      } catch {
-        throw new Failure(422, 'The app could not complete this action.');
-      }
-    }
+    check(body.version === app.version, 409, conflict);
+    const { state, output } = await update(id, grant, server, body, current, data, links);
     const text = encodeState(state, app.snapshot);
     const now = clock();
     active(app, grant, now);
     if (!await store.save(app, text, now)) {
       active(await store.read(id), grant, clock());
-      throw new Failure(409, 'Another viewer saved changes. Reload before editing.');
+      throw new Failure(409, conflict);
     }
     active(app, grant, clock());
     const version = app.version + 1;
@@ -228,7 +364,9 @@ p{opacity:.76}
 <main><strong>Untl</strong><h1>This link has closed.</h1>
 <p>You can close this tab. If you still need access, ask the organizer for a new link.</p></main></html>` };
       }
-      return http ? json(status, { error: message }) : { ok: false, status, error: message };
+      if (http) return json(status, { error: message });
+      if (event?.op === 'participant' || event?.op === 'access') return { ok: false, status, error: message, message };
+      return { ok: false, status, error: message };
     }
   };
 }

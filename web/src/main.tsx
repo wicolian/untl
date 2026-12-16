@@ -130,6 +130,55 @@ function Dialog({
     </dialog>
   );
 }
+const assignmentRoute = /^participate\/([a-f0-9]{64})$/;
+function AccountId({ close }: { close: () => void }) {
+  const [value, show] = useState("");
+  const [error, fail] = useState("");
+  const [copied, done] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    api<{ id: string }>("/api/identity", {})
+      .then(({ id }) => {
+        if (!disposed) show(id);
+      })
+      .catch((e) => {
+        if (!disposed) fail(errMsg(e));
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+  return (
+    <Dialog label="Your Account ID" close={close}>
+      <h2>Your Account ID</h2>
+      <p>
+        Send this ID directly to the organizer so they can assign you records.
+        Open their link while signed in to this account.
+      </p>
+      {value && (
+        <input
+          aria-label="Account ID"
+          readOnly
+          value={value}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      )}
+      {error && <p role="alert">{error}</p>}
+      <button
+        className="u-primary"
+        disabled={!value}
+        onClick={() =>
+          navigator.clipboard
+            .writeText(value)
+            .then(() => done(true))
+            .catch(() => fail("Select the ID and copy it manually."))
+        }
+      >
+        {copied ? "Copied" : "Copy Account ID"}
+      </button>
+    </Dialog>
+  );
+}
 function Workspace({
   state,
   refresh,
@@ -147,6 +196,7 @@ function Workspace({
     model: "",
     key: "",
   });
+  const [identity, showIdentity] = useState(false);
   const [settings, showSettings] = useState(false);
   const [agent, showAgent] = useState(false);
   const [slack, showSlack] = useState(false);
@@ -458,8 +508,19 @@ function Workspace({
                   : page === "plan" && plan
                     ? "Review plan"
                     : "New app";
+  const participant = page.match(assignmentRoute)?.[1];
+  if (participant)
+    return (
+      <main className="assigned-screen">
+        <button className="u-link" onClick={() => go("apps")}>
+          Back to my workspace
+        </button>
+        <CustomApp key={participant} id={participant} guest participant />
+      </main>
+    );
   return (
     <div className="workspace">
+      {identity && <AccountId close={() => showIdentity(false)} />}
       {menu && (
         <button
           aria-label="Close navigation"
@@ -541,7 +602,16 @@ function Workspace({
           <span>{user.name[0].toUpperCase()}</span>
           <div>
             {user.name}
-            <small>{isDemo ? "24-hour demo" : "Personal workspace"}</small>
+            {extra?.runtime === "aws" && !isDemo ? (
+              <button
+                className="u-link account-id"
+                onClick={() => showIdentity(true)}
+              >
+                Account ID
+              </button>
+            ) : (
+              <small>{isDemo ? "24-hour demo" : "Personal workspace"}</small>
+            )}
           </div>
           <button
             className="u-icon"
@@ -1243,7 +1313,8 @@ function Root() {
   const change = (s: State | null) => {
     version.current++;
     set(s);
-    history.replaceState(null, "", location.pathname);
+    if (!s || !assignmentRoute.test(location.hash.slice(1)))
+      history.replaceState(null, "", location.pathname);
   };
   if (!state) return <Account onReady={change} />;
   return (

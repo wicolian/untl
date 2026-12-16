@@ -51,7 +51,7 @@ pub fn deployment(conn: &Connection, id: &str) -> Outcome<Option<(String, String
         .optional()?)
 }
 
-async fn call(body: Value) -> Outcome<Value> {
+pub(crate) async fn call(body: Value) -> Outcome<Value> {
     if origin().is_none() {
         return Err(Error::bad("The AWS runtime is offline."));
     }
@@ -93,6 +93,11 @@ fn unpack(reply: Value) -> Outcome<Value> {
         return Ok(reply["result"].clone());
     }
     Err(match reply["status"].as_u64() {
+        Some(403) => Error::unassigned(),
+        Some(409) => Error::conflict(
+            "The assignment changed. Reload and check the recipient before trying again.",
+        ),
+        Some(429) => Error::throttled(),
         Some(404 | 410) => Error::gone(),
         Some(413) => Error::bad("The app exceeds the cloud size limit. Attach less data."),
         Some(400 | 422) => {
@@ -109,6 +114,7 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
         matches!(
             k.as_str(),
             "id" | "title"
+                | "assignments"
                 | "html"
                 | "data"
                 | "links"

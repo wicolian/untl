@@ -1,6 +1,7 @@
 mod agent;
 mod api;
 mod apps;
+mod assignments;
 mod cloud;
 mod connect;
 mod context;
@@ -14,6 +15,7 @@ mod license;
 mod model;
 mod pairing;
 mod products;
+mod scope;
 mod slack;
 mod standins;
 

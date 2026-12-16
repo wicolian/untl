@@ -604,3 +604,25 @@ async fn product_refresh_is_scoped_and_only_owner_reviewed_results_return() {
         401
     );
 }
+
+#[tokio::test]
+async fn an_account_id_is_stable_and_only_the_signed_in_recipient_can_submit() {
+    let f = Fixture::new();
+    let a = signup(&f.app, "North").await;
+    let b = signup(&f.app, "West").await;
+    let identity = "/api/identity";
+    assert_eq!(call(&f.app, "", identity, json!({})).await.0, 401);
+    let first = ok(&f.app, &a, identity, json!({})).await;
+    assert_eq!(first, ok(&f.app, &a, identity, json!({})).await);
+    assert_eq!(call(&f.app, &b, identity, first.clone()).await.0, 400);
+    assert_ne!(first, ok(&f.app, &b, identity, json!({})).await);
+    let id = token();
+    let path = format!("/api/participate/{id}");
+    assert_eq!(call(&f.app, "", &path, Value::Null).await.0, 401);
+    let stale = crate::assignments::view_id(&id, first["id"].as_str().unwrap());
+    let write = json!({"state":{"count":42},"version":0,"view":stale});
+    assert_eq!(call(&f.app, &b, &path, write).await.0, 403);
+    let reopened = Database::open(f.path.clone()).unwrap();
+    let app = router(reopened, f.path.with_extension("dist"));
+    assert_eq!(ok(&app, &a, identity, Value::Null).await, first);
+}
