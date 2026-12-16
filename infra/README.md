@@ -1,0 +1,39 @@
+# Untl on AWS
+
+The private Linux operator holds accounts, approved snapshots, generated source, Slack bindings and the results archive. Keep it behind an authenticated proxy. Only temporary guest pages and their data and action routes go to the internet. Do not expose the operator to make Slack work. Bolt uses outbound Socket Mode.
+
+## Isolated stack
+
+This Terraform root owns one stack per AWS account in us-east-1. It uses separate local state, a dedicated Lambda execution role, HTTP API, log group, and on-demand DynamoDB table. It references an existing account permission boundary named `KoushikBoxUsEast1`. In another account use its approved boundary in the role resource. No other project state is read. Never initialize against a shared state path or import another project's resources. The table is protected against accidental destruction.
+
+Build the web bundle and archive from the same revision. Use a dedicated AWS profile in your shell. Before any deployment check the account number against your own records. Set `TF_VAR_account` to the intended account and keep it outside the repository. The provider checks this value. The emulation switch accepts only an HTTPS loopback endpoint. For an emulator use a separate state directory, provider data directory, emulator credentials and CA, and set `TF_VAR_emulator` to the emulator URL. Unset it for an authorized real deployment.
+
+```sh
+umask 077
+(cd web && npm ci && npm run build)
+(cd runtime && npm ci --ignore-scripts && npm test && npm run package)
+export TF_VAR_archive=/tmp/untl-cloud/runtime.zip
+state_dir="$HOME/.local/share/untl/terraform"
+mkdir -p "$state_dir"
+export TF_DATA_DIR="$state_dir/provider"
+terraform -chdir=infra init -backend-config="path=$state_dir/runtime.tfstate"
+terraform -chdir=infra validate
+terraform -chdir=infra plan -out="$state_dir/runtime.tfplan"
+```
+
+Review the actions and role policy. A code-only update should change only the Untl Lambda. To deploy an approved plan and obtain the operator setting, run
+
+```sh
+terraform -chdir=infra apply "$state_dir/runtime.tfplan"
+export UNTL_GUEST_ORIGIN="$(terraform -chdir=infra output -raw guest_origin)"
+```
+
+The operator needs permission to invoke only `untl-runtime-v1` in us-east-1. Start it with the matching AWS identity and guest origin. Keep deployment rights separate. With no guest origin, the web server supports local HTML apps only. Keep the operator and database running to collect closed results. See [Slack setup](../slack/README.md) for the optional bot.
+
+## Operations
+
+- Every action creates a new bounded QuickJS instance inside a worker in a shared Lambda function. It is suitable for short JSON transformations. There is no long-lived application VM, package manager or outbound service access in guest code.
+- The owner endpoint invokes Lambda using IAM. The HTTP integration handles guest requests only. Give out the full app link only to intended viewers. Anyone holding it can use the app. Never log links or request bodies.
+- The API checks every deadline independently. The operator sweeps every two seconds and attempts cloud retirement every ten seconds, retrying failures after a minute. Retirement removes the deployed source, selected snapshot and active grant from the app record. Owner results and code remain in the private database. A disconnected operator can delay retirement. Restore it within the 30-day cloud recovery window after the deadline.
+- Cost depends on requests, runtime, storage and logs. Six reserved concurrent Lambda executions, gateway throttles and per-grant action limits constrain throughput. They do not cap the bill. Unused deployments do not run a worker. See [runtime limits](../runtime/README.md).
+- For rollback, rebuild a known good archive and review a fresh plan. Keep the same origin and state. Stop issuing new links and close any outstanding apps before taking the operator offline. Revoking a link cannot erase a visitor's copy.

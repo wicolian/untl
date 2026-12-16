@@ -13,3 +13,13 @@
 .nexus/
 .DS_Store
 /.untl/
+**/.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+*.auto.tfvars.json
+*.zip
+**/node_modules/
+**/.slack/apps*.json
+**/.slack/.env*
+**/crash.log
