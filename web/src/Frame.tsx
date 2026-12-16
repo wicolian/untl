@@ -1,3 +1,5 @@
+import ComponentView from "./ui/ComponentView";
+import { unpackSpec } from "./ui/manifest";
 import { useEffect, useRef, useState } from "react";
 import type { SharedState, Snapshot } from "./v2types";
 
@@ -58,7 +60,22 @@ function plainObject(bytes: string, limit: number, label: string) {
   return value as Record<string, unknown>;
 }
 
-export default function Frame({
+export default function Frame(props: FrameProps) {
+  let spec;
+  try {
+    spec = unpackSpec(props.html);
+  } catch {
+    return (
+      <div className="studio-frame registry rg-error" role="alert">
+        This component layout is invalid. Check the skill or generate a new one.
+      </div>
+    );
+  }
+  if (spec) return <ComponentView spec={spec} {...props} />;
+  return <DocumentFrame {...props} />;
+}
+type FrameProps = Parameters<typeof DocumentFrame>[0];
+function DocumentFrame({
   html,
   scope,
   initial = {},

@@ -1,6 +1,14 @@
+import {
+  bindSpec,
+  packSpec,
+  parseSpec,
+  reviewAction,
+  unpackSpec,
+} from "./ui/manifest";
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
 import {
+  useMemo,
   useCallback,
   useEffect,
   useRef,
@@ -447,6 +455,7 @@ export function Studio({
         }
       : null,
   );
+  const [components, compose] = useState(false);
   const [snapshot, mount] = useState<Snapshot>(empty);
   const [advice, advise] = useState<{
     brief: string;
@@ -584,14 +593,27 @@ export function Studio({
     fail("");
     try {
       const snap = preview(context, selection);
-      const response = await api<Sketch>("/api/generate", {
-        prompt: text,
-        previous: draft?.html || "",
-        previousServer: draft?.server || "",
-        selection,
-        repair,
-        ...config,
-      });
+      const prior = draft ? unpackSpec(draft.html) : null;
+      const structured = draft ? !!prior : components && selection.length > 0;
+      const response = await api<Sketch & { manifest?: unknown }>(
+        "/api/generate",
+        {
+          prompt: text,
+          components: structured,
+          previous: prior ? JSON.stringify(prior) : draft?.html || "",
+          previousServer: structured ? "" : draft?.server || "",
+          selection,
+          repair,
+          ...config,
+        },
+      );
+      if (structured) {
+        const spec = parseSpec(response.manifest);
+        bindSpec(spec, snap);
+        response.title = spec.title;
+        response.html = packSpec(spec);
+        response.server = reviewAction(spec);
+      }
       acceptSnapshot(snap, selection);
       start({
         ...response,
@@ -615,7 +637,25 @@ export function Studio({
     if (plan) confirmPublic(false);
     else setEmbedHost("");
   }, []);
-  const hasData = context.runtime === "aws" && selection.length > 0;
+  const layout = useMemo(() => {
+    try {
+      return draft && unpackSpec(draft.html);
+    } catch {
+      return null;
+    }
+  }, [draft]);
+  // Only the data required by this version travels to the hosted app.
+  const launchSelection = useMemo(() => {
+    if (!layout) return selection;
+    const source = context.datasets.find((d) => d.name === layout.source);
+    return selection
+      .filter((s) => s.id === source?.id)
+      .map((s) => ({
+        id: s.id,
+        fields: s.fields.filter((f) => layout.fields.includes(f)),
+      }));
+  }, [selection, layout, context.datasets]);
+  const hasData = context.runtime === "aws" && launchSelection.length > 0;
   const canLaunch =
     !hasData ||
     (access.valid &&
@@ -627,9 +667,46 @@ export function Studio({
     work("Launching…");
     fail("");
     try {
+      const spec = unpackSpec(draft.html);
+      if (spec) {
+        bindSpec(spec, snapshot);
+        if (reviewAction(spec) !== (draft.server || "").trim())
+          throw Error(
+            "This component view needs its original review action. Generate a new layout.",
+          );
+        if (access.plan) {
+          const root = context.datasets.find(
+            (d) => d.id === access.plan?.sourceId,
+          );
+          if (
+            root?.name !== spec.source ||
+            access.plan.assignments.some((a) =>
+              spec.fields.some((f) => !a.fields.includes(f)),
+            )
+          ) {
+            throw Error(
+              "Choose " +
+                spec.source +
+                " as the primary dataset and include these fields for each person: " +
+                spec.fields.join(", ") +
+                ".",
+            );
+          }
+        }
+      }
       const app = await api<AppRun>("/api/apps", {
-        selection,
-        productVersions: versions,
+        selection: launchSelection,
+        productVersions: layout
+          ? Object.fromEntries(
+              Object.entries(versions).filter(([id]) =>
+                context.products?.some(
+                  (p) =>
+                    p.id === id &&
+                    launchSelection.some((s) => s.id === p.datasetId),
+                ),
+              ),
+            )
+          : versions,
         embedOrigin:
           hasData && access.plan && embedHost
             ? hostOrigin(embedHost)
@@ -707,6 +784,23 @@ export function Studio({
               </button>
             </div>
           </div>
+          {selection.length > 0 && (
+            <div className="component-mode">
+              <button
+                type="button"
+                disabled={!!busy}
+                aria-pressed={components}
+                onClick={() => compose(!components)}
+              >
+                Component view
+              </button>
+              <span>
+                {components
+                  ? "Compose a review queue, comparison, summary or table with shadcn/ui."
+                  : "Use a structured layout for connected records."}
+              </span>
+            </div>
+          )}
           {context.guidance && config.provider === "nexus" && (
             <details className="studio-guidance">
               <summary>Plan with Claude, OpenAI and Nexus</summary>
@@ -906,6 +1000,22 @@ export function Studio({
               className="u-primary"
               onClick={() => {
                 fail("");
+                try {
+                  const spec = unpackSpec(draft.html);
+                  if (spec) {
+                    bindSpec(spec, snapshot);
+                    if (
+                      spec.blocks.includes("review") &&
+                      context.runtime !== "aws"
+                    )
+                      throw Error(
+                        "Connect the cloud runtime before launching a review.",
+                      );
+                  }
+                } catch (e) {
+                  fail((e as Error).message);
+                  return;
+                }
                 editAccess(null, true);
                 confirmPublic(false);
                 open("publish");
@@ -970,6 +1080,31 @@ export function Studio({
               )}
               {scopeBtn}
               {providerBtn}
+              {layout && (
+                <label className="rg-theme">
+                  Theme
+                  <select
+                    value={layout.theme}
+                    aria-label="App theme"
+                    onChange={(e) => {
+                      const next = parseSpec({
+                        ...layout,
+                        theme: e.target.value,
+                      });
+                      start({
+                        ...draft,
+                        html: packSpec(next),
+                        model: "Local edit",
+                        tokens: 0,
+                      });
+                    }}
+                  >
+                    <option value="forest">Forest</option>
+                    <option value="ink">Ink</option>
+                    <option value="cobalt">Cobalt</option>
+                  </select>
+                </label>
+              )}
               <SaveSkill app={draft} refresh={refresh} />
             </div>
             <form
@@ -1054,7 +1189,7 @@ export function Studio({
           {hasData && (
             <AccessEditor
               context={context}
-              selection={selection}
+              selection={launchSelection}
               deadline={+new Date(deadline)}
               onChange={editAccess}
             />
@@ -1117,8 +1252,8 @@ export function Studio({
               " The server action runs on the host for every guest action and decides what is saved."}
           </p>
           <div className="studio-summary">
-            {selection.length
-              ? selection.map((s) => (
+            {launchSelection.length
+              ? launchSelection.map((s) => (
                   <p key={s.id}>
                     <strong>
                       {context.datasets.find((d) => d.id === s.id)?.name}
@@ -1235,13 +1370,23 @@ export function Studio({
               className="u-primary"
               onClick={() => {
                 try {
-                  const input = code.trim().startsWith("{")
+                  let input = code.trim().startsWith("{")
                     ? JSON.parse(code)
                     : {
                         format: "untl/skill-v1",
                         title: draft?.title || "Custom app",
                         html: code,
                       };
+                  if (input?.version === "untl/ui-v1") {
+                    const spec = parseSpec(input);
+                    input = {
+                      format: "untl/skill-v1",
+                      title: spec.title,
+                      html: packSpec(spec),
+                      server: reviewAction(spec),
+                    };
+                    setServerCode("");
+                  }
                   if (
                     !input ||
                     input.format !== "untl/skill-v1" ||
@@ -1253,9 +1398,12 @@ export function Studio({
                   )
                     throw Error("Use a complete HTML document under 160 KB.");
                   // A skill file brings its own server action unless you typed one.
-                  const server = checkServer(
-                    serverCode.trim() ? serverCode : input.server,
-                  );
+                  const spec = unpackSpec(input.html);
+                  const server = spec
+                    ? reviewAction(spec)
+                    : checkServer(
+                        serverCode.trim() ? serverCode : input.server,
+                      );
                   acceptSnapshot(preview(context, selection), selection);
                   start({
                     title: input.title.slice(0, 100),
