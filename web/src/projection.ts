@@ -102,27 +102,59 @@ export function resultTables(
   if (isFlatRecord(state) && Object.keys(state).length)
     return [{ name: "Results", rows: [state] }];
   const tables: { name: string; rows: DataRow[] }[] = [];
-  for (const [name, value] of Object.entries(state)) {
-    if (!isSafeKey(name) || value === null || typeof value !== "object")
-      continue;
-    if (!Array.isArray(value)) {
-      if (isFlatRecord(value) && Object.keys(value).length > 0) {
-        tables.push({ name, rows: [value] });
-      }
-      continue;
-    }
-    if (value.length === 0 || value.length > MAX_RESULT_ROWS) continue;
-    if (!value.every(isFlatRecord)) continue;
-    const firstFields = Object.keys(value[0] as DataRow);
-    if (firstFields.length === 0) continue;
-    const sameFields = (value as DataRow[]).every((row) => {
+  // A literal top-level key can also be a nested table's display path.
+  const usedNames = new Set(Object.keys(state));
+  const nextSuffix = new Map<string, number>();
+
+  function nestedName(path: string[]): string {
+    const label = path.join(".");
+    let name = label;
+    let suffix = nextSuffix.get(label) ?? 2;
+    while (usedNames.has(name)) name = `${label} (${suffix++})`;
+    nextSuffix.set(label, suffix);
+    usedNames.add(name);
+    return name;
+  }
+
+  const rowsFor = (value: unknown): DataRow[] | null => {
+    if (!Array.isArray(value)) return null;
+    if (value.length === 0 || value.length > MAX_RESULT_ROWS) return null;
+    if (!value.every(isFlatRecord)) return null;
+    const firstFields = Object.keys(value[0]);
+    if (firstFields.length === 0) return null;
+    const sameFields = value.every((row) => {
       const keys = Object.keys(row);
       return (
         keys.length === firstFields.length &&
         firstFields.every((f) => Object.prototype.hasOwnProperty.call(row, f))
       );
     });
-    if (sameFields) tables.push({ name, rows: value as DataRow[] });
+    return sameFields ? value : null;
+  };
+
+  const MAX_DEPTH = 4;
+
+  function visit(record: object, path: string[]) {
+    for (const [key, value] of Object.entries(record)) {
+      if (!isSafeKey(key) || !value || typeof value !== "object") continue;
+      const parts = [...path, key];
+      if (Array.isArray(value)) {
+        const rows = rowsFor(value);
+        if (rows)
+          tables.push({ name: path.length ? nestedName(parts) : key, rows });
+      } else if (
+        !path.length &&
+        isFlatRecord(value) &&
+        Object.keys(value).length
+      ) {
+        tables.push({ name: key, rows: [value] });
+      } else if (parts.length < MAX_DEPTH) {
+        // Follow namespaces to tables, never promote nested settings or flatten rows.
+        visit(value, parts);
+      }
+    }
   }
+
+  visit(state, []);
   return tables;
 }
