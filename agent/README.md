@@ -53,3 +53,28 @@ In the [MCP settings](https://cursor.com/docs/context/mcp), add this entry to yo
 Ask the agent to call `untl_list`, then `untl_create` for a free slot, `untl_record` once per observed run and `untl_events` to inspect results. Use `untl_retire` to stop early and `untl_restart` to start a new revision.
 
 Run `node --test agent/untl.test.mjs` to check the [stdio protocol](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) and HTTP contract offline. This check uses a fake HTTP transport.
+
+## Coordinate workers with an inbox
+
+For overlapping workers, start the MCP server with `node agent/untl.mjs mcp --inbox`. This adds four tools to the original six. The CLI always exposes all ten commands. An inbox is separate for each stand-in revision.
+
+1. The coordinator calls `untl_enqueue` with `id`, a stable `eventId` such as a pull request number plus head SHA, and a short `instruction`. Repeating the same instruction returns the existing item. A different instruction for that ID conflicts. Never put a credential in the instruction.
+2. A worker reads `untl_inbox` with the stand-in ID. Items report `ready`, `claimed`, `completed` or `cancelled`. The list records the latest worker and attempt count. The worker label is descriptive. The bearer credential authorizes the request.
+3. Before starting work, call `untl_claim` with `id`, `eventId` and `worker`. Only a successful response grants an attempt. Use the returned `claimId` privately and check `expiresAt`. A claim lasts at most two minutes and ends no later than the stand-in deadline. A live claim reserves a run against the goal.
+4. Call `untl_complete` with the fields from `untl_record` plus `claimId`. Retry a lost acknowledgment with the same ID and the same outcome. The first completion counts once. An expired or superseded attempt cannot submit a new outcome. Unqueued jobs can continue to use `untl_record` directly.
+
+For a command-line worker, supply the stand-in ID in `STANDIN`. The example queues a read-only check. Give each independent input its own stable event ID.
+
+```sh
+node -p 'JSON.stringify({id:process.env.STANDIN,eventId:"pr-4-fe2534d",instruction:"Check patch whitespace"})' |
+  node agent/untl.mjs enqueue -
+node -p 'JSON.stringify({id:process.env.STANDIN})' | node agent/untl.mjs inbox -
+```
+
+The HTTP endpoints all sit under `/api/standins/{id}`. Use GET and POST on `/inbox`, POST on `/claim`, and POST on `/complete`. The last endpoint expects `{"claimId":"…","event":{…}}`. The CLI and MCP flatten that envelope. Use standard input to keep claim IDs out of command history.
+
+### Recovery and external effects
+
+A timeout only releases the right to record a result. It does not stop an external process that was already running. For repeated attempts, check the target service for an existing receipt before doing work. Pass the original event ID to any downstream service that supports idempotency. If the earlier effect is uncertain, stop for human review. A claim gives no additional permission to post, pay or modify a third-party system.
+
+The inbox is pull-based. Agents decide when to fetch work. Handback, a deadline or a reached goal cancels unfinished entries. A restart creates a new, empty inbox with a separate run history. The original revision remains readable.

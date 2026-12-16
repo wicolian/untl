@@ -1,5 +1,7 @@
 // An owner has one active stand-in per slot. A restart creates an independent
 // revision, including its own idempotency keys and score.
+mod inbox;
+
 use crate::{
     agent::owner,
     api::{Error, Outcome},
@@ -35,7 +37,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             created INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(standin,event_id));
          CREATE INDEX IF NOT EXISTS standin_history ON standin_events(standin,created);",
     )?;
-    Ok(())
+    inbox::init(conn)
 }
 
 pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
@@ -48,6 +50,7 @@ pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
 
 pub fn routes() -> Router<Database> {
     Router::new()
+        .merge(inbox::routes())
         .route("/api/standins", get(list).post(create))
         .route("/api/standins/{id}/retire", post(retire))
         .route("/api/standins/{id}/restart", post(restart))
@@ -238,7 +241,18 @@ fn stop(conn: &Connection, user: i64, id: &str, now: i64) -> Outcome<Standin> {
     find(conn, user, id)
 }
 
-fn append(conn: &Connection, user: i64, id: &str, now: i64, mut event: Event) -> Outcome<Standin> {
+fn append(conn: &Connection, user: i64, id: &str, now: i64, event: Event) -> Outcome<Standin> {
+    append_checked(conn, user, id, now, event, None)
+}
+
+fn append_checked(
+    conn: &Connection,
+    user: i64,
+    id: &str,
+    now: i64,
+    mut event: Event,
+    claim: Option<&str>,
+) -> Outcome<Standin> {
     let current = find(conn, user, id)?;
     event.event_id = event.event_id.trim().to_owned();
     label(&event.event_id)?;
@@ -249,6 +263,7 @@ fn append(conn: &Connection, user: i64, id: &str, now: i64, mut event: Event) ->
         params![id, event.event_id],
         |r| r.get(0),
     )?;
+    inbox::permit(conn, &current, now, &event, claim, seen)?;
     if seen {
         return Ok(current);
     }
