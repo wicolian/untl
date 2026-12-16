@@ -21,6 +21,8 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       ...options,
       cache: "no-store",
       credentials: "same-origin",
+      mode: "same-origin",
+      redirect: "error",
     });
   } catch {
     throw new ApiError("Connection lost. Check your network and try again.", 0);

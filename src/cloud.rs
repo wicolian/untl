@@ -55,6 +55,10 @@ async fn call(body: Value) -> Outcome<Value> {
     if origin().is_none() {
         return Err(Error::bad("The AWS runtime is offline."));
     }
+    let reply = invoke("untl-runtime-v1", body).await?;
+    unpack(reply)
+}
+pub async fn invoke(function: &'static str, body: Value) -> Outcome<Value> {
     let client = CLIENT
         .get_or_init(|| async {
             let settings = aws_config::defaults(aws_config::BehaviorVersion::latest())
@@ -68,7 +72,7 @@ async fn call(body: Value) -> Outcome<Value> {
         Duration::from_secs(23),
         client
             .invoke()
-            .function_name("untl-runtime-v1")
+            .function_name(function)
             .payload(Blob::new(body.to_string().into_bytes()))
             .send(),
     )
@@ -82,6 +86,9 @@ async fn call(body: Value) -> Outcome<Value> {
     }
     let reply: Value =
         serde_json::from_slice(result.payload().ok_or_else(Error::internal)?.as_ref())?;
+    Ok(reply)
+}
+fn unpack(reply: Value) -> Outcome<Value> {
     if reply["ok"] == true {
         return Ok(reply["result"].clone());
     }

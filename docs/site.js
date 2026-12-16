@@ -107,15 +107,15 @@ const projects = [
 const layers = [
   [
     "A sandbox for each job",
-    "AI builds your app on isolated infrastructure. At the deadline, Untl saves your results and releases the sandbox.",
+    "Each server action runs in a fresh sandbox. When the link closes, the organizer keeps the results.",
   ],
   [
     "AI runs the workflow",
-    "The harness gives AI a job, an approved model and a budget. It checks the work and enforces your stopping rule.",
+    "Describe the job and select a model. Review the app before launch, then save its code to run again without another model call.",
   ],
   [
     "Your workspace stays",
-    "Untl maps your teams, tools and permissions once. Each new app gets only the context it needs.",
+    "Connect datasets and define how they relate. Choose the fields your app can use and save its results for the next job.",
   ],
 ];
 function showLayer(n) {

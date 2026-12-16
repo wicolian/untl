@@ -6,7 +6,7 @@
     <title>Untl | Permanent intelligence. Temporary software.</title>
     <meta
       name="description"
-      content="Explore Untl, an AI harness and infrastructure platform for temporary apps. Connect your tools once. Give each app a job, a budget and a stopping rule."
+      content="Launch a temporary team app or connect a stand-in when a tool goes offline. Set the finish line, keep the results and reuse what works."
     />
     <meta name="theme-color" content="#fafbfc" />
     <link
@@ -31,7 +31,7 @@
       content="Untl and the three layers of a temporary app"
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <script defer src="./site.js?v=2"></script>
+    <script defer src="./site.js?v=3"></script>
   </head>
   <body>
     <svg
@@ -183,15 +183,15 @@
             ><span>Temporary software<i>.</i></span>
           </h1>
           <p class="intro">
-            Connect your tools once. Untl’s AI harness builds a custom app for
-            each job, runs it in a sandbox and shuts it down on your terms.
+            Launch an app for a short job or let an agent cover a missing tool.
+            Set the finish line. Keep the results. Reuse what works.
           </p>
           <div class="actions">
-            <a class="cta" href="#examples"
+            <a class="cta" href="https://app.untl.fyi/"
               ><svg aria-hidden="true" class="start"><use href="#play" /></svg
-              >Try the demo</a
-            ><a class="plain" href="#how"
-              >Explore the stack <svg><use href="#arrow-down" /></svg
+              >Open Studio</a
+            ><a class="plain" href="https://demo.untl.fyi/"
+              >Try for 24 hours <svg><use href="#arrow-up-right" /></svg
             ></a>
           </div>
         </div>
@@ -407,8 +407,8 @@
           <figcaption aria-live="polite">
             <strong id="layer-title">A sandbox for each job</strong>
             <span id="layer-copy"
-              >AI builds your app on isolated infrastructure. At the deadline,
-              Untl saves your results and releases the sandbox.</span
+              >Each server action runs in a fresh sandbox. When the link
+              closes, the organizer keeps the results.</span
             >
           </figcaption>
         </figure>
@@ -535,66 +535,32 @@
         <h2>FAQ</h2>
         <div>
           <details>
-            <summary>What does Untl remember between jobs?</summary>
-            <p>
-              Your workspace keeps a map of the people, tools and records your
-              team uses. That map is the ontology. It can tell the agent which
-              team owns a repository or who can edit an event’s guest list. Each
-              temporary app gets a narrower set of permissions for its job.
-            </p>
+            <summary>What is a stand-in?</summary>
+            <p>When a tool goes offline or reaches its limit, another agent can cover the job. Give it a slot, a deadline and an optional run target. Untl records each result once. You can hand the work back early and keep the scorecard.</p>
           </details>
           <details>
-            <summary>Can I bring my own model and API key?</summary>
-            <p>
-              We’re designing the AI gateway to let you bring your own key
-              (BYOK). You choose the provider and set a spending limit. The
-              gateway would handle model requests without putting your key in
-              the generated app. The demo uses sample costs and never asks for a
-              key.
-            </p>
+            <summary>Can I connect my coding agent?</summary>
+            <p>Yes. Create a short-lived token in Stand-ins, then connect the command-line tool or MCP server. Your agent does the work and reports the outcome. You decide when the original service takes over.</p>
           </details>
           <details>
-            <summary>Can I reuse a workflow after the app shuts down?</summary>
-            <p>
-              Yes, that’s the design. Save a workflow with its tools,
-              permissions, budget and stopping rule. Edit those steps for the
-              next project, then let Untl build a fresh app in a new sandbox.
-            </p>
+            <summary>Which models can I use?</summary>
+            <p>Bring an OpenAI, Anthropic, Gemini, OpenRouter, Fireworks or Vercel AI Gateway key. It stays in the open tab and passes through the operator for model calls. Your provider bills those requests.</p>
           </details>
           <details>
-            <summary>What makes an app temporary?</summary>
-            <p>
-              You give it an end condition, like Friday at 6 pm or the moment
-              your usual code reviewer comes back online. Untl is designed to
-              check for that condition, save the outputs you picked and stop the
-              app.
-            </p>
+            <summary>How do I run the same job again?</summary>
+            <p>Save a working app as a skill. Choose fresh data and a new deadline when you launch it again. Reusing the same code takes no new model call.</p>
           </details>
           <details>
-            <summary>Where does each app run?</summary>
-            <p>
-              Each app is designed to run in its own temporary sandbox. A simple
-              app can run as one process. A tracker might also need a background
-              worker. The harness controls which tools they can use and when the
-              sandbox shuts down.
-            </p>
+            <summary>Who can see the data?</summary>
+            <p>Anyone with a custom app link can see the fields and rows you attach. Use data all participants can share. When the link expires, access ends and the organizer keeps the results.</p>
           </details>
           <details>
-            <summary>What happens to my data?</summary>
-            <p>
-              The plan is to keep your original records in your own tools. You
-              choose which new results to save before the app retires. Its
-              sandbox and temporary access can then be removed.
-            </p>
+            <summary>How do I try it?</summary>
+            <p>Open a free 24-hour demo workspace or create an account in Studio. Both start empty. Launch a built-in skill without a key, or add a key to generate your own app. The examples above are simulations.</p>
           </details>
           <details>
-            <summary>Can I use this today?</summary>
-            <p>
-              Untl is in development. We plan to offer a self-hosted open-source
-              platform and a managed cloud service. This demo uses sample data
-              in your browser. It walks through a deployment without connecting
-              to your accounts or running infrastructure.
-            </p>
+            <summary>Can I self-host Untl?</summary>
+            <p>The source is available on GitHub. A self-hosted operator requires a signed commercial license.</p>
           </details>
         </div>
       </section>

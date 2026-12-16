@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 type Reply = Outcome<Json<Value>>;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
+    crate::agent::init(conn)?;
+    crate::standins::init(conn)?;
     context::init(conn)?;
     crate::cloud::init(conn)?;
     crate::slack::init(conn)?;
@@ -93,7 +95,7 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
             "local"
         });
         context["slack"] =
-            json!({"available":crate::slack::active(),"linked":crate::pairing::linked(conn,user)?});
+            json!({"available":crate::slack::active(),"private":std::env::var_os("UNTL_SLACK_PRIVATE_USER").is_some(),"linked":crate::pairing::linked(conn,user)?});
         Ok(Json(context))
     })
     .await

@@ -1,3 +1,5 @@
+mod agent;
+mod standins;
 mod api;
 mod apps;
 mod cloud;
@@ -7,12 +9,18 @@ mod db;
 mod duration;
 mod engine;
 mod generator;
+mod hosted;
+mod license;
 mod model;
 mod pairing;
 mod slack;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    license::verify()?;
+    if std::env::args().nth(1).as_deref() == Some("--invoke") {
+        return hosted::invoke().await;
+    }
     let address = std::env::var("UNTL_ADDR").unwrap_or_else(|_| "127.0.0.1:4317".into());
     let address: std::net::SocketAddr = address.parse()?;
     if !address.ip().is_loopback() {

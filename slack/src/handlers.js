@@ -87,7 +87,7 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
   }
 
   async function shareLink(client, result, ref, respond) {
-    if (!result.url || sharedLinks.has(ref.requestId)) return;
+    if (config.privateUser || !result.url || sharedLinks.has(ref.requestId)) return;
     sharedLinks.add(ref.requestId);
     try {
       await client.chat.postMessage({
@@ -110,6 +110,10 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
   /** /untl [request] | /untl link CODE | /untl help */
   async function onCommand({ command, ack, respond }) {
     const { team_id: team, user_id: user, channel_id: channel } = command;
+    if (config.privateUser && (user !== config.privateUser || team !== config.team || channel !== config.channel)) {
+      await ack({ response_type: 'ephemeral', text: 'This Untl installation is private.' });
+      return;
+    }
     const blocked = refusal(team, channel);
     if (blocked) {
       await ack({ response_type: 'ephemeral', text: blocked });
@@ -118,7 +122,9 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
     const parsed = parseCommand(command.text);
 
     if (parsed.kind === 'help') {
-      await ack({ response_type: 'ephemeral', text: HELP_TEXT });
+      await ack({ response_type: 'ephemeral', text: config.privateUser
+        ? 'Private mode. Run `/untl link CODE` using a code from Untl, then `/untl seat booking for 20 minutes`. Only you see the card. Anyone with the app link can use it.'
+        : HELP_TEXT });
       return;
     }
 
@@ -148,7 +154,7 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
 
   /** "@Untl create ..." anywhere the bot is mentioned; the card lives in the thread. */
   async function onMention({ event, body, client }) {
-    if (!event?.user || event.bot_id) return;
+    if (config.privateUser || !event?.user || event.bot_id) return;
     const eventId = body?.event_id ?? `${event.channel}:${event.ts}`;
     if (!seenEvents.add(eventId)) {
       log('info', 'duplicate event dropped', { requestId: eventId });
@@ -192,17 +198,21 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
     const ref = decodeRef(action?.value);
     return {
       ref,
+      channel: body?.channel?.id ?? body?.container?.channel_id,
       user: body?.user?.id ?? '',
       team: body?.team?.id ?? body?.user?.team_id ?? '',
     };
   }
 
-  async function guard({ ref, user, team }, respond, { requesterOnly }) {
+  async function guard({ ref, user, team, channel }, respond, { requesterOnly }) {
     const say = (text) => respond({ response_type: 'ephemeral', replace_original: false, text }).catch(() => {});
     if (!ref) {
       await say('This card is out of date. Run `/untl` again.');
       return false;
     }
+    if (config.privateUser && (user !== config.privateUser || team !== config.team ||
+        channel !== config.channel || ref.origin !== 'slash')) return false;
+    if (channel && channel !== ref.channel) return false;
     const blocked = refusal(team, ref.channel);
     if (blocked) {
       await say(blocked);
@@ -218,7 +228,7 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
   function replace(respond, ref, payload) {
     return respond({
       replace_original: true,
-      response_type: ref.origin === 'slash' ? 'ephemeral' : 'in_channel',
+      response_type: config.privateUser || ref.origin === 'slash' ? 'ephemeral' : 'in_channel',
       ...payload,
     });
   }

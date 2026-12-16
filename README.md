@@ -2,11 +2,11 @@
 
 Describe a temporary web app. Attach only the records it needs, try it in a preview, then launch it with an end time. Share one link and save the results. Reuse a working app as a skill without generating it again.
 
-[Product site](https://untl.fyi/) · [Guided workflows and sample data](templates/README.md)
+[Studio](https://app.untl.fyi/) · [24-hour demo](https://demo.untl.fyi/) · [Product site](https://untl.fyi/) · [Guided workflows and sample data](templates/README.md)
 
 ## Run privately on Linux
 
-Use a current stable Rust toolchain (edition 2024), a C compiler, Node 22.23 or newer with npm, and a checkout that preserves symlinks. From the repository root run
+Install a [signed operator license](licensing/README.md) before starting the server. For the hosted build see [Hosted Studio](operator/README.md). Use a current stable Rust toolchain (edition 2024), a C compiler, Node 22.23 or newer with npm, and a checkout that preserves symlinks. From the repository root run
 
 ```sh
 (cd web && npm ci && npm run build)
@@ -14,6 +14,12 @@ cargo run --locked
 ```
 
 Open the loopback address on port 4317. Each local account owns one workspace. The Rust server serves the built React client and stores state in SQLite. It has no default user or bundled credentials.
+
+## Cover a gap with a stand-in
+
+Open **Stand-ins** to reserve a slot for a temporary job. Record the gap, deadline and optional run limit. Give your [CLI or MCP client](agent/README.md) a short-lived token under **Connect an agent**. The agent does the work, then submits the result with a stable event ID. Duplicate delivery counts once. A stand-in retires on the goal, the deadline or manual handback. Restarting creates a new scorecard and keeps earlier revisions.
+
+The account can have one active stand-in per slot. The slot is a name, not permission to write to a third-party system. Vendor recovery signals, direct GitHub checks and subscription changes require separate integrations. Only report comparison results when an independent reference exists.
 
 ## Three ways to start
 
@@ -36,7 +42,7 @@ Deleting a source removes its links in the workspace. Previously launched apps h
 
 ## Models and credentials
 
-**Model keys** lets an operator supply an OpenAI, Anthropic or Fireworks API key and model ID for custom app generation. Untl keeps that key in memory in the open tab until forgotten, signed out or reloaded. Generation passes it through the private server to the selected provider. Use only a trusted installation over HTTPS. Provider billing applies. A local key overrides Nexus for custom apps, so choose Nexus Auto for a Nexus demonstration.
+**Model keys** lets an operator supply an OpenAI, Anthropic, Gemini, OpenRouter, Vercel AI Gateway or Fireworks API key and model ID for custom app generation. Untl keeps that key in memory in the open tab until forgotten, signed out or reloaded. Generation passes it through the private server to the selected provider. Use only a trusted installation over HTTPS. Provider billing applies. A local key overrides Nexus for custom apps, so choose Nexus Auto for a Nexus demonstration.
 
 For host-managed Nexus Auto set UNTL_FIREWORKS_KEY in the service environment using a secret store. The server shares a default allowance of 20 generation attempts per process. Set UNTL_PLAN_LIMIT to change it. A restart resets the counter. This is not a dollar limit. Leave the key unset to use skills, custom HTML, local guided templates or BYOK.
 
@@ -73,4 +79,4 @@ Geist and Geist Mono use the [SIL Open Font License](docs/fonts/OFL.txt). The in
 
 ## Release scope
 
-This checkout is a private preview. No open-source license has been selected for the new application yet. Existing third-party licenses continue to apply.
+Untl is source-available. The published operator requires a signed license to run. Contact the publisher for commercial self-hosting terms. No open-source license is granted for the application. Existing third-party licenses continue to apply.

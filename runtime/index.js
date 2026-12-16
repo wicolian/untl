@@ -138,6 +138,15 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(method === 'GET', 405, 'Method not allowed.');
       return serve(root, route);
     }
+    // Only the owner frame's versioned writes use the guest API on the Studio hosts.
+    if (['app.untl.fyi', 'demo.untl.fyi'].includes(event.requestContext.domainName) &&
+        !(method === 'POST' && route.startsWith('/api/share/'))) {
+      check(method === 'GET' && (route === '/' || route === '/index.html' || /^\/g\/[0-9a-f]{64}$/.test(route)), 404, 'Route not found.');
+      return serve(root, '/index.html');
+    }
+    if (route === '/' && method === 'GET' && event.requestContext.domainName === 'run.untl.fyi') {
+      return { statusCode: 302, headers: { ...headers, location: 'https://untl.fyi/' }, body: '' };
+    }
     const match = /^\/(a|api\/share)\/([^/]+)(?:\/(status|action))?$/.exec(route);
     check(match && !(match[1] === 'a' && match[3]), 404, 'Route not found.');
     const [, prefix, token, subpath] = match;

@@ -1,0 +1,95 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { Readable } from 'node:stream';
+import { serve } from './untl.mjs';
+
+async function exchange(messages) {
+  const replies = [];
+  await serve(
+    Readable.from(
+      messages.map((x) => JSON.stringify({ jsonrpc: '2.0', ...x }) + '\n'),
+    ),
+    {
+      write: (line) => replies.push(JSON.parse(line)),
+    },
+  );
+  return replies;
+}
+const call = (id, action, args) => ({
+  id,
+  method: 'tools/call',
+  params: { name: 'untl_' + action, arguments: args },
+});
+
+test('the stdio contract routes stand-in calls without forwarding credentials to an untrusted URL or a tool result', async (t) => {
+  const key = 'synthetic-local-test';
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    UNTL_OPERATOR_URL: 'https://operator.example',
+    UNTL_AGENT_TOKEN: key,
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    requests.push([url, request]);
+    return Response.json(
+      request.method === 'GET' ? { items: [] } : { id: 's1', name: key },
+    );
+  });
+  const event = {
+    eventId: 'run-1',
+    summary: 'Review',
+    outcome: 'Done',
+    costMicros: 10,
+    inputTokens: 15,
+    outputTokens: 0,
+    matched: false,
+  };
+  const replies = await exchange([
+    { id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25' } },
+    { method: 'notifications/initialized' },
+    { id: 1, method: 'tools/list' },
+    call(2, 'create', {
+      name: 'Cover',
+      gap: 'Review',
+      slot: 'reviews',
+      goal: 0,
+      deadline: Date.now() + 3600000,
+    }),
+    call(3, 'record', { id: 's1', ...event }),
+    call(4, 'events', { id: 's1' }),
+    call(5, 'retire', { id: 's1' }),
+    call(6, 'restart', { id: 's1', deadline: Date.now() + 7200000 }),
+    call(7, 'list', {}),
+    call(8, 'events', { id: '../session' }),
+  ]);
+  assert.equal(replies.length, 9);
+  assert.equal(replies[1].result.tools.length, 6);
+  assert.equal(replies[8].result.isError, true);
+  assert.equal(JSON.stringify(replies).includes(key), false);
+  assert.deepEqual(
+    requests.map(([u, r]) => [r.method, new URL(u).pathname]),
+    [
+      ['POST', '/api/standins'],
+      ['POST', '/api/standins/s1/events'],
+      ['GET', '/api/standins/s1/events'],
+      ['POST', '/api/standins/s1/retire'],
+      ['POST', '/api/standins/s1/restart'],
+      ['GET', '/api/standins'],
+    ],
+  );
+  assert.deepEqual(JSON.parse(requests[1][1].body), event);
+  for (const [url, request] of requests) {
+    assert.equal(new URL(url).origin, 'https://operator.example');
+    assert.equal(request.headers.Authorization, 'Bearer ' + key);
+    assert.equal(request.redirect, 'error');
+    assert.equal(request.body?.includes(key) ?? false, false);
+  }
+  process.env.UNTL_OPERATOR_URL = 'http://outside.example';
+  const [bad] = await exchange([call(1, 'list', {})]);
+  assert.equal(bad.result.isError, true);
+  assert.equal(requests.length, 6);
+});

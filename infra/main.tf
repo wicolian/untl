@@ -31,6 +31,8 @@ provider "aws" {
   dynamic "endpoints" {
     for_each = var.emulator == null ? [] : [var.emulator]
     content {
+      acm            = endpoints.value
+      route53        = endpoints.value
       apigatewayv2   = endpoints.value
       apigateway     = endpoints.value
       iam            = endpoints.value
@@ -132,5 +134,4 @@ resource "aws_apigatewayv2_stage" "guest" {
   }
   depends_on = [aws_apigatewayv2_route.guest, aws_lambda_permission.guest]
 }
-output "guest_origin" { value = aws_apigatewayv2_api.guest.api_endpoint }
 output "function_name" { value = aws_lambda_function.runtime.function_name }

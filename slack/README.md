@@ -18,6 +18,10 @@ private Untl backend at `POST /api/slack`.
 Every click and command is acknowledged at once; slow work (approve can take up to about 110 s) updates the card
 when it finishes. Repeat event deliveries and double clicks do not start a second plan or deploy.
 
+## Private pilot
+
+Configure `UNTL_SLACK_PRIVATE_USER`, `UNTL_SLACK_TEAM` and `UNTL_SLACK_CHANNEL` on the bot and operator, using the owner’s self-DM for the channel. The private pilot ignores mentions, enforces the sender and room on clicks, and shows the link only on the private card. Use slash commands in the self-DM. Anyone who receives a copied link can still use it. To target the hosted Studio, set `UNTL_SLACK_HOSTED=1` on the private relay and grant it permission to invoke the Studio Lambda.
+
 ## Settings
 
 Supply the following settings to the process or use an untracked local `.env` with restricted permissions. The operator and Bolt need the same random bridge key (at least 32 characters) and workspace and channel restrictions. Keep Slack tokens in Bolt only. Configure the [AWS runtime](../infra/README.md) before approval. Set `UNTL_SLACK_CONNECTED=1` on the operator once Bolt is running to enable the pairing panel. Unset it when taking the service down.
@@ -63,4 +67,4 @@ source?}` with `deadline` in epoch ms. Unknown statuses or shapes are shown as a
 
 ## Cloud acceptance check
 
-From the project root run `node slack/verify-cloud.mjs --live-aws` with the bridge settings above and `UNTL_SMOKE_OPERATOR` pointing to your private operator origin. This creates a disposable test workspace with synthetic records and two short-lived AWS apps. It may incur AWS charges. The Bolt handlers run against the real Rust bridge with an in-memory Slack transport. No Slack credentials, model calls or actual Slack messages are involved. It checks approval, field selection, a saved skill, a real server action, closeout, result reuse and automatic expiry. The test workspace remains in the operator database. A separate authorized live workspace check is needed to verify Slack delivery.
+From the project root run `node slack/verify-cloud.mjs --live-aws` with the bridge settings above and `UNTL_SMOKE_OPERATOR` pointing to your private operator origin. This creates a disposable test workspace with synthetic records and two short-lived AWS apps. It may incur AWS charges. Use a dedicated test bridge with synthetic identities. The real Bolt event dispatcher runs against the Rust bridge with an in-memory Slack transport. Do not set a real private user in this test. No Slack credentials, model calls or actual Slack messages are involved. It checks approval, field selection, a saved skill, a real server action, closeout, result reuse and automatic expiry. The test workspace remains in the operator database. A separate authorized live workspace check is needed to verify Slack delivery.

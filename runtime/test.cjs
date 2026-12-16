@@ -187,3 +187,16 @@ test('a broken generated action fails before a guest grant exists', async () => 
   assert.equal((await deploy('function handle(i,s){return {state:s,output:42}}')).ok,true);
   assert.equal(body(await run(action())).output,42);
 });
+
+test('the studio hostname serves the workspace shell and never routes guest grants or operator API calls', async () => {
+  const {run}=await setup();
+  const request = path => {
+    const event=http(path);
+    event.requestContext.domainName='app.untl.fyi';
+    return run(event);
+  };
+  const page = await request('/');
+  assert.equal(page.statusCode,200);
+  assert.match(page.headers['content-type'],/^text\/html/);
+  for (const path of ['/api/state',share,'/a/'+token]) body(await request(path),404);
+});
