@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Review changes</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          14px/1.48 system-ui,
+          sans-serif;
+        color: #202522;
+        background: #fff;
+      }
+      main {
+        max-width: 780px;
+        margin: auto;
+        padding: clamp(16px, 4vw, 36px);
+        overflow-wrap: anywhere;
+      }
+      header,
+      footer,
+      .row,
+      button {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      header,
+      .row {
+        justify-content: space-between;
+      }
+      header {
+        font-size: 13px;
+        color: #586360;
+      }
+      strong {
+        font-weight: 600;
+      }
+      progress {
+        display: block;
+        width: 100%;
+        height: 5px;
+        appearance: none;
+        overflow: hidden;
+        background: #edf0ef;
+        border: 0;
+        border-radius: 5px;
+        margin: 12px 0 28px;
+      }
+      progress::-webkit-progress-bar {
+        background: #edf0ef;
+      }
+      progress::-webkit-progress-value {
+        background: #157759;
+      }
+      progress::-moz-progress-bar {
+        background: #157759;
+      }
+      code,
+      .tag {
+        font:
+          12px ui-monospace,
+          monospace;
+        letter-spacing: 0.02em;
+        color: #56615f;
+      }
+      h1 {
+        margin: 8px 0 22px;
+        font-weight: 600;
+        letter-spacing: -0.04em;
+        font-size: clamp(24px, 4vw, 32px);
+        line-height: 1.12;
+      }
+      .compare {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .box {
+        border: 1px solid #dee4e2;
+        border-radius: 12px;
+        padding: 18px;
+        min-width: 0;
+      }
+      .box span {
+        font-size: 12px;
+        font-weight: 550;
+        color: #576561;
+      }
+      .box strong {
+        display: block;
+        font-size: 18px;
+        margin-top: 8px;
+        letter-spacing: -0.03em;
+        white-space: pre-wrap;
+      }
+      .next {
+        border-color: #bfe2d3;
+        background: #f1faf6;
+        color: #125b46;
+      }
+      .next span {
+        color: #126b50;
+      }
+      p {
+        color: #515e5a;
+        margin: 14px 0 24px;
+      }
+      footer {
+        flex-wrap: wrap;
+        border-top: 1px solid #e8ebea;
+        padding-top: 18px;
+      }
+      button {
+        font: inherit;
+        font-weight: 550;
+        justify-content: center;
+        color: #222d29;
+        border: 1px solid #dde3e1;
+        border-radius: 9px;
+        background: white;
+        min-height: 44px;
+        padding: 8px 14px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #f7faf8;
+      }
+      button:focus-visible {
+        outline: 3px solid #507ce4;
+        outline-offset: 3px;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+      #approve {
+        background: #142f29;
+        color: #fff;
+        border-color: #142f29;
+      }
+      #approve:hover {
+        background: #235143;
+      }
+      #notice {
+        font-size: 13px;
+        margin: 14px 0 6px;
+        color: #54615d;
+      }
+      #history .row {
+        padding: 12px 0;
+        border-bottom: 1px solid #edf0ef;
+        font-size: 13px;
+        color: #56615f;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 510px) {
+        .compare {
+          grid-template-columns: 1fr;
+        }
+        .box {
+          padding: 12px;
+        }
+        footer button {
+          flex: 1 1 126px;
+        }
+        progress {
+          margin-bottom: 16px;
+        }
+        h1 {
+          margin-bottom: 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><strong>Review queue</strong><span id="counter"></span></header>
+      <progress id="bar" aria-label="Records reviewed"></progress>
+      <code id="record"></code>
+      <h1 id="field" tabindex="-1">Connect a list of proposed changes</h1>
+      <div id="panel" hidden>
+        <div class="compare">
+          <div class="box">
+            <span>Current value</span><strong id="before"></strong>
+          </div>
+          <div class="box next">
+            <span>Proposed value</span><strong id="after"></strong>
+          </div>
+        </div>
+        <p id="reason"></p>
+        <footer>
+          <button id="approve">Approve change</button
+          ><button id="keep">Keep current</button>
+        </footer>
+      </div>
+      <p id="notice" role="status"></p>
+      <section id="history" aria-label="Reviewed records"></section>
+    </main>
+    <script>
+      const byId = (id) => document.getElementById(id);
+      const text = (id, value) =>
+        (byId(id).textContent = value === null ? "Empty" : String(value));
+      const sources = Object.values(untl.data).filter(
+        (rows) =>
+          rows.length &&
+          ["id", "field", "current", "proposed"].every((k) =>
+            Object.hasOwn(rows[0], k),
+          ),
+      );
+      const rows = sources[0] || [];
+      let decisions = untl.state.decisions || [];
+      let active;
+      function render() {
+        if (
+          sources.length !== 1 ||
+          rows.some((row) => row.id == null) ||
+          new Set(rows.map((row) => String(row.id))).size !== rows.length
+        ) {
+          byId("bar").hidden = true;
+          text(
+            "notice",
+            "Attach one dataset with a unique id, field, current and proposed. Include reason for context.",
+          );
+          return;
+        }
+        text("counter", decisions.length + " of " + rows.length + " reviewed");
+        byId("bar").max = rows.length;
+        byId("bar").value = decisions.length;
+        active = rows.find(
+          (row) => !decisions.some((d) => d.id === String(row.id)),
+        );
+        byId("panel").hidden = !active;
+        text("record", active ? "Record " + active.id : "Complete");
+        text("field", active ? active.field : "All changes reviewed");
+        if (active) {
+          text("before", active.current);
+          text("after", active.proposed);
+          text(
+            "reason",
+            active.reason ||
+              "Check this suggestion before recording your decision.",
+          );
+        }
+        text("notice", "Decisions stay in Untl. The source is unchanged.");
+        byId("history").replaceChildren(
+          ...decisions
+            .slice()
+            .reverse()
+            .map((d) => {
+              const line = document.createElement("div");
+              line.className = "row";
+              const name = document.createElement("span");
+              name.textContent = d.field + " · " + d.id;
+              const outcome = document.createElement("strong");
+              outcome.textContent =
+                d.decision === "approve" ? "Approved" : "Kept current";
+              line.append(name, outcome);
+              return line;
+            }),
+        );
+      }
+      async function decide(decision) {
+        if (!active) return;
+        const input = { id: String(active.id), decision };
+        byId("approve").disabled = byId("keep").disabled = true;
+        try {
+          const out = await untl.run(input);
+          if (!out.ok) throw Error(out.error);
+          decisions = untl.state.decisions;
+          render();
+          byId("field").focus();
+        } catch (e) {
+          text("notice", e.message);
+        } finally {
+          byId("approve").disabled = byId("keep").disabled = false;
+        }
+      }
+      byId("approve").onclick = () => decide("approve");
+      byId("keep").onclick = () => decide("keep");
+      render();
+    </script>
+  </body>
+</html>

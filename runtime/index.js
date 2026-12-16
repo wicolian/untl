@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { dynamo } = require('./dynamo');
+const lease = require('./embed');
 const { reduce, preflight } = require('./sandbox');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
@@ -66,7 +67,8 @@ function assignedDeployment(app, now) {
       object(data) && Object.values(data).every(Array.isArray) && Array.isArray(links));
     members.add(member);
     projections[id] = { data, links };
-    assignments.push({ id, member, label, deadline, state: {}, revoked: false, version: 0 });
+    assignments.push({ id, member, label, deadline, state: {}, revoked: false, version: 0,
+      ...(app.embedOrigin ? {epoch:0} : {}) });
   }
   validate(projections);
   return { projections, state: { assignments, history: [] } };
@@ -81,7 +83,8 @@ function deployment(app, now) {
   const { id, title, html, createdAt, deadline, data, links, server } = app;
   validate({ data, links });
   const assigned = Object.hasOwn(app, 'assignments') ? assignedDeployment(app, now) : null;
-  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server, projections: assigned?.projections });
+  if (Object.hasOwn(app, 'embedOrigin')) check(assigned && lease.canonicalOrigin(app.embedOrigin));
+  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server, embedOrigin: app.embedOrigin, projections: assigned?.projections });
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
@@ -172,7 +175,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     }
     check(['read', 'close', 'participant', 'access'].includes(event.op) && hex(event.id));
     if (event.op === 'participant') {
-      check(identity(event.member) && ['read', 'status', 'save', 'action'].includes(event.method));
+      check(identity(event.member) && ['read', 'status', 'save', 'action', 'embed'].includes(event.method));
       if (event.method === 'read' || event.method === 'status') check(event.body == null);
     }
     let app = await store.read(event.id);
@@ -213,6 +216,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       slot.revoked = false;
       slot.deadline = deadline;
     }
+    if (Number.isSafeInteger(slot.epoch)) slot.epoch++;
     slot.version++;
     const state = encodeState(archive, app.snapshot);
     const commitTime = clock();
@@ -227,9 +231,15 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
   async function participate(app, { member, method, body }) {
     const { slot } = assignment(app, member, clock());
     if (method === 'status') return { closed: false, version: slot.version };
-    const { projections, title, html, createdAt, server } = JSON.parse(app.snapshot);
+    const { projections, title, html, createdAt, server, embedOrigin } = JSON.parse(app.snapshot);
+    if (method === 'embed') {
+      check(embedOrigin && body?.origin === embedOrigin && body?.version === slot.version, 403, 'Confirm this embed again.');
+      const ticket = lease.issue(app, slot, clock());
+      check(ticket, 410, 'Access ended.');
+      return { ticket };
+    }
     const { data, links } = projections[slot.id];
-    if (method === 'read') return { id: app.id, title, html, createdAt, data, links, state: slot.state,
+    if (method === 'read') return { ...(embedOrigin ? { embedOrigin } : {}), id: app.id, title, html, createdAt, data, links, state: slot.state,
       deadline: slot.deadline, version: slot.version, closedAt: null, serverEnabled: !!server };
 
     const action = method === 'action';
@@ -288,6 +298,37 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (asset.test(route)) {
       check(method === 'GET', 405, 'Method not allowed.');
       return serve(root, route);
+    }
+    if (route === '/untl.js') {
+      check(method === 'GET',405);
+      return serve(root,route);
+    }
+    const embedded = /^\/embed\/([0-9a-f]{64})(?:\/(read|status|save|action))?$/.exec(route);
+    if (embedded) {
+      check(event.requestContext.domainName === 'run.untl.fyi',404);
+      const [, appId, operation] = embedded;
+      const app = await store.read(appId);
+      privateState(app,clock());
+      const origin = lease.canonicalOrigin(JSON.parse(app.snapshot).embedOrigin);
+      check(origin,403,'Embedding is disabled.');
+      if (!operation) {
+        check(method === 'GET',405);
+        const response = await serve(root,'/index.html');
+        const html = response.body;
+        response.isBase64Encoded = true;
+        response.body = Buffer.from(html.replace('</head>',
+          '<meta name="untl-parent" content="' + origin + '"></head>')).toString('base64');
+        response.headers['content-security-policy'] = headers['content-security-policy'].replace("frame-ancestors 'none'", 'frame-ancestors ' + origin);
+        return response;
+      }
+      check(method==='POST' && event.headers?.origin==='https://run.untl.fyi',403);
+      const auth = event.headers?.authorization;
+      const member = typeof auth === 'string' && auth.startsWith('Bearer ') &&
+        lease.verify(app, auth.slice(7), clock());
+      check(member, 410, 'Connect again to continue.');
+      const body = operation === 'save' || operation === 'action' ?
+        requestBody(event, operation === 'save' ? 'state' : 'input') : null;
+      return json(200, await participate(app, {member, method:operation, body}));
     }
     // Only the owner frame's versioned writes use the guest API on the Studio hosts.
     if (['app.untl.fyi', 'demo.untl.fyi'].includes(event.requestContext.domainName) &&

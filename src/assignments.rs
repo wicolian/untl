@@ -31,6 +31,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/identity", get(identity_get).post(identity_post))
         .route("/api/participate/{id}", get(read).post(save))
         .route("/api/participate/{id}/status", get(status))
+        .route("/api/participate/{id}/embed", post(embed))
         .route("/api/participate/{id}/action", post(action))
 }
 
@@ -196,4 +197,13 @@ async fn save(
     Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
     forward(db, h, id, "save", body).await
+}
+
+async fn embed(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Outcome<Json<Value>> {
+    forward(db, h, id, "embed", body).await
 }

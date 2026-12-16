@@ -44,3 +44,22 @@ A delivery contains `id`, `appId`, `appTitle`, `table`, `rows` and `approvedAt` 
 ## Verify offline
 
 Run `node --test sdk/untl.test.mjs` for the HTTP contract. Run `node sdk/verify-postgres.mjs` for real PostgreSQL reads, writes and replay after an acknowledgement failure. The second check requires local Docker, a cached `postgres:16` image and `psql`. It uses an isolated database, fictional deals and a loopback stand-in for Untl.
+
+## Embed an assigned miniapp in your product
+
+In hosted Studio, attach a keyed dataset, launch the app and select **Assigned people**. Verify each Account ID with its owner. Choose records and fields for each person. Under **Embed on a website**, enter the exact HTTPS origin of a site you trust, including a non-default port if applicable. Leave this field empty to disable embedding. An origin covers every path on the specified site.
+
+Expand **Embed** on the launched app and copy the snippet into your page. The same element works in a server-rendered template or a client-rendered app. Load the script once. Allow the script and frame from `https://run.untl.fyi` in the host's content security policy.
+
+```html
+<script defer src="https://run.untl.fyi/untl.js"></script>
+<untl-app app-id="REPLACE_WITH_APP_ID" label="Review changes"></untl-app>
+```
+
+The ID selects the app. It does not grant access. Users select **Connect with Untl** and confirm the displayed site in an Untl sign-in window. The frame keeps a session in memory for up to ten minutes. The host page never needs an API key, participant ID or third-party cookie. A participant can disconnect, close the page or reconnect. Use the owner controls to revoke access at the server. Closing the app ends all access. Launch again to authorize a different site.
+
+The frame adapts to its container width. Set `--untl-height` on the element to change its height. The browser must allow the user-initiated sign-in popup. Host sign-in alone cannot authorize a participant.
+
+### Review corrections from a data agent
+
+Provide one dataset with columns `id`, `field`, `current`, `proposed` and optionally `reason`. Use a nonempty unique ID. Choose **Review changes** and include these columns in each assignment. The server reads original and proposed values from the assigned snapshot. Reviewers choose **Approve change** or **Keep current** once per record. Export decisions from the organizer workspace. This skill records a choice and leaves source records unchanged.

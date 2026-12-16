@@ -308,3 +308,63 @@ test('assigned reducers must produce an object state and respect the member dead
   assert.equal((await runAction({})).status, 410);
   assert.equal((await run(read)).result.version, 0);
 });
+
+test('approved host receives a shell only, then a scoped and revocable embed session', async () => {
+  const origin = 'https://portal.example.com';
+  let now = start;
+  const run = createHandler(memoryStore(), () => now);
+  for (const embedOrigin of ['https://*.example.com','https://example.com/a','http://portal.example.com','https://a.example.com;','https://example.com?']) {
+    assert.equal((await run({op:'deploy',app:{...assigned,embedOrigin}})).status,400);
+  }
+  assert.equal((await run({op:'deploy',app:{...app,embedOrigin:origin}})).status,400);
+  assert.ok((await run({op:'deploy',app:{...assigned,embedOrigin:origin}})).ok);
+  const url = '/embed/'+id;
+  const web = (suffix, ticket, payload) => {
+    const e = http(url+suffix,payload);
+    e.requestContext.domainName = 'run.untl.fyi';
+    e.headers = {origin:'https://run.untl.fyi',authorization:'Bearer '+ticket};
+    return run(e);
+  };
+  const shell=await web('');
+  assert.equal(shell.statusCode,200);
+  assert.match(shell.headers['content-security-policy'],/frame-ancestors https:\/\/portal\.example\.com;/);
+  const html=Buffer.from(shell.body,'base64').toString();
+  assert.ok(html.includes('name="untl-parent"') && !html.includes(alice) && !html.includes(token));
+  assert.equal((await run(participant(alice,'embed',{origin:'https://other.example.com',version:0}))).status,403);
+  const grant = await run(participant(alice,'embed',{origin,version:0}));
+  const {ticket}=grant.result;
+  assert.ok(ticket && !ticket.includes(alice));
+  body(await web('/read','',{}),410);
+  const view = body(await web('/read',ticket,{}));
+  assert.deepEqual(view.data,east.data);
+  assert.equal(view.server,undefined);
+  assert.equal(body(await web('/save',ticket,{version:0,state:{count:4}})).version,1);
+  assert.deepEqual(body(await web('/read',ticket,{})).state,{count:4});
+  assert.deepEqual((await run(participant(bob))).result.state,{});
+  assert.ok((await run(access(1,null))).ok);
+  body(await web('/status',ticket,{}),410);
+  assert.ok((await run(access(2,alice))).ok);
+  body(await web('/read',ticket,{}),410);
+  const restored=(await run(participant(alice))).result;
+  const other=await run(participant(alice,'embed',{origin,version:restored.version}));
+  assert.ok(other.ok);
+  now=deadline;
+  body(await web('/read',other.result.ticket,{}),410);
+});
+
+test('the correction skill records only a decision against a frozen assigned row', async () => {
+  const run = createHandler(memoryStore(), () => start);
+  const server = readFileSync('../web/src/starters/cleanup-server.js', 'utf8');
+  const row = {id:'A',field:'Region',current:'TN',proposed:'Tamil Nadu'};
+  const person = { ...east, data: { corrections: [row] }};
+  assert.ok((await run({op:'deploy', app:{...assigned,server,assignments:[person]}})).ok);
+  const act = (version,input) => run(participant(alice,'action',{version,input}));
+  const denied = await act(0,{id:'B',decision:'approve'});
+  assert.equal(denied.result.output.ok,false);
+  assert.deepEqual(denied.result.state,{});
+  const saved=await act(denied.result.version,{id:'A',decision:'keep',proposed:'unapproved'});
+  assert.deepEqual(saved.result.state.decisions,[{...row,decision:'keep'}]);
+  const repeat=await act(saved.result.version,{id:'A',decision:'approve'});
+  assert.equal(repeat.result.output.ok,false);
+  assert.deepEqual(repeat.result.state,saved.result.state);
+});

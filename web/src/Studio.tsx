@@ -1,3 +1,4 @@
+import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
 import {
   useCallback,
@@ -50,6 +51,8 @@ import type {
 } from "./v2types";
 import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
+import cleanup from "./starters/cleanup.html?raw";
+import cleanupServer from "./starters/cleanup-server.js?raw";
 import booking from "./starters/booking.html?raw";
 import bookingServer from "./starters/booking-server.js?raw";
 import salesHTML from "./starters/product-preview.html?raw";
@@ -109,6 +112,13 @@ const skills: {
     server: bookingServer,
     detail: "Sessions with real seat limits",
     icon: CalendarCheck,
+  },
+  {
+    title: "Review changes",
+    detail: "Approve suggested data corrections",
+    html: cleanup,
+    server: cleanupServer,
+    icon: Database,
   },
   {
     title: "Campaign studio",
@@ -598,14 +608,20 @@ export function Studio({
     plan: AccessPlan | null;
     valid: boolean;
   }>({ plan: null, valid: true });
+  const [embedHost, setEmbedHost] = useState("");
   const [allowPublic, confirmPublic] = useState(false);
   const editAccess = useCallback((plan: AccessPlan | null, valid: boolean) => {
     setAccess({ plan, valid });
     if (plan) confirmPublic(false);
+    else setEmbedHost("");
   }, []);
   const hasData = context.runtime === "aws" && selection.length > 0;
   const canLaunch =
-    !hasData || (access.valid && (access.plan !== null || allowPublic));
+    !hasData ||
+    (access.valid &&
+      (access.plan !== null
+        ? !embedHost || !!hostOrigin(embedHost)
+        : allowPublic));
   async function publish() {
     if (!draft || busy || !canLaunch) return;
     work("Launching…");
@@ -614,6 +630,10 @@ export function Studio({
       const app = await api<AppRun>("/api/apps", {
         selection,
         productVersions: versions,
+        embedOrigin:
+          hasData && access.plan && embedHost
+            ? hostOrigin(embedHost)
+            : undefined,
         accessPlan: hasData ? (access.plan ?? undefined) : undefined,
         title: draft.title.trim(),
         html: draft.html,
@@ -1039,6 +1059,27 @@ export function Studio({
               onChange={editAccess}
             />
           )}
+          {hasData && access.plan && location.hostname === "app.untl.fyi" && (
+            <label>
+              Embed on a website (optional)
+              <input
+                type="url"
+                placeholder="https://workspace.example.com"
+                value={embedHost}
+                onChange={(e) => setEmbedHost(e.target.value.trim())}
+              />
+              {embedHost && !hostOrigin(embedHost) ? (
+                <span role="alert">
+                  Enter an exact HTTPS origin without a path or wildcard.
+                </span>
+              ) : (
+                <p>
+                  Allow this site to display the app after the participant signs
+                  in and approves. Leave blank for link sharing only.
+                </p>
+              )}
+            </label>
+          )}
           {hasData && access.plan ? (
             <p className="studio-note">
               Everyone gets the same app code. Keep private values in assigned
@@ -1275,6 +1316,7 @@ type RunProps = {
   id: string;
   guest?: boolean;
   participant?: boolean;
+  request?: EmbedRequest;
   back?: () => void;
   refresh?: () => Promise<void>;
   reuse?: (app: AppRun) => void;
@@ -1284,6 +1326,7 @@ export function CustomApp({
   id,
   guest,
   participant,
+  request = api,
   back,
   refresh,
   reuse,
@@ -1307,7 +1350,7 @@ export function CustomApp({
       : "/api/apps/" + id;
   const load = useCallback(async () => {
     try {
-      const latest = await api<AppRun>(path);
+      const latest = await request<AppRun>(path);
       set(latest);
       reset((f) => f + 1);
       stale(false);
@@ -1324,7 +1367,7 @@ export function CustomApp({
       } else if (e instanceof ApiError && e.status === 410) blocked(true);
       else fail((e as Error).message);
     }
-  }, [path, participant]);
+  }, [path, participant, request]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -1332,9 +1375,12 @@ export function CustomApp({
   useEffect(() => {
     if (!app || expired || finished) return;
     let done = false;
+    let polling = false;
     const poll = async () => {
+      if (polling || done) return;
+      polling = true;
       try {
-        const r = await api<{
+        const r = await request<{
           closed: boolean;
           version: number;
           view?: string;
@@ -1350,7 +1396,8 @@ export function CustomApp({
           if (participant) {
             set(undefined);
             await load();
-          } else stale(true);
+          } else if (app.accessPlan) await load();
+          else stale(true);
         }
       } catch (e) {
         if (
@@ -1359,6 +1406,8 @@ export function CustomApp({
           (e.status === 410 || (participant && [401, 403].includes(e.status)))
         )
           blocked(true);
+      } finally {
+        polling = false;
       }
     };
     const timer = setInterval(poll, 8000);
@@ -1378,7 +1427,17 @@ export function CustomApp({
       clearInterval(timer);
       window.removeEventListener("focus", poll);
     };
-  }, [app, expired, finished, guest, load, refresh, path, participant]);
+  }, [
+    app,
+    expired,
+    finished,
+    guest,
+    load,
+    refresh,
+    path,
+    participant,
+    request,
+  ]);
   const token = guest ? id : app?.token;
   const writePath = participant ? path : "/api/share/" + token;
   const save = async (state: SharedState) => {
@@ -1386,7 +1445,7 @@ export function CustomApp({
     if (app.serverEnabled ?? hasServer(app))
       throw Error("This app saves through its server action.");
     try {
-      const r = await api<{ version: number }>(writePath, {
+      const r = await request<{ version: number }>(writePath, {
         view: participant ? app.view : undefined,
         state,
         version: app.version,
@@ -1414,7 +1473,7 @@ export function CustomApp({
   const run = async (input: Record<string, unknown>) => {
     if (!app || finished || !token) throw Error("This app has closed.");
     const send = (version: number) =>
-      api<ActionResult>(writePath + "/action", {
+      request<ActionResult>(writePath + "/action", {
         input,
         version,
         view: participant ? app.view : undefined,
@@ -1426,7 +1485,7 @@ export function CustomApp({
       } catch (e) {
         if (participant || !(e instanceof ApiError && e.status === 409))
           throw e;
-        const latest = await api<{ version: number }>(path + "/status");
+        const latest = await request<{ version: number }>(path + "/status");
         result = await send(latest.version);
       }
     } catch (e) {

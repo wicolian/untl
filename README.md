@@ -31,6 +31,8 @@ The account can have one active stand-in per slot. The slot is a name, not permi
 
 ## Give people separate records
 
+To put the review inside your own product, see [Embed an assigned miniapp](sdk/README.md#embed-an-assigned-miniapp-in-your-product).
+
 In a cloud workspace, ask each recipient to sign in and choose **Account ID** in the sidebar. Confirm the ID directly with that person through a trusted channel. Untl checks the signed-in account. The ID alone cannot open a record, and a typed email address does not verify employment or identity.
 
 Attach a dataset with its unique key. Choose **Launch → Assigned people**. Pick the primary dataset, give each person a label and select rows and fields. Records you leave unassigned stay out of the app. Selecting a linked field can also include matching records from related datasets, following outgoing links only. Review this scope before launch. Everyone receives the same app code and title, so keep private values out of both.
