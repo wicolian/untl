@@ -56,10 +56,10 @@ Run `node --test agent/untl.test.mjs` to check the [stdio protocol](https://mode
 
 ## Coordinate workers with an inbox
 
-For overlapping workers, start the MCP server with `node agent/untl.mjs mcp --inbox`. This adds four tools to the original six. The CLI always exposes all ten commands. An inbox is separate for each stand-in revision.
+For overlapping workers, start the MCP server with `node agent/untl.mjs mcp --inbox`. This adds four tools to the original six. The CLI also includes the optional recovery commands described below. An inbox is separate for each stand-in revision.
 
 1. The coordinator calls `untl_enqueue` with `id`, a stable `eventId` such as a pull request number plus head SHA, and a short `instruction`. Repeating the same instruction returns the existing item. A different instruction for that ID conflicts. Never put a credential in the instruction.
-2. A worker reads `untl_inbox` with the stand-in ID. Items report `ready`, `claimed`, `completed` or `cancelled`. The list records the latest worker and attempt count. The worker label is descriptive. The bearer credential authorizes the request.
+2. A worker reads `untl_inbox` with the stand-in ID. Items report `ready`, `claimed`, `waiting`, `completed` or `cancelled`. The list records the latest worker and attempt count. The worker label is descriptive. The bearer credential authorizes the request.
 3. Before starting work, call `untl_claim` with `id`, `eventId` and `worker`. Only a successful response grants an attempt. Use the returned `claimId` privately and check `expiresAt`. A claim lasts at most two minutes and ends no later than the stand-in deadline. A live claim reserves a run against the goal.
 4. Call `untl_complete` with the fields from `untl_record` plus `claimId`. Retry a lost acknowledgment with the same ID and the same outcome. The first completion counts once. An expired or superseded attempt cannot submit a new outcome. Unqueued jobs can continue to use `untl_record` directly.
 
@@ -78,3 +78,46 @@ The HTTP endpoints all sit under `/api/standins/{id}`. Use GET and POST on `/inb
 A timeout only releases the right to record a result. It does not stop an external process that was already running. For repeated attempts, check the target service for an existing receipt before doing work. Pass the original event ID to any downstream service that supports idempotency. If the earlier effect is uncertain, stop for human review. A claim gives no additional permission to post, pay or modify a third-party system.
 
 The inbox is pull-based. Agents decide when to fetch work. Handback, a deadline or a reached goal cancels unfinished entries. A restart creates a new, empty inbox with a separate run history. The original revision remains readable.
+
+## Recover a worker
+
+Open **Stand-ins → Worker activity → Queue task** in Studio. Give each input a unique non-sensitive event ID, such as a batch number and revision. The instruction cannot change after enqueue. Use a new event ID for a different input. Keep personal records, tokens and links out of worker names, IDs, model labels and instructions.
+
+Run the following in an agent host that already has the workspace grant. Keep the grant and returned claim private.
+
+```sh
+node agent/untl.mjs mcp --journal
+```
+
+The original MCP mode exposes six tools, and `--inbox` adds four. The opt-in `--journal` mode also exposes the four tools below. These are discovery options. The existing workspace token authorizes stand-in operations. It does not authorize Sheets delivery or access to the owner's detailed journal.
+
+| Tool | Required fields | Behavior |
+|---|---|---|
+| `untl_next` | id, worker | Claims the oldest eligible unfinished event atomically. Returns the event ID, private claim ID, lease end and compact context, or an idle result. |
+| `untl_resume` | id, eventId | Reads the latest bounded context without acquiring a claim. |
+| `untl_checkpoint` | id, eventId, claimId, sequence, kind, digest | Appends a plan, verification or delivery wait. |
+| `untl_usage` | id, eventId, claimId, sequence, digest, model, inputTokens, outputTokens, costMicros | Adds one measured model call to the current plan. |
+
+From the CLI, `node agent/untl.mjs wait -` accepts the same JSON input as `next` on stdin. It polls idle responses for up to a minute and exits after one successful claim. Each HTTP request has its own timeout. A worker supervisor must run it again after an idle response. No command executes the instruction, retries a failed claim or posts messages. Do not send its full output to a model. Pass only the compact context, then recover approved input from the original system by its reference. Check its hash before continuing.
+
+### Checkpoint order
+
+1. Use the current claim. Start each event at sequence 1. A replacement starts at `context.facts.sequence + 1`. Every digest is a lowercase SHA-256 fingerprint. Checkpoints contain references, not the underlying documents. Retain originals in the authorized source.
+2. Record a `plan` checkpoint for the approved plan version. Use a new digest for each revision. Untl records the supplied evidence. This step does not independently establish approval.
+3. Record usage for each model call using the fingerprint of the unique provider request ID. Report measured tokens and cost only. Do not make up zero costs for unknown usage. If usage was recorded, the totals sent with `complete` must equal the journal across all attempts and revisions.
+4. Record `verified` or `failed` with the fingerprint of the verification output. A failed check needs a revised plan and a fresh check. Untl enforces order, but these are worker-reported checks. The worker is responsible for running the actual verification.
+5. For a Sheets delivery, follow the receipt instructions below. Otherwise call `untl_complete` once after verification. Replay a lost acknowledgement with the same claim and identical event. Repeating the same checkpoint at the same position under the current claim returns the current context. A conflicting position or reused model request is refused.
+
+The server retains at most 128 facts per event, including receipt space. Studio shows the latest 100 entries in each history category. The context omits free-text instructions, model names, worker labels, raw outcomes and claim IDs. It includes the instruction fingerprint, stand-in revision, deadline, attempt count, current plan, verification fingerprints, usage totals and the next phase. Unjournaled events retain the original inbox behavior.
+
+### Reconcile a Google Sheets delivery
+
+After the owner checks a spreadsheet in a closed app, expand **Delivery fingerprint for a waiting agent**. Supply just that fingerprint to the coordinator. A verified worker can record an `awaiting_sheet` checkpoint with it while the matching review is valid. Only the owner can approve the export. The reservation cannot be used by another event, even if the original worker exits. The worker cannot supply its own receipt.
+
+If Google accepted the write but the browser lost the reply, the owner can check the same sheet and selection again. Untl reconciles the existing tab before recording a receipt. A matching owner receipt releases the wait. If the previous claim has expired, a replacement can claim this event and finalize it without sending anything. The old claim cannot submit.
+
+While waiting, do not change the delivery fields or switch spreadsheets. That produces a different fingerprint. If the delivery is abandoned or in conflict, hand back the stand-in or let it expire. The protocol does not guarantee delivery to arbitrary external services. Other providers need separate idempotency and approval rules.
+
+### HTTP contract
+
+All routes extend `/api/standins/{id}`. POST `/next` accepts a worker label. POST `/resume` accepts an event ID. POST `/checkpoint` accepts `eventId`, `claimId`, `sequence` and a nested `fact` containing `kind` and `digest`. The `usage` kind also requires the counters and model. CLI and MCP calls flatten the fields. GET `/journal` requires the owner's browser session. A fingerprint alone does not grant access.

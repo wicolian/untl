@@ -118,6 +118,61 @@ Object.assign(definitions, {
     },
   ],
 });
+const inboxTools = new Set(Object.keys(definitions).map((k) => 'untl_' + k));
+const hash = {
+  ...text(
+    'Lowercase SHA-256 evidence fingerprint. Never include original records or credentials.',
+  ),
+  pattern: '^[a-f0-9]{64}$',
+};
+const claimFields = {
+  id,
+  eventId,
+  claimId: text('Use the latest successful claim only.'),
+  sequence: {
+    ...count('Next journal position, starting at 1.', 128),
+    minimum: 1,
+  },
+  digest: hash,
+};
+Object.assign(definitions, {
+  resume: [
+    'Read a compact handoff for one event. Contains evidence fingerprints and totals only. It grants no authority.',
+    'POST',
+    '/resume',
+    { id, eventId },
+  ],
+  next: [
+    'Atomically claim one unfinished event. Idle means wait before asking again. Never treat a claim as approval to send.',
+    'POST',
+    '/next',
+    { id, worker: text('Worker label used in the operator history.') },
+  ],
+  checkpoint: [
+    'Record a plan, verification result or expected Sheets receipt under the current claim. Never fabricate evidence.',
+    'POST',
+    '/checkpoint',
+    {
+      ...claimFields,
+      kind: {
+        ...text('Checkpoint kind.'),
+        enum: ['plan', 'verified', 'failed', 'awaiting_sheet'],
+      },
+    },
+  ],
+  usage: [
+    'Record the measured usage of one model call. Digest identifies the individual provider request. Never use the prompt as a call identifier.',
+    'POST',
+    '/checkpoint',
+    {
+      ...claimFields,
+      model: text('Model ID only, no messages or sensitive text.'),
+      inputTokens: count('Measured input tokens.'),
+      outputTokens: count('Measured output tokens.'),
+      costMicros: count('Measured cost in millionths of a dollar.'),
+    },
+  ],
+});
 const tools = Object.entries(definitions).map(
   ([action, [description, method, , properties]]) => ({
     name: 'untl_' + action,
@@ -128,7 +183,7 @@ const tools = Object.entries(definitions).map(
       required: Object.keys(properties).filter((k) => k !== 'matched'),
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: method === 'GET' },
+    annotations: { readOnlyHint: method === 'GET' || action === 'resume' },
   }),
 );
 
@@ -153,7 +208,8 @@ function check(tool, args) {
           ? typeof v === 'boolean'
           : typeof v === 'string' &&
             v.trim() &&
-            (!field.pattern || new RegExp(field.pattern).test(v));
+            (!field.pattern || new RegExp(field.pattern).test(v)) &&
+            (!field.enum || field.enum.includes(v));
     if (!valid)
       throw new InputError('Check the ' + k + ' field. ' + field.description);
   }
@@ -189,6 +245,11 @@ async function execute(tool, args) {
   const [, method, suffix] = definitions[action];
   const { id, ...fields } = args;
   let payload = fields;
+  if (action === 'checkpoint' || action === 'usage') {
+    const { claimId, eventId, sequence, ...fact } = fields;
+    if (action === 'usage') fact.kind = 'usage';
+    payload = { claimId, eventId, sequence, fact };
+  }
   if (action === 'complete') {
     const { claimId, ...event } = fields;
     payload = { claimId, event };
@@ -332,10 +393,14 @@ async function rpc(line, registered) {
   }
 }
 
-export async function serve(input, output, { inbox = false } = {}) {
-  const registered = inbox
+export async function serve(
+  input,
+  output,
+  { inbox = false, journal = false } = {},
+) {
+  const registered = journal
     ? tools
-    : tools.filter((t) => originalTools.has(t.name));
+    : tools.filter((t) => (inbox ? inboxTools : originalTools).has(t.name));
   for await (const line of createInterface({ input, crlfDelay: Infinity })) {
     const response = await rpc(line, registered);
     if (response) output.write(JSON.stringify(response) + '\n');
@@ -344,14 +409,23 @@ export async function serve(input, output, { inbox = false } = {}) {
 
 async function main([action, raw, ...rest]) {
   if (action === 'mcp') {
-    if (rest.length || (raw !== undefined && raw !== '--inbox'))
-      throw new InputError('Use mcp or mcp --inbox.');
-    return serve(process.stdin, process.stdout, { inbox: raw === '--inbox' });
+    if (
+      rest.length ||
+      (raw !== undefined && !['--inbox', '--journal'].includes(raw))
+    )
+      throw new InputError('Use mcp, mcp --inbox or mcp --journal.');
+    return serve(process.stdin, process.stdout, {
+      inbox: raw === '--inbox',
+      journal: raw === '--journal',
+    });
   }
-  const tool = tools.find((t) => t.name === 'untl_' + action);
+  const waiting = action === 'wait';
+  const tool = tools.find(
+    (t) => t.name === 'untl_' + (waiting ? 'next' : action),
+  );
   if (!tool || rest.length) {
     console.error(
-      'Usage: node agent/untl.mjs mcp [--inbox] | <command> [JSON or - for stdin]',
+      'Usage: node agent/untl.mjs mcp [--inbox | --journal] | wait | <command> [JSON or - for stdin]',
     );
     for (const [name, [, , , fields]] of Object.entries(definitions))
       console.error(
@@ -378,7 +452,25 @@ async function main([action, raw, ...rest]) {
       'Pass a valid JSON object or use - to read one from stdin.',
     );
   }
-  console.log(await execute(tool, args));
+  if (!waiting) {
+    console.log(await execute(tool, args));
+    return;
+  }
+  // One poller serves one ready item. Never retry an ambiguous claim or run a shell.
+  const end = Date.now() + 60000;
+  for (;;) {
+    const raw = await execute(tool, args);
+    const result = JSON.parse(raw);
+    const delay = Math.max(
+      250,
+      Math.min(5000, Number(result.retryAfterMs) || 5000),
+    );
+    if (!result.idle || Date.now() + delay >= end) {
+      console.log(raw);
+      return;
+    }
+    await new Promise((done) => setTimeout(done, delay));
+  }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   main(process.argv.slice(2)).catch((e) => {

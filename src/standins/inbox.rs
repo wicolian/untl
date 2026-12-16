@@ -1,6 +1,7 @@
 // Offers and attempts are immutable. Completion comes from standin_events,
 // so the inbox and scorecard cannot disagree after a committed write.
 use super::*;
+pub(crate) mod journal;
 use sha2::{Digest, Sha256};
 
 const LEASE_MS: i64 = 120_000;
@@ -18,10 +19,11 @@ pub(super) fn init(conn: &Connection) -> Outcome<()> {
       FOREIGN KEY(standin,event_id) REFERENCES standin_inbox(standin,event_id));
     CREATE INDEX IF NOT EXISTS active_attempts ON standin_attempts(standin,expires);",
     )?;
-    Ok(())
+    journal::init(conn)
 }
 pub(super) fn routes() -> Router<Database> {
     Router::new()
+        .merge(journal::routes())
         .route("/api/standins/{id}/inbox", get(list).post(offer))
         .route("/api/standins/{id}/claim", post(claim))
         .route("/api/standins/{id}/complete", post(complete))
@@ -67,7 +69,8 @@ struct Lease {
 }
 
 fn entries(conn: &Connection, s: &Standin, now: i64, event: Option<&str>) -> Outcome<Vec<Work>> {
-    let mut stmt=conn.prepare("SELECT i.event_id,i.instruction,i.created,a.attempt,a.worker,a.expires,e.created
+    let mut stmt=conn.prepare("SELECT i.event_id,i.instruction,i.created,a.attempt,a.worker,a.expires,e.created,
+       (SELECT kind FROM standin_facts f WHERE f.standin=i.standin AND f.event_id=i.event_id ORDER BY seq DESC LIMIT 1)
        FROM standin_inbox i
        LEFT JOIN standin_attempts a ON a.standin=i.standin AND a.event_id=i.event_id
         AND a.attempt=(SELECT MAX(attempt) FROM standin_attempts WHERE standin=i.standin AND event_id=i.event_id)
@@ -80,6 +83,8 @@ fn entries(conn: &Connection, s: &Standin, now: i64, event: Option<&str>) -> Out
             "completed"
         } else if s.closed_at.is_some() || s.spec.deadline <= now {
             "cancelled"
+        } else if r.get::<_, Option<String>>(7)?.as_deref() == Some("awaiting_sheet") {
+            "waiting"
         } else if expires_at.is_some_and(|t| t > now) {
             "claimed"
         } else {
@@ -104,14 +109,22 @@ fn item(conn: &Connection, s: &Standin, now: i64, event: &str) -> Outcome<Work> 
         .pop()
         .ok_or_else(Error::missing)
 }
-fn reserve(conn: &Connection, s: &Standin, now: i64) -> Outcome<()> {
+// A delivery waiting for evidence keeps one slot even if the worker exits.
+// Count distinct events, not attempts. The same event can reclaim its slot.
+fn available(conn: &Connection, s: &Standin, now: i64, event: Option<&str>) -> Outcome<bool> {
     if s.spec.goal == 0 {
-        return Ok(());
+        return Ok(true);
     }
-    let held:i64=conn.query_row("SELECT COUNT(*) FROM standin_attempts a WHERE standin=?1 AND expires>?2
-       AND NOT EXISTS(SELECT 1 FROM standin_events e WHERE e.standin=a.standin AND e.event_id=a.event_id)",
-       params![s.id,now],|r|r.get(0))?;
-    if s.score.runs + held >= s.spec.goal {
+    let held:i64=conn.query_row(
+ "SELECT COUNT(*) FROM standin_inbox i WHERE i.standin=?1 AND (?3 IS NULL OR i.event_id<>?3)
+  AND NOT EXISTS(SELECT 1 FROM standin_events e WHERE e.standin=?1 AND e.event_id=i.event_id)
+  AND (EXISTS(SELECT 1 FROM standin_attempts a WHERE a.standin=?1 AND a.event_id=i.event_id AND a.expires>?2)
+    OR EXISTS(SELECT 1 FROM standin_facts f WHERE f.standin=?1 AND f.event_id=i.event_id AND f.kind='awaiting_sheet'))",
+ params![s.id,now,event],|r|r.get(0))?;
+    Ok(s.score.runs + held < s.spec.goal)
+}
+fn reserve(conn: &Connection, s: &Standin, now: i64, event: Option<&str>) -> Outcome<()> {
+    if !available(conn, s, now, event)? {
         return Err(Error::conflict("All remaining runs have been claimed."));
     }
     Ok(())
@@ -164,7 +177,7 @@ fn acquire(conn: &Connection, s: &Standin, now: i64, input: Claim) -> Outcome<Le
             "The event is completed or already claimed.",
         ));
     }
-    reserve(conn, s, now)?;
+    reserve(conn, s, now, Some(event))?;
     let claim_id = token();
     let expires = now.saturating_add(LEASE_MS).min(s.spec.deadline);
     conn.execute(
@@ -203,7 +216,7 @@ pub(super) fn permit(
         return if recorded {
             Ok(())
         } else {
-            reserve(conn, s, now)
+            reserve(conn, s, now, None)
         };
     };
     let invalid = || Error::conflict("Use the current claim for this event.");
@@ -226,6 +239,8 @@ pub(super) fn permit(
         }
     } else if work.status != "claimed" {
         return Err(invalid());
+    } else {
+        journal::check_completion(conn, s, event)?;
     }
     Ok(())
 }
