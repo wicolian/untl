@@ -861,3 +861,76 @@
     animation: none;
   }
 }
+
+.cx-suggest {
+  background: var(--panel);
+  padding: 16px 18px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-width: 0;
+  margin: 12px 0;
+}
+.cx-suggest h3,
+.cx-proposal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.cx-suggest h3 svg {
+  color: var(--accent);
+}
+.cx-suggest p {
+  margin: 5px 0 12px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.cx-suggest article {
+  border-top: 1px solid var(--line);
+}
+.cx-proposal {
+  padding: 12px 0;
+  gap: 12px;
+}
+.cx-proposal .cx-edge-path {
+  margin-right: auto;
+  flex-wrap: wrap;
+}
+.cx-proposal svg {
+  flex-shrink: 0;
+}
+.cx-proposal code {
+  background: var(--well);
+  border-radius: 5px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.cx-suggest form {
+  padding: 4px 0 16px;
+}
+.cx-suggest .cx-coverage {
+  height: 5px;
+  background: var(--well);
+  border-radius: 5px;
+  overflow: hidden;
+  margin: 1px 0 12px;
+}
+.cx-suggest .cx-coverage > div {
+  height: 100%;
+  background: var(--accent);
+}
+@media (max-width: 620px) {
+  .cx-proposal .cx-edge-path {
+    flex-basis: 100%;
+  }
+  .cx-proposal .cx-btn {
+    margin-left: auto;
+    min-height: 44px;
+  }
+  .cx-suggest .cx-field,
+  .cx-suggest .u-primary {
+    width: 100%;
+  }
+}
