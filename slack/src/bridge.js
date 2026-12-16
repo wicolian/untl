@@ -51,6 +51,7 @@ function validate(body, secrets) {
     requestId: body.requestId,
     status: body.status,
   };
+  if (body.status === 'failed' && body.requiresNewRequest === true) out.requiresNewRequest = true;
   if (typeof body.title === 'string' && body.title.trim()) out.title = redact(body.title.trim(), secrets);
   if (typeof body.url === 'string' && /^https?:\/\//i.test(body.url) && body.url.length <= 2000) out.url = body.url;
   if (Number.isFinite(body.deadline) && body.deadline > 0) out.deadline = body.deadline;

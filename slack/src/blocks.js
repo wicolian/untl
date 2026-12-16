@@ -139,6 +139,11 @@ export function requestCard(result, ref) {
       blocks = [section(`${t} is closed\n${message}`), context([version, 'The link no longer works', 'Final state is kept in Untl'])];
       break;
     case 'failed':
+      if (result.requiresNewRequest) {
+        text = result.message;
+        blocks = [section(message)];
+        break;
+      }
       text = `${title} did not build.`;
       blocks = [
         section(`${t} did not build\n${message}`),
