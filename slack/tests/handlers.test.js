@@ -154,3 +154,37 @@ test('private pilot keeps an approved link in the requester’s ephemeral card a
   assert.equal(buttons(result).find(b=>b.action_id===ACTIONS.open).url,'https://run.example/a/test');
   assert.equal(next.links.length,0);
 });
+
+test('an owner can approve a private channel card only in its original room, even after a restart', async () => {
+  const {createReceiver} = await import('./bolt-receiver.js');
+  const {bridge,calls}=bridgeWith(p=>({body:{
+    requestId:p.requestId, title:'Room poll', message:'Ready', status:p.op==='plan'?'pending':'live',
+    ...(p.op==='plan'?{}:{url:'https://run.example/a/room'})
+  }}));
+  const { readConfig } = await import('../src/config.js');
+  const config = readConfig({
+    UNTL_SLACK_BRIDGE_KEY:'test', UNTL_SLACK_TEAM:'TSYNTH', UNTL_SLACK_PRIVATE_USER:'UOWNER',
+    UNTL_SLACK_CHANNEL:'DSELF', UNTL_SLACK_PILOT_CHANNEL:'CROOM'
+  });
+  const opts = {config,bridge,user:'UOWNER'};
+  const first=createReceiver(opts);
+  await first.command('poll','UOTHER','CROOM');
+  await first.command('poll','UOWNER','COTHER');
+  await first.command('poll','UOWNER','CROOM');
+  assert.deepEqual(calls.map(c=>c.payload.op),['plan']);
+  assert.equal(calls[0].payload.channel,'CROOM');
+  const approve=buttons(first.messages.at(-1)).find(b=>b.action_id===ACTIONS.approve);
+  const next=createReceiver(opts);
+  await next.click(approve,'UOTHER','CROOM');
+  await next.click(approve,'UOWNER','DSELF');
+  assert.deepEqual(calls.map(c=>c.payload.op),['plan'],'wrong actor and wrong room clicks must not reach the backend');
+  await next.click(approve,'UOWNER','CROOM');
+  assert.deepEqual(calls.map(c=>c.payload.op),['plan','approve']);
+  assert.equal(calls[1].payload.channel,'CROOM');
+  const result=next.messages.at(-1);
+  assert.equal(result.response_type,'ephemeral');
+  assert.equal(buttons(result).find(b=>b.action_id===ACTIONS.open).url,'https://run.example/a/room');
+  assert.equal(next.links.length,0);
+  await next.command('poll','UOWNER','DSELF');
+  assert.equal(calls.at(-1).payload.channel,'DSELF');
+});

@@ -29,14 +29,21 @@ export function readConfig(env = process.env) {
   }
 
   const privateUser = env.UNTL_SLACK_PRIVATE_USER?.trim();
-  if (privateUser && (!env.UNTL_SLACK_TEAM?.trim() || !env.UNTL_SLACK_CHANNEL?.trim().startsWith('D'))) {
+  const team = (env.UNTL_SLACK_TEAM ?? '').trim() || null;
+  const channel = (env.UNTL_SLACK_CHANNEL ?? '').trim() || null;
+  const pilotChannel = env.UNTL_SLACK_PILOT_CHANNEL?.trim();
+  if (privateUser && (!team || !channel?.startsWith('D'))) {
     throw new ConfigError('Private Slack mode requires a workspace and a direct message channel.');
+  }
+  if (pilotChannel && (!privateUser || !/^C[A-Z0-9]+$/.test(pilotChannel))) {
+    throw new ConfigError('The optional pilot channel requires private mode and one Slack channel ID.');
   }
   return {
     ...(privateUser ? {privateUser} : {}),
+    ...(pilotChannel ? {pilotChannel} : {}),
     bridgeUrl: bridgeUrl.toString(),
     bridgeKey,
-    team: (env.UNTL_SLACK_TEAM ?? '').trim() || null,
-    channel: (env.UNTL_SLACK_CHANNEL ?? '').trim() || null,
+    team,
+    channel,
   };
 }

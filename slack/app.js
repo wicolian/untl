@@ -37,7 +37,7 @@ app.error(async (error) => {
 
 try {
   await app.start();
-  const limits = [config.team && 'one workspace', config.channel && 'one channel'].filter(Boolean).join(', ');
+  const limits = [config.team && 'one workspace', config.pilotChannel ? 'owner DM and one private pilot channel' : config.channel && 'one channel'].filter(Boolean).join(', ');
   app.logger.info(`[untl] Slack app running in Socket Mode${limits ? ` (limited to ${limits})` : ''}.`);
 } catch (err) {
   app.logger.error(`[untl] could not start: ${err?.code ?? err?.name ?? 'unknown'}`);
