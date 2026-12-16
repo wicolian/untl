@@ -1,3 +1,4 @@
+import { plural } from "./plural";
 import { createRoot } from "react-dom/client";
 import {
   useState,
@@ -706,7 +707,7 @@ function Workspace({
                       <span className="run-name">
                         {s.name}
                         <small>
-                          {s.items.length} items · {date(s.createdAt)}
+                          {plural(s.items.length, "item")} · {date(s.createdAt)}
                         </small>
                       </span>
                       <ChevronRight size={16} />
@@ -781,7 +782,7 @@ function Workspace({
                     className="u-link"
                     onClick={() => inspectSource(source)}
                   >
-                    {source.name} · {source.items.length} items
+                    {source.name} · {plural(source.items.length, "item")}
                   </button>
                 </div>
                 {plan.kind !== "awards" ? (
@@ -1139,7 +1140,7 @@ function Workspace({
                   >
                     <FileSpreadsheet />
                     <span className="run-name">{s.name}</span>
-                    {s.items.length} items
+                    {plural(s.items.length, "item")}
                   </button>
                 ))}
                 <button
@@ -1165,7 +1166,9 @@ function Workspace({
           ) : dialog === "inspect" && peek ? (
             <>
               <h2>{peek.name}</h2>
-              <p>{peek.items.length} items · Preview of the first 20</p>
+              <p>
+                {plural(peek.items.length, "item")} · Preview of the first 20
+              </p>
               <div className="preview-list">
                 {peek.items.slice(0, 20).map((it) => (
                   <div key={it.id}>

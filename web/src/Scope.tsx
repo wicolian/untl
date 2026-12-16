@@ -1,3 +1,4 @@
+import { plural } from "./plural";
 import { useMemo, useState } from "react";
 import {
   Database,
@@ -142,7 +143,9 @@ export default function Scope({
                     <span className="scope-provider">
                       {PROVIDERS[d.provider] ?? d.provider}
                     </span>
-                    <span className="scope-count">{d.rows.length} rows</span>
+                    <span className="scope-count">
+                      {plural(d.rows.length, "row")}
+                    </span>
                   </span>
                   {d.description && (
                     <span className="scope-desc">{d.description}</span>
@@ -167,7 +170,7 @@ export default function Scope({
                 <div className="scope-fields">
                   <div className="scope-fieldbar">
                     <span className="scope-fieldcount">
-                      {sel.fields.length} of {d.fields.length} fields
+                      {sel.fields.length} of {plural(d.fields.length, "field")}
                     </span>
                     <button
                       type="button"

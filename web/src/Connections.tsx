@@ -1,3 +1,4 @@
+import { plural } from "./plural";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, FormEvent, ReactNode } from "react";
 import Papa from "papaparse";
@@ -150,7 +151,7 @@ function checkSize(fields: string[], rows: DataRow[]) {
     throw new Error("No records found. Check the source has data rows.");
   if (rows.length > MAX_RECORDS)
     throw new Error(
-      `This has ${rows.length} records. Untl keeps at most ${MAX_RECORDS}. Filter it down and try again.`,
+      `This has ${plural(rows.length, "record")}. Untl keeps at most ${MAX_RECORDS}. Filter it down and try again.`,
     );
   if (fields.length === 0) throw new Error("No columns found.");
 }
@@ -428,8 +429,9 @@ export default function Connections({
                         )}
                       </div>
                       <p className="cx-meta">
-                        {PROVIDER_LABEL[d.provider]}, {d.rows.length} records,{" "}
-                        {d.fields.length} fields
+                        {PROVIDER_LABEL[d.provider]},{" "}
+                        {plural(d.rows.length, "record")},{" "}
+                        {plural(d.fields.length, "field")}
                         {d.key ? (
                           <>
                             , key <code>{d.key}</code>
@@ -686,7 +688,8 @@ function Preview({
         </table>
       </div>
       <p className="cx-quiet">
-        Showing {Math.min(limit, rows.length)} of {rows.length} records.
+        Showing {Math.min(limit, rows.length)} of{" "}
+        {plural(rows.length, "record")}.
       </p>
     </div>
   );
@@ -837,7 +840,8 @@ function RelationMap({
                 {name}
               </text>
               <text x={14} y={38} className="cx-node-meta">
-                {d.rows.length} records{d.key ? `, key ${d.key}` : ""}
+                {plural(d.rows.length, "record")}
+                {d.key ? `, key ${d.key}` : ""}
               </text>
             </g>
           );
@@ -1619,7 +1623,7 @@ function Review({
     <form className="cx-step" onSubmit={save}>
       <DialogHead
         title="Approve what apps may read"
-        sub={`${sample.rows.length} records and ${sample.fields.length} fields from ${PROVIDER_LABEL[sample.provider]}. Nothing is checked yet: pick only the fields an app needs.`}
+        sub={`${plural(sample.rows.length, "record")} and ${plural(sample.fields.length, "field")} from ${PROVIDER_LABEL[sample.provider]}. Nothing is checked yet: pick only the fields an app needs.`}
         onBack={onBack}
         step="Step 2 of 2"
       />
@@ -1759,7 +1763,7 @@ function Review({
         <span className="cx-quiet">
           {fields.length === 0
             ? "Approve at least one field."
-            : `Saves ${rows.length} records with ${fields.length} field${fields.length > 1 ? "s" : ""}${dropped ? `. ${dropped} empty record${dropped > 1 ? "s" : ""} skipped` : ""}.`}
+            : `Saves ${plural(rows.length, "record")} with ${plural(fields.length, "field")}${dropped ? `. ${plural(dropped, "empty record")} skipped` : ""}.`}
         </span>
         <button className="u-primary" type="submit" disabled={!ready || busy}>
           {busy ? "Saving…" : "Save dataset"}
