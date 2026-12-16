@@ -17,6 +17,7 @@ import {
   CircleCheck,
   Database,
   FileSpreadsheet,
+  Hash,
   Hourglass,
   Layers,
   KeyRound,
@@ -46,6 +47,7 @@ import GuestView from "./Guest";
 import Workflow from "./Workflow";
 import "./style.css";
 import Connections from "./Connections";
+import Slack from "./Slack";
 import { Studio, CustomList, CustomApp, Providers } from "./Studio";
 import type { WorkspaceData, ProviderConfig, AppRun } from "./v2types";
 
@@ -143,6 +145,7 @@ function Workspace({
     key: "",
   });
   const [settings, showSettings] = useState(false);
+  const [slack, showSlack] = useState(false);
   const [storedPrompt, preserve] = useState("");
   const [session, changeSession] = useState<{
     key: number;
@@ -456,6 +459,17 @@ function Workspace({
             <KeyRound />
             Model keys{config.key && <span>BYOK</span>}
           </button>
+          {extra?.slack && (
+            <button
+              onClick={() => {
+                toggle(false);
+                showSlack(true);
+              }}
+            >
+              <Hash />
+              Slack{extra.slack.linked && <span>Linked</span>}
+            </button>
+          )}
           <button
             className={page === "new" || page === "sources" ? "active" : ""}
             onClick={() => go("new")}
@@ -539,6 +553,19 @@ function Workspace({
                 apply={(c) => {
                   configure(c);
                   showSettings(false);
+                }}
+              />
+            </Dialog>
+          )}
+          {slack && extra && (
+            <Dialog label="Slack" close={() => showSlack(false)}>
+              <h2>Slack</h2>
+              <Slack
+                context={extra}
+                refresh={reloadContext}
+                connect={() => {
+                  showSlack(false);
+                  go("data");
                 }}
               />
             </Dialog>

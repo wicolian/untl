@@ -67,6 +67,7 @@ impl IntoResponse for Error {
 pub fn router(database: Database, dist: PathBuf) -> Router {
     Router::new()
         .merge(crate::apps::routes())
+        .merge(crate::slack::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -117,7 +118,14 @@ async fn guard(req: Request, next: Next) -> Response {
     let denied = std::env::var("UNTL_TAILNET_LOGIN").is_ok_and(|login| {
         login.is_empty() || header(req.headers(), "tailscale-user-login") != Some(login.as_str())
     });
-    let mut response = if denied {
+    let bridge = req.uri().path() == "/api/slack";
+    let mut response = if bridge && !crate::slack::authorized(req.headers()) {
+        Error(
+            StatusCode::FORBIDDEN,
+            "Slack bridge authorization required.",
+        )
+        .into_response()
+    } else if denied && !bridge {
         Error(
             StatusCode::FORBIDDEN,
             "Private preview. Use the owner's tailnet.",

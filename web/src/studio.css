@@ -453,3 +453,34 @@
 .studio-controls .studio-tool[aria-label="Download skill JSON"] {
   margin-left: 0;
 }
+.studio-reach {
+  border: 1px solid var(--line);
+  line-height: 1.55;
+}
+.studio-reach strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.studio-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 520;
+  margin: 14px 0 5px;
+}
+.studio-server {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.studio-server summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--ink);
+}
+.studio-line svg {
+  vertical-align: -2px;
+}

@@ -1,11 +1,15 @@
 mod api;
 mod apps;
+mod cloud;
 mod connect;
 mod context;
 mod db;
+mod duration;
 mod engine;
 mod generator;
 mod model;
+mod pairing;
+mod slack;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -20,6 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or_else(|| ".untl/state.sqlite3".into()),
     )?;
     tokio::spawn(database.clone().sweep());
+    tokio::spawn(cloud::reclaim(database.clone()));
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(listener, api::router(database, "web/dist".into())).await?;
     Ok(())

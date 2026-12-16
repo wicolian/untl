@@ -1,0 +1,41 @@
+{
+  "_metadata": {
+    "major_version": 1,
+    "minor_version": 1
+  },
+  "display_information": {
+    "name": "Untl",
+    "description": "Plan a small app in Slack, approve it, share a link until it closes.",
+    "background_color": "#1d1c1a"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "Untl",
+      "always_online": true
+    },
+    "slash_commands": [
+      {
+        "command": "/untl",
+        "description": "Plan an app, or link your Untl account",
+        "usage_hint": "[what to build] | link CODE",
+        "should_escape": false
+      }
+    ]
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": ["app_mentions:read", "chat:write", "commands"]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "bot_events": ["app_mention"]
+    },
+    "interactivity": {
+      "is_enabled": true
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": true,
+    "token_rotation_enabled": false
+  }
+}

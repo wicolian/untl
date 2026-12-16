@@ -38,6 +38,8 @@ export type Sketch = {
   html: string;
   model: string;
   tokens: number;
+  // Optional server action: source that defines handle(input, state, data, links).
+  server?: string;
 };
 export type AppSummary = {
   id: string;
@@ -48,11 +50,29 @@ export type AppSummary = {
   version: number;
 };
 export type AppRun = AppSummary &
-  Snapshot & { html: string; state: SharedState; token?: string };
+  Snapshot & {
+    html: string;
+    state: SharedState;
+    token?: string;
+    // Owner reads only. Guests get serverEnabled, never the source.
+    server?: string;
+    serverEnabled?: boolean;
+    // Public origin that serves /a/:token when the runtime is not this server.
+    guestOrigin?: string;
+  };
+export type ActionResult = {
+  version: number;
+  output: unknown;
+  state: SharedState;
+};
+export type SlackStatus = { available: boolean; linked: boolean };
+export type SlackPairing = { code: string; expiresAt: number };
 export type WorkspaceData = ContextData & {
   apps: AppSummary[];
   enabled: boolean;
   skills: { id: string; title: string; createdAt: number }[];
+  runtime?: "aws" | "local";
+  slack?: SlackStatus;
 };
 export type ProviderConfig = {
   provider: "nexus" | "anthropic" | "openai" | "fireworks";

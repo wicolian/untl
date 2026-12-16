@@ -15,6 +15,7 @@ import {
   ChevronRight,
   Clock3,
   Clipboard,
+  CalendarCheck,
   Database,
   Download,
   ExternalLink,
@@ -24,6 +25,7 @@ import {
   MessageSquareText,
   Plus,
   RefreshCw,
+  Server,
   Sparkles,
   Square,
   Workflow,
@@ -42,9 +44,12 @@ import type {
   Sketch,
   Snapshot,
   SharedState,
+  ActionResult,
 } from "./v2types";
 import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
+import booking from "./starters/booking.html?raw";
+import bookingServer from "./starters/booking-server.js?raw";
 import "./studio.css";
 
 const providers = {
@@ -53,7 +58,20 @@ const providers = {
   openai: "OpenAI",
   anthropic: "Anthropic",
 };
-const skills = [
+const skills: {
+  title: string;
+  html: string;
+  server?: string;
+  detail: string;
+  icon: typeof Mail;
+}[] = [
+  {
+    title: "Seat booking",
+    html: booking,
+    server: bookingServer,
+    detail: "Sessions with real seat limits",
+    icon: CalendarCheck,
+  },
   {
     title: "Campaign studio",
     html: campaign,
@@ -79,6 +97,30 @@ const local = (ms: number) =>
     .toISOString()
     .slice(0, 16);
 const empty: Snapshot = { data: {}, links: [] };
+const MAX_SERVER = 32000;
+// Server source is never run here. Check shape only; the host sandbox runs it.
+export function checkServer(code: unknown): string {
+  if (code === undefined || code === null) return "";
+  if (typeof code !== "string") throw Error("Server action must be text.");
+  const source = code.trim();
+  if (!source) return "";
+  if (new Blob([source]).size > MAX_SERVER)
+    throw Error("Keep the server action under 32 KB.");
+  if (!/\bfunction\s+handle\s*\(/.test(source))
+    throw Error(
+      "The server action must define function handle(input, state, data, links).",
+    );
+  return source;
+}
+const hasServer = (app: { server?: string }) => !!app.server?.trim();
+function skillFile(app: { title: string; html: string; server?: string }) {
+  return {
+    format: "untl/skill-v1",
+    title: app.title,
+    html: app.html,
+    ...(hasServer(app) ? { server: app.server } : {}),
+  };
+}
 function download(name: string, data: unknown) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(
@@ -230,19 +272,25 @@ function SaveSkill({
   app,
   refresh,
 }: {
-  app: { title: string; html: string };
+  app: { title: string; html: string; server?: string };
   refresh?: () => Promise<void>;
 }) {
   const [last, remember] = useState("");
   const [saving, mark] = useState(false),
     [error, fail] = useState("");
-  const saved = last === app.title + app.html;
+  const fingerprint =
+    app.title + "\u0000" + app.html + "\u0000" + (app.server ?? "");
+  const saved = last === fingerprint;
   async function save() {
     mark(true);
     fail("");
     try {
-      await api("/api/skills", { title: app.title, html: app.html });
-      remember(app.title + app.html);
+      await api("/api/skills", {
+        title: app.title,
+        html: app.html,
+        ...(hasServer(app) ? { server: app.server } : {}),
+      });
+      remember(fingerprint);
       await refresh?.();
     } catch (e) {
       fail((e as Error).message);
@@ -264,13 +312,7 @@ function SaveSkill({
         className="studio-tool"
         title="Download skill JSON"
         aria-label="Download skill JSON"
-        onClick={() =>
-          download("untl-skill", {
-            format: "untl/skill-v1",
-            title: app.title,
-            html: app.html,
-          })
-        }
+        onClick={() => download("untl-skill", skillFile(app))}
       >
         <Download />
       </button>
@@ -313,6 +355,7 @@ export function Studio({
       ? {
           title: reuse.title,
           html: reuse.html,
+          server: reuse.server ?? "",
           model: "Saved skill",
           tokens: 0,
         }
@@ -331,6 +374,7 @@ export function Studio({
   const [deadline, until] = useState(local(Date.now() + 86400000));
   const [frame, reset] = useState(0);
   const [code, setCode] = useState("");
+  const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
   const [fault, markFault] = useState("");
   const [before, remember] = useState<Sketch | null>(null);
@@ -410,12 +454,16 @@ export function Studio({
       const response = await api<Sketch>("/api/generate", {
         prompt: text,
         previous: draft?.html || "",
+        previousServer: draft?.server || "",
         selection,
         repair,
         ...config,
       });
       mount(snap);
-      start(response);
+      start({
+        ...response,
+        server: checkServer(response.server ?? draft?.server ?? ""),
+      });
       edit("");
     } catch (e) {
       fail((e as Error).message);
@@ -432,6 +480,7 @@ export function Studio({
         selection,
         title: draft.title.trim(),
         html: draft.html,
+        server: draft.server?.trim() || "",
         deadline: +new Date(deadline),
       });
       launch(app);
@@ -539,9 +588,16 @@ export function Studio({
                         const saved = await api<{
                           title: string;
                           html: string;
+                          server?: string;
                         }>("/api/skills/" + s.id);
                         mount(preview(context, selection));
-                        start({ ...saved, model: "Saved skill", tokens: 0 });
+                        start({
+                          title: saved.title,
+                          html: saved.html,
+                          server: checkServer(saved.server),
+                          model: "Saved skill",
+                          tokens: 0,
+                        });
                       } catch (e) {
                         fail((e as Error).message);
                       } finally {
@@ -589,6 +645,7 @@ export function Studio({
             className="studio-bring"
             onClick={() => {
               setCode("");
+              setServerCode("");
               open("source");
             }}
             disabled={!!busy}
@@ -627,6 +684,7 @@ export function Studio({
               disabled={!!busy}
               onClick={() => {
                 setCode(draft.html);
+                setServerCode(draft.server ?? "");
                 open("source");
               }}
             >
@@ -644,7 +702,15 @@ export function Studio({
             </button>
           </div>
           <div className="studio-line">
-            <span>Preview · changes here are temporary</span>
+            <span>
+              Preview · changes here are temporary
+              {hasServer(draft) && (
+                <>
+                  {" "}
+                  · <Server size={13} /> Server action runs after launch
+                </>
+              )}
+            </span>
             <span>
               {draft.model} · {draft.tokens.toLocaleString()} tokens
             </span>
@@ -668,6 +734,7 @@ export function Studio({
             onFault={markFault}
             html={draft.html}
             scope={snapshot}
+            server={hasServer(draft)}
             key={frame}
           />
           <div className="studio-revise">
@@ -742,10 +809,25 @@ export function Studio({
       )}
       {modal === "publish" && draft && (
         <Modal title="Launch this app" close={() => open(null)}>
+          {context.runtime === "aws" ? (
+            <div className="studio-warning studio-reach">
+              <strong>Public link on the internet.</strong> Anyone who gets the
+              link can open this app without signing in, read the attached
+              fields and change its shared state until access ends. Do not
+              attach personal, customer or secret data.
+            </div>
+          ) : (
+            <p>
+              Private preview link. It works only for people who can reach this
+              server. They can read the attached snapshot and edit the shared
+              app state.
+            </p>
+          )}
           <p>
-            Anyone with the link inside this preview can read the attached
-            snapshot and edit the shared app state. Closing the app revokes
-            access. Previously viewed data cannot be recalled.
+            Closing the app, or reaching the end time, revokes access and keeps
+            the final state here. Data a guest already saw cannot be recalled.
+            {hasServer(draft) &&
+              " The server action runs on the host for every guest action and decides what is saved."}
           </p>
           <div className="studio-summary">
             {selection.length
@@ -799,7 +881,11 @@ export function Studio({
             trusted code. Apps run in a restricted browser frame with access to
             the fields you attach.
           </p>
+          <label className="studio-label" htmlFor="studio-html">
+            App HTML
+          </label>
           <textarea
+            id="studio-html"
             aria-label="HTML or skill JSON"
             value={code}
             onChange={(e) => setCode(e.target.value)}
@@ -809,8 +895,32 @@ export function Studio({
           <p>
             Use <code>untl.data</code> for selected rows,{" "}
             <code>untl.links</code> for relationships and{" "}
-            <code>await untl.save(next)</code> to update shared state.
+            <code>await untl.save(next)</code> to update shared state. Apps with
+            a server action call <code>await untl.run(input)</code> instead.
           </p>
+          <details className="studio-server" open={!!serverCode.trim()}>
+            <summary>
+              <Server size={14} />
+              Server action (optional)
+            </summary>
+            <p>
+              Define <code>function handle(input, state, data, links)</code>{" "}
+              that returns <code>{"{ state, output }"}</code>. The host runs it
+              in a sandbox for each <code>untl.run</code> call, so guests cannot
+              skip its checks. Keep it pure: no network, timers or async. It
+              never runs in this preview.
+            </p>
+            <textarea
+              aria-label="Server action source"
+              value={serverCode}
+              onChange={(e) => setServerCode(e.target.value)}
+              className="u-code"
+              spellCheck={false}
+              placeholder={
+                "function handle(input, state, data, links) {\n  return { state, output: null };\n}"
+              }
+            />
+          </details>
           {alert}
           <div className="studio-footer">
             <button className="u-link" onClick={() => open(null)}>
@@ -828,6 +938,7 @@ export function Studio({
                         html: code,
                       };
                   if (
+                    !input ||
                     input.format !== "untl/skill-v1" ||
                     typeof input.html !== "string" ||
                     typeof input.title !== "string" ||
@@ -836,10 +947,15 @@ export function Studio({
                     new Blob([input.html]).size > 160000
                   )
                     throw Error("Use a complete HTML document under 160 KB.");
+                  // A skill file brings its own server action unless you typed one.
+                  const server = checkServer(
+                    serverCode.trim() ? serverCode : input.server,
+                  );
                   mount(preview(context, selection));
                   start({
                     title: input.title.slice(0, 100),
                     html: input.html.trim(),
+                    server,
                     model: "Local skill",
                     tokens: 0,
                   });
@@ -972,6 +1088,8 @@ export function CustomApp({
   const token = guest ? id : app?.token;
   const save = async (state: SharedState) => {
     if (!app || finished || !token) throw Error("This app has closed.");
+    if (app.serverEnabled ?? hasServer(app))
+      throw Error("This app saves through its server action.");
     try {
       const r = await api<{ version: number }>("/api/share/" + token, {
         state,
@@ -981,15 +1099,41 @@ export function CustomApp({
       notice("Saved");
       stale(false);
     } catch (e) {
-      if (e instanceof ApiError) {
-        if (e.status === 410) {
-          if (guest) blocked(true);
-          else void load();
-        }
-        if (e.status === 409) stale(true);
-      }
+      lost(e);
+      if (e instanceof ApiError && e.status === 409) stale(true);
       throw e;
     }
+  };
+  const lost = (e: unknown) => {
+    if (e instanceof ApiError && e.status === 410) {
+      if (guest) blocked(true);
+      else void load();
+    }
+  };
+  // The host runs the app's server action. A version conflict means someone
+  // else acted first: read the latest version and send the same input once more.
+  const run = async (input: Record<string, unknown>) => {
+    if (!app || finished || !token) throw Error("This app has closed.");
+    const send = (version: number) =>
+      api<ActionResult>("/api/share/" + token + "/action", { input, version });
+    let result: ActionResult;
+    try {
+      try {
+        result = await send(app.version);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        const latest = await api<{ version: number }>(path + "/status");
+        result = await send(latest.version);
+      }
+    } catch (e) {
+      lost(e);
+      if (e instanceof ApiError && e.status === 409) stale(true);
+      throw e;
+    }
+    set((a) => a && { ...a, state: result.state, version: result.version });
+    notice("Saved");
+    stale(false);
+    return { state: result.state, output: result.output };
   };
   if (expired)
     return (
@@ -1011,7 +1155,10 @@ export function CustomApp({
       </div>
     );
   const tables = resultTables(app.state);
-  const url = location.origin + "/a/" + token;
+  const origin = (app.guestOrigin || location.origin).replace(/\/+$/, "");
+  const url = origin + "/a/" + token;
+  const external = origin !== location.origin;
+  const serverApp = app.serverEnabled ?? hasServer(app);
   return (
     <section className={guest ? "studio studio-shared" : "studio studio-run"}>
       <div className="studio-head">
@@ -1073,12 +1220,21 @@ export function CustomApp({
           {message || app.version + (app.version === 1 ? " save" : " saves")}
         </span>
       </div>
+      {!guest && !finished && (
+        <p className={external ? "studio-warning studio-reach" : "studio-note"}>
+          {external
+            ? "Public link. Anyone who has it can open this app on the internet without signing in, and change its shared state until access ends."
+            : "Private preview link. It works only for people who can reach this server."}
+          {serverApp &&
+            " Guest actions go through the server action, which decides what is saved."}
+        </p>
+      )}
       {error && (
         <div className="error" role="alert">
           {error}
         </div>
       )}
-      {newer && (
+      {newer && !finished && (
         <p role="status" className="studio-warning">
           Another viewer saved changes. Reloading will replace your local edits.{" "}
           <button className="u-link" onClick={load}>
@@ -1092,7 +1248,9 @@ export function CustomApp({
           scope={app}
           initial={app.state}
           html={app.html}
+          server={serverApp}
           onSave={save}
+          onRun={run}
         />
       )}
       {!guest && (

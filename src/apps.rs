@@ -1,5 +1,4 @@
-// Custom apps run exclusively inside the browser's isolated frame. The server stores
-// immutable app source and projections, and serializes writes to each shared state.
+// New cloud apps execute server actions in AWS. Existing local apps retain their original grants.
 use crate::{
     api::{Error, Outcome, owner},
     context::{self, Selection},
@@ -20,6 +19,8 @@ type Reply = Outcome<Json<Value>>;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
     context::init(conn)?;
+    crate::cloud::init(conn)?;
+    crate::slack::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS skills (
         id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),
@@ -57,6 +58,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/apps/{id}", get(inspect))
         .route("/api/apps/{id}/status", get(owner_status))
         .route("/api/share/{key}/status", get(guest_status))
+        .route("/api/share/{key}/action", post(action))
         .route("/api/apps/{id}/close", post(close))
         .route("/api/share/{key}", get(open).post(save))
 }
@@ -85,6 +87,13 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
         context["skills"] = Value::Array(skills);
         context["apps"] = Value::Array(apps);
         context["enabled"] = json!(crate::engine::enabled());
+        context["runtime"] = json!(if crate::cloud::origin().is_some() {
+            "aws"
+        } else {
+            "local"
+        });
+        context["slack"] =
+            json!({"available":crate::slack::active(),"linked":crate::pairing::linked(conn,user)?});
         Ok(Json(context))
     })
     .await
@@ -143,42 +152,60 @@ async fn generate(
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Launch {
-    title: String,
-    html: String,
-    selection: Vec<Selection>,
-    deadline: i64,
+pub struct Launch {
+    pub title: String,
+    pub html: String,
+    pub selection: Vec<Selection>,
+    pub deadline: i64,
+    #[serde(default)]
+    pub server: String,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        label(&input.title)?;
-        if input.deadline <= now || input.deadline > now + 365 * 86_400_000 {
-            return Err(Error::bad("Choose an end time within the next year."));
-        }
-        generator::check(&input.html)?;
-        let snap = context::project(conn, user, &input.selection)?.to_string();
-        if snap.len() > 5_000_000 {
-            return Err(Error::bad("Reduce the selected data to under 5 MB."));
-        }
-        let id = token();
-        conn.execute(
-            "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,access)
-    VALUES(?,?,?,?,?,?,?,?)",
-            params![
-                id,
-                user,
-                input.title.trim(),
-                input.html,
-                snap,
-                now,
-                input.deadline,
-                token()
-            ],
-        )?;
-        read(conn, Some(user), &id)
-    })
-    .await
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    publish(&db, user, input).await.map(Json)
+}
+
+pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> {
+    label(&input.title)?;
+    generator::check(&input.html)?;
+    if input.server.len() > 32_000 {
+        return Err(Error::bad("Keep the action under 32 KB."));
+    }
+    let remote = crate::cloud::origin().is_some();
+    if !remote && !input.server.is_empty() {
+        return Err(Error::bad("Server actions need a configured AWS runtime."));
+    }
+    let selection = input.selection;
+    let mut launch=db.transact(move|conn,now|{
+        if input.deadline<=now || input.deadline>now+365*86_400_000{return Err(Error::bad("Choose an end time within the next year."))}
+        let snap=context::project(conn,user,&selection)?;
+        if snap.to_string().len()>5_000_000{return Err(Error::bad("Reduce the selected data to under 5 MB."))}
+        Ok(json!({"id":token(),"token":token(),"createdAt":now,"deadline":input.deadline,
+        "title":input.title.trim(),"html":input.html,"version":0,"state":{},"data":snap["data"],"links":snap["links"]}))
+    }).await?;
+    let ident = launch["id"]
+        .as_str()
+        .ok_or_else(Error::internal)?
+        .to_owned();
+    let guest = if remote {
+        Some(crate::cloud::deploy(launch.clone(), &input.server).await?)
+    } else {
+        None
+    };
+    let id = ident.clone();
+    let saved=db.transact(move|conn,_|{
+      let snap=json!({"data":launch["data"].take(),"links":launch["links"].take()});
+      conn.execute(
+       "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,access) VALUES(?,?,?,?,?,?,?,?)",
+       params![id,user,launch["title"].as_str(),launch["html"].as_str(),snap.to_string(),launch["createdAt"].as_i64(),input.deadline,launch["token"].as_str()]
+      )?;
+      if let Some(host)=guest{conn.execute("INSERT INTO deployments(id,origin,server) VALUES(?,?,?)",params![id,host,input.server])?;}
+      Ok(read(conn,Some(user),&id)?.0)
+    }).await;
+    if saved.is_err() && remote {
+        crate::cloud::discard(&ident).await;
+    }
+    saved
 }
 fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     let predicate = if user.is_some() {
@@ -206,12 +233,17 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     value["state"] = serde_json::from_str(&r.get::<_, String>(8)?)?;
     if user.is_some() {
         value["token"] = json!(r.get::<_, Option<String>>(9)?);
+        if let Some((host, server, _)) = crate::cloud::deployment(conn, key)? {
+            value["guestOrigin"] = json!(host);
+            value["serverEnabled"] = json!(!server.is_empty());
+            value["server"] = json!(server);
+        }
     }
     Ok(Json(value))
 }
 async fn inspect(State(db): State<Database>, h: HeaderMap, Path(id): Path<String>) -> Reply {
-    db.transact(move |conn, _| read(conn, Some(owner(conn, &h)?), &id))
-        .await
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    status(&db, user, id, false).await.map(Json)
 }
 async fn close(
     State(db): State<Database>,
@@ -219,19 +251,31 @@ async fn close(
     Path(id): Path<String>,
     Json(_): Json<Value>,
 ) -> Reply {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        conn.execute(
-            "UPDATE custom_apps SET closed=?1,access=NULL
-   WHERE id=?2 AND owner=?3 AND closed IS NULL",
-            params![now, id, user],
-        )?;
-        read(conn, Some(user), &id)
-    })
-    .await
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    status(&db, user, id, true).await.map(Json)
+}
+pub async fn status(db: &Database, user: i64, id: String, close: bool) -> Outcome<Value> {
+    crate::cloud::sync(db, user, &id, close).await?;
+    db.transact(move|conn,now|{
+        if close {conn.execute("UPDATE custom_apps SET closed=?1,access=NULL WHERE id=?2 AND owner=?3 AND closed IS NULL", params![now,id,user])?;}
+        Ok(read(conn,Some(user),&id)?.0)
+    }).await
 }
 async fn open(State(db): State<Database>, Path(key): Path<String>) -> Reply {
+    if let Some(reply) = crate::cloud::proxy(&db, &key, "", None).await? {
+        return Ok(Json(reply));
+    }
     db.transact(move |conn, _| read(conn, None, &key)).await
+}
+async fn action(
+    State(db): State<Database>,
+    Path(key): Path<String>,
+    Json(body): Json<Value>,
+) -> Reply {
+    crate::cloud::proxy(&db, &key, "/action", Some(body))
+        .await?
+        .map(Json)
+        .ok_or_else(Error::gone)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -244,6 +288,16 @@ async fn save(
     Path(key): Path<String>,
     Json(body): Json<Write>,
 ) -> Reply {
+    if let Some(reply) = crate::cloud::proxy(
+        &db,
+        &key,
+        "",
+        Some(json!({"state":body.state,"version":body.version})),
+    )
+    .await?
+    {
+        return Ok(Json(reply));
+    }
     let data = body.state.to_string();
     if !body.state.is_object() || data.len() > 256_000 {
         return Err(Error::bad("Store an object up to 256 KB."));
@@ -272,6 +326,9 @@ async fn save(
 }
 
 async fn owner_status(State(db): State<Database>, h: HeaderMap, Path(id): Path<String>) -> Reply {
+    let headers = h.clone();
+    let user = db.transact(move |conn, _| owner(conn, &headers)).await?;
+    crate::cloud::sync(&db, user, &id, false).await?;
     db.transact(move |conn, _| {
         let result = conn
             .query_row(
@@ -286,6 +343,9 @@ async fn owner_status(State(db): State<Database>, h: HeaderMap, Path(id): Path<S
     .await
 }
 async fn guest_status(State(db): State<Database>, Path(key): Path<String>) -> Reply {
+    if let Some(reply) = crate::cloud::proxy(&db, &key, "/status", None).await? {
+        return Ok(Json(reply));
+    }
     db.transact(move |conn, _| {
         let v = conn
             .query_row(
@@ -303,6 +363,8 @@ async fn guest_status(State(db): State<Database>, Path(key): Path<String>) -> Re
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Skill {
+    #[serde(default)]
+    server: String,
     title: String,
     html: String,
 }
@@ -313,11 +375,20 @@ async fn save_skill(State(db): State<Database>, h: HeaderMap, Json(input): Json<
         label(title)?;
         generator::check(&input.html)?;
         let id = token();
-        // Only the reusable document and title can cross this boundary.
+        // Save only the title and code. Grants, data and results stay with the app.
         conn.execute(
             "INSERT INTO skills(id,owner,title,html,created) VALUES(?,?,?,?,?)",
             params![id, user, title, input.html, now],
         )?;
+        if !input.server.is_empty() {
+            if input.server.len() > 32000 {
+                return Err(Error::bad("Keep the action under 32 KB."));
+            }
+            conn.execute(
+                "INSERT INTO skill_actions(id,server) VALUES(?,?)",
+                params![id, input.server],
+            )?;
+        }
         Ok(Json(json!({"id":id,"title":title,"createdAt":now})))
     })
     .await
@@ -325,12 +396,12 @@ async fn save_skill(State(db): State<Database>, h: HeaderMap, Json(input): Json<
 async fn get_skill(State(db): State<Database>, h: HeaderMap, Path(id): Path<String>) -> Reply {
     db.transact(move |conn, _| {
         conn.query_row(
-            "SELECT title,html FROM skills WHERE owner=? AND id=?",
+            "SELECT title,html,server FROM skills LEFT JOIN skill_actions USING(id) WHERE owner=? AND id=?",
             params![owner(conn, &h)?, id],
             |row| {
-                Ok(Json(
-                    json!({"title":row.get::<_,String>(0)?,"html":row.get::<_,String>(1)?}),
-                ))
+                let mut value=json!({"title":row.get::<_,String>(0)?,"html":row.get::<_,String>(1)?});
+                if let Some(server)=row.get::<_,Option<String>>(2)?{value["server"]=json!(server);}
+                Ok(Json(value))
             },
         )
         .optional()?
@@ -347,11 +418,12 @@ async fn remove_skill(
     db.transact(move |conn, _| {
         let count = conn.execute(
             "DELETE FROM skills WHERE owner=? AND id=?",
-            params![owner(conn, &h)?, id],
+            params![owner(conn, &h)?, &id],
         )?;
         if count == 0 {
             return Err(Error::missing());
         }
+        conn.execute("DELETE FROM skill_actions WHERE id=?", [id])?;
         Ok(Json(json!({})))
     })
     .await

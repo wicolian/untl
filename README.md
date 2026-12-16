@@ -44,11 +44,14 @@ Generation sends the prompt, schema, descriptions, counts and eligible relations
 
 ## App runtime and boundaries
 
-Generated apps run in a browser frame with an opaque origin, inline scripts and styles, and a restrictive content security policy. The host passes in the selected snapshot and a message channel for state updates. It does not execute generated code server-side. There is no server-side package installation, external tool execution, arbitrary network API or mail transport. Generated code can contain mistakes and can consume browser resources. Inspect what you launch, and use non-sensitive demo data and trusted viewers. This is an early private preview, not a hardened multi-tenant execution environment.
+The operator stays private. [Configure the AWS runtime](infra/README.md) for public guest links and server actions. [Connect Slack](slack/README.md) to request a plan in a thread and approve a launch there. Try `@Untl create seat booking for 20 minutes` or `/untl use skill "Stock check" for 2 hours`. The built-in booking example and named skills bypass inference. Other Slack requests use the operator’s Nexus Auto allowance.
 
-Every viewer of a custom app sees the same approved fields and can edit its shared state. There are no per-row permissions inside custom apps. A guest link grants access by possession within the private installation. Avoid logging links. Closing or expiry revokes reads and writes, but cannot retract copies already seen. Use the dedicated guided review workflow when each reviewer must receive a different subset.
+A sandboxed browser frame renders the HTML, CSS and client JavaScript. It receives the selected snapshot through a message channel. All viewers of a custom app see the same selected fields and shared state. With AWS enabled, anyone with the link can participate over the internet. Use non-sensitive records. Use guided review for per-person grants. Close or expiry stops further access but cannot recall copies. The operator retains source and results. Save eligible result tables as new sources or export the state.
 
-The browser provides `window.untl.data` (rows keyed by dataset name), `untl.links` (approved relationships), `untl.state` (current JSON object), and `await untl.save(next)` (replace the full object, up to 256 KB). Concurrent edits require a reload if the version changed. Closed app owners can export state and save eligible tables of flat records back into Connections. To support reuse, put collections under a top-level name such as `orders`.
+- Read `untl.data`, `untl.links` and `untl.state`. For client-only apps use `await untl.save(next)` to replace state. Local state is limited to 256 KB. Cloud state is limited to 64 KB and must fit with the deployed snapshot. Resolve conflicting edits by reloading.
+- With a server action call `await untl.run(input)`. A fresh QuickJS worker runs `function handle(input, state, data, links)` and expects `{state, output}`. Only the function can update state. The browser receives the output and updated state. Keep the function synchronous, validate inputs and never include credentials. The worker has no host APIs. Launch checks syntax and the entry point. It cannot guarantee correct logic. Test your app before sharing.
+- Actions are disabled in draft preview. The runtime accepts 32 KB of server code and the operator limits the combined payload to 345 KB. Each action runs on demand, with no persistent container. See [execution limits](runtime/README.md).
+- Saved skills carry a title, HTML and optional server code. They do not bundle the attached datasets, access grant or saved state. Review literal text in code before sharing.
 
 UNTL_ADDR can override the loopback listener. UNTL_DB sets the private SQLite file, default .untl/state.sqlite3. UNTL_TAILNET_LOGIN optionally restricts access to an identity supplied by a trusted Tailscale Serve proxy. Do not expose the listener directly. Registration lacks email verification, password recovery, organization membership and public abuse controls. Keep it private.
 
@@ -58,11 +61,13 @@ UNTL_ADDR can override the loopback listener. UNTL_DB sets the private SQLite fi
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 (cd web && npm test && npm run build)
+(cd runtime && npm ci --ignore-scripts && npm test)
+(cd slack && npm ci && npm test)
 ```
 
 ## Buildathon disclosure
 
-The landing page, illustrative demo and planning preceded Nexus activation. Development used a custom coding harness calling Fireworks Nexus Auto to generate core implementation drafts including the manifest compiler, provider adapter, workflow editor, operator controls, template codec, custom app generation prompt, projection helpers and email skills. Codex and Claude assisted with the runtime, design, source import, guest screens, integration, corrections and verification. The live app can also use Nexus Auto for planning. Each use is distinct.
+The landing page, illustrative demo and planning preceded Nexus activation. Development used a custom coding harness calling Fireworks Nexus Auto to generate core implementation drafts including the manifest compiler, provider adapter, workflow editor, operator controls, template codec, custom app generation prompt, projection helpers, Slack pairing, deadline parsing and email skills. Codex and Claude assisted with the runtime, design, source import, guest screens, integration, corrections and verification. The live app can also use Nexus Auto for planning. Each use is distinct.
 
 Geist and Geist Mono use the [SIL Open Font License](docs/fonts/OFL.txt). The interface uses Lucide icons. The landing page uses marks from GitHub, Linear, Google Sheets and Fireworks AI. All marks belong to their respective owners.
 
