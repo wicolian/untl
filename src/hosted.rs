@@ -4,6 +4,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, header},
 };
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::json;
 use tower::ServiceExt;
@@ -16,6 +17,60 @@ struct Input {
     agent: Option<String>,
     body: String,
 }
+// Only the scheduled, IAM-invoked operator can enter this mode. It has
+// no HTTP route and accepts no owner identity supplied by a client.
+pub async fn retire() -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(Deserialize)]
+    struct Job {
+        id: String,
+        deadline: i64,
+        discard: bool,
+    }
+    let job: Job = serde_json::from_reader(std::io::stdin().lock())?;
+    if job.id.len() != 64
+        || !job.id.bytes().all(|c| c.is_ascii_hexdigit())
+        || job.deadline > crate::model::now()
+    {
+        return Err("Invalid retirement".into());
+    }
+    if job.discard {
+        // The demo workspace itself expired. Close its grant without
+        // recreating the demo or extending the workspace lifetime.
+        let result = crate::cloud::invoke("untl-runtime-v1", json!({"op":"close","id":job.id}))
+            .await
+            .map_err(|_| "Could not release deployment")?;
+        if result["ok"] != true && result["status"] != 404 {
+            return Err("Retirement failed".into());
+        }
+    } else {
+        let file =
+            std::path::PathBuf::from(std::env::var_os("UNTL_DB").ok_or("Database required")?);
+        let db = crate::db::Database::open(file)?;
+        let id = job.id.clone();
+        let owner = db
+            .transact(move |c, now| {
+                let row = c
+                    .query_row(
+                        "SELECT a.owner,d.retired FROM custom_apps a JOIN deployments d USING(id)
+              WHERE a.id=?1 AND a.deadline=?2 AND a.deadline<=?3",
+                        rusqlite::params![id, job.deadline, now],
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+                    )
+                    .optional()?;
+                row.ok_or_else(crate::api::Error::missing)
+            })
+            .await
+            .map_err(|_| "No matching expired app")?;
+        if !owner.1 {
+            crate::cloud::sync(&db, owner.0, &job.id, true)
+                .await
+                .map_err(|_| "Could not archive app")?;
+        }
+    }
+    println!("{{\"retired\":true}}");
+    Ok(())
+}
+
 pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     let input: Input = serde_json::from_reader(std::io::stdin().lock())?;
     if !input.path.starts_with("/api/")
@@ -44,7 +99,7 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
         .header("x-forwarded-proto", "https")
         .header(header::COOKIE, input.cookie)
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(input.body))?;
+        .body(Body::from(input.body.clone()))?;
     let res = crate::api::router(db.clone(), "web/dist".into())
         .oneshot(req)
         .await?;
@@ -66,9 +121,37 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         vec![]
     };
+    // Derive the deadline from the deployment created by this transaction,
+    // never from a client-supplied ID or a future scheduler event.
+    let mut retirement = None;
+    if status < 300 && input.method == "POST" {
+        let app_id = match input.path.as_str() {
+            "/api/apps" => serde_json::from_str::<serde_json::Value>(&body)?["id"]
+                .as_str()
+                .map(str::to_owned),
+            "/api/slack" => {
+                let event: serde_json::Value = serde_json::from_str(&input.body)?;
+                if event["op"] == "approve" {
+                    db.transact(move|c,_|{
+                        Ok(c.query_row("SELECT app FROM slack_requests WHERE team=? AND request=? AND app IS NOT NULL",
+                        rusqlite::params![event["team"].as_str(),event["requestId"].as_str()],|r|r.get::<_,String>(0)).optional()?)
+                    }).await.map_err(|_|"Could not index Slack request")?
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(id) = app_id {
+            retirement=db.transact(move|c,_|{
+              Ok(c.query_row("SELECT deadline FROM custom_apps JOIN deployments USING(id) WHERE id=? AND retired=0",
+              [&id],|r|Ok(json!({"id":id,"deadline":r.get::<_,i64>(0)?}))).optional()?)
+            }).await.map_err(|_|"Could not index deadline")?;
+        }
+    }
     println!(
         "{}",
-        json!({"status":status,"cookie":cookie,"body":body,"grants":grants})
+        json!({"status":status,"cookie":cookie,"body":body,"grants":grants,"retirement":retirement})
     );
     Ok(())
 }

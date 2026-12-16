@@ -40,6 +40,7 @@ resource "aws_iam_role_policy" "studio" {
     Version = "2012-10-17"
     Statement = [
       { Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Effect = "Allow", Resource = aws_dynamodb_table.studio.arn },
+      { Action = ["dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"], Effect = "Allow", Resource = aws_dynamodb_table.retirements.arn },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.studio.arn}:*" },
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = aws_lambda_function.runtime.arn }
     ]
@@ -59,6 +60,7 @@ resource "aws_lambda_function" "studio" {
   environment {
     variables = {
       UNTL_WORKSPACES   = aws_dynamodb_table.studio.name
+      UNTL_RETIREMENTS  = aws_dynamodb_table.retirements.name
       UNTL_GUEST_ORIGIN = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
     }
   }

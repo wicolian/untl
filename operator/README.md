@@ -22,3 +22,21 @@ python3 operator/package.py
 The package contains a static executable and the Node handler. It does not include a license, credentials or database. The hosted operator reads an issued license from the string attribute `value` of the `operator-license` record in its private workspace table. Populate this after provisioning from a licensed operator account. Do not put its contents in Terraform variables, logs or Git.
 
 The public endpoint does not expose the Slack bridge. The private bot service restricts requests to a designated user in a designated self-DM. The Rust relay invokes the studio through IAM. For natural language apps the relay asks for metadata, generates the draft through its local model connection and submits the draft after approval. The model key stays on the relay. Saved skills bypass generation.
+
+## Idle closeout
+
+Access ends at the deadline even when no browser is open. New hosted Studio launches and private Slack approvals write a retirement job in the same transaction as the workspace update. The queue holds only the opaque workspace key, deployment ID and due time. A single EventBridge rule invokes the operator every minute. The scheduler has permission to invoke that function only. There is no public retirement endpoint.
+
+Each invocation reads up to 32 due jobs in deadline order. A job rechecks the app and deadline in its workspace, closes guest access, strips the live snapshot and copies the latest result back into the workspace. A completed job can safely run again. A failed job moves behind new work with a two-minute delay. Concurrent workspace edits use the existing revision check. If the entire demo has expired, the worker closes the guest deployment without restoring the workspace.
+
+Guest requests stop at expiry. Physical cleanup can lag by a schedule interval or longer during a backlog or outage. Check the Studio function logs for `Untl idle closeout` counts. Repeated failures require operator attention before the 30-day recovery window ends. The queue applies to new deployments. Close older unarchived apps from Studio before retiring the old release. Keep the queue when rolling back the function.
+
+### Verify an isolated stack
+
+Use a dedicated AWS Emulator table set, a test operator license and the extracted operator Lambda bundle. Set the emitter and SDK endpoint variables to loopback, `AWS_ACCESS_KEY_ID` to `emulator`, and `UNTL_WORKSPACES` and `UNTL_RETIREMENTS` to the two table names. Run the following from the extracted bundle directory, using the checkout for the test script.
+
+```sh
+node --test "$CHECKOUT/operator/verify-idle.cjs"
+```
+
+The check uses the packaged Rust executable, SQLite and emulated DynamoDB. A local HTTP substitute accepts only the guest Lambda invocations. It deliberately fails the first close, checks the retry, confirms the final result survives and checks an expired demo stays expired. Verify real permissions and scheduled delivery separately.

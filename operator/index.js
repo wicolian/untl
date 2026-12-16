@@ -3,6 +3,8 @@
 const {
   DynamoDBClient,
   GetItemCommand,
+  QueryCommand,
+  DeleteItemCommand,
   TransactWriteItemsCommand,
   UpdateItemCommand,
 } = require("@aws-sdk/client-dynamodb");
@@ -76,7 +78,7 @@ async function load(scope) {
     }),
   };
 }
-async function save(scope, prior, bytes, expiry, lookups) {
+async function save(scope, prior, bytes, expiry, lookups, retirement) {
   if (bytes.length > 32000000) return false;
   const packed = gzipSync(bytes, { level: 3 }),
     rev = { S: nonce() },
@@ -118,14 +120,19 @@ async function save(scope, prior, bytes, expiry, lookups) {
           : 0;
     changes.push(put(id, { scope: { S: scope }, ...ttl(expiry || until) }));
   }
+  // No successful launch can lose its cleanup job between two independent writes.
+  if (retirement) {
+    const job = queueItem(scope, retirement.id, retirement.deadline);
+    changes.push({ Put: { TableName: queue, Item: job } });
+  }
   await db.send(new TransactWriteItemsCommand({ TransactItems: changes }));
   return true;
 }
-function invoke(dir, request) {
+function invoke(dir, request, mode = "--invoke") {
   return new Promise((resolve, reject) => {
     const child = execFile(
       path.join(__dirname, "untl"),
-      ["--invoke"],
+      [mode],
       {
         cwd: dir,
         env: {
@@ -163,6 +170,117 @@ function invoke(dir, request) {
     child.stdin.end(JSON.stringify(request));
   });
 }
+const queue = process.env.UNTL_RETIREMENTS;
+const minuteKey = (ms) => String(ms).padStart(16, "0");
+function queueItem(scope, id, deadline, at = deadline) {
+  if (!queue || !valid(id) || !Number.isSafeInteger(deadline))
+    throw Error("Invalid closeout");
+  return {
+    bucket: { S: "pending" },
+    due: { S: minuteKey(at) + ":" + id },
+    scope: { S: scope },
+    app: { S: id },
+    deadline: { N: String(deadline) },
+  };
+}
+async function finish(job, license) {
+  const scope = job.scope.S,
+    id = job.app.S,
+    deadline = Number(job.deadline.N);
+  if (
+    !/^(?:account|demo):[a-f0-9]{64}$/.test(scope) ||
+    !valid(id) ||
+    deadline > Date.now()
+  )
+    throw Error("Invalid queued job");
+  const { meta, bytes } = await load(scope);
+  const discard = !meta && scope.startsWith("demo:");
+  if (!meta && !discard) throw Error("Unknown owner");
+  const dir = await mkdtemp("/tmp/untl-retire-");
+  try {
+    await writeFile(path.join(dir, "operator.license"), license, {
+      mode: 0o600,
+    });
+    if (bytes)
+      await writeFile(path.join(dir, "account.db"), bytes, { mode: 0o600 });
+    const closed = await invoke(dir, { id, deadline, discard }, "--retire");
+    if (!closed.retired) throw Error("Retirement failed");
+    if (!discard) {
+      const changed = await readFile(path.join(dir, "account.db"));
+      if (
+        !bytes.equals(changed) &&
+        !(await save(scope, meta, changed, Number(meta.purgeAt?.N || 0), []))
+      )
+        throw Error("Archive exceeds workspace size");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+async function sweep(context) {
+  // Read only due entries. Any overlapping sweeps are safe: closing an
+  // already closed app is idempotent and workspace saves compare revisions.
+  const response = await db.send(
+    new QueryCommand({
+      TableName: queue,
+      ConsistentRead: true,
+      Limit: 32,
+      KeyConditionExpression: "#bucket = :pending AND #due <= :now",
+      ExpressionAttributeNames: { "#bucket": "bucket", "#due": "due" },
+      ExpressionAttributeValues: {
+        ":pending": { S: "pending" },
+        ":now": { S: minuteKey(Date.now()) + ":~" },
+      },
+    }),
+  );
+  let retired = 0,
+    failed = 0;
+  const jobs = response.Items || [];
+  if (jobs.length === 0) return { retired, failed };
+  const license = (await get("operator-license"))?.value?.S;
+  if (!license) throw Error("Operator unavailable");
+  for (const job of jobs) {
+    if (context?.getRemainingTimeInMillis?.() < 30000) break;
+    const removal = {
+      TableName: queue,
+      Key: { bucket: job.bucket, due: job.due },
+    };
+    try {
+      await finish(job, license);
+      await db.send(new DeleteItemCommand(removal));
+      retired++;
+    } catch {
+      // Move a failed job behind newer work. Never delete it without a retry.
+      failed++;
+      const replacement = queueItem(
+        job.scope.S,
+        job.app.S,
+        Number(job.deadline.N),
+        Date.now() + 120000,
+      );
+      try {
+        await db.send(
+          new TransactWriteItemsCommand({
+            TransactItems: [
+              {
+                Delete: {
+                  ...removal,
+                  ConditionExpression: "attribute_exists(due)",
+                },
+              },
+              { Put: { TableName: queue, Item: replacement } },
+            ],
+          }),
+        );
+      } catch {
+        /* Another worker completed it, or the original job is still pending. */
+      }
+    }
+  }
+  console.info("Untl idle closeout", JSON.stringify({ retired, failed }));
+  return { retired, failed };
+}
+
 async function route(event) {
   // Direct, IAM-authorized pilot traffic is never selected from an HTTP body.
   const pilot = !Object.hasOwn(event, "requestContext") && event.privateSlack;
@@ -327,7 +445,7 @@ async function route(event) {
     }
     if (
       !bytes?.equals(changed) &&
-      !(await save(scope, meta, changed, expires, lookups))
+      !(await save(scope, meta, changed, expires, lookups, response.retirement))
     )
       return error(
         413,
@@ -338,7 +456,12 @@ async function route(event) {
     await rm(dir, { recursive: true, force: true });
   }
 }
-exports.handler = async (event) => {
+exports.handler = async (event, context) => {
+  if (
+    !Object.hasOwn(event, "requestContext") &&
+    event.task === "untl.retire.v1"
+  )
+    return sweep(context);
   try {
     return await route(event);
   } catch (e) {
