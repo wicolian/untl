@@ -1,3 +1,4 @@
+import { plural } from "./plural";
 import { useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, FormEvent } from "react";
 import Papa from "papaparse";
@@ -223,9 +224,6 @@ function buildItems(table: Table, map: Mapping, repeats: Repeats) {
   const generated = pending.filter((p) => p.needsId).length;
   return { items, noTitle, repeated, renamed, sameTitle, generated };
 }
-
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 export default function ImportSource({
   onImported,

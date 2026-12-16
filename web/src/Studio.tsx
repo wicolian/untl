@@ -1,3 +1,4 @@
+import { plural } from "./plural";
 import {
   useCallback,
   useEffect,
@@ -470,12 +471,9 @@ export function Studio({
     >
       <Database size={15} />
       {selection.length
-        ? selection.length +
-          " source" +
-          (selection.length === 1 ? "" : "s") +
+        ? plural(selection.length, "source") +
           " · " +
-          fieldCount +
-          " fields"
+          plural(fieldCount, "field")
         : "Attach data"}
       <ChevronDown size={13} />
     </button>
@@ -790,7 +788,7 @@ export function Studio({
               )}
             </span>
             <span>
-              {draft.model} · {draft.tokens.toLocaleString()} tokens
+              {draft.model} · {plural(draft.tokens, "token")}
             </span>
           </div>
           {fault && (
@@ -1344,7 +1342,7 @@ export function CustomApp({
               {tables.map((t, i) => (
                 <div className="u-row" key={i}>
                   <span>
-                    {t.name} · {t.rows.length} rows
+                    {t.name} · {plural(t.rows.length, "row")}
                   </span>
                   <button
                     className="u-link"
