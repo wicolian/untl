@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Check,
   ChevronRight,
@@ -187,12 +187,14 @@ function Item({ item, journal }: { item: Work; journal: Journal }) {
 }
 
 export default function WorkerJournal({
-  id,
-  live,
+  standin,
 }: {
-  id: string;
-  live: boolean;
+  standin: { id: string; status: string };
 }) {
+  const { id } = standin;
+  const live = standin.status === "active";
+  const generation = useRef(0);
+  const submitting = useRef(false);
   const [journal, show] = useState<Journal>();
   const [error, fail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -201,21 +203,35 @@ export default function WorkerJournal({
   const [instruction, write] = useState("");
   const path = "/api/standins/" + id;
   const refresh = useCallback(async () => {
+    const request = ++generation.current;
     setBusy(true);
-    fail("");
     try {
-      show(await api<Journal>(path + "/journal"));
+      const value = await api<Journal>(path + "/journal");
+      if (request === generation.current) {
+        show(value);
+        fail("");
+      }
     } catch (e) {
-      fail((e as Error).message);
+      if (request === generation.current) fail((e as Error).message);
     } finally {
-      setBusy(false);
+      if (request === generation.current) setBusy(false);
     }
   }, [path]);
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    // Follow the parent list's deadline, focus and 30-second refreshes.
+    // Edits stay local while new attempts replace the previous snapshot.
+    if (!submitting.current) void refresh();
+  }, [refresh, standin]);
   async function enqueue() {
-    if (busy || !key.trim() || !instruction.trim()) return;
+    if (
+      !live ||
+      busy ||
+      submitting.current ||
+      !key.trim() ||
+      !instruction.trim()
+    )
+      return;
+    submitting.current = true;
     setBusy(true);
     fail("");
     try {
@@ -230,6 +246,7 @@ export default function WorkerJournal({
     } catch (e) {
       fail((e as Error).message);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
