@@ -659,7 +659,7 @@ export default function Standins() {
                           </button>
                         )}
                       </div>
-                      <WorkerJournal id={item.id} live={live} />
+                      <WorkerJournal key={item.status} standin={item} />
                       {item.score.runs > 0 && <RunLog item={item} />}
                       {live && <AgentApi item={item} />}
                     </div>
