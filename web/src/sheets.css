@@ -1,0 +1,201 @@
+.sheet-export {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: var(--ink);
+}
+.sheet-export p,
+.sheet-export small {
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 6px 0 14px;
+}
+.sheet-export small {
+  display: block;
+  margin: 4px 0;
+}
+.sheet-export .sheet-intro,
+.sheet-export .sheet-receipt,
+.sheet-export .sheet-destination,
+.sheet-export .sheet-nav {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.sheet-export svg {
+  flex-shrink: 0;
+}
+.sheet-export .sheet-intro {
+  align-items: flex-start;
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.sheet-intro p {
+  margin-bottom: 0;
+}
+.sheet-export fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.sheet-export legend,
+.sheet-export summary {
+  font-size: 13px;
+  font-weight: 560;
+}
+.sheet-export summary {
+  cursor: pointer;
+}
+.sheet-export select {
+  display: block;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  width: 100%;
+  margin-top: 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 11px;
+}
+.sheet-export .sheet-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.sheet-export .sheet-columns label,
+.sheet-export .sheet-consent {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  cursor: pointer;
+}
+.sheet-export label:has(input[type="checkbox"]:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+}
+.sheet-export label input[type="checkbox"] {
+  accent-color: var(--accent);
+  padding: 0;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.sheet-export [role="alert"] {
+  color: var(--danger);
+}
+.sheet-export .sheet-grid {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  max-width: 100%;
+  max-height: 30vh;
+  overflow: auto;
+}
+.sheet-export table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+}
+.sheet-export th,
+.sheet-export td {
+  padding: 9px 12px;
+  min-width: 100px;
+  max-width: 300px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.sheet-export th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  font-weight: 560;
+}
+.sheet-export td:first-child {
+  font-weight: 520;
+}
+.sheet-export .sheet-nav,
+.sheet-export .sheet-destination {
+  justify-content: space-between;
+  margin: 14px 0;
+}
+.sheet-export .sheet-receipt {
+  border: 1px solid var(--line);
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: var(--radius);
+  text-decoration: none;
+  color: var(--ink);
+}
+.sheet-receipt span {
+  flex: 1;
+}
+.sheet-export .studio-footer {
+  gap: 16px;
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+@media (max-width: 540px) {
+  .sheet-export .studio-footer button {
+    width: 100%;
+    min-height: 44px;
+  }
+  .sheet-export .sheet-columns label {
+    min-height: 44px;
+  }
+}
+
+.sheet-export .sheet-change {
+  display: block;
+  margin-top: 16px;
+}
+.sheet-export .sheet-intro {
+  margin-bottom: 14px;
+}
+.sheet-export .sheet-intro p {
+  margin-bottom: 0;
+}
+.sheet-export .sheet-grid table {
+  min-width: 100%;
+}
+.sheet-export .sheet-grid th,
+.sheet-export .sheet-grid td {
+  min-width: 75px;
+}
+.sheet-export .sheet-grid:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (max-width: 540px) {
+  .sheet-export .sheet-grid th,
+  .sheet-export .sheet-grid td {
+    min-width: 56px;
+    padding: 8px 6px;
+    font-size: 12px;
+  }
+  .sheet-export .sheet-grid th:last-child {
+    min-width: 82px;
+  }
+  .sheet-export .studio-footer {
+    gap: 8px;
+  }
+  .sheet-export .studio-footer .u-primary {
+    order: -1;
+  }
+  .studio-modal .sheet-export label {
+    margin: 12px 0;
+  }
+  .studio-modal .sheet-export .sheet-columns label {
+    margin: 0;
+  }
+}

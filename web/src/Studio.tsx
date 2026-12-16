@@ -1,3 +1,5 @@
+import { SheetDelivery } from "./SheetDelivery";
+import "./sheets.css";
 import {
   bindSpec,
   packSpec,
@@ -187,10 +189,12 @@ function download(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function Modal({
+  busy,
   title,
   close,
   children,
 }: {
+  busy?: boolean;
   title: string;
   close: () => void;
   children: ReactNode;
@@ -205,10 +209,18 @@ function Modal({
     <dialog
       className="u-dialog studio-modal"
       ref={ref}
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
       aria-label={title}
     >
-      <button aria-label="Close" className="u-icon u-close" onClick={close}>
+      <button
+        aria-label="Close"
+        disabled={busy}
+        className="u-icon u-close"
+        onClick={close}
+      >
         <X size={18} />
       </button>
       <h2>{title}</h2>
@@ -1480,6 +1492,8 @@ export function CustomApp({
   reuse,
   onUse,
 }: RunProps) {
+  const [sheets, showSheets] = useState(false),
+    [sheetBusy, setSheetBusy] = useState(false);
   const [app, set] = useState<AppRun>(),
     [error, fail] = useState(""),
     [message, notice] = useState("");
@@ -1819,7 +1833,29 @@ export function CustomApp({
               )}
             </div>
           )}
+          {finished && sheets && (
+            <Modal
+              title="Send to Google Sheets"
+              close={() => {
+                if (!sheetBusy) showSheets(false);
+              }}
+              busy={sheetBusy}
+            >
+              <SheetDelivery
+                id={app.id}
+                assigned={!!app.accessPlan}
+                busy={sheetBusy}
+                onBusy={setSheetBusy}
+              />
+            </Modal>
+          )}
           <div className="studio-controls">
+            {finished && app.version > 0 && (
+              <button className="studio-tool" onClick={() => showSheets(true)}>
+                <ExternalLink />
+                Send to Sheets
+              </button>
+            )}
             <button className="studio-tool" onClick={() => reuse?.(app)}>
               <Layers3 />
               Reuse app
