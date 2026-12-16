@@ -23,6 +23,18 @@ type Reply = Outcome<Json<Value>>;
 #[derive(Debug)]
 pub struct Error(StatusCode, &'static str);
 impl Error {
+    pub fn unassigned() -> Self {
+        Self(
+            StatusCode::FORBIDDEN,
+            "This account does not have access to this assignment.",
+        )
+    }
+    pub fn throttled() -> Self {
+        Self(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Please wait a moment before trying again.",
+        )
+    }
     pub fn bad(message: &'static str) -> Self {
         Self(StatusCode::BAD_REQUEST, message)
     }

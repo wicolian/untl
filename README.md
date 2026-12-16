@@ -29,6 +29,16 @@ The account can have one active stand-in per slot. The slot is a name, not permi
 - **My skills** stores reusable documents. Campaign studio prepares newsletter drafts, checks subscriber lists and archives campaigns. Customer lifecycle prepares welcome, reply and offboarding drafts. Neither sends email or handles mail delivery. Reopen a skill without an inference call. Revisions or repairs use the selected provider. To move a skill to another workspace, download its JSON and paste it under **Use your own HTML or skill JSON**. Skills carry title and code only. Review code for private text before sharing.
 - **Workflows** offers dedicated review, check-in and awards screens with per-person grants, scoring, automatic completion and the versioned untl/v1 manifest. These use a separate list importer and planner. The guided planner supports the host's Nexus key or local template mode. [Try the five-project walkthrough](templates/README.md).
 
+## Give people separate records
+
+In a cloud workspace, ask each recipient to sign in and choose **Account ID** in the sidebar. Confirm the ID directly with that person through a trusted channel. Untl checks the signed-in account. The ID alone cannot open a record, and a typed email address does not verify employment or identity.
+
+Attach a dataset with its unique key. Choose **Launch → Assigned people**. Pick the primary dataset, give each person a label and select rows and fields. Records you leave unassigned stay out of the app. Selecting a linked field can also include matching records from related datasets, following outgoing links only. Review this scope before launch. Everyone receives the same app code and title, so keep private values out of both.
+
+Send the same participant link to the assigned accounts. Each sees a separate snapshot and saves independent results. A server action receives only that person's projected records and state. Use **App details** to inspect results, shorten access, revoke or reassign. Reassigning to a new person starts with empty results and keeps the prior results in the organizer's history. Expiry prevents further access but cannot recall copies already seen or exported.
+
+Each cloud app supports up to 20 assignees. The combined results and reassignment history must fit within 64 KB. Use separate launches for larger groups. Assigned apps require the cloud runtime. Shared links retain their original behavior.
+
 ## Turn a product view into a sales preview
 
 Choose **Connections → Connect product**. Name the view, describe what it means and choose the columns. You can start the description from the first 2,000 characters of a public GitHub README or a JSON, YAML, Markdown or text contract up to 512 KB. Review and edit this text before saving. Untl does not run repository code or keep a GitHub login.
@@ -68,7 +78,7 @@ Generation sends the prompt, schema, descriptions, counts and eligible relations
 
 The operator stays private. [Configure the AWS runtime](infra/README.md) for public guest links and server actions. [Connect Slack](slack/README.md) to request a plan in a thread and approve a launch there. Try `@Untl create seat booking for 20 minutes` or `/untl use skill "Stock check" for 2 hours`. The built-in booking example and named skills bypass inference. Other Slack requests use the operator’s Nexus Auto allowance.
 
-A sandboxed browser frame renders the HTML, CSS and client JavaScript. It receives the selected snapshot through a message channel. All viewers of a custom app see the same selected fields and shared state. With AWS enabled, anyone with the link can participate over the internet. Use non-sensitive records. Use guided review for per-person grants. Close or expiry stops further access but cannot recall copies. The operator retains source and results. Save eligible result tables as new sources or export the state.
+A sandboxed browser frame renders the HTML, CSS and client JavaScript. It receives the selected snapshot through a message channel. In **Anyone with the link** mode all viewers see the same selected fields and shared state. With AWS enabled, anyone with the link can participate over the internet. Use non-sensitive records. Use guided review for per-person grants. Close or expiry stops further access but cannot recall copies. The operator retains source and results. Save eligible result tables as new sources or export the state.
 
 - Read `untl.data`, `untl.links` and `untl.state`. For client-only apps use `await untl.save(next)` to replace state. Local state is limited to 256 KB. Cloud state is limited to 64 KB and must fit with the deployed snapshot. Resolve conflicting edits by reloading.
 - With a server action call `await untl.run(input)`. A fresh QuickJS worker runs `function handle(input, state, data, links)` and expects `{state, output}`. Only the function can update state. The browser receives the output and updated state. Keep the function synchronous, validate inputs and never include credentials. The worker has no host APIs. Launch checks syntax and the entry point. It cannot guarantee correct logic. Test your app before sharing.

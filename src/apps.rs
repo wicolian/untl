@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 type Reply = Outcome<Json<Value>>;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
+    crate::assignments::init(conn)?;
     crate::agent::init(conn)?;
     crate::standins::init(conn)?;
     context::init(conn)?;
@@ -46,6 +47,7 @@ pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
 }
 pub fn routes() -> Router<Database> {
     Router::new()
+        .merge(crate::assignments::routes())
         .route("/api/context", get(workspace))
         .route("/api/connect", post(connect))
         .route("/api/skills", post(save_skill))
@@ -157,6 +159,8 @@ async fn generate(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Launch {
+    #[serde(default, rename = "accessPlan")]
+    pub access_plan: Option<Value>,
     #[serde(default, rename = "productVersions")]
     pub product_versions: Option<std::collections::BTreeMap<String, i64>>,
     pub title: String,
@@ -181,8 +185,12 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
     if !remote && !input.server.is_empty() {
         return Err(Error::bad("Server actions need a configured AWS runtime."));
     }
+    let access_plan = input.access_plan;
+    if access_plan.is_some() && !remote {
+        return Err(Error::bad("Assigned access requires the cloud runtime."));
+    }
     let selection = input.selection;
-    let (mut launch,versions)=db.transact(move|conn,now|{
+    let (mut launch,versions,access_plan)=db.transact(move|conn,now|{
         if input.deadline<=now || input.deadline>now+365*86_400_000{return Err(Error::bad("Choose an end time within the next year."))}
         let snap=context::project(conn,user,&selection)?;
         if snap.to_string().len()>5_000_000{return Err(Error::bad("Reduce the selected data to under 5 MB."))}
@@ -191,8 +199,15 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
           expected!=versions.iter().cloned().collect() {
             return Err(Error::conflict("A product view changed. Refresh the attached data and review the new preview before launching."));
         }
-        Ok((json!({"id":token(),"token":token(),"createdAt":now,"deadline":input.deadline,
-        "title":input.title.trim(),"html":input.html,"version":0,"state":{},"data":snap["data"],"links":snap["links"]}),versions))
+        let assignments=access_plan.as_ref().map(|plan|crate::scope::project(conn,user,&selection,plan,now,input.deadline)).transpose()?;
+        let mut payload=json!({"id":token(),"token":token(),"createdAt":now,"deadline":input.deadline,
+        "title":input.title.trim(),"html":input.html,"version":0,"state":{},"data":snap["data"],"links":snap["links"]});
+        if let Some(slots)=assignments {
+            payload["data"]=json!({});
+            payload["links"]=json!([]);
+            payload["assignments"]=slots;
+        }
+        Ok((payload,versions,access_plan))
     }).await?;
     let ident = launch["id"]
         .as_str()
@@ -205,10 +220,23 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
     };
     let id = ident.clone();
     let saved=db.transact(move|conn,_|{
-      let snap=json!({"data":launch["data"].take(),"links":launch["links"].take()});
+      let mut snap=json!({"data":launch["data"].take(),"links":launch["links"].take()});
+      let mut initial=json!({});
+      if let Some(plan)=access_plan {
+        // No local public grant or unsliced snapshot for assigned deployments.
+        snap["accessPlan"]=plan;
+        launch["token"]=Value::Null;
+        let mut slots=launch["assignments"].take();
+        for slot in slots.as_array_mut().ok_or_else(Error::internal)? {
+            let obj=slot.as_object_mut().ok_or_else(Error::internal)?;
+            obj.remove("data"); obj.remove("links");
+            slot["revoked"]=json!(false);slot["version"]=json!(0);slot["state"]=json!({});
+        }
+        initial=json!({"assignments":slots,"history":[]});
+      }
       conn.execute(
-       "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,access) VALUES(?,?,?,?,?,?,?,?)",
-       params![id,user,launch["title"].as_str(),launch["html"].as_str(),snap.to_string(),launch["createdAt"].as_i64(),input.deadline,launch["token"].as_str()]
+       "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,access,state) VALUES(?,?,?,?,?,?,?,?,?)",
+       params![id,user,launch["title"].as_str(),launch["html"].as_str(),snap.to_string(),launch["createdAt"].as_i64(),input.deadline,launch["token"].as_str(),initial.to_string()]
       )?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;
@@ -246,7 +274,11 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     value["links"] = snapshot["links"].take();
     value["state"] = serde_json::from_str(&r.get::<_, String>(8)?)?;
     if user.is_some() {
-        value["token"] = json!(r.get::<_, Option<String>>(9)?);
+        if snapshot["accessPlan"].is_object() {
+            value["accessPlan"] = snapshot["accessPlan"].take();
+        } else {
+            value["token"] = json!(r.get::<_, Option<String>>(9)?);
+        }
         value["destinations"] = crate::products::destinations(conn, key)?;
         if let Some((host, server, _)) = crate::cloud::deployment(conn, key)? {
             value["guestOrigin"] = json!(host);

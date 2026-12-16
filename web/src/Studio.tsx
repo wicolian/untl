@@ -33,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
@@ -593,14 +594,27 @@ export function Studio({
       work("");
     }
   }
+  const [access, setAccess] = useState<{
+    plan: AccessPlan | null;
+    valid: boolean;
+  }>({ plan: null, valid: true });
+  const [allowPublic, confirmPublic] = useState(false);
+  const editAccess = useCallback((plan: AccessPlan | null, valid: boolean) => {
+    setAccess({ plan, valid });
+    if (plan) confirmPublic(false);
+  }, []);
+  const hasData = context.runtime === "aws" && selection.length > 0;
+  const canLaunch =
+    !hasData || (access.valid && (access.plan !== null || allowPublic));
   async function publish() {
-    if (!draft || busy) return;
+    if (!draft || busy || !canLaunch) return;
     work("Launching…");
     fail("");
     try {
       const app = await api<AppRun>("/api/apps", {
         selection,
         productVersions: versions,
+        accessPlan: hasData ? (access.plan ?? undefined) : undefined,
         title: draft.title.trim(),
         html: draft.html,
         server: draft.server?.trim() || "",
@@ -872,6 +886,8 @@ export function Studio({
               className="u-primary"
               onClick={() => {
                 fail("");
+                editAccess(null, true);
+                confirmPublic(false);
                 open("publish");
               }}
               disabled={!draft.title.trim() || !!busy || !!fault}
@@ -1014,12 +1030,37 @@ export function Studio({
       )}
       {modal === "publish" && draft && (
         <Modal title="Launch this app" close={() => open(null)}>
-          {context.runtime === "aws" ? (
+          <strong>{draft.title}</strong>
+          {hasData && (
+            <AccessEditor
+              context={context}
+              selection={selection}
+              deadline={+new Date(deadline)}
+              onChange={editAccess}
+            />
+          )}
+          {hasData && access.plan ? (
+            <p className="studio-note">
+              Everyone gets the same app code. Keep private values in assigned
+              fields and out of the code and title.
+            </p>
+          ) : context.runtime === "aws" ? (
             <div className="studio-warning studio-reach">
               <strong>Public link on the internet.</strong> Anyone who gets the
               link can open this app without signing in, read the attached
               fields and change its shared state until access ends. Do not
               attach personal, customer or secret data.
+              {hasData && (
+                <label className="public-consent">
+                  <input
+                    type="checkbox"
+                    checked={allowPublic}
+                    onChange={(e) => confirmPublic(e.target.checked)}
+                  />{" "}
+                  I approve sharing all attached fields with anyone who has the
+                  link.
+                </label>
+              )}
             </div>
           ) : (
             <p>
@@ -1066,7 +1107,9 @@ export function Studio({
             <button
               className="u-primary"
               disabled={
-                !!busy || (!outdated && !(+new Date(deadline) > Date.now()))
+                !!busy ||
+                (!outdated &&
+                  (!canLaunch || !(+new Date(deadline) > Date.now())))
               }
               onClick={
                 outdated
@@ -1215,7 +1258,7 @@ export function CustomList({
               {app.closedAt
                 ? "Closed " + date(app.closedAt)
                 : "Until " + date(app.deadline)}{" "}
-              · {app.version} saves
+              · View results
             </small>
           </span>
           <span className={"tag " + (app.closedAt ? "closed" : "live")}>
@@ -1231,6 +1274,7 @@ export function CustomList({
 type RunProps = {
   id: string;
   guest?: boolean;
+  participant?: boolean;
   back?: () => void;
   refresh?: () => Promise<void>;
   reuse?: (app: AppRun) => void;
@@ -1239,6 +1283,7 @@ type RunProps = {
 export function CustomApp({
   id,
   guest,
+  participant,
   back,
   refresh,
   reuse,
@@ -1255,7 +1300,11 @@ export function CustomApp({
     [newer, stale] = useState(false);
   const [table, choose] = useState<number | null>(null),
     [name, rename] = useState("");
-  const path = guest ? "/api/share/" + id : "/api/apps/" + id;
+  const path = participant
+    ? "/api/participate/" + id
+    : guest
+      ? "/api/share/" + id
+      : "/api/apps/" + id;
   const load = useCallback(async () => {
     try {
       const latest = await api<AppRun>(path);
@@ -1265,10 +1314,17 @@ export function CustomApp({
       fail("");
       notice("");
     } catch (e) {
-      if (e instanceof ApiError && e.status === 410) blocked(true);
+      if (
+        participant &&
+        e instanceof ApiError &&
+        [401, 403].includes(e.status)
+      ) {
+        set(undefined);
+        fail(e.message);
+      } else if (e instanceof ApiError && e.status === 410) blocked(true);
       else fail((e as Error).message);
     }
-  }, [path]);
+  }, [path, participant]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -1278,24 +1334,41 @@ export function CustomApp({
     let done = false;
     const poll = async () => {
       try {
-        const r = await api<{ closed: boolean; version: number }>(
-          path + "/status",
-        );
+        const r = await api<{
+          closed: boolean;
+          version: number;
+          view?: string;
+        }>(path + "/status");
         if (done) return;
-        if (r.closed) {
+        if (r.closed || (participant && r.view !== app.view)) {
           if (guest) blocked(true);
           else {
             await load();
             await refresh?.();
           }
-        } else if (r.version > app.version) stale(true);
+        } else if (r.version > app.version) {
+          if (participant) {
+            set(undefined);
+            await load();
+          } else stale(true);
+        }
       } catch (e) {
-        if (!done && e instanceof ApiError && e.status === 410) blocked(true);
+        if (
+          !done &&
+          e instanceof ApiError &&
+          (e.status === 410 || (participant && [401, 403].includes(e.status)))
+        )
+          blocked(true);
       }
     };
     const timer = setInterval(poll, 8000);
     const end = setTimeout(
-      poll,
+      () => {
+        if (participant && Date.now() >= app.deadline) {
+          set(undefined);
+          void load();
+        } else void poll();
+      },
       Math.min(2147483647, Math.max(50, app.deadline - Date.now() + 100)),
     );
     window.addEventListener("focus", poll);
@@ -1305,14 +1378,16 @@ export function CustomApp({
       clearInterval(timer);
       window.removeEventListener("focus", poll);
     };
-  }, [app, expired, finished, guest, load, refresh, path]);
+  }, [app, expired, finished, guest, load, refresh, path, participant]);
   const token = guest ? id : app?.token;
+  const writePath = participant ? path : "/api/share/" + token;
   const save = async (state: SharedState) => {
     if (!app || finished || !token) throw Error("This app has closed.");
     if (app.serverEnabled ?? hasServer(app))
       throw Error("This app saves through its server action.");
     try {
-      const r = await api<{ version: number }>("/api/share/" + token, {
+      const r = await api<{ version: number }>(writePath, {
+        view: participant ? app.view : undefined,
         state,
         version: app.version,
       });
@@ -1326,7 +1401,10 @@ export function CustomApp({
     }
   };
   const lost = (e: unknown) => {
-    if (e instanceof ApiError && e.status === 410) {
+    if (
+      e instanceof ApiError &&
+      (e.status === 410 || (participant && [401, 403].includes(e.status)))
+    ) {
       if (guest) blocked(true);
       else void load();
     }
@@ -1336,13 +1414,18 @@ export function CustomApp({
   const run = async (input: Record<string, unknown>) => {
     if (!app || finished || !token) throw Error("This app has closed.");
     const send = (version: number) =>
-      api<ActionResult>("/api/share/" + token + "/action", { input, version });
+      api<ActionResult>(writePath + "/action", {
+        input,
+        version,
+        view: participant ? app.view : undefined,
+      });
     let result: ActionResult;
     try {
       try {
         result = await send(app.version);
       } catch (e) {
-        if (!(e instanceof ApiError && e.status === 409)) throw e;
+        if (participant || !(e instanceof ApiError && e.status === 409))
+          throw e;
         const latest = await api<{ version: number }>(path + "/status");
         result = await send(latest.version);
       }
@@ -1360,8 +1443,12 @@ export function CustomApp({
     return (
       <section className="zero">
         <Clock3 />
-        <h2>This app has closed</h2>
-        <p>The organizer kept the results. This link is no longer active.</p>
+        <h2>{participant ? "Your access has ended" : "This app has closed"}</h2>
+        <p>
+          {participant
+            ? "Contact the organizer if you still need access. Saved results stay with them."
+            : "The organizer kept the results. This link is no longer active."}
+        </p>
       </section>
     );
   if (!app)
@@ -1397,32 +1484,36 @@ export function CustomApp({
         <h1>{app.title}</h1>
         {!guest && !finished && (
           <>
-            <button
-              className="studio-tool"
-              onClick={() =>
-                navigator.clipboard
-                  .writeText(url)
-                  .then(() => {
-                    copied(true);
-                    setTimeout(() => copied(false), 1800);
-                  })
-                  .catch(() =>
-                    fail("Use Open and copy the address from the new tab."),
-                  )
-              }
-            >
-              {copy ? <Check /> : <Clipboard />}
-              {copy ? "Copied" : "Copy link"}
-            </button>
-            <a
-              className="studio-tool"
-              rel="noreferrer"
-              target="_blank"
-              href={url}
-            >
-              Open
-              <ExternalLink />
-            </a>
+            {!app.accessPlan && (
+              <>
+                <button
+                  className="studio-tool"
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(url)
+                      .then(() => {
+                        copied(true);
+                        setTimeout(() => copied(false), 1800);
+                      })
+                      .catch(() =>
+                        fail("Use Open and copy the address from the new tab."),
+                      )
+                  }
+                >
+                  {copy ? <Check /> : <Clipboard />}
+                  {copy ? "Copied" : "Copy link"}
+                </button>
+                <a
+                  className="studio-tool"
+                  rel="noreferrer"
+                  target="_blank"
+                  href={url}
+                >
+                  Open
+                  <ExternalLink />
+                </a>
+              </>
+            )}
             <button className="studio-tool" onClick={() => confirm(true)}>
               <Square />
               Close app
@@ -1438,10 +1529,13 @@ export function CustomApp({
             : "Access ends " + date(app.deadline)}
         </span>
         <span role="status">
-          {message || app.version + (app.version === 1 ? " save" : " saves")}
+          {message ||
+            (app.accessPlan
+              ? "Assigned access"
+              : app.version + (app.version === 1 ? " save" : " saves"))}
         </span>
       </div>
-      {!guest && !finished && (
+      {!guest && !finished && !app.accessPlan && (
         <p className={external ? "studio-warning studio-reach" : "studio-note"}>
           {external
             ? "Public link. Anyone who has it can open this app on the internet without signing in, and change its shared state until access ends."
@@ -1463,7 +1557,8 @@ export function CustomApp({
           </button>
         </p>
       )}
-      {!finished && (
+      {!guest && app.accessPlan && <AccessManager app={app} reload={load} />}
+      {!finished && !app.accessPlan && (
         <Frame
           key={frame}
           scope={app}
@@ -1476,7 +1571,7 @@ export function CustomApp({
       )}
       {!guest && (
         <>
-          {finished && (
+          {finished && !app.accessPlan && (
             <div className="studio-archive">
               <h2>Results stay here</h2>
               <p>

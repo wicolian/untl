@@ -200,3 +200,111 @@ test('the studio hostname serves the workspace shell and never routes guest gran
   assert.match(page.headers['content-type'],/^text\/html/);
   for (const path of ['/api/state',share,'/a/'+token]) body(await request(path),404);
 });
+
+const alice = 'a'.repeat(64), bob = 'b'.repeat(64), carol = 'c'.repeat(64);
+const east = { id: '3'.repeat(64), member: alice, label: 'East', deadline: start + 10000,
+  data: { team: [{ n: 4 }] }, links: [{ label: 'A' }] };
+const west = { ...east, id: '4'.repeat(64), member: bob, label: 'West', deadline,
+  data: { team: [{ n: 9 }] }, links: [{ label: 'B' }] };
+const assigned = { ...app, data: {}, links: [], assignments: [east, west] };
+const participant = (member, method = 'read', body) => ({ op: 'participant', id, member, method, body });
+const access = (version, member) => ({ op: 'access', id, slot: east.id, member, deadline, version });
+
+test('assigned actions use only the verified member projection, state and version, never a public grant', async () => {
+  const run = createHandler(memoryStore(), () => start);
+  const server = 'function handle(i,s,d,l){return {state:{n:(s.n||0)+d.team[0].n},output:l}}';
+  assert.equal((await run({ op: 'deploy', app: { ...assigned, server } })).ok, true);
+  for (const event of [http('/a/' + token), http(share), http(share + '/status'), action(),
+    http(share, { version: 0, state: {} }), { ...http(share), ...participant(alice) }]) {
+    body(await run(event), 410);
+  }
+  assert.equal((await run(participant(carol))).status, 403);
+  assert.equal((await run(participant(alice, 'save', { state: {}, version: 0 }))).status, 403);
+  const act = member => run(participant(member, 'action', { version: 0, input: { member: bob } }));
+  const [a, b] = await Promise.all([act(alice), act(bob)]);
+  assert.deepEqual(a, { ok: true, result: { version: 1, state: { n: 4 }, output: east.links } });
+  assert.deepEqual(b, { ok: true, result: { version: 1, state: { n: 9 }, output: west.links } });
+  assert.equal((await act(alice)).status, 409);
+  assert.deepEqual((await run(participant(alice))).result, { id, title: app.title, html: app.html,
+    createdAt: start, deadline: east.deadline, closedAt: null, serverEnabled: true,
+    data: east.data, links: east.links, state: { n: 4 }, version: 1 });
+  assert.deepEqual((await run(participant(bob, 'status'))).result, { closed: false, version: 1 });
+});
+
+test('revocation fences in-flight writes, reassignment starts clean, and close retains owner history', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  assert.equal((await run({ op: 'deploy', app: assigned })).ok, true);
+  const save = version => run(participant(alice, 'save', { version, state: { note: 'original' } }));
+  assert.deepEqual((await save(0)).result, { version: 1 });
+  assert.equal((await run(access(0, carol))).status, 409);
+  now = east.deadline;
+  assert.equal((await run(participant(alice, 'status'))).status, 410);
+  assert.equal((await run(access(1, alice))).ok, true);
+  const extended = (await run(participant(alice))).result;
+  assert.deepEqual(extended.state, { note: 'original' });
+  assert.equal(extended.deadline, deadline);
+  const commit = store.save;
+  store.save = async (...args) => {
+    store.save = commit;
+    assert.equal((await run(access(2, null))).ok, true);
+    return commit(...args);
+  };
+  assert.equal((await save(extended.version)).status, 410);
+  assert.equal((await run(participant(alice))).status, 410);
+  assert.equal((await run(access(3, bob))).status, 409);
+  const changed = await run(access(3, carol));
+  assert.equal(changed.ok, true);
+  assert.equal((await run(participant(alice))).status, 410);
+  const next = (await run(participant(carol))).result;
+  assert.ok(next.version > extended.version);
+  assert.deepEqual(next.state, {});
+  assert.deepEqual(next.data, east.data);
+  const archive = (await run(close)).result;
+  assert.deepEqual(archive.state.history.map(s => [s.id, s.member, s.state]),
+    [[east.id, alice, { note: 'original' }]]);
+  assert.deepEqual(archive.state.assignments.map(s => s.member), [carol, bob]);
+  assert.deepEqual((await run(read)).result, archive);
+  assert.equal(store.read(id).snapshot, undefined);
+  assert.equal((await run(participant(carol))).status, 410);
+});
+
+test('invalid or ambiguous assignments never create a guest or a participant app', async () => {
+  const run = createHandler(memoryStore(), () => start);
+  for (const assignments of [null, [], [east, east], [east, { ...west, member: alice }],
+    [{ ...east, member: alice.toUpperCase() }], [{ ...east, deadline: deadline + 1 }],
+    [{ ...east, data: { team: {} } }]]) {
+    assert.equal((await run({ op: 'deploy', app: { ...assigned, assignments } })).status, 400);
+  }
+  assert.equal((await run({ op: 'deploy', app: { ...assigned, data: app.data } })).status, 400);
+  body(await run(http(share)), 410);
+});
+
+test('moving an account to another slot cannot apply a form opened before the move', async () => {
+  const run = createHandler(memoryStore(), () => start);
+  assert.equal((await run({ op: 'deploy', app: assigned })).ok, true);
+  const save = version => participant(alice, 'save', { version, state: { note: 'East only' } });
+  assert.deepEqual((await run(save(0))).result, { version: 1 });
+  const stale = save(1);
+  assert.equal((await run(access(1, null))).ok, true);
+  assert.equal((await run({ ...access(2, alice), slot: west.id })).ok, true);
+  assert.equal((await run(stale)).status, 409);
+  const moved = (await run(participant(alice))).result;
+  assert.deepEqual(moved.data, west.data);
+  assert.deepEqual(moved.state, {});
+  assert.ok(moved.version > 1);
+});
+
+test('assigned reducers must produce an object state and respect the member deadline before commit', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const server = 'function handle(i){return {state:i.next,output:"ok"}}';
+  assert.equal((await run({ op: 'deploy', app: { ...assigned, server } })).ok, true);
+  const runAction = next => run(participant(alice, 'action', { version: 0, input: { next } }));
+  assert.equal((await runAction([])).status, 400);
+  store.allowAction = () => { now = east.deadline; return true; };
+  assert.equal((await runAction({})).status, 410);
+  assert.equal((await run(read)).result.version, 0);
+});
