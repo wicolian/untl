@@ -31,16 +31,17 @@ provider "aws" {
   dynamic "endpoints" {
     for_each = var.emulator == null ? [] : [var.emulator]
     content {
-      acm            = endpoints.value
-      route53        = endpoints.value
-      apigatewayv2   = endpoints.value
-      apigateway     = endpoints.value
-      iam            = endpoints.value
-      lambda         = endpoints.value
-      dynamodb       = endpoints.value
-      cloudwatchlogs = endpoints.value
-      sts            = endpoints.value
-      ec2            = endpoints.value
+      acm              = endpoints.value
+      route53          = endpoints.value
+      apigatewayv2     = endpoints.value
+      apigateway       = endpoints.value
+      iam              = endpoints.value
+      lambda           = endpoints.value
+      dynamodb         = endpoints.value
+      cloudwatchlogs   = endpoints.value
+      cloudwatchevents = endpoints.value
+      sts              = endpoints.value
+      ec2              = endpoints.value
     }
   }
 }

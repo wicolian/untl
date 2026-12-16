@@ -1,5 +1,4 @@
 mod agent;
-mod standins;
 mod api;
 mod apps;
 mod cloud;
@@ -14,10 +13,14 @@ mod license;
 mod model;
 mod pairing;
 mod slack;
+mod standins;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     license::verify()?;
+    if std::env::args().nth(1).as_deref() == Some("--retire") {
+        return hosted::retire().await;
+    }
     if std::env::args().nth(1).as_deref() == Some("--invoke") {
         return hosted::invoke().await;
     }
