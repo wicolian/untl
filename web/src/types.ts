@@ -1,0 +1,59 @@
+export type Item = { id: string; title: string; detail: string; team: string };
+export type Source = {
+  id: string;
+  name: string;
+  items: Item[];
+  createdAt: number;
+};
+export type Manifest = {
+  version: 1;
+  kind: "review" | "checkin" | "awards";
+  title: string;
+  sourceId: string;
+  reviewers: string[];
+  reviewsPerItem: number;
+  rubric: string[];
+  deadline: number;
+  topN: number;
+};
+export type Result = Item & {
+  score: number | null;
+  complete: boolean;
+  count: number;
+  rank: number | null;
+};
+export type GuestLink = {
+  name: string;
+  token: string;
+  done: number;
+  total: number;
+};
+export type Run = {
+  id: string;
+  manifest: Manifest;
+  status: "live" | "closed";
+  createdAt: number;
+  closedAt: number | null;
+  reason: string | null;
+  done: number;
+  total: number;
+  guests: GuestLink[];
+  results: Result[];
+  resultSourceId: string | null;
+};
+export type State = {
+  user: { name: string; email: string };
+  sources: Source[];
+  runs: Run[];
+};
+export type Guest = {
+  title: string;
+  kind: "review" | "checkin" | "awards";
+  name: string;
+  deadline: number;
+  rubric: string[];
+  done: number;
+  total: number;
+  items: Item[];
+  closed: boolean;
+};

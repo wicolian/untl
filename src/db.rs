@@ -1,0 +1,212 @@
+use crate::{
+    api::{Error, Outcome},
+    model::{Run, Source, now},
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+#[derive(Clone)]
+pub struct Database(Arc<Mutex<Connection>>);
+impl Database {
+    pub fn open(path: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+        let web = fs::canonicalize("web").unwrap_or(std::env::current_dir()?.join("web"));
+        if parent.canonicalize()?.starts_with(web) || path.is_symlink() {
+            return Err("Keep UNTL_DB outside the web directory.".into());
+        }
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        let conn = Connection::open(path)?;
+        conn.execute_batch("
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS owners(
+                id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS sessions(
+                digest BLOB PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners, expires INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS expiry ON sessions(expires);
+            CREATE TABLE IF NOT EXISTS sources(
+                owner INTEGER NOT NULL REFERENCES owners, id TEXT NOT NULL, derived INTEGER NOT NULL,
+                body TEXT NOT NULL, PRIMARY KEY(owner,id));
+            CREATE TABLE IF NOT EXISTS runs(
+                owner INTEGER NOT NULL REFERENCES owners, id TEXT NOT NULL, deadline INTEGER,
+                body TEXT NOT NULL, PRIMARY KEY(owner,id));
+            CREATE INDEX IF NOT EXISTS deadlines ON runs(deadline);
+            CREATE TABLE IF NOT EXISTS grants(
+                token TEXT PRIMARY KEY, owner INTEGER NOT NULL, run TEXT NOT NULL,
+                FOREIGN KEY(owner,run) REFERENCES runs(owner,id));
+            CREATE INDEX IF NOT EXISTS by_run ON grants(owner,run);
+        ")?;
+        Ok(Self(Arc::new(Mutex::new(conn))))
+    }
+    // Serialize read-modify-write, including the last vote, closure and any derived source.
+    pub async fn transact<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Connection, i64) -> Outcome<T> + Send + 'static,
+    ) -> Outcome<T> {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut conn = db.0.lock().map_err(|_| Error::internal())?;
+            let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let time = now();
+            expire(&tx, time)?;
+            // A rejected request must still persist any deadline transitions.
+            let action = tx.savepoint()?;
+            let result = f(&action, time);
+            if result.is_ok() {
+                action.commit()?;
+            } else {
+                action.finish()?;
+            }
+            tx.commit()?;
+            result
+        })
+        .await
+        .map_err(|_| Error::internal())?
+    }
+    pub async fn sweep(self) {
+        let mut interval = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            interval.tick().await;
+            if self.transact(|_, _| Ok(())).await.is_err() {
+                eprintln!("Untl could not finish the expiry sweep.");
+            }
+        }
+    }
+}
+
+fn expire(db: &Connection, time: i64) -> Outcome<()> {
+    db.execute("DELETE FROM sessions WHERE expires<=?1", [time])?;
+    let mut stmt = db.prepare("SELECT owner,body FROM runs WHERE deadline<=?1")?;
+    let due = stmt
+        .query_map([time], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (owner, body) in due {
+        let mut run: Run = serde_json::from_str(&body)?;
+        let deadline = run.manifest.deadline;
+        if let Some(s) = run.finish(deadline, "expired")? {
+            insert_source(db, owner, &s, true)?;
+        }
+        save(db, owner, &run)?;
+    }
+    Ok(())
+}
+
+pub fn state(db: &Connection, owner: i64) -> Outcome<Value> {
+    let user = db.query_row(
+        "SELECT name,email FROM owners WHERE id=?1",
+        [owner],
+        |row| Ok(json!({"name":row.get::<_,String>(0)?,"email":row.get::<_,String>(1)?})),
+    )?;
+    let mut sources = Vec::new();
+    let mut source_stmt =
+        db.prepare("SELECT body FROM sources WHERE owner=?1 ORDER BY rowid DESC")?;
+    for body in source_stmt.query_map([owner], |r| r.get::<_, String>(0))? {
+        sources.push(serde_json::from_str::<Source>(&body?)?);
+    }
+    let mut runs = Vec::new();
+    let mut run_stmt = db.prepare("SELECT body FROM runs WHERE owner=?1 ORDER BY rowid DESC")?;
+    for body in run_stmt.query_map([owner], |r| r.get::<_, String>(0))? {
+        runs.push(serde_json::from_str::<Run>(&body?)?.owner());
+    }
+    Ok(json!({"user":user,"sources":sources,"runs":runs}))
+}
+
+pub fn insert_source(db: &Connection, owner: i64, source: &Source, derived: bool) -> Outcome<()> {
+    db.execute(
+        "INSERT INTO sources(owner,id,derived,body) VALUES(?1,?2,?3,?4)",
+        params![owner, source.id, derived, serde_json::to_string(source)?],
+    )?;
+    Ok(())
+}
+
+pub fn source(db: &Connection, owner: i64, id: &str) -> Outcome<(Source, bool)> {
+    let (body, derived) = db
+        .query_row(
+            "SELECT body,derived FROM sources WHERE owner=?1 AND id=?2",
+            params![owner, id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+        )
+        .optional()?
+        .ok_or_else(Error::missing)?;
+    Ok((serde_json::from_str(&body)?, derived))
+}
+
+pub fn run(db: &Connection, owner: i64, id: &str) -> Outcome<Run> {
+    let body = db
+        .query_row(
+            "SELECT body FROM runs WHERE owner=?1 AND id=?2",
+            params![owner, id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .ok_or_else(Error::missing)?;
+    Ok(serde_json::from_str(&body)?)
+}
+
+pub fn granted(db: &Connection, token: &str) -> Outcome<(i64, Run, usize)> {
+    let (owner, id) = db
+        .query_row(
+            "SELECT owner,run FROM grants WHERE token=?1",
+            [token],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .ok_or_else(Error::gone)?;
+    let run = run(db, owner, &id)?;
+    run.live()?;
+    let guest = run
+        .links
+        .iter()
+        .position(|l| !l.token.is_empty() && l.token == token)
+        .ok_or_else(Error::gone)?;
+    Ok((owner, run, guest))
+}
+
+pub fn save(db: &Connection, owner: i64, run: &Run) -> Outcome<()> {
+    let deadline = run.closed_at.is_none().then_some(run.manifest.deadline);
+    db.execute(
+        "INSERT INTO runs(owner,id,deadline,body) VALUES(?1,?2,?3,?4)
+        ON CONFLICT(owner,id) DO UPDATE SET deadline=excluded.deadline, body=excluded.body",
+        params![owner, run.id, deadline, serde_json::to_string(run)?],
+    )?;
+    if run.closed_at.is_some() {
+        db.execute(
+            "DELETE FROM grants WHERE owner=?1 AND run=?2",
+            params![owner, run.id],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn sync_grants(db: &Connection, owner: i64, run: &Run) -> Outcome<()> {
+    db.execute(
+        "DELETE FROM grants WHERE owner=?1 AND run=?2",
+        params![owner, run.id],
+    )?;
+    let mut insert = db.prepare("INSERT INTO grants(token,owner,run) VALUES(?1,?2,?3)")?;
+    for link in run.links.iter().filter(|l| !l.token.is_empty()) {
+        insert.execute(params![link.token, owner, run.id])?;
+    }
+    Ok(())
+}

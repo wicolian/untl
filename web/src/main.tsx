@@ -1,0 +1,975 @@
+import { createRoot } from "react-dom/client";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  type ReactNode,
+} from "react";
+import {
+  Braces,
+  Download,
+  ArrowRight,
+  ArrowUp,
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  Database,
+  FileSpreadsheet,
+  Hourglass,
+  Layers,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  Paperclip,
+  Plus,
+  ScanLine,
+  Sparkles,
+  Trophy,
+  UsersRound,
+  Workflow as Flow,
+  X,
+} from "lucide-react";
+import { api, ApiError } from "./api";
+import type { Manifest, Run, State, Source } from "./types";
+import { Account, Brand, Theme } from "./Account";
+import { draftManifest, parseManifest } from "./manifest";
+import { importTemplate, exportTemplate } from "./template";
+import { readProposal } from "./planner";
+import ImportSource from "./ImportSource";
+import LoadTemplate from "./LoadTemplate";
+import Room from "./Room";
+import GuestView from "./Guest";
+import Workflow from "./Workflow";
+import "./style.css";
+
+const samples = [
+  [
+    "Tidepool",
+    "Wave Lab",
+    "A coastal sensor network that flags harmful algal blooms.",
+  ],
+  [
+    "Field Notes",
+    "Orchard",
+    "An offline notebook that turns crop observations into a field log.",
+  ],
+  [
+    "Switchboard",
+    "Northstar",
+    "A multilingual helpline that connects volunteers with local requests.",
+  ],
+].map(([title, team, detail], i) => ({ id: "p" + i, title, team, detail }));
+const starters = [
+  {
+    icon: UsersRound,
+    title: "Review projects",
+    detail: "Assign judges and collect scores",
+    prompt:
+      "Create a judging room with Maya, Leo and Sam. Two reviews per project, close tomorrow at 6pm.",
+  },
+  {
+    icon: ScanLine,
+    title: "Check in guests",
+    detail: "Share a list with event staff",
+    prompt: "Check in guests with Priya and Alex until tomorrow at 9pm.",
+  },
+  {
+    icon: Trophy,
+    title: "Issue awards",
+    detail: "Use the results of a review",
+    prompt: "Make printable awards for the top 3 teams. Close in 7 days.",
+  },
+];
+const kinds = { review: "Review room", checkin: "Check-in", awards: "Awards" };
+const local = (ms: number) =>
+  new Date(ms - new Date(ms).getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 16);
+const date = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+const errMsg = (err: unknown) =>
+  err instanceof Error ? err.message : "Something went wrong. Try again.";
+function Dialog({
+  label,
+  close,
+  children,
+}: {
+  label: string;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
+  return (
+    <dialog className="u-dialog" aria-label={label} ref={ref} onCancel={close}>
+      <button className="u-icon u-close" onClick={close} aria-label="Close">
+        <X size={17} />
+      </button>
+      {children}
+    </dialog>
+  );
+}
+function Workspace({
+  state,
+  refresh,
+  exit,
+}: {
+  state: State;
+  refresh: () => Promise<void>;
+  exit: () => void;
+}) {
+  const { user, runs, sources } = state;
+  const [page, show] = useState(location.hash.slice(1) || "new");
+  const [prompt, type] = useState(""),
+    [sid, select] = useState(""),
+    [plan, setPlan] = useState<Manifest | null>(null);
+  const [ai, enable] = useState(false),
+    [manual, chooseManual] = useState(false);
+  const [model, setModel] = useState(""),
+    [busy, working] = useState(""),
+    [error, fail] = useState("");
+  const [dialog, setDialog] = useState<
+      "import" | "source" | "workflow" | "inspect" | "export" | "load" | null
+    >(null),
+    [menu, toggle] = useState(false);
+  const [peek, inspect] = useState<Source | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const room = runs.find((r) => r.id === page);
+  const source = sources.find(
+    (s) => s.id === (page === "plan" ? plan?.sourceId : sid),
+  );
+  const derived = sources.filter((s) =>
+    runs.some((r) => r.resultSourceId === s.id),
+  );
+  const structured = /^[{[]/.test(prompt.trim());
+  const usingAI = ai && !manual && !structured;
+  const live = runs.filter((r) => r.status === "live");
+  const guestCount =
+    plan?.kind === "awards" ? plan.topN : plan?.reviewers.length;
+  function go(next: string) {
+    location.hash = next;
+    show(next);
+    toggle(false);
+    fail("");
+    setDialog(null);
+    window.scrollTo(0, 0);
+  }
+  useEffect(() => {
+    const update = () => {
+      show(location.hash.slice(1) || "new");
+      setDialog(null);
+      toggle(false);
+      fail("");
+    };
+    window.addEventListener("hashchange", update);
+    api<{ enabled: boolean }>("/api/plan")
+      .then((r) => enable(r.enabled))
+      .catch(() => enable(false));
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  useEffect(() => {
+    if (!live.length) return;
+    const tick = () => {
+      if (!document.hidden) void refresh().catch(() => {});
+    };
+    const timer = setInterval(tick, 6500);
+    window.addEventListener("focus", tick);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", tick);
+    };
+  }, [refresh, live.length]);
+  function newApp(id = "", request = "") {
+    if (busy) return;
+    setPlan(null);
+    select(id);
+    type(request);
+    setModel("");
+    go("new");
+    setTimeout(() => input.current?.focus(), 30);
+  }
+  function draftFrom(r: Run) {
+    select(r.manifest.sourceId);
+    setPlan({ ...r.manifest, deadline: Date.now() + 86400000 });
+    type("");
+    setModel("Saved setup");
+    go("plan");
+  }
+  function awards(r: Run) {
+    const s = derived.find((d) => d.id === r.resultSourceId);
+    if (!s) return;
+    select(s.id);
+    const p = starters[2].prompt.replace(
+      "3",
+      String(Math.min(3, s.items.length)),
+    );
+    type(p);
+    setPlan({
+      ...draftManifest(p, s),
+      title: r.manifest.title.slice(0, 72) + " awards",
+    });
+    setModel("From review results");
+    go("plan");
+  }
+  function useSource(s: Source) {
+    setPlan(null);
+    select(s.id);
+    go("new");
+    setTimeout(() => input.current?.focus(), 10);
+  }
+  async function sample() {
+    const existing = sources.find(
+      (s) =>
+        s.name === "Demo day · Sample" &&
+        s.items.length === samples.length &&
+        s.items.every((item, i) =>
+          Object.entries(item).every(
+            ([key, value]) => samples[i][key as keyof typeof item] === value,
+          ),
+        ),
+    );
+    if (existing) return existing;
+    const saved = await api<Source>("/api/sources", {
+      name: "Demo day · Sample",
+      items: samples,
+    });
+    await refresh();
+    return saved;
+  }
+  async function propose() {
+    if (busy || !prompt.trim()) return;
+    if (!structured && prompt.length > 1200) {
+      fail("Shorten your request to 1,200 characters.");
+      return;
+    }
+    if (prompt.length > 5000) {
+      fail("This template exceeds 5,000 characters.");
+      return;
+    }
+    working("Preparing draft…");
+    fail("");
+    try {
+      const s = source || (await sample());
+      select(s.id);
+      let m: Manifest, via: string;
+      if (structured) {
+        m = importTemplate(prompt, s);
+        via = "Imported template";
+      } else if (usingAI) {
+        const now = new Date();
+        const reply = await api<{
+          text: string;
+          model: string;
+          tokens: number;
+        }>("/api/plan", {
+          prompt,
+          count: s.items.length,
+          now: local(+now),
+          weekday: now.toLocaleDateString("en-US", { weekday: "long" }),
+        });
+        m = readProposal(reply.text, s, +now, prompt);
+        via =
+          reply.model +
+          (reply.tokens
+            ? " · " + reply.tokens.toLocaleString() + " tokens"
+            : "");
+      } else {
+        m = draftManifest(prompt, s);
+        via = "Template draft";
+      }
+      if (m.kind === "awards" && !derived.some((d) => d.id === s.id))
+        throw Error(
+          "Awards need a finished review. Choose its results as your source.",
+        );
+      setPlan(m);
+      setModel(via);
+      go("plan");
+    } catch (e) {
+      fail(errMsg(e));
+    } finally {
+      working("");
+    }
+  }
+  async function launch() {
+    if (!plan || !source || busy) return;
+    if (plan.kind === "awards" && !derived.some((d) => d.id === source.id)) {
+      fail("Choose results from a finished review to create awards.");
+      return;
+    }
+    working("Launching…");
+    fail("");
+    try {
+      const manifest = parseManifest(plan, [source]);
+      const r = await api<Run>("/api/runs", { manifest });
+      setPlan(null);
+      type("");
+      select("");
+      go(r.id);
+      await refresh();
+    } catch (e) {
+      fail(errMsg(e));
+    } finally {
+      working("");
+    }
+  }
+  const inspectSource = (s: Source) => {
+    inspect(s);
+    setDialog("inspect");
+  };
+  const list = (entries: Run[]) => (
+    <div className="run-list">
+      {entries.map((r) => (
+        <button key={r.id} onClick={() => go(r.id)}>
+          <span className="u-tile">
+            {r.status === "closed" ? <CircleCheck /> : <Hourglass />}
+          </span>
+          <span className="run-name">
+            {r.manifest.title}
+            <small>
+              {r.done} of {r.total} done ·{" "}
+              {r.closedAt
+                ? "Closed " + date(r.closedAt)
+                : "Until " + date(r.manifest.deadline)}
+            </small>
+          </span>
+          <span className={"tag " + r.status}>{r.status}</span>
+          <ChevronRight size={16} />
+        </button>
+      ))}
+    </div>
+  );
+  const heading =
+    page === "sources"
+      ? "Sources"
+      : page === "apps"
+        ? "Apps"
+        : room
+          ? "App details"
+          : page === "plan" && plan
+            ? "Review plan"
+            : "New app";
+  return (
+    <div className="workspace">
+      {menu && (
+        <button
+          aria-label="Close navigation"
+          className="shade"
+          onClick={() => toggle(false)}
+        />
+      )}
+      <aside className={"sidebar " + (menu ? "open" : "")}>
+        <Brand />
+        <button className="u-primary add" onClick={() => newApp()}>
+          <Plus size={18} />
+          New app
+        </button>
+        <nav>
+          <button
+            className={page === "apps" || room ? "active" : ""}
+            onClick={() => go("apps")}
+          >
+            <LayoutGrid />
+            Apps{live.length > 0 && <span>{live.length} live</span>}
+          </button>
+          <button
+            className={page === "sources" ? "active" : ""}
+            onClick={() => go("sources")}
+          >
+            <Database />
+            Sources
+          </button>
+        </nav>
+        {runs.length > 0 && (
+          <div className="recent">
+            <small>Recent</small>
+            {runs.slice(0, 6).map((r) => (
+              <button
+                className={r.id === page ? "active" : ""}
+                key={r.id}
+                onClick={() => go(r.id)}
+              >
+                <i className={r.status} />
+                <span>{r.manifest.title}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="identity">
+          <span>{user.name[0].toUpperCase()}</span>
+          <div>
+            {user.name}
+            <small>Personal workspace</small>
+          </div>
+          <button
+            className="u-icon"
+            disabled={!!busy}
+            onClick={() => {
+              api("/api/logout", {})
+                .then(exit)
+                .catch((e) => fail(errMsg(e)));
+            }}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            <LogOut size={16} />
+          </button>
+        </div>
+      </aside>
+      <div className="desk">
+        <header className="u-top">
+          <button
+            className="u-icon u-menu"
+            onClick={() => toggle(true)}
+            aria-label="Open navigation"
+          >
+            <Menu size={19} />
+          </button>
+          <span>Workspace</span>
+          <ChevronRight size={14} />
+          {heading}
+          <Theme />
+        </header>
+        <main className="stage">
+          {error && (
+            <div role="alert" className="error">
+              {error}
+              <button
+                className="u-icon"
+                aria-label="Dismiss error"
+                onClick={() => fail("")}
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+          {room ? (
+            <Room
+              key={room.id}
+              run={room}
+              source={sources.find((s) => s.id === room.manifest.sourceId)!}
+              onRefresh={refresh}
+              onBack={() => go("apps")}
+              onReuse={() => draftFrom(room)}
+              onAwards={() => awards(room)}
+            />
+          ) : page === "sources" ? (
+            <section className="library">
+              <div className="u-row">
+                <h1>Sources</h1>
+                <button
+                  className="u-primary"
+                  onClick={() => setDialog("import")}
+                >
+                  <Plus size={17} />
+                  Import list
+                </button>
+              </div>
+              <p>Import once and reuse the same records across apps.</p>
+              {sources.length ? (
+                <div className="run-list">
+                  {sources.map((s) => (
+                    <button key={s.id} onClick={() => inspectSource(s)}>
+                      <span className="u-tile">
+                        <FileSpreadsheet />
+                      </span>
+                      <span className="run-name">
+                        {s.name}
+                        <small>
+                          {s.items.length} items · {date(s.createdAt)}
+                        </small>
+                      </span>
+                      <ChevronRight size={16} />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="zero">
+                  <Database />
+                  <h3>No sources yet</h3>
+                  <p>Import a CSV or paste rows from a spreadsheet.</p>
+                </div>
+              )}
+            </section>
+          ) : page === "apps" ? (
+            <section className="library">
+              <div className="u-row">
+                <h1>Apps</h1>
+                <button className="u-primary" onClick={() => newApp()}>
+                  <Plus size={16} />
+                  New app
+                </button>
+              </div>
+              {runs.length ? (
+                list(runs)
+              ) : (
+                <div className="zero">
+                  <Layers />
+                  <h3>Ready for your first app</h3>
+                  <p>Start a review or check-in to see its progress here.</p>
+                </div>
+              )}
+            </section>
+          ) : page === "plan" && plan && source ? (
+            <section className="plan">
+              <button className="u-link" onClick={() => go("new")}>
+                ← Edit request
+              </button>
+              <div className="u-row">
+                <h1>Review your plan</h1>
+                <span className="tag">Draft</span>
+              </div>
+              <div className="u-row">
+                <p className="run-meta">
+                  {kinds[plan.kind]} · {model}
+                </p>
+                <button
+                  className="template-btn"
+                  onClick={() => setDialog("export")}
+                >
+                  <Download size={14} />
+                  Template
+                </button>
+              </div>
+              <div className="plan-body">
+                <label>
+                  App name
+                  <input
+                    value={plan.title}
+                    onChange={(e) =>
+                      setPlan({ ...plan, title: e.target.value })
+                    }
+                    maxLength={80}
+                  />
+                </label>
+                <div className="u-row">
+                  <span>Source</span>
+                  <button
+                    className="u-link"
+                    onClick={() => inspectSource(source)}
+                  >
+                    {source.name} · {source.items.length} items
+                  </button>
+                </div>
+                {plan.kind !== "awards" ? (
+                  <label>
+                    {plan.kind === "review" ? "Reviewers" : "Check-in staff"}
+                    <small>Separate names with commas</small>
+                    <input
+                      key={"names-" + String(dialog === "workflow")}
+                      defaultValue={plan.reviewers.join(", ")}
+                      onChange={(e) =>
+                        setPlan({
+                          ...plan,
+                          reviewers: e.target.value
+                            .split(",")
+                            .map((x) => x.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                    />
+                  </label>
+                ) : (
+                  <label>
+                    Number of recipients, in rank order
+                    <input
+                      type="number"
+                      min={1}
+                      max={source.items.length}
+                      value={plan.topN}
+                      onChange={(e) =>
+                        setPlan({ ...plan, topN: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                )}
+                {plan.kind === "review" && (
+                  <div className="split">
+                    <label>
+                      Reviews per item
+                      <input
+                        type="number"
+                        min={1}
+                        max={plan.reviewers.length}
+                        value={plan.reviewsPerItem}
+                        onChange={(e) =>
+                          setPlan({
+                            ...plan,
+                            reviewsPerItem: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Scoring criteria<small>1–5 each</small>
+                      <input
+                        key={"rubric-" + String(dialog === "workflow")}
+                        defaultValue={plan.rubric.join(", ")}
+                        onChange={(e) =>
+                          setPlan({
+                            ...plan,
+                            rubric: e.target.value
+                              .split(",")
+                              .map((x) => x.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
+                <label>
+                  <CalendarClock size={15} /> Close when all work is done or by
+                  <input
+                    type="datetime-local"
+                    value={plan.deadline ? local(plan.deadline) : ""}
+                    onChange={(e) =>
+                      setPlan({
+                        ...plan,
+                        deadline: +new Date(e.target.value) || 0,
+                      })
+                    }
+                  />
+                </label>
+                <button
+                  className="u-row flow-link"
+                  onClick={() => setDialog("workflow")}
+                >
+                  <Flow size={16} />
+                  Edit workflow <small>Flow, blocks & JSON</small>
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+              <p className="consequence">
+                {guestCount} private {guestCount === 1 ? "link" : "links"}.{" "}
+                {plan.kind === "review"
+                  ? "Each reviewer sees only assigned items."
+                  : plan.kind === "checkin"
+                    ? "All staff see the entire check-in list."
+                    : "Each recipient sees one certificate. Tied scores use source order at the cutoff."}{" "}
+                {location.hostname.endsWith(".ts.net")
+                  ? "Only people with access to this private preview can open the links."
+                  : "Anyone with a link can use it until the app closes."}{" "}
+                Results stay in your workspace.
+              </p>
+              <button
+                className="u-primary launch"
+                onClick={launch}
+                disabled={!!busy}
+              >
+                {busy || "Launch app"}
+                <ArrowRight size={16} />
+              </button>
+            </section>
+          ) : (
+            <section className="start">
+              <div className="hero">
+                <span className="signature">
+                  <img src="/mark.svg" alt="" />
+                </span>
+                <h1>What do you need to run?</h1>
+                <p>Describe a job and when it should end.</p>
+              </div>
+              <div className="compose">
+                <textarea
+                  autoFocus
+                  ref={input}
+                  aria-label="Describe your app"
+                  value={prompt}
+                  maxLength={5000}
+                  disabled={!!busy}
+                  onChange={(e) => type(e.target.value)}
+                  placeholder="Set up a review room for our projects until Friday at 6pm…"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey))
+                      void propose();
+                  }}
+                />
+                <div className="tools">
+                  <button
+                    disabled={!!busy}
+                    onClick={() => setDialog("source")}
+                    className="sourceBtn"
+                  >
+                    <Paperclip size={15} />
+                    <span>{source ? source.name : "Sample projects"}</span>
+                    <ChevronDown size={14} />
+                  </button>
+                  {structured ? (
+                    <span className="ai">
+                      <Braces size={14} />
+                      Untl JSON
+                    </span>
+                  ) : ai ? (
+                    <button
+                      className="ai"
+                      disabled={!!busy}
+                      title="Switch between Nexus Auto and offline templates"
+                      onClick={() => chooseManual(!manual)}
+                    >
+                      <Sparkles size={14} />
+                      {usingAI ? "Nexus Auto" : "Template"}
+                    </button>
+                  ) : (
+                    <span className="ai">Template mode</span>
+                  )}
+                  <button
+                    className="u-primary send"
+                    disabled={!prompt.trim() || !!busy}
+                    onClick={propose}
+                    aria-label={busy || "Generate plan"}
+                  >
+                    {busy ? (
+                      <Hourglass className="spin" size={18} />
+                    ) : (
+                      <ArrowUp size={20} />
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div className="composehint" role="status">
+                {busy ||
+                  (structured
+                    ? "Template stays local. Review names and expiry before you launch."
+                    : usingAI
+                      ? "Nexus sees your request, local time and item count. Records stay here."
+                      : "Draft from a template, then edit every step before launch.")}
+              </div>
+              <div className="u-row">
+                <h3>Start with a template</h3>
+                <button
+                  className="template-btn"
+                  disabled={!!busy}
+                  onClick={() => setDialog("load")}
+                >
+                  <Braces size={15} />
+                  Import JSON
+                </button>
+              </div>
+              <div className="starters">
+                {starters.map(({ title, detail, prompt: p, icon: I }, i) => (
+                  <button
+                    key={title}
+                    disabled={!!busy || (i === 2 && !derived.length)}
+                    onClick={() => {
+                      newApp(
+                        i === 2 ? derived[0].id : sid,
+                        i === 2
+                          ? p.replace(
+                              "3",
+                              String(Math.min(3, derived[0].items.length)),
+                            )
+                          : p,
+                      );
+                    }}
+                  >
+                    <I size={20} />
+                    <strong>{title}</strong>
+                    <span>
+                      {i === 2 && !derived.length
+                        ? "Unlocks after a review"
+                        : detail}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {!!runs.length && (
+                <>
+                  <div className="u-row">
+                    <h3>Recent apps</h3>
+                    <button className="u-link" onClick={() => go("apps")}>
+                      View all
+                    </button>
+                  </div>
+                  {list(runs.slice(0, 3))}
+                </>
+              )}
+            </section>
+          )}
+        </main>
+      </div>
+      {dialog && (
+        <Dialog
+          label={
+            {
+              source: "Choose a source",
+              import: "Import a list",
+              workflow: "Edit workflow",
+              inspect: "Source preview",
+              export: "Export template",
+              load: "Import template",
+            }[dialog]
+          }
+          close={() => setDialog(null)}
+        >
+          {dialog === "load" ? (
+            <LoadTemplate
+              source={source}
+              onChoose={(raw) => {
+                type(raw);
+                setDialog(null);
+                fail("");
+                input.current?.focus();
+              }}
+            />
+          ) : dialog === "export" && plan ? (
+            <>
+              <h2>Reusable template</h2>
+              <p>
+                Includes the workflow, time remaining and scoring criteria. Your
+                source, title, reviewer names and links stay here. Check the
+                criteria before sharing.
+              </p>
+              <pre>{exportTemplate(plan)}</pre>
+              <p>Paste the JSON into a new app and select a source.</p>
+              <button
+                className="u-primary"
+                onClick={() => {
+                  const link = document.createElement("a");
+                  link.href = URL.createObjectURL(
+                    new Blob([exportTemplate(plan)], {
+                      type: "application/json",
+                    }),
+                  );
+                  link.download = plan.kind + ".untl.json";
+                  link.click();
+                  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+                }}
+              >
+                <Download size={15} />
+                Download template
+              </button>
+            </>
+          ) : dialog === "import" ? (
+            <ImportSource
+              onImported={(s) => {
+                void refresh()
+                  .then(() => useSource(s))
+                  .catch((e) => fail(errMsg(e)));
+              }}
+              onCancel={() => setDialog(null)}
+            />
+          ) : dialog === "source" ? (
+            <>
+              <h2>Choose a source</h2>
+              <div className="run-list">
+                <button onClick={() => setDialog("import")}>
+                  <Plus />
+                  Import CSV or paste a list
+                </button>
+                {sources.map((s) => (
+                  <button key={s.id} onClick={() => useSource(s)}>
+                    <FileSpreadsheet />
+                    <span className="run-name">{s.name}</span>
+                    {s.items.length} items
+                  </button>
+                ))}
+                <button
+                  onClick={() => {
+                    select("");
+                    setDialog(null);
+                  }}
+                >
+                  <Layers />
+                  Sample projects · 3 items
+                </button>
+              </div>
+            </>
+          ) : dialog === "inspect" && peek ? (
+            <>
+              <h2>{peek.name}</h2>
+              <p>{peek.items.length} items · Preview of the first 20</p>
+              <div className="preview-list">
+                {peek.items.slice(0, 20).map((it) => (
+                  <div key={it.id}>
+                    <strong>{it.title}</strong> {it.team}
+                    <p>{it.detail}</p>
+                  </div>
+                ))}
+              </div>
+              {page !== "plan" && (
+                <button className="u-primary" onClick={() => newApp(peek.id)}>
+                  Use in new app <ArrowRight size={16} />
+                </button>
+              )}
+            </>
+          ) : dialog === "workflow" && plan && source ? (
+            <>
+              <h2>Workflow</h2>
+              <Workflow manifest={plan} source={source} onChange={setPlan} />
+              <button className="u-primary" onClick={() => setDialog(null)}>
+                Back to plan
+              </button>
+            </>
+          ) : null}
+        </Dialog>
+      )}
+    </div>
+  );
+}
+function Root() {
+  const [state, set] = useState<State | null>(),
+    [error, fail] = useState("");
+  const version = useRef(0);
+  const refresh = useCallback(async () => {
+    const n = ++version.current;
+    try {
+      const s = await api<State>("/api/state");
+      if (n === version.current) {
+        set(s);
+        fail("");
+      }
+    } catch (e) {
+      if (n !== version.current) return;
+      if (e instanceof ApiError && e.status === 401) {
+        set(null);
+        fail("");
+      } else {
+        fail(errMsg(e));
+        throw e;
+      }
+    }
+  }, []);
+  useEffect(() => {
+    void refresh().catch(() => {});
+  }, [refresh]);
+  if (error)
+    return (
+      <main className="zero">
+        <p role="alert">{error}</p>
+        <button
+          className="u-primary"
+          onClick={() => void refresh().catch(() => {})}
+        >
+          Retry
+        </button>
+      </main>
+    );
+  if (state === undefined)
+    return <main className="zero">Opening workspace…</main>;
+  const change = (s: State | null) => {
+    version.current++;
+    set(s);
+    history.replaceState(null, "", location.pathname);
+  };
+  if (!state) return <Account onReady={change} />;
+  return (
+    <Workspace state={state} refresh={refresh} exit={() => change(null)} />
+  );
+}
+document.documentElement.dataset.mode =
+  localStorage.getItem("untl-theme") || "light";
+const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
+createRoot(document.getElementById("root")!).render(
+  token ? <GuestView token={token} /> : <Root />,
+);

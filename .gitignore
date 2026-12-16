@@ -1,0 +1,15 @@
+.env
+.env.*
+*.pem
+*.key
+*.sqlite*
+*.db
+*.db-*
+/target/
+/web/node_modules/
+/web/dist/
+.claude/
+.codex/
+.nexus/
+.DS_Store
+/.untl/

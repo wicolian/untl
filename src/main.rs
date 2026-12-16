@@ -1,0 +1,25 @@
+mod api;
+mod db;
+mod engine;
+mod model;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let address = std::env::var("UNTL_ADDR").unwrap_or_else(|_| "127.0.0.1:4317".into());
+    let address: std::net::SocketAddr = address.parse()?;
+    if !address.ip().is_loopback() {
+        return Err("UNTL_ADDR must be a loopback socket address".into());
+    }
+    let database = db::Database::open(
+        std::env::var_os("UNTL_DB")
+            .map(Into::into)
+            .unwrap_or_else(|| ".untl/state.sqlite3".into()),
+    )?;
+    tokio::spawn(database.clone().sweep());
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    axum::serve(listener, api::router(database, "web/dist".into())).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

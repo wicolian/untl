@@ -1,25 +1,54 @@
 # Untl
 
-[Try the interactive demo](https://untl.fyi/)
+Run a review, check-in or awards round from a request and a list. When the work finishes or the deadline passes, Untl closes the app and keeps the results in your workspace.
 
-Untl is a proposed open-source platform for temporary apps. The workspace remembers how your organization works. Each app gets its own sandbox, an AI budget and an end condition. Give the agent a job and a stopping rule, like “review pull requests until our usual reviewer comes back online.”
+[Product site](https://untl.fyi/) · [Sample data and portable templates](templates/README.md)
 
-The design separates three responsibilities.
+## Run privately on Linux
 
-- **Workspace.** Maps teams, connected tools and business records into a shared ontology. The planned AI gateway lets each team bring its own provider key.
-- **Harness.** Directs the AI agent as it builds and operates each app. Controls tool access, checks spending and enforces the stopping rule.
-- **Runtime.** Gives each app an isolated sandbox and releases its resources when the job ends.
+Use a current stable Rust toolchain (edition 2024), a C compiler, Node 22.23 or newer with npm, and a checkout that preserves symlinks. From the repository root run
 
-## What runs today
+```sh
+(cd web && npm ci && npm run build)
+cargo run --locked
+```
 
-This repository contains the project site and an interactive browser demo. The reviewer, event check-in and migration tracker use simulated data and illustrative model costs. You can step through each lifecycle and download the sample results. No model, external account or sandbox is connected.
+Open the loopback address on port 4317. Create a local account and choose **Review projects**. The arrow prepares a draft. Review the fields and stopping rule, then launch and open a guest link. To try the full flow, follow the [five-project walkthrough](templates/README.md).
 
-Open `docs/index.html` in a browser to run it locally. No build or API key is required.
+Each account owns one workspace. State persists in SQLite across restarts. The Rust server serves the built React client and runs the deadline sweep. It listens on loopback only. Keep this early version on a trusted host behind private access. There is no hosted identity verification, email recovery, public registration control or organization membership management. A guest link grants access by possession. Share it privately and keep it out of logs. Users must be able to reach the same host. Closing the app revokes future access but cannot erase copies a guest saved.
 
-The site uses Geist and Geist Mono under the [SIL Open Font License](docs/fonts/OFL.txt).
+## Planning
 
-## Design assets
+Without an inference key, the app starts in template mode. It recognizes a limited set of English patterns. Portable JSON import works in either mode. With a Fireworks key provisioned by the host in its secret store, enable Nexus Auto by supplying UNTL_FIREWORKS_KEY to the server process. Never put credentials in the checkout or browser bundle.
 
-The concept shows example tools using the marks from [GitHub](https://brand.github.com/foundations/logo), [Linear](https://linear.app/brand), [Google Sheets](https://www.gstatic.com/images/branding/product/2x/sheets_2020q4_48dp.png) and [Fireworks AI](https://fireworks.ai/icon.svg). These marks belong to their respective owners. The demo does not connect to those services.
+The planner sends the typed request, item count, local time and weekday to Fireworks. It does not send imported rows. Do not include sensitive information in the prompt. The draft is checked against the selected source before launch. The Rust runtime enforces the final contract and runs only built-in actions. All signed-in operators share the server's inference allowance. UNTL_PLAN_LIMIT sets the maximum planning attempts per server process, default 20 including failed calls. Restarting resets this counter. This is not a billing limit.
 
-Interface icons come from [Lucide](https://github.com/lucide-icons/lucide). License notices are included in the stylesheet.
+UNTL_ADDR can override the loopback socket. UNTL_DB selects the SQLite file, default .untl/state.sqlite3. UNTL_TAILNET_LOGIN optionally restricts the private preview to an identity supplied by a trusted Tailscale Serve proxy. Only enable that option behind a trusted proxy which sets the identity header. Keep the loopback listener private.
+
+## What runs
+
+- Import up to 5,000 CSV or pasted rows. Check the mapped fields and duplicate IDs. Guests receive only the mapped fields for their assigned items.
+- Prepare a versioned app manifest. Edit it through a form, a node diagram, blocks or JSON. An owner must launch the app before any guest link works.
+- Reviews use balanced round-robin assignments. Operators can replace a reviewer while preserving completed work. Judges score each criterion from 1 to 5. Only fully reviewed projects rank. Ties share a rank, with source order deciding the cutoff for awards.
+- Check-in staff share a list. Each item counts once. Awards create an individual printable certificate and acknowledgment link per recipient from a completed ranking.
+- Completion, manual closure or expiry retires access. A closed review saves fully scored entries as a reusable source. Incomplete records remain visible to the owner. Export results as CSV.
+
+This release uses logical isolation inside a shared service. It has no arbitrary code execution, external messaging, hosted billing or dedicated compute sandboxes. The marketing examples in docs/ use simulations. They are separate from the working app in web/ and src/.
+
+## Verify
+
+```sh
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+(cd web && npm test && npm run build)
+```
+
+## Buildathon disclosure
+
+The landing page, illustrative demo and planning preceded Nexus activation. Development used a custom coding harness calling Fireworks Nexus Auto to generate core implementation drafts including the manifest compiler, provider adapter, workflow editor, operator controls and template codec. Codex and Claude assisted with the runtime, design, source import, guest screens, integration, corrections and verification. The live app can also use Nexus Auto for planning. Each use is distinct.
+
+Geist and Geist Mono use the [SIL Open Font License](docs/fonts/OFL.txt). The interface uses Lucide icons. The landing page uses marks from GitHub, Linear, Google Sheets and Fireworks AI. All marks belong to their respective owners.
+
+## Release scope
+
+This checkout is a private preview. No open-source license has been selected for the new application yet. Existing third-party licenses continue to apply.

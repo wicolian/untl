@@ -1,0 +1,503 @@
+use crate::{
+    db::{self, Database},
+    model::{self, Item, Manifest, Run, Source, token},
+};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{HeaderMap, StatusCode, Uri, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use rand_core::OsRng;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::path::{Component, PathBuf};
+
+pub type Outcome<T> = Result<T, Error>;
+type Reply = Outcome<Json<Value>>;
+#[derive(Debug)]
+pub struct Error(StatusCode, &'static str);
+impl Error {
+    pub fn bad(message: &'static str) -> Self {
+        Self(StatusCode::BAD_REQUEST, message)
+    }
+    pub fn conflict(message: &'static str) -> Self {
+        Self(StatusCode::CONFLICT, message)
+    }
+    pub fn gone() -> Self {
+        Self(StatusCode::GONE, "This link or run has closed.")
+    }
+    pub fn missing() -> Self {
+        Self(StatusCode::NOT_FOUND, "Not found.")
+    }
+    pub fn internal() -> Self {
+        Self(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not complete this request.",
+        )
+    }
+    fn signed_out() -> Self {
+        Self(StatusCode::UNAUTHORIZED, "Sign in to continue.")
+    }
+    fn credentials() -> Self {
+        Self(StatusCode::UNAUTHORIZED, "Check your email and password.")
+    }
+}
+impl From<rusqlite::Error> for Error {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::internal()
+    }
+}
+impl From<serde_json::Error> for Error {
+    fn from(_: serde_json::Error) -> Self {
+        Self::internal()
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error":self.1}))).into_response()
+    }
+}
+
+pub fn router(database: Database, dist: PathBuf) -> Router {
+    Router::new()
+        .route("/api/signup", post(signup))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/state", get(state))
+        .route("/api/plan", get(planner_info).post(plan))
+        .route("/api/sources", post(create_source))
+        .route("/api/runs", post(create_run))
+        .route("/api/runs/{id}/close", post(close))
+        .route("/api/runs/{id}/extend", post(extend))
+        .route("/api/runs/{id}/replace", post(replace))
+        .route("/api/guest/{token}", get(guest).post(submit))
+        .fallback(get(move |uri: Uri| spa(uri, dist)))
+        .with_state(database)
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+        .layer(middleware::from_fn(guard))
+}
+fn header<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
+    headers.get(key)?.to_str().ok()
+}
+fn same_origin(h: &HeaderMap) -> bool {
+    if let Some(site) = header(h, "sec-fetch-site")
+        && !matches!(site, "same-origin" | "none")
+    {
+        return false;
+    }
+    if !h.contains_key(header::ORIGIN) {
+        return true;
+    }
+    let Some(origin) = header(h, "origin") else {
+        return false;
+    };
+    let Some(host) = header(h, "host") else {
+        return false;
+    };
+    origin == format!("https://{host}") || (!secure(h) && origin == format!("http://{host}"))
+}
+fn secure(h: &HeaderMap) -> bool {
+    header(h, "x-forwarded-proto") == Some("https")
+        || header(h, "origin").is_some_and(|s| s.starts_with("https://"))
+        || header(h, "host").is_some_and(|s| {
+            s.split(':')
+                .next()
+                .is_some_and(|host| host.ends_with(".ts.net"))
+        })
+}
+async fn guard(req: Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/api/");
+    let denied = std::env::var("UNTL_TAILNET_LOGIN").is_ok_and(|login| {
+        login.is_empty() || header(req.headers(), "tailscale-user-login") != Some(login.as_str())
+    });
+    let mut response = if denied {
+        Error(
+            StatusCode::FORBIDDEN,
+            "Private preview. Use the owner's tailnet.",
+        )
+        .into_response()
+    } else if api && !same_origin(req.headers()) {
+        Error(StatusCode::FORBIDDEN, "Use this site's own address.").into_response()
+    } else {
+        next.run(req).await
+    };
+    if api
+        && !response.status().is_success()
+        && !response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|h| h == "application/json")
+    {
+        response = Error(
+            response.status(),
+            "Invalid request. Check the fields and try again.",
+        )
+        .into_response();
+    }
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    response
+}
+
+async fn spa(uri: Uri, dist: PathBuf) -> Outcome<Response> {
+    let path = uri.path().trim_start_matches('/');
+    if path == "api"
+        || path.starts_with("api/")
+        || path.contains('%')
+        || path.contains('\\')
+        || path.split('/').any(|part| part.starts_with('.'))
+    {
+        return Err(Error::missing());
+    }
+    let relative =
+        if path.starts_with("assets/") || path.starts_with("fonts/") || path.contains('.') {
+            path
+        } else {
+            "index.html"
+        };
+    if !std::path::Path::new(relative)
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(Error::missing());
+    }
+    let mime = match relative.rsplit_once('.').map(|(_, ext)| ext) {
+        Some("html") if relative == "index.html" => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("webp") => "image/webp",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webmanifest") => "application/manifest+json",
+        _ => return Err(Error::missing()),
+    };
+    let root = tokio::fs::canonicalize(dist)
+        .await
+        .map_err(|_| Error::missing())?;
+    let file = tokio::fs::canonicalize(root.join(relative))
+        .await
+        .map_err(|_| Error::missing())?;
+    if !file.starts_with(root) {
+        return Err(Error::missing());
+    }
+    let bytes = tokio::fs::read(file).await.map_err(|_| Error::missing())?;
+    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
+}
+
+const SESSION_SECONDS: i64 = 7 * 24 * 3600;
+fn digest(token: &str) -> Vec<u8> {
+    Sha256::digest(token.as_bytes()).to_vec()
+}
+fn session(h: &HeaderMap) -> Option<Vec<u8>> {
+    header(h, "cookie")?
+        .split(';')
+        .find_map(|s| s.trim().strip_prefix("untl_session="))
+        .map(digest)
+}
+fn cookie(h: &HeaderMap, key: &str, body: Value) -> Response {
+    let age = if key.is_empty() { 0 } else { SESSION_SECONDS };
+    let secure = if secure(h) { "; Secure" } else { "" };
+    let value =
+        format!("untl_session={key}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}");
+    ([(header::SET_COOKIE, value)], Json(body)).into_response()
+}
+fn owner(db: &Connection, h: &HeaderMap) -> Outcome<i64> {
+    let key = session(h).ok_or_else(Error::signed_out)?;
+    db.query_row("SELECT owner FROM sessions WHERE digest=?1", [key], |r| {
+        r.get(0)
+    })
+    .optional()?
+    .ok_or_else(Error::signed_out)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Signup {
+    name: String,
+    email: String,
+    password: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Login {
+    email: String,
+    password: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+async fn signup(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(s): Json<Signup>,
+) -> Outcome<Response> {
+    model::label(&s.name)?;
+    authenticate(db, h, Some(s.name.trim().into()), s.email, s.password).await
+}
+async fn login(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(s): Json<Login>,
+) -> Outcome<Response> {
+    authenticate(db, h, None, s.email, s.password).await
+}
+async fn authenticate(
+    db: Database,
+    h: HeaderMap,
+    name: Option<String>,
+    email: String,
+    password: String,
+) -> Outcome<Response> {
+    let email = email.trim().to_lowercase();
+    if email.len() > 254
+        || email.chars().any(|c| c.is_control() || c.is_whitespace())
+        || !email.split_once('@').is_some_and(|(user, domain)| {
+            !user.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
+    {
+        return Err(Error::bad("Enter a valid email address."));
+    }
+    if password.len() > 1024 || (name.is_some() && password.chars().count() < 8) {
+        return Err(Error::bad(
+            "Use at least eight characters and at most 1,024 bytes.",
+        ));
+    }
+    let existing = if name.is_none() {
+        let lookup = email.clone();
+        Some(
+            db.transact(move |db, _| {
+                db.query_row("SELECT id,hash FROM owners WHERE email=?1", [lookup], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                })
+                .optional()?
+                .ok_or_else(Error::credentials)
+            })
+            .await?,
+        )
+    } else {
+        None
+    };
+    // Bound memory use without holding SQLite while Argon2 works.
+    static HASHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = HASHES.acquire().await.map_err(|_| Error::internal())?;
+    let (id, hash) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let argon = Argon2::default();
+        if let Some((id, hash)) = existing {
+            let parsed = PasswordHash::new(&hash).map_err(|_| Error::internal())?;
+            argon
+                .verify_password(password.as_bytes(), &parsed)
+                .map_err(|_| Error::credentials())?;
+            Ok::<_, Error>((Some(id), hash))
+        } else {
+            let hash = argon
+                .hash_password(password.as_bytes(), &SaltString::generate(&mut OsRng))
+                .map_err(|_| Error::internal())?
+                .to_string();
+            Ok((None, hash))
+        }
+    })
+    .await
+    .map_err(|_| Error::internal())??;
+    let key = token();
+    let session_id = digest(&key);
+    let previous = session(&h);
+    let body = db
+        .transact(move |db, time| {
+            let owner = if let Some(id) = id {
+                id
+            } else {
+                let inserted = db.execute(
+                    "INSERT INTO owners(name,email,hash) VALUES(?1,?2,?3)
+                 ON CONFLICT(email) DO NOTHING",
+                    params![name, email, hash],
+                )?;
+                if inserted == 0 {
+                    return Err(Error::conflict("This email is already registered."));
+                }
+                db.last_insert_rowid()
+            };
+            db.execute("DELETE FROM sessions WHERE digest=?1", [previous])?;
+            db.execute(
+                "INSERT INTO sessions(digest,owner,expires) VALUES(?1,?2,?3)",
+                params![session_id, owner, time + SESSION_SECONDS * 1000],
+            )?;
+            db::state(db, owner)
+        })
+        .await?;
+    Ok(cookie(&h, &key, body))
+}
+async fn logout(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(_): Json<Empty>,
+) -> Outcome<Response> {
+    let previous = session(&h);
+    db.transact(move |db, _| {
+        db.execute("DELETE FROM sessions WHERE digest=?1", [previous])?;
+        Ok(())
+    })
+    .await?;
+    Ok(cookie(&h, "", json!({})))
+}
+async fn state(State(db): State<Database>, h: HeaderMap) -> Reply {
+    db.transact(move |db, _| db::state(db, owner(db, &h)?).map(Json))
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Import {
+    name: String,
+    items: Vec<Item>,
+}
+async fn create_source(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(input): Json<Import>,
+) -> Reply {
+    db.transact(move |db, time| {
+        let id = owner(db, &h)?;
+        let source = Source::new(input.name, input.items, time)?;
+        db::insert_source(db, id, &source, false)?;
+        Ok(Json(json!(source)))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    manifest: Manifest,
+}
+async fn create_run(State(db): State<Database>, h: HeaderMap, Json(input): Json<Create>) -> Reply {
+    db.transact(move |db, time| {
+        let id = owner(db, &h)?;
+        let (source, derived) = db::source(db, id, &input.manifest.source_id)?;
+        let run = Run::new(input.manifest, source, derived, time)?;
+        db::save(db, id, &run)?;
+        db::sync_grants(db, id, &run)?;
+        Ok(Json(run.owner()))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Extend {
+    deadline: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Replace {
+    name: String,
+    replacement: String,
+}
+enum Action {
+    Close,
+    Extend(Extend),
+    Replace(Replace),
+}
+async fn modify(db: Database, h: HeaderMap, id: String, action: Action) -> Reply {
+    db.transact(move |db, time| {
+        let owner = owner(db, &h)?;
+        let mut run = db::run(db, owner, &id)?;
+        match action {
+            Action::Close => {
+                if let Some(s) = run.finish(time, "manual")? {
+                    db::insert_source(db, owner, &s, true)?;
+                }
+            }
+            Action::Extend(input) => run.extend(input.deadline, time)?,
+            Action::Replace(input) => {
+                run.replace(&input.name, &input.replacement)?;
+                db::sync_grants(db, owner, &run)?;
+            }
+        }
+        db::save(db, owner, &run)?;
+        Ok(Json(run.owner()))
+    })
+    .await
+}
+async fn close(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(_): Json<Empty>,
+) -> Reply {
+    modify(db, h, id, Action::Close).await
+}
+async fn extend(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<Extend>,
+) -> Reply {
+    modify(db, h, id, Action::Extend(input)).await
+}
+async fn replace(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<Replace>,
+) -> Reply {
+    modify(db, h, id, Action::Replace(input)).await
+}
+
+async fn guest(State(db): State<Database>, Path(token): Path<String>) -> Reply {
+    db.transact(move |db, _| {
+        let (_, run, i) = db::granted(db, &token)?;
+        Ok(Json(run.guest(i)))
+    })
+    .await
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Submission {
+    item_id: String,
+    scores: Vec<u8>,
+}
+async fn submit(
+    State(db): State<Database>,
+    Path(token): Path<String>,
+    Json(input): Json<Submission>,
+) -> Reply {
+    db.transact(move |db, time| {
+        let (owner, mut run, i) = db::granted(db, &token)?;
+        run.submit(i, &input.item_id, input.scores)?;
+        if run.complete()
+            && let Some(s) = run.finish(time, "completed")?
+        {
+            db::insert_source(db, owner, &s, true)?;
+        }
+        db::save(db, owner, &run)?;
+        Ok(Json(run.guest(i)))
+    })
+    .await
+}
+
+async fn planner_info(State(db): State<Database>, h: HeaderMap) -> Reply {
+    db.transact(move |conn, _| owner(conn, &h)).await?;
+    Ok(Json(json!({"enabled":crate::engine::enabled()})))
+}
+async fn plan(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(input): Json<crate::engine::PlanRequest>,
+) -> Reply {
+    db.transact(move |conn, _| owner(conn, &h)).await?;
+    crate::engine::generate(input).await
+}
