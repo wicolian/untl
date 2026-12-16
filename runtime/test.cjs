@@ -368,3 +368,28 @@ test('the correction skill records only a decision against a frozen assigned row
   assert.equal(repeat.result.output.ok,false);
   assert.deepEqual(repeat.result.state,saved.result.state);
 });
+
+test('private action replay compares exact output and state without a grant, live writes or sibling rows',async()=>{
+ const run=createHandler({},()=>start);
+ const server='function handle(i,s,d){return {state:{sum:(s.sum||0)+i.n},output:{label:d.team[0].n}}}';
+ const plan={op:'rehearse',app:{...assigned,server},index:0,inputs:[{n:1},{n:3}]};
+ const first=await run(plan);
+ assert.equal(first.ok,true);
+ assert.deepEqual(first.result.state,{sum:4});
+ assert.deepEqual(first.result.output,{label:4});
+ assert.equal(first.result.steps.length,2);
+ assert.deepEqual(Object.keys(first.result).sort(),['output','state','steps']);
+ const baseline={...plan, expected:first.result.steps};
+ assert.deepEqual(await run(baseline),first);
+ assert.equal((await run({...baseline,index:1})).status,409);
+ assert.equal((await run({...baseline,inputs:[{n:2},{n:2}]})).status,409);
+ assert.equal((await run({...plan,index:2})).status,400);
+ assert.equal((await run({...plan,inputs:[{},{},{},{}]})).status,400);
+ for(const bad of ['throw Error("never return a raw value")','return {state:{},output:{ok:false}}','return {state:[],output:{}}','return {state:{},output:3}']){
+  const result=await run({...plan,app:{...assigned,server:'function handle(){'+bad+'}'}});
+  assert.equal(result.status,422);
+  assert.ok(!JSON.stringify(result).includes('never return a raw value'));
+ }
+ assert.equal((await run({...plan,requestContext:{http:{method:'POST'}},rawPath:'/rehearse',version:'2.0'})).statusCode,404);
+ assert.equal((await createHandler({},()=>east.deadline)(plan)).status,400);
+});

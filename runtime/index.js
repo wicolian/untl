@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { dynamo } = require('./dynamo');
+const { rehearse } = require('./rehearse');
 const lease = require('./embed');
 const { reduce, preflight } = require('./sandbox');
 
@@ -160,6 +161,9 @@ const conflict = 'Another viewer saved changes. Reload before editing.';
 function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static')) {
   async function control(event) {
     check(object(event));
+    if (event.op === 'rehearse') {
+      return rehearse(event, { check, Failure, deployment, preflight, update, encodeState, clock });
+    }
     if (event.op === 'deploy') {
       const app = deployment(event.app, clock());
       if (event.app.server) {
@@ -270,7 +274,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     throw new Failure(409, conflict);
   }
 
-  async function update(id, grant, server, body, current, data, links) {
+  async function update(id, grant, server, body, current, data, links, preview = false) {
     let state = body.state, output;
     if (body.input) {
       // One-time proofs are hashed at the runtime boundary. The reducer never receives the raw code.
@@ -280,7 +284,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         check(typeof code === 'string' && /^[a-f0-9]{32}$/.test(code), 400, 'Use a 32-character cancellation code.');
         input = { ...input, _untlProof: createHash('sha256').update(id + ':' + code).digest('hex') };
       }
-      check(await store.allowAction(grant, clock()), 429, 'Too many actions. Try again shortly.');
+      if (!preview) check(await store.allowAction(grant, clock()), 429, 'Too many actions. Try again shortly.');
       try {
         ({ state, output } = await reduce(server, input, current, data, links));
         validate(output);
