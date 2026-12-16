@@ -19,6 +19,7 @@ type Reply = Outcome<Json<Value>>;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
     crate::assignments::init(conn)?;
+    crate::sheets::init(conn)?;
     crate::agent::init(conn)?;
     crate::standins::init(conn)?;
     context::init(conn)?;
@@ -48,6 +49,7 @@ pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
 pub fn routes() -> Router<Database> {
     Router::new()
         .merge(crate::assignments::routes())
+        .merge(crate::sheets::routes())
         .route("/api/context", get(workspace))
         .route("/api/connect", post(connect))
         .route("/api/skills", post(save_skill))

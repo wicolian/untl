@@ -45,6 +45,18 @@ Send the same participant link to the assigned accounts. Each sees a separate sn
 
 Each cloud app supports up to 20 assignees. The combined results and reassignment history must fit within 64 KB. Use separate launches for larger groups. Assigned apps require the cloud runtime. Shared links retain their original behavior.
 
+## Deliver closed results to Google Sheets
+
+Open a closed app as its owner and choose **Send to Sheets**. Choose a results table, a unique ID column and at least one other field. **Preview rows** shows the exact cells, including the closed app version, before contacting Google. For assigned apps, Untl combines the current assignments' results. It leaves previous assignment history and system account IDs out of the table. Check user-entered columns for private information yourself.
+
+Use a private test spreadsheet. Enter its URL and a short-lived [Google access token](https://developers.google.com/workspace/sheets/api/scopes) with edit permission for this file. Prefer the file-specific drive.file scope when supported. The token is sent to the Untl operator for this check and delivery. It is never saved to the workspace database. Check who can see the spreadsheet before you approve.
+
+**Check spreadsheet** shows the destination title and whether the new tab already exists. Your confirmation is valid for ten minutes and covers this destination, version, key and exact columns. After approval, Untl creates a separate tab in one [atomic batch](https://developers.google.com/workspace/sheets/api/guides/batch). It writes values as literal text, reads them back, and records a delivery receipt. Empty values and nulls appear as blank cells. The original sheets stay untouched.
+
+If a request times out, preview the same results in the same spreadsheet again. Matching cells are verified without a second insertion. Conflicting cells, changed dimensions, a renamed tab or a missing previously delivered tab stop the operation. Review the existing sheet before trying another destination. A receipt records what Untl saw at verification time. Later manual edits are possible. Removing an app does not retract copies in Google Sheets.
+
+Tables must have consistent flat rows with unique, nonblank text or integer IDs. Up to 500 rows and 40 selected fields are supported, with a 400 KB limit for the preview. Keep the column name `untl_version` available for the revision.
+
 ## Turn a product view into a sales preview
 
 Choose **Connections → Connect product**. Name the view, describe what it means and choose the columns. You can start the description from the first 2,000 characters of a public GitHub README or a JSON, YAML, Markdown or text contract up to 512 KB. Review and edit this text before saving. Untl does not run repository code or keep a GitHub login.

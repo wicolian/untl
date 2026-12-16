@@ -16,6 +16,7 @@ mod model;
 mod pairing;
 mod products;
 mod scope;
+mod sheets;
 mod slack;
 mod standins;
 
