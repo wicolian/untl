@@ -8,10 +8,12 @@ mod db;
 mod duration;
 mod engine;
 mod generator;
+mod guide;
 mod hosted;
 mod license;
 mod model;
 mod pairing;
+mod products;
 mod slack;
 mod standins;
 

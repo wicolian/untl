@@ -111,13 +111,15 @@ async function save(scope, prior, bytes, expiry, lookups, retirement) {
   for (let i = chunks.length; i < Number(prior?.parts.N || 0); i++)
     changes.push({ Delete: { TableName, Key: key(scope + ":" + i) } });
   for (const id of new Set(lookups)) {
-    const until = id.startsWith("agent:")
-      ? Math.floor(Date.now() / 1000) + 86400
-      : id.startsWith("sid:")
-        ? Math.floor(Date.now() / 1000) + 604800
-        : id.startsWith("pair:")
-          ? Math.floor(Date.now() / 1000) + 600
-          : 0;
+    const until = id.startsWith("product:")
+      ? Math.floor(Date.now() / 1000) + 90 * 86400
+      : id.startsWith("agent:")
+        ? Math.floor(Date.now() / 1000) + 86400
+        : id.startsWith("sid:")
+          ? Math.floor(Date.now() / 1000) + 604800
+          : id.startsWith("pair:")
+            ? Math.floor(Date.now() / 1000) + 600
+            : 0;
     changes.push(put(id, { scope: { S: scope }, ...ttl(expiry || until) }));
   }
   // No successful launch can lose its cleanup job between two independent writes.
@@ -292,8 +294,10 @@ async function route(event) {
       ![pilot.team, pilot.channel, pilot.user].every(
         (x) => typeof x === "string" && /^[A-Z0-9]+$/.test(x),
       ) ||
-      !(pilot.channel.startsWith("D") ||
-        (pilot.channel.startsWith("C") && event.ownerChannel === pilot.channel))
+      !(
+        pilot.channel.startsWith("D") ||
+        (pilot.channel.startsWith("C") && event.ownerChannel === pilot.channel)
+      )
     )
       return error(403, "Private requests only.");
     event = {
@@ -352,6 +356,11 @@ async function route(event) {
   )?.[1];
   if (agent && !/^\/api\/standins(?:\/|$)/.test(route))
     return error(403, "Stand-in access only.");
+  const product = event.headers?.authorization?.match(
+    /^Bearer (untlview_[a-f0-9]{64})$/,
+  )?.[1];
+  if (product && route !== "/api/products/sync")
+    return error(403, "Product sync access only.");
   const prefix = demo ? "demo:" : "account:";
   const start = route === "/api/demo" && demo && method === "POST";
   const signup = route === "/api/signup" && method === "POST";
@@ -366,6 +375,10 @@ async function route(event) {
     scope = (await get(target))?.scope.S;
     if (!scope?.startsWith("account:"))
       return error(404, "Connect Slack first.");
+  } else if (product) {
+    scope = (await get("product:" + hash(product)))?.scope.S;
+    if (!scope?.startsWith(prefix))
+      return error(401, "Invalid or expired product token.");
   } else if (agent) {
     scope = (await get("agent:" + hash(agent)))?.scope.S;
     if (!scope?.startsWith(prefix))
@@ -420,7 +433,7 @@ async function route(event) {
     const response = await invoke(dir, {
       method,
       pilot: pilot || null,
-      agent,
+      agent: product || agent,
       path: start ? "/api/signup" : route,
       host,
       cookie: valid(session) && !guest ? "untl_session=" + session : "",
@@ -430,6 +443,11 @@ async function route(event) {
     const out = { statusCode: response.status, headers, body: response.body };
     if (response.status >= 400) return out;
     const lookups = response.grants.map((token) => "link:" + hash(token));
+    if (
+      method === "POST" &&
+      /^\/api\/products(?:\/[a-f0-9]{64}\/rotate)?$/.test(route)
+    )
+      lookups.push("product:" + hash(JSON.parse(response.body).token));
     if (route === "/api/agent" && method === "POST")
       lookups.push("agent:" + hash(JSON.parse(response.body).token));
     if (route === "/api/slack/pair")

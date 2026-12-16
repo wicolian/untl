@@ -501,3 +501,106 @@ async fn saved_skill_reuses_code_without_connecting_the_original_data_or_credent
     ok(a, &owner, &format!("{path}/remove"), json!({})).await;
     assert_eq!(call(a, &owner, &path, Value::Null).await.0, 404);
 }
+
+#[tokio::test]
+async fn product_refresh_is_scoped_and_only_owner_reviewed_results_return() {
+    let fixture = Fixture::new();
+    let app = &fixture.app;
+    let owner = signup(app, "operator").await;
+    let other = signup(app, "other").await;
+    let view=ok(app,&owner,"/api/products",json!({"name":"Pipeline","description":"Sales","key":"id","fields":["id","stage"],"feedback":true})).await;
+    let id = view["product"]["id"].as_str().unwrap();
+    let key = view["token"].as_str().unwrap();
+    async fn sync(app: &Router, key: &str, payload: Value) -> (u16, Value) {
+        let req = Request::post("/api/products/sync")
+            .header("host", "test.ts.net")
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
+        let code = response.status().as_u16();
+        (
+            code,
+            serde_json::from_slice(&to_bytes(response.into_body(), 1_000_000).await.unwrap())
+                .unwrap(),
+        )
+    }
+    let first = json!({"rows":[{"id":"a","stage":"trial","internal":"omit"}],"revision":"one"});
+    let second = json!({"rows":[{"id":"a","stage":"ready"}],"revision":"two"});
+    assert_eq!(sync(app, key, first).await.1["version"], 1);
+    let snapshot = ok(app, &owner, "/api/context", Value::Null).await;
+    assert_eq!(
+        snapshot["datasets"][0]["rows"],
+        json!([{"id":"a","stage":"trial"}])
+    );
+    assert!(!snapshot.to_string().contains(key));
+    assert_eq!(
+        ok(app, &other, "/api/context", Value::Null).await["products"],
+        json!([])
+    );
+    let launch = json!({"selection":[{"id":id,"fields":["stage"]}],"title":"POC","deadline":now()+120000,"html":"<!doctype html><html><body>Trial</body></html>","productVersions":{(id):1}});
+    let job = ok(app, &owner, "/api/apps", launch.clone()).await;
+    assert_eq!(sync(app, key, second.clone()).await.1["version"], 2);
+    assert_eq!(call(app, &owner, "/api/apps", launch).await.0, 409);
+    let share = format!("/api/share/{}", job["token"].as_str().unwrap());
+    assert_eq!(
+        ok(app, "", &share, Value::Null).await["data"]["Pipeline"],
+        json!([{"stage":"trial"}])
+    );
+    let saved = ok(
+        app,
+        "",
+        &share,
+        json!({"version":0,"state":{"response":{"feedback":[{"rating":"yes","note":"private"}]}}}),
+    )
+    .await;
+    assert_eq!(saved["version"], 1);
+    let approval = json!({"appId":job["id"],"path":["response","feedback"],"fields":["rating"]});
+    let route = format!("/api/products/{id}/approve");
+    assert_eq!(call(app, &owner, &route, approval.clone()).await.0, 404);
+    ok(
+        app,
+        &owner,
+        &format!("/api/apps/{}/close", job["id"].as_str().unwrap()),
+        json!({}),
+    )
+    .await;
+    assert_eq!(call(app, &other, &route, approval.clone()).await.0, 404);
+    assert_eq!(
+        sync(app, key, second.clone()).await.1["feedback"],
+        json!([])
+    );
+    let receipt = ok(app, &owner, &route, approval.clone()).await;
+    assert_eq!(ok(app, &owner, &route, approval.clone()).await, receipt);
+    let send = sync(app, key, second.clone()).await.1;
+    assert_eq!(send["feedback"].as_array().unwrap().len(), 1);
+    assert_eq!(send["feedback"][0]["rows"], json!([{"rating":"yes"}]));
+    let ack = json!({"rows":[],"revision":"empty","acknowledged":[receipt["id"]]});
+    assert_eq!(sync(app, key, ack.clone()).await.1["feedback"], json!([]));
+    assert_eq!(sync(app, key, ack).await.1["version"], 3);
+    assert_eq!(ok(app, &owner, &route, approval).await["delivered"], true);
+    assert_eq!(
+        ok(app, &owner, "/api/context", Value::Null).await["datasets"][0]["rows"],
+        json!([])
+    );
+    let next = ok(
+        app,
+        &owner,
+        &format!("/api/products/{id}/rotate"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(sync(app, key, second.clone()).await.0, 401);
+    ok(
+        app,
+        &owner,
+        &format!("/api/products/{id}/disconnect"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        sync(app, next["token"].as_str().unwrap(), second).await.0,
+        401
+    );
+}

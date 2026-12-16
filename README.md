@@ -29,6 +29,20 @@ The account can have one active stand-in per slot. The slot is a name, not permi
 - **My skills** stores reusable documents. Campaign studio prepares newsletter drafts, checks subscriber lists and archives campaigns. Customer lifecycle prepares welcome, reply and offboarding drafts. Neither sends email or handles mail delivery. Reopen a skill without an inference call. Revisions or repairs use the selected provider. To move a skill to another workspace, download its JSON and paste it under **Use your own HTML or skill JSON**. Skills carry title and code only. Review code for private text before sharing.
 - **Workflows** offers dedicated review, check-in and awards screens with per-person grants, scoring, automatic completion and the versioned untl/v1 manifest. These use a separate list importer and planner. The guided planner supports the host's Nexus key or local template mode. [Try the five-project walkthrough](templates/README.md).
 
+## Turn a product view into a sales preview
+
+Choose **Connections → Connect product**. Name the view, describe what it means and choose the columns. You can start the description from the first 2,000 characters of a public GitHub README or a JSON, YAML, Markdown or text contract up to 512 KB. Review and edit this text before saving. Untl does not run repository code or keep a GitHub login.
+
+Run the [outbound SDK](sdk/README.md) beside your application. It periodically reads an approved PostgreSQL view or your backend's read function. Each product gets a separate 90-day sync token. Your database credentials stay with the SDK. Refresh Connections to see the latest successful sync. The source is a versioned snapshot of up to 500 rows and 40 fields. It can be linked to other datasets with a key.
+
+**Build a sales preview** opens a reusable data explorer with search, group comparisons, details and feedback. Select the fields a prospect may see. Studio asks for another review if the view changes before launch. Once launched the shared link keeps its original data. Anyone with that link can see the selected rows and shared state, including feedback. Use public-safe examples. You can also generate a different app using the same source.
+
+To send feedback back, enable it when creating the view. After closing the app, open **Review feedback**, check the selected fields and approve a delivery. The SDK fetches it on its next sync and inserts it into a separate feedback table. A delivery is complete once the connector acknowledges it. A disconnected view retains a static snapshot. Disconnecting cancels pending deliveries, but cannot recall data already fetched.
+
+### Optional private planning
+
+On a private operator restricted through a trusted Tailscale proxy, an administrator can supply server-side Claude and OpenAI advisor keys alongside the existing Nexus configuration. The optional review action sends the typed question and selected view and field names to two read-only model calls in parallel. Nexus Auto combines available suggestions into an editable brief. No database rows, existing app source, or database credentials are appended. The user decides whether to use the brief. Each explicit review can incur charges at all three providers and uses one unit of the server planning allowance. Saved skills and the instant preview use no model calls.
+
 ## Connect existing business context
 
 Go to **Connections → Add data**. You can try two linked fictional datasets without credentials. The sample registrations have a team_id that links to teams.id. Choose **New app → Attach data**. Pick the team name and city, pick the registration role, then include both keys. Ask for a lunch checklist with one meal per registration, grouped by team and city. The demo has ten registrations across four teams.

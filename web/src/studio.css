@@ -522,3 +522,73 @@
 .studio-line svg {
   vertical-align: -2px;
 }
+.delivery {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.delivery h3 {
+  font-size: 16px;
+  color: var(--ink);
+  margin: 0;
+}
+.delivery .u-row,
+.delivery-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.delivery-fields label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.studio-modal .delivery-fields input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.delivery-preview {
+  overflow: auto;
+  max-height: 30vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 16px 0;
+}
+.delivery-preview table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.delivery-preview :is(th, td) {
+  text-align: left;
+  padding: 8px 12px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  min-width: 110px;
+  white-space: pre-wrap;
+}
+.delivery-preview th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+.studio-guidance {
+  margin: 12px auto;
+  max-width: 680px;
+  color: var(--body);
+  font-size: 14px;
+}
+.studio-guidance summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 500;
+}
+.studio-guidance p {
+  margin: 8px 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}

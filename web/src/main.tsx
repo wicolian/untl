@@ -155,6 +155,7 @@ function Workspace({
     key: number;
     seed?: string;
     reuse?: AppRun;
+    sales?: boolean;
   }>({ key: 0 });
   const [fetchError, showError] = useState("");
   const reloadContext = useCallback(async () => {
@@ -169,9 +170,9 @@ function Workspace({
   useEffect(() => {
     void reloadContext().catch(() => {});
   }, [reloadContext, page]);
-  function studio(seed?: string, reuse?: AppRun) {
+  function studio(seed?: string, reuse?: AppRun, sales = false) {
     if (!seed) preserve("");
-    changeSession((prev) => ({ key: prev.key + 1, seed, reuse }));
+    changeSession((prev) => ({ key: prev.key + 1, seed, reuse, sales }));
     go("create");
   }
   const custom = page.startsWith("app/") ? page.slice(4) : "";
@@ -641,6 +642,7 @@ function Workspace({
                 key={session.key}
                 context={extra}
                 seed={session.seed}
+                sales={session.sales}
                 reuse={session.reuse}
                 config={config}
                 configure={() => showSettings(true)}
@@ -658,6 +660,7 @@ function Workspace({
           ) : page === "data" ? (
             extra ? (
               <Connections
+                onPreview={(id) => studio(id, undefined, true)}
                 context={extra}
                 onUse={(id) => studio(id)}
                 onRefresh={reloadContext}

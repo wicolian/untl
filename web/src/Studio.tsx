@@ -51,6 +51,8 @@ import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
 import booking from "./starters/booking.html?raw";
 import bookingServer from "./starters/booking-server.js?raw";
+import salesHTML from "./starters/product-preview.html?raw";
+import salesServer from "./starters/product-preview-server.js?raw";
 import "./studio.css";
 
 const providers = {
@@ -404,6 +406,7 @@ type Props = {
   connect: (text: string) => void;
   legacy: () => void;
   seed?: string;
+  sales?: boolean;
   reuse?: AppRun;
   launch: (app: AppRun) => void;
 };
@@ -416,6 +419,7 @@ export function Studio({
   connect,
   legacy,
   seed,
+  sales,
   reuse,
   launch,
 }: Props) {
@@ -433,6 +437,35 @@ export function Studio({
       : null,
   );
   const [snapshot, mount] = useState<Snapshot>(empty);
+  const [advice, advise] = useState<{
+    brief: string;
+    advisors: { claude: boolean; openai: boolean };
+    model: string;
+  } | null>(null);
+  async function getAdvice() {
+    work("Reviewing your request…");
+    fail("");
+    advise(null);
+    try {
+      advise(await api("/api/guide", { question: prompt, selection }));
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      work("");
+    }
+  }
+  const [versions, setVersions] = useState<Record<string, number>>({});
+  function acceptSnapshot(snap: Snapshot, approved: Selection[]) {
+    mount(snap);
+    advise(null);
+    setVersions(
+      Object.fromEntries(
+        (context.products ?? [])
+          .filter((p) => approved.some((s) => s.id === p.datasetId))
+          .map((p) => [p.id, p.version]),
+      ),
+    );
+  }
   const [selection, select] = useState<Selection[]>(
     seed ? [{ id: seed, fields: [] }] : [],
   );
@@ -447,6 +480,7 @@ export function Studio({
   const [code, setCode] = useState("");
   const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
+  const [outdated, setOutdated] = useState(false);
   const [fault, markFault] = useState("");
   const [before, remember] = useState<Sketch | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -494,7 +528,23 @@ export function Studio({
   function changeSelection() {
     const valid = pending.filter((s) => s.fields.length);
     try {
-      mount(preview(context, valid));
+      const snap = preview(context, valid);
+      if (sales && !draft) {
+        if (valid.length !== 1 || valid[0].id !== seed)
+          throw Error("Choose at least one field from this product view.");
+        const name = Object.keys(snap.data)[0];
+        if (!snap.data[name]?.length)
+          throw Error("Sync some records before building a preview.");
+        start({
+          title: (name + " preview").slice(0, 100),
+          html: salesHTML,
+          server: salesServer,
+          model: "Sales preview",
+          tokens: 0,
+        });
+      }
+      setOutdated(false);
+      acceptSnapshot(snap, valid);
       select(valid);
       markFault("");
       reset((x) => x + 1);
@@ -531,7 +581,7 @@ export function Studio({
         repair,
         ...config,
       });
-      mount(snap);
+      acceptSnapshot(snap, selection);
       start({
         ...response,
         server: checkServer(response.server ?? draft?.server ?? ""),
@@ -550,6 +600,7 @@ export function Studio({
     try {
       const app = await api<AppRun>("/api/apps", {
         selection,
+        productVersions: versions,
         title: draft.title.trim(),
         html: draft.html,
         server: draft.server?.trim() || "",
@@ -557,6 +608,12 @@ export function Studio({
       });
       launch(app);
     } catch (e) {
+      if (
+        e instanceof ApiError &&
+        e.status === 409 &&
+        Object.keys(versions).length
+      )
+        setOutdated(true);
       fail((e as Error).message);
     } finally {
       work("");
@@ -589,7 +646,10 @@ export function Studio({
               maxLength={4000}
               aria-label="Describe your app"
               value={prompt}
-              onChange={(e) => write(e.target.value)}
+              onChange={(e) => {
+                write(e.target.value);
+                advise(null);
+              }}
               disabled={!!busy}
               placeholder="Build a launch countdown with a checklist for the team…"
               onKeyDown={(e) => {
@@ -613,6 +673,48 @@ export function Studio({
               </button>
             </div>
           </div>
+          {context.guidance && config.provider === "nexus" && (
+            <details className="studio-guidance">
+              <summary>Plan with Claude, OpenAI and Nexus</summary>
+              <p>
+                Shares this request and selected view and field names with all
+                three providers. No rows or source code are added. Uses the
+                private operator’s model budget.
+              </p>
+              {advice ? (
+                <>
+                  <p role="status">{advice.brief}</p>
+                  <p>
+                    {[
+                      advice.advisors.claude && "Claude",
+                      advice.advisors.openai && "OpenAI",
+                    ]
+                      .filter(Boolean)
+                      .join(" + ") || "No advisors available"}{" "}
+                    · Nexus Auto · {advice.model}
+                  </p>
+                  <button
+                    className="u-link"
+                    onClick={() => {
+                      write(advice.brief);
+                      advise(null);
+                      input.current?.focus();
+                    }}
+                  >
+                    Use this brief
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="u-link"
+                  disabled={!!busy || !prompt.trim()}
+                  onClick={getAdvice}
+                >
+                  Review my request
+                </button>
+              )}
+            </details>
+          )}
           <div className="composehint" role="status">
             {busy ||
               (needsKey
@@ -632,7 +734,7 @@ export function Studio({
                 disabled={!!busy}
                 onClick={() => {
                   try {
-                    mount(preview(context, selection));
+                    acceptSnapshot(preview(context, selection), selection);
                     start({ ...s, model: "Built-in skill", tokens: 0 });
                   } catch (e) {
                     fail((e as Error).message);
@@ -666,7 +768,7 @@ export function Studio({
                           html: string;
                           server?: string;
                         }>("/api/skills/" + s.id);
-                        mount(preview(context, selection));
+                        acceptSnapshot(preview(context, selection), selection);
                         start({
                           title: saved.title,
                           html: saved.html,
@@ -863,9 +965,27 @@ export function Studio({
         </>
       )}
       {modal === "scope" && (
-        <Modal title="Attach data" close={() => open(null)}>
+        <Modal
+          title={
+            sales && !draft ? "Choose what the prospect can see" : "Attach data"
+          }
+          close={() => open(null)}
+        >
+          {sales && !draft && (
+            <p>
+              Select only fields safe to share. The preview uses a copy of this
+              view. Feedback stays in Untl until you approve it.
+            </p>
+          )}
           <Scope
-            context={context}
+            context={
+              sales && !draft
+                ? {
+                    ...context,
+                    datasets: context.datasets.filter((d) => d.id === seed),
+                  }
+                : context
+            }
             value={pending}
             onChange={pick}
             onConnect={() => connect(prompt)}
@@ -876,10 +996,18 @@ export function Studio({
               <Plus size={14} />
               Connect a source
             </button>
-            <button className="u-primary" onClick={changeSelection}>
-              {pending.some((s) => s.fields.length)
-                ? "Use selected fields"
-                : "Continue without data"}
+            <button
+              className="u-primary"
+              disabled={
+                !!sales && !draft && !pending.some((s) => s.fields.length)
+              }
+              onClick={changeSelection}
+            >
+              {sales && !draft
+                ? "Build preview"
+                : pending.some((s) => s.fields.length)
+                  ? "Use selected fields"
+                  : "Continue without data"}
             </button>
           </div>
         </Modal>
@@ -937,10 +1065,26 @@ export function Studio({
             </button>
             <button
               className="u-primary"
-              disabled={!!busy || !(+new Date(deadline) > Date.now())}
-              onClick={publish}
+              disabled={
+                !!busy || (!outdated && !(+new Date(deadline) > Date.now()))
+              }
+              onClick={
+                outdated
+                  ? async () => {
+                      work("Refreshing…");
+                      try {
+                        await refresh();
+                        choose();
+                      } catch {
+                        fail("Could not refresh the view. Try again.");
+                      } finally {
+                        work("");
+                      }
+                    }
+                  : publish
+              }
             >
-              {busy || "Launch app"}
+              {busy || (outdated ? "Review latest data" : "Launch app")}
             </button>
           </div>
         </Modal>
@@ -1028,7 +1172,7 @@ export function Studio({
                   const server = checkServer(
                     serverCode.trim() ? serverCode : input.server,
                   );
-                  mount(preview(context, selection));
+                  acceptSnapshot(preview(context, selection), selection);
                   start({
                     title: input.title.slice(0, 100),
                     html: input.html.trim(),
@@ -1355,6 +1499,14 @@ export function CustomApp({
                   </button>
                 </div>
               ))}
+              {app.destinations?.map((target) => (
+                <Delivery
+                  key={target.id}
+                  app={app}
+                  target={target}
+                  reload={load}
+                />
+              ))}
               {app.version === 0 ? (
                 <p>The app closed without any saved changes.</p>
               ) : (
@@ -1465,6 +1617,179 @@ export function CustomApp({
               }}
             >
               Save and use
+            </button>
+          </div>
+        </Modal>
+      )}
+    </section>
+  );
+}
+
+// Locate the exact array in the saved state. A display label may contain dots
+// or a suffix to distinguish two similarly named result tables.
+function resultPath(
+  state: unknown,
+  target: unknown,
+  path: string[] = [],
+): string[] | null {
+  if (state === target) return path;
+  if (
+    !state ||
+    typeof state !== "object" ||
+    Array.isArray(state) ||
+    path.length === 4
+  )
+    return null;
+  for (const [key, value] of Object.entries(state)) {
+    const hit = resultPath(value, target, [...path, key]);
+    if (hit) return hit;
+  }
+  return null;
+}
+function Delivery({
+  app,
+  target,
+  reload,
+}: {
+  app: AppRun;
+  target: NonNullable<AppRun["destinations"]>[number];
+  reload: () => Promise<void>;
+}) {
+  const [chosen, choose] = useState<number | null>(null);
+  const [fields, select] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState("");
+  const tables = resultTables(app.state)
+    .map((t) => ({ ...t, path: resultPath(app.state, t.rows) }))
+    .filter((t) => t.path);
+  if (!tables.length) return null;
+  const current = chosen === null ? null : tables[chosen];
+  const close = () => {
+    if (!busy) choose(null);
+  };
+  async function send() {
+    if (!current || busy || !fields.length) return;
+    setBusy(true);
+    fail("");
+    try {
+      await api("/api/products/" + target.id + "/approve", {
+        appId: app.id,
+        path: current.path,
+        fields,
+      });
+      choose(null);
+      await reload();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="delivery">
+      <h3>Send results to {target.name}</h3>
+      <p>
+        Review what goes back to your product. Only approved fields go to its
+        feedback table.
+      </p>
+      {tables.map((t, i) => {
+        const status = target.deliveries.find(
+          (d) => JSON.stringify(d.path) === JSON.stringify(t.path),
+        );
+        return (
+          <div className="u-row" key={i}>
+            <span>
+              {t.name} · {plural(t.rows.length, "row")}
+            </span>
+            {status ? (
+              <span role="status">
+                {status.delivered ? (
+                  "Delivered"
+                ) : (
+                  <>
+                    Queued for sync{" "}
+                    <button className="u-link" onClick={() => void reload()}>
+                      Refresh
+                    </button>
+                  </>
+                )}
+              </span>
+            ) : (
+              <button
+                className="u-link"
+                onClick={() => {
+                  select([]);
+                  fail("");
+                  choose(i);
+                }}
+              >
+                Review feedback <ArrowRight size={15} />
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {current && (
+        <Modal title={"Send to " + target.name + "?"} close={close}>
+          <p>
+            Choose the fields to send from {current.name}. Your product receives
+            the selected rows, app name, app ID and approval time on the next
+            sync. This cannot be undone.
+          </p>
+          <div className="delivery-fields">
+            {Object.keys(current.rows[0]).map((k) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={fields.includes(k)}
+                  onChange={(e) =>
+                    select(
+                      e.target.checked
+                        ? [...fields, k]
+                        : fields.filter((f) => f !== k),
+                    )
+                  }
+                />
+                {k}
+              </label>
+            ))}
+          </div>
+          {fields.length > 0 && (
+            <div className="delivery-preview">
+              <table>
+                <thead>
+                  <tr>
+                    {fields.map((f) => (
+                      <th key={f}>{f}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {current.rows.map((row, i) => (
+                    <tr key={i}>
+                      {fields.map((f) => (
+                        <td key={f}>{String(row[f] ?? "")}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <div className="studio-footer">
+            <button className="u-link" onClick={close} disabled={busy}>
+              Cancel
+            </button>
+            <button
+              className="u-primary"
+              disabled={busy || !fields.length}
+              onClick={send}
+            >
+              {busy
+                ? "Queueing…"
+                : "Approve and send " + plural(current.rows.length, "row")}
             </button>
           </div>
         </Modal>

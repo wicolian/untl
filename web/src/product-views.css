@@ -1,0 +1,139 @@
+.cx-set-text .cx-desc {
+  overflow-wrap: anywhere;
+}
+.pv {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pv-head,
+.pv-actions,
+.pv-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pv-head {
+  justify-content: space-between;
+  gap: 12px;
+}
+.pv > .pv-head {
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: var(--radius);
+}
+.pv-head h2 {
+  font-size: 16px;
+}
+.pv-head > div:first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.pv-row {
+  padding: 16px;
+}
+.pv-row .pv-head {
+  margin-bottom: 8px;
+}
+.pv-row .cx-meta {
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.pv .cx-set .cx-preview {
+  margin-block: 8px;
+  padding: 0;
+}
+.pv .pv-remove {
+  color: var(--danger);
+}
+.pv summary {
+  width: fit-content;
+  padding-block: 8px;
+  color: var(--body);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pv summary:hover {
+  color: var(--accent);
+}
+.pv-guide {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.pv-row .pv-guide {
+  margin: 4px 0 16px;
+}
+.pv-guide pre {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--well);
+  white-space: pre-wrap;
+}
+.pv.cx-dialog {
+  max-height: calc(100dvh - 32px);
+}
+.pv .cx-step {
+  gap: 12px;
+}
+.pv .cx-secret {
+  padding: 4px 4px 4px 12px;
+}
+.pv .cx-secret-input {
+  min-width: 0;
+}
+.pv-form,
+.pv-columns {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pv-columns {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.pv-fields {
+  resize: vertical;
+  font-family: Mono, ui-monospace, monospace;
+}
+.pv-feedback {
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+.pv-feedback input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+@media (max-width: 560px) {
+  .pv-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pv-head .pv-actions {
+    width: 100%;
+  }
+  .pv-actions button {
+    flex-grow: 1;
+  }
+  .pv .cx-input,
+  .pv .cx-btn,
+  .pv .cx-danger,
+  .pv .u-primary,
+  .pv-feedback {
+    min-height: 56px;
+  }
+  .pv .cx-input {
+    font-size: 16px;
+  }
+  .pv .cx-dialog-foot {
+    flex-wrap: wrap;
+  }
+  .pv .cx-dialog-foot button {
+    flex-grow: 1;
+  }
+}
