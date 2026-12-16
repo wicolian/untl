@@ -55,6 +55,8 @@ impl Database {
                 FOREIGN KEY(owner,run) REFERENCES runs(owner,id));
             CREATE INDEX IF NOT EXISTS by_run ON grants(owner,run);
         ")?;
+        crate::apps::init(&conn)
+            .map_err(|_| std::io::Error::other("Could not initialize app tables"))?;
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
     // Serialize read-modify-write, including the last vote, closure and any derived source.
@@ -94,6 +96,7 @@ impl Database {
 }
 
 fn expire(db: &Connection, time: i64) -> Outcome<()> {
+    crate::apps::expire(db, time)?;
     db.execute("DELETE FROM sessions WHERE expires<=?1", [time])?;
     let mut stmt = db.prepare("SELECT owner,body FROM runs WHERE deadline<=?1")?;
     let due = stmt

@@ -4,7 +4,7 @@ A template carries a workflow between workspaces. A manifest is the runnable dra
 
 ## Try a review round
 
-1. Sign in and go to **Sources → Import list**. Upload [these five fictional submissions](./demo-day.csv). Map ID, title, team and description. Leave the organizer email out.
+1. Sign in and go to **Workflows → Manage lists → Import list**. Upload [these five fictional submissions](./demo-day.csv). Map ID, title, team and description. Leave the organizer email out.
 2. Use the list in a new app, open **Import JSON** and select [the accelerator template](./accelerator.untl.json).
 3. Use the template and generate the plan. This path works locally without an AI request. Change the five placeholder names to reviewer labels. The plan should produce 15 assignments, three for each reviewer.
 4. Open **Edit workflow**. Flow and Blocks edit the draft directly. In JSON, choose **Apply** after editing. Use **Template** on the plan to share the portable shape. The workflow editor's raw JSON contains the source ID and names and belongs inside your workspace.

@@ -119,8 +119,7 @@ fn system_prompt(req: &PlanRequest) -> String {
 pub fn enabled() -> bool {
     std::env::var("UNTL_FIREWORKS_KEY").is_ok_and(|k| !k.trim().is_empty())
 }
-pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
-    validate(&input)?;
+pub fn reserve() -> Outcome<String> {
     if !enabled() {
         return Err(Error::bad("AI generation is disabled on this server."));
     }
@@ -137,6 +136,11 @@ pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
         Ok(k) if !k.trim().is_empty() => k,
         _ => return Err(Error::internal()),
     };
+    Ok(key)
+}
+pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
+    validate(&input)?;
+    let key = reserve()?;
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::none())

@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Campaign studio</title>
+    <style>
+      :root {
+        --ink: #0e1526;
+        --body: #4a5568;
+        --quiet: #8b95a8;
+        --line: #e6e9f0;
+        --paper: #fff;
+        --panel: #f7f9fc;
+        --accent: #2247e9;
+        --tint: #eef2fe;
+        --btn: #2247e9;
+        --on: #fff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Roboto,
+          Helvetica,
+          Arial,
+          sans-serif;
+        color: var(--ink);
+        background: var(--paper);
+      }
+      .cs-wrap {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 28px 20px 60px;
+      }
+      .cs-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 14px;
+        flex-wrap: wrap;
+      }
+      h1 {
+        font-size: 19px;
+        font-weight: 650;
+        margin: 0;
+        letter-spacing: -0.2px;
+      }
+      .cs-sub {
+        color: var(--quiet);
+        font-size: 12.5px;
+      }
+      .cs-note {
+        color: var(--quiet);
+        font-size: 12px;
+        margin: 10px 0 0;
+      }
+      .cs-tabs {
+        display: flex;
+        gap: 2px;
+        margin: 22px 0 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .cs-tab {
+        appearance: none;
+        border: 0;
+        background: none;
+        padding: 9px 14px;
+        font: inherit;
+        font-size: 13px;
+        color: var(--body);
+        cursor: pointer;
+        border-bottom: 2px solid transparent;
+      }
+      .cs-tab[aria-selected="true"] {
+        color: var(--accent);
+        border-bottom-color: var(--accent);
+        font-weight: 600;
+      }
+      .cs-cols {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 24px;
+      }
+      @media (max-width: 860px) {
+        .cs-cols {
+          grid-template-columns: 1fr;
+        }
+      }
+      .cs-card {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--panel);
+        padding: 16px;
+      }
+      .cs-card h2 {
+        margin: 0 0 12px;
+        font-size: 13px;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--quiet);
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--body);
+        margin: 12px 0 4px;
+      }
+      input,
+      textarea,
+      select {
+        width: 100%;
+        font: inherit;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--paper);
+        color: var(--ink);
+      }
+      textarea {
+        min-height: 120px;
+        resize: vertical;
+        line-height: 1.6;
+      }
+      .cs-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 14px;
+      }
+      .cs-btn {
+        appearance: none;
+        border: 1px solid var(--line);
+        background: var(--paper);
+        color: var(--ink);
+        font: inherit;
+        font-size: 13px;
+        padding: 7px 14px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+      .cs-btn:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      .cs-btn.cs-primary {
+        background: var(--btn);
+        border-color: var(--btn);
+        color: var(--on);
+      }
+      .cs-btn.cs-danger {
+        color: #b42318;
+      }
+      .cs-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .cs-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      .cs-item:last-child {
+        border-bottom: 0;
+      }
+      .cs-item.cs-archived {
+        opacity: 0.55;
+      }
+      .cs-in {
+        flex: 1;
+        min-width: 140px;
+      }
+      .cs-item .cs-dt {
+        color: var(--quiet);
+        font-size: 12px;
+      }
+      .cs-badge {
+        display: inline-block;
+        font-size: 11px;
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: var(--tint);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .cs-arch {
+        background: var(--panel);
+        color: var(--quiet);
+      }
+      .cs-preview {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 20px;
+      }
+      .cs-prev-sub {
+        font-size: 16px;
+        font-weight: 650;
+        margin: 0 0 2px;
+      }
+      .cs-prev-line {
+        color: var(--quiet);
+        font-size: 12.5px;
+        margin: 0 0 14px;
+      }
+      .cs-prev-body {
+        white-space: pre-wrap;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        color: var(--ink);
+        font-size: 14px;
+      }
+      .cs-empty {
+        border: 1px dashed var(--line);
+        border-radius: 10px;
+        padding: 24px;
+        text-align: center;
+        color: var(--quiet);
+        font-size: 13px;
+      }
+      .cs-stats {
+        display: flex;
+        gap: 18px;
+        flex-wrap: wrap;
+        margin: 4px 0 16px;
+      }
+      .cs-stat b {
+        display: block;
+        font-size: 19px;
+        color: var(--accent);
+      }
+      .cs-stat span {
+        font-size: 11.5px;
+        color: var(--quiet);
+      }
+      .cs-addrs {
+        max-height: 280px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--paper);
+      }
+      .cs-addrs div {
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--line);
+        font-size: 12.5px;
+        color: var(--body);
+        word-break: break-all;
+      }
+      .cs-addrs div:last-child {
+        border-bottom: 0;
+      }
+      .cs-copybox {
+        margin-top: 16px;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px;
+      }
+      .cs-copybox textarea {
+        min-height: 150px;
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 12px;
+      }
+      .cs-msg {
+        margin-top: 12px;
+        font-size: 12.5px;
+        color: var(--body);
+        min-height: 16px;
+      }
+      .cs-err {
+        color: #b42318;
+      }
+      .cs-ok {
+        color: #067647;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="cs-wrap">
+      <div class="cs-head">
+        <div>
+          <h1>Campaign studio</h1>
+          <div class="cs-sub">
+            Newsletter drafts and audience — save, archive, and prepare copy for
+            delivery elsewhere.
+          </div>
+        </div>
+        <span class="cs-badge" id="csVersion">draft only</span>
+      </div>
+      <div class="cs-tabs" role="tablist">
+        <button class="cs-tab" role="tab" id="tabDraft" aria-selected="true">
+          Campaigns
+        </button>
+        <button class="cs-tab" role="tab" id="tabAud" aria-selected="false">
+          Audience
+        </button>
+      </div>
+
+      <section id="paneDraft">
+        <div class="cs-cols">
+          <div class="cs-card">
+            <h2>Editor</h2>
+            <form id="csForm">
+              <label for="fTitle">Name</label>
+              <input
+                id="fTitle"
+                required
+                maxlength="80"
+                placeholder="May product update"
+              />
+              <label for="fSubject">Subject</label>
+              <input
+                id="fSubject"
+                required
+                maxlength="140"
+                placeholder="What shipped this month"
+              />
+              <label for="fPreview">Preview line</label>
+              <input
+                id="fPreview"
+                maxlength="140"
+                placeholder="Short teaser shown in inboxes"
+              />
+              <label for="fDate">Date</label>
+              <input id="fDate" type="date" />
+              <label for="fBody">Body</label>
+              <textarea
+                id="fBody"
+                required
+                placeholder="Write the newsletter body here"
+              ></textarea>
+              <div class="cs-row">
+                <button type="submit" class="cs-btn cs-primary" id="csSaveBtn">
+                  Save draft
+                </button>
+                <button type="button" class="cs-btn" id="csNewBtn">New</button>
+                <button
+                  type="button"
+                  class="cs-btn cs-danger"
+                  id="csDeleteBtn"
+                  hidden
+                >
+                  Delete
+                </button>
+              </div>
+            </form>
+            <div class="cs-msg" id="csMsg"></div>
+          </div>
+          <div>
+            <div class="cs-card" style="margin-bottom: 20px">
+              <h2>Live preview</h2>
+              <div class="cs-preview" id="csPreview">
+                <p class="cs-prev-sub" id="pSub">(no draft loaded)</p>
+                <p class="cs-prev-line" id="pLine"></p>
+                <div class="cs-prev-body" id="pBody"></div>
+              </div>
+            </div>
+            <div class="cs-card cs-arch">
+              <h2>Drafts</h2>
+              <p class="cs-note" id="csDraftNote"></p>
+              <ul class="cs-list" id="csList"></ul>
+              <h2 style="margin-top: 18px">Archived</h2>
+              <ul class="cs-list" id="csArchList"></ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="paneAud" hidden>
+        <div class="cs-card">
+          <h2>Audience</h2>
+          <div class="cs-msg" id="audMsg"></div>
+          <div class="cs-stats" id="audStats"></div>
+          <div id="audBody"></div>
+        </div>
+        <div class="cs-card" style="margin-top: 20px">
+          <h2>Copy-ready plain text</h2>
+          <p class="cs-note">
+            Select a campaign below, then copy this text into your delivery
+            provider. Nothing is sent from here.
+          </p>
+          <div class="cs-row" style="margin-bottom: 10px">
+            <select id="copySel" style="max-width: 320px"></select>
+          </div>
+          <div class="cs-copybox">
+            <textarea
+              id="copyOut"
+              readonly
+              placeholder="No campaign selected"
+            ></textarea>
+            <div class="cs-row">
+              <button type="button" class="cs-btn" id="copyBtn">
+                Select text
+              </button>
+            </div>
+            <div class="cs-msg" id="copyMsg"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <script>
+      (function () {
+        "use strict";
+        var $ = function (id) {
+          return document.getElementById(id);
+        };
+        var state = { campaigns: [] };
+        var editingId = null;
+        function msg(el, text, ok) {
+          el.textContent = text || "";
+          el.className = "cs-msg " + (text ? (ok ? "cs-ok" : "cs-err") : "");
+        }
+        function esc(s) {
+          return String(s == null ? "" : s);
+        }
+        function uid() {
+          return (
+            "c" +
+            Date.now().toString(36) +
+            Math.random().toString(36).slice(2, 7)
+          );
+        }
+        function campaigns() {
+          return Array.isArray(state.campaigns)
+            ? state.campaigns.filter(function (c) {
+                return c && typeof c === "object";
+              })
+            : [];
+        }
+        function persist(next) {
+          return window.untl
+            .save(Object.assign({}, state, next))
+            .then(function (s) {
+              state = s;
+              return s;
+            });
+        }
+        function loadState() {
+          try {
+            var s = window.untl.state;
+            if (s && typeof s === "object") {
+              state = Object.assign({ campaigns: [] }, s);
+            }
+          } catch (e) {}
+        }
+
+        /* tabs */
+        var tabs = { tabDraft: "paneDraft", tabAud: "paneAud" };
+        Object.keys(tabs).forEach(function (id) {
+          $(id).addEventListener("click", function () {
+            Object.keys(tabs).forEach(function (t) {
+              $(t).setAttribute("aria-selected", String(t === id));
+              $(tabs[t]).hidden = t !== id;
+            });
+            if (id === "tabAud") renderAudience();
+            if (id === "tabDraft") renderList();
+          });
+        });
+
+        /* editor */
+        function formToRec() {
+          return {
+            id: editingId || uid(),
+            name: esc($("fTitle").value).trim(),
+            subject: esc($("fSubject").value).trim(),
+            preview: esc($("fPreview").value).trim(),
+            body: esc($("fBody").value),
+            date: esc($("fDate").value),
+            archived: false,
+          };
+        }
+        function recToForm(c) {
+          editingId = c.id;
+          $("fTitle").value = c.name || "";
+          $("fSubject").value = c.subject || "";
+          $("fPreview").value = c.preview || "";
+          $("fBody").value = c.body || "";
+          $("fDate").value = c.date || "";
+          $("csDeleteBtn").hidden = false;
+          $("csSaveBtn").textContent = "Update draft";
+          preview();
+        }
+        function clearForm() {
+          editingId = null;
+          ["fTitle", "fSubject", "fPreview", "fBody", "fDate"].forEach(
+            function (i) {
+              $(i).value = "";
+            },
+          );
+          $("csDeleteBtn").hidden = true;
+          $("csSaveBtn").textContent = "Save draft";
+          preview();
+        }
+        function preview() {
+          $("pSub").textContent =
+            $("fSubject").value.trim() || "(no draft loaded)";
+          $("pLine").textContent = [
+            $("fPreview").value.trim(),
+            $("fDate").value,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          var b = $("fBody").value;
+          $("pBody").textContent = b || "";
+          if (!b) {
+            $("pBody").textContent = "Body preview appears here as you type.";
+            $("pBody").style.color = "var(--quiet)";
+          } else {
+            $("pBody").style.color = "";
+          }
+        }
+        ["fSubject", "fPreview", "fBody", "fDate"].forEach(function (i) {
+          $(i).addEventListener("input", preview);
+        });
+
+        $("csForm").addEventListener("submit", function (ev) {
+          ev.preventDefault();
+          var m = $("csMsg");
+          if (
+            !$("fTitle").value.trim() ||
+            !$("fSubject").value.trim() ||
+            !$("fBody").value.trim()
+          ) {
+            msg(m, "Name, subject and body are required.", false);
+            return;
+          }
+          var rec = formToRec();
+          var list = campaigns().filter(function (c) {
+            return c.id !== rec.id;
+          });
+          list.push(rec);
+          persist({ campaigns: list })
+            .then(function () {
+              renderList();
+              renderCopySel();
+              msg(
+                m,
+                editingId
+                  ? "Draft updated. This is a draft only — nothing has been sent."
+                  : "Draft saved. This is a draft only — nothing has been sent.",
+                true,
+              );
+              editingId = rec.id;
+              $("csSaveBtn").textContent = "Update draft";
+              $("csDeleteBtn").hidden = false;
+            })
+            .catch(function (e) {
+              msg(
+                m,
+                "Save failed: " +
+                  (e && e.message ? e.message : "unknown error"),
+                false,
+              );
+            });
+        });
+        $("csNewBtn").addEventListener("click", function () {
+          clearForm();
+          msg($("csMsg"), "");
+        });
+        $("csDeleteBtn").addEventListener("click", function () {
+          if (!editingId) return;
+          var list = campaigns().filter(function (c) {
+            return c.id !== editingId;
+          });
+          persist({ campaigns: list })
+            .then(function () {
+              clearForm();
+              renderList();
+              renderCopySel();
+              msg($("csMsg"), "Draft deleted.", true);
+            })
+            .catch(function (e) {
+              msg(
+                $("csMsg"),
+                "Delete failed: " +
+                  (e && e.message ? e.message : "unknown error"),
+                false,
+              );
+            });
+        });
+
+        function liFor(c, archived) {
+          var li = document.createElement("li");
+          li.className = "cs-item" + (archived ? " cs-archived" : "");
+          var left = document.createElement("div");
+          left.className = "cs-in";
+          var name = document.createElement("b");
+          name.textContent = c.name || "(untitled)";
+          name.style.fontSize = "13px";
+          var dt = document.createElement("div");
+          dt.className = "cs-dt";
+          dt.textContent = [c.subject, c.date].filter(Boolean).join(" · ");
+          left.appendChild(name);
+          left.appendChild(dt);
+          var btns = document.createElement("div");
+          if (!archived) {
+            var edit = document.createElement("button");
+            edit.className = "cs-btn";
+            edit.type = "button";
+            edit.textContent = "Edit";
+            edit.addEventListener("click", function () {
+              recToForm(c);
+              msg($("csMsg"), "");
+            });
+            btns.appendChild(edit);
+            var arch = document.createElement("button");
+            arch.className = "cs-btn";
+            arch.type = "button";
+            arch.textContent = "Archive";
+            arch.addEventListener("click", function () {
+              toggleArch(c, true);
+            });
+            btns.appendChild(arch);
+          } else {
+            var rest = document.createElement("button");
+            rest.className = "cs-btn";
+            rest.type = "button";
+            rest.textContent = "Restore";
+            rest.addEventListener("click", function () {
+              toggleArch(c, false);
+            });
+            btns.appendChild(rest);
+            var del = document.createElement("button");
+            del.className = "cs-btn cs-danger";
+            del.type = "button";
+            del.textContent = "Delete";
+            del.addEventListener("click", function () {
+              removeRec(c);
+            });
+            btns.appendChild(del);
+          }
+          li.appendChild(left);
+          li.appendChild(btns);
+          return li;
+        }
+        function toggleArch(c, val) {
+          var list = campaigns().map(function (x) {
+            return x.id === c.id ? Object.assign({}, x, { archived: val }) : x;
+          });
+          persist({ campaigns: list })
+            .then(function () {
+              renderList();
+              renderCopySel();
+            })
+            .catch(function (e) {
+              msg(
+                $("csMsg"),
+                "Failed: " + ((e && e.message) || "error"),
+                false,
+              );
+            });
+        }
+        function removeRec(c) {
+          persist({
+            campaigns: campaigns().filter(function (x) {
+              return x.id !== c.id;
+            }),
+          })
+            .then(function () {
+              renderList();
+              renderCopySel();
+              if (editingId === c.id) clearForm();
+            })
+            .catch(function (e) {
+              msg(
+                $("csMsg"),
+                "Failed: " + ((e && e.message) || "error"),
+                false,
+              );
+            });
+        }
+        function renderList() {
+          var act = campaigns().filter(function (c) {
+            return !c.archived;
+          });
+          var arch = campaigns().filter(function (c) {
+            return c.archived;
+          });
+          $("csDraftNote").textContent = act.length
+            ? ""
+            : "No drafts yet — write one on the left.";
+          var l = $("csList");
+          l.textContent = "";
+          act.forEach(function (c) {
+            l.appendChild(liFor(c, false));
+          });
+          if (!act.length) {
+            var e = document.createElement("li");
+            e.className = "cs-note";
+            e.textContent = "Nothing saved.";
+            l.appendChild(e);
+          }
+          var a = $("csArchList");
+          a.textContent = "";
+          arch.forEach(function (c) {
+            a.appendChild(liFor(c, true));
+          });
+          if (!arch.length) {
+            var e2 = document.createElement("li");
+            e2.className = "cs-note";
+            e2.textContent = "Nothing archived.";
+            a.appendChild(e2);
+          }
+        }
+
+        /* audience */
+        var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+        var BAD_STATUS =
+          /unsubscribe|suppress|bounce|inactive|complaint|blocked|opt[ _-]?out|^false$|^0$/i;
+        function findEmailField(rows, fields) {
+          for (var i = 0; i < fields.length; i++) {
+            var f = fields[i];
+            if (/(^|_)e-?mail($|_)|email/i.test(f)) return f;
+          }
+          for (var i = 0; i < fields.length; i++) {
+            var f = fields[i];
+            var hit = rows.some(function (r) {
+              return EMAIL.test(String(r[f] == null ? "" : r[f]).trim());
+            });
+            if (hit) return f;
+          }
+          return null;
+        }
+        function buildAudience() {
+          var datasets = window.untl.data || {};
+          var names = Object.keys(datasets);
+          if (!names.length)
+            return {
+              err: "No data available. Attach a subscribers dataset with an email field to use the Audience tab.",
+            };
+          var dsName = null,
+            rows = null,
+            fields = null,
+            emailF = null;
+          for (var i = 0; i < names.length; i++) {
+            var cand = Array.isArray(datasets[names[i]])
+              ? datasets[names[i]]
+              : [];
+            var fs = cand.length ? Object.keys(cand[0]) : [];
+            var ef = findEmailField(cand, fs);
+            if (ef) {
+              dsName = names[i];
+              rows = cand;
+              fields = fs;
+              emailF = ef;
+              break;
+            }
+          }
+          if (!emailF)
+            return {
+              err: "No email column found in the attached data. Attach a subscribers dataset with an email field.",
+            };
+          var nameF =
+            fields.find(function (f) {
+              return /(^|_)(first|full|display)?name($|_)|name/i.test(f);
+            }) || null;
+          var statusF =
+            fields.find(function (f) {
+              return /status|subscri/i.test(f);
+            }) || null;
+          // An opt-out in any matching row wins, independent of the row order.
+          const excluded = new Set(
+            rows
+              .filter(
+                (r) =>
+                  statusF && BAD_STATUS.test(String(r[statusF] ?? "").trim()),
+              )
+              .map((r) =>
+                String(r[emailF] ?? "")
+                  .trim()
+                  .toLowerCase(),
+              ),
+          );
+          var seen = Object.create(null),
+            out = [],
+            counts = { total: 0, dup: 0, missing: 0, invalid: 0, excluded: 0 };
+          rows.forEach(function (r) {
+            counts.total++;
+            var raw = String(r[emailF] == null ? "" : r[emailF]).trim();
+            if (!raw) {
+              counts.missing++;
+              return;
+            }
+            var v = raw.toLowerCase();
+            if (!EMAIL.test(v)) {
+              counts.invalid++;
+              return;
+            }
+            if (seen[v]) {
+              counts.dup++;
+              return;
+            }
+            var st = statusF
+              ? String(r[statusF] == null ? "" : r[statusF]).trim()
+              : "";
+            if (excluded.has(v)) {
+              seen[v] = true;
+              counts.excluded++;
+              return;
+            }
+            seen[v] = true;
+            out.push({
+              email: v,
+              name: nameF
+                ? String(r[nameF] == null ? "" : r[nameF]).trim()
+                : "",
+              status: st,
+            });
+          });
+          return {
+            dsName: dsName,
+            emailField: emailF,
+            eligible: out,
+            counts: counts,
+            nameField: nameF,
+            statusField: statusF,
+          };
+        }
+        function renderAudience() {
+          var a = buildAudience(),
+            m = $("audMsg"),
+            st = $("audStats"),
+            body = $("audBody");
+          st.textContent = "";
+          body.textContent = "";
+          if (a.err) {
+            msg(m, a.err, false);
+            return;
+          }
+          msg(
+            m,
+            "Source: " +
+              a.dsName +
+              " (email column “" +
+              a.emailField +
+              "”). Addresses are used in-memory only and are never stored in app state.",
+            true,
+          );
+          var c = a.counts;
+          [
+            ["Included", a.eligible.length],
+            ["Total rows", c.total],
+            ["Duplicates", c.dup],
+            ["Missing", c.missing],
+            ["Invalid", c.invalid],
+            ["Unsub / inactive", c.excluded],
+          ].forEach(function (p) {
+            var d = document.createElement("div");
+            d.className = "cs-stat";
+            var b = document.createElement("b");
+            b.textContent = String(p[1]);
+            var s = document.createElement("span");
+            s.textContent = p[0];
+            d.appendChild(b);
+            d.appendChild(s);
+            st.appendChild(d);
+          });
+          if (!a.eligible.length) {
+            var e = document.createElement("div");
+            e.className = "cs-empty";
+            e.textContent = "No eligible subscribers after filtering.";
+            body.appendChild(e);
+            return;
+          }
+          var box = document.createElement("div");
+          box.className = "cs-addrs";
+          a.eligible.forEach(function (p) {
+            var d = document.createElement("div");
+            d.textContent =
+              p.email +
+              (p.name ? " — " + p.name : "") +
+              (p.status ? " [" + p.status + "]" : "");
+            box.appendChild(d);
+          });
+          body.appendChild(box);
+          var note = document.createElement("p");
+          note.className = "cs-note";
+          note.textContent =
+            "These addresses have not been verified for deliverability — counts reflect filtering of the attached data only.";
+          body.appendChild(note);
+        }
+
+        /* copy-ready output */
+        function renderCopySel() {
+          var sel = $("copySel");
+          sel.textContent = "";
+          campaigns()
+            .filter(function (c) {
+              return !c.archived;
+            })
+            .forEach(function (c) {
+              var o = document.createElement("option");
+              o.value = c.id;
+              o.textContent = c.name || "(untitled)";
+              sel.appendChild(o);
+            });
+          renderCopy();
+        }
+        function renderCopy() {
+          var id = $("copySel").value;
+          var c = campaigns().find(function (x) {
+            return x.id === id;
+          });
+          var out = $("copyOut");
+          if (!c) {
+            out.value = "";
+            return;
+          }
+          var lines = [];
+          lines.push("Subject: " + (c.subject || ""));
+          if (c.preview) lines.push("Preview: " + c.preview);
+          if (c.date) lines.push("Date: " + c.date);
+          lines.push("", "---", "", c.body || "");
+          out.value = lines.join("\n");
+        }
+        $("copySel").addEventListener("change", renderCopy);
+        $("copyBtn").addEventListener("click", function () {
+          var t = $("copyOut");
+          if (!t.value) {
+            msg($("copyMsg"), "Select a campaign first.", false);
+            return;
+          }
+          t.focus();
+          t.select();
+          try {
+            document.execCommand("copy");
+            msg(
+              $("copyMsg"),
+              "Copied. Paste into your delivery provider — sending happens only there.",
+              true,
+            );
+          } catch (e) {
+            msg(
+              $("copyMsg"),
+              "Copy blocked by the browser — select the text manually (it is already highlighted).",
+              false,
+            );
+          }
+        });
+
+        try {
+          loadState();
+        } catch (e) {}
+        var act = campaigns().filter(function (c) {
+          return !c.archived;
+        });
+        if (act.length) {
+          recToForm(act[0]);
+        } else {
+          clearForm();
+        }
+        renderList();
+        renderCopySel();
+      })();
+    </script>
+  </body>
+</html>

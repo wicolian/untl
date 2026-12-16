@@ -66,6 +66,7 @@ impl IntoResponse for Error {
 
 pub fn router(database: Database, dist: PathBuf) -> Router {
     Router::new()
+        .merge(crate::apps::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -142,6 +143,12 @@ async fn guard(req: Request, next: Next) -> Response {
     }
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        "frame-src about:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            .parse()
+            .unwrap(),
+    );
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
@@ -214,7 +221,7 @@ fn cookie(h: &HeaderMap, key: &str, body: Value) -> Response {
         format!("untl_session={key}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}");
     ([(header::SET_COOKIE, value)], Json(body)).into_response()
 }
-fn owner(db: &Connection, h: &HeaderMap) -> Outcome<i64> {
+pub(crate) fn owner(db: &Connection, h: &HeaderMap) -> Outcome<i64> {
     let key = session(h).ok_or_else(Error::signed_out)?;
     db.query_row("SELECT owner FROM sessions WHERE digest=?1", [key], |r| {
         r.get(0)

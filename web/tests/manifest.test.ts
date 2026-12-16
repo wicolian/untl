@@ -110,3 +110,76 @@ test("portable templates carry structure only, then bind new names, data and tim
     ),
   );
 });
+
+import { preview, resultTables } from "../src/projection";
+test("custom app preview omits unselected columns and dangling relationships", () => {
+  const context = {
+    datasets: [
+      {
+        id: "teams",
+        name: "Teams",
+        provider: "csv" as const,
+        description: "",
+        fields: ["id", "phone"],
+        key: "id",
+        rows: [{ id: 1, phone: "hidden" }],
+        origin: "",
+        createdAt: now,
+      },
+      {
+        id: "seats",
+        name: "Seats",
+        provider: "csv" as const,
+        description: "",
+        fields: ["team", "count"],
+        key: "",
+        rows: [{ team: 1, count: 12 }],
+        origin: "",
+        createdAt: now,
+      },
+    ],
+    edges: [
+      {
+        id: "assignment",
+        label: "belongs to",
+        fromId: "seats",
+        fromField: "team",
+        toId: "teams",
+        toField: "id",
+      },
+    ],
+  };
+  const a = { id: "teams", fields: ["id"] },
+    b = { id: "seats", fields: ["count"] };
+  assert.deepEqual(preview(context, [a, b]), {
+    data: { Teams: [{ id: 1 }], Seats: [{ count: 12 }] },
+    links: [],
+  });
+  assert.deepEqual(
+    preview(context, [a, { ...b, fields: ["count", "team"] }]).links,
+    [
+      {
+        from: "Seats",
+        fromField: "team",
+        to: "Teams",
+        toField: "id",
+        label: "belongs to",
+      },
+    ],
+  );
+  assert.throws(() => preview(context, [{ ...b, fields: ["phone"] }]));
+});
+test("app output offers flat result collections for reuse without flattening unrelated private state", () => {
+  const rows = [
+    { team: "A", count: 2 },
+    { team: "B", count: 3 },
+  ];
+  assert.deepEqual(
+    resultTables({
+      orders: rows,
+      notes: "private",
+      mixed: [{ id: 1 }, { name: "A" }],
+    }),
+    [{ name: "orders", rows }],
+  );
+});

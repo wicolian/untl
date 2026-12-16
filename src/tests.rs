@@ -406,3 +406,98 @@ async fn late_submission_triggers_closure_even_without_the_sweeper() {
     let other = ok(app, "", &link(&awards, 1), Value::Null).await;
     assert_eq!(other["items"], json!([source["items"][1]]));
 }
+
+#[tokio::test]
+async fn custom_app_is_a_scoped_snapshot_with_conflict_checked_shared_state() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let c = signup(a, "operations").await;
+    let other = signup(a, "other").await;
+    let source=ok(a,&c,"/api/datasets",json!({"provider":"json","name":"work","fields":["area","notes"],"rows":[{"area":"Design","notes":"Only for management"}]})).await;
+    let body = json!({"selection":[{"id":source["id"],"fields":["area"]}],"deadline":now()+60000,"html":"<!doctype html><html><title>Staffing</title><body></body></html>\n","title":"Staffing"});
+    assert_ne!(call(a, &other, "/api/apps", body.clone()).await.0, 200);
+    let live = ok(a, &c, "/api/apps", body).await;
+    let access = format!("/api/share/{}", live["token"].as_str().unwrap());
+    let private = format!("/api/apps/{}", live["id"].as_str().unwrap());
+    assert_eq!(call(a, &other, &private, Value::Null).await.0, 404);
+    ok(
+        a,
+        &c,
+        &format!("/api/datasets/{}/remove", source["id"].as_str().unwrap()),
+        json!({}),
+    )
+    .await;
+    let visible = ok(a, "", &access, Value::Null).await;
+    assert_eq!(visible["data"], json!({"work":[{"area":"Design"}]}));
+    assert!(visible.get("token").is_none());
+    let update = json!({"version":0,"state":{"seats":5}});
+    assert_eq!(ok(a, "", &access, update.clone()).await["version"], 1);
+    assert_eq!(
+        call(a, "", &access, json!({"version":0,"state":{"seats":4}}))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(a, &other, &format!("{private}/close"), json!({}))
+            .await
+            .0,
+        404
+    );
+    ok(a, &c, &format!("{private}/close"), json!({})).await;
+    assert_eq!(call(a, "", &access, Value::Null).await.0, 410);
+    assert_eq!(call(a, "", &access, update).await.0, 410);
+    assert_eq!(
+        ok(a, &c, &private, Value::Null).await["state"],
+        json!({"seats":5})
+    );
+}
+
+#[tokio::test]
+async fn provider_operations_require_a_workspace_and_never_echo_credentials() {
+    let fx = Fixture::new();
+    let app = &fx.app;
+    let c = signup(app, "private").await;
+    for (endpoint, body) in [
+        (
+            "/api/connect",
+            json!({"provider":"genie","host":"not-a-workspace","resource":"abc","question":"How many?","token":"fixture-never-return"}),
+        ),
+        (
+            "/api/generate",
+            json!({"provider":"unsupported","model":"fake","selection":[],"prompt":"Make a counter","key":"fixture-never-return"}),
+        ),
+    ] {
+        assert_eq!(call(app, "", endpoint, body.clone()).await.0, 401);
+        let (code, result, _) = call(app, &c, endpoint, body).await;
+        assert_eq!(code, 400);
+        assert!(!result.to_string().contains("fixture-never-return"));
+    }
+}
+
+#[tokio::test]
+async fn saved_skill_reuses_code_without_connecting_the_original_data_or_credentials() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "design").await;
+    let other = signup(a, "sales").await;
+    let body =
+        json!({"title":"Counter","html":"<!doctype html><html><title>Counter</title></html>"});
+    let mut extra = body.clone();
+    extra["state"] = json!({"count":8});
+    assert_eq!(call(a, &owner, "/api/skills", extra).await.0, 422);
+    let skill = ok(a, &owner, "/api/skills", body.clone()).await;
+    let path = format!("/api/skills/{}", skill["id"].as_str().unwrap());
+    assert_eq!(ok(a, &owner, &path, Value::Null).await, body);
+    assert_eq!(call(a, &other, &path, Value::Null).await.0, 404);
+    assert_eq!(
+        ok(a, &other, "/api/context", Value::Null).await["skills"],
+        json!([])
+    );
+    assert_eq!(
+        ok(a, &owner, "/api/context", Value::Null).await["skills"],
+        json!([skill])
+    );
+    ok(a, &owner, &format!("{path}/remove"), json!({})).await;
+    assert_eq!(call(a, &owner, &path, Value::Null).await.0, 404);
+}

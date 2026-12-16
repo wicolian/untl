@@ -19,6 +19,8 @@ import {
   FileSpreadsheet,
   Hourglass,
   Layers,
+  KeyRound,
+  Network,
   LayoutGrid,
   LogOut,
   Menu,
@@ -43,6 +45,9 @@ import Room from "./Room";
 import GuestView from "./Guest";
 import Workflow from "./Workflow";
 import "./style.css";
+import Connections from "./Connections";
+import { Studio, CustomList, CustomApp, Providers } from "./Studio";
+import type { WorkspaceData, ProviderConfig, AppRun } from "./v2types";
 
 const samples = [
   [
@@ -130,7 +135,54 @@ function Workspace({
   exit: () => void;
 }) {
   const { user, runs, sources } = state;
-  const [page, show] = useState(location.hash.slice(1) || "new");
+  const [page, show] = useState(location.hash.slice(1) || "create");
+  const [extra, setExtra] = useState<WorkspaceData>();
+  const [config, configure] = useState<ProviderConfig>({
+    provider: "nexus",
+    model: "",
+    key: "",
+  });
+  const [settings, showSettings] = useState(false);
+  const [storedPrompt, preserve] = useState("");
+  const [session, changeSession] = useState<{
+    key: number;
+    seed?: string;
+    reuse?: AppRun;
+  }>({ key: 0 });
+  const [fetchError, showError] = useState("");
+  const reloadContext = useCallback(async () => {
+    try {
+      setExtra(await api<WorkspaceData>("/api/context"));
+      showError("");
+    } catch (e) {
+      showError(errMsg(e));
+      throw e;
+    }
+  }, []);
+  useEffect(() => {
+    void reloadContext().catch(() => {});
+  }, [reloadContext, page]);
+  function studio(seed?: string, reuse?: AppRun) {
+    if (!seed) preserve("");
+    changeSession((prev) => ({ key: prev.key + 1, seed, reuse }));
+    go("create");
+  }
+  const custom = page.startsWith("app/") ? page.slice(4) : "";
+  const recent = [
+    ...runs.map((r) => ({
+      id: r.id,
+      title: r.manifest.title,
+      live: r.status === "live",
+      at: r.createdAt,
+    })),
+    ...(extra?.apps ?? []).map((a) => ({
+      id: "app/" + a.id,
+      title: a.title,
+      live: !a.closedAt,
+      at: a.createdAt,
+    })),
+  ].sort((a, b) => b.at - a.at);
+  const countLive = recent.filter((a) => a.live).length;
   const [prompt, type] = useState(""),
     [sid, select] = useState(""),
     [plan, setPlan] = useState<Manifest | null>(null);
@@ -167,7 +219,7 @@ function Workspace({
   }
   useEffect(() => {
     const update = () => {
-      show(location.hash.slice(1) || "new");
+      show(location.hash.slice(1) || "create");
       setDialog(null);
       toggle(false);
       fail("");
@@ -350,15 +402,21 @@ function Workspace({
     </div>
   );
   const heading =
-    page === "sources"
-      ? "Sources"
-      : page === "apps"
-        ? "Apps"
-        : room
+    page === "data"
+      ? "Connections"
+      : page === "new"
+        ? "Guided workflows"
+        : custom
           ? "App details"
-          : page === "plan" && plan
-            ? "Review plan"
-            : "New app";
+          : page === "sources"
+            ? "Sources"
+            : page === "apps"
+              ? "Apps"
+              : room
+                ? "App details"
+                : page === "plan" && plan
+                  ? "Review plan"
+                  : "New app";
   return (
     <div className="workspace">
       {menu && (
@@ -370,37 +428,53 @@ function Workspace({
       )}
       <aside className={"sidebar " + (menu ? "open" : "")}>
         <Brand />
-        <button className="u-primary add" onClick={() => newApp()}>
+        <button className="u-primary add" onClick={() => studio()}>
           <Plus size={18} />
           New app
         </button>
         <nav>
           <button
-            className={page === "apps" || room ? "active" : ""}
+            className={page === "apps" || custom || room ? "active" : ""}
             onClick={() => go("apps")}
           >
             <LayoutGrid />
-            Apps{live.length > 0 && <span>{live.length} live</span>}
+            Apps{countLive > 0 && <span>{countLive} live</span>}
           </button>
           <button
-            className={page === "sources" ? "active" : ""}
-            onClick={() => go("sources")}
+            className={page === "data" ? "active" : ""}
+            onClick={() => go("data")}
           >
-            <Database />
-            Sources
+            <Network />
+            Connections
+          </button>
+          <button
+            onClick={() => {
+              toggle(false);
+              showSettings(true);
+            }}
+          >
+            <KeyRound />
+            Model keys{config.key && <span>BYOK</span>}
+          </button>
+          <button
+            className={page === "new" || page === "sources" ? "active" : ""}
+            onClick={() => go("new")}
+          >
+            <Flow />
+            Workflows
           </button>
         </nav>
-        {runs.length > 0 && (
+        {recent.length > 0 && (
           <div className="recent">
             <small>Recent</small>
-            {runs.slice(0, 6).map((r) => (
+            {recent.slice(0, 6).map((r) => (
               <button
                 className={r.id === page ? "active" : ""}
                 key={r.id}
                 onClick={() => go(r.id)}
               >
-                <i className={r.status} />
-                <span>{r.manifest.title}</span>
+                <i className={r.live ? "live" : "closed"} />
+                <span>{r.title}</span>
               </button>
             ))}
           </div>
@@ -440,7 +514,35 @@ function Workspace({
           {heading}
           <Theme />
         </header>
-        <main className="stage">
+        <main
+          className={
+            page === "create" || custom ? "stage studio-stage" : "stage"
+          }
+        >
+          {fetchError && (
+            <div className="error" role="alert">
+              {fetchError}
+              <button
+                className="u-link"
+                onClick={() => void reloadContext().catch(() => {})}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {settings && (
+            <Dialog label="Model keys" close={() => showSettings(false)}>
+              <h2>Model keys</h2>
+              <Providers
+                current={config}
+                enabled={!!extra?.enabled}
+                apply={(c) => {
+                  configure(c);
+                  showSettings(false);
+                }}
+              />
+            </Dialog>
+          )}
           {error && (
             <div role="alert" className="error">
               {error}
@@ -453,7 +555,47 @@ function Workspace({
               </button>
             </div>
           )}
-          {room ? (
+          {page === "create" ? (
+            extra ? (
+              <Studio
+                refresh={reloadContext}
+                key={session.key}
+                context={extra}
+                seed={session.seed}
+                reuse={session.reuse}
+                config={config}
+                configure={() => showSettings(true)}
+                initialPrompt={storedPrompt}
+                connect={(text) => {
+                  preserve(text);
+                  go("data");
+                }}
+                legacy={() => go("new")}
+                launch={(a) => go("app/" + a.id)}
+              />
+            ) : (
+              <p>Opening your workspace…</p>
+            )
+          ) : page === "data" ? (
+            extra ? (
+              <Connections
+                context={extra}
+                onUse={(id) => studio(id)}
+                onRefresh={reloadContext}
+              />
+            ) : (
+              <p>Opening connections…</p>
+            )
+          ) : custom ? (
+            <CustomApp
+              key={custom}
+              id={custom}
+              back={() => go("apps")}
+              refresh={reloadContext}
+              reuse={(app) => studio(undefined, app)}
+              onUse={(id) => studio(id)}
+            />
+          ) : room ? (
             <Room
               key={room.id}
               run={room}
@@ -505,18 +647,21 @@ function Workspace({
             <section className="library">
               <div className="u-row">
                 <h1>Apps</h1>
-                <button className="u-primary" onClick={() => newApp()}>
+                <button className="u-primary" onClick={() => studio()}>
                   <Plus size={16} />
                   New app
                 </button>
               </div>
+              {extra && (
+                <CustomList apps={extra.apps} open={(id) => go("app/" + id)} />
+              )}
               {runs.length ? (
                 list(runs)
-              ) : (
+              ) : extra?.apps.length ? null : (
                 <div className="zero">
                   <Layers />
                   <h3>Ready for your first app</h3>
-                  <p>Start a review or check-in to see its progress here.</p>
+                  <p>Create an app to see it here.</p>
                 </div>
               )}
             </section>
@@ -677,8 +822,8 @@ function Workspace({
                 <span className="signature">
                   <img src="/mark.svg" alt="" />
                 </span>
-                <h1>What do you need to run?</h1>
-                <p>Describe a job and when it should end.</p>
+                <h1>Run a guided workflow</h1>
+                <p>Start with a review, check-in or award.</p>
               </div>
               <div className="compose">
                 <textarea
@@ -747,6 +892,9 @@ function Workspace({
               </div>
               <div className="u-row">
                 <h3>Start with a template</h3>
+                <button className="u-link" onClick={() => go("sources")}>
+                  Manage lists
+                </button>
                 <button
                   className="template-btn"
                   disabled={!!busy}
@@ -970,6 +1118,13 @@ function Root() {
 document.documentElement.dataset.mode =
   localStorage.getItem("untl-theme") || "light";
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
+const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
 createRoot(document.getElementById("root")!).render(
-  token ? <GuestView token={token} /> : <Root />,
+  shared ? (
+    <CustomApp guest id={shared} />
+  ) : token ? (
+    <GuestView token={token} />
+  ) : (
+    <Root />
+  ),
 );

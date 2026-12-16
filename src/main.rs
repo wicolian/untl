@@ -1,6 +1,10 @@
 mod api;
+mod apps;
+mod connect;
+mod context;
 mod db;
 mod engine;
+mod generator;
 mod model;
 
 #[tokio::main]
