@@ -1,5 +1,5 @@
 export type Provider =
-  "genie" | "sheets" | "snowflake" | "csv" | "json" | "result";
+  "genie" | "sheets" | "snowflake" | "csv" | "json" | "result" | "product";
 export type DataRow = Record<string, string | number | boolean | null>;
 export type Dataset = {
   id: string;
@@ -20,7 +20,26 @@ export type Edge = {
   toField: string;
   label: string;
 };
-export type ContextData = { datasets: Dataset[]; edges: Edge[] };
+export type ProductView = {
+  id: string;
+  name: string;
+  description: string;
+  fields: string[];
+  key: string;
+  feedback: boolean;
+  version: number;
+  updatedAt: number | null;
+  datasetId: string | null;
+  revision: string;
+  pending: number;
+  delivered: number;
+  expiresAt: number;
+};
+export type ContextData = {
+  products?: ProductView[];
+  datasets: Dataset[];
+  edges: Edge[];
+};
 export type Selection = { id: string; fields: string[] };
 export type Snapshot = {
   data: Record<string, DataRow[]>;
@@ -56,6 +75,12 @@ export type AppRun = AppSummary &
     token?: string;
     // Owner reads only. Guests get serverEnabled, never the source.
     server?: string;
+    destinations?: {
+      id: string;
+      name: string;
+      version: number;
+      deliveries: { path: string[]; delivered: boolean }[];
+    }[];
     serverEnabled?: boolean;
     // Public origin that serves /a/:token when the runtime is not this server.
     guestOrigin?: string;
@@ -73,6 +98,7 @@ export type SlackStatus = {
 export type SlackPairing = { code: string; expiresAt: number };
 export type WorkspaceData = ContextData & {
   apps: AppSummary[];
+  guidance?: boolean;
   enabled: boolean;
   skills: { id: string; title: string; createdAt: number }[];
   runtime?: "aws" | "local";

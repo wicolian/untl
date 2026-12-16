@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Product preview</title>
+    <style>
+      .explorer {
+        --ink: #141b2b;
+        --body: #505b70;
+        --line: #e3e7ef;
+        --field: #cdd4e1;
+        --paper: #fff;
+        --panel: #f6f8fc;
+        --accent: #244ae8;
+        --tint: #edf1ff;
+        --on: #fff;
+        --error: #b32631;
+        --veil: rgb(10 18 35 / 30%);
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Roboto,
+          Helvetica,
+          Arial,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      @media (prefers-color-scheme: dark) {
+        .explorer {
+          color-scheme: dark;
+          --ink: #f0f3fb;
+          --body: #bac4d9;
+          --line: #30394c;
+          --field: #4b576e;
+          --paper: #121724;
+          --panel: #1b2334;
+          --accent: #95adff;
+          --tint: #24345a;
+          --on: #10182a;
+          --error: #ff9ba3;
+        }
+      }
+      .explorer * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      .explorer [hidden] {
+        display: none !important;
+      }
+      .explorer main {
+        max-width: 1120px;
+        margin: auto;
+        padding: 24px clamp(16px, 4vw, 40px) 48px;
+      }
+      .explorer :is(h1, h2, p, dl, dd) {
+        margin: 0;
+      }
+      .explorer h1 {
+        font-size: 24px;
+        font-weight: 650;
+        letter-spacing: -0.03em;
+        line-height: 1.25;
+      }
+      .explorer h2 {
+        font-size: 16px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+      .explorer :is(label, th, dt) {
+        font-size: 13px;
+        color: var(--body);
+        font-weight: 550;
+      }
+      .explorer p {
+        font-size: 13px;
+        color: var(--body);
+      }
+      .explorer .line {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: center;
+      }
+      .explorer .tools {
+        display: grid;
+        grid-template-columns: 1.4fr 1fr 1fr;
+        gap: 12px;
+        margin-top: 20px;
+      }
+      .explorer :where(button, select, textarea, input:not([type="radio"])) {
+        line-height: 1.45;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 400;
+        background: var(--paper);
+        color: var(--ink);
+        border: 1px solid var(--field);
+        border-radius: 8px;
+        padding: 8px 12px;
+        min-height: 40px;
+      }
+      .explorer :is(select, textarea, input:not([type="radio"])) {
+        margin-top: 4px;
+        width: 100%;
+        display: block;
+      }
+      .explorer :is(button, select, input[type="radio"]) {
+        cursor: pointer;
+      }
+      .explorer button {
+        font-weight: 550;
+      }
+      .explorer button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .explorer :where(button:enabled, select:enabled):hover {
+        background: var(--panel);
+        border-color: var(--accent);
+      }
+      .explorer :where(button:enabled):active {
+        background: var(--tint);
+      }
+      .explorer :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .explorer .feedback {
+        flex-shrink: 0;
+        font-size: 13px;
+      }
+      .explorer .compare {
+        margin: 20px 0;
+        border-block: 1px solid var(--line);
+        padding: 16px 0;
+      }
+      .explorer .summary {
+        text-align: right;
+        flex-shrink: 0;
+        max-width: 42%;
+      }
+      .explorer .total {
+        font-size: 22px;
+        letter-spacing: -0.02em;
+        font-weight: 650;
+      }
+      .explorer .bars {
+        max-height: 216px;
+        overflow: auto;
+        padding: 4px;
+        margin: 8px -4px 0;
+      }
+      .explorer .bar {
+        display: grid;
+        width: 100%;
+        grid-template-columns: 26% 1fr 20%;
+        align-items: center;
+        gap: 12px;
+        border: 0;
+        text-align: left;
+        padding: 8px;
+        font-weight: 450;
+      }
+      .explorer .bar[aria-pressed="true"] {
+        outline: 1px solid var(--accent);
+        outline-offset: -1px;
+        color: var(--accent);
+        background: var(--tint);
+        font-weight: 650;
+      }
+      .explorer .bar[aria-pressed="true"]:focus-visible {
+        outline-width: 2px;
+        outline-offset: 2px;
+      }
+      .explorer .track {
+        position: relative;
+        height: 12px;
+        background: var(--panel);
+        border-radius: 3px;
+      }
+      .explorer .track i,
+      .explorer .track b {
+        height: 100%;
+        position: absolute;
+        background: var(--accent);
+        border-radius: 3px;
+      }
+      .explorer .track b {
+        background: var(--body);
+        width: 1px;
+      }
+      .explorer .number {
+        text-align: right;
+      }
+      .explorer .table {
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        margin: 12px 0;
+      }
+      .explorer table {
+        border-collapse: collapse;
+        width: 100%;
+        text-align: left;
+        white-space: nowrap;
+      }
+      .explorer :is(th, td) {
+        padding: 8px 12px;
+        max-width: 240px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .explorer th {
+        background: var(--panel);
+      }
+      .explorer td {
+        border-top: 1px solid var(--line);
+      }
+      .explorer tbody tr {
+        cursor: pointer;
+      }
+      .explorer tbody tr:is(:hover, :focus-within) {
+        background: var(--tint);
+      }
+      .explorer .link {
+        min-height: 32px;
+        padding: 4px 8px;
+        color: var(--accent);
+        border: 0;
+        background: transparent;
+        font-size: 13px;
+      }
+      .explorer :where(.bar, .link):enabled:hover {
+        background: var(--tint);
+      }
+      .explorer .pages {
+        display: flex;
+        gap: 8px;
+      }
+      .explorer .empty {
+        padding: 32px 0;
+        text-align: center;
+      }
+      .explorer .empty p {
+        margin: 4px 0 12px;
+      }
+      .explorer dialog {
+        color: inherit;
+        background: var(--paper);
+        width: min(440px, 92vw);
+        max-height: 92dvh;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 20px;
+      }
+      .explorer dialog::backdrop {
+        background: var(--veil);
+      }
+      .explorer dl {
+        margin-top: 12px;
+      }
+      .explorer dl div {
+        display: grid;
+        grid-template-columns: 2fr 3fr;
+        gap: 12px;
+        padding: 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      .explorer dd {
+        white-space: pre-wrap;
+      }
+      .explorer form {
+        display: grid;
+        gap: 16px;
+      }
+      .explorer .choices label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 1;
+        color: var(--ink);
+        cursor: pointer;
+        border: 1px solid var(--field);
+        border-radius: 8px;
+        padding: 12px;
+      }
+      .explorer .choices label:has(:checked) {
+        background: var(--tint);
+        border-color: var(--accent);
+      }
+      .explorer input[type="radio"] {
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      .explorer textarea {
+        resize: vertical;
+      }
+      .explorer .alert {
+        color: var(--error);
+      }
+      .explorer .alert:empty {
+        display: none;
+      }
+      .explorer .send,
+      .explorer .send:enabled:hover {
+        background: var(--accent);
+        color: var(--on);
+        border-color: var(--accent);
+      }
+      .explorer .send:enabled:hover {
+        filter: brightness(0.9);
+      }
+      @media (max-width: 620px) {
+        .explorer main {
+          padding-top: 16px;
+        }
+        .explorer h1 {
+          font-size: 20px;
+        }
+        .explorer .tools {
+          grid-template-columns: 1fr;
+          gap: 8px;
+        }
+        .explorer .tools label:first-child {
+          grid-column: 1/-1;
+        }
+        .explorer :is(select, textarea, input:not([type="radio"])) {
+          font-size: 16px;
+        }
+        .explorer
+          :is(
+            button,
+            .bar,
+            .link,
+            .choices label,
+            select,
+            input[type="search"]
+          ) {
+          min-height: 56px;
+        }
+        .explorer .bar {
+          grid-template-columns: 32% 1fr 25%;
+          gap: 8px;
+          padding: 4px;
+        }
+        .explorer .bars {
+          max-height: 184px;
+        }
+        .explorer .choices label {
+          padding: 8px;
+        }
+        .explorer td {
+          max-width: 168px;
+          padding: 4px 8px;
+        }
+        .explorer th {
+          max-width: 168px;
+          padding-inline: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body class="explorer">
+    <main>
+      <header class="line">
+        <div>
+          <h1 id="title">Product preview</h1>
+          <p id="scope" role="status"></p>
+        </div>
+        <button id="give" class="feedback" aria-live="polite">
+          Give feedback
+        </button>
+      </header>
+      <div id="tools" class="tools" hidden>
+        <label
+          >Search<input
+            id="query"
+            type="search"
+            autocomplete="off"
+            placeholder="Search all fields"
+        /></label>
+        <label>Group by<select id="group"></select></label>
+        <label>Measure<select id="measure"></select></label>
+      </div>
+      <section class="empty" id="empty">
+        <h2 id="message">No records to explore</h2>
+        <p id="hint">
+          Ask the person who shared this preview to include records and fields.
+        </p>
+        <button id="clear" hidden>Clear search</button>
+      </section>
+      <section id="results" hidden>
+        <div class="compare">
+          <div class="line">
+            <div>
+              <h2 id="caption"></h2>
+              <p id="context"></p>
+            </div>
+            <div class="summary">
+              <p>All groups</p>
+              <strong id="total" class="total"></strong>
+            </div>
+          </div>
+          <div
+            id="bars"
+            class="bars"
+            role="group"
+            aria-labelledby="caption"
+          ></div>
+        </div>
+        <div class="line">
+          <h2 id="records" aria-live="polite"></h2>
+          <button id="reset" class="link" hidden>Show all groups</button>
+        </div>
+        <div class="table" tabindex="0" role="region" aria-labelledby="records">
+          <table aria-labelledby="records">
+            <thead>
+              <tr id="columns">
+                <th scope="col">Record</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="line" id="pager">
+          <p id="range" role="status"></p>
+          <div class="pages">
+            <button id="prev">Previous</button><button id="next">Next</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <dialog id="detail" aria-labelledby="recordTitle">
+      <div class="line">
+        <h2 id="recordTitle">Record details</h2>
+        <button id="close" autofocus>Close</button>
+      </div>
+      <dl id="fields"></dl>
+    </dialog>
+    <dialog id="feedback" aria-labelledby="question">
+      <form id="form">
+        <h2 id="question">Would this feature help you?</h2>
+        <div class="line choices" role="radiogroup" aria-labelledby="question">
+          <label
+            ><input
+              name="rating"
+              type="radio"
+              value="useful"
+              required
+            />Useful</label
+          >
+          <label
+            ><input
+              name="rating"
+              type="radio"
+              value="needs_work"
+              required
+            />Needs work</label
+          >
+        </div>
+        <label
+          >What would you change? (optional)
+          <textarea
+            id="note"
+            rows="3"
+            maxlength="200"
+            autocomplete="off"
+            aria-describedby="warning"
+            placeholder="Up to 200 characters"
+          ></textarea>
+        </label>
+        <p id="warning">
+          Anyone with the link can read your feedback. Leave out names, contact
+          details and confidential information.
+        </p>
+        <p class="alert" id="error" role="alert"></p>
+        <div class="line">
+          <button type="button" id="cancel">Cancel</button>
+          <button class="send" id="send">Send feedback</button>
+        </div>
+      </form>
+    </dialog>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      function element(tag, text, className) {
+        const el = document.createElement(tag);
+        if (text !== undefined) el.textContent = text;
+        if (className) el.className = className;
+        return el;
+      }
+
+      const data = window.untl?.data || {};
+      const [dataset] = Object.keys(data);
+      const source = Array.isArray(data[dataset]) ? data[dataset] : [];
+      const fields = [...new Set(source.flatMap((row) => Object.keys(row)))];
+      function cell(row, field) {
+        const value = Object.hasOwn(row, field) ? row[field] : null;
+        return value === "" ? null : (value ?? null);
+      }
+      const display = (value) => (value === null ? "(Blank)" : String(value));
+      const count = (n) => n + (n === 1 ? " record" : " records");
+      const format = new Intl.NumberFormat(undefined, {
+        maximumSignificantDigits: 12,
+      });
+      function show(value) {
+        if (value === null) return "No values";
+        return Number.isFinite(value) ? format.format(value) : "Out of range";
+      }
+      function numeric(value) {
+        if (typeof value === "number") return Number.isFinite(value);
+        return (
+          typeof value === "string" &&
+          /^-?(0|[1-9]\d*)(\.\d+)?$/.test(value) &&
+          Number.isFinite(Number(value))
+        );
+      }
+      const columns = fields.map((field) => {
+        const values = source
+          .map((row) => cell(row, field))
+          .filter((v) => v !== null);
+        const distinct = new Set(values).size;
+        return {
+          field,
+          distinct,
+          numeric: values.length > 0 && values.every(numeric),
+        };
+      });
+
+      // Prefer a repeated category to unique identifiers and a named additive measure
+      // to an arbitrary numeric column. A count always works, including text-only data.
+      const groups = columns.filter((c) => c.distinct > 1 && !c.numeric);
+      const preferred =
+        groups.find((c) => c.distinct < source.length && c.distinct <= 12) ||
+        groups.sort((a, b) => a.distinct - b.distinct)[0];
+      const measures = [{ label: "Record count" }];
+      const additive =
+        /\b(revenue|sales|amount|units|mrr|arr|orders|spend|cost|quantity|seats|tickets|volume)\b/i;
+      for (const column of columns) {
+        const field = column.field;
+        $("group").append(element("option", field));
+        const heading = element("th", field, column.numeric ? "number" : "");
+        heading.scope = "col";
+        heading.title = field;
+        $("columns").append(heading);
+        if (column.numeric) {
+          measures.push(
+            { field, label: "Sum of " + field },
+            { field, label: "Average of " + field, average: true },
+          );
+        }
+      }
+      $("group").selectedIndex = preferred ? columns.indexOf(preferred) : 0;
+      for (const measure of measures)
+        $("measure").append(element("option", measure.label));
+      const initial = measures.findIndex(
+        (m) =>
+          m.field &&
+          m.field !== preferred?.field &&
+          additive.test(m.field.replaceAll("_", " ")) &&
+          !/id|code|rate|percent|%/i.test(m.field),
+      );
+      $("measure").selectedIndex = preferred && initial > 0 ? initial : 0;
+      $("measure").disabled = measures.length === 1;
+      $("group").disabled = fields.length <= 1;
+
+      function aggregate(rows, measure) {
+        if (measure.field === undefined) return rows.length;
+        const values = rows
+          .map((row) => cell(row, measure.field))
+          .filter((v) => v !== null);
+        if (!values.length) return null;
+        const sum = values.reduce((total, v) => total + Number(v), 0);
+        return measure.average ? sum / values.length : sum;
+      }
+
+      let page = 0;
+      let visible = [];
+      const pageSize = 10;
+      function details(row) {
+        $("fields").replaceChildren();
+        for (const field of fields) {
+          const item = element("div");
+          item.append(
+            element("dt", field),
+            element("dd", display(cell(row, field))),
+          );
+          $("fields").append(item);
+        }
+        $("detail").showModal();
+      }
+      function renderPage() {
+        const start = page * pageSize;
+        const end = Math.min(start + pageSize, visible.length);
+        $("rows").replaceChildren();
+        for (const row of visible.slice(start, end)) {
+          const tr = element("tr");
+          const action = element("td");
+          action.append(element("button", "Details", "link"));
+          tr.append(action);
+          tr.onclick = () => details(row);
+          for (const column of columns) {
+            const value = display(cell(row, column.field));
+            const td = element("td", value, column.numeric ? "number" : "");
+            td.title = value;
+            tr.append(td);
+          }
+          $("rows").append(tr);
+        }
+        $("pager").hidden = visible.length <= pageSize;
+        $("range").textContent =
+          start + 1 + " to " + end + " of " + visible.length;
+        $("prev").disabled = page === 0;
+        $("next").disabled = end >= visible.length;
+      }
+      $("prev").onclick = () => {
+        page--;
+        renderPage();
+      };
+      $("next").onclick = () => {
+        page++;
+        renderPage();
+      };
+      $("close").onclick = () => $("detail").close();
+
+      function render() {
+        const query = $("query").value.trim().toLowerCase();
+        const matches = !query
+          ? source
+          : source.filter((row) =>
+              fields.some((field) =>
+                String(cell(row, field) ?? "")
+                  .toLowerCase()
+                  .includes(query),
+              ),
+            );
+        $("scope").textContent = query
+          ? matches.length + " of " + count(source.length)
+          : count(source.length);
+        $("results").hidden = !matches.length;
+        $("empty").hidden = !!matches.length;
+        if (!matches.length) {
+          $("message").textContent = "No matching records";
+          $("hint").textContent =
+            "Try a different term or clear the search to see every group.";
+          $("clear").hidden = false;
+          return;
+        }
+        const key = fields[$("group").selectedIndex];
+        const measure = measures[$("measure").selectedIndex];
+        const buckets = new Map();
+        for (const row of matches) {
+          const value = cell(row, key);
+          if (!buckets.has(value)) buckets.set(value, []);
+          buckets.get(value).push(row);
+        }
+        const ranked = Array.from(buckets, ([label, rows]) => ({
+          label,
+          rows,
+          value: aggregate(rows, measure),
+        }));
+        ranked.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
+        const values = ranked.map((item) => item.value).filter(Number.isFinite);
+        const min = Math.min(0, ...values);
+        const max = Math.max(0, ...values);
+        const span = max - min || 1;
+        const zero = (-min / span) * 100;
+        $("caption").textContent = measure.label + " by " + key;
+        $("context").textContent =
+          (ranked.length === 1
+            ? "1 group."
+            : ranked.length + " groups. Select a bar to filter records.") +
+          (measure.field !== undefined &&
+          matches.some((row) => cell(row, measure.field) === null)
+            ? " Blank values excluded from the calculation."
+            : "");
+        $("total").textContent = show(aggregate(matches, measure));
+
+        // Keep the full comparison in view while drilling into its underlying rows.
+        let selected;
+        function filter(item, button) {
+          if (selected) selected.setAttribute("aria-pressed", "false");
+          selected = button;
+          if (selected) selected.setAttribute("aria-pressed", "true");
+          visible = item ? item.rows : matches;
+          $("records").textContent =
+            count(visible.length) + (item ? " in " + display(item.label) : "");
+          $("reset").hidden = !item;
+          page = 0;
+          renderPage();
+        }
+        $("reset").onclick = () => {
+          selected?.focus();
+          filter();
+        };
+        $("bars").replaceChildren();
+        $("bars").scrollTop = 0;
+        for (const item of ranked) {
+          const button = element("button", undefined, "bar");
+          button.setAttribute("aria-pressed", "false");
+          button.title = count(item.rows.length);
+          button.setAttribute("aria-controls", "records rows");
+          const track = element("span", undefined, "track");
+          if (Number.isFinite(item.value)) {
+            const width = (Math.abs(item.value) / span) * 100;
+            const fill = element("i");
+            fill.style.width = width + "%";
+            fill.style.left = (item.value < 0 ? zero - width : zero) + "%";
+            track.append(fill);
+          }
+          if (min < 0) {
+            const axis = element("b");
+            axis.style.left = zero + "%";
+            track.append(axis);
+          }
+          button.append(
+            element("span", display(item.label)),
+            track,
+            element("span", show(item.value), "number"),
+          );
+          button.onclick = () =>
+            selected === button ? filter() : filter(item, button);
+          $("bars").append(button);
+        }
+        filter();
+      }
+
+      if (dataset !== undefined) $("title").textContent = dataset;
+      if (fields.length) {
+        $("tools").hidden = false;
+        $("query").oninput = render;
+        $("group").onchange = render;
+        $("measure").onchange = render;
+        $("clear").onclick = () => {
+          $("query").value = "";
+          $("query").focus();
+          render();
+        };
+        render();
+      }
+
+      $("give").onclick = () => $("feedback").showModal();
+      $("cancel").onclick = () => $("feedback").close();
+      $("feedback").oncancel = (event) => {
+        if ($("send").disabled) event.preventDefault();
+      };
+      $("form").onsubmit = async (event) => {
+        event.preventDefault();
+        if ($("send").disabled) return;
+        const form = $("form");
+        const rating = form.elements.rating.value;
+        const note = $("note").value.trim();
+        $("error").textContent = "";
+        $("send").textContent = "Sending…";
+        for (const control of form.elements) control.disabled = true;
+        try {
+          const result = await window.untl.run({ rating, note });
+          if (!result?.ok) {
+            $("error").textContent =
+              result?.error || "Feedback was not saved. Try again.";
+            return;
+          }
+          form.reset();
+          $("feedback").close();
+          $("give").disabled = true;
+          $("give").textContent = "Feedback sent";
+        } catch (error) {
+          $("error").textContent =
+            error.message === "Launch to run this server action."
+              ? "Feedback is available on the shared link after launch."
+              : "We couldn’t confirm your feedback. Check your connection and try again.";
+        } finally {
+          for (const control of form.elements) control.disabled = false;
+          $("send").textContent = "Send feedback";
+        }
+      };
+    </script>
+  </body>
+</html>

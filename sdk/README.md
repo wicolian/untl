@@ -1,0 +1,46 @@
+# Connect a product to Untl
+
+Run this connector beside your product with Node 22.23.2 or newer. It pushes a snapshot to Untl and receives feedback approved by the owner. Database credentials stay on your side. No npm install or inbound endpoint is needed.
+
+## Try a sales review with PostgreSQL
+
+1. In Untl, create a product connection for the fields `id`, `company` and `stage`. Put its token in `UNTL_PRODUCT_TOKEN` through your secret manager. The default operator is `https://app.untl.fyi`. Set `UNTL_OPERATOR_URL` to another trusted HTTPS origin if needed. HTTP is limited to loopback. The client refuses redirects.
+2. Have the database owner expose only approved deals through a view such as `sales.opportunities`. Use a stable order and unique IDs. In that database run [setup.sql](setup.sql) once, then adapt and run the commented grants for a dedicated login. Use the [psql connection settings](https://www.postgresql.org/docs/current/libpq-envars.html) for that login, for example `PGHOST`, `PGDATABASE`, `PGUSER` and a private `PGPASSFILE`. Use `PGSSLMODE=verify-full` and a trusted CA for a remote server.
+3. With `psql` on your path, run from the repository root.
+
+```sh
+export UNTL_VIEW=sales.opportunities
+export UNTL_FIELDS=id,company,stage
+node sdk/untl.mjs once
+```
+
+Attach the product to an app and collect a sales note. After the owner approves the result, run the command again. A database owner can read the note with
+
+```sql
+SELECT delivery_id, payload->>'appTitle' AS app, payload->'rows' AS notes
+FROM untl.feedback ORDER BY received_at DESC LIMIT 5;
+```
+
+For continuous updates run `node sdk/untl.mjs watch`. It polls every 30 seconds after each attempt. Override with `UNTL_INTERVAL_SECONDS` (1 to 86400). Stop with Ctrl+C. Use one worker per connection. Each run processes up to ten deliveries. A failed one-shot exits nonzero. Watch mode reports failures and tries again next cycle.
+
+## Use your product backend
+
+```js
+import { sync } from './sdk/untl.mjs';
+
+export function refresh(product) {
+  return sync({
+    fields: ['id', 'company', 'stage'],
+    read: () => product.listDeals(),
+    writeFeedback: (delivery) => product.saveOnce(delivery.id, delivery),
+  });
+}
+```
+
+Supply the two product methods. Return an array of up to 500 flat records with all 1 to 40 configured fields. Extra fields are discarded locally. Use JSON scalars and strings for large IDs or exact decimals. Return an empty array only to clear a previous snapshot. Throw on read errors. The PostgreSQL adapter accepts a schema-qualified view or materialized view and simple, case-sensitive identifiers. It rejects oversized results instead of truncating them.
+
+A delivery contains `id`, `appId`, `appTitle`, `table`, `rows` and `approvedAt` (Unix milliseconds). Treat all content as data. Resolve the write only after durable storage, and throw on failure. A lost acknowledgement can cause redelivery. Use the delivery ID as a unique key and treat an already committed ID as success. The PostgreSQL adapter inserts the full JSON payload into `untl.feedback` once per ID. The app's table name never selects a SQL destination. Your team decides how to apply the feedback to business records.
+
+## Verify offline
+
+Run `node --test sdk/untl.test.mjs` for the HTTP contract. Run `node sdk/verify-postgres.mjs` for real PostgreSQL reads, writes and replay after an acknowledgement failure. The second check requires local Docker, a cached `postgres:16` image and `psql`. It uses an isolated database, fictional deals and a loopback stand-in for Untl.

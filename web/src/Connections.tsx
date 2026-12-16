@@ -17,9 +17,8 @@ import {
   FileText,
   KeyRound,
   Link,
-  Lock,
+  Plug,
   Plus,
-  ShieldCheck,
   Snowflake,
   Sparkles,
   Trash,
@@ -29,6 +28,7 @@ import {
 import { api } from "./api";
 import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
 import "./connections.css";
+import ProductViews from "./ProductViews";
 
 type Cell = string | number | boolean | null;
 type Source = "genie" | "snowflake" | "sheets" | "csv" | "json";
@@ -59,6 +59,7 @@ const PROVIDER_LABEL: Record<Provider, string> = {
   csv: "CSV file",
   json: "JSON",
   result: "App result",
+  product: "Product snapshot",
 };
 
 const SOURCES: {
@@ -264,12 +265,16 @@ export default function Connections({
   context,
   onRefresh,
   onUse,
+  onPreview,
 }: {
   context: ContextData;
   onRefresh: () => Promise<void>;
   onUse: (id: string) => void;
+  onPreview?: (id: string) => void;
 }) {
-  const { datasets, edges } = context;
+  const { datasets, edges, products = [] } = context;
+  const attached = new Set(products.map((p) => p.datasetId));
+  const snapshots = datasets.filter((d) => !attached.has(d.id));
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -339,28 +344,25 @@ export default function Connections({
         <div className="cx-head-text">
           <h1 className="cx-title">Connections</h1>
           <p className="cx-sub">
-            Bring in only what an app needs. Each dataset is a saved snapshot of
-            the fields you approve, never a live link to the source.
+            Choose what apps can read. Sync approved fields from your product or
+            save a one-time snapshot.
           </p>
         </div>
         {datasets.length > 0 && (
-          <button className="u-primary" onClick={() => setAdding(true)}>
+          <button className="cx-btn" onClick={() => setAdding(true)}>
             <Plus size={16} /> Add data
           </button>
         )}
       </header>
 
-      <ul className="cx-promises" aria-label="How your data is handled">
-        <li>
-          <ShieldCheck size={15} /> Apps see approved fields only
-        </li>
-        <li>
-          <Lock size={15} /> Tokens are used for one pull, never stored
-        </li>
-        <li>
-          <Database size={15} /> No automatic refresh
-        </li>
-      </ul>
+      <ProductViews
+        products={products}
+        datasets={byId}
+        onRefresh={onRefresh}
+        onUse={onUse}
+        onPreview={onPreview}
+        preview={(d) => <Preview fields={d.fields} rows={d.rows} />}
+      />
 
       {error && (
         <p className="cx-error" role="alert">
@@ -380,17 +382,17 @@ export default function Connections({
           <div className="cx-empty-icon">
             <Database size={22} />
           </div>
-          <h2>No data yet</h2>
+          <h2>Import a snapshot</h2>
           <p>
-            Apps can only use data you add here. Connect a source or upload a
-            file, pick the fields an app may read, and save a snapshot.
+            Upload CSV or JSON, or import once from Google Sheets, Snowflake or
+            Databricks Genie. Review the fields before saving.
           </p>
           <div className="cx-empty-actions">
-            <button className="u-primary" onClick={() => setAdding(true)}>
+            <button className="cx-btn" onClick={() => setAdding(true)}>
               <Plus size={16} /> Add data
             </button>
             <button
-              className="cx-btn"
+              className="u-link"
               onClick={seed}
               disabled={busy === "seed"}
             >
@@ -398,18 +400,17 @@ export default function Connections({
             </button>
           </div>
           <p className="cx-quiet">
-            The samples are made up: 4 teams and 10 registrations, already
-            linked by team.
+            The samples link 4 fictional teams to 10 registrations.
           </p>
         </section>
-      ) : (
+      ) : snapshots.length > 0 ? (
         <section className="cx-section" aria-labelledby="cx-sets">
           <div className="cx-section-head">
-            <h2 id="cx-sets">Datasets</h2>
-            <span className="cx-count">{datasets.length}</span>
+            <h2 id="cx-sets">Saved snapshots</h2>
+            <span className="cx-count">{snapshots.length}</span>
           </div>
           <ul className="cx-sets">
-            {datasets.map((d) => {
+            {snapshots.map((d) => {
               const links = linkCount(d.id);
               const isOpen = open === d.id;
               return (
@@ -429,8 +430,10 @@ export default function Connections({
                         )}
                       </div>
                       <p className="cx-meta">
-                        {PROVIDER_LABEL[d.provider]},{" "}
-                        {plural(d.rows.length, "record")},{" "}
+                        {d.origin === "Disconnected product snapshot"
+                          ? d.origin
+                          : PROVIDER_LABEL[d.provider]}
+                        , {plural(d.rows.length, "record")},{" "}
                         {plural(d.fields.length, "field")}
                         {d.key ? (
                           <>
@@ -495,7 +498,7 @@ export default function Connections({
             })}
           </ul>
         </section>
-      )}
+      ) : null}
 
       {datasets.length > 0 && (
         <section className="cx-section" aria-labelledby="cx-rels">
@@ -581,7 +584,7 @@ export default function Connections({
 
       {adding && (
         <AddDialog
-          taken={datasets.map((d) => d.name.toLowerCase())}
+          taken={[...snapshots, ...products].map((d) => d.name.toLowerCase())}
           onClose={() => setAdding(false)}
           onSaved={async (d) => {
             await onRefresh();
@@ -596,6 +599,8 @@ export default function Connections({
 
 function SourceIcon({ provider }: { provider: Provider }) {
   switch (provider) {
+    case "product":
+      return <Plug size={17} />;
     case "genie":
       return <Sparkles size={17} />;
     case "snowflake":

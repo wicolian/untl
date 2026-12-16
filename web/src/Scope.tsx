@@ -18,6 +18,7 @@ const PROVIDERS: Record<string, string> = {
   genie: "Databricks Genie",
   sheets: "Google Sheets",
   snowflake: "Snowflake",
+  product: "Product view",
   csv: "CSV file",
   json: "JSON file",
   result: "Previous app",

@@ -388,6 +388,7 @@ async fn build(
         db,
         user,
         apps::Launch {
+            product_versions: None,
             title,
             html,
             server,

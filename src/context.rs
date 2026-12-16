@@ -79,7 +79,7 @@ pub fn init(db: &Connection) -> Outcome<()> {
         CREATE INDEX IF NOT EXISTS edges_to ON edges(owner,to_id);
     ",
     )?;
-    Ok(())
+    crate::products::init(db)
 }
 
 pub fn read(db: &Connection, owner: i64) -> Outcome<Value> {
@@ -87,12 +87,22 @@ pub fn read(db: &Connection, owner: i64) -> Outcome<Value> {
 }
 
 pub fn add(db: &Connection, owner: i64, body: Value, now: i64) -> Outcome<Value> {
+    save_dataset(db, owner, body, now, None)
+}
+
+pub(crate) fn save_dataset(
+    db: &Connection,
+    owner: i64,
+    body: Value,
+    now: i64,
+    product: Option<&str>,
+) -> Outcome<Value> {
     let input: NewDataset = serde_json::from_value(body).map_err(|_| {
         Error::bad("Send name, provider, fields and rows; rows must be flat records.")
     })?;
     let name = input.name.trim().to_string();
     safe_name(&name)?;
-    if !PROVIDERS.contains(&input.provider.as_str()) {
+    if product.is_none() && !PROVIDERS.contains(&input.provider.as_str()) {
         return Err(Error::bad("Unknown data provider."));
     }
     let description = input.description.trim().to_string();
@@ -111,7 +121,7 @@ pub fn add(db: &Connection, owner: i64, body: Value, now: i64) -> Outcome<Value>
     )?;
 
     let fields = field_list(input.fields)?;
-    if input.rows.is_empty() {
+    if input.rows.is_empty() && product.is_none() {
         return Err(Error::bad("Add at least one record."));
     }
     if input.rows.len() > MAX_ROWS {
@@ -119,6 +129,11 @@ pub fn add(db: &Connection, owner: i64, body: Value, now: i64) -> Outcome<Value>
     }
     let mut rows = Vec::with_capacity(input.rows.len());
     for raw in input.rows {
+        if product.is_some() && fields.iter().any(|f| !raw.contains_key(f)) {
+            return Err(Error::bad(
+                "Missing a configured product field. Check the view schema.",
+            ));
+        }
         let mut row = Map::new();
         for f in &fields {
             let v = raw.get(f).cloned().unwrap_or(Value::Null);
@@ -163,7 +178,13 @@ pub fn add(db: &Connection, owner: i64, body: Value, now: i64) -> Outcome<Value>
         [owner],
         |r| r.get(0),
     )?;
-    if count >= MAX_DATASETS {
+    let existing = product.is_some_and(|id| !id.is_empty())
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM datasets WHERE owner=? AND id=?)",
+            params![owner, product],
+            |r| r.get::<_, bool>(0),
+        )?;
+    if count >= MAX_DATASETS && !existing {
         return Err(Error::bad("Remove a dataset before adding another."));
     }
     let taken = db
@@ -173,16 +194,22 @@ pub fn add(db: &Connection, owner: i64, body: Value, now: i64) -> Outcome<Value>
             |_| Ok(()),
         )
         .optional()?;
-    if taken.is_some() {
+    let reserved = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM products WHERE owner=? AND name=?)",
+        params![owner, name],
+        |r| r.get::<_, bool>(0),
+    )?;
+    if (taken.is_some() && !existing) || (reserved && product.is_none()) {
         return Err(Error::conflict("A dataset with this name already exists."));
     }
-    let id = token();
+    let id = product.map(str::to_owned).unwrap_or_else(token);
     let dataset = json!({
         "id": id, "name": name, "provider": input.provider, "description": description,
         "fields": fields, "rows": rows, "key": key, "createdAt": now, "origin": origin,
     });
     db.execute(
-        "INSERT INTO datasets(owner,id,name,created,body) VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO datasets(owner,id,name,created,body) VALUES(?1,?2,?3,?4,?5)
+        ON CONFLICT(owner,id) DO UPDATE SET created=excluded.created,body=excluded.body",
         params![owner, id, name, now, dataset.to_string()],
     )?;
     Ok(dataset)
@@ -241,6 +268,15 @@ pub fn remove(db: &Connection, owner: i64, id: &str, is_edge: bool) -> Outcome<V
             params![owner, id],
         )?
     } else {
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM products WHERE owner=? AND id=?)",
+            params![owner, id],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(Error::conflict(
+                "Disconnect this product view before removing its snapshot.",
+            ));
+        }
         let n = db.execute(
             "DELETE FROM datasets WHERE owner=?1 AND id=?2",
             params![owner, id],
@@ -377,7 +413,7 @@ fn dataset(db: &Connection, owner: i64, id: &str) -> Outcome<Option<Value>> {
     })
 }
 
-fn field_list(raw: Vec<String>) -> Outcome<Vec<String>> {
+pub(crate) fn field_list(raw: Vec<String>) -> Outcome<Vec<String>> {
     if raw.is_empty() || raw.len() > MAX_FIELDS {
         return Err(Error::bad("Choose between 1 and 40 fields."));
     }
@@ -394,7 +430,7 @@ fn field_list(raw: Vec<String>) -> Outcome<Vec<String>> {
     Ok(out)
 }
 
-fn safe_name(s: &str) -> Outcome<()> {
+pub(crate) fn safe_name(s: &str) -> Outcome<()> {
     label(s)?;
     if s.starts_with("__") || RESERVED.contains(&s) {
         return Err(Error::bad("Rename this: the name is reserved in app code."));
@@ -402,7 +438,7 @@ fn safe_name(s: &str) -> Outcome<()> {
     Ok(())
 }
 
-fn text(s: &str, max: usize, multiline: bool, message: &'static str) -> Outcome<()> {
+pub(crate) fn text(s: &str, max: usize, multiline: bool, message: &'static str) -> Outcome<()> {
     let bad_char = |c: char| c.is_control() && !(multiline && (c == '\n' || c == '\t'));
     if s.chars().count() > max || s.chars().any(bad_char) {
         return Err(Error::bad(message));

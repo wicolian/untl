@@ -86,8 +86,10 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        context["products"] = crate::products::list(conn,user)?;
         context["skills"] = Value::Array(skills);
         context["apps"] = Value::Array(apps);
+        context["guidance"]=json!(crate::guide::enabled());
         context["enabled"] = json!(crate::engine::enabled());
         context["runtime"] = json!(if crate::cloud::origin().is_some() {
             "aws"
@@ -155,6 +157,8 @@ async fn generate(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Launch {
+    #[serde(default, rename = "productVersions")]
+    pub product_versions: Option<std::collections::BTreeMap<String, i64>>,
     pub title: String,
     pub html: String,
     pub selection: Vec<Selection>,
@@ -178,12 +182,17 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
         return Err(Error::bad("Server actions need a configured AWS runtime."));
     }
     let selection = input.selection;
-    let mut launch=db.transact(move|conn,now|{
+    let (mut launch,versions)=db.transact(move|conn,now|{
         if input.deadline<=now || input.deadline>now+365*86_400_000{return Err(Error::bad("Choose an end time within the next year."))}
         let snap=context::project(conn,user,&selection)?;
         if snap.to_string().len()>5_000_000{return Err(Error::bad("Reduce the selected data to under 5 MB."))}
-        Ok(json!({"id":token(),"token":token(),"createdAt":now,"deadline":input.deadline,
-        "title":input.title.trim(),"html":input.html,"version":0,"state":{},"data":snap["data"],"links":snap["links"]}))
+        let versions=crate::products::versions(conn,user,&selection)?;
+        if let Some(expected)=input.product_versions &&
+          expected!=versions.iter().cloned().collect() {
+            return Err(Error::conflict("A product view changed. Refresh the attached data and review the new preview before launching."));
+        }
+        Ok((json!({"id":token(),"token":token(),"createdAt":now,"deadline":input.deadline,
+        "title":input.title.trim(),"html":input.html,"version":0,"state":{},"data":snap["data"],"links":snap["links"]}),versions))
     }).await?;
     let ident = launch["id"]
         .as_str()
@@ -201,6 +210,9 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
        "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,access) VALUES(?,?,?,?,?,?,?,?)",
        params![id,user,launch["title"].as_str(),launch["html"].as_str(),snap.to_string(),launch["createdAt"].as_i64(),input.deadline,launch["token"].as_str()]
       )?;
+      for (product,version) in versions {
+          conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;
+      }
       if let Some(host)=guest{conn.execute("INSERT INTO deployments(id,origin,server) VALUES(?,?,?)",params![id,host,input.server])?;}
       Ok(read(conn,Some(user),&id)?.0)
     }).await;
@@ -235,6 +247,7 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     value["state"] = serde_json::from_str(&r.get::<_, String>(8)?)?;
     if user.is_some() {
         value["token"] = json!(r.get::<_, Option<String>>(9)?);
+        value["destinations"] = crate::products::destinations(conn, key)?;
         if let Some((host, server, _)) = crate::cloud::deployment(conn, key)? {
             value["guestOrigin"] = json!(host);
             value["serverEnabled"] = json!(!server.is_empty());
