@@ -127,3 +127,30 @@ test('workspace and channel limits refuse privately and never call the backend',
   assert.equal(s.log[0].arg.response_type, 'ephemeral');
   assert.ok(!JSON.stringify(s.log).includes('PAIR-1'));
 });
+
+test('private pilot keeps an approved link in the requester’s ephemeral card across a Bolt restart', async () => {
+  const {createReceiver} = await import('./bolt-receiver.js');
+  const {bridge,calls}=bridgeWith(p=>({body:{
+    requestId:p.requestId, title:'Poll', message:'Ready', status:p.op==='plan'?'pending':'live',
+    ...(p.op==='plan'?{}:{url:'https://run.example/a/test'})
+  }}));
+  const opts = {config:{team:'TSYNTH',channel:'DSELF',privateUser:'UOWNER'},bridge,user:'UOWNER'};
+  const first=createReceiver(opts);
+  await first.command('poll', 'UOTHER');
+  await first.command('poll','UOWNER','CROOM');
+  await first.mention('Ev1','create public poll');
+  assert.equal(calls.length,0);
+  assert.equal(first.links.length,0);
+  await first.command('poll');
+  const approve=buttons(first.messages.at(-1)).find(b=>b.action_id===ACTIONS.approve);
+  const next=createReceiver(opts);
+  await next.click(approve,'UOTHER');
+  await next.click(approve,'UOWNER','CROOM');
+  assert.deepEqual(calls.map(c=>c.payload.op),['plan']);
+  await next.click(approve);
+  assert.deepEqual(calls.map(c=>c.payload.op),['plan','approve']);
+  const result=next.messages.at(-1);
+  assert.equal(result.response_type,'ephemeral');
+  assert.equal(buttons(result).find(b=>b.action_id===ACTIONS.open).url,'https://run.example/a/test');
+  assert.equal(next.links.length,0);
+});

@@ -54,10 +54,44 @@ import "./studio.css";
 
 const providers = {
   nexus: "Nexus Auto",
-  fireworks: "Fireworks",
-  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  gemini: "Google Gemini",
   anthropic: "Anthropic",
+  openai: "OpenAI",
+  vercel: "Vercel AI Gateway",
+  fireworks: "Fireworks",
+} satisfies Record<ProviderConfig["provider"], string>;
+
+const models = {
+  openrouter: {
+    example: "deepseek/deepseek-v4.1-flash",
+    catalog: "https://openrouter.ai/models",
+  },
+  gemini: {
+    example: "gemini-4-hydrogen",
+    catalog: "https://ai.google.dev/gemini-api/docs/models",
+  },
+  anthropic: {
+    example: "claude-sonnet-5-5",
+    catalog: "https://platform.claude.com/docs/en/about-claude/models/overview",
+  },
+  openai: {
+    example: "gpt-6.3-astra",
+    catalog: "https://developers.openai.com/api/docs/models",
+  },
+  vercel: {
+    example: "anthropic/claude-opus-5",
+    catalog: "https://vercel.com/ai-gateway/models",
+  },
+  fireworks: {
+    example: "accounts/fireworks/models/glm-5p3-flash",
+    catalog: "https://fireworks.ai/models",
+  },
 };
+
+function emptyProvider(enabled: boolean): ProviderConfig {
+  return { provider: enabled ? "nexus" : "openrouter", model: "", key: "" };
+}
 const skills: {
   title: string;
   html: string;
@@ -169,100 +203,136 @@ export function Providers({
   enabled: boolean;
   apply: (c: ProviderConfig) => void;
 }) {
-  const [config, update] = useState(current);
-  const host = config.provider === "nexus";
+  const [config, update] = useState(() =>
+    current.provider === "nexus" && !enabled ? emptyProvider(false) : current,
+  );
+  const details = config.provider === "nexus" ? null : models[config.provider];
+  const name = providers[config.provider];
+  const model = config.model.trim();
+  const key = config.key.trim();
+  const modelError =
+    model && !/^[a-zA-Z0-9_./:-]+$/.test(model)
+      ? "Copy the exact model ID without spaces."
+      : model && config.provider === "vercel" && !model.includes("/")
+        ? "Include the provider name before the slash."
+        : "";
+  const keyError =
+    key && !/^[!-~]+$/.test(key)
+      ? "Paste just the key, without spaces or an authorization prefix."
+      : "";
+  const ready = details
+    ? !!(key && model && !keyError && !modelError)
+    : enabled;
+
   return (
     <form
       className="provider-config"
-      onSubmit={(e) => {
-        e.preventDefault();
-        apply({
-          ...config,
-          key: config.key.trim(),
-          model: config.model.trim(),
-        });
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (ready) apply({ provider: config.provider, model, key });
       }}
     >
       <p>
-        Choose the model for custom apps. Reopening a saved app uses no model
+        Choose a model to build and edit apps. Reusing a skill costs no model
         tokens.
       </p>
       <label>
         Provider
         <select
           value={config.provider}
-          onChange={(e) => {
-            const provider = e.target.value as ProviderConfig["provider"];
-            update({
-              provider,
-              model: provider === "fireworks" ? "auto" : "",
-              key: "",
-            });
+          onChange={(event) => {
+            const provider = event.target.value as ProviderConfig["provider"];
+            update({ provider, model: "", key: "" });
           }}
         >
-          {Object.entries(providers).map(([key, name]) => (
-            <option key={key} value={key}>
-              {name}
-            </option>
-          ))}
+          {Object.entries(providers).map(([id, label]) =>
+            id === "nexus" && !enabled ? null : (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ),
+          )}
         </select>
       </label>
-      {host ? (
-        <p>
-          {enabled
-            ? "Uses the server’s Fireworks account. Generation is capped by the host."
-            : "The host has no Nexus key. Choose a different provider or open a skill."}
-        </p>
-      ) : (
-        <>
-          <label>
-            Model ID
+      {details ? (
+        <div key={config.provider}>
+          <div className="provider-field">
+            <div className="provider-caption">
+              <label htmlFor="untl-provider-model">Model ID</label>
+              <a
+                className="u-link"
+                href={details.catalog}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Browse models <ExternalLink size={13} />
+              </a>
+            </div>
             <input
+              id="untl-provider-model"
               required
               maxLength={140}
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
               value={config.model}
-              placeholder="Copy the model ID from your provider"
+              placeholder={details.example}
+              aria-invalid={!!modelError}
+              aria-describedby={modelError ? "provider-model-error" : undefined}
               onChange={(e) => update({ ...config, model: e.target.value })}
             />
-          </label>
+            {modelError && (
+              <p role="alert" id="provider-model-error">
+                {modelError}
+              </p>
+            )}
+          </div>
           <label>
             API key
             <input
               type="password"
               autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
               maxLength={1024}
               value={config.key}
               onChange={(e) => update({ ...config, key: e.target.value })}
               required
-              placeholder={"Your " + providers[config.provider] + " API key"}
+              aria-invalid={!!keyError}
+              aria-describedby={
+                keyError ? "provider-key-error" : "provider-privacy"
+              }
+              placeholder={"Your " + name + " API key"}
             />
           </label>
-          <p>
-            This key applies to custom apps. Guided workflows use their own
-            planner. This tab keeps the key in memory. Untl forwards it to{" "}
-            {providers[config.provider]} through the private server only when
-            generating or revising. Refresh or sign out to clear it. Your
-            provider may charge for these calls.
+          {keyError && (
+            <p role="alert" id="provider-key-error">
+              {keyError}
+            </p>
+          )}
+          <p id="provider-privacy">
+            Untl keeps one key in this tab until you refresh or sign out. When
+            you generate, revise or repair, Untl’s server forwards your key to{" "}
+            {name}. Provider charges may apply.
           </p>
-        </>
+        </div>
+      ) : (
+        <p>
+          Generation uses the host’s Fireworks account and its usage allowance.
+        </p>
       )}
       <div className="u-row">
         {current.key && (
           <button
             type="button"
             className="u-link"
-            onClick={() => apply({ provider: "nexus", key: "", model: "" })}
+            onClick={() => apply(emptyProvider(enabled))}
           >
             Forget key
           </button>
         )}
-        <button
-          className="u-primary"
-          disabled={
-            host ? !enabled : !config.key.trim() || !config.model.trim()
-          }
-        >
-          Use {providers[config.provider]}
+        <button className="u-primary" disabled={!ready}>
+          Use {name}
         </button>
       </div>
     </form>
@@ -381,8 +451,11 @@ export function Studio({
   const input = useRef<HTMLTextAreaElement>(null);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
-  const providerLabel =
-    config.provider === "nexus" ? active : active + " · Your key";
+  const needsKey =
+    config.provider === "nexus"
+      ? !context.enabled
+      : !config.key || !config.model;
+  const providerLabel = needsKey ? "Add API key" : active;
   const choose = () => {
     pick(selection);
     open("scope");
@@ -411,6 +484,7 @@ export function Studio({
     <button
       type="button"
       className="studio-provider"
+      title={needsKey ? "Choose a provider and model" : config.model || active}
       disabled={!!busy}
       onClick={configure}
     >
@@ -443,7 +517,7 @@ export function Studio({
   async function build(repair = false) {
     const text = (repair ? fault : draft ? revision : prompt).trim();
     if (!text || busy) return;
-    if (config.provider === "nexus" && !context.enabled) {
+    if (needsKey) {
       configure();
       return;
     }
@@ -543,7 +617,11 @@ export function Studio({
           </div>
           <div className="composehint" role="status">
             {busy ||
-              "Only your request and approved schema go to the model. Rows stay here."}
+              (needsKey
+                ? "Add a model key to generate an app, or start with a skill below."
+                : config.key
+                  ? `${config.model} uses your ${active} key. Rows stay in Untl.`
+                  : "Only your request and approved schema go to the model. Rows stay here.")}
           </div>
           <div className="u-row">
             <h3>Start from a skill</h3>
@@ -718,15 +796,16 @@ export function Studio({
           {fault && (
             <div className="studio-line studio-warning">
               <span>
-                Repair sends the code and error location to {active}. No row
-                values are sent.
+                {needsKey
+                  ? "Choose a model to repair the app."
+                  : `Repair sends the code and error location to ${active}.`}
               </span>
               <button
                 className="u-link"
                 disabled={!!busy}
                 onClick={() => void build(true)}
               >
-                Repair with {active}
+                {needsKey ? "Add API key" : `Repair with ${active}`}
               </button>
             </div>
           )}

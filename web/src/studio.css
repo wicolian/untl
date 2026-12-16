@@ -83,7 +83,7 @@
   font-weight: 520;
   margin: 18px 0;
 }
-.provider-config label input,
+.provider-config input,
 .provider-config select,
 .studio-modal label input,
 .studio-revise input {
@@ -104,6 +104,35 @@
   line-height: 1.6;
   color: var(--body);
   font-size: 13px;
+}
+.provider-config .provider-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.provider-config .provider-caption label {
+  margin: 0;
+}
+.provider-config .provider-caption a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.provider-config .provider-field input {
+  font-family: "Geist Mono", monospace;
+  font-size: 13px;
+}
+.provider-config input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.provider-config p[role="alert"] {
+  color: var(--danger);
+  margin: 8px 0;
+}
+.provider-config .u-row {
+  flex-wrap: wrap;
 }
 .provider-config .u-row,
 .studio-footer {
@@ -348,6 +377,15 @@
   vertical-align: middle;
 }
 @media (max-width: 760px) {
+  .provider-config input,
+  .provider-config select,
+  .provider-config .provider-field input {
+    min-height: 56px;
+    font-size: 16px;
+  }
+  .provider-config .u-row button {
+    min-height: 56px;
+  }
   .studio-stage:has(.studio-draft),
   .studio-stage:has(.studio-run) {
     width: calc(100% - 28px);

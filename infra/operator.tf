@@ -1,0 +1,91 @@
+variable "operator_archive" {
+  type        = string
+  description = "Path to the packaged hosted operator. This bundle has no license or private signing material."
+}
+
+locals { operator = "untl-studio-v1" }
+
+resource "aws_dynamodb_table" "studio" {
+  on_demand_throughput {
+    max_read_request_units  = 1000
+    max_write_request_units = 2000
+  }
+  name         = local.operator
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "id"
+  attribute {
+    name = "id"
+    type = "S"
+  }
+  ttl {
+    attribute_name = "purgeAt"
+    enabled        = true
+  }
+  lifecycle { prevent_destroy = true }
+}
+
+resource "aws_iam_role" "studio" {
+  permissions_boundary = "arn:aws:iam::${var.account}:policy/KoushikBoxUsEast1"
+  name                 = local.operator
+  assume_role_policy   = aws_iam_role.runtime.assume_role_policy
+}
+resource "aws_cloudwatch_log_group" "studio" {
+  name              = "/aws/lambda/${local.operator}"
+  retention_in_days = 7
+}
+resource "aws_iam_role_policy" "studio" {
+  name = "untl-studio-state"
+  role = aws_iam_role.studio.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Effect = "Allow", Resource = aws_dynamodb_table.studio.arn },
+      { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.studio.arn}:*" },
+      { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = aws_lambda_function.runtime.arn }
+    ]
+  })
+}
+resource "aws_lambda_function" "studio" {
+  filename                       = var.operator_archive
+  source_code_hash               = filebase64sha256(var.operator_archive)
+  function_name                  = local.operator
+  role                           = aws_iam_role.studio.arn
+  handler                        = "index.handler"
+  architectures                  = ["arm64"]
+  runtime                        = "nodejs22.x"
+  timeout                        = 125
+  memory_size                    = 1024
+  reserved_concurrent_executions = 6
+  environment {
+    variables = {
+      UNTL_WORKSPACES   = aws_dynamodb_table.studio.name
+      UNTL_GUEST_ORIGIN = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
+    }
+  }
+  depends_on = [aws_iam_role_policy.studio]
+}
+resource "aws_apigatewayv2_integration" "studio" {
+  api_id                 = aws_apigatewayv2_api.guest.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.studio.invoke_arn
+  payload_format_version = "2.0"
+  timeout_milliseconds   = 30000
+}
+resource "aws_lambda_permission" "studio" {
+  statement_id  = "StudioApiInvoke"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.studio.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.guest.execution_arn}/*/*"
+}
+resource "aws_apigatewayv2_route" "share" {
+  api_id    = aws_apigatewayv2_api.guest.id
+  route_key = "ANY /api/share/{proxy+}"
+  target    = "integrations/${aws_apigatewayv2_integration.guest.id}"
+}
+resource "aws_apigatewayv2_route" "studio" {
+  api_id     = aws_apigatewayv2_api.guest.id
+  route_key  = "ANY /api/{proxy+}"
+  target     = "integrations/${aws_apigatewayv2_integration.studio.id}"
+  depends_on = [aws_lambda_permission.studio, aws_apigatewayv2_route.share]
+}

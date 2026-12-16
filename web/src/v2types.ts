@@ -65,7 +65,11 @@ export type ActionResult = {
   output: unknown;
   state: SharedState;
 };
-export type SlackStatus = { available: boolean; linked: boolean };
+export type SlackStatus = {
+  private?: boolean;
+  available: boolean;
+  linked: boolean;
+};
 export type SlackPairing = { code: string; expiresAt: number };
 export type WorkspaceData = ContextData & {
   apps: AppSummary[];
@@ -75,7 +79,14 @@ export type WorkspaceData = ContextData & {
   slack?: SlackStatus;
 };
 export type ProviderConfig = {
-  provider: "nexus" | "anthropic" | "openai" | "fireworks";
+  provider:
+    | "nexus"
+    | "anthropic"
+    | "openai"
+    | "fireworks"
+    | "gemini"
+    | "openrouter"
+    | "vercel";
   model: string;
   key: string;
 };

@@ -28,7 +28,12 @@ export function readConfig(env = process.env) {
     throw new ConfigError('UNTL_BRIDGE_URL must use https, or http on 127.0.0.1 / localhost.');
   }
 
+  const privateUser = env.UNTL_SLACK_PRIVATE_USER?.trim();
+  if (privateUser && (!env.UNTL_SLACK_TEAM?.trim() || !env.UNTL_SLACK_CHANNEL?.trim().startsWith('D'))) {
+    throw new ConfigError('Private Slack mode requires a workspace and a direct message channel.');
+  }
   return {
+    ...(privateUser ? {privateUser} : {}),
     bridgeUrl: bridgeUrl.toString(),
     bridgeKey,
     team: (env.UNTL_SLACK_TEAM ?? '').trim() || null,

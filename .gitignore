@@ -23,3 +23,5 @@
 **/.slack/apps*.json
 **/.slack/.env*
 **/crash.log
+
+*.license

@@ -2,7 +2,7 @@
 // Slack itself is a recording fake. Never connects to a Slack workspace.
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes } from "node:crypto";
-import { createHandlers } from "./src/handlers.js";
+import { createReceiver } from "./tests/bolt-receiver.js";
 import { createBridge } from "./src/bridge.js";
 import { ACTIONS } from "./src/blocks.js";
 import { readConfig } from "./src/config.js";
@@ -11,7 +11,9 @@ if (process.argv[2] !== "--live-aws")
   throw Error("Pass --live-aws to deploy two short-lived synthetic apps.");
 const config = readConfig();
 config.team ||= "TSYNTHETIC";
-config.channel ||= "CSYNTHETIC";
+config.channel ||= "DSYNTHETIC";
+if (config.privateUser)
+  throw Error("Use a separate synthetic bridge, never the live user.");
 const operator = new URL(process.env.UNTL_SMOKE_OPERATOR);
 if (
   operator.protocol !== "https:" &&
@@ -19,8 +21,7 @@ if (
 )
   throw Error("Use a private HTTPS operator.");
 const base = operator.origin;
-const uid = "USIM" + randomBytes(5).toString("hex").toUpperCase(),
-  rid = "E" + randomUUID();
+const uid = "USIM" + randomBytes(5).toString("hex").toUpperCase();
 
 let cookie;
 async function owner(path, body) {
@@ -40,35 +41,12 @@ async function owner(path, body) {
   return data;
 }
 const bridge = createBridge(config);
-const messages = [],
-  links = [];
-const handlers = createHandlers({
-  bridge,
-  config,
-  logger: {
-    info: () => {},
-    warn: (_, d) => console.log("warning", d?.kind, d?.http),
-  },
-});
-const ack = async () => {},
-  respond = async (m) => messages.push(m);
-const client = {
-  chat: {
-    postMessage: async (m) => {
-      links.push(m);
-      return { ts: "1.2" };
-    },
-    postEphemeral: respond,
-    update: respond,
-  },
-};
-const body = { team: { id: config.team }, user: { id: uid } };
+const opts = { config: { ...config, privateUser: uid }, bridge, user: uid };
+let bolt = createReceiver(opts);
 const action = (card, id) =>
   card?.blocks
     ?.flatMap((b) => b.elements || [])
     .find((e) => e.action_id === id);
-const call = (method, button) =>
-  handlers[method]({ ack, body, action: button, respond, client });
 await owner("signup", {
   name: "QA",
   email: randomUUID() + "@example.test",
@@ -109,37 +87,22 @@ const skill = {
 };
 await owner("skills", skill);
 const { code } = await owner("slack/pair", { selection });
-await handlers.onCommand({
-  command: {
-    team_id: config.team,
-    user_id: uid,
-    channel_id: config.channel,
-    text: "link " + code,
-  },
-  ack,
-  respond,
-});
+await bolt.command("link " + code);
 assert((await owner("context")).slack.linked);
 console.log("Slack pairing via command verified.");
 const prompt = 'use skill "Stock check" for 5 minutes';
-await handlers.onMention({
-  event: {
-    user: uid,
-    channel: config.channel,
-    text: "<@UUNTL> create " + prompt,
-    ts: "1.1",
-  },
-  body: { team_id: config.team, event_id: rid },
-  client,
-});
-const approval = action(messages.at(-1), ACTIONS.approve);
+await bolt.command(prompt);
+const approval = action(bolt.messages.at(-1), ACTIONS.approve);
 assert(approval, "plan did not return approval button");
 assert.equal((await owner("context")).apps.length, 0);
-await call("onApprove", approval);
-const card = messages.at(-1);
+assert.equal(bolt.links.length, 0);
+bolt = createReceiver(opts);
+await bolt.click(approval);
+const card = bolt.messages.at(-1);
 const url = action(card, ACTIONS.open)?.url;
 assert(url, "no open button");
-assert.equal(links.length, 2);
+assert.equal(card.response_type, "ephemeral");
+assert.equal(bolt.links.length, 0);
 const close = action(card, ACTIONS.close);
 const web = new URL(url);
 const path = web.origin + web.pathname.replace("/a/", "/api/share/");
@@ -150,7 +113,7 @@ console.log(
   "AWS guest",
   info.status,
   "link posts to stub:",
-  links.length - 1,
+  bolt.links.length,
   "server",
   data.serverEnabled,
 );
@@ -174,8 +137,8 @@ assert.equal(saved.guestOrigin, web.origin);
     res.output,
   );
 }
-await call("onStatus", action(card, ACTIONS.status));
-await call("onClose", close);
+await bolt.click(action(card, ACTIONS.status));
+await bolt.click(close);
 const revoked = await fetch(path);
 const closed = await owner("apps/" + id);
 console.log(

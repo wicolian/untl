@@ -1,8 +1,10 @@
 # Untl on AWS
 
-The private Linux operator holds accounts, approved snapshots, generated source, Slack bindings and the results archive. Keep it behind an authenticated proxy. Only temporary guest pages and their data and action routes go to the internet. Do not expose the operator to make Slack work. Bolt uses outbound Socket Mode.
+The private Linux operator or [hosted Studio](../operator/README.md) holds accounts, approved snapshots, generated source, Slack bindings and the results archive. Keep it behind an authenticated proxy. The hosted stack separates the workspace and guest APIs. Do not expose the operator to make Slack work. Bolt uses outbound Socket Mode.
 
 ## Isolated stack
+
+For the Untl deployment, supply the existing public hosted zone ID in `TF_VAR_guest_zone_id`. This adds app, demo and run subdomains. No apex records change. Omit it on unrelated test accounts.
 
 This Terraform root owns one stack per AWS account in us-east-1. It uses separate local state, a dedicated Lambda execution role, HTTP API, log group, and on-demand DynamoDB table. It references an existing account permission boundary named `KoushikBoxUsEast1`. In another account use its approved boundary in the role resource. No other project state is read. Never initialize against a shared state path or import another project's resources. The table is protected against accidental destruction.
 
@@ -12,6 +14,9 @@ Build the web bundle and archive from the same revision. Use a dedicated AWS pro
 umask 077
 (cd web && npm ci && npm run build)
 (cd runtime && npm ci --ignore-scripts && npm test && npm run package)
+cargo build --locked --target aarch64-unknown-linux-musl
+python3 operator/package.py
+export TF_VAR_operator_archive=/tmp/untl-cloud/operator.zip
 export TF_VAR_archive=/tmp/untl-cloud/runtime.zip
 state_dir="$HOME/.local/share/untl/terraform"
 mkdir -p "$state_dir"

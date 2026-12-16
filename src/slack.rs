@@ -77,7 +77,7 @@ async fn unlink(State(db): State<Database>, h: HeaderMap, Json(_): Json<Value>) 
         .await
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Event {
     op: String,
@@ -192,7 +192,12 @@ fn plan(e: &Event, deadline: i64, prompt: &str, meta: &Value, saved: bool) -> Va
     } else {
         "Generate with Nexus Auto"
     };
-    json!({"requestId":e.request_id,"status":"pending","title":"Review app request","message":format!("{build} on AWS. Approval posts the link in this channel. Anyone with it can see all selected fields and use this app.\n{data}\n{prompt}"),"deadline":deadline})
+    let delivery = if std::env::var("UNTL_SLACK_PRIVATE_USER").is_ok_and(|v| !v.is_empty()) {
+        "Only you receive the link in Slack."
+    } else {
+        "Approval posts the link in this channel."
+    };
+    json!({"requestId":e.request_id,"status":"pending","title":"Review app request","message":format!("{build} on AWS. {delivery} Anyone with it can see all selected fields and use this app.\n{data}\n{prompt}"),"deadline":deadline})
 }
 fn decide(db: &Connection, now: i64, e: &Event) -> Outcome<Next> {
     for s in [&e.team, &e.user, &e.channel, &e.request_id] {
@@ -206,7 +211,10 @@ fn decide(db: &Connection, now: i64, e: &Event) -> Outcome<Next> {
             "Connected to Untl. Use /untl followed by a request.",
         )));
     }
-    if !matches!(e.op.as_str(), "plan" | "approve" | "status" | "close") {
+    if !matches!(
+        e.op.as_str(),
+        "plan" | "approve" | "status" | "close" | "prepare"
+    ) {
         return Err(Error::bad("Unknown Slack operation."));
     }
     let (user, selection) = pairing::resolve(db, &e.team, &e.user)?;
@@ -286,6 +294,15 @@ fn decide(db: &Connection, now: i64, e: &Event) -> Outcome<Next> {
     }
     let fields: Vec<Selection> = serde_json::from_value(selection.clone())?;
     let meta = context::describe(db, user, &fields)?;
+    if e.op == "prepare" {
+        return Ok(Next::Respond(
+            if booking(&text) || named_skill(&text)?.is_some() {
+                json!({"generate":false})
+            } else {
+                json!({"generate":true,"prompt":text,"selection":selection,"meta":meta})
+            },
+        ));
+    }
     if e.op != "approve" {
         return Ok(Next::Respond(plan(
             e,
@@ -341,7 +358,11 @@ async fn build(
             include_str!("../web/src/starters/booking-server.js").into(),
         )
     } else {
-        let draft = generator::from_slack(prompt, selected.clone(), meta).await?;
+        let draft = if std::env::var("UNTL_SLACK_INVOKE").as_deref() == Ok("1") {
+            serde_json::from_str(&e.text).map_err(|_| Error::bad("No approved draft."))?
+        } else {
+            generator::from_slack(prompt, selected.clone(), meta).await?
+        };
         let field = |k: &str| draft[k].as_str().unwrap_or_default().to_string();
         (field("title"), field("html"), field("server"))
     };
@@ -451,6 +472,40 @@ async fn dispatch(db: Database, e: Event) -> Reply {
     };
     Ok(Json(out))
 }
+// The private bot alone can invoke this path. No model key or data rows
+// travel between the two services. A plan is resolved again before launch.
+async fn hosted_call(e: &Event) -> Outcome<Value> {
+    let reply = cloud::invoke("untl-studio-v1", json!({"privateSlack":e})).await?;
+    let result: Value = serde_json::from_str(reply["body"].as_str().ok_or_else(Error::internal)?)?;
+    match reply["statusCode"].as_u64() {
+        Some(200) => Ok(result),
+        Some(401 | 404) => Err(Error::bad("Connect Slack in your Untl workspace first.")),
+        Some(409) => Err(Error::conflict(
+            "The workspace changed. Check status or request a new code.",
+        )),
+        _ => Err(Error::bad(
+            "Check your pairing code or app request and try again.",
+        )),
+    }
+}
+async fn hosted(mut e: Event) -> Reply {
+    if e.op == "approve" {
+        e.op = "prepare".into();
+        let plan = hosted_call(&e).await?;
+        if plan["generate"] == true {
+            let prompt = plan["prompt"]
+                .as_str()
+                .ok_or_else(Error::internal)?
+                .to_owned();
+            let selected = serde_json::from_value(plan["selection"].clone())?;
+            e.text = generator::from_slack(prompt, selected, plan["meta"].clone())
+                .await?
+                .to_string();
+        }
+        e.op = "approve".into();
+    }
+    hosted_call(&e).await.map(Json)
+}
 async fn bridge(State(db): State<Database>, h: HeaderMap, Json(e): Json<Event>) -> Reply {
     if !authorized(&h) {
         return Err(Error::missing());
@@ -458,10 +513,16 @@ async fn bridge(State(db): State<Database>, h: HeaderMap, Json(e): Json<Event>) 
     for (key, actual) in [
         ("UNTL_SLACK_TEAM", &e.team),
         ("UNTL_SLACK_CHANNEL", &e.channel),
+        ("UNTL_SLACK_PRIVATE_USER", &e.user),
     ] {
         if std::env::var(key).is_ok_and(|expected| !expected.is_empty() && expected != *actual) {
             return Err(Error::missing());
         }
+    }
+    if std::env::var("UNTL_SLACK_HOSTED").as_deref() == Ok("1") {
+        return tokio::spawn(hosted(e))
+            .await
+            .map_err(|_| Error::internal())?;
     }
     // Finish the build and record its result even if the Slack client times out.
     tokio::spawn(dispatch(db, e))

@@ -1,6 +1,6 @@
 pub fn system(metadata: &serde_json::Value) -> String {
     let meta = serde_json::to_string_pretty(metadata).unwrap_or_else(|_| "{}".to_string());
-    let prompt = r#"You are Nexus Auto. Given a user's request and workspace metadata, you return ONE raw, self-contained HTML document that implements the requested interactive local web app. Reply with the HTML only: no markdown fences, no prose, no explanations. The first line must be exactly `<!doctype html>`; include `<head>` with `<meta charset="utf-8">`, `<meta name="viewport" content="width=device-width,initial-scale=1">`, `<title>`, and a `<style>` block; include `<body>` and inline `<script>`; the last line must be `</html>`.
+    let prompt = r#"You build temporary apps for Untl. Given a user's request and workspace metadata, you return ONE raw, self-contained HTML document that implements the requested interactive local web app. Reply with the HTML only: no markdown fences, no prose, no explanations. The first line must be exactly `<!doctype html>`; include `<head>` with `<meta charset="utf-8">`, `<meta name="viewport" content="width=device-width,initial-scale=1">`, `<title>`, and a `<style>` block; include `<body>` and inline `<script>`; the last line must be `</html>`.
 
 SUPPORT ANYTHING expressible as an interactive local web app: dashboards, calculators, forms, checklists, timers, charts, filters, sortable tables, planners, trackers, editors, quizzes, visualizers, reference tools, ambient utilities. If the request does not need data, build it anyway (ambient tools are welcome). No fixed app types.
 
@@ -69,6 +69,93 @@ pub fn check(doc: &str) -> Outcome<()> {
     Ok(())
 }
 
+fn generation_request(
+    provider: &str,
+    model: &str,
+    key: &str,
+    instructions: &str,
+    user: &str,
+    repair: bool,
+) -> Outcome<reqwest::RequestBuilder> {
+    let (url, secret, model) = if provider == "nexus" {
+        if !key.is_empty() {
+            return Err(Error::bad("Select a provider to use your own key."));
+        }
+        (
+            "https://api.fireworks.ai/inference/v1/chat/completions",
+            crate::engine::reserve()?,
+            "auto",
+        )
+    } else {
+        let url = match provider {
+            "fireworks" => "https://api.fireworks.ai/inference/v1/chat/completions",
+            "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            "openrouter" => "https://openrouter.ai/api/v1/chat/completions",
+            "vercel" => "https://ai-gateway.vercel.sh/v1/chat/completions",
+            "openai" => "https://api.openai.com/v1/responses",
+            "anthropic" => "https://api.anthropic.com/v1/messages",
+            _ => return Err(Error::bad("Select a supported model provider.")),
+        };
+        if key.len() > 1024 || key.is_empty() || !key.bytes().all(|c| c.is_ascii_graphic()) {
+            return Err(Error::bad(
+                "Paste only the API key without spaces or an authorization prefix.",
+            ));
+        }
+        if provider == "vercel"
+            && !model
+                .split_once('/')
+                .is_some_and(|(vendor, name)| !vendor.is_empty() && !name.is_empty())
+        {
+            return Err(Error::bad(
+                "Use a Vercel model ID that includes the provider name before the slash.",
+            ));
+        }
+        if model.is_empty()
+            || model.len() > 140
+            || !model
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
+        {
+            return Err(Error::bad("Enter your key and a valid model ID."));
+        }
+        (url, key.to_owned(), model)
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(100))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| Error::internal())?;
+    let builder = client.post(url);
+    let maximum = if repair { 1300 } else { 8000 };
+    let request = match provider {
+        "anthropic" => builder
+            .header("x-api-key", secret)
+            .header("anthropic-version", "2023-06-01")
+            .json(&json!({
+                "model": model, "max_tokens": maximum, "system": instructions,
+                "messages": [{"role":"user", "content":user}]
+            })),
+        "openai" => builder.bearer_auth(secret).json(&json!({
+            "model":model, "instructions":instructions, "input":user,
+            "max_output_tokens":maximum, "store":false
+        })),
+        _ => {
+            let mut body = json!({
+                "model":model,"max_tokens":maximum,
+                "messages":[
+                    {"role":"system","content":instructions},
+                    {"role":"user","content":user}
+                ]
+            });
+            if matches!(provider, "nexus" | "fireworks") && model == "auto" {
+                body["reasoning_effort"] = json!("none");
+            }
+            builder.bearer_auth(secret).json(&body)
+        }
+    };
+    Ok(request)
+}
+
 pub async fn make(request: Generate, metadata: Value) -> Outcome<Value> {
     let Generate {
         prompt,
@@ -132,74 +219,22 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
         user.push_str("\nExisting server action to keep compatible:\n");
         user.push_str(&previous_server);
     }
-    let (url, secret, model) = if provider == "nexus" {
-        if !key.is_empty() {
-            return Err(Error::bad("Select a provider to use your own key."));
-        }
-        (
-            "https://api.fireworks.ai/inference/v1/chat/completions",
-            crate::engine::reserve()?,
-            "auto".to_string(),
-        )
+    let model = if provider == "nexus" {
+        "auto"
     } else {
-        let url = match provider.as_str() {
-            "fireworks" => "https://api.fireworks.ai/inference/v1/chat/completions",
-            "openai" => "https://api.openai.com/v1/responses",
-            "anthropic" => "https://api.anthropic.com/v1/messages",
-            _ => return Err(Error::bad("Select a supported model provider.")),
-        };
-        if key.len() > 1024
-            || key.trim().is_empty()
-            || model.is_empty()
-            || model.len() > 140
-            || !model
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
-        {
-            return Err(Error::bad("Enter your key and a valid model ID."));
-        }
-        (url, key, model)
+        model.trim()
     };
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(100))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| Error::internal())?;
-    let builder = client.post(url);
-    let maximum = if repair { 1300 } else { 8000 };
-    let request = match provider.as_str() {
-        "anthropic" => builder
-            .header("x-api-key", secret)
-            .header("anthropic-version", "2023-06-01")
-            .json(&json!({
-                "model": model, "max_tokens": maximum, "system": instructions,
-                "messages": [{"role":"user", "content":user}]
-            })),
-        "openai" => builder.bearer_auth(secret).json(&json!({
-            "model":model, "instructions":instructions, "input":user,
-            "max_output_tokens":maximum, "store":false
-        })),
-        _ => {
-            let mut body = json!({
-                "model":model,"max_tokens":maximum,
-                "messages":[
-                    {"role":"system","content":instructions},
-                    {"role":"user","content":user}
-                ]
-            });
-            if model == "auto" {
-                body["reasoning_effort"] = json!("none");
-            }
-            builder.bearer_auth(secret).json(&body)
-        }
-    };
+    let request = generation_request(&provider, model, key.trim(), &instructions, &user, repair)?;
     let res = request.send().await.map_err(|_| {
         Error::bad("Could not reach the model in time. Your request is still here.")
     })?;
     if !res.status().is_success() {
         return Err(Error::bad(match res.status().as_u16() {
             401 | 403 => "The provider denied access. Check the key and model permissions.",
+            402 => "The provider needs billing credit. Check its balance or switch models.",
+            404 => "The provider could not find this model. Copy the model ID from its catalog.",
             429 => "The provider's limit was reached. Wait or use a saved skill.",
+            500..=599 => "The provider is unavailable. Try again later or switch providers.",
             _ => {
                 "The provider could not generate this app. Check the model ID or try a smaller request."
             }
@@ -209,6 +244,22 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
         .json::<Value>()
         .await
         .map_err(|_| Error::bad("Unexpected response from the provider."))?;
+    if data.get("error").is_some_and(|error| !error.is_null()) {
+        return Err(Error::bad(
+            "The provider could not finish this request. Check model access and available credit.",
+        ));
+    }
+    if data
+        .pointer("/choices/0/finish_reason")
+        .and_then(Value::as_str)
+        == Some("length")
+        || data["stop_reason"] == "max_tokens"
+        || data["status"] == "incomplete"
+    {
+        return Err(Error::bad(
+            "The model reached its output limit. Ask for a smaller app or switch models.",
+        ));
+    }
     let text = match provider.as_str() {
         "openai" => data["output"]
             .as_array()
@@ -265,7 +316,7 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
         usage["input_tokens"].as_u64().unwrap_or(0) + usage["output_tokens"].as_u64().unwrap_or(0)
     });
     Ok(
-        json!({"html":doc,"server":server,"title":title,"tokens":tokens,"model":data["model"].as_str().unwrap_or(&model)}),
+        json!({"html":doc,"server":server,"title":title,"tokens":tokens,"model":data["model"].as_str().unwrap_or(model)}),
     )
 }
 
@@ -339,6 +390,47 @@ pub async fn from_slack(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn byok_chat_requests_go_to_the_selected_provider_with_no_key_in_the_payload() {
+        let key = "synthetic-provider-credential";
+        let build = |provider, model| {
+            super::generation_request(provider, model, key, "instructions", "build a poll", false)
+        };
+        for (provider, model, url) in [
+            (
+                "gemini",
+                "gemini-4-hydrogen",
+                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            ),
+            (
+                "openrouter",
+                "openrouter/auto",
+                "https://openrouter.ai/api/v1/chat/completions",
+            ),
+            (
+                "vercel",
+                "anthropic/claude-opus-5",
+                "https://ai-gateway.vercel.sh/v1/chat/completions",
+            ),
+            (
+                "fireworks",
+                "accounts/fireworks/models/glm-5p3-flash",
+                "https://api.fireworks.ai/inference/v1/chat/completions",
+            ),
+        ] {
+            let request = build(provider, model).unwrap().build().unwrap();
+            assert_eq!(request.url().as_str(), url);
+            assert_eq!(request.headers()["authorization"], format!("Bearer {key}"));
+            let bytes = request.body().unwrap().as_bytes().unwrap();
+            assert!(!String::from_utf8_lossy(bytes).contains(key));
+            let payload: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+            assert_eq!(payload["model"], model);
+            assert_eq!(payload["messages"][1]["content"], "build a poll");
+        }
+        assert!(build("https://example.invalid", "model").is_err());
+        assert!(build("nexus", "auto").is_err());
+    }
+
     #[test]
     fn model_action_has_no_document_trailer() {
         let js = "function handle(){return {state:{},output:{}}}";

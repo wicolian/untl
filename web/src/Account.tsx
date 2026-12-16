@@ -3,6 +3,8 @@ import { ArrowRight, ArrowUpRight, Moon, Sun } from "lucide-react";
 import { api } from "./api";
 import type { State } from "./types";
 
+export const isDemo = location.hostname === "demo.untl.fyi";
+
 export function Brand() {
   return (
     <span className="brand">
@@ -94,7 +96,7 @@ export function Loom() {
 }
 export function Account({ onReady }: { onReady: (s: State) => void }) {
   const [signing, set] = useState(
-    localStorage.getItem("untl-returning") === "yes",
+    !isDemo && localStorage.getItem("untl-returning") === "yes",
   );
   const [busy, working] = useState(false),
     [error, fail] = useState("");
@@ -106,18 +108,21 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
           <Theme />
         </header>
         <form
+          aria-busy={busy}
           onSubmit={async (e) => {
             e.preventDefault();
             if (busy) return;
             working(true);
             fail("");
-            const fields = Object.fromEntries(new FormData(e.currentTarget));
+            const fields = isDemo
+              ? {}
+              : Object.fromEntries(new FormData(e.currentTarget));
             try {
               const s = await api<State>(
-                signing ? "/api/login" : "/api/signup",
+                isDemo ? "/api/demo" : signing ? "/api/login" : "/api/signup",
                 fields,
               );
-              localStorage.setItem("untl-returning", "yes");
+              if (!isDemo) localStorage.setItem("untl-returning", "yes");
               onReady(s);
             } catch (e) {
               fail((e as Error).message);
@@ -125,73 +130,108 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
             }
           }}
         >
-          <h1>{signing ? "Welcome back" : "Create your workspace"}</h1>
-          <p>
-            {signing
-              ? "Sign in to manage your apps and results."
-              : "Turn a list and a request into an app for your team."}
-          </p>
-          {!signing && (
-            <label>
-              Your name
-              <input
-                name="name"
-                required
-                maxLength={64}
-                autoComplete="name"
-                placeholder="Mira Shah"
-              />
-            </label>
+          {isDemo ? (
+            <>
+              <h1>Try Untl for 24 hours</h1>
+              <p>
+                Start with an empty workspace. Run a skill or use your own model
+                key to build an app.
+              </p>
+              <div className="demo-note">
+                Keep this browser signed in to return. Export your results
+                before the demo ends.
+              </div>
+            </>
+          ) : (
+            <>
+              <h1>{signing ? "Welcome back" : "Create your workspace"}</h1>
+              <p>
+                {signing
+                  ? "Sign in to manage your apps and results."
+                  : "Build an app for your team. Choose when it closes and keep the results."}
+              </p>
+              {!signing && (
+                <label>
+                  Your name
+                  <input
+                    name="name"
+                    required
+                    maxLength={64}
+                    autoComplete="name"
+                  />
+                </label>
+              )}
+              <label>
+                Email
+                <input
+                  name="email"
+                  type="email"
+                  required
+                  maxLength={254}
+                  autoComplete={signing ? "username" : "email"}
+                  placeholder="you@company.com"
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  name="password"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete={signing ? "current-password" : "new-password"}
+                  placeholder={
+                    signing ? "Enter your password" : "At least 8 characters"
+                  }
+                />
+              </label>
+            </>
           )}
-          <label>
-            Email
-            <input
-              name="email"
-              type="email"
-              required
-              autoComplete="email"
-              placeholder="you@company.com"
-            />
-          </label>
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              required
-              minLength={8}
-              autoComplete={signing ? "current-password" : "new-password"}
-              placeholder={
-                signing ? "Enter your password" : "At least 8 characters"
-              }
-            />
-          </label>
           {error && <p role="alert">{error}</p>}
           <button className="u-primary" disabled={busy}>
-            {busy
-              ? "Opening workspace…"
-              : signing
-                ? "Sign in"
-                : "Create workspace"}
-            <ArrowRight size={17} />
+            <span aria-live="polite">
+              {busy
+                ? "Opening workspace…"
+                : isDemo
+                  ? "Start a demo workspace"
+                  : signing
+                    ? "Sign in"
+                    : "Create workspace"}
+            </span>
+            <ArrowRight size={17} aria-hidden />
           </button>
-          <div className="switch">
-            {signing ? "New to Untl?" : "Already have an account?"}{" "}
-            <button
-              type="button"
-              className="u-link"
-              disabled={busy}
-              onClick={() => {
-                set(!signing);
-                fail("");
-              }}
-            >
-              {signing ? "Create a workspace" : "Sign in"}
-            </button>
-          </div>
+          {isDemo ? (
+            <div className="switch">
+              Want your own workspace?{" "}
+              <a className="u-link" href="https://app.untl.fyi/">
+                Create an account
+              </a>
+            </div>
+          ) : (
+            <div className="switch">
+              {signing ? "New to Untl?" : "Already have an account?"}{" "}
+              <button
+                type="button"
+                className="u-link"
+                disabled={busy}
+                onClick={() => {
+                  set(!signing);
+                  fail("");
+                }}
+              >
+                {signing ? "Create a workspace" : "Sign in"}
+              </button>
+            </div>
+          )}
         </form>
         <footer>
-          <span>Private workspace</span>
+          {location.hostname === "app.untl.fyi" ? (
+            <a href="https://demo.untl.fyi/">
+              Try the demo <ArrowUpRight size={13} />
+            </a>
+          ) : (
+            <span>{isDemo ? "Demo workspace" : "Private workspace"}</span>
+          )}
           <a href="https://untl.fyi/" rel="noreferrer" target="_blank">
             About Untl <ArrowUpRight size={13} />
           </a>
@@ -199,17 +239,21 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
       </section>
       <aside className="art">
         <div className="registration">
-          <span>UNTL / 01</span>
-          <span>APPLICATION LIFECYCLE</span>
+          <span>UNTL</span>
+          <span>{isDemo ? "24-HOUR DEMO" : "STUDIO"}</span>
         </div>
         <Loom />
         <section>
           <h2>
-            Temporary apps.
+            {isDemo ? "One day." : "Temporary apps."}
             <br />
-            Lasting results.
+            {isDemo ? "Your own app." : "Lasting results."}
           </h2>
-          <p>Set a deadline. Share a link. Keep the work.</p>
+          <p>
+            {isDemo
+              ? "Try an idea with your team."
+              : "Set a deadline. Share a link. Keep the work."}
+          </p>
         </section>
       </aside>
     </main>

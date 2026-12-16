@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import type { Manifest, Run, State, Source } from "./types";
-import { Account, Brand, Theme } from "./Account";
+import { Account, Brand, Theme, isDemo } from "./Account";
 import { draftManifest, parseManifest } from "./manifest";
 import { importTemplate, exportTemplate } from "./template";
 import { readProposal } from "./planner";
@@ -195,11 +195,19 @@ function Workspace({
     [busy, working] = useState(""),
     [error, fail] = useState("");
   const [dialog, setDialog] = useState<
-      "import" | "source" | "workflow" | "inspect" | "export" | "load" | null
+      | "import"
+      | "source"
+      | "workflow"
+      | "inspect"
+      | "export"
+      | "load"
+      | "leave"
+      | null
     >(null),
     [menu, toggle] = useState(false);
   const [peek, inspect] = useState<Source | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const loadAfterSelection = useRef(false);
   const room = runs.find((r) => r.id === page);
   const source = sources.find(
     (s) => s.id === (page === "plan" ? plan?.sourceId : sid),
@@ -222,6 +230,7 @@ function Workspace({
   }
   useEffect(() => {
     const update = () => {
+      if (location.hash.slice(1) !== "new") loadAfterSelection.current = false;
       show(location.hash.slice(1) || "create");
       setDialog(null);
       toggle(false);
@@ -281,7 +290,25 @@ function Workspace({
     setPlan(null);
     select(s.id);
     go("new");
-    setTimeout(() => input.current?.focus(), 10);
+    if (loadAfterSelection.current) {
+      loadAfterSelection.current = false;
+      setDialog("load");
+    } else {
+      setTimeout(() => input.current?.focus(), 10);
+    }
+  }
+  async function signOut() {
+    if (busy) return;
+    working("Signing out…");
+    try {
+      await api("/api/logout", {});
+      exit();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) exit();
+      else fail(errMsg(e));
+      setDialog(null);
+      working("");
+    }
   }
   async function sample() {
     const existing = sources.find(
@@ -304,6 +331,10 @@ function Workspace({
   }
   async function propose() {
     if (busy || !prompt.trim()) return;
+    if (!source) {
+      setDialog("source");
+      return;
+    }
     if (!structured && prompt.length > 1200) {
       fail("Shorten your request to 1,200 characters.");
       return;
@@ -315,7 +346,7 @@ function Workspace({
     working("Preparing draft…");
     fail("");
     try {
-      const s = source || (await sample());
+      const s = source;
       select(s.id);
       let m: Manifest, via: string;
       if (structured) {
@@ -497,16 +528,12 @@ function Workspace({
           <span>{user.name[0].toUpperCase()}</span>
           <div>
             {user.name}
-            <small>Personal workspace</small>
+            <small>{isDemo ? "24-hour demo" : "Personal workspace"}</small>
           </div>
           <button
             className="u-icon"
             disabled={!!busy}
-            onClick={() => {
-              api("/api/logout", {})
-                .then(exit)
-                .catch((e) => fail(errMsg(e)));
-            }}
+            onClick={() => (isDemo ? setDialog("leave") : void signOut())}
             aria-label="Sign out"
             title="Sign out"
           >
@@ -523,7 +550,7 @@ function Workspace({
           >
             <Menu size={19} />
           </button>
-          <span>Workspace</span>
+          <span>{isDemo ? "Demo workspace" : "Workspace"}</span>
           <ChevronRight size={14} />
           {heading}
           <Theme />
@@ -874,7 +901,7 @@ function Workspace({
                     className="sourceBtn"
                   >
                     <Paperclip size={15} />
-                    <span>{source ? source.name : "Sample projects"}</span>
+                    <span>{source ? source.name : "Choose a list"}</span>
                     <ChevronDown size={14} />
                   </button>
                   {structured ? (
@@ -925,7 +952,10 @@ function Workspace({
                 <button
                   className="template-btn"
                   disabled={!!busy}
-                  onClick={() => setDialog("load")}
+                  onClick={() => {
+                    loadAfterSelection.current = !source;
+                    setDialog(source ? "load" : "source");
+                  }}
                 >
                   <Braces size={15} />
                   Import JSON
@@ -983,11 +1013,39 @@ function Workspace({
               inspect: "Source preview",
               export: "Export template",
               load: "Import template",
+              leave: "Leave the demo workspace",
             }[dialog]
           }
-          close={() => setDialog(null)}
+          close={() => {
+            loadAfterSelection.current = false;
+            setDialog(null);
+          }}
         >
-          {dialog === "load" ? (
+          {dialog === "leave" ? (
+            <>
+              <h2>Leave your demo workspace?</h2>
+              <p>
+                You won’t be able to sign back in to this demo. Export any
+                results you want to keep before signing out.
+              </p>
+              <div className="demo-actions">
+                <button
+                  className="u-link"
+                  disabled={!!busy}
+                  onClick={() => setDialog(null)}
+                >
+                  Keep working
+                </button>
+                <button
+                  className="u-primary"
+                  disabled={!!busy}
+                  onClick={signOut}
+                >
+                  {busy || "Sign out"}
+                </button>
+              </div>
+            </>
+          ) : dialog === "load" ? (
             <LoadTemplate
               source={source}
               onChoose={(raw) => {
@@ -1032,31 +1090,51 @@ function Workspace({
                   .then(() => useSource(s))
                   .catch((e) => fail(errMsg(e)));
               }}
-              onCancel={() => setDialog(null)}
+              onCancel={() => {
+                loadAfterSelection.current = false;
+                setDialog(null);
+              }}
             />
           ) : dialog === "source" ? (
             <>
-              <h2>Choose a source</h2>
+              <h2>
+                {loadAfterSelection.current
+                  ? "Choose a list for your template"
+                  : "Choose a source"}
+              </h2>
               <div className="run-list">
-                <button onClick={() => setDialog("import")}>
+                <button disabled={!!busy} onClick={() => setDialog("import")}>
                   <Plus />
                   Import CSV or paste a list
                 </button>
                 {sources.map((s) => (
-                  <button key={s.id} onClick={() => useSource(s)}>
+                  <button
+                    key={s.id}
+                    disabled={!!busy}
+                    onClick={() => useSource(s)}
+                  >
                     <FileSpreadsheet />
                     <span className="run-name">{s.name}</span>
                     {s.items.length} items
                   </button>
                 ))}
                 <button
-                  onClick={() => {
-                    select("");
-                    setDialog(null);
+                  disabled={!!busy}
+                  onClick={async () => {
+                    working("Adding sample projects…");
+                    try {
+                      useSource(await sample());
+                    } catch (e) {
+                      loadAfterSelection.current = false;
+                      setDialog(null);
+                      fail(errMsg(e));
+                    } finally {
+                      working("");
+                    }
                   }}
                 >
                   <Layers />
-                  Sample projects · 3 items
+                  {busy || "Use three sample projects"}
                 </button>
               </div>
             </>

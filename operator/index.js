@@ -1,0 +1,339 @@
+"use strict";
+// One isolated SQLite workspace per account. Only committed snapshots survive a request.
+const {
+  DynamoDBClient,
+  GetItemCommand,
+  TransactWriteItemsCommand,
+  UpdateItemCommand,
+} = require("@aws-sdk/client-dynamodb");
+const { createHash, randomBytes } = require("node:crypto");
+const { gzipSync, gunzipSync } = require("node:zlib");
+const { execFile } = require("node:child_process");
+const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
+const path = require("node:path");
+const db = new DynamoDBClient({ maxAttempts: 2 }),
+  TableName = process.env.UNTL_WORKSPACES;
+const hash = (s) => createHash("sha256").update(s).digest("hex");
+const nonce = () => randomBytes(32).toString("hex");
+const valid = (s) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+const key = (id) => ({ id: { S: id } });
+const headers = {
+  "content-type": "application/json",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+};
+const error = (statusCode, message) => ({
+  statusCode,
+  headers,
+  body: JSON.stringify({ error: message }),
+});
+const ttl = (at) => (at ? { purgeAt: { N: String(at) } } : {});
+async function get(id) {
+  const r = await db.send(
+    new GetItemCommand({ TableName, Key: key(id), ConsistentRead: true }),
+  );
+  if (r.Item?.purgeAt && Number(r.Item.purgeAt.N) <= Date.now() / 1000) return;
+  return r.Item;
+}
+async function limit(bucket, amount, seconds) {
+  const window = Math.floor(Date.now() / 1000 / seconds);
+  try {
+    await db.send(
+      new UpdateItemCommand({
+        TableName,
+        Key: key("rate:" + bucket + ":" + window),
+        UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+        ConditionExpression:
+          "attribute_not_exists(attempts) OR attempts < :limit",
+        ExpressionAttributeValues: {
+          ":one": { N: "1" },
+          ":limit": { N: String(amount) },
+          ":ttl": { N: String((window + 2) * seconds) },
+        },
+      }),
+    );
+    return true;
+  } catch (e) {
+    if (e.name === "ConditionalCheckFailedException") return false;
+    throw e;
+  }
+}
+async function load(scope) {
+  const meta = await get(scope);
+  if (!meta) return {};
+  const parts = await Promise.all(
+    Array.from({ length: Number(meta.parts.N) }, (_, i) =>
+      get(scope + ":" + i),
+    ),
+  );
+  if (parts.some((p) => !p || p.rev.S !== meta.rev.S))
+    throw Object.assign(Error(), { name: "ConcurrentChange" });
+  return {
+    meta,
+    bytes: gunzipSync(Buffer.concat(parts.map((p) => p.payload.B)), {
+      maxOutputLength: 32000000,
+    }),
+  };
+}
+async function save(scope, prior, bytes, expiry, lookups) {
+  if (bytes.length > 32000000) return false;
+  const packed = gzipSync(bytes, { level: 3 }),
+    rev = { S: nonce() },
+    chunks = [];
+  for (let i = 0; i < packed.length; i += 340000)
+    chunks.push(packed.subarray(i, i + 340000));
+  if (chunks.length > 9 || lookups.length > 85) return false;
+  const put = (id, fields, condition = {}) => ({
+    Put: {
+      TableName,
+      Item: { ...key(id), ...ttl(expiry), ...fields },
+      ...condition,
+    },
+  });
+  const changes = [
+    put(
+      scope,
+      { rev, parts: { N: String(chunks.length) } },
+      prior
+        ? {
+            ConditionExpression: "rev = :prev",
+            ExpressionAttributeValues: { ":prev": prior.rev },
+          }
+        : { ConditionExpression: "attribute_not_exists(id)" },
+    ),
+  ];
+  chunks.forEach((p, i) =>
+    changes.push(put(scope + ":" + i, { rev, payload: { B: p } })),
+  );
+  for (let i = chunks.length; i < Number(prior?.parts.N || 0); i++)
+    changes.push({ Delete: { TableName, Key: key(scope + ":" + i) } });
+  for (const id of new Set(lookups)) {
+    const until = id.startsWith("sid:")
+      ? Math.floor(Date.now() / 1000) + 604800
+      : id.startsWith("pair:")
+        ? Math.floor(Date.now() / 1000) + 600
+        : 0;
+    changes.push(put(id, { scope: { S: scope }, ...ttl(expiry || until) }));
+  }
+  await db.send(new TransactWriteItemsCommand({ TransactItems: changes }));
+  return true;
+}
+function invoke(dir, request) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      path.join(__dirname, "untl"),
+      ["--invoke"],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          ...(request.host === "app.untl.fyi"
+            ? {
+                UNTL_SLACK_BRIDGE_KEY: nonce(),
+                UNTL_SLACK_CONNECTED: "1",
+                UNTL_SLACK_PRIVATE_USER: request.pilot?.user || "private",
+                ...(request.pilot
+                  ? {
+                      UNTL_SLACK_INVOKE: "1",
+                      UNTL_SLACK_TEAM: request.pilot.team,
+                      UNTL_SLACK_CHANNEL: request.pilot.channel,
+                    }
+                  : {}),
+              }
+            : {}),
+          UNTL_DB: path.join(dir, "account.db"),
+          UNTL_LICENSE_FILE: path.join(dir, "operator.license"),
+        },
+        maxBuffer: 5 * 1024 * 1024,
+        timeout: 119000,
+      },
+      (e, out) => {
+        if (e) return reject(Error("Operator invocation failed"));
+        try {
+          resolve(JSON.parse(out));
+        } catch {
+          reject(Error("Invalid operator response"));
+        }
+      },
+    );
+    child.stdin.on("error", reject);
+    child.stdin.end(JSON.stringify(request));
+  });
+}
+async function route(event) {
+  // Direct, IAM-authorized pilot traffic is never selected from an HTTP body.
+  const pilot = !Object.hasOwn(event, "requestContext") && event.privateSlack;
+  if (pilot) {
+    if (
+      !["link", "plan", "approve", "prepare", "status", "close"].includes(
+        pilot.op,
+      ) ||
+      ![pilot.team, pilot.channel, pilot.user].every(
+        (x) => typeof x === "string" && /^[A-Z0-9]+$/.test(x),
+      ) ||
+      !pilot.channel.startsWith("D")
+    )
+      return error(403, "Private requests only.");
+    event = {
+      requestContext: { domainName: "app.untl.fyi", http: { method: "POST" } },
+      rawPath: "/api/slack",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(pilot),
+    };
+  }
+  const ctx = event?.requestContext,
+    host = ctx?.domainName,
+    method = ctx?.http?.method,
+    route = event.rawPath;
+  const demo = host === "demo.untl.fyi";
+  if (!demo && host !== "app.untl.fyi") return error(404, "Unknown workspace.");
+  if (
+    !["POST", "GET"].includes(method) ||
+    !/^\/api\/[a-zA-Z0-9/_-]+$/.test(route) ||
+    (route.startsWith("/api/slack") &&
+      !pilot &&
+      (demo || !["/api/slack/pair", "/api/slack/unlink"].includes(route)))
+  )
+    return error(404, "Unknown route.");
+  if (event.headers?.origin && event.headers.origin !== "https://" + host)
+    return error(403, "Use your workspace address.");
+  if (
+    event.headers?.["sec-fetch-site"] &&
+    !["none", "same-origin"].includes(event.headers["sec-fetch-site"])
+  )
+    return error(403, "Use your workspace address.");
+  if (
+    method === "POST" &&
+    !/^application\/json(?:;|$)/i.test(event.headers?.["content-type"] || "")
+  )
+    return error(415, "Send JSON.");
+  const source = hash(ctx.http.sourceIp || "local");
+  const raw = event.isBase64Encoded
+    ? Buffer.from(event.body || "", "base64").toString()
+    : event.body || "";
+  if (Buffer.byteLength(raw) > 4000000)
+    return error(413, "Request is too large.");
+  let body;
+  try {
+    body = raw ? JSON.parse(raw) : {};
+  } catch {
+    return error(400, "Invalid JSON.");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    return error(400, "Invalid request.");
+  const cookies = (event.cookies || []).join("; ").split(/; */);
+  const read = (name) =>
+    cookies.find((x) => x.startsWith(name + "="))?.slice(name.length + 1);
+  const session = read("__Host-untl_session");
+  const prefix = demo ? "demo:" : "account:";
+  const start = route === "/api/demo" && demo && method === "POST";
+  const signup = route === "/api/signup" && method === "POST";
+  const login = route === "/api/login" && method === "POST";
+  const guest = route.match(/^\/api\/guest\/([0-9a-f]{64})$/);
+  let scope,
+    expires = 0;
+  const binding = pilot ? "bot:" + hash(pilot.team + ":" + pilot.user) : "";
+  if (pilot) {
+    const target =
+      pilot.op === "link" ? "pair:" + hash(pilot.text.trim()) : binding;
+    scope = (await get(target))?.scope.S;
+    if (!scope?.startsWith("account:"))
+      return error(404, "Connect Slack first.");
+  } else if (start || signup || login) {
+    if (demo !== start) return error(403, "Use the correct account type.");
+    if (!(await limit(source + ":auth", 30, 600)))
+      return error(429, "Too many requests. Try again in a few minutes.");
+    if (start) {
+      if (!(await limit("demo", 500, 86400)))
+        return error(429, "The daily demo limit has been reached.");
+      scope = prefix + nonce();
+      expires = Math.floor(Date.now() / 1000) + 86400;
+      body = {
+        name: "Guest",
+        email: nonce().slice(0, 20) + "@demo.invalid",
+        password: nonce(),
+      };
+    } else {
+      if (typeof body.email !== "string") return error(400, "Enter an email.");
+      scope = prefix + hash(body.email.trim().toLowerCase());
+    }
+  } else if (guest) {
+    scope = (await get("link:" + hash(guest[1])))?.scope.S;
+    if (!scope?.startsWith(prefix)) return error(410, "This link has closed.");
+  } else {
+    if (!valid(session)) return error(401, "Sign in to continue.");
+    scope = (await get("sid:" + hash(session)))?.scope.S;
+    if (!scope?.startsWith(prefix)) return error(401, "Sign in to continue.");
+  }
+  const { meta, bytes } = await load(scope);
+  if (!meta && !start && !signup)
+    return error(
+      guest ? 410 : 401,
+      guest ? "This link has closed." : "Sign in to continue.",
+    );
+  if (meta && (start || signup))
+    return error(409, "This email is already registered.");
+  if (demo && !start) expires = Number(meta.purgeAt.N);
+  if (demo && route === "/api/apps" && Number(body.deadline) > expires * 1000)
+    body.deadline = expires * 1000;
+  const license = await get("operator-license");
+  if (!license?.value)
+    return error(503, "Workspace service is not configured.");
+  const dir = await mkdtemp("/tmp/untl-request-");
+  try {
+    await writeFile(path.join(dir, "operator.license"), license.value.S, {
+      mode: 0o600,
+    });
+    if (bytes)
+      await writeFile(path.join(dir, "account.db"), bytes, { mode: 0o600 });
+    const response = await invoke(dir, {
+      method,
+      pilot: pilot || null,
+      path: start ? "/api/signup" : route,
+      host,
+      cookie: valid(session) && !guest ? "untl_session=" + session : "",
+      body: method === "POST" ? JSON.stringify(body) : "",
+    });
+    const changed = await readFile(path.join(dir, "account.db"));
+    const out = { statusCode: response.status, headers, body: response.body };
+    if (response.status >= 400) return out;
+    const lookups = response.grants.map((token) => "link:" + hash(token));
+    if (route === "/api/slack/pair")
+      lookups.push("pair:" + hash(JSON.parse(response.body).code));
+    if (pilot?.op === "link") lookups.push(binding);
+    if (response.cookie) {
+      const token = response.cookie.split(";")[0].split("=")[1];
+      if (valid(token)) lookups.push("sid:" + hash(token));
+      out.cookies = [
+        response.cookie
+          .replace(/^untl_session=/, "__Host-untl_session=")
+          .replace("Max-Age=604800", demo ? "Max-Age=86400" : "Max-Age=604800"),
+      ];
+    }
+    if (
+      !bytes?.equals(changed) &&
+      !(await save(scope, meta, changed, expires, lookups))
+    )
+      return error(
+        413,
+        "Workspace limit reached. Export existing results and remove unused sources.",
+      );
+    return out;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+exports.handler = async (event) => {
+  try {
+    return await route(event);
+  } catch (e) {
+    if (
+      e.name === "ConcurrentChange" ||
+      e.name === "TransactionCanceledException"
+    )
+      return error(409, "Another change just landed. Reload and try again.");
+    console.error("Operator failed", e.name);
+    return error(503, "Workspace temporarily unavailable. Try again.");
+  }
+};

@@ -6,7 +6,8 @@ import type { Selection, SlackPairing, WorkspaceData } from "./v2types";
 import "./slack.css";
 import manifest from "../../slack/manifest.json?raw";
 
-const setupLink = "https://api.slack.com/apps?new_app=1&manifest_json=" +
+const setupLink =
+  "https://api.slack.com/apps?new_app=1&manifest_json=" +
   encodeURIComponent(JSON.stringify(JSON.parse(manifest)));
 
 const time = (ms: number) =>
@@ -58,14 +59,25 @@ export default function Slack({
         <div className="slack-state">
           <div>
             <strong>Slack isn’t connected yet</strong>
-            <p>Ask for an app in a thread, check the plan and approve it to share a live link.</p>
+            <p>
+              Ask for an app in a thread, check the plan and approve it to share
+              a live link.
+            </p>
           </div>
         </div>
         <h3>For workspace admins</h3>
-        <p>Review the Untl app in Slack. It needs mentions, commands and permission to reply. It doesn’t read your channel history.</p>
-        <a className="u-link" href={setupLink} target="_blank" rel="noreferrer">Review app in Slack ↗</a>
+        <p>
+          Review the Untl app in Slack. It needs mentions, commands and
+          permission to reply. It doesn’t read your channel history.
+        </p>
+        <a className="u-link" href={setupLink} target="_blank" rel="noreferrer">
+          Review app in Slack ↗
+        </a>
         <h3>After installation</h3>
-        <p>Have the Untl host start the Slack connection in Socket Mode. Then reopen this panel to get your private pairing code.</p>
+        <p>
+          Have the Untl host start the Slack connection in Socket Mode. Then
+          reopen this panel to get your private pairing code.
+        </p>
       </div>
     );
 
@@ -108,19 +120,36 @@ export default function Slack({
           <div>
             <strong>Linked to Slack</strong>
             <p>
-              Try <code>@Untl create seat booking for 2 hours</code>. Review the plan before sharing the link with your channel.
+              {status.private ? (
+                <>
+                  In your self-DM, try{" "}
+                  <code>/untl seat booking for 20 minutes</code>. Only you see
+                  the plan and link in Slack.
+                </>
+              ) : (
+                <>
+                  Try <code>@Untl create seat booking for 2 hours</code>. Review
+                  the plan before sharing the link with your channel.
+                </>
+              )}
             </p>
           </div>
         </div>
       ) : (
         <p>
-          Link your Slack account to request apps in a channel. Only you can approve your requests.
+          {status.private
+            ? "Private pilot. Only the authorized Slack owner can pair in their self-DM. Each app needs approval. Anyone with a shared link can use it."
+            : "Link your Slack account to request apps in a channel. Only you can approve your requests."}
         </p>
       )}
 
       {pairing && !expired ? (
         <section className="slack-code">
-          <h3>Run this in Slack</h3>
+          <h3>
+            {status.private
+              ? "Run this in your Slack self-DM"
+              : "Run this in Slack"}
+          </h3>
           <div className="slack-command">
             <code>{command}</code>
             <button

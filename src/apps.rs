@@ -93,7 +93,7 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
             "local"
         });
         context["slack"] =
-            json!({"available":crate::slack::active(),"linked":crate::pairing::linked(conn,user)?});
+            json!({"available":crate::slack::active(),"private":std::env::var_os("UNTL_SLACK_PRIVATE_USER").is_some(),"linked":crate::pairing::linked(conn,user)?});
         Ok(Json(context))
     })
     .await
