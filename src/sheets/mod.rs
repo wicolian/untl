@@ -30,6 +30,8 @@ pub fn init(c: &Connection) -> Outcome<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS sheet_reviews(
    id TEXT PRIMARY KEY,owner INTEGER NOT NULL REFERENCES owners(id),app TEXT NOT NULL REFERENCES custom_apps(id),
    digest TEXT NOT NULL, expires INTEGER NOT NULL, present INTEGER NOT NULL, UNIQUE(owner,app,digest));
+   CREATE TABLE IF NOT EXISTS sheet_review_fingerprints(
+   review TEXT PRIMARY KEY REFERENCES sheet_reviews(id) ON DELETE CASCADE, digest TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS sheet_receipts(
    owner INTEGER NOT NULL REFERENCES owners(id),app TEXT NOT NULL REFERENCES custom_apps(id),book TEXT NOT NULL,
    tab INTEGER NOT NULL, digest TEXT NOT NULL, receipt TEXT NOT NULL, PRIMARY KEY(owner,app,book,tab));")?;
@@ -322,6 +324,7 @@ async fn deliver(db: &Database, h: HeaderMap, id: String, req: Request, g: &impl
                 tab.check_cells(&g.read(&tab).await?)?;
             }
             view["name"] = json!(name);
+            view["fingerprint"] = json!(hash);
             view["existing"] = json!(found);
             db.transact(move |c, now| {
                 if owner(c, &h)? != user {
@@ -332,6 +335,10 @@ async fn deliver(db: &Database, h: HeaderMap, id: String, req: Request, g: &impl
                 c.execute(
                     "INSERT OR REPLACE INTO sheet_reviews VALUES(?,?,?,?,?,?)",
                     params![rid, user, id, signature, now + 600000, found],
+                )?;
+                c.execute(
+                    "INSERT INTO sheet_review_fingerprints(review,digest) VALUES(?,?)",
+                    params![rid, hash],
                 )?;
                 view["review"] = json!(rid);
                 Ok(Json(view))
@@ -379,6 +386,7 @@ async fn deliver(db: &Database, h: HeaderMap, id: String, req: Request, g: &impl
                 )?;
                 let saved:Value=serde_json::from_str(&recorded)?;
                 if saved["digest"]!=hash{return Err(tab::conflict())}
+                crate::standins::sheet_verified(c,user,&hash,now)?;
                 Ok(Json(json!({"receipt":saved,"outcome":outcome})))
             }).await
         }

@@ -1,3 +1,4 @@
+import WorkerJournal from "./WorkerJournal";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRightLeft,
@@ -658,6 +659,7 @@ export default function Standins() {
                           </button>
                         )}
                       </div>
+                      <WorkerJournal id={item.id} live={live} />
                       {item.score.runs > 0 && <RunLog item={item} />}
                       {live && <AgentApi item={item} />}
                     </div>

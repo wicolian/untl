@@ -1,6 +1,7 @@
 // An owner has one active stand-in per slot. A restart creates an independent
 // revision, including its own idempotency keys and score.
 mod inbox;
+pub(crate) use inbox::journal::sheet_verified;
 
 use crate::{
     agent::owner,

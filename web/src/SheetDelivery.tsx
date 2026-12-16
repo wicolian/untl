@@ -23,7 +23,12 @@ type Receipt = {
 };
 type Options = { tables: Table[]; receipts: Receipt[]; version: number };
 type Draft = { book: string; title: string; sheetId: number; rows: string[][] };
-type Preview = Draft & { review: string; existing: boolean; name: string };
+type Preview = Draft & {
+  fingerprint: string;
+  review: string;
+  existing: boolean;
+  name: string;
+};
 const link = (r: Draft | Receipt) =>
   "https://docs.google.com/spreadsheets/d/" +
   encodeURIComponent(r.book) +
@@ -416,6 +421,16 @@ export function SheetDelivery({
                       {preview.name} <ExternalLink size={14} />
                     </a>
                   </div>
+                  <details className="sheet-proof">
+                    <summary>Delivery fingerprint for a waiting agent</summary>
+                    <p>
+                      Give this fingerprint to a trusted worker to track
+                      delivery. It cannot authorize a write. Changes to the
+                      selected results or spreadsheet produce a different
+                      fingerprint.
+                    </p>
+                    <code>{preview.fingerprint}</code>
+                  </details>
                   <label className="sheet-consent">
                     <input
                       type="checkbox"

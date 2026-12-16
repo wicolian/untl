@@ -150,3 +150,56 @@ test('coordinated clients send claim receipts separately from the recorded outco
   assert.deepEqual(requests[3][1], { claimId: 'lease', event });
   assert.equal(result.at(-1).result.isError, true);
 });
+
+test('journal tools require explicit opt-in and preserve exact attempt and sequence on the wire', async (t) => {
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    UNTL_AGENT_TOKEN: 'fixture-agent-token',
+    UNTL_OPERATOR_URL: 'https://example.test',
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, req) => {
+    requests.push([new URL(url).pathname, JSON.parse(req.body)]);
+    return Response.json({ id: 'r1', phase: 'verify' });
+  });
+  const candidate = {
+    id: 'r1',
+    eventId: 'job',
+    claimId: 'claim',
+    sequence: 1,
+    kind: 'plan',
+    digest: 'a'.repeat(64),
+  };
+  const lines = [
+    call(1, 'checkpoint', candidate),
+    call(2, 'checkpoint', { ...candidate, kind: 'sheet_receipt' }),
+    call(3, 'resume', { id: 'r1', eventId: 'job' }),
+  ];
+  const normal = await exchange(lines);
+  assert.ok(normal.every((reply) => reply.error));
+  const replies = [];
+  await serve(
+    Readable.from(
+      lines.map((v) => JSON.stringify({ jsonrpc: '2.0', ...v }) + '\n'),
+    ),
+    { write: (line) => replies.push(JSON.parse(line)) },
+    { journal: true },
+  );
+  assert.equal(replies[1].result.isError, true);
+  assert.deepEqual(requests, [
+    [
+      '/api/standins/r1/checkpoint',
+      {
+        eventId: 'job',
+        claimId: 'claim',
+        sequence: 1,
+        fact: { kind: 'plan', digest: candidate.digest },
+      },
+    ],
+    ['/api/standins/r1/resume', { eventId: 'job' }],
+  ]);
+});
