@@ -255,3 +255,76 @@ test("component views bind only approved fields and reject ambiguous decision ke
   ])
     assert.throws(() => parseSpec({ ...spec, ...update }));
 });
+
+import { suggestLinks } from "../src/suggestLinks";
+import type { Dataset } from "../src/v2types";
+test("link suggestions keep separate match counts for competing unique keys and never expose row values", () => {
+  const target: Dataset = {
+    id: "a",
+    provider: "json",
+    name: "Customers",
+    description: "",
+    fields: ["id"],
+    key: "id",
+    rows: [{ id: "01" }, { id: 2 }],
+    createdAt: 1,
+    origin: "",
+  };
+  const source: Dataset = {
+    ...target,
+    id: "orders",
+    name: "Orders",
+    fields: ["id", "customerId", "status"],
+    rows: ["01", 2, 2, null, "1"].map((customerId, i) => ({
+      id: i,
+      customerId,
+      status: customerId,
+    })),
+  };
+  const other: Dataset = {
+    ...target,
+    id: "b",
+    name: "Accounts",
+    key: "customer_id",
+    fields: ["customer_id"],
+    rows: [{ customer_id: 1 }, { customer_id: "2" }],
+  };
+  const expected = {
+    fromId: "orders",
+    fromField: "customerId",
+    toId: "a",
+    toField: "id",
+    matched: 3,
+    missing: 1,
+    unmatched: 1,
+    total: 5,
+    distinct: 2,
+    maxFanIn: 2,
+    ambiguous: true,
+  };
+  assert.deepEqual(suggestLinks([target, source, other], []), [
+    expected,
+    { ...expected, toId: "b", toField: "customer_id" },
+  ]);
+  assert.deepEqual(
+    suggestLinks(
+      [target, source],
+      [{ ...expected, id: "edge", label: "customer" }],
+    ),
+    [],
+  );
+  assert.deepEqual(
+    suggestLinks([{ ...target, rows: [{ id: 2 }, { id: "2" }] }, source], []),
+    [],
+  );
+  assert.deepEqual(
+    suggestLinks(
+      [
+        target,
+        { ...source, rows: [{ customerId: "01" }, { customerId: "01" }] },
+      ],
+      [],
+    ),
+    [],
+  );
+});

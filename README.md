@@ -61,6 +61,9 @@ On a private operator restricted through a trusted Tailscale proxy, an administr
 
 ## Connect existing business context
 
+**Connections → Suggested links** looks for matching field names and declared unique keys in the records already saved in this workspace. It compares exact values locally. Suggestions require at least two matching keys and a match for at least 60% of nonblank rows. Review missing keys and repeated matches before confirming. A link only records the relationship. Each app still requires approval for its fields. The manual link editor is available when names differ or data is sparse.
+
+
 Go to **Connections → Add data**. You can try two linked fictional datasets without credentials. The sample registrations have a team_id that links to teams.id. Choose **New app → Attach data**. Pick the team name and city, pick the registration role, then include both keys. Ask for a lunch checklist with one meal per registration, grouped by team and city. The demo has ten registrations across four teams.
 
 - **Databricks Genie** takes a workspace URL, space ID, a question and a token authorized for that space. It starts a conversation, polls the message and reads one query attachment. Your question is sent to Databricks. Space title and description are offered as context where permitted. The connector imports a snapshot, not the entire Genie space or catalog. [Genie API](https://docs.databricks.com/api/genie/v1/genie-start-conversation)

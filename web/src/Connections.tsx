@@ -1,3 +1,4 @@
+import { suggestLinks } from "./suggestLinks";
 import { plural } from "./plural";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, FormEvent, ReactNode } from "react";
@@ -287,6 +288,12 @@ export default function Connections({
     () => new Map(datasets.map((d) => [d.id, d])),
     [datasets],
   );
+  const suggested = useMemo(
+    () => suggestLinks(datasets, edges),
+    [datasets, edges],
+  );
+  const [reviewing, review] = useState("");
+  const [relation, rename] = useState("");
   const linkCount = (id: string) =>
     edges.filter((e) => e.fromId === id || e.toId === id).length;
 
@@ -507,9 +514,148 @@ export default function Connections({
             <span className="cx-count">{edges.length}</span>
           </div>
           <p className="cx-quiet cx-section-sub">
-            Tell apps how records connect, for example each registration points
-            to one team. Apps receive these links with the data.
+            Links describe how records connect. Each app still needs approval
+            for the fields it uses.
           </p>
+          {suggested.length > 0 && (
+            <section
+              className="cx-suggest"
+              aria-label="Suggested relationships"
+            >
+              <h3>
+                <Sparkles size={16} /> Suggested links
+              </h3>
+              <p className="cx-quiet">
+                Based on field names and matching keys in your saved records.
+                Review each link before adding it.
+              </p>
+              {suggested.map((link) => {
+                const {
+                  fromId,
+                  fromField,
+                  toId,
+                  toField,
+                  total,
+                  matched,
+                  missing,
+                  unmatched,
+                  distinct,
+                  maxFanIn,
+                  ambiguous,
+                } = link;
+                const from = byId.get(fromId)!,
+                  to = byId.get(toId)!;
+                const key = JSON.stringify([fromId, fromField, toId, toField]);
+                const expanded = reviewing === key;
+                return (
+                  <article key={key}>
+                    <div className="cx-proposal">
+                      <span className="cx-edge-path">
+                        <code>
+                          {from.name}.{fromField}
+                        </code>
+                        <ArrowRight size={15} />
+                        <code>
+                          {to.name}.{toField}
+                        </code>
+                      </span>
+                      <span className="cx-quiet">
+                        {matched} of {total} match
+                      </span>
+                      <button
+                        className="cx-btn"
+                        aria-expanded={expanded}
+                        disabled={!!busy}
+                        onClick={() => {
+                          review(expanded ? "" : key);
+                          rename("Links to " + to.name);
+                        }}
+                      >
+                        {expanded ? "Cancel" : "Review link"}
+                      </button>
+                    </div>
+                    {ambiguous && (
+                      <p className="cx-hint-warn">
+                        More than one dataset matches this field. Check which
+                        one owns these records.
+                      </p>
+                    )}
+                    {expanded && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (busy || !relation.trim()) return;
+                          if (
+                            await run("edge-new", () =>
+                              api<Edge>("/api/edges", {
+                                fromId,
+                                fromField,
+                                toId,
+                                toField,
+                                label: relation.trim(),
+                              }),
+                            )
+                          )
+                            review("");
+                        }}
+                      >
+                        <div className="cx-coverage">
+                          <div
+                            style={{ width: (100 * matched) / total + "%" }}
+                          />
+                        </div>
+                        <p>
+                          {matched} matching rows point to{" "}
+                          {plural(distinct, "unique record")} in {to.name}.{" "}
+                          {missing} blank and {unmatched} unmatched. Rows
+                          without a match stay unlinked.
+                        </p>
+                        <p>
+                          {maxFanIn > 1 ? (
+                            <>
+                              <strong>Many to one.</strong> Up to {maxFanIn}{" "}
+                              rows share a record. Summing values from {to.name}{" "}
+                              after joining could count them more than once.
+                            </>
+                          ) : (
+                            <>
+                              <strong>One to one in this snapshot.</strong> Each
+                              matched row points to a different record.
+                            </>
+                          )}
+                        </p>
+                        <p className="cx-quiet">
+                          This saves a relationship only. Assigned apps can
+                          include matching {to.name} records when both joining
+                          fields are approved.
+                        </p>
+                        <div className="cx-edge-foot">
+                          <label className="cx-field cx-grow">
+                            <span className="cx-label">Relationship name</span>
+                            <input
+                              className="cx-input"
+                              value={relation}
+                              disabled={!!busy}
+                              onChange={(e) => rename(e.target.value)}
+                              maxLength={256}
+                              required
+                            />
+                          </label>
+                          <button
+                            type="submit"
+                            className="u-primary"
+                            disabled={!!busy || !relation.trim()}
+                          >
+                            {busy === "edge-new" ? "Adding…" : "Confirm link"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </article>
+                );
+              })}
+            </section>
+          )}
           <RelationMap datasets={datasets} edges={edges} hot={hot} />
           {edges.length > 0 && (
             <ul className="cx-edges">
