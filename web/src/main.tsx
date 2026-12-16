@@ -47,6 +47,8 @@ import GuestView from "./Guest";
 import Workflow from "./Workflow";
 import "./style.css";
 import Connections from "./Connections";
+import Standins from "./Standins";
+import AgentAccess from "./AgentAccess";
 import Slack from "./Slack";
 import { Studio, CustomList, CustomApp, Providers } from "./Studio";
 import type { WorkspaceData, ProviderConfig, AppRun } from "./v2types";
@@ -145,6 +147,7 @@ function Workspace({
     key: "",
   });
   const [settings, showSettings] = useState(false);
+  const [agent, showAgent] = useState(false);
   const [slack, showSlack] = useState(false);
   const [storedPrompt, preserve] = useState("");
   const [session, changeSession] = useState<{
@@ -436,21 +439,23 @@ function Workspace({
     </div>
   );
   const heading =
-    page === "data"
-      ? "Connections"
-      : page === "new"
-        ? "Guided workflows"
-        : custom
-          ? "App details"
-          : page === "sources"
-            ? "Sources"
-            : page === "apps"
-              ? "Apps"
-              : room
-                ? "App details"
-                : page === "plan" && plan
-                  ? "Review plan"
-                  : "New app";
+    page === "standins"
+      ? "Stand-ins"
+      : page === "data"
+        ? "Connections"
+        : page === "new"
+          ? "Guided workflows"
+          : custom
+            ? "App details"
+            : page === "sources"
+              ? "Sources"
+              : page === "apps"
+                ? "Apps"
+                : room
+                  ? "App details"
+                  : page === "plan" && plan
+                    ? "Review plan"
+                    : "New app";
   return (
     <div className="workspace">
       {menu && (
@@ -489,6 +494,12 @@ function Workspace({
           >
             <KeyRound />
             Model keys{config.key && <span>BYOK</span>}
+          </button>
+          <button
+            className={page === "standins" ? "active" : ""}
+            onClick={() => go("standins")}
+          >
+            <Network /> Stand-ins
           </button>
           {extra?.slack && (
             <button
@@ -571,6 +582,12 @@ function Workspace({
               </button>
             </div>
           )}
+          {agent && (
+            <Dialog label="Agent access" close={() => showAgent(false)}>
+              <h2>Agent access</h2>
+              <AgentAccess />
+            </Dialog>
+          )}
           {settings && (
             <Dialog label="Model keys" close={() => showSettings(false)}>
               <h2>Model keys</h2>
@@ -609,7 +626,14 @@ function Workspace({
               </button>
             </div>
           )}
-          {page === "create" ? (
+          {page === "standins" ? (
+            <>
+              <Standins />
+              <button className="studio-tool" onClick={() => showAgent(true)}>
+                <KeyRound /> Connect an agent
+              </button>
+            </>
+          ) : page === "create" ? (
             extra ? (
               <Studio
                 refresh={reloadContext}

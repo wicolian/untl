@@ -13,6 +13,7 @@ struct Input {
     path: String,
     host: String,
     cookie: String,
+    agent: Option<String>,
     body: String,
 }
 pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,14 +29,18 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     let req = Request::builder()
         .method(input.method.as_str())
         .uri(&input.path)
-        .header(header::HOST, &input.host)
-        .header(
+        .header(header::HOST, &input.host);
+    let req = if input.path == "/api/slack" {
+        req.header(
             header::AUTHORIZATION,
-            format!(
-                "Bearer {}",
-                std::env::var("UNTL_SLACK_BRIDGE_KEY").unwrap_or_default()
-            ),
+            format!("Bearer {}", std::env::var("UNTL_SLACK_BRIDGE_KEY")?),
         )
+    } else if let Some(agent) = input.agent {
+        req.header(header::AUTHORIZATION, format!("Bearer {agent}"))
+    } else {
+        req
+    };
+    let req = req
         .header("x-forwarded-proto", "https")
         .header(header::COOKIE, input.cookie)
         .header(header::CONTENT_TYPE, "application/json")

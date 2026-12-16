@@ -109,11 +109,13 @@ async function save(scope, prior, bytes, expiry, lookups) {
   for (let i = chunks.length; i < Number(prior?.parts.N || 0); i++)
     changes.push({ Delete: { TableName, Key: key(scope + ":" + i) } });
   for (const id of new Set(lookups)) {
-    const until = id.startsWith("sid:")
-      ? Math.floor(Date.now() / 1000) + 604800
-      : id.startsWith("pair:")
-        ? Math.floor(Date.now() / 1000) + 600
-        : 0;
+    const until = id.startsWith("agent:")
+      ? Math.floor(Date.now() / 1000) + 86400
+      : id.startsWith("sid:")
+        ? Math.floor(Date.now() / 1000) + 604800
+        : id.startsWith("pair:")
+          ? Math.floor(Date.now() / 1000) + 600
+          : 0;
     changes.push(put(id, { scope: { S: scope }, ...ttl(expiry || until) }));
   }
   await db.send(new TransactWriteItemsCommand({ TransactItems: changes }));
@@ -226,6 +228,11 @@ async function route(event) {
   const read = (name) =>
     cookies.find((x) => x.startsWith(name + "="))?.slice(name.length + 1);
   const session = read("__Host-untl_session");
+  const agent = event.headers?.authorization?.match(
+    /^Bearer (untl_[a-f0-9]{64})$/,
+  )?.[1];
+  if (agent && !/^\/api\/standins(?:\/|$)/.test(route))
+    return error(403, "Stand-in access only.");
   const prefix = demo ? "demo:" : "account:";
   const start = route === "/api/demo" && demo && method === "POST";
   const signup = route === "/api/signup" && method === "POST";
@@ -240,6 +247,10 @@ async function route(event) {
     scope = (await get(target))?.scope.S;
     if (!scope?.startsWith("account:"))
       return error(404, "Connect Slack first.");
+  } else if (agent) {
+    scope = (await get("agent:" + hash(agent)))?.scope.S;
+    if (!scope?.startsWith(prefix))
+      return error(401, "Invalid or expired agent token.");
   } else if (start || signup || login) {
     if (demo !== start) return error(403, "Use the correct account type.");
     if (!(await limit(source + ":auth", 30, 600)))
@@ -290,6 +301,7 @@ async function route(event) {
     const response = await invoke(dir, {
       method,
       pilot: pilot || null,
+      agent,
       path: start ? "/api/signup" : route,
       host,
       cookie: valid(session) && !guest ? "untl_session=" + session : "",
@@ -299,6 +311,8 @@ async function route(event) {
     const out = { statusCode: response.status, headers, body: response.body };
     if (response.status >= 400) return out;
     const lookups = response.grants.map((token) => "link:" + hash(token));
+    if (route === "/api/agent" && method === "POST")
+      lookups.push("agent:" + hash(JSON.parse(response.body).token));
     if (route === "/api/slack/pair")
       lookups.push("pair:" + hash(JSON.parse(response.body).code));
     if (pilot?.op === "link") lookups.push(binding);

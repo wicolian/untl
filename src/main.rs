@@ -1,3 +1,5 @@
+mod agent;
+mod standins;
 mod api;
 mod apps;
 mod cloud;

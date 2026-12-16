@@ -41,7 +41,7 @@ impl Error {
             "Could not complete this request.",
         )
     }
-    fn signed_out() -> Self {
+    pub(crate) fn signed_out() -> Self {
         Self(StatusCode::UNAUTHORIZED, "Sign in to continue.")
     }
     fn credentials() -> Self {
@@ -66,6 +66,8 @@ impl IntoResponse for Error {
 
 pub fn router(database: Database, dist: PathBuf) -> Router {
     Router::new()
+        .merge(crate::agent::routes())
+        .merge(crate::standins::routes())
         .merge(crate::apps::routes())
         .merge(crate::slack::routes())
         .route("/api/signup", post(signup))

@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 type Reply = Outcome<Json<Value>>;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
+    crate::agent::init(conn)?;
+    crate::standins::init(conn)?;
     context::init(conn)?;
     crate::cloud::init(conn)?;
     crate::slack::init(conn)?;

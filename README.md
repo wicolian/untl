@@ -15,6 +15,12 @@ cargo run --locked
 
 Open the loopback address on port 4317. Each local account owns one workspace. The Rust server serves the built React client and stores state in SQLite. It has no default user or bundled credentials.
 
+## Cover a gap with a stand-in
+
+Open **Stand-ins** to reserve a slot for a temporary job. Record the gap, deadline and optional run limit. Give your [CLI or MCP client](agent/README.md) a short-lived token under **Connect an agent**. The agent does the work, then submits the result with a stable event ID. Duplicate delivery counts once. A stand-in retires on the goal, the deadline or manual handback. Restarting creates a new scorecard and keeps earlier revisions.
+
+The account can have one active stand-in per slot. The slot is a name, not permission to write to a third-party system. Vendor recovery signals, direct GitHub checks and subscription changes require separate integrations. Only report comparison results when an independent reference exists.
+
 ## Three ways to start
 
 - **New app** generates an interactive HTML, CSS and JavaScript document from a prompt using the selected model. Source data is optional. Try “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Preview edits are temporary. Review the source, give it a deadline, then launch.
