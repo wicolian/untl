@@ -206,3 +206,52 @@ test("a closed app can reuse its namespaced signoffs separately from other state
     ],
   );
 });
+
+import {
+  bindSpec,
+  parseSpec,
+  packSpec,
+  unpackSpec,
+  reviewAction,
+} from "../src/ui/manifest";
+test("component views bind only approved fields and reject ambiguous decision keys", () => {
+  const spec = parseSpec({
+    version: "untl/ui-v1",
+    title: "Review suppliers",
+    subtitle: "Compare <price> & delivery",
+    source: "Suppliers",
+    key: "id",
+    label: "company",
+    fields: ["id", "company"],
+    blocks: ["compare", "review"],
+    theme: "forest",
+  });
+  const rows = [{ id: 1, company: "River", secret: "withheld" }];
+  const snap = { data: { Suppliers: rows }, links: [] };
+  assert.deepEqual(bindSpec(spec, snap), [{ id: 1, company: "River" }]);
+  const html = packSpec(spec);
+  assert.deepEqual(unpackSpec(html), spec);
+  assert.ok(!html.includes("<price>"));
+  assert.ok(!html.includes("River") && !reviewAction(spec).includes("River"));
+  assert.equal(unpackSpec("<html><h1>Welcome</h1></html>"), null);
+  assert.throws(
+    () =>
+      bindSpec(spec, {
+        data: { Suppliers: [...rows, { id: "1", company: "Hill" }] },
+        links: [],
+      }),
+    /not unique/,
+  );
+  assert.throws(
+    () => bindSpec(spec, { data: { Suppliers: [{ id: 1 }] }, links: [] }),
+    /missing/,
+  );
+  for (const update of [
+    { script: "unused" },
+    { blocks: ["script"] },
+    { fields: ["id", "company", "__proto__"] },
+    { blocks: ["review", "review"] },
+    { version: "untl/ui-v2" },
+  ])
+    assert.throws(() => parseSpec({ ...spec, ...update }));
+});

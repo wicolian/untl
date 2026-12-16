@@ -29,6 +29,10 @@ The account can have one active stand-in per slot. The slot is a name, not permi
 - **My skills** stores reusable documents. Campaign studio prepares newsletter drafts, checks subscriber lists and archives campaigns. Customer lifecycle prepares welcome, reply and offboarding drafts. Neither sends email or handles mail delivery. Reopen a skill without an inference call. Revisions or repairs use the selected provider. To move a skill to another workspace, download its JSON and paste it under **Use your own HTML or skill JSON**. Skills carry title and code only. Review code for private text before sharing.
 - **Workflows** offers dedicated review, check-in and awards screens with per-person grants, scoring, automatic completion and the versioned untl/v1 manifest. These use a separate list importer and planner. The guided planner supports the host's Nexus key or local template mode. [Try the five-project walkthrough](templates/README.md).
 
+## Compose an app from connected records
+
+After attaching data, choose **Component view** to have Nexus or your own provider arrange a review queue, comparison, summary and searchable table. Untl renders a validated layout with local shadcn/ui components. Change themes and reuse a saved skill without another model call. [Try a layout without AI and see the supported bindings](web/src/ui/README.md).
+
 ## Give people separate records
 
 To put the review inside your own product, see [Embed an assigned miniapp](sdk/README.md#embed-an-assigned-miniapp-in-your-product).
