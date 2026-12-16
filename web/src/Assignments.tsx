@@ -1,3 +1,4 @@
+import { EmbedSnippet } from "./Embed";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
   Check,
@@ -999,6 +1000,7 @@ export function AccessManager({
   return (
     <section className="assign assign-manager">
       {!closed && slots.length > 0 && <ParticipantLink id={app.id} />}
+      {!closed && app.embedOrigin && <EmbedSnippet app={app} />}
       {!slots.length && (
         <p role="alert">
           Assignments are unavailable.{" "}

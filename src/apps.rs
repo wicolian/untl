@@ -161,6 +161,8 @@ async fn generate(
 pub struct Launch {
     #[serde(default, rename = "accessPlan")]
     pub access_plan: Option<Value>,
+    #[serde(default, rename = "embedOrigin")]
+    pub embed_origin: Option<String>,
     #[serde(default, rename = "productVersions")]
     pub product_versions: Option<std::collections::BTreeMap<String, i64>>,
     pub title: String,
@@ -186,6 +188,9 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
         return Err(Error::bad("Server actions need a configured AWS runtime."));
     }
     let access_plan = input.access_plan;
+    if input.embed_origin.is_some() && access_plan.is_none() {
+        return Err(Error::bad("Assign recipients before enabling embeds."));
+    }
     if access_plan.is_some() && !remote {
         return Err(Error::bad("Assigned access requires the cloud runtime."));
     }
@@ -206,6 +211,7 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
             payload["data"]=json!({});
             payload["links"]=json!([]);
             payload["assignments"]=slots;
+            if let Some(origin)=input.embed_origin{payload["embedOrigin"]=json!(origin);}
         }
         Ok((payload,versions,access_plan))
     }).await?;
@@ -225,6 +231,7 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
       if let Some(plan)=access_plan {
         // No local public grant or unsliced snapshot for assigned deployments.
         snap["accessPlan"]=plan;
+        snap["embedOrigin"]=launch["embedOrigin"].take();
         launch["token"]=Value::Null;
         let mut slots=launch["assignments"].take();
         for slot in slots.as_array_mut().ok_or_else(Error::internal)? {
@@ -276,6 +283,7 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     if user.is_some() {
         if snapshot["accessPlan"].is_object() {
             value["accessPlan"] = snapshot["accessPlan"].take();
+            value["embedOrigin"] = snapshot["embedOrigin"].take();
         } else {
             value["token"] = json!(r.get::<_, Option<String>>(9)?);
         }

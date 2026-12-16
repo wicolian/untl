@@ -1,3 +1,4 @@
+import { EmbedGate, AuthorizeEmbed, approvalRoute } from "./Embed";
 import { plural } from "./plural";
 import { createRoot } from "react-dom/client";
 import {
@@ -1313,20 +1314,32 @@ function Root() {
   const change = (s: State | null) => {
     version.current++;
     set(s);
-    if (!s || !assignmentRoute.test(location.hash.slice(1)))
+    if (
+      !s ||
+      (!assignmentRoute.test(location.hash.slice(1)) &&
+        !approvalRoute.test(location.hash))
+    )
       history.replaceState(null, "", location.pathname);
   };
   if (!state) return <Account onReady={change} />;
+  const consent = location.hash.match(approvalRoute)?.[1];
+  if (consent) return <AuthorizeEmbed id={consent} name={state.user.name} />;
   return (
     <Workspace state={state} refresh={refresh} exit={() => change(null)} />
   );
 }
-document.documentElement.dataset.mode =
-  localStorage.getItem("untl-theme") || "light";
+const embedded = location.pathname.match(/^\/embed\/([a-f0-9]{64})$/)?.[1];
+document.documentElement.dataset.mode = embedded
+  ? "light"
+  : localStorage.getItem("untl-theme") || "light";
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
 const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
 createRoot(document.getElementById("root")!).render(
-  shared ? (
+  embedded ? (
+    <EmbedGate id={embedded}>
+      {(send) => <CustomApp id={embedded} guest participant request={send} />}
+    </EmbedGate>
+  ) : shared ? (
     <CustomApp guest id={shared} />
   ) : token ? (
     <GuestView token={token} />

@@ -13,7 +13,7 @@ DEST = Path("/tmp/untl-cloud/runtime.zip")
 
 
 def files():
-    for name in ("index.js", "dynamo.js", "sandbox.js", "vm.js"):
+    for name in ("index.js", "embed.js", "dynamo.js", "sandbox.js", "vm.js"):
         yield ROOT / name, name
     if not (WEB / "index.html").is_file():
         raise SystemExit("Build web/dist before packaging.")
