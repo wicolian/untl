@@ -56,7 +56,7 @@ function safeText(err) {
 }
 
 /**
- * @param {{config: {team: string|null, channel: string|null}, bridge: {call: Function}, logger?: Console, newId?: () => string}} deps
+ * @param {{config: {team: string|null, channel: string|null, privateUser?: string, pilotChannel?: string}, bridge: {call: Function}, logger?: Console, newId?: () => string}} deps
  */
 export function createHandlers({ config, bridge, logger = console, newId = randomUUID }) {
   const seenEvents = new SeenSet();
@@ -64,9 +64,14 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
   const approvedHere = new Set();
   const sharedLinks = new Set();
 
+  function allowedRoom(channel) {
+    return channel === config.channel ||
+      Boolean(config.privateUser && config.pilotChannel && channel === config.pilotChannel);
+  }
+
   function refusal(team, channel) {
     if (config.team && team !== config.team) return 'Untl is not set up for this workspace.';
-    if (config.channel && channel !== config.channel) return `Untl works in <#${config.channel}> only.`;
+    if (config.channel && !allowedRoom(channel)) return `Untl works in <#${config.channel}> only.`;
     return null;
   }
 
@@ -110,7 +115,7 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
   /** /untl [request] | /untl link CODE | /untl help */
   async function onCommand({ command, ack, respond }) {
     const { team_id: team, user_id: user, channel_id: channel } = command;
-    if (config.privateUser && (user !== config.privateUser || team !== config.team || channel !== config.channel)) {
+    if (config.privateUser && (user !== config.privateUser || team !== config.team || !allowedRoom(channel))) {
       await ack({ response_type: 'ephemeral', text: 'This Untl installation is private.' });
       return;
     }
@@ -211,7 +216,7 @@ export function createHandlers({ config, bridge, logger = console, newId = rando
       return false;
     }
     if (config.privateUser && (user !== config.privateUser || team !== config.team ||
-        channel !== config.channel || ref.origin !== 'slash')) return false;
+        !allowedRoom(channel) || ref.origin !== 'slash')) return false;
     if (channel && channel !== ref.channel) return false;
     const blocked = refusal(team, ref.channel);
     if (blocked) {

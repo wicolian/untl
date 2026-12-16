@@ -475,7 +475,13 @@ async fn dispatch(db: Database, e: Event) -> Reply {
 // The private bot alone can invoke this path. No model key or data rows
 // travel between the two services. A plan is resolved again before launch.
 async fn hosted_call(e: &Event) -> Outcome<Value> {
-    let reply = cloud::invoke("untl-studio-v1", json!({"privateSlack":e})).await?;
+    // The relay adds this only for the configured owner and room. It is
+    // outside the Slack payload and never accepted from a public HTTP body.
+    let mut request = json!({"privateSlack":e});
+    if allowed_pilot_channel(e) {
+        request["ownerChannel"] = json!(&e.channel);
+    }
+    let reply = cloud::invoke("untl-studio-v1", request).await?;
     let result: Value = serde_json::from_str(reply["body"].as_str().ok_or_else(Error::internal)?)?;
     match reply["statusCode"].as_u64() {
         Some(200) => Ok(result),
@@ -506,18 +512,37 @@ async fn hosted(mut e: Event) -> Reply {
     }
     hosted_call(&e).await.map(Json)
 }
+fn allowed_pilot_channel(e: &Event) -> bool {
+    let configured = |key: &str, value: &str| {
+        !value.is_empty() && std::env::var(key).is_ok_and(|expected| expected == value)
+    };
+    e.channel.starts_with('C')
+        && e.channel.len() > 1
+        && e.channel
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && configured("UNTL_SLACK_PILOT_CHANNEL", &e.channel)
+        && configured("UNTL_SLACK_PRIVATE_USER", &e.user)
+        && configured("UNTL_SLACK_TEAM", &e.team)
+        && std::env::var("UNTL_SLACK_CHANNEL").is_ok_and(|ch| ch.starts_with('D'))
+}
+
 async fn bridge(State(db): State<Database>, h: HeaderMap, Json(e): Json<Event>) -> Reply {
     if !authorized(&h) {
         return Err(Error::missing());
     }
     for (key, actual) in [
         ("UNTL_SLACK_TEAM", &e.team),
-        ("UNTL_SLACK_CHANNEL", &e.channel),
         ("UNTL_SLACK_PRIVATE_USER", &e.user),
     ] {
         if std::env::var(key).is_ok_and(|expected| !expected.is_empty() && expected != *actual) {
             return Err(Error::missing());
         }
+    }
+    if std::env::var("UNTL_SLACK_CHANNEL").is_ok_and(|room| !room.is_empty() && room != e.channel)
+        && !allowed_pilot_channel(&e)
+    {
+        return Err(Error::missing());
     }
     if std::env::var("UNTL_SLACK_HOSTED").as_deref() == Ok("1") {
         return tokio::spawn(hosted(e))

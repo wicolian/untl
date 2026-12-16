@@ -292,7 +292,8 @@ async function route(event) {
       ![pilot.team, pilot.channel, pilot.user].every(
         (x) => typeof x === "string" && /^[A-Z0-9]+$/.test(x),
       ) ||
-      !pilot.channel.startsWith("D")
+      !(pilot.channel.startsWith("D") ||
+        (pilot.channel.startsWith("C") && event.ownerChannel === pilot.channel))
     )
       return error(403, "Private requests only.");
     event = {

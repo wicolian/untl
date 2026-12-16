@@ -20,7 +20,7 @@ when it finishes. Repeat event deliveries and double clicks do not start a secon
 
 ## Private pilot
 
-Configure `UNTL_SLACK_PRIVATE_USER`, `UNTL_SLACK_TEAM` and `UNTL_SLACK_CHANNEL` on the bot and operator, using the owner’s self-DM for the channel. The private pilot ignores mentions, enforces the sender and room on clicks, and shows the link only on the private card. Use slash commands in the self-DM. Anyone who receives a copied link can still use it. To target the hosted Studio, set `UNTL_SLACK_HOSTED=1` on the private relay and grant it permission to invoke the Studio Lambda.
+Configure `UNTL_SLACK_PRIVATE_USER`, `UNTL_SLACK_TEAM` and `UNTL_SLACK_CHANNEL` on the bot and operator, using the owner’s self-DM for the channel. The private pilot ignores mentions, enforces the sender and room on clicks, and shows the link only on the private card. Pair in the self-DM. To also use slash commands in one invited channel, set `UNTL_SLACK_PILOT_CHANNEL` to its channel ID on both the bot and the private relay. Keep the self-DM configured. Only the configured user can use this option. Approve or close the request in the same conversation where it started. The link stays on the owner's private card. Remove the optional setting on both processes and restart them to return to DM-only mode. Anyone who receives a copied link can still use it. To target the hosted Studio, set `UNTL_SLACK_HOSTED=1` on the private relay and grant it permission to invoke the Studio Lambda.
 
 ## Settings
 
@@ -28,7 +28,7 @@ Supply the following settings to the process or use an untracked local `.env` wi
 
 For a repeatable job, save a skill with a unique name in the web workspace. Run `/untl use skill "Stock check" for 2 hours`. The approval references the exact saved version. A missing or ambiguous name fails without spending inference. For a built-in example, use `@Untl create seat booking for 20 minutes`. Other requests go to Nexus Auto. Put the duration last, or specify `until YYYY-MM-DD HH:MM UTC`. The default is one day. Approval must happen within 30 minutes and before the deadline.
 
-Pairing is personal. Selected fields are reused on every request until you unlink or pair again. Use public-safe demo data only. Even a private slash command posts its link in the channel on approval.
+Pairing is personal. Selected fields are reused on every request until you unlink or pair again. Use public-safe demo data only. Outside the private pilot, approving a slash command posts its link in the channel.
 
 | Variable | Needed | Meaning |
 |---|---|---|
@@ -36,7 +36,8 @@ Pairing is personal. Selected fields are reused on every request until you unlin
 | `UNTL_SLACK_BRIDGE_KEY` | Yes | Sent as `Authorization: Bearer` to the backend. |
 | `UNTL_BRIDGE_URL` | No | Default `http://127.0.0.1:4317/api/slack`. Must be https unless the host is loopback. |
 | `UNTL_SLACK_TEAM` | No | Only answer in this workspace (`T…`). |
-| `UNTL_SLACK_CHANNEL` | No | Only answer in this channel (`C…`); other channels get a private refusal. |
+| `UNTL_SLACK_CHANNEL` | No | Primary channel. In private mode use the owner’s self-DM (`D…`). |
+| `UNTL_SLACK_PILOT_CHANNEL` | No | One extra channel (`C…`) for the private owner. Requires the workspace, owner and self-DM settings. |
 
 Bot scopes: `app_mentions:read`, `chat:write`, `commands`. No history scopes. Events: `app_mention` only.
 
