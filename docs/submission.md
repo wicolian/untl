@@ -18,7 +18,9 @@ Startup.
 
 ## Coding agents
 
-Coding agents were used throughout: Codex and Claude assisted with the runtime, design, source import, guest screens, integrations, corrections and verification, and earlier implementation drafts were generated through Fireworks Nexus Auto. The final hackathon work (the Nexus receipts, the hosted demo allowance and these docs) was built by a Claude Code agent routed only through Nexus Auto, which served open-weight models on Fireworks (about 230 calls for the Nexus receipts and the hosted demo allowance, all on `deepseek-v4p1-flash-1214-ultrafast`).
+Coding agents were used throughout: Codex and Claude assisted with the runtime, design, source import, guest screens, integrations, corrections and verification, and earlier implementation drafts were generated through Fireworks Nexus Auto. The final stretch (the Nexus receipts, the hosted demo allowance, the docs and round 2) was built by a Claude Code agent routed only through Nexus Auto, which served open-weight models on Fireworks: about 580 calls, all routed to `deepseek-v4p1-flash-1214-ultrafast`. The Nexus dashboard shows 41.95M tokens for Dec 16 to 17 across all Nexus use, and the Pro pass meter reads under 1% used.
+
+Round 2 features: real cost from `usage.cost` on every Nexus receipt and in the Nexus totals; **Summarize results** on the owner view, which sends the app title, field names and up to 200 result rows to Nexus Auto and saves the summary with the app; **Fix with Nexus**, which offers a one-click repair when the live preview throws a JavaScript error; three one-click starter prompts on **New app** for a new user; and `scripts/smoke-demo.mjs`, a dependency-free script that runs the judge path against a base URL and prints one timed line per step.
 
 ## Model option
 
@@ -26,4 +28,4 @@ Nexus Auto open + closed. By default, every planner, generator, repair and layou
 
 ## AI-assistance disclosure
 
-Most of the application was written with AI coding agents (Codex, Claude and Fireworks Nexus Auto) working under human direction and review; the final receipts, hosted allowance and documentation work was done by a Claude Code agent routed through Nexus Auto. Verification (tests, clippy, web build and browser checks) was run as part of each change. The Nexus usage figures left as `<!-- fill from dashboard -->` in the README come from the Fireworks Nexus dashboard and were not estimated.
+Most of the application was written with AI coding agents (Codex, Claude and Fireworks Nexus Auto) working under human direction and review; the final receipts, hosted allowance and documentation work was done by a Claude Code agent routed through Nexus Auto. Verification (tests, clippy, web build and browser checks) was run as part of each change. The token total and the pass meter come from the Fireworks Nexus dashboard; the call count comes from the agent's session logs. None were estimated.
