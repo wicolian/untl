@@ -118,10 +118,29 @@ pub(super) fn prepare(c: &Connection, user: i64, now: i64, input: &Launch) -> Ou
             "A product view changed. Refresh the attached data and review the new preview before launching.",
         ));
     }
+    let hosted = crate::cloud::origin().is_some();
+    let parsed_assistant = crate::assist::parse_assistant(input.assistant.as_ref())?;
+    let parsed_embed = crate::assist::parse_embed(input.embed.as_ref(), hosted)?;
+    if (parsed_assistant.is_some() || parsed_embed.is_some())
+        && (input.access_plan.is_some()
+            || input.checks.is_some()
+            || input.embed_origin.is_some()
+            || input.custom_domain)
+    {
+        return Err(Error::bad(
+            "The assistant and embed sites are only available for link apps.",
+        ));
+    }
     let mut app = json!({"title":input.title.trim(),"html":input.html,"server":input.server,"deadline":input.deadline,"state":{},"version":0,"data":{},"links":[]});
     if !parsed_steps.is_empty() {
         app["steps"] = crate::steps::steps_to_value(&parsed_steps);
         app["aiLimit"] = json!(ai_limit);
+    }
+    if let Some(assistant) = &parsed_assistant {
+        app["assistant"] = assistant.to_value();
+    }
+    if let Some(origins) = &parsed_embed {
+        app["embed"] = json!({"origins": origins});
     }
     if let Some(plan) = &input.access_plan {
         let slots = crate::scope::project(c, user, &input.selection, plan, now, input.deadline)?;

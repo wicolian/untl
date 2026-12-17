@@ -2,6 +2,7 @@ mod agent;
 mod agent_apps;
 mod api;
 mod apps;
+mod assist;
 mod autofix;
 mod assignments;
 mod checks;
@@ -43,6 +44,9 @@ mod templates;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--step") {
         return steps::stdin_mode().await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--assist") {
+        return assist::stdin_mode().await;
     }
     license::verify()?;
     if std::env::args().nth(1).as_deref() == Some("--retire") {

@@ -118,11 +118,18 @@ function deployment(app, now) {
       demo = app.demo === true;
     }
   }
+  let assistant = null, embed = null;
+  if (app.assistant !== undefined) assistant = live.validateAssistant(app.assistant);
+  if (app.embed !== undefined) embed = live.validateEmbed(app.embed, true);
+  if ((assistant || embed) && assigned) {
+    throw new Failure(400, 'The assistant and embed sites are only available for link apps.');
+  }
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
     state: encodeState(assigned ? assigned.state : app.state, snapshot), closedAt: null, version: 0,
-    ...(steps.length ? { steps, aiLimit, workspace, demo } : {}) };
+    ...(steps.length ? { steps, aiLimit, workspace, demo } : {}),
+    ...(assistant ? { assistant } : {}), ...(embed ? { embed } : {}) };
 }
 
 function requestBody(event, field) {
@@ -327,6 +334,20 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(hex(event.id), 400, 'Invalid request.');
       return store.liveRecords(event.id, event.rev);
     }
+    if (event.op === 'assist-begin') {
+      check(hex(event.token), 400, 'Invalid request.');
+      const question = live.validateQuestion(event.question);
+      const turns = live.validateTurns(event.turns);
+      const grant = grantKey(event.token);
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      active(app, grant, clock());
+      return store.liveAssistBegin(app, question, turns, clock());
+    }
+    if (event.op === 'assist-end') {
+      check(hex(event.appId), 400, 'Invalid assistant result.');
+      return store.liveAssistEnd({ ...event, now: clock() });
+    }
     if (event.op === 'deploy') {
       const app = deployment(event.app, clock());
       if (event.app.server) {
@@ -498,6 +519,12 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(method === 'GET',405);
       return serve(root,route,accept);
     }
+    if (route === '/embed.js') {
+      check(method === 'GET',405);
+      const response = await serve(root,route,accept);
+      response.headers['cache-control'] = 'public, max-age=3600';
+      return response;
+    }
     const embedded = /^\/embed\/([0-9a-f]{64})(?:\/(read|status|save|action))?$/.exec(route);
     if (embedded) {
       check(event.requestContext.domainName === 'run.untl.fyi',404);
@@ -591,6 +618,11 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (page) {
       const response = await serve(root, '/index.html', accept);
       active(app, grant, clock());
+      const origins = app.embed && Array.isArray(app.embed.origins) ? app.embed.origins : [];
+      if (origins.length) {
+        response.headers['content-security-policy'] = headers['content-security-policy']
+          .replace("frame-ancestors 'none'", 'frame-ancestors ' + origins.join(' '));
+      }
       return response;
     }
     if (subpath === 'status') return json(200, { closed: false, version: app.version });
@@ -599,7 +631,8 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const current = JSON.parse(app.state);
     if (method === 'GET') {
       return json(200, { id, title, html, createdAt, data, links, state: current, deadline: app.deadline,
-        version: app.version, closedAt: null, serverEnabled: !!server });
+        version: app.version, closedAt: null, serverEnabled: !!server,
+        ...(app.assistant ? { assistant: live.assistantPublic(app.assistant) } : {}) });
     }
 
     check(action || !server, 403, 'Use an action to update this app.');

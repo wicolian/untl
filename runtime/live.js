@@ -188,7 +188,143 @@ function seqOf(id) {
   return Number.isSafeInteger(seq) && seq > 0 ? seq : 0;
 }
 
+
+const ASSIST = {
+  question: 500, turnText: 600, turns: 6, answer: 1500, sources: 8, actions: 5,
+  label: 80, instruction: 1200, name: 60, suggestions: 4, suggestion: 80, origins: 5,
+  recordBudget: 200000,
+};
+
+function validateAssistant(value) {
+  if (value === undefined || value === null) return null;
+  if (!isObject(value)) throw fail(400, 'Assistant must be an object with name, instruction, suggestions and actions.');
+  const allowed = ['name', 'instruction', 'suggestions', 'actions'];
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key)) {
+      throw fail(400, `Unknown key "${key}" in assistant. Allowed keys: name, instruction, suggestions, actions.`);
+    }
+  }
+  const plainText = s => typeof s === 'string' && !/[\u0000-\u001f\u007f]/.test(s);
+  const name = typeof value.name === 'string' ? value.name.trim() : '';
+  if (!name || [...name].length > ASSIST.name || !plainText(name)) throw fail(400, 'Assistant name must be 1 to 60 characters.');
+  let instruction = '';
+  if (value.instruction !== undefined && value.instruction !== null) {
+    if (typeof value.instruction !== 'string' || [...value.instruction].length > ASSIST.instruction) {
+      throw fail(400, 'Assistant instruction must be at most 1200 characters.');
+    }
+    instruction = value.instruction.trim();
+  }
+  const suggestions = [];
+  if (value.suggestions !== undefined && value.suggestions !== null) {
+    if (!Array.isArray(value.suggestions) || value.suggestions.length > ASSIST.suggestions) {
+      throw fail(400, 'Assistant suggestions must be at most 4 lines.');
+    }
+    for (const item of value.suggestions) {
+      const text = typeof item === 'string' ? item.trim() : '';
+      if (!text || [...text].length > ASSIST.suggestion || !plainText(text)) {
+        throw fail(400, 'Each assistant suggestion must be 1 to 80 plain characters.');
+      }
+      suggestions.push(text);
+    }
+  }
+  let actions = false;
+  if (value.actions !== undefined && value.actions !== null) {
+    if (typeof value.actions !== 'boolean') throw fail(400, 'Assistant actions must be true or false.');
+    actions = value.actions;
+  }
+  return { name, instruction, suggestions, actions };
+}
+
+function checkOrigin(text, hosted) {
+  let local = false, rest;
+  if (typeof text !== 'string') return false;
+  if (text.startsWith('https://')) rest = text.slice(8);
+  else if (text.startsWith('http://')) { local = true; rest = text.slice(7); }
+  else return false;
+  if (!rest || /[/?#@\s\u0000-\u001f\u007f]/.test(rest)) return false;
+  const parts = rest.split(':');
+  if (parts.length > 2) return false;
+  const host = parts[0];
+  if (!host) return false;
+  if (parts.length === 2 && !/^\d+$/.test(parts[1])) return false;
+  if (local) {
+    if (hosted) return false;
+    return host === 'localhost' || host === '127.0.0.1';
+  }
+  return true;
+}
+
+function validateEmbed(value, hosted = true) {
+  if (value === undefined || value === null) return null;
+  if (!isObject(value)) throw fail(400, 'Embed must be an object with origins.');
+  for (const key of Object.keys(value)) {
+    if (key !== 'origins') throw fail(400, `Unknown key "${key}" in embed. Allowed key: origins.`);
+  }
+  if (!Array.isArray(value.origins) || value.origins.length > ASSIST.origins) {
+    throw fail(400, 'Embed origins must be a list of up to 5 addresses.');
+  }
+  const origins = [];
+  for (const item of value.origins) {
+    if (!checkOrigin(item, hosted)) {
+      throw fail(400, 'Embed origins must be exact https addresses like https://example.com (http localhost only on a local server).');
+    }
+    if (origins.includes(item)) throw fail(400, 'Embed origins must be unique.');
+    origins.push(item);
+  }
+  return { origins };
+}
+
+function assistantPublic(assistant) {
+  if (!assistant) return null;
+  return { name: assistant.name, suggestions: assistant.suggestions || [], actions: assistant.actions === true };
+}
+
+function validateTurns(turns) {
+  if (turns === undefined || turns === null) return [];
+  if (!Array.isArray(turns) || turns.length > ASSIST.turns) throw fail(400, 'Send at most 6 earlier messages.');
+  return turns.map(item => {
+    if (!isObject(item) || Object.keys(item).length !== 2 || !Object.hasOwn(item, 'role') || !Object.hasOwn(item, 'text')) {
+      throw fail(400, 'Each earlier message needs a role and text.');
+    }
+    if (item.role !== 'person' && item.role !== 'assistant') throw fail(400, 'A turn role must be person or assistant.');
+    if (typeof item.text !== 'string' || [...item.text].length > ASSIST.turnText) {
+      throw fail(400, 'Each earlier message must be at most 600 characters.');
+    }
+    return { role: item.role, text: item.text };
+  });
+}
+
+function validateQuestion(question) {
+  if (typeof question !== 'string' || !question.trim() || [...question.trim()].length > ASSIST.question) {
+    throw fail(400, 'Ask a question of 1 to 500 characters.');
+  }
+  return question.trim();
+}
+
+// Newest first, capped at 200 KB, with every known field name.
+function assistInput(records, steps) {
+  const fields = new Set();
+  for (const record of records) {
+    for (const key of Object.keys(record.fields || {})) fields.add(key);
+  }
+  for (const step of steps || []) {
+    for (const name of step.input || []) if (!name.includes('.')) fields.add(name);
+  }
+  const rows = [];
+  let used = 0;
+  for (let i = records.length - 1; i >= 0; i--) {
+    const record = records[i];
+    const row = { id: record.id, fields: record.fields || {} };
+    const size = Buffer.byteLength(JSON.stringify(row));
+    if (used + size > ASSIST.recordBudget) break;
+    used += size;
+    rows.push(row);
+  }
+  return { records: rows, total: records.length, truncated: rows.length < records.length, fields: [...fields] };
+}
+
 module.exports = {
   LIMITS, fail, fieldName, isObject, validateFields, fieldBytes, validateSteps,
   stepsSummary, stepInput, allInput, parseKnown, emptyHead, pageOf, recordId, seqOf,
+  ASSIST, validateAssistant, validateEmbed, assistantPublic, validateTurns, validateQuestion, assistInput,
 };

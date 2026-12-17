@@ -769,3 +769,55 @@ test('an old deployment without records still opens and polls empty', async () =
   const view = body(await run(http('/api/share/' + app.token)));
   assert.equal(view.title, 'Poll');
 });
+
+test('assistant and embed: framing only for listed origins, embed script, assist counters', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const embedApp = {
+    ...app,
+    assistant: { name: 'Ask desk', instruction: 'Be brief', suggestions: ['Who?'], actions: true },
+    embed: { origins: ['https://example.com'] },
+  };
+  assert.deepEqual(await run({ op: 'deploy', app: embedApp }), { ok: true, result: { id, version: 0 } });
+  const page = await run(http('/a/' + token));
+  assert.equal(page.statusCode, 200);
+  assert.ok(page.headers['content-security-policy'].includes('frame-ancestors https://example.com'));
+  const readReply = body(await run(http('/api/share/' + token)));
+  assert.deepEqual(readReply.assistant, { name: 'Ask desk', suggestions: ['Who?'], actions: true });
+  assert.equal(readReply.assistant.instruction, undefined);
+  const script = await run(http('/embed.js'));
+  assert.equal(script.statusCode, 200);
+  const text = Buffer.from(script.body, script.isBase64Encoded ? 'base64' : 'utf8').toString();
+  assert.ok(text.length < 6000 && text.includes('data-app'));
+  body(await run(http(share + '/records', { fields: { title: 'Water' } })));
+  const begin = await run({ op: 'assist-begin', token, question: 'Who?', turns: [] });
+  assert.equal(begin.ok, true);
+  assert.equal(begin.result.records.length, 1);
+  assert.equal(begin.result.records[0].fields.title, 'Water');
+  assert.deepEqual(begin.result.fields, ['title']);
+  assert.equal(begin.result.assistant.instruction, 'Be brief');
+  const end = await run({ op: 'assist-end', appId: id, ok: true, tokens: 12, cost: 0.001, ms: 40 });
+  assert.equal(end.ok, true);
+  let head = await store.liveHead(id);
+  assert.equal(head.used, 1);
+  assert.equal(head.calls, 1);
+  assert.equal(head.tokens, 12);
+  const fail = await run({ op: 'assist-begin', token, question: 'Again', turns: [] });
+  assert.equal(fail.ok, true);
+  await run({ op: 'assist-end', appId: id, ok: false, error: 'bad', tokens: 3, cost: 0, ms: 10 });
+  head = await store.liveHead(id);
+  assert.equal(head.used, 1);
+  assert.equal(head.failed, 1);
+  assert.equal(head.calls, 2);
+  const other = '5'.repeat(64), otherToken = '6'.repeat(64);
+  assert.equal((await run({ op: 'deploy', app: { ...app, id: other, token: otherToken } })).ok, true);
+  const plain = await run(http('/a/' + otherToken));
+  assert.ok(plain.headers['content-security-policy'].includes("frame-ancestors 'none'"));
+  const refused = await run({ op: 'assist-begin', token: otherToken, question: 'hi', turns: [] });
+  assert.equal(refused.ok, false);
+  const bad = await run({ op: 'deploy', app: { ...app, id: '7'.repeat(64), token: '8'.repeat(64), assistant: { name: 'Ask', extra: 1 } } });
+  assert.equal(bad.ok, false);
+  const badOrigin = await run({ op: 'deploy', app: { ...app, id: '9'.repeat(64), token: 'a'.repeat(64), embed: { origins: ['http://localhost:3000'] } } });
+  assert.equal(badOrigin.ok, false);
+});

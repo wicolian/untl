@@ -535,6 +535,10 @@ fn test_key() -> Option<String> {
 pub(crate) fn set_test_endpoint(endpoint: Option<&str>) {
     *TEST_ENDPOINT.lock().unwrap() = endpoint.map(str::to_string);
 }
+#[cfg(test)]
+pub(crate) fn test_endpoint_value() -> Option<String> {
+    TEST_ENDPOINT.lock().unwrap().clone()
+}
 
 fn endpoint() -> String {
     #[cfg(test)]

@@ -21,72 +21,73 @@ use std::path::{Component, PathBuf};
 pub type Outcome<T> = Result<T, Error>;
 type Reply = Outcome<Json<Value>>;
 #[derive(Debug)]
-pub struct Error(StatusCode, &'static str, Option<&'static str>);
+pub struct Error(StatusCode, std::borrow::Cow<'static, str>, Option<&'static str>);
 impl Error {
+    fn new(status: StatusCode, message: &'static str, code: Option<&'static str>) -> Self {
+        Self(status, std::borrow::Cow::Borrowed(message), code)
+    }
+    pub fn bad_text(message: String) -> Self {
+        Self(StatusCode::BAD_REQUEST, std::borrow::Cow::Owned(message), None)
+    }
     pub fn unassigned() -> Self {
-        Self(
-            StatusCode::FORBIDDEN,
+        Self::new(StatusCode::FORBIDDEN,
             "This account does not have access to this assignment.",
             None,
         )
     }
     pub fn throttled() -> Self {
-        Self(
-            StatusCode::TOO_MANY_REQUESTS,
+        Self::new(StatusCode::TOO_MANY_REQUESTS,
             "Please wait a moment before trying again.",
             None,
         )
     }
     pub fn bad(message: &'static str) -> Self {
-        Self(StatusCode::BAD_REQUEST, message, None)
+        Self::new(StatusCode::BAD_REQUEST, message, None)
     }
     pub fn limit(message: &'static str, code: &'static str) -> Self {
-        Self(StatusCode::TOO_MANY_REQUESTS, message, Some(code))
+        Self::new(StatusCode::TOO_MANY_REQUESTS, message, Some(code))
     }
     pub fn site_unavailable() -> Self {
-        Self(
-            StatusCode::SERVICE_UNAVAILABLE,
+        Self::new(StatusCode::SERVICE_UNAVAILABLE,
             "Untl could not verify this address. Try again in a moment.",
             None,
         )
     }
     pub fn invalid_action() -> Self {
-        Self(
-            StatusCode::UNPROCESSABLE_ENTITY,
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY,
             "The action failed or returned an invalid result. Check the input or repair the action.",
             None,
         )
     }
     pub fn conflict(message: &'static str) -> Self {
-        Self(StatusCode::CONFLICT, message, None)
+        Self::new(StatusCode::CONFLICT, message, None)
     }
     pub fn gone() -> Self {
-        Self(StatusCode::GONE, "This link or run has closed.", None)
+        Self::new(StatusCode::GONE, "This link or run has closed.", None)
     }
     pub fn missing() -> Self {
-        Self(StatusCode::NOT_FOUND, "Not found.", None)
+        Self::new(StatusCode::NOT_FOUND, "Not found.", None)
     }
     pub fn not_found() -> Self {
-        Self(StatusCode::NOT_FOUND, "Record not found.", None)
+        Self::new(StatusCode::NOT_FOUND, "Record not found.", None)
     }
-    pub fn message(&self) -> &'static str {
-        self.1
+    pub fn message(&self) -> &str {
+        &self.1
     }
     pub(crate) fn forbidden(message: &'static str) -> Self {
-        Self(StatusCode::FORBIDDEN, message, None)
+        Self::new(StatusCode::FORBIDDEN, message, None)
     }
     pub fn internal() -> Self {
-        Self(
-            StatusCode::INTERNAL_SERVER_ERROR,
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR,
             "Could not complete this request.",
             None,
         )
     }
     pub(crate) fn signed_out() -> Self {
-        Self(StatusCode::UNAUTHORIZED, "Sign in to continue.", None)
+        Self::new(StatusCode::UNAUTHORIZED, "Sign in to continue.", None)
     }
     fn credentials() -> Self {
-        Self(StatusCode::UNAUTHORIZED, "Check your email and password.", None)
+        Self::new(StatusCode::UNAUTHORIZED, "Check your email and password.", None)
     }
 }
 impl From<rusqlite::Error> for Error {
@@ -120,6 +121,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .route("/api/guide", post(crate::guide::plan))
         .merge(crate::summary::routes())
         .merge(crate::live::routes())
+        .merge(crate::assist::routes())
         .merge(crate::templates::routes())
         .merge(crate::checks::routes())
         .merge(crate::limited::routes())
@@ -140,9 +142,9 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .route("/api/runs/{id}/replace", post(replace))
         .route("/api/guest/{token}", get(guest).post(submit))
         .fallback(get(move |uri: Uri| spa(uri, dist)))
-        .with_state(database)
+        .with_state(database.clone())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
-        .layer(middleware::from_fn(guard))
+        .layer(middleware::from_fn_with_state(database, guard))
 }
 fn header<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
     headers.get(key)?.to_str().ok()
@@ -173,7 +175,7 @@ fn secure(h: &HeaderMap) -> bool {
                 .is_some_and(|host| host.ends_with(".ts.net"))
         })
 }
-async fn guard(req: Request, next: Next) -> Response {
+async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let api = path.starts_with("/api/");
     let denied = std::env::var("UNTL_TAILNET_LOGIN").is_ok_and(|login| {
@@ -181,21 +183,19 @@ async fn guard(req: Request, next: Next) -> Response {
     });
     let bridge = path == "/api/slack";
     let mut response = if bridge && !crate::slack::authorized(req.headers()) {
-        Error(
-            StatusCode::FORBIDDEN,
+        Error::new(StatusCode::FORBIDDEN,
             "Slack bridge authorization required.",
             None,
         )
         .into_response()
     } else if denied && !bridge {
-        Error(
-            StatusCode::FORBIDDEN,
+        Error::new(StatusCode::FORBIDDEN,
             "Private preview. Use the owner's tailnet.",
             None,
         )
         .into_response()
     } else if api && !same_origin(req.headers()) {
-        Error(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
+        Error::new(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
     } else {
         next.run(req).await
     };
@@ -206,7 +206,7 @@ async fn guard(req: Request, next: Next) -> Response {
             .get(header::CONTENT_TYPE)
             .is_some_and(|h| h == "application/json")
     {
-        response = Error(
+        response = Error::new(
             response.status(),
             "Invalid request. Check the fields and try again.",
             None,
@@ -220,11 +220,22 @@ async fn guard(req: Request, next: Next) -> Response {
     } else {
         "no-store"
     };
+    let mut frame = "frame-ancestors 'none'".to_string();
+    if let Some(token) = path.strip_prefix("/a/") {
+        let token = token.trim_end_matches('/').to_owned();
+        if token.len() == 64
+            && token.bytes().all(|b| b.is_ascii_hexdigit())
+            && let Ok(origins) = crate::assist::frame_origins(&db, token).await
+            && !origins.is_empty()
+        {
+            frame = format!("frame-ancestors {}", origins.join(" "));
+        }
+    }
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, cache.parse().unwrap());
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        "frame-src about:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        format!("frame-src about:; object-src 'none'; base-uri 'none'; {frame}")
             .parse()
             .unwrap(),
     );

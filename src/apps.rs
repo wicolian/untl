@@ -32,6 +32,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::slack::init(conn)?;
     crate::receipts::init(conn)?;
     crate::live::init(conn)?;
+    crate::assist::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;
     crate::plans::init(conn)?;
@@ -241,6 +242,10 @@ pub struct Launch {
     pub steps: Option<Value>,
     #[serde(default, rename = "aiLimit")]
     pub ai_limit: Option<i64>,
+    #[serde(default)]
+    pub assistant: Option<Value>,
+    #[serde(default)]
+    pub embed: Option<Value>,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
@@ -273,6 +278,18 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
     }
     let steps_value = crate::steps::steps_to_value(&parsed_steps);
     let remote = crate::cloud::origin().is_some();
+    let parsed_assistant = crate::assist::parse_assistant(input.assistant.as_ref())?;
+    let parsed_embed = crate::assist::parse_embed(input.embed.as_ref(), remote)?;
+    if (parsed_assistant.is_some() || parsed_embed.is_some())
+        && (input.access_plan.is_some()
+            || input.checks.is_some()
+            || input.embed_origin.is_some()
+            || input.custom_domain)
+    {
+        return Err(Error::bad(
+            "The assistant and embed sites are only available for link apps.",
+        ));
+    }
     if !remote
         && (!input.server.is_empty() || input.checks.is_some() || input.access_plan.is_some())
     {
@@ -337,6 +354,7 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
       if period!=retention::policy(conn,user)? {return Err(Error::conflict("Archive settings changed. Review the retention period before launching."))}
       retention::capture(conn,user,&id)?;
       crate::live::save_steps(conn,&id,&steps_value,ai_limit)?;
+      crate::assist::save(conn,&id,&parsed_assistant,&parsed_embed)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;
       }
@@ -427,6 +445,20 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
             value["steps"] = serde_json::from_str(&steps)?;
             value["aiLimit"] = json!(limit);
         }
+    }
+    let app_id = value["id"].as_str().unwrap_or(key).to_owned();
+    let (assistant, embed) = crate::assist::load(conn, &app_id)?;
+    if let Some(assistant) = &assistant {
+        value["assistant"] = if user.is_some() {
+            assistant.to_value()
+        } else {
+            assistant.public_value()
+        };
+    }
+    if user.is_some()
+        && let Some(origins) = &embed
+    {
+        value["embed"] = json!({"origins": origins});
     }
     Ok(Json(value))
 }
