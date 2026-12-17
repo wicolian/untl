@@ -479,6 +479,7 @@ async fn build(
             file: None,
             assistant: None,
             embed: None,
+            project: None,
         },
     )
     .await

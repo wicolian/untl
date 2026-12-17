@@ -2572,7 +2572,7 @@ export function Studio({
               initialFile={draftFileOf(shown)}
               preview={(parsed) => (
                 <Frame
-                  key={parsed.title + parsed.html.length + JSON.stringify(parsed.steps).length}
+                  key={writeAppFile(parsed)}
                   html={writeAppFile(parsed)}
                   scope={snapshot}
                   server={parsed.server.trim().length > 0}
@@ -3379,6 +3379,7 @@ export function CustomApp({
     [updated, setUpToDate] = useState(false);
   const [appCodeOpen, setAppCodeOpen] = useState(false);
   const [appProject, setAppProject] = useState<string | null>(null);
+  const [appProjectFile, setAppProjectFile] = useState<string | null>(null);
   const typing = useRef(false);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -3491,43 +3492,37 @@ export function CustomApp({
   }, [app?.id, app?.version, app?.closedAt, app?.accessPlan, guest, request]);
   const finished = !!app?.closedAt;
   useEffect(() => {
-    if (!appCodeOpen || guest || !app || finished || app.accessPlan || appProject)
-      return;
-    if (app.project) {
-      setAppProject(app.project);
-      return;
-    }
+    if (!appCodeOpen || guest || !app || finished || app.accessPlan) return;
     let live = true;
     (async () => {
       try {
-        const list = await request<{
-          projects: { id: string; app?: string | null }[];
-        }>("/api/projects");
-        const linked = list.projects.find((p) => p.app === app.id);
-        if (linked) {
-          if (live) setAppProject(linked.id);
-          return;
-        }
-        const file = fileFromParts({
-          title: app.title,
-          html: app.html,
-          server: app.server,
-          steps: app.steps?.length ? app.steps : extractSteps(app.html),
-          aiLimit: app.aiLimit,
-        });
-        const created = await request<{ project: { id: string } }>(
-          "/api/projects",
-          { file, message: "From running app" },
-        );
-        if (live) setAppProject(created.project.id);
+        const reply = await request<{
+          project: { id: string };
+          file?: string | null;
+        }>("/api/apps/" + app.id + "/project", {});
+        if (!live) return;
+        setAppProject(reply.project.id);
+        setAppProjectFile(reply.file ?? null);
       } catch {
-        // The code view still works; history starts after the first save.
+        if (!live) return;
+        setAppProjectFile(
+          app.html.includes('id="untl-app"')
+            ? app.html
+            : fileFromParts({
+                title: app.title,
+                html: app.html,
+                server: app.server,
+                steps: app.steps?.length ? app.steps : extractSteps(app.html),
+                aiLimit: app.aiLimit,
+              }),
+        );
       }
     })();
     return () => {
       live = false;
     };
-  }, [appCodeOpen, app, guest, finished, appProject, request]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appCodeOpen, app?.id, app?.project, guest, finished, app?.accessPlan, request]);
   useEffect(() => {
     if (!app || expired || finished) return;
     let done = false;
@@ -3933,44 +3928,37 @@ export function CustomApp({
         />
       )}
       {!guest && app.accessPlan && <AccessManager app={app} reload={load} />}
-      {!finished && !app.accessPlan && appCodeOpen && !guest && (
+      {!finished && !app.accessPlan && appCodeOpen && !guest && appProjectFile !== null && (
         <CodeView
           mode="app"
           projectId={appProject ?? app.project ?? null}
           appId={app.id}
           appRelease={app.release}
-          initialFile={
-            app.html.includes('id="untl-app"')
-              ? app.html
-              : fileFromParts({
-                  title: app.title,
-                  html: app.html,
-                  server: app.server,
-                  steps: app.steps?.length ? app.steps : extractSteps(app.html),
-                  aiLimit: app.aiLimit,
-                })
-          }
-          preview={(parsed) => (
-            <Frame
-              key={parsed.title + parsed.html.length + JSON.stringify(parsed.steps).length}
-              scope={app}
-              initial={app.state}
-              html={writeAppFile(parsed)}
-              server={parsed.server.trim().length > 0}
-              records={
-                token
-                  ? {
-                      mode: "live",
-                      token,
-                      request,
-                      steps: (parsed.steps as StepDef[]).length
-                        ? (parsed.steps as StepDef[])
-                        : extractSteps(writeAppFile(parsed)),
-                    }
-                  : undefined
-              }
-            />
-          )}
+          initialFile={appProjectFile}
+          preview={(parsed) => {
+            const steps = (parsed.steps as StepDef[]).length
+              ? (parsed.steps as StepDef[])
+              : extractSteps(writeAppFile(parsed));
+            return (
+              <Frame
+                key={writeAppFile(parsed)}
+                scope={app}
+                initial={app.state}
+                html={writeAppFile(parsed)}
+                server={parsed.server.trim().length > 0}
+                records={
+                  steps.length
+                    ? {
+                        mode: "preview",
+                        initial: (ownerRecords?.records ?? []).slice(0, 50),
+                        steps,
+                        preview: (body) => api("/api/steps/preview", body),
+                      }
+                    : undefined
+                }
+              />
+            );
+          }}
           onProject={(id) => setAppProject(id)}
           onReleased={load}
           onClose={() => setAppCodeOpen(false)}

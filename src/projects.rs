@@ -63,6 +63,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/projects/{id}/import", post(import))
         .route("/api/projects/{id}/repo.bundle", get(bundle))
         .route("/api/apps/{id}/release", post(release_app))
+        .route("/api/apps/{id}/project", post(app_project))
         .route("/api/agent/projects/{id}", get(agent_pull))
         .route("/api/agent/projects/{id}/push", post(agent_push))
 }
@@ -366,6 +367,47 @@ async fn list(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> 
     .await
 }
 
+pub(crate) fn new_project(
+    conn: &Connection,
+    user: i64,
+    title: &str,
+    file: &str,
+    message: &str,
+    author: &str,
+    now: i64,
+) -> Outcome<(String, Value)> {
+    // Validate before creating the row so a bad file never leaves an empty project.
+    appfile::parse(file)?;
+    // Keep at most 10 projects that never became an app; drop the oldest.
+    while conn.query_row(
+        "SELECT COUNT(*) FROM projects WHERE owner=?1 AND app IS NULL",
+        [user],
+        |r| r.get::<_, i64>(0),
+    )? >= MAX_DRAFT_PROJECTS
+    {
+        let oldest: Option<String> = conn
+            .query_row(
+                "SELECT id FROM projects WHERE owner=?1 AND app IS NULL ORDER BY updated ASC, created ASC, id ASC LIMIT 1",
+                [user],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(oldest) = oldest else { break };
+        conn.execute("DELETE FROM project_versions WHERE project=?1", [&oldest])?;
+        conn.execute(
+            "DELETE FROM projects WHERE id=?1 AND owner=?2",
+            params![oldest, user],
+        )?;
+    }
+    let id = crate::model::token();
+    conn.execute(
+        "INSERT INTO projects(id,owner,title,created,updated) VALUES(?1,?2,?3,?4,?4)",
+        params![id, user, title, now],
+    )?;
+    let version = insert_version(conn, &id, file, message, author, now)?;
+    Ok((id, version))
+}
+
 async fn create(
     State(db): State<Database>,
     h: HeaderMap,
@@ -386,35 +428,7 @@ async fn create(
     db.transact(move |conn, now| {
         let user = owner(conn, &h)?;
         let message = clean_message(&message, "Created")?;
-        // Validate before creating the row so a bad file never leaves an empty project.
-        appfile::parse(&file)?;
-        // Keep at most 10 projects that never became an app; drop the oldest.
-        while conn.query_row(
-            "SELECT COUNT(*) FROM projects WHERE owner=?1 AND app IS NULL",
-            [user],
-            |r| r.get::<_, i64>(0),
-        )? >= MAX_DRAFT_PROJECTS
-        {
-            let oldest: Option<String> = conn
-                .query_row(
-                    "SELECT id FROM projects WHERE owner=?1 AND app IS NULL ORDER BY updated ASC, created ASC, id ASC LIMIT 1",
-                    [user],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let Some(oldest) = oldest else { break };
-            conn.execute("DELETE FROM project_versions WHERE project=?1", [&oldest])?;
-            conn.execute(
-                "DELETE FROM projects WHERE id=?1 AND owner=?2",
-                params![oldest, user],
-            )?;
-        }
-        let id = crate::model::token();
-        conn.execute(
-            "INSERT INTO projects(id,owner,title,created,updated) VALUES(?1,?2,?3,?4,?4)",
-            params![id, user, title, now],
-        )?;
-        let version = insert_version(conn, &id, &file, &message, &author, now)?;
+        let (id, version) = new_project(conn, user, &title, &file, &message, &author, now)?;
         Ok(Json(json!({
             "project": project_row(conn, user, &id)?,
             "version": version,
@@ -570,6 +584,139 @@ async fn import(
         let message = clean_message(input.message.as_deref().unwrap_or(""), "Imported file")?;
         let version = insert_version(conn, &id, &input.file, &message, "You", now)?;
         Ok(Json(json!({"project": project_row(conn, user, &id)?, "version": version})))
+    })
+    .await
+}
+
+fn live_file(conn: &Connection, project: &str) -> Outcome<Option<String>> {
+    let live: i64 = conn.query_row(
+        "SELECT live FROM projects WHERE id=?1",
+        [project],
+        |r| r.get(0),
+    )?;
+    let n: i64 = if live > 0 {
+        live
+    } else {
+        conn.query_row(
+            "SELECT COALESCE(MAX(n),0) FROM project_versions WHERE project=?1",
+            [project],
+            |r| r.get(0),
+        )?
+    };
+    if n == 0 {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT file FROM project_versions WHERE project=?1 AND n=?2",
+            params![project, n],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?)
+}
+
+/// Build a project for an app that has none yet, from what is stored on it.
+async fn app_project(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        let (title, html, snapshot, project, release): (
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
+        ) = conn
+            .query_row(
+                "SELECT title,html,snapshot,project,release FROM custom_apps WHERE id=?1 AND owner=?2",
+                params![id, user],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?
+            .ok_or_else(Error::missing)?;
+        if let Some(project) = project
+            && conn
+                .query_row(
+                    "SELECT 1 FROM projects WHERE id=?1 AND owner=?2",
+                    params![project, user],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some()
+        {
+            return Ok(Json(json!({
+                "project": project_row(conn, user, &project)?,
+                "versions": version_rows(conn, &project)?,
+                "file": live_file(conn, &project)?,
+            })));
+        }
+        let snap: Value = serde_json::from_str(&snapshot).unwrap_or_else(|_| json!({}));
+        let parsed = appfile::parse(&html).ok();
+        let theme = parsed.as_ref().and_then(|p| p.theme.clone()).or_else(|| {
+            snap.get("theme")
+                .cloned()
+                .and_then(|v| serde_json::from_value::<appfile::Theme>(v).ok())
+        });
+        let server = snap["server"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                crate::cloud::deployment(conn, &id)
+                    .ok()
+                    .flatten()
+                    .map(|(_, s, _)| s)
+            })
+            .unwrap_or_default();
+        let (steps, ai_limit) = conn
+            .query_row(
+                "SELECT steps,ai_limit FROM live_apps WHERE app=?1",
+                [&id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?
+            .map(|(s, l)| {
+                (
+                    serde_json::from_str(&s).unwrap_or_else(|_| json!([])),
+                    l,
+                )
+            })
+            .unwrap_or((json!([]), crate::steps::DEFAULT_AI_LIMIT));
+        let (assistant, embed) = crate::assist::load(conn, &id)?;
+        let parts = appfile::Parts {
+            title: title.clone(),
+            html: appfile::strip_blocks(&html),
+            server,
+            steps,
+            ai_limit,
+            theme,
+            assistant,
+            embed,
+        };
+        let file = appfile::write(&parts);
+        let (project_id, version) =
+            new_project(conn, user, &title, &file, "From running app", "You", now)?;
+        let n = version["n"].as_i64().ok_or_else(Error::internal)?;
+        conn.execute(
+            "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
+            params![project_id, n],
+        )?;
+        conn.execute(
+            "UPDATE projects SET app=?1,release=?2,live=?3,updated=?4 WHERE id=?5",
+            params![id, release, n, now, project_id],
+        )?;
+        conn.execute(
+            "UPDATE custom_apps SET project=?1 WHERE id=?2 AND owner=?3",
+            params![project_id, id, user],
+        )?;
+        Ok(Json(json!({
+            "project": project_row(conn, user, &project_id)?,
+            "versions": version_rows(conn, &project_id)?,
+            "file": file,
+        })))
     })
     .await
 }

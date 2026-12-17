@@ -245,9 +245,12 @@ pub struct Launch {
     pub ai_limit: Option<i64>,
     #[serde(default)]
     pub file: Option<String>,
+    #[serde(default)]
     pub assistant: Option<Value>,
     #[serde(default)]
     pub embed: Option<Value>,
+    #[serde(default)]
+    pub project: Option<String>,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
@@ -315,6 +318,19 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
             "Server actions, checked launches and assigned access require a configured cloud runtime.",
         ));
     }
+    if input.project.as_deref().is_some_and(|p| !p.is_empty()) && canonical_file.is_none() {
+        let parts = crate::appfile::Parts {
+            title: input.title.clone(),
+            html: crate::appfile::strip_blocks(&input.html),
+            server: input.server.clone(),
+            steps: steps_value.clone(),
+            ai_limit,
+            theme: None,
+            assistant: parsed_assistant.clone(),
+            embed: parsed_embed.clone(),
+        };
+        canonical_file = Some(crate::appfile::write(&parts));
+    }
     let (mut launch, versions, input, evidence, period) = db
         .transact(move |conn, now| {
             let prepared = rehearsal::prepare(conn, user, now, &input)?;
@@ -348,7 +364,8 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
         None
     };
     let id = ident.clone();
-    let saved=db.transact(move|conn,_|{
+    let project_file = canonical_file.clone();
+    let saved=db.transact(move|conn,now|{
       let mut snap=json!({"data":launch["data"].take(),"links":launch["links"].take()});
       let reuse_selection: Vec<Value> = input.selection.iter()
           .map(|s| json!({"id":s.id,"fields":s.fields}))
@@ -389,6 +406,36 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
           conn.execute("DELETE FROM agent_drafts WHERE owner=? AND id=?", params![user,draft_id])?;
       }
       if let Some(host)=guest{conn.execute("INSERT INTO deployments(id,origin,server) VALUES(?,?,?)",params![id,host,input.server])?;}
+      if let Some(file)=&project_file {
+          let title=launch["title"].as_str().unwrap_or("Untitled app").to_owned();
+          let project_id=match input.project.as_deref().filter(|p| !p.is_empty()) {
+              Some(project_id)=>{
+                  crate::projects::project_row(conn,user,project_id)?;
+                  project_id.to_owned()
+              }
+              None=>{
+                  let (project_id,_)=crate::projects::new_project(conn,user,&title,file,"Launched","You",now)?;
+                  project_id
+              }
+          };
+          let existing:Option<i64>=conn
+              .query_row(
+                  "SELECT n FROM project_versions WHERE project=?1 AND file=?2 ORDER BY n DESC LIMIT 1",
+                  params![project_id,file],
+                  |r| r.get(0),
+              )
+              .optional()?;
+          let n=match existing {
+              Some(n)=>n,
+              None=>{
+                  let version=crate::projects::insert_version(conn,&project_id,file,"Launched","You",now)?;
+                  version["n"].as_i64().ok_or_else(Error::internal)?
+              }
+          };
+          conn.execute("UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",params![project_id,n])?;
+          conn.execute("UPDATE projects SET app=?1,live=?2,updated=?3 WHERE id=?4",params![id,n,now,project_id])?;
+          conn.execute("UPDATE custom_apps SET project=?1 WHERE id=?2",params![project_id,id])?;
+      }
       Ok(read(conn,Some(user),&id)?.0)
     }).await;
     if saved.is_err() && remote {

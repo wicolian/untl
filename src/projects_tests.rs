@@ -691,6 +691,111 @@ async fn projects_keep_owner_separation_and_workspace_caps() {
 }
 
 #[tokio::test]
+async fn launch_links_a_project_and_old_apps_get_one_built_from_stored_settings() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "history").await;
+    let v1 = sample_file("History desk", "<h1>History v1</h1>");
+    let created = ok(
+        &f.app,
+        &owner,
+        "/api/projects",
+        json!({"file": v1, "message": "First"}),
+    )
+    .await;
+    let project = created["project"]["id"].as_str().unwrap().to_string();
+    let app = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({
+            "title": "History desk",
+            "html": "",
+            "file": v1,
+            "project": project,
+            "selection": [],
+            "deadline": now() + 600_000
+        }),
+    )
+    .await;
+    let app_id = app["id"].as_str().unwrap().to_string();
+    let token = app["token"].as_str().unwrap().to_string();
+    assert_eq!(app["project"], project);
+    let shown = ok(&f.app, &owner, &format!("/api/projects/{project}"), Value::Null).await;
+    assert_eq!(shown["project"]["app"], app_id);
+    let vers = shown["versions"].as_array().unwrap();
+    assert_eq!(vers.len(), 1);
+    assert_eq!(vers[0]["released"], true);
+    assert_eq!(vers[0]["live"], true);
+    // The code view opens the live version, then the next released one.
+    let built = ok(&f.app, &owner, &format!("/api/apps/{app_id}/project"), json!({})).await;
+    assert_eq!(built["project"]["id"], project);
+    assert!(built["file"].as_str().unwrap().contains("<h1>History v1</h1>"));
+    let v2 = sample_file("History desk", "<h1>History v2</h1>");
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/projects/{project}/versions"),
+        json!({"file": v2, "message": "Second"}),
+    )
+    .await;
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{app_id}/release"),
+        json!({"project": project, "version": 2}),
+    )
+    .await;
+    let built = ok(&f.app, &owner, &format!("/api/apps/{app_id}/project"), json!({})).await;
+    assert_eq!(built["project"]["id"], project);
+    assert!(built["file"].as_str().unwrap().contains("<h1>History v2</h1>"));
+    let guest = ok(&f.app, "", &format!("/api/share/{token}"), Value::Null).await;
+    assert!(guest["html"].as_str().unwrap().contains("<h1>History v2</h1>"));
+
+    // An app launched before projects existed gets one built from what is stored.
+    let old = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({
+            "title": "Old desk",
+            "html": "<!doctype html><html><head><title>Old desk</title></head><body><h1>Old</h1></body></html>",
+            "selection": [],
+            "deadline": now() + 600_000,
+            "steps": [{
+                "name": "triage",
+                "label": "Triage",
+                "kind": "record",
+                "auto": false,
+                "instruction": "Read the note.",
+                "input": ["title"],
+                "output": {"note": "text"}
+            }],
+            "assistant": {"name": "Ask", "instruction": "Be brief.", "suggestions": [], "actions": false},
+            "embed": {"origins": ["https://example.com"]}
+        }),
+    )
+    .await;
+    let old_id = old["id"].as_str().unwrap().to_string();
+    let first = ok(&f.app, &owner, &format!("/api/apps/{old_id}/project"), json!({})).await;
+    let built_id = first["project"]["id"].as_str().unwrap().to_string();
+    let file = first["file"].as_str().unwrap();
+    assert!(file.contains("<h1>Old</h1>"), "{file}");
+    assert!(file.contains("Read the note."), "{file}");
+    assert!(file.contains("Be brief."), "{file}");
+    assert!(file.contains("https://example.com"), "{file}");
+    let parts = appfile::parse(file).unwrap();
+    assert_eq!(parts.title, "Old desk");
+    assert_eq!(parts.ai_limit, 200);
+    let second = ok(&f.app, &owner, &format!("/api/apps/{old_id}/project"), json!({})).await;
+    assert_eq!(second["project"]["id"], built_id);
+    assert_eq!(second["versions"].as_array().unwrap().len(), 1);
+    // Another owner cannot open the project route for this app.
+    let other = signup(&f.app, "other").await;
+    let (code, _, _) = call(&f.app, &other, &format!("/api/apps/{old_id}/project"), json!({})).await;
+    assert_eq!(code, 404);
+}
+
+#[tokio::test]
 async fn git_bundle_clones_with_one_commit_per_version() {
     let f = Fixture::new();
     let owner = signup(&f.app, "bundle").await;
