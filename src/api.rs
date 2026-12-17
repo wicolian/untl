@@ -119,6 +119,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/state", get(state))
+        .route("/api/health", get(health))
         .route("/api/plan", get(planner_info).post(plan))
         .route("/api/sources", post(create_source))
         .route("/api/runs", post(create_run))
@@ -429,6 +430,11 @@ async fn logout(
 async fn state(State(db): State<Database>, h: HeaderMap) -> Reply {
     db.transact(move |db, _| db::state(db, owner(db, &h)?).map(Json))
         .await
+}
+// Plain health check for local supervisors and the recovery script. It needs
+// no session and returns no workspace data.
+async fn health() -> Json<Value> {
+    Json(json!({"ok": true}))
 }
 
 #[derive(Deserialize)]

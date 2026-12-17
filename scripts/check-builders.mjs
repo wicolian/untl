@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Burst check for hosted Studio: N people press Generate in the same second,
-// each in their own demo workspace. The real hosted operator handler runs
+// each in their own demo workspace, plus a fair-admission check where one
+// crowded workspace competes with five other workspaces. The real hosted operator handler runs
 // against a throwaway local AWS Emulator, and a local fake model server
 // answers each Generate after about 4 seconds.
 //
@@ -336,12 +337,28 @@ const dayCounter = async () => {
   return Number(item?.attempts?.N || 0);
 };
 
-function account() {
+// Read the operator's own constants so the expectations follow the code.
+const operatorSource = await readFile(join(checkout, "operator/index.js"), "utf8");
+const WORKSPACE_SLOTS = Number(
+  (operatorSource.match(/NEXUS_WORKSPACE_SLOTS = (\d+)/) || [])[1],
+);
+if (!Number.isInteger(WORKSPACE_SLOTS) || WORKSPACE_SLOTS < 1)
+  fail("could not read NEXUS_WORKSPACE_SLOTS from operator/index.js");
+
+// A clear busy reply is the operator's own 429 busy codes with a plain
+// message. Anything else that is not 200, including the generic 409
+// "Another change just landed" text, is an unexpected failure.
+const isBusy = (r) =>
+  r.status === 429 &&
+  ["busy", "nexus_limit_workspace_busy"].includes(r.code) &&
+  r.error.length > 0;
+
+function account(domain = "demo.untl.fyi") {
   let cookies = [];
   return async function send(path, body) {
     const response = await handler({
       requestContext: {
-        domainName: "demo.untl.fyi",
+        domainName: domain,
         http: { method: body ? "POST" : "GET", sourceIp: randomUUID() },
       },
       rawPath: "/api/" + path,
@@ -389,12 +406,7 @@ for (const n of BURSTS) {
   const wall = performance.now() - begin;
   const counter = await dayCounter();
   const finished = results.filter((r) => r.status === 200);
-  // A clear busy reply is the operator's own 429 busy code with a plain
-  // message. Anything else that is not 200, including the generic 409
-  // "Another change just landed" text, is an unexpected failure.
-  const busy = results.filter(
-    (r) => r.status === 429 && r.code === "busy" && r.error.length > 0,
-  );
+  const busy = results.filter(isBusy);
   const other = results.filter((r) => r.status !== 200 && !busy.includes(r));
   const delivered = new Map();
   for (const rec of model.records) delivered.set(rec.prompt, (delivered.get(rec.prompt) || 0) + 1);
@@ -427,6 +439,103 @@ for (const n of BURSTS) {
   );
   for (const r of other) console.log(`  unexpected: ${r.status} ${r.error}`);
 }
+
+// Fair admission between workspaces: one crowded signed-up workspace presses
+// Generate many times in the same second while five demo workspaces each press
+// once. The crowded workspace can only hold its own concurrent build slots, so
+// its extra presses get one clear busy message and are not counted, and the
+// other workspaces are not blocked by it. A follow-up press proves the slot is
+// free again once a build finishes.
+{
+  await db.send(new DeleteItemCommand({ TableName: table, Key: dayKey }));
+  process.env.UNTL_NEXUS_ACCOUNTS = "1";
+  const CROWDED_PRESSES = Math.max(10, WORKSPACE_SLOTS + 5);
+  const OTHERS = 5;
+  const crowded = account("app.untl.fyi");
+  const others = Array.from({ length: OTHERS }, () => account());
+  const signedUp = await crowded("signup", {
+    email: `builder-${randomUUID()}@example.test`,
+    password: randomUUID(),
+    name: "Builder",
+  });
+  if (signedUp.status !== 200) fail("could not start the crowded account workspace");
+  const started = await Promise.all(others.map((o) => o("demo", {})));
+  if (started.some((r) => r.status !== 200))
+    fail("could not start the other workspaces");
+  model.records = [];
+  const press = (send, tag) => {
+    const t = performance.now();
+    return send("generate", {
+      prompt: `Build a checklist app for ${tag}`,
+      selection: [],
+      provider: "nexus",
+      model: "",
+      key: "",
+    }).then((r) => ({
+      status: r.status,
+      error: r.body?.error || "",
+      code: r.body?.code || "",
+      ms: performance.now() - t,
+    }));
+  };
+  const begin = performance.now();
+  const all = await Promise.all([
+    ...Array.from({ length: CROWDED_PRESSES }, (_, i) => press(crowded, `crowded press ${i}`)),
+    ...others.map((o, i) => press(o, `other builder ${i}`)),
+  ]);
+  const wall = performance.now() - begin;
+  const crowdedResults = all.slice(0, CROWDED_PRESSES);
+  const otherResults = all.slice(CROWDED_PRESSES);
+  const counter = await dayCounter();
+  const crowdedFinished = crowdedResults.filter((r) => r.status === 200);
+  const crowdedBusy = crowdedResults.filter(
+    (r) => r.code === "nexus_limit_workspace_busy" && r.error.length > 0,
+  );
+  const crowdedOther = crowdedResults.filter(
+    (r) => r.status !== 200 && !crowdedBusy.includes(r),
+  );
+  const otherFinished = otherResults.filter((r) => r.status === 200);
+  const otherSlowest = Math.max(...otherResults.map((r) => r.ms));
+  const crowdedSlowest = Math.max(...crowdedResults.map((r) => r.ms));
+  const modelCalls = model.records.length;
+  const followUp = await press(crowded, "crowded follow-up");
+  const followCounter = await dayCounter();
+  const fair =
+    crowdedFinished.length === WORKSPACE_SLOTS &&
+    crowdedBusy.length === CROWDED_PRESSES - WORKSPACE_SLOTS &&
+    crowdedOther.length === 0 &&
+    otherFinished.length === OTHERS &&
+    counter === WORKSPACE_SLOTS + OTHERS &&
+    modelCalls === counter &&
+    followUp.status === 200 &&
+    followCounter === counter + 1;
+  if (!fair) broken++;
+  const busyMessage = crowdedBusy[0]?.error || "";
+  console.log(
+    `fair: crowded workspace ${crowdedFinished.length}/${CROWDED_PRESSES} finished, ` +
+      `${crowdedBusy.length} busy (nexus_limit_workspace_busy), other workspaces ${otherFinished.length}/${OTHERS} finished, ` +
+      `slowest crowded ${(crowdedSlowest / 1000).toFixed(2)}s other ${(otherSlowest / 1000).toFixed(2)}s, ` +
+      `day counter ${counter} of ${WORKSPACE_SLOTS + OTHERS}, follow-up press ${followUp.status === 200 ? "finished" : followUp.status}, ` +
+      `exact=${fair ? "yes" : "NO"}${busyMessage ? ` busy_message=${JSON.stringify(busyMessage)}` : ""}`,
+  );
+  rows.push({
+    n: `${CROWDED_PRESSES} crowded + ${OTHERS} others`,
+    finished: crowdedFinished.length + otherFinished.length,
+    busy: crowdedBusy.length,
+    other: crowdedOther.length + (OTHERS - otherFinished.length),
+    slowest: Math.max(crowdedSlowest, otherSlowest),
+    wall,
+    counter,
+    expected: WORKSPACE_SLOTS + OTHERS,
+    modelCalls,
+    maxInFlight: model.maxInFlight,
+    messages: busyMessage ? [busyMessage] : [],
+    exact: fair,
+    lost: 0,
+    duplicate: 0,
+  });
+  for (const r of crowdedOther) console.log(`  unexpected (crowded): ${r.status} ${r.error}`);
+}
 modelServer.close();
 console.log("\n| at once | finished | busy | other | slowest | day counter | exact |");
 console.log("|---|---|---|---|---|---|---|");
@@ -438,5 +547,5 @@ if (broken) {
   console.error(`\n${broken} burst(s) had a lost, double or unexpected count`);
   process.exit(1);
 }
-console.log("\nall bursts exact: no lost or double counts, every prompt reached the model once");
+console.log("\nall bursts and the fair admission check exact: no lost or double counts, every prompt reached the model once");
 process.exit(0);

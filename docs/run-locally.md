@@ -27,3 +27,15 @@ cargo clippy --locked --all-targets -- -D warnings
 ```
 
 The agent client checks run offline with `node --test agent/untl.test.mjs`. The generator evaluation method and results are in [docs/eval](eval/README.md).
+
+## Recovery check
+
+`GET /api/health` returns `{"ok":true}` with no session, under the same origin and tailnet guards as other `/api` routes. Use it as the local health check. Back up the SQLite database by stopping the server and copying the `UNTL_DB` file; restore it by putting that copy back before starting the server again.
+
+`scripts/check-recovery.mjs` proves recovery on loopback only: fresh install from a clean clone, signed start (a tampered license exits before creating the database), health checks, sign-up and guest read and write, a closed guest link staying 410 while the operator is down, database backup and restore, spent allowance on the hosted operator handler against a local AWS Emulator (5 demo calls reserved and counted, sixth returns 429 `nexus_limit_workspace`), and rollback to the previous build with the same data. It needs `aws-emulator` on PATH, an operator license and the tools listed above.
+
+```sh
+UNTL_LICENSE_FILE=/absolute/path/to/your-license node scripts/check-recovery.mjs
+```
+
+Set `UNTL_PREVIOUS_REF` to choose the build to roll back to (default `HEAD~1`) and `CARGO_TARGET_DIR` to reuse one build folder. Measured on this box from a clean clone with warm npm and cargo caches over two runs: web install and build 9.4 to 11.4 s, cargo build 23.0 to 24.6 s, previous build 16.1 to 17.4 s (54.8 to 64.7 s including clone and runtime install), then 7 checks in 11.2 to 13.2 s.
