@@ -100,3 +100,7 @@ Verify locally against an in-memory store and a loopback fake Stripe server (no 
 ```sh
 node --test operator/verify-billing.cjs
 ```
+
+## Host voice key
+
+Voice input uses ElevenLabs `scribe_v3`. The operator reads its key from the SSM SecureString parameter `/untl/voice-key` when a voice route or an app view needs it. `infra/operator.tf` grants `ssm:GetParameter` on that parameter only. Create it outside Terraform. Without it the microphone is hidden and everything else works. The key is never an environment variable of the hosted Lambda, Terraform state, a log line or a workspace record, and the sound and the text are not stored. Limits per UTC day: 60 clips per demo workspace, 200 per account and 1,000 for the whole site, with at most 10 clips in 10 seconds.
