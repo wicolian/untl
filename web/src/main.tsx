@@ -38,6 +38,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { clipUnits, firstGlyph } from "./text";
 import { NexusLimit, nexusLimit } from "./NexusLimit";
 import type { Manifest, Run, State, Source } from "./types";
 import { Account, Brand, Theme, isDemo } from "./Account";
@@ -391,7 +392,7 @@ function Workspace({
     type(p);
     setPlan({
       ...draftManifest(p, s),
-      title: r.manifest.title.slice(0, 72) + " awards",
+      title: clipUnits(r.manifest.title, 72) + " awards",
     });
     setModel("From review results");
     go("plan");
@@ -674,7 +675,7 @@ function Workspace({
           </div>
         )}
         <div className="identity">
-          <span>{user.name[0].toUpperCase()}</span>
+          <span>{firstGlyph(user.name).toUpperCase()}</span>
           <div>
             {user.name}
             {extra?.runtime === "aws" && !isDemo ? (

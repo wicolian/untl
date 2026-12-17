@@ -23,6 +23,7 @@ import {
 } from "./ui/manifest";
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
+import { clipUnits } from "./text";
 import { postBuild, type BuildStage } from "./build";
 import { VersionPanel } from "./Versions";
 import {
@@ -921,7 +922,7 @@ export function Studio({
           throw Error("Sync some records before building a preview.");
         start(
           {
-            title: (name + " preview").slice(0, 100),
+            title: clipUnits(name + " preview", 100),
             html: salesHTML,
             server: salesServer,
             model: "Sales preview",
@@ -2455,7 +2456,7 @@ export function Studio({
                   acceptSnapshot(preview(context, selection), selection);
                   start(
                     {
-                      title: input.title.slice(0, 100),
+                      title: clipUnits(input.title, 100),
                       html: input.html.trim(),
                       server,
                       ...(draft?.agentDraftId && !code.trim().startsWith("{")
@@ -2916,7 +2917,7 @@ export function CustomApp({
           reuse={
             tables.some((t) => t.name === "inventory")
               ? () => {
-                  rename((app.title + " results").slice(0, 100));
+                  rename(clipUnits(app.title + " results", 100));
                   choose(tables.findIndex((t) => t.name === "inventory"));
                 }
               : undefined
@@ -3080,7 +3081,7 @@ export function CustomApp({
                   <button
                     className="u-link"
                     onClick={() => {
-                      rename((app.title + " " + t.name).slice(0, 100));
+                      rename(clipUnits(app.title + " " + t.name, 100));
                       choose(i);
                     }}
                   >

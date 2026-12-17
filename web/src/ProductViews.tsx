@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { clipUnits } from "./text";
 import type { FormEvent, ReactNode } from "react";
 import {
   AppWindow,
@@ -492,7 +493,7 @@ function CreateView({
         path: String(values.get("path")).trim(),
         ref: String(values.get("ref")).trim(),
       });
-      setDescription(result.description.slice(0, descriptionLimit));
+      setDescription(clipUnits(result.description, descriptionLimit));
       setRevision(result.revision);
       if (github.current) github.current.open = false;
       editor.current?.focus();
