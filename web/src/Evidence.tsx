@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import type { AppSummary } from "./v2types";
 import "./evidence.css";
 
 type Scan = {
@@ -51,8 +50,7 @@ function TermsFields({ value, change, note }: { value: Draft; change: (next: Dra
   );
 }
 
-export default function Evidence({ apps }: { apps: AppSummary[] }) {
-  const [appId, setAppId] = useState(apps[0]?.id || "");
+export default function Evidence({ appId, back }: { appId: string; back?: () => void }) {
   const [scans, setScans] = useState<Scan[]>([]);
   const [commitments, setCommitments] = useState<Commitment[]>([]);
   const [settlements, setSettlements] = useState<Settlement[]>([]);
@@ -86,18 +84,11 @@ export default function Evidence({ apps }: { apps: AppSummary[] }) {
     try { await action(); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
-  if (!apps.length)
-    return <section className="evidence"><h1>Evidence</h1><p>Create an app first. Evidence, commitments and sample charges belong to one app.</p></section>;
-
   return (
     <section className="evidence">
+      {back && <button className="u-link" onClick={back}>← Back to app</button>}
       <div className="u-row">
-        <h1>Evidence</h1>
-        <label className="evidence-pick">App{" "}
-          <select value={appId} onChange={(e) => setAppId(e.target.value)}>
-            {apps.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
-          </select>
-        </label>
+        <h1>Evidence and charges</h1>
       </div>
       <p className="evidence-note">Synthetic evidence and simulated funds only. No real scan, document or payment is uploaded or moved.</p>
       {error && <div role="alert" className="error">{error}</div>}
@@ -143,7 +134,7 @@ export default function Evidence({ apps }: { apps: AppSummary[] }) {
 
       <div className="evidence-card">
         <h2>2. Commitment, evidence and settlement record</h2>
-        <p className="evidence-note">Both sides accept the terms. History only grows; a correction is a new entry and asks both sides to accept again.</p>
+        <p className="evidence-note">Both sides accept the terms. You record both acceptances here. The other side does not sign in yet. History only grows; a correction is a new entry and asks both sides to accept again.</p>
         <form className="evidence-grid" onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {

@@ -2535,6 +2535,27 @@ async fn evidence_and_commitments_are_owner_only_append_only_and_cascade_on_dele
     assert_eq!(reviewed["status"], "verified");
     ok(a, &owner, &format!("/api/commitments/{cid}/accept"), json!({"side":"buyer"})).await;
     ok(a, &owner, &format!("/api/commitments/{cid}/accept"), json!({"side":"performer"})).await;
+    // A changed stored payload is refused at settlement.
+    let signed_original = reviewed["signed"].as_str().unwrap().to_owned();
+    let tampered = format!("{signed_original} ");
+    let scan_id = conflict["id"].as_str().unwrap().to_owned();
+    let update_signed = |value: String, id: String| {
+        fx.db.transact(move |conn, _| {
+            conn.execute(
+                "UPDATE evidence_scans SET signed=?1 WHERE id=?2",
+                rusqlite::params![value, id],
+            )?;
+            Ok(())
+        })
+    };
+    update_signed(tampered, scan_id.clone()).await.unwrap();
+    assert_eq!(
+        call(a, &owner, &format!("/api/commitments/{cid}/settle"), json!({"scanId":scan_id}))
+            .await
+            .0,
+        409
+    );
+    update_signed(signed_original, scan_id).await.unwrap();
     let settled = ok(
         a,
         &owner,

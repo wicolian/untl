@@ -116,7 +116,7 @@ After you have run the same job title twice and both runs are closed, the Apps p
 
 ## Evidence, commitments and sample charges
 
-The **Evidence** page is available on a local server only; it is hidden on the hosted site. Pick one of your apps. Every scan, commitment and charge belongs to that app and is removed when the app is deleted.
+Open an app on a local server and choose **Evidence and charges**; the page is hidden on the hosted site and there is no sidebar item. Every scan, commitment and charge belongs to that app and is removed when the app is deleted.
 - **Signed delivery scan** saves a synthetic test payload with source, time, consent and uncertainty (0 to 100). No real scan or document is uploaded. A result that disagrees with an earlier scan, or uncertainty of 60 or more, goes to manual review; accept or reject it with a note before it can be used. Keep up to 50 scans per app.
-- **Commitment record** stores buyer, performer, scope, price, due time, required proof and dispute rule. Both sides must accept before it is active. History only grows: a correction is a new entry with a note, and both sides accept again. Keep up to 50 commitments per app and 200 history entries per commitment.
+- **Commitment record** stores buyer, performer, scope, price, due time, required proof and dispute rule. Both sides must accept before it is active. You record both acceptances here. The other side does not sign in yet. History only grows: a correction is a new entry with a note, and both sides accept again. Keep up to 50 commitments per app and 200 history entries per commitment.
 - **Sample charge** uses simulated funds only, with no payment provider. Verified success charges 100%, partial delivery 50%, late work 90%, and cancellation or missed work 0%. Every amount is labelled Simulated, and missed work is never charged.

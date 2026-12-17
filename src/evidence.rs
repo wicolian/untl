@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use subtle::ConstantTimeEq;
 
 type Reply = Outcome<Json<Value>>;
 const TEXT_CAP: usize = 500;
@@ -25,6 +26,7 @@ const MAX_SCANS: i64 = 50;
 const MAX_COMMITMENTS: i64 = 50;
 const MAX_ENTRIES: i64 = 200;
 const MAX_CENTS: i64 = 10_000_000;
+type ScanRow = (String, String, String, String, i64, i64, i64, String, String);
 
 pub fn init(c: &Connection) -> Outcome<()> {
     c.execute_batch(
@@ -49,6 +51,7 @@ pub fn init(c: &Connection) -> Outcome<()> {
             commitment TEXT NOT NULL REFERENCES commitments(id) ON DELETE CASCADE,
             at INTEGER NOT NULL, kind TEXT NOT NULL, actor TEXT NOT NULL, body TEXT NOT NULL);
          CREATE INDEX IF NOT EXISTS entries_by_commitment ON commitment_entries(commitment, id);
+         CREATE TABLE IF NOT EXISTS evidence_keys(id INTEGER PRIMARY KEY CHECK(id=1), secret TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS settlements(
             id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),
             app TEXT NOT NULL REFERENCES custom_apps(id) ON DELETE CASCADE,
@@ -86,6 +89,63 @@ fn clean(value: &str, cap: usize, empty: &'static str) -> Outcome<String> {
 
 fn money(cents: i64) -> String {
     format!("Simulated ${}.{:02}", cents / 100, cents % 100)
+}
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut key = if key.len() > 64 {
+        Sha256::digest(key).to_vec()
+    } else {
+        key.to_vec()
+    };
+    key.resize(64, 0);
+    let mut inner = Sha256::new();
+    let mut outer = Sha256::new();
+    let (mut ipad, mut opad) = ([0x36u8; 64], [0x5cu8; 64]);
+    for (i, byte) in key.iter().enumerate() {
+        ipad[i] ^= byte;
+        opad[i] ^= byte;
+    }
+    inner.update(ipad);
+    inner.update(message);
+    outer.update(opad);
+    outer.update(inner.finalize());
+    outer.finalize().to_vec()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+fn database_secret(c: &Connection) -> Outcome<String> {
+    if let Some(secret) = c
+        .query_row("SELECT secret FROM evidence_keys WHERE id=1", [], |r| r.get(0))
+        .optional()?
+    {
+        return Ok(secret);
+    }
+    c.execute(
+        "INSERT OR IGNORE INTO evidence_keys(id,secret) VALUES(1,?1)",
+        [token()],
+    )?;
+    Ok(c.query_row("SELECT secret FROM evidence_keys WHERE id=1", [], |r| r.get(0))?)
+}
+
+fn signature_matches(secret: &str, signed: &str, signature: &str) -> bool {
+    let Some(provided) = unhex(signature) else {
+        return false;
+    };
+    let expected = hmac_sha256(secret.as_bytes(), signed.as_bytes());
+    provided.len() == expected.len() && bool::from(provided.ct_eq(&expected))
 }
 
 fn owns_app(c: &Connection, user: i64, app: &str) -> Outcome<()> {
@@ -177,9 +237,8 @@ async fn create_scan(State(db): State<Database>, h: HeaderMap, Json(input): Json
             "uncertainty": input.uncertainty, "consent": true,
         })
         .to_string();
-        let mut hasher = Sha256::new();
-        hasher.update(format!("untl-test-evidence-v1:{user}:{signed}").as_bytes());
-        let signature = format!("{:x}", hasher.finalize());
+        let secret = database_secret(c)?;
+        let signature = hex(&hmac_sha256(secret.as_bytes(), signed.as_bytes()));
         let id = token();
         c.execute(
             "INSERT INTO evidence_scans(id,owner,app,source,observed,observed_at,uncertainty,consent,
@@ -513,26 +572,34 @@ async fn settle(
         let mut outcome = "missed";
         let mut scan_id = None;
         if let Some(scan) = input.scan_id {
-            let found: Option<(String, String, i64)> = c
+            let found: Option<ScanRow> = c
                 .query_row(
-                    "SELECT app,status,observed_at FROM evidence_scans WHERE owner=?1 AND id=?2",
+                    "SELECT app,status,source,observed,observed_at,uncertainty,consent,signed,signature
+                     FROM evidence_scans WHERE owner=?1 AND id=?2",
                     params![user, &scan],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
                 )
                 .optional()?;
-            let (scan_app, scan_status, observed_at) = found.ok_or_else(Error::missing)?;
+            let (scan_app, scan_status, source, observed, observed_at, uncertainty, consent, signed, signature) =
+                found.ok_or_else(Error::missing)?;
             if scan_app != app {
                 return Err(Error::bad("Choose an evidence scan from the same app."));
+            }
+            let payload: Value = serde_json::from_str(&signed).unwrap_or(Value::Null);
+            let same = payload["app"].as_str() == Some(scan_app.as_str())
+                && payload["source"].as_str() == Some(source.as_str())
+                && payload["observed"].as_str() == Some(observed.as_str())
+                && payload["observedAt"].as_i64() == Some(observed_at)
+                && payload["uncertainty"].as_i64() == Some(uncertainty)
+                && payload["consent"].as_bool() == Some(consent != 0);
+            let secret = database_secret(c)?;
+            if !same || !signature_matches(&secret, &signed, &signature) {
+                return Err(Error::conflict("This evidence scan failed its signature check and cannot be used."));
             }
             if scan_status == "manual_review" {
                 return Err(Error::conflict("Resolve the manual review before settlement."));
             }
             if scan_status == "verified" {
-                let observed: String = c.query_row(
-                    "SELECT observed FROM evidence_scans WHERE id=?1",
-                    [&scan],
-                    |r| r.get(0),
-                )?;
                 outcome = match observed.as_str() {
                     "delivered" if observed_at > due_at => "late",
                     "delivered" => "success",
