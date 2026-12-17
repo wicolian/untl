@@ -2419,3 +2419,181 @@ async fn decisions_keep_provenance_and_evidence_for_owner_only_until_the_app_is_
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn evidence_and_commitments_are_owner_only_append_only_and_cascade_on_delete() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "seller").await;
+    let other = signup(a, "stranger").await;
+    let live = ok(
+        a,
+        &owner,
+        "/api/apps",
+        json!({"selection":[],"deadline":now()+60000,
+            "html":"<!doctype html><html><body></body></html>\n","title":"Cleaning job"}),
+    )
+    .await;
+    let id = live["id"].as_str().unwrap().to_owned();
+    let due = now() + 86_400_000;
+    let scan_body = json!({"app":id,"source":"delivery_scan","observed":"delivered",
+        "uncertainty":10,"consent":true});
+    // Another owner cannot add or list evidence on this app.
+    assert_eq!(call(a, &other, "/api/evidence", scan_body.clone()).await.0, 404);
+    assert_eq!(
+        call(a, &other, &format!("/api/evidence?app={id}"), Value::Null).await.0,
+        404
+    );
+    let empty = ok(a, &other, "/api/evidence", Value::Null).await;
+    assert_eq!(empty["scans"], json!([]));
+    assert_eq!(empty["commitments"], json!([]));
+    // Consent is required, and a scan is synthetic, signed and verified.
+    let mut no_consent = scan_body.clone();
+    no_consent["consent"] = json!(false);
+    assert_eq!(call(a, &owner, "/api/evidence", no_consent).await.0, 400);
+    let scan = ok(a, &owner, "/api/evidence", scan_body).await;
+    assert_eq!(scan["status"], "verified");
+    assert_eq!(scan["synthetic"], true);
+    assert!(scan["signature"].as_str().unwrap().len() >= 32);
+    // A disagreeing result goes to manual review and blocks settlement.
+    let conflict = ok(
+        a,
+        &owner,
+        "/api/evidence",
+        json!({"app":id,"source":"shelf_evidence","observed":"partial",
+            "uncertainty":20,"consent":true}),
+    )
+    .await;
+    assert_eq!(conflict["status"], "manual_review");
+    let terms = json!({"app":id,"buyer":"Asha","performer":"Ben","scope":"Clean two rooms",
+        "priceCents":12000,"dueAt":due,"proof":"Signed delivery scan",
+        "disputeRule":"Owner reviews conflicts"});
+    assert_eq!(call(a, &other, "/api/commitments", terms.clone()).await.0, 404);
+    let c = ok(a, &owner, "/api/commitments", terms).await;
+    let cid = c["id"].as_str().unwrap().to_owned();
+    assert_eq!(c["status"], "pending");
+    assert_eq!(c["priceLabel"], "Simulated $120.00");
+    assert_eq!(c["entries"].as_array().unwrap().len(), 1);
+    // Settlement waits for both sides to accept.
+    assert_eq!(
+        call(a, &owner, &format!("/api/commitments/{cid}/settle"), json!({"scanId":scan["id"]}))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        call(a, &other, &format!("/api/commitments/{cid}/accept"), json!({"side":"buyer"}))
+            .await
+            .0,
+        404
+    );
+    ok(a, &owner, &format!("/api/commitments/{cid}/accept"), json!({"side":"buyer"})).await;
+    let active = ok(
+        a,
+        &owner,
+        &format!("/api/commitments/{cid}/accept"),
+        json!({"side":"performer"}),
+    )
+    .await;
+    assert_eq!(active["status"], "active");
+    assert_eq!(active["entries"].as_array().unwrap().len(), 3);
+    let first_entry = active["entries"][0].clone();
+    // A correction is a new entry and asks both sides to accept again.
+    let corrected = ok(
+        a,
+        &owner,
+        &format!("/api/commitments/{cid}/correct"),
+        json!({"note":"Scope narrowed to one room","app":id,"buyer":"Asha","performer":"Ben",
+            "scope":"Clean one room","priceCents":12000,"dueAt":due,"proof":"Signed delivery scan",
+            "disputeRule":"Owner reviews conflicts"}),
+    )
+    .await;
+    assert_eq!(corrected["revision"], 2);
+    assert_eq!(corrected["status"], "pending");
+    assert_eq!(corrected["buyerAcceptedAt"], Value::Null);
+    let entries = corrected["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[0], first_entry);
+    assert_eq!(entries[3]["kind"], "corrected");
+    // A scan waiting for manual review cannot be settled; review accepts it.
+    assert_eq!(
+        call(a, &owner, &format!("/api/commitments/{cid}/settle"), json!({"scanId":conflict["id"]}))
+            .await
+            .0,
+        409
+    );
+    let reviewed = ok(
+        a,
+        &owner,
+        &format!("/api/evidence/{}/review", conflict["id"].as_str().unwrap()),
+        json!({"accept":true,"note":"Partial delivery confirmed"}),
+    )
+    .await;
+    assert_eq!(reviewed["status"], "verified");
+    ok(a, &owner, &format!("/api/commitments/{cid}/accept"), json!({"side":"buyer"})).await;
+    ok(a, &owner, &format!("/api/commitments/{cid}/accept"), json!({"side":"performer"})).await;
+    let settled = ok(
+        a,
+        &owner,
+        &format!("/api/commitments/{cid}/settle"),
+        json!({"scanId":conflict["id"]}),
+    )
+    .await;
+    assert_eq!(settled["settlement"]["outcome"], "partial");
+    assert_eq!(settled["settlement"]["chargeCents"], 6000);
+    assert_eq!(settled["settlement"]["chargeLabel"], "Simulated $60.00");
+    assert_eq!(settled["settlement"]["simulated"], true);
+    assert_eq!(
+        call(a, &owner, &format!("/api/commitments/{cid}/settle"), json!({}))
+            .await
+            .0,
+        409
+    );
+    // Missed work is not charged.
+    let missed = ok(
+        a,
+        &owner,
+        "/api/commitments",
+        json!({"app":id,"buyer":"Asha","performer":"Ben","scope":"Clean one room",
+            "priceCents":5000,"dueAt":due,"proof":"Signed delivery scan",
+            "disputeRule":"Owner reviews conflicts"}),
+    )
+    .await;
+    let mid = missed["id"].as_str().unwrap().to_owned();
+    ok(a, &owner, &format!("/api/commitments/{mid}/accept"), json!({"side":"buyer"})).await;
+    ok(a, &owner, &format!("/api/commitments/{mid}/accept"), json!({"side":"performer"})).await;
+    let zero = ok(
+        a,
+        &owner,
+        &format!("/api/commitments/{mid}/settle"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(zero["settlement"]["outcome"], "missed");
+    assert_eq!(zero["settlement"]["chargeCents"], 0);
+    assert_eq!(zero["settlement"]["chargeLabel"], "Simulated $0.00");
+    assert_eq!(zero["settlement"]["withheldLabel"], "Simulated $50.00");
+    // Deleting the app removes every scan, commitment, entry and settlement.
+    let closed = ok(a, &owner, &format!("/api/apps/{id}/close"), json!({})).await;
+    ok(
+        a,
+        &owner,
+        &format!("/api/apps/{id}/delete"),
+        json!({"version": closed["version"], "confirm": "DELETE"}),
+    )
+    .await;
+    assert_eq!(call(a, &owner, &format!("/api/evidence?app={id}"), Value::Null).await.0, 404);
+    let left: i64 = fx
+        .db
+        .transact(|conn, _| {
+            let mut total = 0i64;
+            for table in ["evidence_scans", "commitments", "commitment_entries", "settlements"] {
+                let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+                total += n;
+            }
+            Ok(total)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
