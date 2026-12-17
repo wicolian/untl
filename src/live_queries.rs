@@ -23,6 +23,8 @@ const MAX_WAITING: i64 = 5;
 const MAX_DEADLINE_MS: i64 = 86_400_000;
 const MAX_ROWS: usize = 500;
 const MAX_TEXT: usize = 10_000;
+const MAX_RESULT_BYTES: usize = 512 * 1024;
+const MAX_HISTORY: i64 = 50;
 const RAW_SQL: &str =
     "Live requests use the approved named query and allowed parameters only. Raw SQL is refused.";
 
@@ -226,6 +228,14 @@ async fn create(
                 "Wait for a pending live request to finish or expire first.",
             ));
         }
+        // Keep a short history: finished requests beyond the newest 50 are removed.
+        c.execute(
+            "DELETE FROM live_requests WHERE product=?1 AND status NOT IN ('waiting','review')
+             AND id NOT IN (SELECT id FROM live_requests WHERE product=?1
+                            AND status NOT IN ('waiting','review')
+                            ORDER BY created DESC,id DESC LIMIT ?2)",
+            params![id, MAX_HISTORY],
+        )?;
         let request = token();
         let query = spec["name"].as_str().unwrap_or_default();
         c.execute(
@@ -388,6 +398,10 @@ pub fn receive(
             continue;
         }
         let fresh = normalize(&answer.rows, &fields);
+        if fresh.to_string().len() > MAX_RESULT_BYTES {
+            fail("The live result is larger than 512 KB. Lower the row budget.")?;
+            continue;
+        }
         let old: Value = c
             .query_row(
                 "SELECT body FROM datasets WHERE owner=? AND id=?",
@@ -448,6 +462,14 @@ async fn review(
                 "This live request has no changed results waiting for review.",
             ));
         }
+        // A stale result can always be dismissed, so it never blocks new requests.
+        if !body.approve {
+            c.execute(
+                "UPDATE live_requests SET status='rejected',reviewed=?,result=NULL WHERE id=?",
+                params![now, request],
+            )?;
+            return Ok(Json(json!({"status":"rejected"})));
+        }
         let current: i64 = c.query_row(
             "SELECT version FROM products WHERE owner=? AND id=?",
             params![user, id],
@@ -457,13 +479,6 @@ async fn review(
             return Err(Error::conflict(
                 "The snapshot changed after this live result. Request fresh rows again.",
             ));
-        }
-        if !body.approve {
-            c.execute(
-                "UPDATE live_requests SET status='rejected',reviewed=? WHERE id=?",
-                params![now, request],
-            )?;
-            return Ok(Json(json!({"status":"rejected"})));
         }
         let rows: Value = serde_json::from_str(result.as_deref().ok_or(Error::internal())?)?;
         let fields: Vec<String> = spec["fields"]
@@ -492,7 +507,7 @@ async fn review(
             params![version + 1, now, user, id],
         )?;
         c.execute(
-            "UPDATE live_requests SET status='applied',reviewed=? WHERE id=?",
+            "UPDATE live_requests SET status='applied',reviewed=?,result=NULL WHERE id=?",
             params![now, request],
         )?;
         Ok(Json(json!({"status":"applied","version":version + 1})))

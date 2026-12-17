@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { Readable } from 'node:stream';
-import { serve } from './untl.mjs';
+import { serve, watch } from './untl.mjs';
 
 async function exchange(messages, options) {
   const replies = [];
@@ -361,4 +361,62 @@ test('a job exposes only its phase and exports a recipe without private data', a
   state.stop = { id: 'private-run' };
   const [closed] = await exchange([list], {job:true});
   assert.deepEqual(closed.result.tools.map(t=>t.name), ['untl_job_plan','untl_job_results','untl_job_export']);
+});
+
+test('watch passes the event and claim to the command only through the environment', async (t) => {
+  const key = 'synthetic-watch-token';
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    UNTL_OPERATOR_URL: 'http://127.0.0.1:4317',
+    UNTL_AGENT_TOKEN: key,
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  let calls = 0;
+  const requests = [];
+  t.mock.method(global, 'fetch', async (url, request) => {
+    calls++;
+    requests.push([url, JSON.parse(request.body)]);
+    if (calls === 1)
+      return Response.json({
+        id: 's1',
+        eventId: 'ev-' + key,
+        claimId: 'claim-secret-1',
+        expiresAt: Date.now() + 60000,
+      });
+    return Response.json({ id: 's1', idle: true, retryAfterMs: 60000 });
+  });
+  const controller = new AbortController();
+  const started = [];
+  const lines = [];
+  const code = await watch('s1', ['worker.sh', 'arg1'], {
+    signal: controller.signal,
+    log: (line) => lines.push(line),
+    spawn: (file, args, options) => {
+      started.push([file, args, options]);
+      const listeners = {};
+      controller.abort();
+      setImmediate(() => listeners.exit?.(0, null));
+      return {
+        on: (event, fn) => {
+          listeners[event] = fn;
+        },
+        kill: () => {},
+      };
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(started.length, 1);
+  assert.equal(started[0][0], 'worker.sh');
+  assert.deepEqual(started[0][1], ['arg1']);
+  assert.equal(started[0][2].shell, false);
+  assert.match(started[0][2].env.UNTL_EVENT_ID, /^ev-/);
+  assert.equal(started[0][2].env.UNTL_EVENT_ID.includes(key), false);
+  assert.equal(started[0][2].env.UNTL_CLAIM_ID, 'claim-secret-1');
+  assert.equal(requests[0][0], 'http://127.0.0.1:4317/api/standins/s1/next');
+  assert.deepEqual(requests[0][1], { worker: 'watch' });
+  assert.equal(lines.join('\n').includes(key), false);
+  assert.equal(lines.join('\n').includes('claim-secret-1'), false);
 });

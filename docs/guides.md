@@ -115,3 +115,10 @@ Open a closed app you own. The results page shows one closed line, **Record a de
 Open a closed app and choose **Run again**. Studio keeps the title, code, attached fields, audience and end time length from last time and shows a count such as "8 settings kept, 1 to check". Only what changed or needs a decision is listed. Each launch makes a new guest link and fresh access grants, and the app starts with empty results.
 
 After you have run the same job title twice and both runs are closed, the Apps page offers one line: "You ran Team poll 2 times, about every 7 days." with a **Plan the next one** button. Save a plan with a next date and a limit, and cancel it at any time. A plan keeps only the field and person counts from the closed app, and it is removed with the app. It never starts a run by itself: on the date it shows as ready on the Apps page, and you choose Run again.
+
+## Evidence, commitments and sample charges
+
+Open an app on a local server and choose **Evidence and charges**; the page is hidden on the hosted site and there is no sidebar item. Every scan, commitment and charge belongs to that app and is removed when the app is deleted.
+- **Signed delivery scan** saves a synthetic test payload with source, time, consent and uncertainty (0 to 100). No real scan or document is uploaded. A result that disagrees with an earlier scan, or uncertainty of 60 or more, goes to manual review; accept or reject it with a note before it can be used. Keep up to 50 scans per app.
+- **Commitment record** stores buyer, performer, scope, price, due time, required proof and dispute rule. Both sides must accept before it is active. You record both acceptances here. The other side does not sign in yet. History only grows: a correction is a new entry with a note, and both sides accept again. Keep up to 50 commitments per app and 200 history entries per commitment.
+- **Sample charge** uses simulated funds only, with no payment provider. Verified success charges 100%, partial delivery 50%, late work 90%, and cancellation or missed work 0%. Every amount is labelled Simulated, and missed work is never charged.

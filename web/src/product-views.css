@@ -140,6 +140,9 @@
 .pv-live {
   margin: 8px 0 4px;
 }
+.pv-live details > p {
+  margin-bottom: 12px;
+}
 .pv-requests {
   list-style: none;
   padding: 0;

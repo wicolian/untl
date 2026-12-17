@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -413,9 +414,11 @@ async function execute(tool, args) {
       body: method === 'POST' ? JSON.stringify(payload) : undefined,
     });
   } catch {
-    throw new InputError(
+    const error = new InputError(
       'Could not reach Untl. Check the workspace state before retrying a change.',
     );
+    error.network = true;
+    throw error;
   }
   if (!response.ok) {
     const detail = await response
@@ -442,13 +445,15 @@ async function execute(tool, args) {
         429: 'The request limit was reached. Retry later.',
       }[response.status] ||
       'Check the operator and current state before retrying.';
-    throw new InputError(
+    const error = new InputError(
       'Untl returned HTTP ' +
         response.status +
         '. ' +
         hint +
         (detail && detail !== hint ? ' ' + detail : ''),
     );
+    error.status = response.status;
+    throw error;
   }
   const data = await response.json().catch(() => null);
   if (
@@ -592,7 +597,145 @@ export async function serve(
   }
 }
 
+const watchPause = (failures) =>
+  Math.min(60000, 1000 * 2 ** Math.min(Math.max(failures, 1) - 1, 6));
+
+// Run one worker: claim through /next, start the command once per claim with the
+// event and claim in its environment, and wait for it before asking again.
+export async function watch(standin, command, options = {}) {
+  const run = options.spawn || spawn;
+  const write = options.log || ((line) => console.error(line));
+  const token = process.env.UNTL_AGENT_TOKEN?.trim() || '';
+  const say = (line) =>
+    write(
+      token ? String(line).replaceAll(token, '[redacted]') : String(line),
+    );
+  const nextTool = tools.find((t) => t.name === 'untl_next');
+  let stopping = false;
+  let child = null;
+  let wake = null;
+  let escalate = null;
+  const stop = () => {
+    stopping = true;
+    if (wake) wake();
+    if (child) {
+      child.kill('SIGINT');
+      escalate = setTimeout(() => child && child.kill('SIGTERM'), 5000);
+    }
+  };
+  const sleep = (ms) =>
+    new Promise((done) => {
+      if (stopping) return done();
+      const timer = setTimeout(() => {
+        wake = null;
+        done();
+      }, ms);
+      wake = () => {
+        clearTimeout(timer);
+        wake = null;
+        done();
+      };
+    });
+  const start = (work) =>
+    new Promise((done) => {
+      let settled = false;
+      const finish = (code) => {
+        if (settled) return;
+        settled = true;
+        child = null;
+        if (escalate) clearTimeout(escalate);
+        escalate = null;
+        done(code);
+      };
+      child = run(command[0], command.slice(1), {
+        env: {
+          ...process.env,
+          UNTL_STANDIN_ID: standin,
+          UNTL_EVENT_ID: work.eventId,
+          UNTL_CLAIM_ID: work.claimId,
+        },
+        stdio: 'inherit',
+        shell: false,
+      });
+      child.on('error', (e) => {
+        say('Could not start the command: ' + (e.code || 'error'));
+        finish(127);
+      });
+      child.on('exit', (code, signal) => finish(signal ? 1 : (code ?? 1)));
+    });
+  if (options.signal) {
+    if (options.signal.aborted) stop();
+    else options.signal.addEventListener('abort', stop, { once: true });
+  }
+  let failures = 0;
+  while (!stopping) {
+    let raw;
+    try {
+      raw = await execute(nextTool, { id: standin, worker: 'watch' });
+    } catch (e) {
+      const fatal =
+        !e.network &&
+        !(e.status === 429 || (e.status && e.status >= 500));
+      if (fatal) {
+        say(safe(e));
+        return 1;
+      }
+      failures++;
+      const wait = watchPause(failures);
+      say(`Untl unavailable. Retrying in ${Math.round(wait / 1000)}s.`);
+      await sleep(wait);
+      continue;
+    }
+    const result = JSON.parse(raw);
+    if (result.idle) {
+      failures = 0;
+      const delay = Math.max(
+        250,
+        Math.min(5000, Number(result.retryAfterMs) || 5000),
+      );
+      await sleep(delay);
+      continue;
+    }
+    if (stopping) break;
+    say('Running work ' + result.eventId + '.');
+    const code = await start(result);
+    if (stopping) break;
+    if (code === 0) {
+      failures = 0;
+      continue;
+    }
+    failures++;
+    const wait = watchPause(failures);
+    say(`Command failed with code ${code}. Continuing in ${wait / 1000}s.`);
+    await sleep(wait);
+  }
+  return 0;
+}
+
 async function main([action, raw, ...rest]) {
+  if (action === 'watch') {
+    if (raw === undefined || rest[0] !== '--' || rest.length < 2)
+      throw new InputError('Use watch <stand-in> -- <command> [args...].');
+    if (!/^[A-Za-z0-9_-]+$/.test(raw))
+      throw new InputError('Check the stand-in ID.');
+    const stop = new AbortController();
+    let code = 0;
+    const halt = () => {
+      code = 130;
+      stop.abort();
+    };
+    process.once('SIGINT', halt);
+    process.once('SIGTERM', halt);
+    try {
+      const result = await watch(raw, rest.slice(1), { signal: stop.signal });
+      code = stop.signal.aborted ? 130 : result;
+    } finally {
+      process.removeListener('SIGINT', halt);
+      process.removeListener('SIGTERM', halt);
+    }
+    process.exitCode = code;
+    return;
+  }
   if (action === 'mcp') {
     if (
       rest.length ||
@@ -612,7 +755,7 @@ async function main([action, raw, ...rest]) {
   );
   if (!tool || rest.length) {
     console.error(
-      'Usage: node agent/untl.mjs mcp [--inbox | --journal | --studio | --job] | wait | <command> [JSON or - for stdin]',
+      'Usage: node agent/untl.mjs mcp [--inbox | --journal | --studio | --job] | watch <stand-in> -- <command> | wait | <command> [JSON or - for stdin]',
     );
     for (const [name, [, , , fields]] of Object.entries(definitions))
       console.error(
