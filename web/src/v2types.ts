@@ -63,6 +63,7 @@ export type Receipt = {
   tokens: number;
   ms: number;
   ultrafast: boolean;
+  costUsd?: number;
   at: number;
 };
 export type ReceiptsData = {
@@ -72,6 +73,7 @@ export type ReceiptsData = {
     tokens: number;
     promptTokens: number;
     completionTokens: number;
+    costUsd?: number;
     models: { model: string; source: string; calls: number }[];
   };
 };
