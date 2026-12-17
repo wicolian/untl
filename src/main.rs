@@ -2,6 +2,7 @@ mod agent;
 mod agent_apps;
 mod api;
 mod apps;
+mod autofix;
 mod assignments;
 mod cloud;
 mod connect;

@@ -1,0 +1,19 @@
+/* First-seconds check. The frame is laid out at a 390 px phone width and
+   hidden while the check runs, so a broken first paint never flashes. */
+.studio-frame.is-checking iframe {
+  width: 390px;
+  max-width: none;
+  opacity: 0;
+  pointer-events: none;
+}
+.studio-check-receipts {
+  display: grid;
+  gap: 2px;
+  margin: -6px 0 12px;
+  color: var(--quiet);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.studio-check-receipts span {
+  display: block;
+}
