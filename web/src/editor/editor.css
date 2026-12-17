@@ -907,6 +907,15 @@
   color: var(--body);
   font-size: 12.5px;
 }
+.ed-pub-said {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scroll-margin: 12px;
+}
+.ed-pub-said:empty {
+  display: none;
+}
 .ed-pop .error {
   margin: 0;
   font-size: 13px;

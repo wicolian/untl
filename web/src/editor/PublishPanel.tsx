@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Globe, Lock } from "lucide-react";
 import { outputLabel, type StepDef } from "../liveTypes";
 import { Fold, Popover } from "./Popover";
@@ -85,6 +85,11 @@ export function PublishPanel({
   privateDisabled?: boolean;
 }) {
   const go = useRef<HTMLButtonElement>(null);
+  const said = useRef<HTMLDivElement>(null);
+  // A refusal must be seen without scrolling, even with a long section open.
+  useEffect(() => {
+    if (error || warning) said.current?.scrollIntoView({ block: "nearest" });
+  }, [error, warning]);
   const at = +new Date(deadline);
   const [opened] = useState(() => Date.now());
   const preset = presets.find((p) => Math.abs(at - opened - p.ms) < 5 * 60000);
@@ -159,9 +164,11 @@ export function PublishPanel({
           </span>
         </label>
       )}
-      {warning}
-      {hint && primaryDisabled && <p className="ed-pub-hint">{hint}</p>}
-      {error}
+      <div ref={said} className="ed-pub-said">
+        {warning}
+        {hint && primaryDisabled && <p className="ed-pub-hint">{hint}</p>}
+        {error}
+      </div>
       <div className="ed-pub-go">
         <button
           ref={go}
