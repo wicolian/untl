@@ -24,6 +24,15 @@ import {
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
 import { postBuild, type BuildStage } from "./build";
+import { VersionPanel } from "./Versions";
+import {
+  claimStoredDraft,
+  clearStoredDraft,
+  MAX_VERSIONS,
+  newVersionId,
+  saveStoredDraft,
+  type DraftVersion,
+} from "./versions";
 import {
   useMemo,
   useCallback,
@@ -569,7 +578,9 @@ type Props = {
   sales?: boolean;
   followUp?: boolean;
   reuse?: AppRun;
+  again?: boolean;
   launch: (app: AppRun) => void;
+  owner?: string;
 };
 const starterPrompts: {
   label: string;
@@ -614,21 +625,37 @@ export function Studio({
   sales,
   followUp,
   reuse,
+  again,
   launch,
+  owner,
 }: Props) {
+  const reusedDraft: Sketch | null = reuse
+    ? {
+        title: reuse.title,
+        html: reuse.html,
+        server: reuse.server ?? "",
+        model: "Saved skill",
+        tokens: 0,
+      }
+    : null;
   const [prompt, write] = useState(initialPrompt),
     [revision, edit] = useState("");
-  const [draft, update] = useState<Sketch | null>(
-    reuse
-      ? {
-          title: reuse.title,
-          html: reuse.html,
-          server: reuse.server ?? "",
-          model: "Saved skill",
-          tokens: 0,
-        }
-      : null,
+  const [draft, update] = useState<Sketch | null>(() => reusedDraft);
+  const [draftVersions, setDraftVersions] = useState<DraftVersion[]>(() =>
+    reusedDraft
+      ? [
+          {
+            id: newVersionId(),
+            sketch: reusedDraft,
+            label: "Reused app",
+            at: Date.now(),
+          },
+        ]
+      : [],
   );
+  const [viewing, setViewing] = useState<number | null>(null);
+  const ownerKey = owner || "local";
+  const reuseUntouched = useRef(!!reusedDraft);
   const [components, compose] = useState(false);
   const [snapshot, mount] = useState<Snapshot>(empty);
   const [advice, advise] = useState<{
@@ -763,6 +790,58 @@ export function Studio({
     [],
   );
   const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const saved = claimStoredDraft(ownerKey);
+    if (!saved || reuse || seed || followUp || again) return;
+    const list = saved.versions.slice(-MAX_VERSIONS);
+    setDraftVersions(
+      list.map((version, index) =>
+        index === list.length - 1
+          ? { ...version, sketch: saved.draft }
+          : version,
+      ),
+    );
+    update(saved.draft);
+    if (saved.selection.length) {
+      select(saved.selection);
+      pick(saved.selection);
+      try {
+        mount(preview(context, saved.selection));
+      } catch {
+        // The dataset may have changed since the draft was saved.
+      }
+    }
+    if (Object.keys(saved.productVersions).length)
+      setVersions(saved.productVersions);
+    reset((x) => x + 1);
+    // Each owner restores at most once per page load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!draft || !draftVersions.length) return;
+    setDraftVersions((prev) => {
+      const last = prev[prev.length - 1];
+      if (!last) return prev;
+      const sketch = last.sketch;
+      if (
+        sketch.title === draft.title &&
+        sketch.html === draft.html &&
+        (sketch.server ?? "") === (draft.server ?? "")
+      )
+        return prev;
+      return [...prev.slice(0, -1), { ...last, sketch: draft }];
+    });
+  }, [draft, draftVersions.length]);
+  useEffect(() => {
+    if (reuseUntouched.current) return;
+    if (!draftVersions.length || !draft) return;
+    const list = draftVersions.map((version, index) =>
+      index === draftVersions.length - 1
+        ? { ...version, sketch: draft }
+        : version,
+    );
+    saveStoredDraft(ownerKey, list, draft, selection, versions);
+  }, [draftVersions, draft, ownerKey, selection, versions]);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
   const needsKey =
@@ -814,13 +893,16 @@ export function Studio({
         const name = Object.keys(snap.data)[0];
         if (!snap.data[name]?.length)
           throw Error("Sync some records before building a preview.");
-        start({
-          title: (name + " preview").slice(0, 100),
-          html: salesHTML,
-          server: salesServer,
-          model: "Sales preview",
-          tokens: 0,
-        });
+        start(
+          {
+            title: (name + " preview").slice(0, 100),
+            html: salesHTML,
+            server: salesServer,
+            model: "Sales preview",
+            tokens: 0,
+          },
+          "Sales preview",
+        );
       }
       setOutdated(false);
       acceptSnapshot(snap, valid);
@@ -833,10 +915,18 @@ export function Studio({
       fail((e as Error).message);
     }
   }
-  function start(s: Sketch, keepPrevious = true) {
+  function start(s: Sketch, label = "Draft", keepPrevious = true) {
     remember(keepPrevious ? draft : null);
+    reuseUntouched.current = false;
     clearFault();
     update(s);
+    setDraftVersions((prev) =>
+      [
+        ...prev,
+        { id: newVersionId(), sketch: s, label, at: Date.now() },
+      ].slice(-MAX_VERSIONS),
+    );
+    setViewing(null);
     reset((x) => x + 1);
     fail("");
     setLimit("");
@@ -879,6 +969,7 @@ export function Studio({
           receipt: saved.receipt,
           agentDraftId: saved.id,
         },
+        "Drafted by an agent",
         false,
       );
       edit("");
@@ -955,13 +1046,23 @@ export function Studio({
       }
       acceptSnapshot(snap, selection);
       const ms = response.receipt?.ms;
-      start({
-        ...response,
-        ...(draft?.agentDraftId
-          ? { agentDraftId: draft.agentDraftId }
-          : {}),
-        server: checkServer(response.server ?? draft?.server ?? ""),
-      });
+      const versionLabel = repair
+        ? "Fixed"
+        : request?.label
+          ? request.label.replace(/^Translating/, "Translated")
+          : draft
+            ? "Revised"
+            : "Built";
+      start(
+        {
+          ...response,
+          ...(draft?.agentDraftId
+            ? { agentDraftId: draft.agentDraftId }
+            : {}),
+          server: checkServer(response.server ?? draft?.server ?? ""),
+        },
+        versionLabel,
+      );
       edit((current) =>
         submittedRevision !== null && current === submittedRevision
           ? ""
@@ -1063,6 +1164,20 @@ export function Studio({
   const [trial, test] = useState<Candidate>();
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
+  function clearSavedDraft() {
+    update(null);
+    setDraftVersions([]);
+    setViewing(null);
+    remember(null);
+    setDone(null);
+    setCancelled("");
+    reuseUntouched.current = false;
+    clearStoredDraft(ownerKey);
+  }
+  function finishLaunch(app: AppRun) {
+    clearSavedDraft();
+    launch(app);
+  }
   async function publish(preview = false) {
     if (!draft || busy || !canLaunch) return;
     work("Launching…");
@@ -1122,7 +1237,7 @@ export function Studio({
         test(candidate);
         return;
       }
-      launch(await api<AppRun>("/api/apps", candidate));
+      finishLaunch(await api<AppRun>("/api/apps", candidate));
     } catch (e) {
       if (
         e instanceof ApiError &&
@@ -1134,6 +1249,25 @@ export function Studio({
     } finally {
       work("");
     }
+  }
+  const latestVersion = draftVersions.length - 1;
+  const viewingOlder =
+    viewing !== null && viewing < latestVersion && !!draft;
+  const shown: Sketch = viewingOlder
+    ? (draftVersions[viewing]?.sketch ?? draft!)
+    : draft!;
+  function keepVersion(index: number) {
+    const chosen = draftVersions[index];
+    if (!chosen || busy) return;
+    reuseUntouched.current = false;
+    update(chosen.sketch);
+    setDraftVersions(draftVersions.slice(0, index + 1));
+    setViewing(null);
+    remember(null);
+    clearFault();
+    reset((x) => x + 1);
+    setDone(null);
+    setCancelled("");
   }
   const alert = error && (
     <div role="alert" className="error">
@@ -1396,7 +1530,10 @@ export function Studio({
                 onClick={() => {
                   try {
                     acceptSnapshot(preview(context, selection), selection);
-                    start({ ...s, model: "Built-in skill", tokens: 0 });
+                    start(
+                      { ...s, model: "Built-in skill", tokens: 0 },
+                      s.title,
+                    );
                   } catch (e) {
                     fail((e as Error).message);
                   }
@@ -1430,13 +1567,16 @@ export function Studio({
                           server?: string;
                         }>("/api/skills/" + s.id);
                         acceptSnapshot(preview(context, selection), selection);
-                        start({
-                          title: saved.title,
-                          html: saved.html,
-                          server: checkServer(saved.server),
-                          model: "Saved skill",
-                          tokens: 0,
-                        });
+                        start(
+                          {
+                            title: saved.title,
+                            html: saved.html,
+                            server: checkServer(saved.server),
+                            model: "Saved skill",
+                            tokens: 0,
+                          },
+                          "Saved skill",
+                        );
                       } catch (e) {
                         fail((e as Error).message);
                       } finally {
@@ -1517,6 +1657,11 @@ export function Studio({
                 fail("");
                 setDone(null);
                 setCancelled("");
+                setDraftVersions([]);
+                setViewing(null);
+                remember(null);
+                if (!reuseUntouched.current) clearStoredDraft(ownerKey);
+                reuseUntouched.current = false;
               }}
               disabled={!!busy}
             >
@@ -1526,9 +1671,10 @@ export function Studio({
               className="studio-title"
               maxLength={100}
               aria-label="App name"
-              value={draft.title}
+              value={shown.title}
+              readOnly={viewingOlder}
               onChange={(e) => {
-                update({ ...draft, title: e.target.value });
+                if (!viewingOlder) update({ ...draft, title: e.target.value });
                 setDone(null);
                 setCancelled("");
               }}
@@ -1537,7 +1683,7 @@ export function Studio({
               className="u-icon"
               title="View and edit HTML"
               aria-label="App source"
-              disabled={!!busy}
+              disabled={!!busy || viewingOlder}
               onClick={() => {
                 setCode(draft.html);
                 setServerCode(draft.server ?? "");
@@ -1581,7 +1727,9 @@ export function Studio({
                 confirmPublic(false);
                 open("publish");
               }}
-              disabled={!draft.title.trim() || !!busy || !!fault}
+              disabled={
+                !draft.title.trim() || !!busy || !!fault || viewingOlder
+              }
             >
               Launch <ArrowRight size={16} />
             </button>
@@ -1590,7 +1738,7 @@ export function Studio({
             <span>
               Preview · changes here are temporary
               {draft.agentDraftId && <> · Drafted by an agent</>}
-              {hasServer(draft) && (
+              {hasServer(shown) && (
                 <>
                   {" "}
                   · <Server size={13} /> Server action runs after launch
@@ -1598,12 +1746,27 @@ export function Studio({
               )}
             </span>
             <span>
-              {draft.receipt
-                ? receiptLine(draft.receipt)
-                : `${draft.model} · ${plural(draft.tokens, "token")}`}
+              {shown.receipt
+                ? receiptLine(shown.receipt)
+                : `${shown.model} · ${plural(shown.tokens, "token")}`}
             </span>
           </div>
-          {buildRun && draft ? (
+          {draftVersions.length > 1 ? (
+            <VersionPanel
+              versions={draftVersions}
+              draft={draft}
+              viewing={viewing}
+              disabled={!!busy || !!buildRun}
+              onView={(index) => {
+                if (!busy) setViewing(index);
+              }}
+              onKeep={keepVersion}
+              onLatest={() => {
+                if (!busy) setViewing(null);
+              }}
+            />
+          ) : null}
+          {buildRun && draft && !viewingOlder ? (
             <BuildProgress
               label={buildRun.label}
               provider={buildRun.provider}
@@ -1613,18 +1776,18 @@ export function Studio({
               cancel={() => buildRun.controller.abort()}
             />
           ) : null}
-          {done && !busy && !buildRun ? (
+          {done && !busy && !buildRun && !viewingOlder ? (
             <p className="studio-build-note is-done" role="status">
               <Check size={13} aria-hidden="true" />
               {done.label} in {(done.ms / 1000).toFixed(1)} s
             </p>
           ) : null}
-          {cancelled && !busy && !buildRun ? (
+          {cancelled && !busy && !buildRun && !viewingOlder ? (
             <p className="studio-build-note" role="status">
               {cancelled}
             </p>
           ) : null}
-          {fault && (
+          {fault && !viewingOlder && (
             <div className="studio-line studio-warning">
               <span>This app hit an error: {appError}</span>
               <button
@@ -1642,14 +1805,27 @@ export function Studio({
           )}
           <Frame
             onFault={(info, message) => {
+              if (viewingOlder) return;
               markFault(info);
               markAppError(message || info);
             }}
-            html={draft.html}
+            html={shown.html}
             scope={snapshot}
-            server={hasServer(draft)}
-            key={frame}
+            server={hasServer(shown)}
+            key={
+              frame +
+              ":" +
+              (viewingOlder ? draftVersions[viewing!]?.id : "latest")
+            }
           />
+          {viewingOlder ? (
+            <div className="studio-revise studio-revise-view">
+              <small>
+                Viewing version {viewing! + 1}. Keep this version to revise,
+                save or launch it.
+              </small>
+            </div>
+          ) : (
           <div className="studio-revise">
             <div className="studio-controls">
               {before && (
@@ -1657,8 +1833,16 @@ export function Studio({
                   className="u-link"
                   disabled={!!busy}
                   onClick={() => {
-                    update(before);
-                    remember(null);
+                    reuseUntouched.current = false;
+                    if (draftVersions.length >= 2) {
+                      update(draftVersions[draftVersions.length - 2].sketch);
+                      setDraftVersions((list) => list.slice(0, -1));
+                      setViewing(null);
+                      remember(null);
+                    } else if (before) {
+                      update(before);
+                      remember(null);
+                    }
                     clearFault();
                     reset((s) => s + 1);
                     setDone(null);
@@ -1687,12 +1871,15 @@ export function Studio({
                         ...layout,
                         theme: e.target.value,
                       });
-                      start({
-                        ...draft,
-                        html: packSpec(next),
-                        model: "Local edit",
-                        tokens: 0,
-                      });
+                      start(
+                        {
+                          ...draft,
+                          html: packSpec(next),
+                          model: "Local edit",
+                          tokens: 0,
+                        },
+                        "Theme change",
+                      );
                     }}
                   >
                     <option value="forest">Forest</option>
@@ -1801,6 +1988,7 @@ export function Studio({
               </>
             )}
           </div>
+          )}
         </>
       )}
       {modal === "scope" && (
@@ -1858,7 +2046,7 @@ export function Studio({
           provider={active}
           canRepair={!layout && !stock && !needsKey}
           onBack={() => test(undefined)}
-          launch={launch}
+          launch={finishLaunch}
         />
       )}
       {modal === "publish" && draft && (
@@ -2064,13 +2252,16 @@ export function Studio({
               select(scope);
               pick(scope);
               setOutdated(false);
-              start({
-                title: "Stock count",
-                html: stockHtml(spec),
-                server: stockServer,
-                model: "Stock count",
-                tokens: 0,
-              });
+              start(
+                {
+                  title: "Stock count",
+                  html: stockHtml(spec),
+                  server: stockServer,
+                  model: "Stock count",
+                  tokens: 0,
+                },
+                "Stock count",
+              );
             }}
           />
         </Modal>
@@ -2094,13 +2285,16 @@ export function Studio({
               write("");
               setCode("");
               setServerCode("");
-              start({
-                title: spec.title,
-                html: packSpec(spec),
-                server: reviewAction(spec),
-                model: "Imported layout",
-                tokens: 0,
-              });
+              start(
+                {
+                  title: spec.title,
+                  html: packSpec(spec),
+                  server: reviewAction(spec),
+                  model: "Imported layout",
+                  tokens: 0,
+                },
+                "Imported layout",
+              );
             }}
           />
         </Modal>
@@ -2205,16 +2399,19 @@ export function Studio({
                           serverCode.trim() ? serverCode : input.server,
                         );
                   acceptSnapshot(preview(context, selection), selection);
-                  start({
-                    title: input.title.slice(0, 100),
-                    html: input.html.trim(),
-                    server,
-                    ...(draft?.agentDraftId
-                      ? { agentDraftId: draft.agentDraftId }
-                      : {}),
-                    model: "Local skill",
-                    tokens: 0,
-                  });
+                  start(
+                    {
+                      title: input.title.slice(0, 100),
+                      html: input.html.trim(),
+                      server,
+                      ...(draft?.agentDraftId
+                        ? { agentDraftId: draft.agentDraftId }
+                        : {}),
+                      model: "Local skill",
+                      tokens: 0,
+                    },
+                    "Local skill",
+                  );
                 } catch (e) {
                   fail((e as Error).message);
                 }
