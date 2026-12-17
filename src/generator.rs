@@ -17,10 +17,9 @@ PERSISTENCE EXAMPLE for apps WITHOUT a server action (the normal case; copy this
 ```js
 let saving = false, queued = null;
 async function saveState(patch){
-  const next = Object.assign({}, window.untl.state, patch);
-  if (saving) { queued = next; return; }
+  if (saving) { queued = Object.assign({}, queued, patch); return; }
   saving = true;
-  try { await window.untl.save(next); }
+  try { await window.untl.save(Object.assign({}, window.untl.state, patch)); }
   catch(e){ showNotice('Could not save changes'); }
   finally {
     saving = false;
@@ -36,7 +35,7 @@ SAVING RULES (every app must follow them):
 - Without a server action: save after every user action that changes data with `untl.save` as in the example (vote, sign-up, add or tick an item, check in, book, add a habit or expense, save a calculation). With a server action: every user action that changes data calls `await window.untl.run(input)` and the handle function validates the input, applies the change and returns the complete next state; never call `untl.save` in that app.
 - Quizzes and games must also save after every answer, move, guess or round: score, progress, current question, moves, attempts, best score and history, not only at the end or on completion. In a server-action app the handle function returns that updated progress state; in a normal app call `untl.save`.
 - On load, read `untl.state` and render everything you saved (lists, counts, scores, current question, checked boxes, in-progress game). Never call `untl.save` or `untl.run` during initial render or load; writes run only from user actions, so reloading never resets or changes saved data. Do not start a fresh game or clear entries when saved state exists.
-- Never start a second `untl.save` or `untl.run` while one is pending. Queue the latest state as in the example so rapid clicks are not lost. If a write fails, keep the change on screen and show a small notice.
+- Never start a second `untl.save` or `untl.run` while one is pending. Queue the changed keys as in the example so rapid clicks are not lost. If a write fails, keep the change on screen and show a small notice.
 - Store only plain JSON values in state (strings, numbers, booleans, arrays, objects). Save from functions that only run after the user acts, and await the save before showing "Saved" only when the result matters. Never write `untl.state = ...` or `window.untl.state = ...`; that property has only a getter and throws.
 
 SHARED RESULTS: every viewer of the link shares the same state. Do not give every viewer a button that clears or removes other people's entries, votes or responses unless the request explicitly asks for it. If the request asks for a reset or delete action, ask for confirmation first and label it clearly.
