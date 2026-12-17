@@ -48,6 +48,8 @@ claude mcp add --transport stdio untl -- node /path/to/untl/agent/untl.mjs mcp -
 
 For Cursor, add the same `--studio` flag to the `"args"` list in the entry shown under Cursor below.
 
+The packaged skill in [agent/skills/untl/SKILL.md](skills/untl/SKILL.md) teaches an agent when to make an Untl app, how to write a good request and three worked examples. Copy that folder into your agent's skills directory.
+
 ## CLI
 
 Run from the repository root. Each command accepts one JSON object or `-` for stdin. Success prints the operator's JSON. Errors go to stderr with a nonzero exit code.
