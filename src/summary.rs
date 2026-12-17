@@ -212,23 +212,21 @@ async fn complete(
         .build()
         .map_err(|_| Error::internal())?;
     let started = std::time::Instant::now();
-    let reply = client
-        .post("https://api.fireworks.ai/inference/v1/chat/completions")
-        .bearer_auth(key)
-        .json(&json!({
-            "model": "auto",
-            "reasoning_effort": "none",
-            "max_tokens": 320,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": brief}
-            ]
-        }))
-        .send()
+    let body = json!({
+        "model": "auto",
+        "reasoning_effort": "none",
+        "max_tokens": 320,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": brief}
+        ]
+    });
+    let reply = engine::send_nexus(&client, key, &body)
         .await
-        .map_err(|_| Error::bad(unavailable))?
-        .error_for_status()
-        .map_err(|_| Error::bad(unavailable))?
+        .map_err(|failure| match failure {
+            engine::Failure::Busy => Error::bad(engine::BUSY),
+            engine::Failure::Status(_) => Error::bad(unavailable),
+        })?
         .json::<Value>()
         .await
         .map_err(|_| Error::bad(unavailable))?;

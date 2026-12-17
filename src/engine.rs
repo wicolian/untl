@@ -9,6 +9,56 @@ use crate::api::{Error, Outcome};
 const MODEL: &str = "auto";
 const ENDPOINT: &str = "https://api.fireworks.ai/inference/v1/chat/completions";
 const PLACEHOLDER_SOURCE_ID: &str = "active";
+pub const BUSY: &str = "Nexus is busy. Try again in a moment.";
+const RETRY_WAIT: Duration = Duration::from_millis(800);
+
+/// Why a Nexus Auto call did not return a successful reply.
+pub enum Failure {
+    /// Timeout, connection error or 429/5xx, after one retry.
+    Busy,
+    /// Any other HTTP status from Nexus.
+    Status(u16),
+}
+
+/// Send one Nexus Auto request. A timeout, connection error or 429/5xx reply
+/// is tried once more after a short wait; other failures stop at once.
+pub async fn send_nexus(
+    client: &reqwest::Client,
+    key: &str,
+    body: &Value,
+) -> Result<reqwest::Response, Failure> {
+    send_nexus_at(ENDPOINT, client, key, body).await
+}
+
+async fn send_nexus_at(
+    endpoint: &str,
+    client: &reqwest::Client,
+    key: &str,
+    body: &Value,
+) -> Result<reqwest::Response, Failure> {
+    let retryable = |status: u16| status == 429 || (500..=599).contains(&status);
+    for attempt in 0..2 {
+        if attempt == 1 {
+            tokio::time::sleep(RETRY_WAIT).await;
+        }
+        match client.post(endpoint).bearer_auth(key).json(body).send().await {
+            Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response) if retryable(response.status().as_u16()) => {
+                if attempt == 1 {
+                    return Err(Failure::Busy);
+                }
+            }
+            Ok(response) => return Err(Failure::Status(response.status().as_u16())),
+            Err(error) if error.is_timeout() || error.is_connect() || error.is_request() => {
+                if attempt == 1 {
+                    return Err(Failure::Busy);
+                }
+            }
+            Err(_) => return Err(Failure::Busy),
+        }
+    }
+    Err(Failure::Busy)
+}
 
 static PLAN_BUDGET: AtomicUsize = AtomicUsize::new(0);
 static LIMIT_INIT: std::sync::Once = std::sync::Once::new();
@@ -161,21 +211,13 @@ pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
         "max_tokens": 500
     });
     let started = std::time::Instant::now();
-    let response = client
-        .post(ENDPOINT)
-        .bearer_auth(key)
-        .json(&body)
-        .send()
-        .await;
-    let parsed = match response {
-        Ok(resp) if resp.status().is_success() => resp.json::<Value>().await,
-        Ok(_) => {
-            return Err(Error::bad(
-                "Nexus could not prepare the plan. Check model access or use a template.",
-            ));
-        }
-        Err(_) => return Err(Error::internal()),
-    };
+    let response = send_nexus(&client, &key, &body).await.map_err(|failure| match failure {
+        Failure::Busy => Error::bad(BUSY),
+        Failure::Status(_) => Error::bad(
+            "Nexus could not prepare the plan. Check model access or use a template.",
+        ),
+    })?;
+    let parsed = response.json::<Value>().await;
     let payload = match parsed {
         Ok(v) => v,
         Err(_) => return Err(Error::internal()),
@@ -205,5 +247,68 @@ pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
             })))
         }
         _ => Err(Error::internal()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn serve(listener: TcpListener, statuses: Vec<&'static str>, hits: Arc<AtomicUsize>) {
+        for status in statuses {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            hits.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let _ = stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
+                )
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn nexus_busy_retries_once_and_then_reports_a_plain_line() {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let body = json!({"model": "auto"});
+        // A 503 followed by success: one retry, no error.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn(serve(
+            listener,
+            vec!["503 Service Unavailable", "200 OK"],
+            hits.clone(),
+        ));
+        let ok = send_nexus_at(&url, &client, "synthetic", &body).await;
+        server.await.unwrap();
+        assert!(ok.is_ok());
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        // Two 5xx replies: stop after one retry with the busy line.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn(serve(
+            listener,
+            vec!["503 Service Unavailable", "503 Service Unavailable"],
+            hits.clone(),
+        ));
+        let busy = send_nexus_at(&url, &client, "synthetic", &body).await;
+        server.await.unwrap();
+        assert!(matches!(busy, Err(Failure::Busy)));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(BUSY, "Nexus is busy. Try again in a moment.");
     }
 }
