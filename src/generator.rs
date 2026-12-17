@@ -261,6 +261,7 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
         &user,
         repair || repair_action,
     )?;
+    let started = std::time::Instant::now();
     let res = request.send().await.map_err(|_| {
         Error::bad("Could not reach the model in time. Your request is still here.")
     })?;
@@ -280,6 +281,25 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
         .json::<Value>()
         .await
         .map_err(|_| Error::bad("Unexpected response from the provider."))?;
+    let kind = if repair_action {
+        "action"
+    } else if repair {
+        "repair"
+    } else if components {
+        "components"
+    } else if !previous.is_empty() {
+        "revision"
+    } else {
+        "app"
+    };
+    let receipt = crate::receipts::make(
+        if provider == "nexus" { "nexus" } else { "byok" },
+        if provider == "nexus" { "nexus" } else { provider.as_str() },
+        kind,
+        model,
+        &data,
+        started.elapsed().as_millis() as u64,
+    );
     if data.get("error").is_some_and(|error| !error.is_null()) {
         return Err(Error::bad(
             "The provider could not finish this request. Check model access and available credit.",
@@ -330,7 +350,7 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
                 + usage["output_tokens"].as_u64().unwrap_or(0)
         });
         return Ok(
-            json!({"manifest":manifest,"tokens":tokens,"model":data["model"].as_str().unwrap_or(model)}),
+            json!({"manifest":manifest,"tokens":tokens,"model":data["model"].as_str().unwrap_or(model),"receipt":receipt}),
         );
     }
     if repair_action {
@@ -346,7 +366,7 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
                 + usage["output_tokens"].as_u64().unwrap_or(0)
         });
         return Ok(
-            json!({"server":server,"model":data["model"].as_str().unwrap_or(model),"tokens":tokens}),
+            json!({"server":server,"model":data["model"].as_str().unwrap_or(model),"tokens":tokens,"receipt":receipt}),
         );
     }
     let repaired;
@@ -382,7 +402,7 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
         usage["input_tokens"].as_u64().unwrap_or(0) + usage["output_tokens"].as_u64().unwrap_or(0)
     });
     Ok(
-        json!({"html":doc,"server":server,"title":title,"tokens":tokens,"model":data["model"].as_str().unwrap_or(model)}),
+        json!({"html":doc,"server":server,"title":title,"tokens":tokens,"model":data["model"].as_str().unwrap_or(model),"receipt":receipt}),
     )
 }
 

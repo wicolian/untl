@@ -15,6 +15,7 @@ mod license;
 mod model;
 mod pairing;
 mod products;
+mod receipts;
 mod scope;
 mod sheets;
 mod slack;

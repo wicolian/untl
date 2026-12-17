@@ -431,6 +431,9 @@ async fn build(
         } else {
             generator::from_slack(prompt, selected.clone(), meta).await?
         };
+        if let Some(receipt) = draft.get("receipt") {
+            crate::receipts::record_json(db, user, Some(receipt)).await?;
+        }
         let field = |k: &str| draft[k].as_str().unwrap_or_default().to_string();
         (field("title"), field("html"), field("server"))
     };

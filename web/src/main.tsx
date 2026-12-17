@@ -54,7 +54,8 @@ import Standins from "./Standins";
 import AgentAccess from "./AgentAccess";
 import Slack from "./Slack";
 import { Studio, CustomList, CustomApp, Providers } from "./Studio";
-import type { WorkspaceData, ProviderConfig, AppRun } from "./v2types";
+import Nexus, { receiptLine } from "./Nexus";
+import type { WorkspaceData, ProviderConfig, AppRun, Receipt } from "./v2types";
 
 const samples = [
   [
@@ -427,6 +428,7 @@ function Workspace({
           text: string;
           model: string;
           tokens: number;
+          receipt?: Receipt;
         }>("/api/plan", {
           prompt,
           count: s.items.length,
@@ -434,11 +436,12 @@ function Workspace({
           weekday: now.toLocaleDateString("en-US", { weekday: "long" }),
         });
         m = readProposal(reply.text, s, +now, prompt);
-        via =
-          reply.model +
-          (reply.tokens
-            ? " · " + reply.tokens.toLocaleString() + " tokens"
-            : "");
+        via = reply.receipt
+          ? receiptLine(reply.receipt)
+          : reply.model +
+            (reply.tokens
+              ? " · " + reply.tokens.toLocaleString() + " tokens"
+              : "");
       } else {
         m = draftManifest(prompt, s);
         via = "Template draft";
@@ -509,7 +512,9 @@ function Workspace({
       ? "Stand-ins"
       : page === "data"
         ? "Connections"
-        : page === "new"
+        : page === "nexus"
+          ? "Nexus"
+          : page === "new"
           ? "Guided workflows"
           : custom
             ? "App details"
@@ -562,6 +567,13 @@ function Workspace({
           >
             <Network />
             Connections
+          </button>
+          <button
+            className={page === "nexus" ? "active" : ""}
+            onClick={() => go("nexus")}
+          >
+            <Sparkles />
+            Nexus
           </button>
           <button
             onClick={() => {
@@ -989,6 +1001,8 @@ function Workspace({
                 <ArrowRight size={16} />
               </button>
             </section>
+          ) : page === "nexus" ? (
+            <Nexus />
           ) : (
             <section className="start">
               <div className="hero">

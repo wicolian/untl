@@ -59,6 +59,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { receiptLine } from "./Nexus";
 import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
 import Scope from "./Scope";
@@ -69,6 +70,7 @@ import type {
   WorkspaceData,
   Selection,
   ProviderConfig,
+  Receipt,
   Sketch,
   Snapshot,
   SharedState,
@@ -525,6 +527,7 @@ export function Studio({
     brief: string;
     advisors: { claude: boolean; openai: boolean };
     model: string;
+    receipt?: Receipt;
   } | null>(null);
   async function getAdvice() {
     work("Reviewing your request…");
@@ -913,7 +916,10 @@ export function Studio({
                     ]
                       .filter(Boolean)
                       .join(" + ") || "No advisors available"}{" "}
-                    · Nexus Auto · {advice.model}
+                    ·{" "}
+                    {advice.receipt
+                      ? receiptLine(advice.receipt)
+                      : `Nexus Auto · ${advice.model}`}
                   </p>
                   <button
                     className="u-link"
@@ -1157,7 +1163,9 @@ export function Studio({
               )}
             </span>
             <span>
-              {draft.model} · {plural(draft.tokens, "token")}
+              {draft.receipt
+                ? receiptLine(draft.receipt)
+                : `${draft.model} · ${plural(draft.tokens, "token")}`}
             </span>
           </div>
           {fault && (
