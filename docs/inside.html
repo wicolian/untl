@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Northwind back office example | Untl</title>
+    <meta
+      name="description"
+      content="A made-up product page that shows one Untl app and its chat bubble inside another site."
+    />
+    <meta name="theme-color" content="#fafbfc" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%232b55fb' fill-rule='evenodd' d='M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./site.css?v=2" />
+    <style>
+      .ex-main {
+        padding-block: 48px 88px;
+      }
+      .ex-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .ex-top strong {
+        font-size: 20px;
+        font-weight: 550;
+      }
+      .ex-tabs {
+        display: flex;
+        gap: 18px;
+        color: var(--body);
+        font-size: 14px;
+      }
+      .ex-tabs .is-on {
+        color: var(--ink);
+        font-weight: 550;
+      }
+      .ex-head {
+        margin-top: 34px;
+        max-width: 62ch;
+      }
+      .ex-head h1 {
+        font-size: clamp(30px, 4vw, 42px);
+        line-height: 1.12;
+        margin: 12px 0 10px;
+      }
+      .ex-head p {
+        color: var(--body);
+      }
+      .ex-badge {
+        display: inline-block;
+        padding: 3px 10px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        background: var(--panel);
+        color: var(--quiet);
+        font-size: 12px;
+      }
+      .ex-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+        gap: 22px;
+        margin-top: 32px;
+        align-items: start;
+      }
+      .ex-card {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--panel);
+        padding: 20px;
+      }
+      .ex-card h2 {
+        font-size: 17px;
+        margin-bottom: 6px;
+      }
+      .ex-card p {
+        color: var(--body);
+        font-size: 14px;
+      }
+      .ex-slot {
+        margin-top: 16px;
+        min-height: 160px;
+        border: 1px dashed var(--line);
+        border-radius: 12px;
+        background: var(--paper);
+        padding: 14px;
+      }
+      .ex-slot p {
+        margin: 0 0 6px;
+      }
+      .ex-list {
+        list-style: none;
+        margin: 14px 0 0;
+        padding: 0;
+        display: grid;
+        gap: 10px;
+      }
+      .ex-list li {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        font-size: 14px;
+      }
+      .ex-list span {
+        color: var(--quiet);
+      }
+      @media (max-width: 860px) {
+        .ex-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="wrap row" id="top">
+      <a href="https://untl.fyi/" class="brand"
+        ><svg aria-hidden="true" viewBox="0 0 36 36" style="fill: currentColor; stroke: none">
+          <path
+            fill="currentColor"
+            fill-rule="evenodd"
+            d="M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z"
+          /></svg
+        >Untl</a
+      >
+      <nav aria-label="Main">
+        <a href="https://untl.fyi/">Home</a>
+        <a href="https://untl.fyi/guides.md">Guides</a>
+      </nav>
+    </header>
+    <main class="wrap ex-main">
+      <div class="ex-top">
+        <strong>Northwind back office</strong>
+        <div class="ex-tabs" aria-label="Sections">
+          <span class="is-on">Stock</span>
+          <span>Orders</span>
+          <span>Team</span>
+        </div>
+      </div>
+      <div class="ex-head">
+        <span class="ex-badge">Made-up example</span>
+        <h1>Northwind back office</h1>
+        <p>
+          A fictional product page. Northwind is not a real company and the
+          numbers below are made up. One Untl app is placed inside this page
+          and a chat bubble opens its assistant from the corner.
+        </p>
+      </div>
+      <div class="ex-grid">
+        <section class="ex-card" aria-labelledby="app-title">
+          <h2 id="app-title">Stock count</h2>
+          <p>Live in this page with the embed tag, not a screenshot.</p>
+          <div class="ex-slot" id="untl-app-slot">
+            <p id="untl-help">
+              Open a running app in Studio and choose Embed. Add
+              https://untl.fyi as a site there, then open the link under Try it
+              on an example page.
+            </p>
+          </div>
+        </section>
+        <aside class="ex-card" aria-labelledby="aside-title">
+          <h2 id="aside-title">This week</h2>
+          <p>A made-up summary for the example page.</p>
+          <ul class="ex-list">
+            <li>Oat milk <span>short by 4</span></li>
+            <li>Paper cups <span>short by 1</span></li>
+            <li>House blend <span>enough</span></li>
+          </ul>
+        </aside>
+      </div>
+    </main>
+    <footer class="wrap row">
+      <a href="https://untl.fyi/" class="brand"
+        ><svg aria-hidden="true" viewBox="0 0 36 36" style="fill: currentColor; stroke: none">
+          <path
+            fill="currentColor"
+            fill-rule="evenodd"
+            d="M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z"
+          /></svg
+        >Untl</a
+      >
+      <a href="https://untl.fyi/">untl.fyi</a>
+    </footer>
+    <script>
+      (function () {
+        var token = /^[0-9a-f]{64}$/i;
+        var query = new URLSearchParams(location.search);
+        var app = query.get("app") || "";
+        var chat = query.get("chat") || "";
+        function tag(id, mode) {
+          var s = document.createElement("script");
+          s.src = "https://run.untl.fyi/embed.js";
+          s.async = true;
+          s.setAttribute("data-app", id);
+          s.setAttribute("data-mode", mode);
+          return s;
+        }
+        if (!token.test(app)) return;
+        var slot = document.getElementById("untl-app-slot");
+        var help = document.getElementById("untl-help");
+        if (help) help.remove();
+        slot.appendChild(tag(app, "inline"));
+        if (token.test(chat)) document.body.appendChild(tag(chat, "bubble"));
+      })();
+    </script>
+  </body>
+</html>

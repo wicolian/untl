@@ -15,6 +15,10 @@ export function EmbedLinkSnippet({ app }: { app: AppRun }) {
     `<script src="${runner}/embed.js" data-app="${token}" data-mode="inline" async></script>`;
   const bubble =
     `<script src="${runner}/embed.js" data-app="${token}" data-mode="bubble" async></script>`;
+  const exampleUrl =
+    "https://untl.fyi/inside.html?app=" +
+    encodeURIComponent(token) +
+    (app.assistant ? "&chat=" + encodeURIComponent(token) : "");
   async function copy(name: string, text: string) {
     setError("");
     try {
@@ -95,6 +99,18 @@ export function EmbedLinkSnippet({ app }: { app: AppRun }) {
             <p className="el-note">
               Bubble mode needs the assistant. Turn it on to add a round button
               that opens only the assistant.
+            </p>
+          )}
+          {origins.includes("https://untl.fyi") && (
+            <p className="el-note">
+              <a
+                href={exampleUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="u-link"
+              >
+                Try it on an example page
+              </a>
             </p>
           )}
           {error && (

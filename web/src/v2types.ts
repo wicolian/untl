@@ -109,6 +109,7 @@ export type Sketch = {
   // The canonical `.untl.html` file when the draft came from a file or Code view.
   file?: string;
   assistant?: import("./assistTypes").AssistantConfig;
+  embed?: import("./assistTypes").EmbedConfig;
 };
 export type AppSummary = {
   deleteAfter?: number | null;

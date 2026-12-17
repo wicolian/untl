@@ -36,7 +36,13 @@ import {
 } from "./appcheck";
 import { VersionPanel } from "./Versions";
 import CodeView from "./CodeView";
-import { fileFromParts, parseAppFile, writeAppFile, type AppFile, type Assistant } from "./appFile";
+import { fileFromParts, parseAppFile, writeAppFile, type AppFile, type Assistant, type Embed } from "./appFile";
+import {
+  LaunchAssistantFields,
+  LaunchSites,
+  embedChoiceOf,
+  embedOriginsOfDraft,
+} from "./LaunchOptions";
 import {
   claimStoredDraft,
   clearStoredDraft,
@@ -741,6 +747,9 @@ export function Studio({
           ...((reuse ?? again)!.assistant
             ? { assistant: (reuse ?? again)!.assistant }
             : {}),
+          ...((reuse ?? again)!.embed
+            ? { embed: (reuse ?? again)!.embed }
+            : {}),
         }
       : null;
   const [prompt, write] = useState(initialPrompt),
@@ -771,15 +780,37 @@ export function Studio({
   } | null>(null);
   const saving = useRef<Promise<void> | null>(null);
   const ownerKey = owner || "local";
-  // The fields on screen win. Only the theme and the allowed sites live in the
-  // draft's file alone.
-  const draftFileOf = (s: Sketch, aiLimit = s.aiLimit) => {
+  // The fields on screen win. The launch panel can pass an explicit assistant
+  // (null turns it off) and allowed sites; otherwise the draft's file is used.
+  const draftFileOf = (
+    s: Sketch,
+    aiLimit = s.aiLimit,
+    choices?: { assistant?: Assistant | null; embed?: Embed | null },
+  ) => {
     let file: AppFile | null = null;
     try {
       if (s.file) file = parseAppFile(s.file);
     } catch {
       // A file that cannot be read adds nothing.
     }
+    const rawAssistant =
+      choices && Object.hasOwn(choices, "assistant")
+        ? choices.assistant
+        : ((s.assistant as Assistant | undefined) ?? file?.assistant);
+    const assistant: Assistant | null = rawAssistant
+      ? {
+          name: rawAssistant.name,
+          instruction: rawAssistant.instruction ?? "",
+          ...(rawAssistant.suggestions?.length
+            ? { suggestions: rawAssistant.suggestions }
+            : {}),
+          actions: rawAssistant.actions === true,
+        }
+      : null;
+    const embed =
+      choices && Object.hasOwn(choices, "embed")
+        ? choices.embed
+        : (s.embed ?? file?.embed);
     return fileFromParts({
       title: s.title.trim() || "Untitled app",
       html: s.html,
@@ -787,8 +818,8 @@ export function Studio({
       steps: s.steps,
       aiLimit: aiLimit ?? file?.aiLimit,
       theme: file?.theme,
-      assistant: (s.assistant as Assistant | undefined) ?? file?.assistant,
-      embed: file?.embed,
+      assistant,
+      embed,
     });
   };
   const saveProjectFile = async (
@@ -1667,6 +1698,23 @@ export function Studio({
   const [site, setSite] = useState(
     () => !!againPlan && again?.customDomain === true,
   );
+  const [askOn, setAskOn] = useState(false);
+  const [askName, setAskName] = useState("");
+  const [askInstruction, setAskInstruction] = useState("");
+  const [sites, setSites] = useState<string[]>([""]);
+  useEffect(() => {
+    if (modal !== "publish" || !draft) return;
+    setAskOn(!!(draft.assistant || draft.steps?.length));
+    setAskName(
+      draft.assistant?.name ||
+        ("Ask " + (draft.title.trim() || "this app")).slice(0, 60),
+    );
+    setAskInstruction(draft.assistant?.instruction || "");
+    const origins = embedOriginsOfDraft(draft);
+    setSites(origins.length ? origins : [""]);
+    // Fill the panel from the draft each time it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modal]);
   const [allowPublic, confirmPublic] = useState(false);
   const editAccess = useCallback((plan: AccessPlan | null, valid: boolean) => {
     setAccess({ plan, valid });
@@ -1715,12 +1763,27 @@ export function Studio({
   const hasData = context.runtime === "aws" && launchSelection.length > 0;
   const customDomain = hasData && !!access.plan && site;
   const address = site ? siteOrigin(embedHost) : hostOrigin(embedHost);
+  const extrasShown = !stock && !(hasData && access.plan) && !site;
+  const launchSites = embedChoiceOf(sites, context.runtime === "aws");
+  const askChoice: Assistant | null = askOn
+    ? {
+        name: (
+          askName.trim() || "Ask " + (draft?.title.trim() || "this app")
+        ).slice(0, 60),
+        instruction: askInstruction.trim(),
+        ...(draft?.assistant?.suggestions?.length
+          ? { suggestions: draft.assistant.suggestions }
+          : {}),
+        actions: draft?.assistant?.actions === true,
+      }
+    : null;
   const canLaunch =
-    !hasData ||
-    (access.valid &&
-      (access.plan !== null
-        ? (!site && !embedHost) || !!address
-        : !stock && allowPublic));
+    (!hasData ||
+      (access.valid &&
+        (access.plan !== null
+          ? (!site && !embedHost) || !!address
+          : !stock && allowPublic))) &&
+    !(extrasShown && launchSites.invalid);
   const [trial, test] = useState<Candidate>();
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
@@ -1778,6 +1841,16 @@ export function Studio({
         draft.steps?.length && location.hostname !== "demo.untl.fyi"
           ? chosenAiLimit
           : undefined,
+        {
+          ...(extrasShown ? { assistant: askChoice } : {}),
+          ...(extrasShown
+            ? {
+                embed: launchSites.origins.length
+                  ? { origins: launchSites.origins }
+                  : null,
+              }
+            : {}),
+        },
       );
       const project = await ensureProject(file);
       const candidate = {
@@ -1810,7 +1883,16 @@ export function Studio({
                 : { aiLimit: chosenAiLimit }),
             }
           : {}),
-        ...(draft.assistant ? { assistant: draft.assistant } : {}),
+        ...(extrasShown
+          ? askChoice
+            ? { assistant: askChoice }
+            : {}
+          : draft.assistant
+            ? { assistant: draft.assistant }
+            : {}),
+        ...(extrasShown && launchSites.origins.length
+          ? { embed: { origins: launchSites.origins } }
+          : {}),
         deadline: +new Date(deadline),
         ...(draft.agentDraftId ? { draftId: draft.agentDraftId } : {}),
       };
@@ -2634,6 +2716,7 @@ export function Studio({
                   steps: parsed.steps as StepDef[],
                   aiLimit: parsed.aiLimit,
                   assistant: parsed.assistant ?? undefined,
+                  embed: parsed.embed ?? undefined,
                   file: canonical,
                   model: "Code edit",
                   tokens: 0,
@@ -3111,11 +3194,23 @@ export function Studio({
               </p>
             </div>
           ) : null}
-          {draft.assistant ? (
-            <p className="studio-note">
-              Assistant: answers from this app's records
-            </p>
-          ) : null}
+          {extrasShown && (
+            <>
+              <LaunchAssistantFields
+                on={askOn}
+                name={askName}
+                instruction={askInstruction}
+                onToggle={setAskOn}
+                onName={setAskName}
+                onInstruction={setAskInstruction}
+              />
+              <LaunchSites
+                hosted={context.runtime === "aws"}
+                sites={sites}
+                onChange={setSites}
+              />
+            </>
+          )}
           <label>
             End access at local time
             <input
