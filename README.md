@@ -39,7 +39,7 @@ After Generate, each new app is checked for about 0.4 s before it is shown, for 
 
 If Nexus returns an app that cannot run, Untl tells it exactly what was wrong and asks once more. Both tries count as one use and the receipt adds them up.
 
-We measure this. On two evaluations of 72 test runs each (24 prompts plus 12 unseen ones, normal and hosted), the current instructions made an app that passed every browser check 52 to 56 times of 72 (72% to 78%), against 44 with the old ones. Median time was 3.8 to 4.9 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
+We measure this. In the latest evaluation (36 prompts, normal and hosted, each run twice) the current instructions made an app that passed every browser check 115 times of 144 (80%). The version before it passed 103 of 144 (72%) on the same evening, and the first version 44 of 72 (61%). Median time was 4.5 to 5.1 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
 
 ## How it fits together
 
