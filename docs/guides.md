@@ -116,6 +116,18 @@ Open a closed app and choose **Run again**. Studio keeps the title, code, attach
 
 After you have run the same job title twice and both runs are closed, the Apps page offers one line: "You ran Team poll 2 times, about every 7 days." with a **Plan the next one** button. Save a plan with a next date and a limit, and cancel it at any time. A plan keeps only the field and person counts from the closed app, and it is removed with the app. It never starts a run by itself: on the date it shows as ready on the Apps page, and you choose Run again.
 
+## Read-only checks after a build
+
+Run `UNTL_COOKIE=... node scripts/checks.mjs draft.json [--escalate]` against a local server. Three read-only investigators run side by side (data map, tool contract, saved data), each with only its own context and no write right. Deterministic checks run first; a low-cost Nexus Auto call is used only for unresolved items and receives field names and counts only, never rows, names, emails or member IDs. The report keeps the draft reference hash and marks every proposal awaiting owner approval; nothing is applied. Parallel mode ran the three checks side by side then one model call for unresolved items; single mode sent one combined check to one model call. On the same five synthetic apps, parallel took 5,341 ms and 1,773 tokens in total, and single took 5,218 ms and 1,967 tokens, both $0.0011 (10 Nexus Auto calls, local server). That is 10% fewer tokens and no speed gain: the 123 ms gap is within normal model timing noise for one run of five apps. So the checks stay off the default build path. The hosted site runs the deterministic checks only and makes no model call here.
+
+| App | Parallel ms | Single ms | Parallel tokens | Single tokens | Parallel cost USD | Single cost USD |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1009 | 1108 | 355 | 376 | 0.0002 | 0.0002 |
+| 2 | 1020 | 1190 | 374 | 408 | 0.0002 | 0.0003 |
+| 3 | 1244 | 841 | 378 | 414 | 0.0002 | 0.0003 |
+| 4 | 1001 | 1023 | 352 | 381 | 0.0002 | 0.0002 |
+| 5 | 1067 | 1056 | 314 | 388 | 0.0002 | 0.0002 |
+
 ## Evidence, commitments and sample charges
 
 Open an app on a local server and choose **Evidence and charges**; the page is hidden on the hosted site and there is no sidebar item. Every scan, commitment and charge belongs to that app and is removed when the app is deleted.

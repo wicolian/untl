@@ -4,6 +4,7 @@ mod api;
 mod apps;
 mod autofix;
 mod assignments;
+mod checks;
 mod cloud;
 mod connect;
 mod context;
