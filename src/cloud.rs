@@ -163,7 +163,7 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
         })
         .await?;
     let Some(op) = op else { return Ok(()) };
-    let response = call(json!({"op":op,"id":id})).await?;
+    let response = call(json!({"op":op,"id":id,"withSaves":true})).await?;
     let state = response["state"].as_object().ok_or_else(Error::internal)?;
     let state = serde_json::to_string(state)?;
     let version = response["version"].as_i64().ok_or_else(Error::internal)?;
@@ -171,11 +171,8 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     if op == "close" && ended.is_none() {
         return Err(Error::internal());
     }
-    let saves = call(json!({"op":"saves","id":id}))
-        .await
-        .unwrap_or(Value::Null);
-    let first_save = saves["firstSave"].as_i64();
-    let last_save = saves["lastSave"].as_i64();
+    let first_save = response["firstSave"].as_i64();
+    let last_save = response["lastSave"].as_i64();
     let ident = id.to_string();
     db.transact(move |conn, _| {
         conn.execute(

@@ -131,6 +131,17 @@ function idInfo(rows: DataRow[]) {
   return { fields, idField, map, displayField };
 }
 
+function numericValues(values: string[]) {
+  return values.every((value) => /^-?\d+(?:\.\d+)?$/.test(value.trim()));
+}
+
+function tableNameMatches(field: string, rawTableName: string) {
+  const table = leaf(rawTableName).toLowerCase();
+  const singular = table.endsWith("s") ? table.slice(0, -1) : table;
+  const name = field.toLowerCase();
+  return name === table || name === singular || name + "s" === table;
+}
+
 function uniqueValues(rows: DataRow[], field: string) {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -187,6 +198,14 @@ export function readableTables(tables: RawTable[]): ReadableTable[] {
         infos.forEach((target, targetIndex) => {
           if (targetIndex === index) return;
           if (!target.idField || !target.displayField || !target.map.size)
+            return;
+          // A plain number column such as quantity can match numeric ids by
+          // accident. Only treat it as a reference when the field name says so.
+          if (
+            numericValues(values) &&
+            !/(?:Id|ID|_id|-id)$/.test(field) &&
+            !tableNameMatches(field, tables[targetIndex].name)
+          )
             return;
           const allMatch = values.every((value) => {
             const hits = target.map.get(value);

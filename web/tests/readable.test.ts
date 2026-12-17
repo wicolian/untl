@@ -163,3 +163,47 @@ test("at a glance counts small columns with zero rows and sums numbers", () => {
   assert.equal(one.numbers[0].average, 4);
   assert.deepEqual(atAGlance([]), { counts: [], numbers: [] });
 });
+
+test("plain number columns do not match numeric ids by accident", () => {
+  const tables = readableTables([
+    {
+      name: "options",
+      rows: [
+        { id: 1, name: "One" },
+        { id: 2, name: "Two" },
+      ],
+    },
+    { name: "orders", rows: [{ quantity: 1 }, { quantity: 2 }] },
+  ]);
+  assert.equal(tables[1].columns[0].reference, undefined);
+  assert.deepEqual(
+    tables[1].rows.map((row) => row.quantity),
+    [1, 2],
+  );
+  const named = readableTables([
+    {
+      name: "options",
+      rows: [
+        { id: 1, name: "One" },
+        { id: 2, name: "Two" },
+      ],
+    },
+    { name: "orders", rows: [{ optionId: 1 }, { optionId: 2 }] },
+  ]);
+  assert.ok(named[1].columns[0].reference);
+  assert.deepEqual(
+    named[1].rows.map((row) => row.optionId),
+    ["One", "Two"],
+  );
+  const plural = readableTables([
+    {
+      name: "options",
+      rows: [
+        { id: 1, name: "One" },
+        { id: 2, name: "Two" },
+      ],
+    },
+    { name: "orders", rows: [{ options: 1 }, { options: 2 }] },
+  ]);
+  assert.ok(plural[1].columns[0].reference);
+});

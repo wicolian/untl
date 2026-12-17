@@ -56,23 +56,6 @@ pub fn record_save(conn: &Connection, app: &str, at: i64) -> Outcome<()> {
     )?;
     Ok(())
 }
-async fn mark_saved(db: &Database, key: &str) -> Outcome<()> {
-    let key = key.to_string();
-    db.transact(move |conn, now| {
-        if let Some(id) = conn
-            .query_row(
-                "SELECT id FROM custom_apps WHERE access=?1",
-                [&key],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?
-        {
-            record_save(conn, &id, now)?;
-        }
-        Ok(())
-    })
-    .await
-}
 pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
     conn.execute(
         "UPDATE custom_apps SET closed=deadline,access=NULL WHERE closed IS NULL AND deadline<=?1",
@@ -471,11 +454,10 @@ async fn action(
     Path(key): Path<String>,
     Json(body): Json<Value>,
 ) -> Reply {
-    let Some(reply) = crate::cloud::proxy(&db, &key, "/action", Some(body)).await? else {
-        return Err(Error::gone());
-    };
-    mark_saved(&db, &key).await?;
-    Ok(Json(reply))
+    crate::cloud::proxy(&db, &key, "/action", Some(body))
+        .await?
+        .map(Json)
+        .ok_or_else(Error::gone)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -496,7 +478,6 @@ async fn save(
     )
     .await?
     {
-        mark_saved(&db, &key).await?;
         return Ok(Json(reply));
     }
     let data = body.state.to_string();

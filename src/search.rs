@@ -21,6 +21,7 @@ const MAX_HITS: usize = 100;
 const ROW_CAP: usize = 200;
 const CELL_CAP: usize = 160;
 const PAYLOAD_BUDGET: usize = 48_000;
+const SEARCH_TABLES_BUDGET: usize = 500 * 1024;
 
 pub fn routes() -> Router<Database> {
     Router::new()
@@ -514,6 +515,7 @@ async fn search(
     let mut hits: Vec<Value> = Vec::new();
     let mut total = 0usize;
     let mut rows_available = 0usize;
+    let mut tables_bytes = 0usize;
     let mut apps_used: Vec<Value> = Vec::new();
     for app in &apps {
         let app_hits = search_app(app, &terms);
@@ -533,10 +535,17 @@ async fn search(
             "closedAt": app.closed,
         });
         if !matched_rows.is_empty() {
-            app_entry["tables"] = json!(tables
+            let tables_value = json!(tables
                 .iter()
                 .map(|table| json!({"name": table.name, "rows": table.rows}))
                 .collect::<Vec<_>>());
+            let size = serde_json::to_string(&tables_value)
+                .map(|text| text.len())
+                .unwrap_or(usize::MAX);
+            if tables_bytes + size <= SEARCH_TABLES_BUDGET {
+                tables_bytes += size;
+                app_entry["tables"] = tables_value;
+            }
         }
         apps_used.push(app_entry);
         total += app_hits.len();

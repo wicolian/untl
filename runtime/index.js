@@ -158,9 +158,11 @@ async function serve(root, file) {
   };
 }
 
-function ownerResult(app) {
+function ownerResult(app, withSaves = false) {
   const { state, version, closedAt, deadline } = app;
-  return { state: JSON.parse(state), version, closedAt, deadline };
+  return { state: JSON.parse(state), version, closedAt, deadline,
+    ...(withSaves && app.firstSave ? { firstSave: app.firstSave } : {}),
+    ...(withSaves && app.lastSave ? { lastSave: app.lastSave } : {}) };
 }
 
 function privateState(app, now) {
@@ -253,7 +255,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(await store.create(app), 409, 'App or grant already exists.');
       return { id: app.id, version: 0 };
     }
-    check(['read', 'close', 'participant', 'access', 'domain', 'purge', 'saves'].includes(event.op) && hex(event.id));
+    check(['read', 'close', 'participant', 'access', 'domain', 'purge'].includes(event.op) && hex(event.id));
     if (event.op === 'participant') {
       check(identity(event.member) && ['read', 'status', 'save', 'action', 'embed'].includes(event.method));
       if (event.method === 'read' || event.method === 'status') check(event.body == null);
@@ -267,14 +269,13 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       return { purged: true };
     }
     check(app, 404, 'App not found.');
-    if (event.op === 'saves') return { firstSave: app.firstSave ?? null, lastSave: app.lastSave ?? null };
     if (event.op === 'participant') return participate(app, event);
     if (event.op === 'domain') return configure(app, event);
     if (event.op === 'access') return access(app, event);
     if (event.op === 'close' && app.closedAt === null) {
       app = await store.close(app.id, Math.min(clock(), app.deadline));
     }
-    return ownerResult(app);
+    return ownerResult(app, event.withSaves === true);
   }
 
   async function access(app, event) {

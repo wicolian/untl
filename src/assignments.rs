@@ -75,18 +75,10 @@ async fn forward(
     if !reading && body.as_object_mut().and_then(|m| m.remove("view")) != Some(json!(view)) {
         return Err(Error::unassigned());
     }
-    let app_id = id.clone();
     let mut result = cloud::call(
         json!({"op":"participant","id":id,"member":member,"method":method,"body":body}),
     )
     .await?;
-    let rejected_action = method == "action"
-        && result.get("output").and_then(|o| o.get("ok")).and_then(Value::as_bool)
-            == Some(false);
-    if matches!(method, "save" | "action") && !rejected_action {
-        db.transact(move |c, now| crate::apps::record_save(c, &app_id, now))
-            .await?;
-    }
     if reading {
         result["view"] = json!(view);
     }
