@@ -733,11 +733,18 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
                 || data["status"] == "incomplete"
             {
                 if attempt == 0 {
-                    return Err(Error::bad(
-                        "The model reached its output limit. Ask for a smaller app or switch models.",
-                    ));
+                    if data.get("usage").is_some() {
+                        responses.push(data);
+                    }
+                    attempt_instructions = base_instructions.clone();
+                    attempt_user = format!(
+                        "{base_user}\n\nYour previous reply reached the output limit. Return a more compact app with fewer sections, short CSS, and under 2500 tokens of output."
+                    );
+                    continue;
                 }
-                break;
+                return Err(Error::bad(
+                    "The model reached its output limit. Ask for a smaller app or switch models.",
+                ));
             }
             let Some(raw) = data.pointer("/choices/0/message/content").and_then(Value::as_str)
             else {
@@ -1145,10 +1152,21 @@ mod tests {
     use tokio::net::TcpListener;
 
     async fn fake_nexus(replies: Vec<String>, requests: Arc<Mutex<Vec<String>>>) -> String {
+        fake_nexus_replies(
+            replies.into_iter().map(|content| (content, "stop")).collect(),
+            requests,
+        )
+        .await
+    }
+
+    async fn fake_nexus_replies(
+        replies: Vec<(String, &'static str)>,
+        requests: Arc<Mutex<Vec<String>>>,
+    ) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
         tokio::spawn(async move {
-            for content in replies {
+            for (content, finish_reason) in replies {
                 let Ok((mut stream, _)) = listener.accept().await else {
                     return;
                 };
@@ -1186,7 +1204,7 @@ mod tests {
                 }
                 let payload = serde_json::json!({
                     "model": "fake-model-ultrafast",
-                    "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+                    "choices": [{"message": {"content": content}, "finish_reason": finish_reason}],
                     "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30, "cost": 0.001}
                 });
                 let body = payload.to_string();
@@ -1243,6 +1261,40 @@ mod tests {
         assert!(sent[1].contains("Your previous reply was rejected"));
         assert!(sent[1].contains("function handle"));
         assert!(sent[1].contains("function wrong"));
+    }
+
+    #[tokio::test]
+    async fn nexus_length_retry_returns_a_compact_app_and_summed_receipt() {
+        let cut_off = "<!doctype html><html><body>cut off".to_string();
+        let good = "<!doctype html><html><head><title>Compact ok</title></head><body><button>Save</button><script>window.untl.save({})</script></body></html>".to_string();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let url = fake_nexus_replies(
+            vec![(cut_off, "length"), (good, "stop")],
+            requests.clone(),
+        )
+        .await;
+        let result = super::make_at(
+            &url,
+            Some("synthetic-local-key"),
+            nexus_request("make a big app"),
+            serde_json::json!({"datasets": []}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["title"], "Compact ok");
+        assert_eq!(result["attempts"], 2);
+        assert_eq!(result["tokens"], 60);
+        assert_eq!(result["receipt"]["tokens"], 60);
+        assert_eq!(result["receipt"]["promptTokens"], 20);
+        assert_eq!(result["receipt"]["completionTokens"], 40);
+        assert_eq!(result["receipt"]["costUsd"], 0.002);
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].contains("make a big app"));
+        assert!(!sent[0].contains("more compact"));
+        assert!(sent[1].contains("more compact"));
+        assert!(sent[1].contains("fewer sections"));
+        assert!(sent[1].contains("2500"));
     }
 
     #[tokio::test]
