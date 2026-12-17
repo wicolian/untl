@@ -49,6 +49,7 @@ function guestUrl(token: string): string {
 export default function Room({
   run,
   source,
+  runtime,
   onRefresh,
   onReuse,
   onAwards,
@@ -56,12 +57,14 @@ export default function Room({
 }: {
   run: Run;
   source: Source;
+  runtime?: "aws" | "local";
   onRefresh: () => Promise<void>;
   onReuse: () => void;
   onAwards: () => void;
   onBack: () => void;
 }) {
   const { manifest, status, guests, results } = run;
+  const ownServer = runtime !== undefined && runtime !== "aws";
   const isLive = status === "live";
   const [tab, setTab] = useState<Tab>(isLive ? "guests" : "results");
   const [busy, setBusy] = useState(false);
@@ -556,7 +559,7 @@ export default function Room({
               })}
             </ul>
           )}
-          <Reminders run={run} />
+          {ownServer && <Reminders run={run} />}
         </section>
       )}
 
@@ -710,7 +713,7 @@ export default function Room({
               )}
             </>
           )}
-          <LimitedAccess run={run} />
+          {ownServer && <LimitedAccess run={run} />}
         </section>
       )}
     </div>

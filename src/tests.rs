@@ -2732,3 +2732,17 @@ async fn evidence_and_commitments_are_owner_only_append_only_and_cascade_on_dele
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn guest_view_reports_own_server_for_the_new_guest_features() {
+    let f = Fixture::new();
+    let a = &f.app;
+    let cookie = signup(a, "owner").await;
+    let source = import(a, &cookie).await;
+    let run = ok(a, &cookie, "/api/runs", manifest(&source, "review")).await;
+    let ari = link(&run, 0);
+    let view = ok(a, "", &ari, Value::Null).await;
+    assert_eq!(view["ownServer"], true);
+    let submitted = ok(a, "", &ari, vote("a")).await;
+    assert_eq!(submitted["ownServer"], true);
+}

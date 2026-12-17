@@ -538,11 +538,24 @@ async fn replace(
     modify(db, h, id, Action::Replace(input)).await
 }
 
+pub(crate) fn own_server() -> bool {
+    !(std::env::args().nth(1).as_deref() == Some("--invoke") || crate::cloud::origin().is_some())
+}
+
+// The awards guest view keeps its original shape; the other guest views tell
+// the page whether this server runs the own-server features.
+pub(crate) fn mark_own_server(view: &mut Value) {
+    if own_server() && view["kind"] != "awards" {
+        view["ownServer"] = json!(true);
+    }
+}
+
 async fn guest(State(db): State<Database>, Path(token): Path<String>) -> Reply {
     db.transact(move |db, time| {
         let (owner, run, i) = db::granted(db, &token)?;
         let mut view = run.guest(i);
         crate::reminders::attach(db, owner, &run, i, time, &mut view)?;
+        mark_own_server(&mut view);
         Ok(Json(view))
     })
     .await
@@ -569,6 +582,7 @@ async fn submit(
         db::save(db, owner, &run)?;
         let mut view = run.guest(i);
         crate::reminders::attach(db, owner, &run, i, time, &mut view)?;
+        mark_own_server(&mut view);
         Ok(Json(view))
     })
     .await
