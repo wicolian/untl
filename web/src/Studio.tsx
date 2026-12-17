@@ -1755,7 +1755,7 @@ export function Studio({
                     context.runtime !== "aws"
                   )
                     throw Error(
-                      "This ready-made app needs the hosted Untl server. Build a custom app instead.",
+                      "This app needs the hosted Untl server to run its server action. Build a browser-only app or use the hosted server.",
                     );
                 } catch (e) {
                   fail((e as Error).message);
@@ -2035,8 +2035,9 @@ export function Studio({
                     </div>
                   )}
                   <small>
-                    Revisions send this app and your change request to the
-                    selected model.
+                    Revisions send this app, the names and structure of any
+                    attached data, and your change request to{" "}
+                    {config.provider === "nexus" ? "Nexus Auto" : active}.
                   </small>
                 </>
               )}
@@ -2883,9 +2884,7 @@ export function CustomApp({
         <span role="status">
           {message ||
             (newer && !finished
-              ? guest
-                ? "New version available"
-                : "New saves to load"
+              ? "New version ready"
               : app.accessPlan
                 ? "Assigned access"
                 : app.version + (app.version === 1 ? " save" : " saves"))}
@@ -2909,7 +2908,7 @@ export function CustomApp({
         <p role="status" className="studio-warning">
           {guest
             ? "Another viewer saved changes. Reloading will replace your local edits."
-            : "New results were saved. Reload to see the latest answers."}{" "}
+            : "A newer version is ready. Reload to see the latest answers. Reloading replaces anything you typed here but did not save."}{" "}
           <button className="u-link" onClick={load}>
             {guest ? "Reload app" : "Show latest"}
           </button>
