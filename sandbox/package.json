@@ -1,0 +1,12 @@
+{
+  "name": "untl-sandbox",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "image": "docker build --platform linux/arm64 -t untl-sandbox-v1 ."
+  }
+}

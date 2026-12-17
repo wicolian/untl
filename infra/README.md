@@ -35,6 +35,12 @@ export UNTL_GUEST_ORIGIN="$(terraform -chdir=infra output -raw guest_origin)"
 
 The operator needs permission to invoke only `untl-runtime-v1` in us-east-1. Start it with the matching AWS identity and guest origin. Keep deployment rights separate. With no guest origin, the web server supports local HTML apps only. Keep the operator and database running to collect closed results. See [Slack setup](../slack/README.md) for the optional bot.
 
+## Build sandbox
+
+The [build sandbox](../docs/sandbox.md) is a separate Terraform root, `infra/sandbox`, with its own state file next to this stack's, so the main deploy and its plan check are untouched. It owns an ECR repository (`untl-sandbox-v1`, immutable tags, last 5 images kept, readable only by Lambda for this function), the Lambda function `untl-sandbox-v1` from that image (arm64, 3008 MB, 60 s, 10 reserved concurrent executions), its log group (7 days) and a role that can write those logs and nothing else. A resource policy lets only the hosted Studio role `untl-studio-v1` invoke it; that role's boundary already allows Lambda invoke, so this stack needs no change.
+
+With Docker, Terraform and the account's profile in your shell, `sandbox/deploy.sh` builds the image from `sandbox/`, pushes it, shows the plan and asks before applying. A code change should show only `aws_lambda_function.sandbox[0]` updated in place. The first run creates the repository before the function. Test against the AWS Emulator with `TF_VAR_emulator` as for the main stack; the emulator takes the ECR and Lambda resources but does not run image functions, so run the image itself with Docker (see [docs/sandbox.md](../docs/sandbox.md#how-to-call-it)).
+
 ## Operations
 
 - Every action creates a new bounded QuickJS instance inside a worker in a shared Lambda function. It is suitable for short JSON transformations. There is no long-lived application VM, package manager or outbound service access in guest code.
