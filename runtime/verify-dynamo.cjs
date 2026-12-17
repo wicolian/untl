@@ -8,7 +8,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
-const { DynamoDBClient, CreateTableCommand, waitUntilTableExists } = require('@aws-sdk/client-dynamodb');
+const {
+  DynamoDBClient, CreateTableCommand, GetItemCommand, ScanCommand, UpdateItemCommand, waitUntilTableExists,
+} = require('@aws-sdk/client-dynamodb');
 const { dynamo } = require('./dynamo');
 const { createHandler } = require('./index');
 
@@ -31,7 +33,7 @@ async function openApp() {
     version: 0, state: {}, server: '', steps: [], aiLimit: 50,
   } });
   assert.equal(deployed.ok, true, JSON.stringify(deployed));
-  return { run, id, snapshot };
+  return { run, id, snapshot, client, TableName };
 }
 
 test('an open app takes the next release once, and a closed app takes none', async () => {
@@ -66,4 +68,52 @@ test('a record is saved when DynamoDB says the app is busy with another write', 
   assert.equal((await records({ fields: { title: 'soup' } })).statusCode, 200);
   assert.deepEqual(refused, { UpdateItemCommand: 2, TransactWriteItemsCommand: 2 });
   assert.equal(JSON.parse((await records()).body).count, 1);
+});
+
+test('a record is saved when DynamoDB says the app takes too many writes', async t => {
+  const { run } = await openApp();
+  const send = DynamoDBClient.prototype.send;
+  const refused = { UpdateItemCommand: 0, TransactWriteItemsCommand: 0 };
+  t.mock.method(DynamoDBClient.prototype, 'send', function (command) {
+    const name = command.constructor.name;
+    if (!(name in refused) || refused[name] >= 2) return send.call(this, command);
+    refused[name]++;
+    throw Object.assign(new Error('slow down'), name === 'UpdateItemCommand'
+      ? { name: 'ThrottlingException' }
+      : { name: 'TransactionCanceledException', CancellationReasons: [{ Code: 'ThrottlingError' }, { Code: 'None' }] });
+  });
+  const saved = await run({
+    version: '2.0', requestContext: { http: { method: 'POST' } },
+    rawPath: '/api/share/' + '2'.repeat(64) + '/records', body: JSON.stringify({ fields: { title: 'soup' } }),
+  });
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(refused, { UpdateItemCommand: 2, TransactWriteItemsCommand: 2 });
+});
+
+test('guest writes do not pay for the page code, and closing removes it', async () => {
+  const { run, id, snapshot, client, TableName } = await openApp();
+  const secret = n => 'page-code-' + n + '-' + 'x'.repeat(40000);
+  const release = n => run({ op: 'release', id, release: n, snapshot: { ...snapshot('V'), html: secret(n) }, steps: [], aiLimit: 50 });
+  const page = async () => (await run({
+    version: '2.0', requestContext: { http: { method: 'GET' } }, rawPath: '/api/share/' + '2'.repeat(64),
+  })).body;
+  const table = async () => JSON.stringify((await client.send(new ScanCommand({ TableName }))).Items);
+
+  assert.deepEqual(await release(1), { ok: true, result: { release: 1 } });
+  const app = await client.send(new GetItemCommand({ TableName, Key: { id: { S: id } } }));
+  assert.ok(JSON.stringify(app.Item).length < 2000);
+  assert.match(await page(), /page-code-1/);
+
+  // An app opened before the split holds the code on its own item.
+  const old = (await client.send(new GetItemCommand({ TableName, Key: { id: { S: 'page:' + id + ':1' } } }))).Item.code;
+  await client.send(new UpdateItemCommand({ TableName, Key: { id: { S: id } },
+    UpdateExpression: 'SET #s = :s', ExpressionAttributeNames: { '#s': 'snapshot' },
+    ExpressionAttributeValues: { ':s': { S: old.S.replace('page-code-1', 'page-code-old') } } }));
+  assert.match(await page(), /page-code-old/);
+
+  assert.deepEqual(await release(2), { ok: true, result: { release: 2 } });
+  assert.match(await page(), /page-code-2/);
+  assert.doesNotMatch(await table(), /page-code-(1|old)/);
+  assert.equal((await run({ op: 'close', id })).ok, true);
+  assert.doesNotMatch(await table(), /page-code/);
 });
