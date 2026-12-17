@@ -69,10 +69,6 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
     outer.finalize().to_vec()
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn unhex(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(2) {
         return None;
@@ -102,8 +98,10 @@ fn clean_types(types: &[String]) -> Outcome<Vec<String>> {
             continue;
         }
         label(&value)?;
-        if value.len() > 40 {
-            return Err(Error::bad("Event types are up to 40 characters."));
+        if value.len() > 40 || value.contains(',') {
+            return Err(Error::bad(
+                "Event types are up to 40 characters without commas.",
+            ));
         }
         if !out.contains(&value) {
             out.push(value);
@@ -192,7 +190,7 @@ fn deliver(
     let stamp = timestamp
         .and_then(|t| t.trim().parse::<i64>().ok())
         .ok_or_else(|| Error::bad("Send the webhook timestamp in milliseconds."))?;
-    if (now - stamp).abs() > WINDOW_MS {
+    if stamp < now.saturating_sub(WINDOW_MS) || stamp > now.saturating_add(WINDOW_MS) {
         return Err(Error::bad(
             "The webhook timestamp is outside the ten minute window.",
         ));
@@ -358,7 +356,9 @@ mod tests {
         (db, mine, other)
     }
     fn sign(secret: &str, body: &str) -> String {
-        "sha256=".to_owned() + &hex(&hmac_sha256(secret.as_bytes(), body.as_bytes()))
+        let digest = hmac_sha256(secret.as_bytes(), body.as_bytes());
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        "sha256=".to_owned() + &hex
     }
     fn inbox_count(db: &Connection, id: &str) -> i64 {
         db.query_row(
@@ -378,6 +378,7 @@ mod tests {
         );
         let installed = install_webhook(&db, 1, &s.id, 100, &["check".into(), "Stop".into()])
             .unwrap();
+        assert!(install_webhook(&db, 1, &s.id, 100, &["a,b".into()]).is_err());
         let secret = installed["secret"].as_str().unwrap().to_owned();
         assert_eq!(installed["accepted"], json!(["check", "stop"]));
         assert!(webhook_status(&db, 1, &s.id).unwrap().get("secret").is_none());
@@ -407,6 +408,18 @@ mod tests {
             )
             .is_err(),
             "a stale timestamp is refused"
+        );
+        assert!(
+            deliver(
+                &db,
+                &s.id,
+                101_000,
+                body.as_bytes(),
+                Some(&sign(&secret, body)),
+                Some(&i64::MIN.to_string())
+            )
+            .is_err(),
+            "an extreme timestamp is refused without panicking"
         );
         let unrelated = r#"{"type":"push","eventId":"pr-2"}"#;
         let refused = deliver(

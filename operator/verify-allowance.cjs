@@ -298,11 +298,11 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   assert.equal(searchAsk.status, 400);
   assert.equal(await counters(), beforeSearchAsk + 1);
   assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
-  // At 149 calls, two simultaneous demo calls can only spend the last one.
+  // At 299 calls, two simultaneous demo calls can only spend the last one.
   await db.send(
     new PutItemCommand({
       TableName: table,
-      Item: { ...dayKey, attempts: { N: "149" }, purgeAt: { N: "9999999999" } },
+      Item: { ...dayKey, attempts: { N: "299" }, purgeAt: { N: "9999999999" } },
     }),
   );
   const demoC = await account("demo.untl.fyi");
@@ -313,13 +313,13 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
     [400, 429],
   );
   assert.equal(raced.find((r) => r.status === 429).body.code, "nexus_limit_day");
-  assert.equal(await counters(), 150);
+  assert.equal(await counters(), 300);
   const demoD = await account("demo.untl.fyi");
   assert.equal((await demoD("demo", {})).status, 200);
   const closed = await attempt(demoD);
   assert.equal(closed.status, 429);
   assert.equal(closed.body.code, "nexus_limit_day");
-  assert.equal(await counters(), 150);
+  assert.equal(await counters(), 300);
   assert.equal(process.env.UNTL_FIREWORKS_KEY, undefined);
   assert.ok(!logs.join("\n").includes(key), "logs must never carry the key");
   // A draft request claim left pending by a dead request is taken over after

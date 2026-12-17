@@ -37,7 +37,7 @@ const error = (statusCode, message, code) => ({
 // that do not need a host key.
 const NEXUS_PARAMETER = "/untl/nexus-key";
 const DEMO_GENERATIONS = 5;
-const DAILY_NEXUS_CALLS = 150;
+const DAILY_NEXUS_CALLS = 300;
 const ACCOUNT_NEXUS_CALLS = 20;
 let nexusKey;
 function readNexusKey() {
@@ -133,6 +133,11 @@ async function reserveNexus(scope, demo, expires) {
     },
   });
   labels.push("day");
+  // Many workspaces reserve in the same second (a build burst) and every
+  // reservation touches the shared daily counter, so transactions conflict.
+  // Retry with jittered exponential backoff, and when conflicts still persist
+  // report one clear busy line instead of the generic concurrent-change text:
+  // no reservation happened, so nothing was counted and nothing was lost.
   for (let attempt = 0; ; attempt++) {
     try {
       await db.send(new TransactWriteItemsCommand({ TransactItems: items }));
@@ -144,12 +149,13 @@ async function reserveNexus(scope, demo, expires) {
           (label, i) => reasons[i]?.Code === "ConditionalCheckFailed" && label,
         );
         if (hit) return hit;
-        if (
-          attempt < 3 &&
-          reasons.some((r) => r?.Code === "TransactionConflict")
-        ) {
-          await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-          continue;
+        if (reasons.some((r) => r?.Code === "TransactionConflict")) {
+          if (attempt < 5) {
+            const jitter = randomBytes(1)[0] % 40;
+            await new Promise((r) => setTimeout(r, 20 * 2 ** attempt + jitter));
+            continue;
+          }
+          throw Object.assign(Error(), { name: "ReserveBusy" });
         }
       }
       throw e;
@@ -821,6 +827,12 @@ exports.handler = async (event, context) => {
       e.name === "TransactionCanceledException"
     )
       return error(409, "Another change just landed. Reload and try again.");
+    if (e.name === "ReserveBusy")
+      return error(
+        429,
+        "The server is busy with other builds right now. Try again in a moment.",
+        "busy",
+      );
     console.error("Operator failed", e.name);
     return error(503, "Workspace temporarily unavailable. Try again.");
   }

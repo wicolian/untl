@@ -212,6 +212,16 @@ export type StoredDraft = {
   productVersions: Record<string, number>;
 };
 
+// Only in memory. Never persist typed requests, pending edits or error text.
+export type DraftReturn = {
+  components: boolean;
+  prompt: string;
+  revision: string;
+  fault: string;
+  appError: string;
+  saved: Omit<StoredDraft, "draft"> & { draft: Sketch | null };
+};
+
 // Each owner restores at most once per page load.
 export function claimStoredDraft(owner: string): StoredDraft | null {
   if (claimedOwners.has(owner)) return null;

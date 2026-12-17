@@ -16,6 +16,7 @@ mod hosted;
 mod license;
 mod model;
 mod pairing;
+mod participant_agents;
 mod products;
 mod receipts;
 mod scope;

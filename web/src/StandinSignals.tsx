@@ -68,7 +68,7 @@ function Webhook({ item }: { item: { id: string } }) {
           .map((t) => t.trim())
           .filter(Boolean),
       });
-      setHook(result);
+      setHook({ ...result, enabled: true });
       setSecret(result.secret);
     } catch (e) {
       fail(message(e));
@@ -222,8 +222,8 @@ function Recovery({
       </div>
       {!readings && !error && <p>Loading readings…</p>}
       {readings?.length === 0 && <p>No readings yet.</p>}
-      {readings?.map((r) => (
-        <div className="si-entry" key={r.createdAt + r.indicator}>
+      {readings?.map((r, i) => (
+        <div className="si-entry" key={`${r.createdAt}-${r.indicator}-${i}`}>
           <strong>
             {r.description}{" "}
             <span className={"tag " + (r.healthy ? "live" : "closed")}>
@@ -247,7 +247,7 @@ export default function StandinSignals({
   refresh: () => void;
 }) {
   const live = item.status === "active";
-  const github = item.slot.toLowerCase().includes("github");
+  const github = item.slot.trim().split(":")[0].toLowerCase() === "github";
   return (
     <>
       {live && <Webhook item={item} />}

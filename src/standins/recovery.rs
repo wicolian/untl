@@ -31,7 +31,10 @@ struct Reading {
 }
 
 fn slot_watches_github(slot: &str) -> bool {
-    slot.trim().to_lowercase().contains("github")
+    slot.trim()
+        .split(':')
+        .next()
+        .is_some_and(|provider| provider.eq_ignore_ascii_case("github"))
 }
 
 fn parse_status(value: &Value) -> Option<Reading> {
