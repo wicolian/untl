@@ -52,11 +52,35 @@ export type Snapshot = {
   }[];
 };
 export type SharedState = Record<string, unknown>;
+export type Receipt = {
+  source: "nexus" | "byok" | "operator";
+  provider: string;
+  kind: string;
+  requested: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  tokens: number;
+  ms: number;
+  ultrafast: boolean;
+  at: number;
+};
+export type ReceiptsData = {
+  receipts: Receipt[];
+  totals: {
+    calls: number;
+    tokens: number;
+    promptTokens: number;
+    completionTokens: number;
+    models: { model: string; source: string; calls: number }[];
+  };
+};
 export type Sketch = {
   title: string;
   html: string;
   model: string;
   tokens: number;
+  receipt?: Receipt;
   // Optional server action: source that defines handle(input, state, data, links).
   server?: string;
 };

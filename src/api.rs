@@ -541,6 +541,8 @@ async fn plan(
     h: HeaderMap,
     Json(input): Json<crate::engine::PlanRequest>,
 ) -> Reply {
-    db.transact(move |conn, _| owner(conn, &h)).await?;
-    crate::engine::generate(input).await
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    let result = crate::engine::generate(input).await?;
+    crate::receipts::record_json(&db, user, result.0.get("receipt")).await?;
+    Ok(result)
 }

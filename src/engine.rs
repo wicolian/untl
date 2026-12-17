@@ -159,6 +159,7 @@ pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
         "reasoning_effort": "none",
         "max_tokens": 500
     });
+    let started = std::time::Instant::now();
     let response = client
         .post(ENDPOINT)
         .bearer_auth(key)
@@ -178,6 +179,7 @@ pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
         Ok(v) => v,
         Err(_) => return Err(Error::internal()),
     };
+    let ms = started.elapsed().as_millis() as u64;
     let text = payload
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
@@ -192,11 +194,15 @@ pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
         .and_then(Value::as_i64)
         .unwrap_or(0);
     match text {
-        Some(content) if !content.trim().is_empty() => Ok(Json(json!({
-            "text": content,
-            "model": model,
-            "tokens": tokens
-        }))),
+        Some(content) if !content.trim().is_empty() => {
+            let receipt = crate::receipts::make("nexus", "nexus", "plan", MODEL, &payload, ms);
+            Ok(Json(json!({
+                "text": content,
+                "model": model,
+                "tokens": tokens,
+                "receipt": receipt
+            })))
+        }
         _ => Err(Error::internal()),
     }
 }

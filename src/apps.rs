@@ -29,6 +29,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     context::init(conn)?;
     crate::cloud::init(conn)?;
     crate::slack::init(conn)?;
+    crate::receipts::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS skills (
         id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),
@@ -56,6 +57,7 @@ pub fn routes() -> Router<Database> {
         .merge(retention::routes())
         .merge(crate::assignments::routes())
         .merge(crate::sheets::routes())
+        .merge(crate::receipts::routes())
         .route("/api/context", get(workspace))
         .route("/api/connect", post(connect))
         .route("/api/skills", post(save_skill))
@@ -161,11 +163,14 @@ async fn generate(
     h: HeaderMap,
     Json(input): Json<generator::Generate>,
 ) -> Reply {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     let selection = input.selection.clone();
     let meta = db
-        .transact(move |conn, _| context::describe(conn, owner(conn, &h)?, &selection))
+        .transact(move |conn, _| context::describe(conn, user, &selection))
         .await?;
-    generator::make(input, meta).await.map(Json)
+    let result = generator::make(input, meta).await?;
+    crate::receipts::record_json(&db, user, result.get("receipt")).await?;
+    Ok(Json(result))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
