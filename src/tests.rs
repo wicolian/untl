@@ -1100,6 +1100,102 @@ async fn search_covers_only_the_owners_closed_apps_and_never_deleted_archives() 
 }
 
 #[tokio::test]
+async fn job_grant_requires_an_exact_owner_decision_for_each_effect() {
+    async fn agent(app:&Router, token:&str, path:&str, body:Value, code:u16)->Value {
+        let request=if body.is_null(){Request::get(path)}else{Request::post(path)};
+        let response=app.clone().oneshot(request.header("host","test.ts.net")
+            .header(header::AUTHORIZATION,format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE,"application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status().as_u16(),code,"{path}");
+        serde_json::from_slice(&to_bytes(response.into_body(),1_000_000).await.unwrap()).unwrap()
+    }
+    let fx=Fixture::new();
+    let app=&fx.app;
+    let owner=signup(app,"job-owner").await;
+    let other=signup(app,"job-other").await;
+    let legacy=ok(app,&owner,"/api/agent",json!({"drafts":true})).await;
+    fx.db.transact(|c,now|{
+        for (letter,email,selection) in [("a","job-owner","[]"),("b","job-other","[]"),("c","job-owner","[{}]")] {
+            c.execute("INSERT INTO agent_drafts(id,owner,title,html,selection,created)
+              SELECT ?1,id,?2,'<html><body>Poll</body></html>',?3,?4 FROM owners WHERE email=?5",
+              rusqlite::params![letter.repeat(64),letter,selection,now,format!("{email}@example.test")])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let id="a".repeat(64);
+    let root="/api/agent-jobs";
+    let review=format!("{root}/{id}");
+    let deadline=now()+600_000;
+    let grant=json!({"draftId":id,"deadline":deadline,"allowResults":true});
+    assert_eq!(call(app,&other,root,grant.clone()).await.0,404);
+    assert_eq!(call(app,&owner,root,json!({"draftId":"c".repeat(64),"deadline":deadline})).await.0,400);
+    let created=ok(app,&owner,root,grant).await;
+    let key=created["token"].as_str().unwrap();
+    let foreign=Request::get("/api/job").header("host","different.test")
+        .header(header::AUTHORIZATION,format!("Bearer {key}")).body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(foreign).await.unwrap().status(),StatusCode::UNAUTHORIZED);
+    let second=ok(app,&other,root,json!({"draftId":"b".repeat(64),"deadline":deadline})).await;
+    let peer=second["token"].as_str().unwrap();
+    for (path,body) in [("/api/job",Value::Null),("/api/job/preview",Value::Null),("/api/job/results",Value::Null),
+        ("/api/job/propose/launch",json!({})),("/api/job/propose/stop",json!({}))] {
+        agent(app,legacy["token"].as_str().unwrap(),path,body.clone(),401).await;
+        assert_eq!(call(app,&other,path,body).await.0,401);
+    }
+    assert_eq!(agent(app,key,"/api/job/preview",Value::Null,200).await["preview"]["title"],"a");
+    assert_eq!(agent(app,peer,"/api/job/preview",Value::Null,200).await["preview"]["title"],"b");
+    agent(app,peer,"/api/job/results",Value::Null,403).await;
+    let mut last=Value::Null;
+    for action in ["launch","stop"] {
+        let path=format!("/api/job/propose/{action}");
+        let proposal=agent(app,key,&path,json!({}),200).await;
+        assert_eq!(agent(app,key,&path,json!({}),200).await,proposal);
+        assert!(agent(app,peer,"/api/job",Value::Null,200).await["pending"].is_null());
+        assert_eq!(call(app,&other,&review,Value::Null).await.0,404);
+        let intended=ok(app,&owner,&review,Value::Null).await;
+        assert_eq!(intended["proposal"]["operator"],"https://test.ts.net");
+        assert_eq!(intended["proposal"]["deadline"],deadline);
+        assert_eq!(intended["proposal"]["inputHash"],proposal["inputHash"]);
+        let decision=json!({"decision":"approve","action":action,"inputHash":proposal["inputHash"]});
+        agent(app,key,&review,decision.clone(),401).await;
+        assert_eq!(call(app,&other,&review,decision.clone()).await.0,404);
+        let wrong=json!({"decision":"approve","action":action,"inputHash":"changed"});
+        assert_eq!(call(app,&owner,&review,wrong).await.0,409);
+        if !last.is_null() {
+            assert_eq!(ok(app,&owner,&review,last.clone()).await["action"],"launch");
+            assert!(ok(app,&owner,&review,Value::Null).await["stop"].is_null());
+        }
+        if action=="launch" {
+            fx.db.transact(|c,_|{
+                c.execute_batch("CREATE TRIGGER fail_receipt BEFORE UPDATE OF launched ON agent_jobs BEGIN SELECT RAISE(ABORT,'disk failure'); END;")?;
+                Ok(())
+            }).await.unwrap();
+            assert_eq!(call(app,&owner,&review,decision.clone()).await.0,500);
+            fx.db.transact(|c,_|{
+                assert_eq!(c.query_row("SELECT count(*) FROM custom_apps",[],|r|r.get::<_,i64>(0))?,0);
+                c.execute_batch("DROP TRIGGER fail_receipt;")?;
+                Ok(())
+            }).await.unwrap();
+        }
+        let receipt=ok(app,&owner,&review,decision.clone()).await;
+        assert_eq!(receipt["action"],action);
+        assert_eq!(receipt["provider"],"untl");
+        assert!(receipt.get("token").is_none());
+        assert_eq!(ok(app,&owner,&review,decision.clone()).await,receipt);
+        assert_eq!(agent(app,key,&path,json!({}),200).await,receipt);
+        let saved=agent(app,key,"/api/job/results",Value::Null,200).await;
+        assert_eq!(saved["id"],receipt["id"]);
+        last=decision;
+    }
+    let count=fx.db.transact(|c,_|Ok(c.query_row("SELECT count(*) FROM custom_apps WHERE closed IS NOT NULL",[],|r|r.get::<_,i64>(0))?)).await.unwrap();
+    assert_eq!(count,1);
+    ok(app,&owner,&review,json!({"decision":"revoke"})).await;
+    agent(app,key,"/api/job",Value::Null,401).await;
+    fx.db.transact(|c,_|{c.execute("UPDATE agent_jobs SET deadline=1",[])?;Ok(())}).await.unwrap();
+    agent(app,peer,"/api/job/preview",Value::Null,401).await;
+}
+
+#[tokio::test]
 async fn agent_drafts_need_the_separate_permission_and_never_reach_launch() {
     use sha2::{Digest, Sha256};
     let fx = Fixture::new();
@@ -1714,4 +1810,612 @@ async fn save_times_are_kept_for_the_owner_only() {
     let guest = ok(a, "", &access, Value::Null).await;
     assert!(guest.get("firstSave").is_none());
     assert!(guest.get("lastSave").is_none());
+}
+
+#[tokio::test]
+async fn recurring_plans_need_two_closed_runs_belong_to_owner_and_never_run_by_themselves() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "planner").await;
+    let other = signup(a, "stranger").await;
+    let ds = ok(
+        a,
+        &owner,
+        "/api/datasets",
+        json!({"name":"stock","description":"","provider":"csv","origin":"",
+            "key":"sku","fields":["sku","qty"],"rows":[{"sku":"A","qty":1}]}),
+    )
+    .await;
+    let launch = |title: &str| {
+        json!({"selection":[{"id":ds["id"],"fields":["sku","qty"]}],"deadline":now()+60000,
+            "html":"<!doctype html><html><body></body></html>\n","title":title})
+    };
+    let first = ok(a, &owner, "/api/apps", launch("Weekly stock count")).await;
+    let first_id = first["id"].as_str().unwrap().to_owned();
+    ok(a, &owner, &format!("/api/apps/{first_id}/close"), json!({})).await;
+    // One closed run is not enough to plan the next one.
+    assert_eq!(
+        call(a, &owner, "/api/plans", json!({"appId":first_id,"nextAt":now()+86400000,"intervalDays":7,"limit":3}))
+            .await
+            .0,
+        400
+    );
+    let second = ok(a, &owner, "/api/apps", launch("Weekly stock count")).await;
+    let second_id = second["id"].as_str().unwrap().to_owned();
+    // An open app cannot be planned.
+    assert_eq!(
+        call(a, &owner, "/api/plans", json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":3}))
+            .await
+            .0,
+        409
+    );
+    let closed = ok(a, &owner, &format!("/api/apps/{second_id}/close"), json!({})).await;
+    // Another owner cannot plan from this app or see its plans.
+    assert_eq!(
+        call(a, &other, "/api/plans", json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":3}))
+            .await
+            .0,
+        404
+    );
+    // The limit and interval are checked.
+    for bad in [
+        json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":0}),
+        json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":53}),
+        json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":0,"limit":3}),
+        json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":366,"limit":3}),
+    ] {
+        assert_eq!(call(a, &owner, "/api/plans", bad).await.0, 400);
+    }
+    let plan = ok(
+        a,
+        &owner,
+        "/api/plans",
+        json!({"appId":second_id,"nextAt":now()+3600000,"intervalDays":7,"limit":2}),
+    )
+    .await;
+    let plan_id = plan["id"].as_str().unwrap().to_owned();
+    assert_eq!(plan["status"], "planned");
+    assert_eq!(plan["title"], "Weekly stock count");
+    assert_eq!(plan["remaining"], 2);
+    assert_eq!(plan["scope"], json!({"fields":2,"people":0}));
+    let scope_id = plan_id.clone();
+    let stored_scope: String = fx
+        .db
+        .transact(move |conn, _| {
+            conn.query_row("SELECT scope FROM job_plans WHERE id=?", [&scope_id], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert!(!stored_scope.contains("member"));
+    assert!(!stored_scope.contains("sku"));
+    let context = ok(a, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["plans"][0]["id"], plan_id);
+    assert_eq!(context["plans"][0]["status"], "planned");
+    let other_context = ok(a, &other, "/api/context", Value::Null).await;
+    assert_eq!(other_context["plans"], json!([]));
+    assert_eq!(
+        call(a, &other, &format!("/api/plans/{plan_id}/cancel"), json!({}))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(a, &other, &format!("/api/plans/{plan_id}/advance"), json!({}))
+            .await
+            .0,
+        404
+    );
+    // Advancing before the date is refused.
+    assert_eq!(
+        call(a, &owner, &format!("/api/plans/{plan_id}/advance"), json!({}))
+            .await
+            .0,
+        409
+    );
+    // Once the date arrives the plan is ready, and no run starts by itself.
+    let due_id = plan_id.clone();
+    fx.db
+        .transact(move |conn, _| {
+            conn.execute("UPDATE job_plans SET next_at=1 WHERE id=?", [&due_id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let context = ok(a, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["plans"][0]["status"], "ready");
+    assert_eq!(context["apps"].as_array().unwrap().len(), 2);
+    let advanced = ok(
+        a,
+        &owner,
+        &format!("/api/plans/{plan_id}/advance"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(advanced["remaining"], 1);
+    assert_eq!(advanced["status"], "planned");
+    assert!(advanced["nextAt"].as_i64().unwrap() > now());
+    let cancelled = ok(
+        a,
+        &owner,
+        &format!("/api/plans/{plan_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(
+        call(a, &owner, &format!("/api/plans/{plan_id}/advance"), json!({}))
+            .await
+            .0,
+        409
+    );
+    // Deleting the app removes its plans with it.
+    ok(
+        a,
+        &owner,
+        &format!("/api/apps/{second_id}/delete"),
+        json!({"version": closed["version"], "confirm": "DELETE"}),
+    )
+    .await;
+    let context = ok(a, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["plans"], json!([]));
+    let left: i64 = fx
+        .db
+        .transact(move |conn, _| {
+            conn.query_row(
+                "SELECT count(*) FROM job_plans WHERE id=?",
+                [&plan_id],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn participant_agent_tokens_are_scoped_expiring_and_stop_for_a_person() {
+    let fx = Fixture::new();
+    let app = &fx.app;
+    async fn bearer(app: &Router, token: &str, path: &str, body: Value) -> (u16, Value) {
+        let mut req = if body.is_null() {
+            Request::get(path)
+        } else {
+            Request::post(path)
+        };
+        req = req
+            .header("host", "test.ts.net")
+            .header("origin", "https://test.ts.net")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        let response = app
+            .clone()
+            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let code = response.status().as_u16();
+        let out: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1_000_000).await.unwrap())
+                .unwrap();
+        (code, out)
+    }
+    let owner = signup(app, "work-owner").await;
+    let other = signup(app, "work-other").await;
+    ok(app, &other, "/api/identity", json!({})).await;
+    let participant = signup(app, "maya").await;
+    let member = ok(app, &participant, "/api/identity", json!({})).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let app_id = "a".repeat(64);
+    let owner_id = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row(
+                "SELECT id FROM owners WHERE email=?1",
+                ["work-owner@example.test"],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    let snapshot = json!({
+        "data": {},
+        "links": [],
+        "accessPlan": {
+            "sourceId": "s",
+            "assignments": [{"member": member, "label": "Maya", "deadline": now() + 90_000}]
+        }
+    });
+    let saved = app_id.clone();
+    fx.db.transact(move |conn, now| {
+        conn.execute(
+            "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,access,version,state)
+             VALUES(?1,?2,'Count','<!doctype html><html></html>',?3,?4,?5,NULL,0,'{}')",
+            rusqlite::params![saved, owner_id, snapshot.to_string(), now, now + 120_000],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let steps = json!({"steps":[
+        {"id":"count","label":"Enter a count","fields":["quantity"],"needsPerson":false,"evidence":["note"]},
+        {"id":"sign","label":"Sign the sheet","fields":["name"],"needsPerson":true,"evidence":["note"]}
+    ]});
+    // Only the app owner can set or read steps.
+    assert_eq!(
+        call(app, &other, &format!("/api/apps/{app_id}/steps"), steps.clone())
+            .await
+            .0,
+        404
+    );
+    ok(app, &owner, &format!("/api/apps/{app_id}/steps"), steps).await;
+    assert_eq!(
+        call(app, &other, &format!("/api/apps/{app_id}/steps"), Value::Null)
+            .await
+            .0,
+        404
+    );
+    // The participant needs an assignment on this app and the owner's steps.
+    let token_path = format!("/api/participate/{app_id}/agent-token");
+    assert_eq!(
+        call(app, &other, &token_path, json!({})).await.0,
+        403
+    );
+    let issued = ok(app, &participant, &token_path, json!({"ttlMs": 600_000})).await;
+    let token = issued["token"].as_str().unwrap().to_owned();
+    assert!(token.starts_with("untl_p_"));
+    assert_eq!(issued["participant"], "Maya");
+    assert!(issued["expires"].as_i64().unwrap() <= now() + 90_000);
+    assert_eq!(issued["schema"]["steps"].as_array().unwrap().len(), 2);
+    assert_eq!(issued["evidence"]["count"], json!(["note"]));
+    let inbox = format!("/api/participate/{app_id}/agent-work");
+    let revoke_path = format!("/api/participate/{app_id}/agent-revoke");
+    for denied in [&other, &owner] {
+        assert_eq!(call(app, denied, &inbox, Value::Null).await.0, 403);
+        assert_eq!(call(app, denied, &revoke_path, json!({})).await.0, 403);
+    }
+    assert_eq!(call(app, &participant, &format!("/api/apps/{app_id}/steps"), Value::Null).await.0, 404);
+    assert_eq!(call(app, &participant, &format!("/api/apps/{app_id}/agent-work"), Value::Null).await.0, 404);
+    let existing = ok(app, &participant, "/api/agent", json!({})).await;
+    for path in ["/api/agent/work", "/api/agent/work/submit"] {
+        let body = if path.ends_with("submit") { json!({}) } else { Value::Null };
+        assert_eq!(bearer(app, existing["token"].as_str().unwrap(), path, body.clone()).await.0, 401);
+        assert_eq!(call(app, &owner, path, body).await.0, 401);
+    }
+    // The token status is visible only to the assigned participant.
+    assert_eq!(
+        call(app, &other, &token_path, Value::Null).await.0,
+        403
+    );
+    let status = ok(app, &participant, &token_path, Value::Null).await;
+    assert!(status["expires"].as_i64().is_some());
+    // The token is not an owner token and cannot reach owner routes.
+    let (code, _) = bearer(app, &token, "/api/context", Value::Null).await;
+    assert_eq!(code, 401);
+    let (code, work) = bearer(app, &token, "/api/agent/work", Value::Null).await;
+    assert_eq!(code, 200, "{work}");
+    assert_eq!(work["assignment"], app_id);
+    assert_eq!(work["participant"], "Maya");
+    // Unknown step, extra input field and missing evidence are refused.
+    let base = json!({"requestId":"r1","step":"count","version":0,"input":{"quantity":4},"evidence":{"note":"Shelf A counted"}});
+    let mut bad = base.clone();
+    bad["step"] = json!("other");
+    assert_eq!(
+        bearer(app, &token, "/api/agent/work/submit", bad).await.0,
+        400
+    );
+    let mut bad = base.clone();
+    bad["input"] = json!({"quantity":4,"owner":true});
+    assert_eq!(
+        bearer(app, &token, "/api/agent/work/submit", bad).await.0,
+        400
+    );
+    let mut bad = base.clone();
+    bad["evidence"] = json!({});
+    assert_eq!(
+        bearer(app, &token, "/api/agent/work/submit", bad).await.0,
+        400
+    );
+    // A step the owner marked as needing a person stops and asks for one.
+    let person = json!({"requestId":"r2","step":"sign","version":0,"input":{"name":"Maya"},"evidence":{"note":"Ready"}});
+    let (code, stopped) = bearer(app, &token, "/api/agent/work/submit", person.clone()).await;
+    assert_eq!(code, 409, "{stopped}");
+    assert!(stopped["error"].as_str().unwrap().contains("needs a person"));
+    let pending = ok(app, &participant, &inbox, Value::Null).await;
+    let item = &pending["items"][0];
+    assert_eq!(item["input"]["step"], "sign");
+    assert!(item["attribution"].is_null());
+    let approval = json!({"id":item["id"],"inputHash":item["inputHash"],"confirm":true});
+    for denied in [&other,&owner] {
+        assert_eq!(call(app, denied, &inbox, approval.clone()).await.0, 403);
+    }
+    assert_eq!(bearer(app,&token,&inbox,approval.clone()).await.0,401);
+    let mut wrong = approval.clone();
+    wrong["inputHash"] = json!("another action");
+    assert_eq!(call(app,&participant,&inbox,wrong).await.0,404);
+    assert_eq!(call(app,&participant,&inbox,approval.clone()).await.0,400);
+    // A runtime that is definitely not reached releases the request ID, so
+    // the same submission can be retried without acting twice.
+    let (code, offline) = bearer(app, &token, "/api/agent/work/submit", base.clone()).await;
+    assert_eq!(code, 400, "{offline}");
+    assert!(offline["error"].as_str().unwrap().contains("offline"));
+    // A successful submission records the attribution and a retry returns it
+    // without preparing a second action.
+    let prepared = fx
+        .db
+        .transact({
+            let token = token.clone();
+            let body = base.clone();
+            move |conn, now| {
+                match crate::participant_agents::prepare(
+                    conn,
+                    token.trim_start_matches("untl_p_"),
+                    &body,
+                    now,
+                )? {
+                    crate::participant_agents::Submission::Ready(prepared) => Ok(prepared),
+                    crate::participant_agents::Submission::Replay(_)
+                    | crate::participant_agents::Submission::NeedsPerson => {
+                        Err(crate::api::Error::internal())
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+    let saved = fx
+        .db
+        .transact(move |conn, now| {
+            crate::participant_agents::complete(conn, &prepared, &json!({"ok":true}), now)
+        })
+        .await
+        .unwrap();
+    assert_eq!(saved["attribution"], "Done by an agent for Maya");
+    let (code, replay) = bearer(app, &token, "/api/agent/work/submit", base.clone()).await;
+    assert_eq!(code, 200, "{replay}");
+    assert_eq!(replay["attribution"], "Done by an agent for Maya");
+    assert_eq!(replay["replayed"], true);
+    // The same request ID with a different input is refused, not replayed.
+    let mut changed = base.clone();
+    changed["input"] = json!({"quantity":5});
+    assert_eq!(
+        bearer(app, &token, "/api/agent/work/submit", changed).await.0,
+        409
+    );
+    // The owner and the participant see the same attributed record; another
+    // account cannot read it.
+    let seen = ok(app, &owner, &format!("/api/apps/{app_id}/agent-work"), Value::Null).await;
+    assert_eq!(seen["items"].as_array().unwrap().len(), 2);
+    assert_eq!(seen["items"][0]["attribution"], "Done by an agent for Maya");
+    assert_eq!(
+        call(app, &other, &format!("/api/apps/{app_id}/agent-work"), Value::Null)
+            .await
+            .0,
+        404
+    );
+    let own = ok(app, &participant, &format!("/api/participate/{app_id}/agent-work"), Value::Null).await;
+    assert_eq!(own["items"].as_array().unwrap().len(), 2);
+    let mut ambiguous=base.clone();
+    ambiguous["requestId"]=json!("uncertain");
+    ambiguous["uncertain"]=json!(true);
+    assert_eq!(bearer(app,&token,"/api/agent/work/submit",ambiguous.clone()).await.0,409);
+    ambiguous["requestId"]=json!("different-id");
+    ambiguous["uncertain"]=json!(false);
+    assert_eq!(bearer(app,&token,"/api/agent/work/submit",ambiguous).await.0,409);
+    let history=ok(app,&participant,&inbox,Value::Null).await;
+    assert_eq!(history["items"][0]["status"],"needs_person");
+    let mut changed_evidence = base.clone();
+    changed_evidence["evidence"]["note"] = json!("different source");
+    assert_eq!(bearer(app,&token,"/api/agent/work/submit",changed_evidence).await.0,409);
+    // Revoking the token stops the next call, and a token past its end time is refused.
+    ok(app, &participant, &format!("/api/participate/{app_id}/agent-revoke"), json!({})).await;
+    assert_eq!(
+        bearer(app, &token, "/api/agent/work", Value::Null).await.0,
+        401
+    );
+    let second = ok(app, &participant, &token_path, json!({"ttlMs": 60_000})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(call(app,&participant,&inbox,approval).await.0,404);
+    ok(app,&owner,&format!("/api/apps/{app_id}/steps"),json!({"steps":[{"id":"new","label":"New step","evidence":["note"]}]})).await;
+    assert_eq!(bearer(app,&second,"/api/agent/work",Value::Null).await.0,401);
+    let second=ok(app,&participant,&token_path,json!({})).await["token"].as_str().unwrap().to_owned();
+    let current=bearer(app,&second,"/api/agent/work",Value::Null).await.1;
+    assert_eq!(current["schema"]["steps"][0]["needsPerson"],true);
+    assert_eq!(ok(app,&participant,&inbox,Value::Null).await["items"][0]["status"],"expired");
+    fx.db.transact(|conn, _| {
+        conn.execute("UPDATE participant_agent_tokens SET expires=1", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        bearer(app, &second, "/api/agent/work", Value::Null).await.0,
+        401
+    );
+}
+
+#[tokio::test]
+async fn decisions_keep_provenance_and_evidence_for_owner_only_until_the_app_is_deleted() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "approver").await;
+    let other = signup(a, "outsider").await;
+    let live = ok(
+        a,
+        &owner,
+        "/api/apps",
+        json!({"selection":[],"deadline":now()+60000,
+            "html":"<!doctype html><html><body></body></html>\n","title":"Renewal review"}),
+    )
+    .await;
+    let id = live["id"].as_str().unwrap().to_owned();
+    let access = format!("/api/share/{}", live["token"].as_str().unwrap());
+    let row = json!({"name":"Ari","choice":"Renew","note":"annual"});
+    ok(
+        a,
+        "",
+        &access,
+        json!({"version":0,"state":{"votes":[row.clone()]}}),
+    )
+    .await;
+    let decision_body = json!({
+        "result": "Renew the annual plan",
+        "reason": "Budget approved by finance",
+        "evidence": {"table": "votes", "row": row}
+    });
+    // An open app has no closed result to approve.
+    assert_eq!(
+        call(a, &owner, &format!("/api/apps/{id}/decisions"), decision_body.clone())
+            .await
+            .0,
+        409
+    );
+    let closed = ok(a, &owner, &format!("/api/apps/{id}/close"), json!({})).await;
+    // Another owner cannot record on this app or read its decisions.
+    assert_eq!(
+        call(a, &other, &format!("/api/apps/{id}/decisions"), decision_body.clone())
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(a, &other, &format!("/api/apps/{id}/decisions"), Value::Null)
+            .await
+            .0,
+        404
+    );
+    // A reason and a plain evidence row are required.
+    for bad in [
+        json!({"result":"Renew","reason":"   ","evidence":{"row":row}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"row":{}}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"row":{"nested":{"a":1}}}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"table":"votes","row":{"name":"Not","choice":"Saved"}}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"table":"missing","row":row}}),
+    ] {
+        assert_eq!(
+            call(a, &owner, &format!("/api/apps/{id}/decisions"), bad)
+                .await
+                .0,
+            400
+        );
+    }
+    let saved = ok(
+        a,
+        &owner,
+        &format!("/api/apps/{id}/decisions"),
+        decision_body,
+    )
+    .await;
+    assert_eq!(saved["actor"], "approver@example.test");
+    assert_eq!(saved["sourceVersion"], 1);
+    assert_eq!(saved["result"], "Renew the annual plan");
+    assert_eq!(saved["reason"], "Budget approved by finance");
+    assert_eq!(saved["evidence"]["row"], row);
+    assert!(saved["at"].as_i64().is_some());
+    let listed = ok(a, &owner, &format!("/api/apps/{id}/decisions"), Value::Null).await;
+    assert_eq!(listed["decisions"][0]["id"], saved["id"]);
+    // Search rechecks ownership and returns the exact evidence row.
+    let found = ok(a, &owner, "/api/search", json!({"query":"finance"})).await;
+    let decision = found["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|hit| hit["kind"] == "decision")
+        .expect("decision hit");
+    assert_eq!(decision["actor"], "approver@example.test");
+    assert_eq!(decision["sourceVersion"], 1);
+    assert_eq!(decision["reason"], "Budget approved by finance");
+    assert_eq!(decision["row"], row);
+    assert_eq!(decision["table"], "votes");
+    assert_eq!(decision["appId"], id);
+    assert!(found["rowsAvailable"].as_u64().unwrap() >= 1);
+    let other_found = ok(a, &other, "/api/search", json!({"query":"finance"})).await;
+    assert_eq!(other_found["totalHits"], 0);
+    assert_eq!(
+        call(a, "", "/api/search", json!({"query":"finance"})).await.0,
+        401
+    );
+    // Local search still matches the actor, even though Ask leaves it out.
+    let by_actor = ok(a, &owner, "/api/search", json!({"query":"approver@example.test"})).await;
+    assert!(by_actor["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["kind"] == "decision"));
+    // Up to 100 decisions are kept per app.
+    let cap_id = id.clone();
+    fx.db
+        .transact(move |conn, _| {
+            let owner_id: i64 = conn.query_row(
+                "SELECT owner FROM custom_apps WHERE id=?",
+                [&cap_id],
+                |r| r.get(0),
+            )?;
+            for i in 0..99 {
+                conn.execute(
+                    "INSERT INTO decisions(id,owner,app,actor,at,source_version,result,reason,evidence)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                    rusqlite::params![
+                        format!("cap-{i}"),
+                        owner_id,
+                        cap_id,
+                        "approver@example.test",
+                        1i64,
+                        1i64,
+                        "Renew",
+                        "Reason",
+                        "{\"row\":{\"name\":\"Ari\"}}"
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let capped = call(
+        a,
+        &owner,
+        &format!("/api/apps/{id}/decisions"),
+        json!({"result":"Renew the annual plan","reason":"Budget approved by finance",
+            "evidence":{"table":"votes","row":row.clone()}}),
+    )
+    .await;
+    assert_eq!(capped.0, 400);
+    assert!(
+        capped.1["error"]
+            .as_str()
+            .unwrap()
+            .contains("100 decisions per app")
+    );
+    // Deleting the app removes its decision from search and the app list.
+    ok(
+        a,
+        &owner,
+        &format!("/api/apps/{id}/delete"),
+        json!({"version": closed["version"], "confirm": "DELETE"}),
+    )
+    .await;
+    let gone = ok(a, &owner, "/api/search", json!({"query":"finance"})).await;
+    assert_eq!(gone["totalHits"], 0);
+    assert_eq!(gone["hits"], json!([]));
+    assert_eq!(
+        call(a, &owner, &format!("/api/apps/{id}/decisions"), Value::Null)
+            .await
+            .0,
+        404
+    );
+    let left: i64 = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row("SELECT count(*) FROM decisions", [], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }

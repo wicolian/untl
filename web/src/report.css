@@ -233,6 +233,7 @@
   body.report-open .sidebar,
   body.report-open .u-top,
   body.report-open .report-actions,
+  body.report-open .report-summary + .report-missing-summary,
   body.report-open .report-missing-summary > :not(p:first-child) {
     display: none !important;
   }
