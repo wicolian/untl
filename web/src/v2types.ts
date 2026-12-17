@@ -163,9 +163,25 @@ export type AgentDraftSummary = {
   selection: Selection[];
   receipt?: Receipt;
 };
+export type JobPlan = {
+  id: string;
+  appId: string;
+  title: string;
+  scope: {
+    selection: Selection[];
+    accessPlan?: import("./Assignments").AccessPlan;
+  };
+  nextAt: number;
+  intervalDays: number;
+  remaining: number;
+  createdAt: number;
+  cancelledAt: number | null;
+  status: "planned" | "ready" | "done" | "cancelled";
+};
 export type WorkspaceData = ContextData & {
   retentionDays?: number;
   apps: AppSummary[];
+  plans?: JobPlan[];
   agentDrafts?: AgentDraftSummary[];
   guidance?: boolean;
   enabled: boolean;

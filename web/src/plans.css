@@ -1,0 +1,99 @@
+.recurring {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  padding: 14px 16px;
+}
+.recurring-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--body);
+}
+.recurring-line svg {
+  color: var(--quiet);
+  flex-shrink: 0;
+}
+.recurring-plan {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--panel);
+}
+.recurring-plan-main {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 180px;
+}
+.recurring-title {
+  text-align: left;
+  font:
+    520 13px/1.3 Geist,
+    sans-serif;
+  color: var(--ink);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.recurring-title:hover,
+.recurring-title:focus-visible {
+  text-decoration: underline;
+}
+.recurring-plan-main small {
+  font-size: 12px;
+  color: var(--quiet);
+  line-height: 1.5;
+}
+.recurring-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.recurring-form {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--panel);
+}
+.recurring-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.recurring-form input {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+}
+.recurring-note {
+  font-size: 12px;
+  color: var(--quiet);
+  line-height: 1.5;
+}
+@media (max-width: 560px) {
+  .recurring {
+    padding: 12px;
+  }
+  .recurring-plan {
+    align-items: flex-start;
+  }
+}

@@ -1715,3 +1715,123 @@ async fn save_times_are_kept_for_the_owner_only() {
     assert!(guest.get("firstSave").is_none());
     assert!(guest.get("lastSave").is_none());
 }
+
+#[tokio::test]
+async fn recurring_plans_need_two_closed_runs_belong_to_owner_and_never_run_by_themselves() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "planner").await;
+    let other = signup(a, "stranger").await;
+    let launch = |title: &str| {
+        json!({"selection":[],"deadline":now()+60000,
+            "html":"<!doctype html><html><body></body></html>\n","title":title})
+    };
+    let first = ok(a, &owner, "/api/apps", launch("Weekly stock count")).await;
+    let first_id = first["id"].as_str().unwrap().to_owned();
+    ok(a, &owner, &format!("/api/apps/{first_id}/close"), json!({})).await;
+    // One closed run is not enough to plan the next one.
+    assert_eq!(
+        call(a, &owner, "/api/plans", json!({"appId":first_id,"nextAt":now()+86400000,"intervalDays":7,"limit":3}))
+            .await
+            .0,
+        400
+    );
+    let second = ok(a, &owner, "/api/apps", launch("Weekly stock count")).await;
+    let second_id = second["id"].as_str().unwrap().to_owned();
+    // An open app cannot be planned.
+    assert_eq!(
+        call(a, &owner, "/api/plans", json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":3}))
+            .await
+            .0,
+        409
+    );
+    ok(a, &owner, &format!("/api/apps/{second_id}/close"), json!({})).await;
+    // Another owner cannot plan from this app or see its plans.
+    assert_eq!(
+        call(a, &other, "/api/plans", json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":3}))
+            .await
+            .0,
+        404
+    );
+    // The limit and interval are checked.
+    for bad in [
+        json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":0}),
+        json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":53}),
+        json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":0,"limit":3}),
+        json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":366,"limit":3}),
+    ] {
+        assert_eq!(call(a, &owner, "/api/plans", bad).await.0, 400);
+    }
+    let plan = ok(
+        a,
+        &owner,
+        "/api/plans",
+        json!({"appId":second_id,"nextAt":now()+3600000,"intervalDays":7,"limit":2}),
+    )
+    .await;
+    let plan_id = plan["id"].as_str().unwrap().to_owned();
+    assert_eq!(plan["status"], "planned");
+    assert_eq!(plan["title"], "Weekly stock count");
+    assert_eq!(plan["remaining"], 2);
+    assert_eq!(plan["scope"]["selection"], json!([]));
+    let context = ok(a, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["plans"][0]["id"], plan_id);
+    assert_eq!(context["plans"][0]["status"], "planned");
+    let other_context = ok(a, &other, "/api/context", Value::Null).await;
+    assert_eq!(other_context["plans"], json!([]));
+    assert_eq!(
+        call(a, &other, &format!("/api/plans/{plan_id}/cancel"), json!({}))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(a, &other, &format!("/api/plans/{plan_id}/advance"), json!({}))
+            .await
+            .0,
+        404
+    );
+    // Advancing before the date is refused.
+    assert_eq!(
+        call(a, &owner, &format!("/api/plans/{plan_id}/advance"), json!({}))
+            .await
+            .0,
+        409
+    );
+    // Once the date arrives the plan is ready, and no run starts by itself.
+    let due_id = plan_id.clone();
+    fx.db
+        .transact(move |conn, _| {
+            conn.execute("UPDATE job_plans SET next_at=1 WHERE id=?", [&due_id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let context = ok(a, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["plans"][0]["status"], "ready");
+    assert_eq!(context["apps"].as_array().unwrap().len(), 2);
+    let advanced = ok(
+        a,
+        &owner,
+        &format!("/api/plans/{plan_id}/advance"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(advanced["remaining"], 1);
+    assert_eq!(advanced["status"], "planned");
+    assert!(advanced["nextAt"].as_i64().unwrap() > now());
+    let cancelled = ok(
+        a,
+        &owner,
+        &format!("/api/plans/{plan_id}/cancel"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(
+        call(a, &owner, &format!("/api/plans/{plan_id}/advance"), json!({}))
+            .await
+            .0,
+        409
+    );
+}

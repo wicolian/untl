@@ -85,6 +85,7 @@ const Providers = lazy(() =>
 );
 const ResultsReport = lazy(() => import("./ResultsReport"));
 const ResultsSearch = lazy(() => import("./ResultsSearch"));
+const Recurring = lazy(() => import("./Recurring"));
 const Nexus = lazy(() => import("./Nexus"));
 const Loading = ({ label = "Opening…" }: { label?: string }) => (
   <p className="studio-note" role="status">
@@ -972,6 +973,18 @@ function Workspace({
                 <ResultsSearch
                   open={(id) => go("app/" + id)}
                   nexusEnabled={!!extra.enabled}
+                />
+              )}
+              {extra && (
+                <Recurring
+                  apps={extra.apps}
+                  plans={extra.plans ?? []}
+                  open={(id) => go("app/" + id)}
+                  again={async (id) => {
+                    const app = await api<AppRun>("/api/apps/" + id);
+                    studio(undefined, undefined, false, false, app);
+                  }}
+                  refresh={reloadContext}
                 />
               )}
               {extra && (

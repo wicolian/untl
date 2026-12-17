@@ -5,6 +5,7 @@ import {
   lastRunRecap,
   reusePlan,
   reuseSelection,
+  reuseSummary,
 } from "../src/reuse";
 import type { AppRun, Dataset } from "../src/v2types";
 
@@ -387,4 +388,53 @@ test("assigned apps recap each person and do not claim no changes for the owner"
     ),
   );
   assert.ok(!recap.unfinished.includes("No saved summary yet."));
+});
+
+test("reuse summary counts kept settings and what still needs a decision", () => {
+  const summary = reuseSummary(
+    app({
+      accessPlan: {
+        sourceId: "d1",
+        assignments: [
+          {
+            member: "a".repeat(64),
+            label: "Priya",
+            rows: ["Ari"],
+            fields: ["choice"],
+            deadline: 1000,
+          },
+        ],
+      },
+      state: {
+        assignments: [
+          {
+            id: "s1",
+            label: "Priya",
+            member: "a".repeat(64),
+            rows: ["Ari"],
+            fields: ["choice"],
+            deadline: 1000,
+            revoked: false,
+            state: {},
+          },
+        ],
+      },
+    }),
+    datasets,
+  );
+  assert.deepEqual(summary.kept, [
+    "Title and app code",
+    "Fields for votes",
+    "Access for Priya",
+    "End time length",
+  ]);
+  assert.deepEqual(summary.check, ["Check the end time."]);
+  const changed = reuseSummary(
+    app({
+      data: { votes: [{ name: "Ari", choice: "Tacos", gone: "x" }] },
+    }),
+    datasets,
+  );
+  assert.ok(changed.check.includes("“votes” no longer has: gone."));
+  assert.ok(changed.check.includes("Choose who can open the app."));
 });
