@@ -307,6 +307,56 @@
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
+.ed-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 2px 0 4px;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ed-cannot,
+.ed-need {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.ed-cannot {
+  color: var(--body);
+  background: var(--well);
+}
+.ed-cannot svg,
+.ed-need svg {
+  margin-top: 2px;
+  color: var(--quiet);
+}
+.ed-cannot p,
+.ed-need p {
+  margin: 0;
+  color: var(--body);
+  line-height: 1.45;
+}
+.ed-need {
+  background: var(--panel);
+}
+.ed-need strong {
+  display: block;
+  color: var(--ink);
+  font-size: 13px;
+}
+.ed-need button {
+  grid-column: 2;
+  justify-self: start;
+  margin-top: 4px;
+}
 .ed-answer-head {
   display: flex;
   flex-wrap: wrap;
@@ -504,9 +554,22 @@
 .ed-compose-tools {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px;
   padding: 4px 6px 6px;
+}
+/* One row at any chat width: long labels shorten, Send stays in place. */
+.ed-compose-tools > * {
+  min-width: 0;
+}
+.ed-compose-tools .studio-attach,
+.ed-compose-tools .studio-provider {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ed-compose-tools svg,
+.ed-send {
+  flex-shrink: 0;
 }
 .ed-compose-tools .studio-attach,
 .ed-compose-tools .studio-provider,
@@ -1068,6 +1131,30 @@
 .ed-panes {
   display: none;
 }
+/* Half a laptop (about 900 to 1280px): the app keeps the width. */
+@media (max-width: 1279px) {
+  .ed-tab.is-quiet {
+    padding: 0 8px;
+  }
+  .ed-tab.is-quiet .ed-tab-name {
+    display: none;
+  }
+  /* Code gets the whole width; the Preview tab shows the result. */
+  .code-view.is-bare .code-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .code-view.is-bare .code-preview {
+    display: none;
+  }
+}
+@media (max-width: 1099px) {
+  .ed-device {
+    display: none;
+  }
+  .ed-body {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+}
 @media (max-width: 760px) {
   .ed {
     grid-template-rows: 52px minmax(0, 1fr) 52px;
@@ -1085,8 +1172,15 @@
     max-width: none;
     width: 0;
   }
+  /* Compact: Draft and Closed as small words, a live app as its dot. */
   .ed-state {
-    display: none;
+    padding: 0;
+    border: 0;
+    font-size: 11px;
+  }
+  .ed-state.is-live {
+    font-size: 0;
+    gap: 0;
   }
   .ed-primary {
     padding: 7px 12px;

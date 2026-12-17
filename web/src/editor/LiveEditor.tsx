@@ -846,6 +846,7 @@ export function LiveEditor({
         titleReadOnly={!canChange}
         state={finished ? "Closed" : "Live, " + endsIn(app.deadline, clock)}
         tone={finished ? "closed" : "live"}
+        initialPane="app"
         tabs={tabs}
         tab={tab}
         onTab={(t) => {

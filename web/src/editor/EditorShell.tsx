@@ -165,11 +165,19 @@ export function EditorShell({
                   type="button"
                   role="tab"
                   aria-selected={tab === t.id}
-                  className="ed-tab"
+                  // Code and History are the quiet ones: icons only when narrow.
+                  className={
+                    "ed-tab" +
+                    (t.id === "code" || t.id === "history" ? " is-quiet" : "")
+                  }
+                  aria-label={
+                    t.id === "code" || t.id === "history" ? tabNames[t.id] : undefined
+                  }
+                  title={tabNames[t.id]}
                   onClick={() => onTab(t.id)}
                 >
                   <Icon size={15} aria-hidden="true" />
-                  {tabNames[t.id]}
+                  <span className="ed-tab-name">{tabNames[t.id]}</span>
                   {t.count !== undefined && (
                     <span className="ed-count">{t.count.toLocaleString()}</span>
                   )}
