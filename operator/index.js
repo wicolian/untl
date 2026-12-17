@@ -163,6 +163,61 @@ async function reserveNexus(scope, demo, expires) {
   }
 }
 const ttl = (at) => (at ? { purgeAt: { N: String(at) } } : {});
+// Fair admission between workspaces. Each hosted Nexus call also claims one
+// of a few per-workspace build slots, so one busy workspace cannot hold every
+// concurrent studio Lambda execution (20 reserved in infra/operator.tf) and
+// block other workspaces. Five slots is generous for one workspace: a normal
+// session runs one build at a time, a demo workspace has only 5 generations in
+// total, and the cap leaves at least 15 studio slots for other workspaces. A
+// slot is one conditional write with an expiry slightly under the Lambda
+// timeout, so a crashed invocation frees its slot without a cleanup job. Each
+// claim carries its own owner token, so a slow build that outlives its expiry
+// can never delete the slot another build took over. Returns { id, owner } to
+// release, or null when every slot of this workspace is busy.
+const NEXUS_WORKSPACE_SLOTS = 5;
+const NEXUS_SLOT_SECONDS = 115;
+async function claimBuildSlot(scope) {
+  const now = Math.floor(Date.now() / 1000);
+  const until = now + NEXUS_SLOT_SECONDS;
+  const owner = nonce();
+  for (let slot = 0; slot < NEXUS_WORKSPACE_SLOTS; slot++) {
+    const id = "nexus:slot:" + scope + ":" + slot;
+    try {
+      await db.send(
+        new PutItemCommand({
+          TableName,
+          Item: {
+            ...key(id),
+            scope: { S: scope },
+            owner: { S: owner },
+            expires: { N: String(until) },
+            purgeAt: { N: String(until + 86400) },
+          },
+          ConditionExpression: "attribute_not_exists(id) OR expires < :now",
+          ExpressionAttributeValues: { ":now": { N: String(now) } },
+        }),
+      );
+      return { id, owner };
+    } catch (e) {
+      if (e.name !== "ConditionalCheckFailedException") throw e;
+    }
+  }
+  return null;
+}
+async function releaseBuildSlot(claim) {
+  if (!claim) return;
+  await db
+    .send(
+      new DeleteItemCommand({
+        TableName,
+        Key: key(claim.id),
+        ConditionExpression: "#owner = :owner",
+        ExpressionAttributeNames: { "#owner": "owner" },
+        ExpressionAttributeValues: { ":owner": { S: claim.owner } },
+      }),
+    )
+    .catch(() => {});
+}
 const draftRequestId = (method, route, body) =>
   method === "POST" &&
   route === "/api/agent/apps" &&
@@ -699,8 +754,37 @@ async function route(event) {
         "A draft with this request ID is still being created. Try again shortly.",
       );
   }
+  let buildSlot = null;
+  // Drop a pending draft claim when the request is refused before running, so
+  // a retry with the same request ID is not told it is still being created.
+  const releaseDraftClaim = async () => {
+    if (draftClaim?.owned)
+      await db
+        .send(new DeleteItemCommand({ TableName, Key: key(draftClaim.id) }))
+        .catch(() => {});
+  };
   if (nexusKey && usesHostNexus(method, route, body) && !draftClaim?.replay) {
-    const blocked = await reserveNexus(scope, demo, expires);
+    buildSlot = await claimBuildSlot(scope);
+    if (!buildSlot) {
+      await releaseDraftClaim();
+      return error(
+        429,
+        `This workspace already has ${NEXUS_WORKSPACE_SLOTS} builds running. Wait for one to finish, then try again.`,
+        "nexus_limit_workspace_busy",
+      );
+    }
+    let blocked;
+    try {
+      blocked = await reserveNexus(scope, demo, expires);
+    } catch (e) {
+      await releaseBuildSlot(buildSlot);
+      await releaseDraftClaim();
+      throw e;
+    }
+    if (blocked) {
+      await releaseBuildSlot(buildSlot);
+      await releaseDraftClaim();
+    }
     if (blocked === "workspace")
       return error(
         429,
@@ -721,9 +805,10 @@ async function route(event) {
       );
     nexusAllowed = true;
   }
-  const dir = await mkdtemp("/tmp/untl-request-");
+  let dir = null;
   let claimSettled = !draftClaim?.owned;
   try {
+    dir = await mkdtemp("/tmp/untl-request-");
     await writeFile(path.join(dir, "operator.license"), license.value.S, {
       mode: 0o600,
     });
@@ -806,11 +891,9 @@ async function route(event) {
     claimSettled = true;
     return out;
   } finally {
-    if (!claimSettled)
-      await db
-        .send(new DeleteItemCommand({ TableName, Key: key(draftClaim.id) }))
-        .catch(() => {});
-    await rm(dir, { recursive: true, force: true });
+    if (!claimSettled) await releaseDraftClaim();
+    await releaseBuildSlot(buildSlot);
+    if (dir) await rm(dir, { recursive: true, force: true });
   }
 }
 exports.handler = async (event, context) => {
