@@ -623,6 +623,7 @@ function Workspace({
               <button
                 className={r.id === page ? "active" : ""}
                 key={r.id}
+                title={r.title}
                 onClick={() => go(r.id)}
               >
                 <i className={r.live ? "live" : "closed"} />

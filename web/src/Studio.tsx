@@ -2633,7 +2633,9 @@ export function CustomApp({
               onChange={(e) => rename(e.target.value)}
             />
           </label>
-          <p>{Object.keys(tables[table].rows[0]).join(", ")}</p>
+          <p className="studio-note">
+            Fields: {Object.keys(tables[table].rows[0]).join(", ")}
+          </p>
           {error && <p role="alert">{error}</p>}
           <div className="studio-footer">
             <button className="u-link" onClick={() => choose(null)}>

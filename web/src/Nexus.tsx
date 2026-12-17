@@ -138,7 +138,7 @@ export default function Nexus() {
                 <span className="nx-split">as reported by providers</span>
               </div>
             )}
-            <div>
+            <div className="nx-models-tile">
               <small>Models used</small>
               {data.totals.models.length ? (
                 <ul className="nx-models">
