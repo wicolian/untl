@@ -72,6 +72,7 @@ import type {
   AppRun,
   AppSummary,
   AppSummaryNote,
+  AppQuestionNote,
   WorkspaceData,
   Selection,
   ProviderConfig,
@@ -1883,6 +1884,11 @@ export function CustomApp({
     [summaryError, setSummaryError] = useState(""),
     [summaryLimit, setSummaryLimit] = useState(""),
     [noKeyNote, setNoKeyNote] = useState(false);
+  const [question, setQuestion] = useState(""),
+    [asking, setAsking] = useState(false),
+    [askError, setAskError] = useState(""),
+    [askLimit, setAskLimit] = useState(""),
+    [askNoKey, setAskNoKey] = useState(false);
   const [table, choose] = useState<number | null>(null),
     [name, rename] = useState("");
   const path = participant
@@ -2004,6 +2010,35 @@ export function CustomApp({
       else setSummaryError((e as Error).message);
     } finally {
       setSummarizing(false);
+    }
+  }
+  async function askQuestion() {
+    const q = question.trim();
+    if (!q) return;
+    setAskError("");
+    setAskLimit("");
+    if (!nexusEnabled) {
+      setAskNoKey(true);
+      return;
+    }
+    setAskNoKey(false);
+    setAsking(true);
+    try {
+      const reply = await request<{
+        answer: AppQuestionNote;
+        questions: AppQuestionNote[];
+      }>(path + "/question", { question: q });
+      set((current) =>
+        current ? { ...current, questions: reply.questions } : current,
+      );
+      setQuestion("");
+      notice("");
+    } catch (e) {
+      const limited = nexusLimit(e);
+      if (limited) setAskLimit(limited.message);
+      else setAskError((e as Error).message);
+    } finally {
+      setAsking(false);
     }
   }
   const token = guest ? id : app?.token;
@@ -2282,6 +2317,75 @@ export function CustomApp({
                   </small>
                 </div>
               )}
+              <div className="studio-ask">
+                <form
+                  className="studio-ask-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void askQuestion();
+                  }}
+                >
+                  <label htmlFor="studio-ask-question">
+                    Ask about these results
+                  </label>
+                  <div className="studio-ask-row">
+                    <input
+                      id="studio-ask-question"
+                      value={question}
+                      maxLength={300}
+                      placeholder="Who has not voted?"
+                      onChange={(event) => setQuestion(event.target.value)}
+                    />
+                    <button
+                      className="studio-tool"
+                      type="submit"
+                      disabled={asking || !question.trim()}
+                    >
+                      <Sparkles size={15} />
+                      {asking ? "Asking…" : "Ask"}
+                    </button>
+                  </div>
+                </form>
+                {askNoKey && (
+                  <p className="studio-note studio-summary-note">
+                    Add a model key to ask about results.{" "}
+                    <button className="u-link" onClick={onAddKey}>
+                      Model keys
+                    </button>
+                  </p>
+                )}
+                {askLimit && (
+                  <NexusLimit
+                    message={askLimit}
+                    offer={["keys"]}
+                    onPath={() => onAddKey?.()}
+                    close={() => setAskLimit("")}
+                  />
+                )}
+                {askError && (
+                  <p className="error" role="alert">
+                    {askError}
+                  </p>
+                )}
+                {app.questions && app.questions.length > 0 && (
+                  <div className="studio-ask-answers">
+                    {app.questions.map((item, i) => (
+                      <div className="studio-summary-text" key={item.at + "-" + i}>
+                        <strong>{item.question}</strong>
+                        <p>{item.answer}</p>
+                        {item.capped && (
+                          <small>
+                            Based on {item.rows} of {item.totalRows} rows.
+                          </small>
+                        )}
+                        <small className="studio-summary-receipt">
+                          {receiptLine(item.receipt)}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </section>
           )}
           {finished && !app.accessPlan && (

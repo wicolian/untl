@@ -317,6 +317,9 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         if snapshot["summary"].is_object() {
             value["summary"] = snapshot["summary"].take();
         }
+        if snapshot["questions"].is_array() {
+            value["questions"] = snapshot["questions"].take();
+        }
         if snapshot["accessPlan"].is_object() {
             value["accessPlan"] = snapshot["accessPlan"].take();
             value["embedOrigin"] = snapshot["embedOrigin"].take();

@@ -803,3 +803,68 @@ async fn summary_is_saved_with_the_app_and_hidden_from_guests() {
         summary
     );
 }
+
+#[tokio::test]
+async fn questions_keep_the_last_three_and_stay_hidden_from_guests() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let c = signup(a, "organizer").await;
+    let body = json!({"selection":[],"deadline":now()+60000,"html":"<!doctype html><html><title>Lunch</title><body></body></html>\n","title":"Lunch poll"});
+    let live = ok(a, &c, "/api/apps", body).await;
+    let id = live["id"].as_str().unwrap().to_owned();
+    let private = format!("/api/apps/{id}");
+    let access = format!("/api/share/{}", live["token"].as_str().unwrap());
+    // Apps launched before questions existed still load without any.
+    assert!(ok(a, &c, &private, Value::Null).await.get("questions").is_none());
+    // A question must be present and at most 300 characters.
+    assert!(crate::summary::clean_question("  ").is_err());
+    assert!(crate::summary::clean_question(&"a".repeat(301)).is_err());
+    assert_eq!(crate::summary::clean_question(&"a".repeat(300)).unwrap(), "a".repeat(300));
+    assert_eq!(crate::summary::clean_question("  Who has not voted?  ").unwrap(), "Who has not voted?");
+    let owner_id = id.clone();
+    let owner = fx
+        .db
+        .transact(move |conn, _| {
+            conn.query_row(
+                "SELECT owner FROM custom_apps WHERE id=?1",
+                [&owner_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    for i in 1..=4 {
+        let answer = json!({
+            "question": format!("Question {i}?"),
+            "answer": format!("Answer {i}."),
+            "receipt": {"source":"nexus","provider":"nexus","kind":"question","requested":"auto","model":"auto","promptTokens":1,"completionTokens":1,"tokens":2,"ms":10,"ultrafast":false,"at":now()},
+            "at": now(), "rows": 2, "totalRows": 2, "capped": false
+        });
+        let ident = id.clone();
+        let saved = answer.clone();
+        let kept = fx
+            .db
+            .transact(move |conn, _| crate::summary::save_question(conn, owner, &ident, &saved))
+            .await
+            .unwrap();
+        assert_eq!(kept.len(), i.min(3));
+    }
+    let read = ok(a, &c, &private, Value::Null).await;
+    let questions = read["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 3);
+    assert_eq!(questions[0]["question"], "Question 4?");
+    assert_eq!(questions[2]["question"], "Question 2?");
+    assert_eq!(questions[0]["receipt"]["kind"], "question");
+    let guest = ok(a, "", &access, Value::Null).await;
+    assert!(guest.get("questions").is_none());
+    // The answers survive a reload from disk.
+    let reopened = router(
+        Database::open(fx.path.clone()).unwrap(),
+        fx.path.with_extension("dist"),
+    );
+    assert_eq!(
+        ok(&reopened, &c, &private, Value::Null).await["questions"],
+        json!(questions)
+    );
+}
