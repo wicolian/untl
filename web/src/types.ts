@@ -56,4 +56,13 @@ export type Guest = {
   total: number;
   items: Item[];
   closed: boolean;
+  reminders?: {
+    planned: boolean;
+    allowed: boolean | null;
+    quiet: boolean;
+    shown: boolean;
+    id?: number;
+    message?: string;
+    fallback?: boolean;
+  };
 };

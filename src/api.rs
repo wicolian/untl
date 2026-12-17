@@ -113,6 +113,8 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::slack::routes())
         .route("/api/guide", post(crate::guide::plan))
         .merge(crate::summary::routes())
+        .merge(crate::limited::routes())
+        .merge(crate::reminders::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -529,9 +531,11 @@ async fn replace(
 }
 
 async fn guest(State(db): State<Database>, Path(token): Path<String>) -> Reply {
-    db.transact(move |db, _| {
-        let (_, run, i) = db::granted(db, &token)?;
-        Ok(Json(run.guest(i)))
+    db.transact(move |db, time| {
+        let (owner, run, i) = db::granted(db, &token)?;
+        let mut view = run.guest(i);
+        crate::reminders::attach(db, owner, &run, i, time, &mut view)?;
+        Ok(Json(view))
     })
     .await
 }
@@ -555,7 +559,9 @@ async fn submit(
             db::insert_source(db, owner, &s, true)?;
         }
         db::save(db, owner, &run)?;
-        Ok(Json(run.guest(i)))
+        let mut view = run.guest(i);
+        crate::reminders::attach(db, owner, &run, i, time, &mut view)?;
+        Ok(Json(view))
     })
     .await
 }

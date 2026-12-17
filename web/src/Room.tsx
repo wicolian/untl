@@ -16,6 +16,8 @@ import {
   Users,
 } from "lucide-react";
 import Papa from "papaparse";
+import { LimitedAccess } from "./LimitedAccess";
+import { Reminders } from "./Reminders";
 import "./room.css";
 
 type Tab = "guests" | "results";
@@ -554,6 +556,7 @@ export default function Room({
               })}
             </ul>
           )}
+          <Reminders run={run} />
         </section>
       )}
 
@@ -707,6 +710,7 @@ export default function Room({
               )}
             </>
           )}
+          <LimitedAccess run={run} />
         </section>
       )}
     </div>
