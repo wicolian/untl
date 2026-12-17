@@ -24,6 +24,7 @@ import {
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
 import { clipUnits } from "./text";
+import { autoFocus } from "./focus";
 import { postBuild, type BuildStage } from "./build";
 import { VersionPanel } from "./Versions";
 import {
@@ -316,7 +317,7 @@ function BuildProgress({
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    box.current?.focus();
+    autoFocus(box.current, box.current);
   }, []);
   const stage =
     step === "sending"
@@ -837,6 +838,7 @@ export function Studio({
   const input = useRef<HTMLTextAreaElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const revisionRef = useRef<HTMLInputElement>(null);
+  const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const saved = claimStoredDraft(ownerKey);
     if (!saved || reuse || seed || followUp || again) return;
@@ -1114,7 +1116,10 @@ export function Studio({
             "studio-progress",
           ))
       )
-        window.setTimeout(() => titleRef.current?.focus(), 0);
+        window.setTimeout(
+          () => autoFocus(titleRef.current, draftBoxRef.current),
+          0,
+        );
       edit((current) =>
         submittedRevision !== null && current === submittedRevision
           ? ""
@@ -1148,10 +1153,10 @@ export function Studio({
       }
       window.setTimeout(() => {
         if (translateReturn.current) return;
-        const target = draft
+        const field = draft
           ? (revisionRef.current ?? titleRef.current)
           : input.current;
-        target?.focus();
+        autoFocus(field, draftBoxRef.current);
       }, 0);
     } finally {
       if (buildController.current === controller)
@@ -1340,7 +1345,11 @@ export function Studio({
     </div>
   );
   return (
-    <section className={draft ? "studio studio-draft" : "studio start"}>
+    <section
+      ref={draftBoxRef}
+      tabIndex={-1}
+      className={draft ? "studio studio-draft" : "studio start"}
+    >
       {!modal && alert}
       {!modal && limit && (
         <NexusLimit
@@ -2669,7 +2678,7 @@ export function CustomApp({
     if (!app || guest || participant || focusedApp.current === app.id) return;
     focusedApp.current = app.id;
     if (document.activeElement === document.body)
-      window.setTimeout(() => headingRef.current?.focus(), 0);
+      window.setTimeout(() => autoFocus(null, headingRef.current), 0);
   }, [app]);
   const path = participant
     ? "/api/participate/" + id
