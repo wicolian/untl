@@ -57,6 +57,24 @@ pub struct Generate {
     key: String,
 }
 
+impl Generate {
+    /// Agent drafts always use Nexus Auto and never accept a provider key.
+    pub(crate) fn draft(prompt: String, selection: Vec<crate::context::Selection>) -> Self {
+        Self {
+            components: false,
+            repair_action: false,
+            selection,
+            prompt,
+            previous: String::new(),
+            previous_server: String::new(),
+            repair: false,
+            provider: "nexus".to_string(),
+            model: String::new(),
+            key: String::new(),
+        }
+    }
+}
+
 fn valid_html(doc: &str) -> bool {
     let lower = doc.trim().to_ascii_lowercase();
     !doc.is_empty()

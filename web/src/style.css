@@ -222,13 +222,18 @@ button.u-primary:hover:not(:disabled) {
 input::placeholder,
 textarea::placeholder {
   color: var(--quiet);
-  opacity: 0.85;
+  opacity: 1;
 }
 .access input:focus,
 .plan-body input:focus {
   outline: 0;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--tint);
+}
+.access input:focus-visible,
+.plan-body input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 .account {
   display: grid;
@@ -547,6 +552,11 @@ textarea::placeholder {
   font-size: 17px;
   min-height: 86px;
   padding: 4px 6px;
+}
+.compose textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
 .tools .sourceBtn,
 .ai {
@@ -951,6 +961,19 @@ textarea::placeholder {
   .run-list button {
     gap: 8px;
     padding: 12px 2px;
+  }
+  .u-link,
+  .sidebar nav button,
+  .sidebar .recent button,
+  .template-btn,
+  details > summary {
+    min-height: 40px;
+  }
+  .u-link {
+    align-items: center;
+  }
+  details > summary {
+    padding-block: 9px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

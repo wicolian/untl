@@ -59,6 +59,9 @@ impl Error {
     pub fn missing() -> Self {
         Self(StatusCode::NOT_FOUND, "Not found.")
     }
+    pub(crate) fn forbidden(message: &'static str) -> Self {
+        Self(StatusCode::FORBIDDEN, message)
+    }
     pub fn internal() -> Self {
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -91,6 +94,7 @@ impl IntoResponse for Error {
 pub fn router(database: Database, dist: PathBuf) -> Router {
     Router::new()
         .merge(crate::agent::routes())
+        .merge(crate::agent_apps::routes())
         .merge(crate::standins::routes())
         .merge(crate::apps::routes())
         .merge(crate::products::routes())

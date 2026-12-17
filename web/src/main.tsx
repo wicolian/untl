@@ -122,14 +122,43 @@ function Dialog({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const d = ref.current!;
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     d.showModal();
-    return () => d.close();
+    return () => {
+      try {
+        d.close();
+      } catch {
+        // The dialog may already be detached from the page.
+      }
+      const target = opener.current;
+      window.setTimeout(() => {
+        if (target && target !== document.body && target.isConnected)
+          target.focus();
+        else {
+          const fallback = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".u-top button, main button, main a[href]",
+            ),
+          ).find((el) => el.getClientRects().length > 0);
+          fallback?.focus();
+        }
+      }, 0);
+    };
   }, []);
   return (
     <dialog className="u-dialog" aria-label={label} ref={ref} onCancel={close}>
-      <button className="u-icon u-close" onClick={close} aria-label="Close">
+      <button
+        type="button"
+        className="u-icon u-close"
+        onClick={close}
+        aria-label="Close"
+      >
         <X size={17} />
       </button>
       {children}

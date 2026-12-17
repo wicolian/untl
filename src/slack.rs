@@ -470,6 +470,7 @@ async fn build(
             server,
             deadline,
             selection: selected,
+            draft_id: None,
         },
     )
     .await

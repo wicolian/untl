@@ -154,6 +154,11 @@
     flex-wrap: wrap;
   }
 }
+@media (max-width: 760px) {
+  .nx-path {
+    min-height: 40px;
+  }
+}
 .nx-limit {
   display: grid;
   gap: 10px;
