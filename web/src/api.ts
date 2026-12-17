@@ -2,6 +2,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code = "",
   ) {
     super(message);
   }
@@ -32,6 +33,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     throw new ApiError(
       payload?.error || "Could not load this page. Please try again.",
       response.status,
+      typeof payload?.code === "string" ? payload.code : "",
     );
   return payload as T;
 }

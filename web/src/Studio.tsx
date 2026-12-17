@@ -60,6 +60,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { receiptLine } from "./Nexus";
+import { NexusLimit, nexusLimit } from "./NexusLimit";
 import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
 import Scope from "./Scope";
@@ -561,6 +562,7 @@ export function Studio({
     "scope" | "publish" | "source" | "layout" | "stock" | null
   >(followUp ? "stock" : seed ? "scope" : null);
   const [error, fail] = useState(""),
+    [limit, setLimit] = useState(""),
     [busy, work] = useState("");
   const [deadline, until] = useState(local(Date.now() + 86400000));
   const [frame, reset] = useState(0);
@@ -647,6 +649,7 @@ export function Studio({
     update(s);
     reset((x) => x + 1);
     fail("");
+    setLimit("");
     open(null);
   }
   async function build(repair = false) {
@@ -658,6 +661,7 @@ export function Studio({
     }
     work(draft ? "Revising your app…" : "Building your app…");
     fail("");
+    setLimit("");
     try {
       const snap = preview(context, selection);
       const prior = draft ? unpackSpec(draft.html) : null;
@@ -688,7 +692,9 @@ export function Studio({
       });
       edit("");
     } catch (e) {
-      fail((e as Error).message);
+      const blocked = nexusLimit(e);
+      if (blocked) setLimit(blocked.message);
+      else fail((e as Error).message);
     } finally {
       work("");
     }
@@ -838,6 +844,26 @@ export function Studio({
   return (
     <section className={draft ? "studio studio-draft" : "studio start"}>
       {!modal && alert}
+      {!modal && limit && (
+        <NexusLimit
+          message={
+            draft
+              ? `${limit} Your draft is still here to edit, save as a skill or launch.`
+              : limit
+          }
+          offer={draft ? ["keys"] : ["skills", "template", "keys"]}
+          onPath={(path) => {
+            if (path === "skills") {
+              setLimit("");
+              document
+                .getElementById("studio-skills")
+                ?.scrollIntoView({ behavior: "smooth", block: "start" });
+            } else if (path === "template") open("layout");
+            else configure();
+          }}
+          close={() => setLimit("")}
+        />
+      )}
       {!draft ? (
         <>
           <div className="hero">
@@ -951,7 +977,7 @@ export function Studio({
                   ? `${config.model} uses your ${active} key. Rows stay in Untl.`
                   : "Only your request and approved schema go to the model. Rows stay here.")}
           </div>
-          <div className="u-row">
+          <div className="u-row" id="studio-skills">
             <h3>Start from a skill</h3>
             <span className="studio-note">Reuse without generation</span>
           </div>

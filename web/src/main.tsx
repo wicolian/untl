@@ -38,6 +38,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { NexusLimit, nexusLimit } from "./NexusLimit";
 import type { Manifest, Run, State, Source } from "./types";
 import { Account, Brand, Theme, isDemo } from "./Account";
 import { draftManifest, parseManifest } from "./manifest";
@@ -263,6 +264,7 @@ function Workspace({
     [manual, chooseManual] = useState(false);
   const [model, setModel] = useState(""),
     [busy, working] = useState(""),
+    [limit, setLimit] = useState(""),
     [error, fail] = useState("");
   const [dialog, setDialog] = useState<
       | "import"
@@ -295,6 +297,7 @@ function Workspace({
     show(next);
     toggle(false);
     fail("");
+    setLimit("");
     setDialog(null);
     window.scrollTo(0, 0);
   }
@@ -305,6 +308,7 @@ function Workspace({
       setDialog(null);
       toggle(false);
       fail("");
+      setLimit("");
     };
     window.addEventListener("hashchange", update);
     api<{ enabled: boolean }>("/api/plan")
@@ -415,6 +419,7 @@ function Workspace({
     }
     working("Preparing draft…");
     fail("");
+    setLimit("");
     try {
       const s = source;
       select(s.id);
@@ -454,7 +459,9 @@ function Workspace({
       setModel(via);
       go("plan");
     } catch (e) {
-      fail(errMsg(e));
+      const blocked = nexusLimit(e);
+      if (blocked) setLimit(blocked.message);
+      else fail(errMsg(e));
     } finally {
       working("");
     }
@@ -711,6 +718,23 @@ function Workspace({
                 }}
               />
             </Dialog>
+          )}
+          {limit && (
+            <NexusLimit
+              message={limit}
+              offer={["template", "keys"]}
+              onPath={(path) => {
+                if (path === "template") {
+                  setLimit("");
+                  chooseManual(true);
+                  loadAfterSelection.current = !source;
+                  setDialog(source ? "load" : "source");
+                } else {
+                  showSettings(true);
+                }
+              }}
+              close={() => setLimit("")}
+            />
           )}
           {error && (
             <div role="alert" className="error">
