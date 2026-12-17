@@ -113,6 +113,7 @@ function deployment(app, now) {
   let assistant = null, embed = null;
   if (app.assistant !== undefined) assistant = live.validateAssistant(app.assistant);
   if (app.embed !== undefined) embed = live.validateEmbed(app.embed, true);
+  check(app.voice === undefined || typeof app.voice === 'boolean', 400, 'Invalid voice setting.');
   if ((assistant || embed) && assigned) {
     throw new Failure(400, 'The assistant and embed sites are only available for link apps.');
   }
@@ -122,7 +123,9 @@ function deployment(app, now) {
     const raw = app.aiLimit === undefined ? live.LIMITS.aiDefault : app.aiLimit;
     check(live.LIMITS.aiLimits.includes(raw), 400, 'Choose an AI step limit of 50, 200 or 1000.');
     aiLimit = app.demo === true ? Math.min(raw, 60) : raw;
-    if (app.workspace !== undefined) check(hex(app.workspace), 400);
+  }
+  if (app.workspace !== undefined) check(hex(app.workspace), 400);
+  if (app.workspace !== undefined) {
     workspace = app.workspace;
     demo = app.demo === true;
   }
@@ -130,8 +133,10 @@ function deployment(app, now) {
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
     state: encodeState(assigned ? assigned.state : app.state, snapshot), closedAt: null, version: 0,
-    ...(usesAi ? { steps, aiLimit, workspace, demo } : {}),
-    ...(assistant ? { assistant } : {}), ...(embed ? { embed } : {}) };
+    ...(usesAi ? { steps, aiLimit } : {}),
+    ...(workspace !== undefined ? { workspace, demo } : {}),
+    ...(assistant ? { assistant } : {}), ...(embed ? { embed } : {}),
+    ...(app.voice === true ? { voice: true } : {}) };
 }
 
 function requestBody(event, field) {
@@ -349,6 +354,14 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (event.op === 'assist-end') {
       check(hex(event.appId), 400, 'Invalid assistant result.');
       return store.liveAssistEnd({ ...event, now: clock() });
+    }
+    if (event.op === 'voice-begin') {
+      check(hex(event.token), 400, 'Invalid request.');
+      const grant = grantKey(event.token);
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      active(app, grant, clock());
+      return { appId: app.id, workspace: app.workspace || null, demo: app.demo === true };
     }
     if (event.op === 'deploy') {
       const app = deployment(event.app, clock());
@@ -636,7 +649,8 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (method === 'GET') {
       return json(200, { id, title, html, createdAt, data, links, state: current, deadline: app.deadline,
         version: app.version, closedAt: null, serverEnabled: !!server,
-        ...(app.assistant ? { assistant: live.assistantPublic(app.assistant) } : {}) });
+        ...(app.assistant ? { assistant: live.assistantPublic(app.assistant) } : {}),
+        ...(app.voice ? { voice: true } : {}) });
     }
 
     check(action || !server, 403, 'Use an action to update this app.');
