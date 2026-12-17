@@ -374,8 +374,8 @@ function RecorderPanel({
         )}
         {state === "starting" && <span className="voice-time">Starting microphone…</span>}
         {state === "recording" && (
-          <span className="voice-time" role="status" aria-live="polite">
-            Recording {clock(seconds)} of 1:00
+          <span className="voice-time" role="timer">
+            Recording {clock(seconds)}
           </span>
         )}
         {state === "sending" && (
@@ -546,6 +546,9 @@ function ListenSheet({
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    // An app may ask at any time, but the microphone opens only after a real
+    // press. A press inside the app frame counts for this page too.
+    if (navigator.userActivation && !navigator.userActivation.isActive) return;
     void start();
   }, [start]);
   useEffect(() => {
@@ -579,6 +582,29 @@ function ListenSheet({
           <strong>Speak</strong>
           <span className="voice-time">Up to 60 seconds</span>
         </div>
+        {voice.state === "idle" && (
+          <div className="voice-row">
+            <span className="voice-time">This app asks to hear you.</span>
+            <button
+              type="button"
+              className="voice-stop"
+              onClick={() => void voice.start()}
+            >
+              <Mic size={13} aria-hidden="true" />
+              Start
+            </button>
+            <button
+              type="button"
+              className="voice-cancel"
+              onClick={() => {
+                voice.cancel();
+                onCancel();
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
         <RecorderPanel
           state={voice.state}
           seconds={voice.seconds}
