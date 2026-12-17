@@ -39,6 +39,7 @@ mod standins;
 mod steps;
 mod summary;
 mod templates;
+mod voice;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

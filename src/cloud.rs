@@ -133,6 +133,9 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
         )
     });
     obj.insert("server".into(), json!(server));
+    if std::env::var("UNTL_VOICE_AVAILABLE").as_deref() == Ok("1") {
+        obj.insert("voice".into(), json!(true));
+    }
     if let Ok(scope) = std::env::var("UNTL_WORKSPACE_SCOPE")
         && !scope.is_empty()
     {
