@@ -12,7 +12,7 @@ import { ResultNote } from "./ResultNote";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { plural } from "./plural";
 import { resultTables } from "./projection";
-import { cellText, atAGlance, formatNumber, readableTables } from "./readable";
+import { cellText, atAGlance, formatNumber, readableTables, resultTime } from "./readable";
 import {
   csvFileName,
   missingItems,
@@ -394,11 +394,15 @@ export default function ResultsReport({
                   <tbody>
                     {table.rows.map((row, rowIndex) => (
                       <tr key={rowIndex}>
-                        {table.columns.map((column) => (
-                          <td key={column.key} dir="auto">
-                            {cellText(row[column.key])}
-                          </td>
-                        ))}
+                        {table.columns.map((column) => {
+                          const value = row[column.key];
+                          const time = resultTime(column, value);
+                          return (
+                            <td key={column.key} dir="auto">
+                              {time === null ? cellText(value) : date(time)}
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))}
                   </tbody>

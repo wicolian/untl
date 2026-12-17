@@ -249,3 +249,18 @@ test("at a glance puts the column with the fewest different values first", () =>
   assert.equal(labels[1], "Size");
   assert.ok(!labels.includes("Kind"));
 });
+test("a split poll counts the places and never sums vote timestamps", () => {
+  const glance = atAGlance([{
+    name: "votes",
+    rows: [
+      { name: "Maya", place: "Dosa House", updatedAt: 1797514700452 },
+      { name: "Finn", place: "Pizza Corner", updatedAt: 1797514712268 },
+    ],
+  }]);
+  assert.deepEqual(glance.numbers, []);
+  assert.deepEqual(glance.counts, [{
+    table: "Votes",
+    column: "Place",
+    counts: [{ value: "Dosa House", count: 1 }, { value: "Pizza Corner", count: 1 }],
+  }]);
+});

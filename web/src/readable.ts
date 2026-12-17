@@ -278,6 +278,15 @@ export type GlanceNumbers = {
 
 export type Glance = { counts: GlanceCounts[]; numbers: GlanceNumbers[] };
 
+// Convert only plausible Unix times in date columns. Keep raw rows and CSV exact.
+export function resultTime(column: ReadableColumn, value: unknown) {
+  if (column.reference || !/\b(at|timestamp|time|date)$/i.test(column.label)) return null;
+  const text = cellText(value);
+  if (!/^\d{10}(?:\d{3})?$/.test(text)) return null;
+  const ms = Number(text) * (text.length === 10 ? 1000 : 1);
+  return ms >= Date.UTC(2000, 0) && ms < Date.UTC(2100, 0) ? ms : null;
+}
+
 // Local summary for the top of the report: counts per value for small
 // columns, sums and averages for number columns. No model call.
 export function atAGlance(tables: RawTable[]): Glance {
@@ -290,7 +299,11 @@ export function atAGlance(tables: RawTable[]): Glance {
         .filter((value) => !blank(value))
         .map(cellText);
       if (!values.length) continue;
+      if (values.some((value) => resultTime(column, value) !== null)) continue;
+      const choice = /\b(votes?|polls?)\b/i.test(table.name) &&
+        /^(choice|option|place|pick|candidate|vote)$/i.test(column.label);
       const numeric =
+        !choice &&
         !column.reference &&
         values.every((value) => /^-?\d+(?:\.\d+)?$/.test(value.trim()));
       if (numeric) {
@@ -310,7 +323,7 @@ export function atAGlance(tables: RawTable[]): Glance {
       if (tally.size > SMALL_COLUMN) continue;
       // A column where every value is different says nothing at a glance,
       // unless it points at a list of choices such as poll options.
-      if (!column.reference && tally.size === values.length) continue;
+      if (!choice && !column.reference && tally.size === values.length) continue;
       if (column.reference && column.reference.values.length <= SMALL_COLUMN) {
         for (const value of column.reference.values) {
           if (!tally.has(value)) tally.set(value, 0);
