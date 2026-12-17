@@ -370,7 +370,7 @@ export function LiveEditor({
       const version = await saveVersion(base.project, file, ask, "Nexus");
       setRevision((current) => (current.trim() === ask ? "" : current));
       setDone(
-        `Version ${version.n} is ready in ${Math.round((Date.now() - startedAt) / 1000)} s. Guests see it after you click Update.`,
+        `Version ${version.n} is ready (took ${Math.round((Date.now() - startedAt) / 1000)} s). Guests see it after you click Update.`,
       );
     } catch (e) {
       const aborted =
@@ -470,7 +470,7 @@ export function LiveEditor({
       return {
         id: String(v.n),
         request: plain || restored ? undefined : v.message,
-        answer: plain ?? (restored ? v.message + "." : v.author === "Nexus" ? "Made the change." : "Saved your change."),
+        answer: plain ?? (restored ? v.message + "." : v.author === "Nexus" ? (v.n === versions[0].n ? "Built the app." : "Made the change.") : "Saved your change."),
         version: v.n,
         at: v.at,
         meta: v.author === "Nexus" ? "Nexus Auto" : v.author,
@@ -523,8 +523,8 @@ export function LiveEditor({
   const linkNote = assigned
     ? "Only the people you chose can open it. They sign in first."
     : external
-      ? "Public link. Anyone who has it can open the app and save answers until it ends."
-      : "Private link. It works for people who can reach this server.";
+      ? "Anyone with the link. The link is public: people can open it and save answers until it ends."
+      : "Anyone with the link. Works for people who can reach this server.";
   const verified = app.verification
     ? ` ${app.verification.checks.length} ${app.verification.checks.length === 1 ? "view" : "views"} reviewed before launch${app.verification.checks.every((c) => c.compared) ? ", replay matched" : ""}.`
     : "";

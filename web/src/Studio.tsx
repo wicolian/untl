@@ -758,6 +758,8 @@ export function Studio({
     return [];
   });
   const [pending, pick] = useState(selection);
+  // Why this draft cannot be published here, shown inside the Publish panel.
+  const [publishBlock, setPublishBlock] = useState("");
   const [modal, open] = useState<
     "scope" | "publish" | "source" | "layout" | "stock" | null
   >(
@@ -1926,12 +1928,15 @@ export function Studio({
           );
       } else if (draft.server?.trim() && context.runtime !== "aws")
         throw Error(
-          "This app needs the hosted Untl server to run its server action. Build a browser-only app or use the hosted server.",
+          "This app saves through a server step that only runs on hosted Untl. Ask for a version that works in the browser, or publish it from hosted Untl.",
         );
     } catch (e) {
-      fail((e as Error).message);
+      // Open the panel anyway so the reason is seen where Publish was pressed.
+      setPublishBlock((e as Error).message);
+      open("publish");
       return;
     }
+    setPublishBlock("");
     if (!again) editAccess(null, true);
     confirmPublic(false);
     open("publish");
@@ -1978,8 +1983,9 @@ export function Studio({
           detail: prev ? describeChanges(prev.sketch, s)[0] : undefined,
           version: i + 1,
           at: v.at,
+          // Quiet line: model, tokens, seconds. Cost lives in Evidence and charges.
           meta: s.receipt
-            ? receiptLine(s.receipt)
+            ? receiptLine({ ...s.receipt, costUsd: undefined })
             : s.tokens
               ? `${s.model} · ${plural(s.tokens, "token")}`
               : s.model,
@@ -2294,12 +2300,21 @@ export function Studio({
                 ) : undefined
               }
               hint={publishHint}
-              error={alert || undefined}
+              error={
+                publishBlock ? (
+                  <p className="ed-pub-error" role="alert">
+                    {publishBlock}
+                  </p>
+                ) : (
+                  alert || undefined
+                )
+              }
               busy={busy}
               primaryLabel={
                 outdated ? "Review latest data" : requiresTest ? "Test, then publish" : "Publish"
               }
               primaryDisabled={
+                !!publishBlock ||
                 !outdated && (!canLaunch || !(+new Date(deadline) > Date.now()))
               }
               onPrimary={

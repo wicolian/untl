@@ -124,7 +124,7 @@ export function ModelMenu({
       setUp(flip);
       setRoom(Math.max(160, flip ? above : below));
     }
-    list.current.focus();
+    list.current.focus({ preventScroll: true });
   }, [open]);
   useEffect(() => {
     if (!open) return;

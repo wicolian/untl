@@ -763,12 +763,24 @@
 .ed-records .studio-archive {
   margin: 0;
 }
+.ed-table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
 .ed-table h3 {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 14px;
+}
+.ed-saved {
+  margin: 0;
+  color: var(--green);
+  font-size: 12.5px;
 }
 .ed-table h3 span {
   font-size: 12px;

@@ -6,11 +6,6 @@ const ideas: { text: string; missing: RegExp; needs?: RegExp }[] = [
     needs: /<(ul|ol|table)\b|\.map\(|forEach\(/i,
   },
   {
-    text: "Add a button to download the entries as CSV",
-    missing: /csv|download/i,
-    needs: /untl\.save|untl\.run|<form\b/i,
-  },
-  {
     text: "Show a small chart of the totals",
     missing: /<svg[^>]*>[\s\S]*?(rect|path)|<canvas\b|chart/i,
     needs: /count|total|votes?|score/i,

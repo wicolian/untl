@@ -14,7 +14,7 @@ import { useResultDownload } from "../useResultDownload";
 import type { AppQuestionNote, AppRun, AppSummaryNote } from "../v2types";
 import { Delivery } from "./Delivery";
 import { download } from "./files";
-import { StateTables } from "./StateTables";
+import { StateTables, fileName } from "./StateTables";
 
 type Request = typeof api;
 
@@ -120,7 +120,11 @@ export function LiveRecords({
       setAsking(false);
     }
   }
-  const saves = app.version;
+  // One count everywhere: the same number as the Records tab.
+  const count = ownerRecords
+    ? ownerRecords.records.length
+    : tables.reduce((n, t) => n + t.rows.length, 0);
+  const [saved, setSaved] = useState("");
   const showReport = newer || tables.length > 0 || oversizedTables(app.state) > 0;
   const empty =
     !ownerRecords &&
@@ -134,13 +138,11 @@ export function LiveRecords({
         <div>
           <h2>{finished ? "Saved results" : "Records"}</h2>
           <p>
-            {ownerRecords
-              ? plural(ownerRecords.records.length, "record")
-              : saves
-                ? plural(saves, "save")
-                : finished
-                  ? "The app closed without any saved changes."
-                  : "Answers people save appear here."}
+            {count || ownerRecords
+              ? plural(count, "record")
+              : finished
+                ? "Nobody saved anything before it closed."
+                : "Answers people save appear here."}
           </p>
         </div>
         <div className="ed-records-tools">
@@ -166,15 +168,21 @@ export function LiveRecords({
             disabled={results.pending || (!app.version && !newer)}
             onClick={(event) =>
               void results.downloadLatest(event.currentTarget, app, (latest) => {
-                download("untl-results", latest.state);
+                download(fileName(app.title), latest.state);
+                setSaved(fileName(app.title) + ".json");
               })
             }
           >
             <Download size={15} />
-            {results.pending ? "Downloading…" : "Download data"}
+            {results.pending ? "Downloading…" : "Download all (JSON)"}
           </button>
         </div>
       </div>
+      {saved && (
+        <p className="ed-saved" role="status">
+          Downloaded {saved}
+        </p>
+      )}
       {results.error && (
         <p className="error" role="alert">
           {results.error}
@@ -206,7 +214,12 @@ export function LiveRecords({
         />
       )}
       {!ownerRecords && !(app.accessPlan && Array.isArray(app.state.inventory)) && (
-        <StateTables tables={tables} names={tableNames} />
+        <StateTables
+          tables={tables}
+          names={tableNames}
+          fileBase={fileName(app.title)}
+          onSaved={setSaved}
+        />
       )}
       {empty && !finished && (
         <div className="ed-empty">

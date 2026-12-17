@@ -1,3 +1,5 @@
+import Papa from "papaparse";
+import { Download } from "lucide-react";
 import { plural } from "../plural";
 
 const SHOWN = 50;
@@ -13,14 +15,52 @@ function cell(value: unknown, key: string): string {
   return String(value);
 }
 
+// "at" reads as "Time", "team_name" as "Team name".
+function heading(key: string) {
+  if (/^(at|when)$/i.test(key)) return "Time";
+  const words = key
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// A file name from the app title, safe on every system.
+export function fileName(title: string) {
+  const base = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return base || "untl-results";
+}
+
+function saveCsv(name: string, columns: string[], rows: Record<string, unknown>[]) {
+  const text = Papa.unparse({
+    fields: columns.map(heading),
+    data: rows.map((row) => columns.map((c) => cell(row[c], c))),
+  });
+  const a = document.createElement("a");
+  // A byte order mark so spreadsheet apps read accents and other scripts.
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv" }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // What guests saved, as plain tables. Read only: the app itself stays the
-// place to change it, and Download data gives the whole thing.
+// place to change it.
 export function StateTables({
   tables,
   names,
+  fileBase,
+  onSaved,
 }: {
   tables: { name: string; rows: Record<string, unknown>[] }[];
   names: string[];
+  fileBase: string;
+  onSaved: (name: string) => void;
 }) {
   return (
     <>
@@ -28,21 +68,36 @@ export function StateTables({
         if (!table.rows.length) return null;
         const columns = Array.from(
           new Set(table.rows.flatMap((row) => Object.keys(row))),
-        ).slice(0, 12);
+        );
+        const shownColumns = columns.slice(0, 12);
         const rows = table.rows.slice(0, SHOWN);
+        const csv = `${fileBase}${tables.length > 1 ? "-" + (i + 1) : ""}.csv`;
         return (
           <section className="ed-table" key={table.name}>
-            <h3>
-              {names[i] || table.name}
-              <span>{plural(table.rows.length, "row")}</span>
-            </h3>
+            <div className="ed-table-head">
+              <h3>
+                {names[i] || table.name}
+                <span>{plural(table.rows.length, "record")}</span>
+              </h3>
+              <button
+                type="button"
+                className="studio-tool"
+                onClick={() => {
+                  saveCsv(csv, columns, table.rows);
+                  onSaved(csv);
+                }}
+              >
+                <Download size={15} aria-hidden="true" />
+                Download CSV
+              </button>
+            </div>
             <div className="ed-table-wrap">
               <table>
                 <thead>
                   <tr>
-                    {columns.map((c) => (
+                    {shownColumns.map((c) => (
                       <th scope="col" key={c}>
-                        {c}
+                        {heading(c)}
                       </th>
                     ))}
                   </tr>
@@ -50,7 +105,7 @@ export function StateTables({
                 <tbody>
                   {rows.map((row, r) => (
                     <tr key={r}>
-                      {columns.map((c) => (
+                      {shownColumns.map((c) => (
                         <td key={c}>{cell(row[c], c)}</td>
                       ))}
                     </tr>
@@ -60,8 +115,7 @@ export function StateTables({
             </div>
             {table.rows.length > SHOWN && (
               <p className="ed-table-more">
-                Showing {SHOWN} of {table.rows.length}. Download data has all
-                of them.
+                Showing {SHOWN} of {table.rows.length}. The CSV has all of them.
               </p>
             )}
           </section>
