@@ -165,6 +165,8 @@ for (const prompt of prompts) {
       const fresh = page();
       const used = await use(app.token);
       Object.assign(row, { saved: used.saved, how: used.how, records: used.now.count });
+      // An AI step runs inside the request that started it: let it end first.
+      await wait(6000);
       agent(session, ["reload"]);
       await wait(2500);
       const text = page();
@@ -172,6 +174,9 @@ for (const prompt of prompts) {
       agent(session, ["screenshot", join(out, key + "-used.png")]);
       row.idle = await idle(url);
       row.errors = browserErrors(session);
+      // Studio shows an error inside the app frame as one line above it.
+      const shown = page().match(/App error[^"\n]*/i);
+      if (shown) row.errors.push(shown[0]);
       agent(session, ["set", "viewport", "390", "844"]);
       agent(session, ["open", url]);
       await wait(2000);
