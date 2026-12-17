@@ -238,6 +238,18 @@
   margin: 0 0 14px;
   text-align: left;
 }
+.studio-progress:focus-visible,
+.studio-title:focus-visible,
+.studio-head h1:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.studio-progress:focus-visible {
+  border-radius: 10px;
+}
+.studio:focus {
+  outline: none;
+}
 .studio-progress-text {
   display: flex;
   flex-direction: column;

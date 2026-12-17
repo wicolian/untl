@@ -24,6 +24,7 @@ import {
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
 import { clipUnits } from "./text";
+import { autoFocus } from "./focus";
 import { postBuild, type BuildStage } from "./build";
 import {
   buildUsedNexus,
@@ -322,6 +323,10 @@ function BuildProgress({
   cancel: () => void;
 }) {
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    autoFocus(box.current, box.current);
+  }, []);
   const stage =
     step === "sending"
       ? "Sending your request"
@@ -329,7 +334,7 @@ function BuildProgress({
         ? `Waiting for ${provider}`
         : "Checking the result";
   return (
-    <div className="studio-progress">
+    <div className="studio-progress" ref={box} tabIndex={-1}>
       <RefreshCw size={15} className="spin" aria-hidden="true" />
       <span className="studio-progress-text">
         <strong>{label}</strong>
@@ -893,6 +898,9 @@ export function Studio({
     [],
   );
   const input = useRef<HTMLTextAreaElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const revisionRef = useRef<HTMLInputElement>(null);
+  const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const saved = claimStoredDraft(ownerKey);
     if (!saved || reuse || seed || followUp || again) return;
@@ -1185,6 +1193,17 @@ export function Studio({
           }),
         });
       }
+      if (
+        !translateReturn.current &&
+        (document.activeElement === document.body ||
+          (document.activeElement as HTMLElement | null)?.classList.contains(
+            "studio-progress",
+          ))
+      )
+        window.setTimeout(
+          () => autoFocus(titleRef.current, draftBoxRef.current),
+          0,
+        );
       edit((current) =>
         submittedRevision !== null && current === submittedRevision
           ? ""
@@ -1216,6 +1235,13 @@ export function Studio({
         if (blocked) setLimit(blocked.message);
         else fail((e as Error).message);
       }
+      window.setTimeout(() => {
+        if (translateReturn.current) return;
+        const field = draft
+          ? (revisionRef.current ?? titleRef.current)
+          : input.current;
+        autoFocus(field, draftBoxRef.current);
+      }, 0);
     } finally {
       if (buildController.current === controller)
         buildController.current = null;
@@ -1559,7 +1585,11 @@ export function Studio({
     </div>
   );
   return (
-    <section className={draft ? "studio studio-draft" : "studio start"}>
+    <section
+      ref={draftBoxRef}
+      tabIndex={-1}
+      className={draft ? "studio studio-draft" : "studio start"}
+    >
       {!modal && alert}
       {!modal && limit && (
         <NexusLimit
@@ -2040,6 +2070,7 @@ export function Studio({
               <ArrowLeft size={18} />
             </button>
             <input
+              ref={titleRef}
               className="studio-title"
               maxLength={100}
               aria-label="App name"
@@ -2342,6 +2373,7 @@ export function Studio({
                     }}
                   >
                     <input
+                      ref={revisionRef}
                       aria-label="Request changes"
                       placeholder="Ask for a change…"
                       maxLength={4000}
@@ -2919,6 +2951,14 @@ export function CustomApp({
     [askNoKey, setAskNoKey] = useState(false);
   const [table, choose] = useState<number | null>(null),
     [name, rename] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusedApp = useRef<string | null>(null);
+  useEffect(() => {
+    if (!app || guest || participant || focusedApp.current === app.id) return;
+    focusedApp.current = app.id;
+    if (document.activeElement === document.body)
+      window.setTimeout(() => autoFocus(null, headingRef.current), 0);
+  }, [app]);
   const path = participant
     ? "/api/participate/" + id
     : guest
@@ -3178,7 +3218,9 @@ export function CustomApp({
           </button>
         )}
         {guest && <img src="/mark.svg" width="22" height="22" alt="Untl" />}
-        <h1>{app.title}</h1>
+        <h1 ref={headingRef} tabIndex={-1}>
+          {app.title}
+        </h1>
         {!guest && !finished && (
           <>
             {!app.accessPlan && (
