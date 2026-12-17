@@ -116,6 +116,7 @@ import type {
 import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
 import { readyMade } from "./skills/readyMade";
+import { useResultDownload } from "./useResultDownload";
 import cleanup from "./starters/cleanup.html?raw";
 import cleanupServer from "./starters/cleanup-server.js?raw";
 import booking from "./starters/booking.html?raw";
@@ -2932,6 +2933,7 @@ export function CustomApp({
 }: RunProps) {
   const [sheets, showSheets] = useState(false),
     [sheetBusy, setSheetBusy] = useState(false);
+  const results = useResultDownload();
   const [app, set] = useState<AppRun>(),
     [error, fail] = useState(""),
     [message, notice] = useState("");
@@ -3577,8 +3579,14 @@ export function CustomApp({
               <Layers3 />
               Reuse app
             </button>
-            {(tables.length > 0 || oversizedTables(app.state) > 0) && (
-              <a className="studio-tool" href={"#report/" + app.id}>
+            {(newer || tables.length > 0 || oversizedTables(app.state) > 0) && (
+              <a
+                className="studio-tool"
+                href={"#report/" + app.id}
+                target={finished ? undefined : "_blank"}
+                rel="noopener"
+                title={finished ? undefined : "Open results in a new tab"}
+              >
                 <FileText size={15} />
                 Results report
               </a>
@@ -3586,13 +3594,18 @@ export function CustomApp({
             <SaveSkill app={app} refresh={refresh} />
             <button
               className="studio-tool"
-              disabled={!app.version}
-              onClick={() => download("untl-results", app.state)}
+              disabled={results.pending || (!app.version && !newer)}
+              onClick={(event) =>
+                void results.downloadLatest(event.currentTarget, app, (latest) => {
+                  download("untl-results", latest.state);
+                })
+              }
             >
               <Download />
-              Export state
+              {results.pending ? "Downloading…" : "Export state"}
             </button>
           </div>
+          {results.error && <p className="error" role="alert">{results.error}</p>}
           <p className="studio-note">
             Reuse starts with fresh data. Skills contain source code and title.
             Review them before sharing.

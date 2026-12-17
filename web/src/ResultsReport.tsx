@@ -11,6 +11,7 @@ import { receiptLine } from "./receipt";
 import { ResultNote } from "./ResultNote";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { plural } from "./plural";
+import { useResultDownload } from "./useResultDownload";
 import { resultTables } from "./projection";
 import { cellText, atAGlance, formatNumber, readableTables, resultTime } from "./readable";
 import {
@@ -39,6 +40,7 @@ export default function ResultsReport({
   nexusEnabled?: boolean;
 }) {
   const [app, setApp] = useState<AppRun>();
+  const results = useResultDownload();
   const [error, fail] = useState("");
   const [summarizing, setSummarizing] = useState(false);
   const [summaryError, setSummaryError] = useState("");
@@ -106,14 +108,18 @@ export default function ResultsReport({
       setSummarizing(false);
     }
   }
-  function downloadCsv() {
-    if (!app || !tables.length) return;
-    const blob = new Blob(["\uFEFF" + readableCsv(tables)], {
+  function downloadCsv(latest: AppRun) {
+    const rows = resultTables(latest.state);
+    setApp((current) =>
+      current && latest.version > current.version ? latest : current,
+    );
+    if (!rows.length) throw Error("There are no rows to download yet.");
+    const blob = new Blob(["\uFEFF" + readableCsv(rows)], {
       type: "text/csv;charset=utf-8",
     });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = csvFileName(app.title);
+    a.download = csvFileName(latest.title);
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
@@ -144,11 +150,13 @@ export default function ResultsReport({
         <span className="report-actions-end">
           <button
             className="studio-tool"
-            disabled={!tables.length}
-            onClick={downloadCsv}
+            disabled={(!tables.length && !!app.closedAt) || results.pending || summarizing}
+            onClick={(event) =>
+              void results.downloadLatest(event.currentTarget, app, downloadCsv)
+            }
           >
             <Download size={15} />
-            Download CSV
+            {results.pending ? "Downloading…" : "Download CSV"}
           </button>
           <button className="u-primary" onClick={() => window.print()}>
             <Printer size={15} />
@@ -156,6 +164,7 @@ export default function ResultsReport({
           </button>
         </span>
       </div>
+      {results.error && <p className="error" role="alert">{results.error}</p>}
       <header className="report-head">
         <small>Results report</small>
         <h1>{app.title}</h1>
@@ -306,7 +315,7 @@ export default function ResultsReport({
             )}
             <button
               className="studio-tool"
-              disabled={summarizing}
+              disabled={summarizing || results.pending}
               onClick={() => void summarize()}
             >
               {summarizing ? (
