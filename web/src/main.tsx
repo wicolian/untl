@@ -56,6 +56,7 @@ import AgentAccess from "./AgentAccess";
 import Slack from "./Slack";
 import { Studio, CustomList, CustomApp, Providers } from "./Studio";
 import ResultsReport from "./ResultsReport";
+import ResultsSearch from "./ResultsSearch";
 import { clearStoredDraft } from "./versions";
 import Nexus, { receiptLine } from "./Nexus";
 import type { WorkspaceData, ProviderConfig, AppRun, Receipt } from "./v2types";
@@ -910,6 +911,13 @@ function Workspace({
                 <RetentionSettings
                   current={extra.retentionDays ?? 0}
                   refresh={reloadContext}
+                />
+              )}
+              {extra && extra.apps.some((a) => a.closedAt) && (
+                <ResultsSearch
+                  open={(id) => go("app/" + id)}
+                  nexusEnabled={!!extra.enabled}
+                  onAddKey={() => showSettings(true)}
                 />
               )}
               {extra && (

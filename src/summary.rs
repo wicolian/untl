@@ -29,6 +29,7 @@ pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/apps/{id}/summary", post(summarize))
         .route("/api/apps/{id}/question", post(ask))
+        .merge(crate::search::routes())
 }
 
 pub struct Table {
@@ -200,7 +201,7 @@ pub fn clean_question(raw: &str) -> Outcome<String> {
     Ok(question.to_string())
 }
 
-async fn complete(
+pub(crate) async fn complete(
     key: &str,
     system: &str,
     brief: &str,

@@ -286,6 +286,18 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   assert.equal(question.status, 404);
   assert.equal(await counters(), beforeQuestion + 1);
   assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
+  // Plain search is not a model call and does not reserve a slot.
+  const beforeSearch = await counters();
+  const search = await demoB("search", { query: "tacos" });
+  assert.equal(search.status, 200);
+  assert.equal(await counters(), beforeSearch);
+  assert.deepEqual(calls.at(-1), { hasKey: false, rightKey: false, hosted: true });
+  // Asking about search results is a Nexus call too: it reserves a slot and gets the key.
+  const beforeSearchAsk = await counters();
+  const searchAsk = await demoB("search/ask", { query: "tacos" });
+  assert.equal(searchAsk.status, 400);
+  assert.equal(await counters(), beforeSearchAsk + 1);
+  assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
   // At 149 calls, two simultaneous demo calls can only spend the last one.
   await db.send(
     new PutItemCommand({

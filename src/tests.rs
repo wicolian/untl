@@ -870,6 +870,147 @@ async fn questions_keep_the_last_three_and_stay_hidden_from_guests() {
 }
 
 #[tokio::test]
+async fn search_covers_only_the_owners_closed_apps_and_never_deleted_archives() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "organizer").await;
+    let other = signup(a, "viewer").await;
+    let launch = |title: &str| {
+        json!({"selection":[],"deadline":now()+60000,
+            "html":format!("<!doctype html><html><title>{title}</title><body></body></html>\n"),
+            "title":title})
+    };
+    let app = ok(a, &owner, "/api/apps", launch("Team lunch poll")).await;
+    let id = app["id"].as_str().unwrap().to_owned();
+    let access = format!("/api/share/{}", app["token"].as_str().unwrap());
+    ok(
+        a,
+        "",
+        &access,
+        json!({"version":0,"state":{"votes":[
+            {"name":"Ari","choice":"Tacos"},
+            {"name":"Bea","choice":"Salad"}]}}),
+    )
+    .await;
+    let owner_id = id.clone();
+    let owner_key = fx
+        .db
+        .transact(move |conn, _| {
+            conn.query_row(
+                "SELECT owner FROM custom_apps WHERE id=?1",
+                [&owner_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    let receipt = json!({"source":"nexus","provider":"nexus","kind":"summary","requested":"auto","model":"auto","promptTokens":1,"completionTokens":1,"tokens":2,"ms":10,"ultrafast":false,"at":now()});
+    let summary = json!({"text":"Tacos leads the lunch vote.","receipt":receipt,"at":now(),"rows":2,"totalRows":2,"capped":false});
+    let answer = json!({"question":"Who chose tacos?","answer":"Ari has not voted yet.","receipt":{"source":"nexus","provider":"nexus","kind":"question","requested":"auto","model":"auto","promptTokens":1,"completionTokens":1,"tokens":2,"ms":10,"ultrafast":false,"at":now()},"at":now(),"rows":2,"totalRows":2,"capped":false});
+    let (ident, saved_summary, saved_answer) = (id.clone(), summary, answer);
+    fx.db
+        .transact(move |conn, _| {
+            crate::summary::save_summary(conn, owner_key, &ident, &saved_summary)?;
+            crate::summary::save_question(conn, owner_key, &ident, &saved_answer)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    ok(a, &owner, &format!("/api/apps/{id}/close"), json!({})).await;
+    // Open apps are not searched.
+    let open = ok(a, &owner, "/api/apps", launch("Open tacos poll")).await;
+    assert!(open["id"].is_string());
+    // Another owner's closed app is not searched.
+    let other_app = ok(a, &other, "/api/apps", launch("Other tacos poll")).await;
+    ok(
+        a,
+        &other,
+        &format!("/api/apps/{}/close", other_app["id"].as_str().unwrap()),
+        json!({}),
+    )
+    .await;
+    // A deleted archive must never appear.
+    let gone = ok(a, &owner, "/api/apps", launch("Deleted tacos poll")).await;
+    let gone_id = gone["id"].as_str().unwrap().to_owned();
+    let gone_access = format!("/api/share/{}", gone["token"].as_str().unwrap());
+    ok(
+        a,
+        "",
+        &gone_access,
+        json!({"version":0,"state":{"rows":[{"name":"Ghost","choice":"Tacos"}]}}),
+    )
+    .await;
+    let closed = ok(
+        a,
+        &owner,
+        &format!("/api/apps/{gone_id}/close"),
+        json!({}),
+    )
+    .await;
+    ok(
+        a,
+        &owner,
+        &format!("/api/apps/{gone_id}/delete"),
+        json!({"version":closed["version"],"confirm":"DELETE"}),
+    )
+    .await;
+
+    let found = ok(a, &owner, "/api/search", json!({"query":"tacos"})).await;
+    let hits = found["hits"].as_array().unwrap();
+    let kinds: Vec<&str> = hits.iter().map(|h| h["kind"].as_str().unwrap()).collect();
+    assert!(kinds.contains(&"summary"));
+    assert!(kinds.contains(&"answer"));
+    assert!(kinds.contains(&"row"));
+    for hit in hits {
+        assert_eq!(hit["appId"], id);
+        assert_eq!(hit["appTitle"], "Team lunch poll");
+        assert!(hit["date"].as_i64().is_some());
+        assert!(hit["text"].as_str().is_some_and(|t| !t.is_empty()));
+    }
+    let text = found.to_string();
+    assert!(!text.contains("Deleted tacos poll"));
+    assert!(!text.contains("Ghost"));
+    assert!(!text.contains("Open tacos poll"));
+    assert!(!text.contains("Other tacos poll"));
+    let title_hit = ok(a, &owner, "/api/search", json!({"query":"lunch"})).await;
+    assert!(title_hit["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|h| h["kind"] == "title" && h["appId"] == id));
+    // Guests and other owners get nothing.
+    assert_eq!(
+        call(a, "", "/api/search", json!({"query":"tacos"})).await.0,
+        401
+    );
+    let other_found = ok(a, &other, "/api/search", json!({"query":"tacos"})).await;
+    assert_eq!(other_found["totalHits"], 1);
+    assert_eq!(other_found["hits"][0]["appTitle"], "Other tacos poll");
+    // Asking needs an owner and matching rows, and Nexus is off in tests.
+    assert_eq!(
+        call(a, "", "/api/search/ask", json!({"query":"tacos"})).await.0,
+        401
+    );
+    let none = call(
+        a,
+        &owner,
+        "/api/search/ask",
+        json!({"query":"zzzznomatch"}),
+    )
+    .await;
+    assert_eq!(none.0, 400);
+    assert_eq!(none.1["error"], "No matching results to ask about.");
+    let disabled = call(a, &owner, "/api/search/ask", json!({"query":"tacos"})).await;
+    assert_eq!(disabled.0, 400);
+    assert_eq!(disabled.1["error"], "AI generation is disabled on this server.");
+    assert_eq!(
+        call(a, &owner, "/api/search", json!({"query":"   "})).await.0,
+        400
+    );
+}
+
+#[tokio::test]
 async fn agent_drafts_need_the_separate_permission_and_never_reach_launch() {
     use sha2::{Digest, Sha256};
     let fx = Fixture::new();
