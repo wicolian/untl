@@ -1187,14 +1187,21 @@ async function route(event) {
   // GitHub sends the person back here after an install: a top-level GET from
   // github.com. The Rust handler checks the one-time state against the session.
   const githubReturn = method === "GET" && route === "/api/connections/github/callback";
-  if (!githubReturn && event.headers?.origin && event.headers.origin !== "https://" + host)
+  // Log what a refused browser sent (no IP, no cookies), so a wrong refusal can be traced.
+  const refuse = (why) => {
+    console.log("Untl refused origin", JSON.stringify({ why, host, route, method,
+      origin: event.headers?.origin ?? null, site: event.headers?.["sec-fetch-site"] ?? null,
+      mode: event.headers?.["sec-fetch-mode"] ?? null, agent: String(event.headers?.["user-agent"] || "").slice(0, 160) }));
     return error(403, "Use your workspace address.");
+  };
+  if (!githubReturn && event.headers?.origin && event.headers.origin !== "https://" + host)
+    return refuse("origin");
   if (
     !githubReturn &&
     event.headers?.["sec-fetch-site"] &&
     !["none", "same-origin"].includes(event.headers["sec-fetch-site"])
   )
-    return error(403, "Use your workspace address.");
+    return refuse("site");
   if (
     method === "POST" &&
     !/^application\/json(?:;|$)/i.test(event.headers?.["content-type"] || "")
