@@ -39,6 +39,7 @@ export function ModelMenu({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [up, setUp] = useState(false);
+  const [room, setRoom] = useState<number | undefined>();
   const wrap = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -59,9 +60,7 @@ export function ModelMenu({
       id: "nexus",
       group: "included",
       name: names.nexus,
-      detail: enabled
-        ? "No key needed. Picks a model for each request."
-        : "Not on this workspace.",
+      detail: enabled ? "No key needed" : "Not on this workspace",
       config: { provider: "nexus", model: "", key: "" },
       disabled: !enabled,
     },
@@ -73,7 +72,7 @@ export function ModelMenu({
           id: p,
           group: "keys",
           name: names[p],
-          detail: saved ? saved.model : "No key saved",
+          detail: saved ? saved.model : "",
           config: saved ?? undefined,
           disabled: !saved,
           side: saved ? undefined : "Add key",
@@ -91,9 +90,8 @@ export function ModelMenu({
   function show() {
     const at = rows.findIndex((r) => r.id === current);
     setActive(at >= 0 && !rows[at].disabled ? at : usable[0]);
-    const box = trigger.current?.getBoundingClientRect();
-    // Open upward when the list would not fit below the trigger.
-    setUp(!!box && window.innerHeight - box.bottom < 360 && box.top > window.innerHeight - box.bottom);
+    setUp(false);
+    setRoom(undefined);
     setOpen(true);
   }
   function close(refocus = true) {
@@ -114,7 +112,19 @@ export function ModelMenu({
   }
 
   useLayoutEffect(() => {
-    if (open) list.current?.focus();
+    if (!open || !list.current) return;
+    // Open upward when the list does not fit below and there is more room
+    // above; either way it never runs past the window.
+    const box = list.current.getBoundingClientRect();
+    const at = trigger.current?.getBoundingClientRect();
+    if (at && window.innerWidth > 480) {
+      const below = window.innerHeight - at.bottom - 14;
+      const above = at.top - 14;
+      const flip = box.height > below && above > below;
+      setUp(flip);
+      setRoom(Math.max(160, flip ? above : below));
+    }
+    list.current.focus();
   }, [open]);
   useEffect(() => {
     if (!open) return;
@@ -207,6 +217,7 @@ export function ModelMenu({
           tabIndex={-1}
           aria-activedescendant={optionId(active)}
           className={"ed-models-pop" + (up ? " is-up" : "")}
+          style={room ? { maxHeight: room } : undefined}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") {
               e.preventDefault();

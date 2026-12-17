@@ -34,10 +34,9 @@
   top: auto;
   bottom: calc(100% + 6px);
 }
+/* Focus stays on the list; the active row shows where the keys go. */
 .ed-models-pop:focus-visible {
-  box-shadow:
-    0 12px 32px rgb(0 0 0 / 0.14),
-    0 0 0 2px var(--focus);
+  outline: none;
 }
 .ed-models-heading {
   padding: 6px 8px 4px;
