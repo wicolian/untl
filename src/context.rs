@@ -3,7 +3,7 @@
 use crate::api::{Error, Outcome};
 use crate::model::{label, token};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
@@ -33,7 +33,7 @@ const RESERVED: [&str; 13] = [
     "__lookupGetter__",
 ];
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub id: String,

@@ -66,6 +66,7 @@ function usesHostNexus(method, route, body) {
   if (method !== "POST") return false;
   if (route === "/api/plan" || route === "/api/guide") return true;
   if (/^\/api\/apps\/[0-9a-f]{64}\/(summary|question)$/.test(route)) return true;
+  if (route === "/api/agent/apps") return true;
   if (route === "/api/generate")
     return body.provider === "nexus" && !String(body.key || "").trim();
   return false;
@@ -201,7 +202,16 @@ async function load(scope) {
     }),
   };
 }
-async function save(scope, prior, bytes, expiry, lookups, retirement, archive) {
+async function save(
+  scope,
+  prior,
+  bytes,
+  expiry,
+  lookups,
+  retirement,
+  archive,
+  agentDrafts = false,
+) {
   if (bytes.length > 32000000) return false;
   const packed = gzipSync(bytes, { level: 3 }),
     rev = { S: nonce() },
@@ -243,7 +253,13 @@ async function save(scope, prior, bytes, expiry, lookups, retirement, archive) {
           : id.startsWith("pair:")
             ? Math.floor(Date.now() / 1000) + 600
             : 0;
-    changes.push(put(id, { scope: { S: scope }, ...ttl(expiry || until) }));
+    changes.push(
+      put(id, {
+        scope: { S: scope },
+        ...(id.startsWith("agent:") ? { drafts: { BOOL: agentDrafts } } : {}),
+        ...ttl(expiry || until),
+      }),
+    );
   }
   // No successful launch can lose its cleanup job between two independent writes.
   if (retirement) {
@@ -506,8 +522,16 @@ async function route(event) {
   const agent = event.headers?.authorization?.match(
     /^Bearer (untl_[a-f0-9]{64})$/,
   )?.[1];
-  if (agent && !/^\/api\/standins(?:\/|$)/.test(route))
-    return error(403, "Stand-in access only.");
+  if (
+    agent &&
+    !/^\/api\/(?:standins|agent\/apps|agent\/drafts)(?:\/|$)/.test(route)
+  )
+    return error(403, "Stand-in or agent draft access only.");
+  if (
+    !agent &&
+    /^\/api\/agent\/(?:apps|drafts)(?:\/|$)/.test(route)
+  )
+    return error(401, "Agent token required.");
   const product = event.headers?.authorization?.match(
     /^Bearer (untlview_[a-f0-9]{64})$/,
   )?.[1];
@@ -532,9 +556,18 @@ async function route(event) {
     if (!scope?.startsWith(prefix))
       return error(401, "Invalid or expired product token.");
   } else if (agent) {
-    scope = (await get("agent:" + hash(agent)))?.scope.S;
+    const grant = await get("agent:" + hash(agent));
+    scope = grant?.scope.S;
     if (!scope?.startsWith(prefix))
       return error(401, "Invalid or expired agent token.");
+    if (
+      /^\/api\/agent\/(?:apps|drafts)(?:\/|$)/.test(route) &&
+      grant?.drafts?.BOOL !== true
+    )
+      return error(
+        403,
+        "This agent token cannot draft apps. Create a token with app drafting turned on in Studio.",
+      );
   } else if (start || signup || login) {
     if (demo !== start) return error(403, "Use the correct account type.");
     if (!(await limit(source + ":auth", 30, 600)))
@@ -657,6 +690,9 @@ async function route(event) {
         lookups,
         response.retirement,
         response.archive,
+        route === "/api/agent" &&
+          method === "POST" &&
+          JSON.parse(response.body).drafts === true,
       ))
     )
       return error(
