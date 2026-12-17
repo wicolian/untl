@@ -707,7 +707,7 @@
   font-size: 13px;
   color: var(--quiet);
 }
-.gv-offline {
+.gv .gv-offline {
   display: flex;
   align-items: flex-start;
   gap: 8px;
@@ -720,7 +720,7 @@
   font-size: 13px;
   line-height: 1.45;
 }
-.gv-offline svg {
+.gv .gv-offline svg {
   margin-top: 2px;
   color: var(--accent);
 }

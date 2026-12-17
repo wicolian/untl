@@ -236,6 +236,8 @@ function Review({
   const cardRef = useRef<HTMLHeadingElement>(null);
 
   const current = guest.items.find((i) => i.id === currentId) ?? guest.items[0];
+  const currentIdRef = useRef<string | null>(current?.id ?? null);
+  currentIdRef.current = current?.id ?? null;
   const rubric = guest.rubric;
   const values = current ? (scores[current.id] ?? rubric.map(() => null)) : [];
   const filled = values.filter((v) => v !== null).length;
@@ -244,6 +246,7 @@ function Review({
   const setScore = (i: number, n: number) => {
     if (!current) return;
     setError(null);
+    setSaved(null);
     setScores((prev) => {
       const next = (prev[current.id] ?? rubric.map(() => null)).slice();
       next[i] = n;
@@ -254,46 +257,72 @@ function Review({
   const goTo = (id: string) => {
     setCurrentId(id);
     setError(null);
+    setSaved(null);
     window.requestAnimationFrame(() => {
       cardRef.current?.focus();
       cardRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
     });
   };
 
+  const finishSaved = (
+    next: Guest,
+    itemId: string,
+    title: string,
+    pos: number,
+  ) => {
+    onGuest(next);
+    if (currentIdRef.current !== itemId) return;
+    setSaved(title);
+    setScores((prev) => {
+      const copy = { ...prev };
+      delete copy[itemId];
+      return copy;
+    });
+    const after = guest.items.slice(pos + 1).concat(guest.items.slice(0, pos));
+    const nextItem =
+      after.find((i) => next.items.some((n) => n.id === i.id)) ??
+      next.items[0];
+    setCurrentId(nextItem?.id ?? null);
+    if (nextItem)
+      window.requestAnimationFrame(() => cardRef.current?.focus());
+  };
+
   const submit = async () => {
     if (!current || !ready || busy) return;
     setBusy(true);
     setError(null);
-    const pos = guest.items.findIndex((i) => i.id === current.id);
+    setSaved(null);
+    const submittedId = current.id;
+    const title = current.title;
+    const pos = guest.items.findIndex((i) => i.id === submittedId);
     try {
       const next = await api<Guest>(path, {
-        itemId: current.id,
+        itemId: submittedId,
         scores: values as number[],
       });
-      setSaved(current.title);
-      setScores((prev) => {
-        const copy = { ...prev };
-        delete copy[current.id];
-        return copy;
-      });
-      const after = guest.items
-        .slice(pos + 1)
-        .concat(guest.items.slice(0, pos));
-      const nextItem =
-        after.find((i) => next.items.some((n) => n.id === i.id)) ??
-        next.items[0];
-      setCurrentId(nextItem?.id ?? null);
-      onGuest(next);
-      if (nextItem)
-        window.requestAnimationFrame(() => cardRef.current?.focus());
+      finishSaved(next, submittedId, title, pos);
     } catch (e) {
       const s = statusOf(e);
-      if (s === 410 || s === 404) onFatal(s, messageOf(e));
-      else if (s === 0)
-        setError(
-          "You are offline or the connection dropped. Your scores are still here. Try again when you reconnect.",
-        );
-      else setError(`${messageOf(e)} Your scores are still here. Try again.`);
+      if (s === 409) {
+        try {
+          const latest = await api<Guest>(path);
+          finishSaved(latest, submittedId, title, pos);
+        } catch (again) {
+          const code = statusOf(again);
+          if (code === 410 || code === 404) onFatal(code, messageOf(again));
+          else if (currentIdRef.current === submittedId)
+            setError(
+              "This score was sent, but the page could not refresh. Reload to continue.",
+            );
+        }
+      } else if (s === 410 || s === 404) onFatal(s, messageOf(e));
+      else if (currentIdRef.current === submittedId) {
+        if (s === 0)
+          setError(
+            "You are offline or the connection dropped. Your scores are still here. Try again when you reconnect.",
+          );
+        else setError(`${messageOf(e)} Your scores are still here. Try again.`);
+      }
     } finally {
       setBusy(false);
     }
@@ -491,20 +520,17 @@ function Checkin({
   }, [pending, close]);
 
   const confirm = async () => {
-    if (!pending || busy) return;
+    const item = pending;
+    if (!item || busy) return;
     setBusy(true);
     setError(null);
-    try {
-      const next = await api<Guest>(path, {
-        itemId: pending.id,
-        scores: [],
-      });
+    const finish = (next: Guest) => {
       setRecent((r) =>
         [
           {
-            id: pending.id,
-            title: pending.title,
-            team: pending.team,
+            id: item.id,
+            title: item.title,
+            team: item.team,
             at: Date.now(),
           },
           ...r,
@@ -514,9 +540,24 @@ function Checkin({
       setQ("");
       onGuest(next);
       window.requestAnimationFrame(() => searchRef.current?.focus());
+    };
+    try {
+      const next = await api<Guest>(path, {
+        itemId: item.id,
+        scores: [],
+      });
+      finish(next);
     } catch (e) {
       const s = statusOf(e);
-      if (s === 410 || s === 404) onFatal(s, messageOf(e));
+      if (s === 409) {
+        try {
+          finish(await api<Guest>(path));
+        } catch (again) {
+          const code = statusOf(again);
+          if (code === 410 || code === 404) onFatal(code, messageOf(again));
+          else setError("This check-in was sent, but the page could not refresh.");
+        }
+      } else if (s === 410 || s === 404) onFatal(s, messageOf(e));
       else if (s === 0)
         setError(
           "You are offline or the connection dropped. This check-in is still here. Try again when you reconnect.",
@@ -763,7 +804,15 @@ function Awards({
       onGuest(next);
     } catch (e) {
       const s = statusOf(e);
-      if (s === 410 || s === 404) onFatal(s, messageOf(e));
+      if (s === 409) {
+        try {
+          onGuest(await api<Guest>(path));
+        } catch (again) {
+          const code = statusOf(again);
+          if (code === 410 || code === 404) onFatal(code, messageOf(again));
+          else setError("This award was sent, but the page could not refresh.");
+        }
+      } else if (s === 410 || s === 404) onFatal(s, messageOf(e));
       else if (s === 0)
         setError(
           "You are offline or the connection dropped. Try accepting again when you reconnect.",
