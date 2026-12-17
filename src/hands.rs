@@ -1132,7 +1132,20 @@ async fn connections(State(db): State<Database>, h: HeaderMap, Query(q): Query<H
             (None, true) => String::new(),
         };
         let notes = notes_of(conn, user)?;
+        // Actions the file lets run by themselves; the owner turns each one on here.
+        let automatic: Vec<Value> = if scope == DRAFT {
+            Vec::new()
+        } else {
+            let steps = crate::live::app_steps(conn, &scope)?;
+            app_tools(conn, &scope, &steps)?
+                .actions
+                .iter()
+                .filter(|a| a.auto)
+                .map(|a| json!({"name": a.name, "label": a.label, "on": binding.auto.contains(&a.name)}))
+                .collect()
+        };
         Ok(Json(json!({
+            "automatic": automatic,
             "github": {"status": status, "label": label, "login": link.as_ref().map(|l| l.1.clone()),
                        "account": link.as_ref().map(|l| l.2.clone()), "app": app.is_some()},
             "slack": {"status": if binding.slack_channel.is_empty() { "missing" } else { "connected" }, "label": binding.slack_channel},

@@ -109,6 +109,7 @@ export async function openConnect(scope: string) {
   type State = {
     github: { status: string; label: string; login?: string | null; app: boolean };
     binding: { github?: { mode: string; repo: string } };
+    automatic?: { name: string; label: string; on: boolean }[];
   };
   const [state, notes] = await Promise.all([
     api<State>(`/api/connections?scope=${encodeURIComponent(scope)}`),
@@ -130,6 +131,16 @@ export async function openConnect(scope: string) {
   const text = el("textarea", "font:inherit;min-height:120px;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px");
   text.value = notes.notes;
   text.placeholder = "Customers, how each uses the product, rules for reviews.";
+  // Actions the app file allows to run by themselves stay off until the owner turns them on.
+  const automatic = (state.automatic ?? []).map((a) => {
+    const box = el("input", "");
+    box.type = "checkbox";
+    box.checked = a.on;
+    box.value = a.name;
+    const row = el("label", "display:flex;gap:8px;align-items:center");
+    row.append(box, el("span", "", `${a.label}: post by itself when a review finishes`));
+    return { box, row };
+  });
   const saved = await panel(
     "Connections",
     (body) => {
@@ -152,12 +163,17 @@ export async function openConnect(scope: string) {
       }
       body.append(gh, el("label", "font-weight:600", "Repository"), repo, mode);
       body.append(el("label", "font-weight:600", "Company notes"), text);
+      if (automatic.length) {
+        body.append(el("label", "font-weight:600", "Without asking"));
+        for (const a of automatic) body.append(a.row);
+      }
     },
     "Save",
   );
   if (!saved) return;
   await api(`/api/connections?scope=${encodeURIComponent(scope)}`, {
     github: repo.value.trim() ? { mode: mode.value, repo: repo.value.trim() } : null,
+    auto: automatic.filter((a) => a.box.checked).map((a) => a.box.value),
   });
   await api("/api/connections/notes", { notes: text.value });
 }
