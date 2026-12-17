@@ -6,7 +6,7 @@ Describe a temporary web app. Attach only the records it needs, try it in a prev
 
 ## For judges
 
-Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup is needed; the workspace is random and expires after 24 hours. The host Nexus key is available there with a durable allowance: 5 Nexus Auto generations per demo workspace and 150 Nexus Auto calls per UTC day across all hosted workspaces.
+Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup is needed; the workspace is random and expires after 24 hours. The host Nexus key is available there with a durable allowance: 5 Nexus Auto generations per demo workspace and 150 Nexus Auto calls per UTC day across all hosted workspaces. Signed-up accounts get 20 Nexus Auto calls a day on the hosted server.
 
 The 3-minute path:
 

@@ -40,6 +40,7 @@ const ssm = new SSMClient({ maxAttempts: 2 });
 const NEXUS_PARAMETER = "/untl/nexus-key";
 const DEMO_GENERATIONS = 5;
 const DAILY_NEXUS_CALLS = 150;
+const ACCOUNT_NEXUS_CALLS = 20;
 let nexusKey;
 function readNexusKey() {
   if (!nexusKey)
@@ -69,8 +70,9 @@ function usesHostNexus(method, route, body) {
     return body.provider === "nexus" && !String(body.key || "").trim();
   return false;
 }
-// Reserve one Nexus call atomically: the per-workspace allowance (demo only)
-// and the shared UTC daily ceiling are counted in DynamoDB, never in memory.
+// Reserve one Nexus call atomically: the per-workspace (demo only) or
+// per-account (signed-up only) allowance and the shared UTC daily ceiling are
+// counted in DynamoDB, never in memory.
 async function reserveNexus(scope, demo, expires) {
   const day = new Date().toISOString().slice(0, 10);
   const midnight = Date.UTC(
@@ -97,6 +99,22 @@ async function reserveNexus(scope, demo, expires) {
       },
     });
     labels.push("workspace");
+  } else {
+    items.push({
+      Update: {
+        TableName,
+        Key: key("nexus:account:" + scope + ":" + day),
+        UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+        ConditionExpression:
+          "attribute_not_exists(attempts) OR attempts < :limit",
+        ExpressionAttributeValues: {
+          ":one": { N: "1" },
+          ":limit": { N: String(ACCOUNT_NEXUS_CALLS) },
+          ":ttl": { N: String(Math.floor(midnight / 1000) + 2 * 86400) },
+        },
+      },
+    });
+    labels.push("account");
   }
   items.push({
     Update: {
@@ -567,6 +585,12 @@ async function route(event) {
         429,
         "This demo has used its 5 Nexus Auto generations. Start from a saved skill or template, or add your own model key.",
         "nexus_limit_workspace",
+      );
+    if (blocked === "account")
+      return error(
+        429,
+        "You have used today's 20 Nexus Auto calls. Start from a saved skill or template, or add your own model key.",
+        "nexus_limit_account",
       );
     if (blocked === "day")
       return error(

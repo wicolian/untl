@@ -60,9 +60,10 @@ resource "aws_lambda_function" "studio" {
   reserved_concurrent_executions = 6
   environment {
     variables = {
-      UNTL_WORKSPACES   = aws_dynamodb_table.studio.name
-      UNTL_RETIREMENTS  = aws_dynamodb_table.retirements.name
-      UNTL_GUEST_ORIGIN = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
+      UNTL_WORKSPACES     = aws_dynamodb_table.studio.name
+      UNTL_RETIREMENTS    = aws_dynamodb_table.retirements.name
+      UNTL_GUEST_ORIGIN   = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
+      UNTL_NEXUS_ACCOUNTS = "1"
     }
   }
   depends_on = [aws_iam_role_policy.studio]

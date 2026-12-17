@@ -2,7 +2,7 @@
 // operator against an isolated AWS Emulator stack: the demo allowance lives in
 // DynamoDB, not process memory, and concurrent calls cannot overspend it.
 const assert = require("node:assert/strict");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { test } = require("node:test");
 const { createRequire } = require("node:module");
 const { resolve } = require("node:path");
@@ -34,6 +34,7 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   const key = "untl-nexus-" + randomUUID();
   const day = new Date().toISOString().slice(0, 10);
   const dayKey = { id: { S: "nexus:day:" + day } };
+  const cleanupKeys = [];
   await db.send(new DeleteItemCommand({ TableName: table, Key: dayKey }));
   await ssm.send(
     new PutParameterCommand({
@@ -56,6 +57,8 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   }
   t.after(async () => {
     await db.send(new DeleteItemCommand({ TableName: table, Key: dayKey }));
+    for (const key of cleanupKeys)
+      await db.send(new DeleteItemCommand({ TableName: table, Key: key }));
     await ssm
       .send(new DeleteParameterCommand({ Name: "/untl/nexus-key" }))
       .catch(() => {});
@@ -167,8 +170,19 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   assert.equal(await counters(), 6);
   // Signed-up workspaces keep BYOK behaviour unless the operator opts in.
   const owner = await account("app.untl.fyi");
+  const ownerEmail = randomUUID() + "@example.test";
+  const accountKey = {
+    id: {
+      S:
+        "nexus:account:account:" +
+        createHash("sha256").update(ownerEmail).digest("hex") +
+        ":" +
+        day,
+    },
+  };
+  cleanupKeys.push(accountKey);
   await owner("signup", {
-    email: randomUUID() + "@example.test",
+    email: ownerEmail,
     password: randomUUID(),
     name: "Test",
   });
@@ -190,6 +204,65 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   assert.equal((await attempt(owner)).status, 400);
   assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
   assert.equal(await counters(), 7);
+  // A signed-up account gets 20 Nexus calls per UTC day when the flag is on.
+  for (let i = 2; i <= 20; i++) {
+    const r = await attempt(owner);
+    assert.equal(r.status, 400, `account call ${i} should be attempted`);
+    assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
+  }
+  assert.equal(await counters(), 26);
+  const accountItem = (
+    await db.send(
+      new GetItemCommand({
+        TableName: table,
+        Key: accountKey,
+        ConsistentRead: true,
+      }),
+    )
+  ).Item;
+  assert.equal(accountItem?.attempts?.N, "20");
+  assert.ok(
+    Number(accountItem?.purgeAt?.N) > Math.floor(Date.now() / 1000) + 86400,
+    "the account counter must expire after two days",
+  );
+  const beforeAccountBlocked = calls.length;
+  const accountBlocked = await attempt(owner);
+  assert.equal(accountBlocked.status, 429);
+  assert.equal(accountBlocked.body.code, "nexus_limit_account");
+  assert.match(accountBlocked.body.error, /20 Nexus Auto calls/);
+  assert.equal(
+    calls.length,
+    beforeAccountBlocked,
+    "a limited account request must not run",
+  );
+  assert.equal(await counters(), 26);
+  // A fresh cold start must still see the account's used calls.
+  handler = coldStart();
+  const accountBlockedAgain = await attempt(owner);
+  assert.equal(accountBlockedAgain.status, 429);
+  assert.equal(accountBlockedAgain.body.code, "nexus_limit_account");
+  assert.equal(calls.length, beforeAccountBlocked);
+  assert.equal(await counters(), 26);
+  // Another signed-up account has its own daily allowance.
+  const other = await account("app.untl.fyi");
+  const otherEmail = randomUUID() + "@example.test";
+  cleanupKeys.push({
+    id: {
+      S:
+        "nexus:account:account:" +
+        createHash("sha256").update(otherEmail).digest("hex") +
+        ":" +
+        day,
+    },
+  });
+  await other("signup", {
+    email: otherEmail,
+    password: randomUUID(),
+    name: "Test",
+  });
+  assert.equal((await attempt(other)).status, 400);
+  assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
+  assert.equal(await counters(), 27);
   // The guide is a Nexus call too: it reserves a slot and gets the key.
   const beforeGuide = await counters();
   const guide = await demoB("guide", {
