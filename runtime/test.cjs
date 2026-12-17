@@ -823,6 +823,70 @@ test('release updates the running app, keeps records and refuses a changed serve
   assert.doesNotMatch((await run(http('/a/' + live.token))).headers['content-security-policy'], /frame-ancestors https:/);
 });
 
+test('guests receive only the page and theme from launch and release', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const secretStep = 'SECRET_STEP_INSTRUCTION';
+  const secretAssistant = 'SECRET_ASSISTANT_INSTRUCTION';
+  const secretServer = 'SECRET_SERVER_ACTION';
+  const secretEmbed = 'https://secret-embed.example';
+  const full = (body, step, assistant, server, embed) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Desk</title>
+<script type="application/json" id="untl-app">
+${JSON.stringify({
+    untl: 1,
+    title: 'Desk',
+    theme: { accent: '#1c5a43', background: '#f6f5f2', surface: '#ffffff', text: '#1b1a17', radius: 12, font: 'system' },
+    steps: [{ name: 'triage', label: 'Triage', kind: 'record', auto: false, instruction: step, input: ['title'], output: { note: 'text' } }],
+    aiLimit: 200,
+    assistant: { name: 'Ask', instruction: assistant, suggestions: [], actions: false },
+    embed: { origins: [embed] },
+  }, null, 2)}
+</script>
+</head>
+<body>
+${body}
+<script type="text/plain" id="untl-server">
+${server}
+</script>
+</body>
+</html>`;
+  const server = 'function handle(){ return {state:{},output:{}}; }';
+  const live = liveApp({
+    html: full('<h1>One</h1>', secretStep, secretAssistant, secretServer, secretEmbed),
+    server,
+    steps: [],
+    aiLimit: 200,
+  });
+  const deployed = await run({ op: 'deploy', app: live });
+  assert.equal(deployed.ok, true, JSON.stringify(deployed));
+  const secrets = [secretStep, secretAssistant, secretServer, secretEmbed];
+  const opened = body(await run(liveHttp('/api/share/' + live.token)));
+  for (const secret of secrets) assert.equal(opened.html.includes(secret), false, secret);
+  assert.match(opened.html, /"accent": "#1c5a43"/);
+  assert.equal(opened.html.includes('"steps"'), false);
+  assert.equal(opened.html.includes('"assistant"'), false);
+  assert.equal(opened.html.includes('"embed"'), false);
+  assert.equal(opened.html.includes('untl-server'), false);
+  const records = await run(liveHttp('/api/share/' + live.token + '/records'));
+  for (const secret of secrets) assert.equal(JSON.stringify(records).includes(secret), false, secret);
+  const second = full('<h1>Two</h1>', 'SECRET_STEP_TWO', 'SECRET_ASSISTANT_TWO', 'SECRET_SERVER_TWO', 'https://secret-embed-two.example');
+  const released = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Desk', html: second, server }, steps: [], aiLimit: 200 });
+  assert.equal(released.ok, true, JSON.stringify(released));
+  const view = body(await run(liveHttp('/api/share/' + live.token)));
+  for (const secret of ['SECRET_STEP_TWO', 'SECRET_ASSISTANT_TWO', 'SECRET_SERVER_TWO', 'secret-embed-two'])
+    assert.equal(view.html.includes(secret), false, secret);
+  assert.match(view.html, /"accent": "#1c5a43"/);
+  assert.equal(view.html.includes('<h1>Two</h1>'), true);
+  const after = await run(liveHttp('/api/share/' + live.token + '/records'));
+  assert.equal(JSON.stringify(after).includes('SECRET_'), false);
+});
+
 test('assistant and embed: framing only for listed origins, embed script, assist counters', async () => {
   const store = memoryStore();
   let now = start;

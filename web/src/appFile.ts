@@ -207,8 +207,12 @@ function takeBlock(text: string, open: string): [string, string] | null {
   const after = start + open.length;
   const end = text.indexOf("</script>", after);
   if (end < 0) return null;
+  let before = start;
+  // The settings block sits on its own line after <head>; remove the newline
+  // that put it there so parse and write stay stable.
+  if (open === APP_OPEN && text.slice(0, start).endsWith(">\n")) before = start - 1;
   return [
-    text.slice(0, start) + text.slice(end + "</script>".length),
+    text.slice(0, before) + text.slice(end + "</script>".length),
     text.slice(after, end),
   ];
 }
@@ -338,13 +342,14 @@ function insertAfterHead(html: string, block: string): string {
     const gt = lower.indexOf(">", start);
     if (gt >= 0) {
       const at = gt + 1;
-      return html.slice(0, at) + block + html.slice(at);
+      const rest = html.slice(at);
+      return html.slice(0, at) + "\n" + block + (rest.startsWith("\n") ? "" : "\n") + rest;
     }
   }
   const doctype = lower.indexOf("<!doctype html>");
   if (doctype >= 0) {
     const at = doctype + "<!doctype html>".length;
-    return html.slice(0, at) + "<head>" + block + "</head>" + html.slice(at);
+    return html.slice(0, at) + "<head>\n" + block + "\n</head>" + html.slice(at);
   }
   return block + "\n" + html;
 }

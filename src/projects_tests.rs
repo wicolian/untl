@@ -359,6 +359,154 @@ async fn release_keeps_records_and_refuses_a_changed_server_action() {
 }
 
 #[tokio::test]
+async fn guests_never_receive_private_settings_on_launch_or_release() {
+    fn file_with(
+        title: &str,
+        body: &str,
+        step: &str,
+        assistant: &str,
+        embed: &str,
+        server: &str,
+    ) -> String {
+        appfile::write(&appfile::Parts {
+            title: title.into(),
+            html: format!(
+                "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n</head>\n<body>\n{body}\n</body>\n</html>"
+            ),
+            server: server.into(),
+            steps: json!([{
+                "name": "triage",
+                "label": "Triage",
+                "kind": "record",
+                "auto": false,
+                "instruction": step,
+                "input": ["title"],
+                "output": {"note": "text"}
+            }]),
+            ai_limit: 200,
+            theme: Some(appfile::Theme {
+                accent: "#1c5a43".into(),
+                background: "#f6f5f2".into(),
+                surface: "#ffffff".into(),
+                text: "#1b1a17".into(),
+                radius: 12,
+                font: "system".into(),
+            }),
+            assistant: Some(crate::assist::Assistant {
+                name: "Ask".into(),
+                instruction: assistant.into(),
+                suggestions: vec![],
+                actions: false,
+            }),
+            embed: Some(vec![embed.into()]),
+        })
+    }
+    let step_secret = "SECRET_STEP_INSTRUCTION";
+    let assistant_secret = "SECRET_ASSISTANT_INSTRUCTION";
+    let server_secret = "SECRET_SERVER_ACTION";
+    let embed_secret = "https://secret-embed.example";
+    let with_server = file_with(
+        "Desk",
+        "<h1>Desk</h1>",
+        step_secret,
+        assistant_secret,
+        embed_secret,
+        server_secret,
+    );
+    let parts = appfile::parse(&with_server).unwrap();
+    let guest = appfile::guest_html(&parts);
+    for secret in [step_secret, assistant_secret, server_secret, embed_secret] {
+        assert!(!guest.contains(secret), "{secret} leaked into guest html");
+    }
+    assert!(guest.contains("\"accent\": \"#1c5a43\""));
+    assert!(!guest.contains("\"steps\""));
+    assert!(!guest.contains("\"assistant\""));
+    assert!(!guest.contains("\"embed\""));
+
+    let f = Fixture::new();
+    let owner = signup(&f.app, "privacy").await;
+    // Local launch refuses a server action, so launch without one and check
+    // that the other three settings and the theme behave the same way.
+    let launch_file = file_with(
+        "Desk",
+        "<h1>One</h1>",
+        step_secret,
+        assistant_secret,
+        embed_secret,
+        "",
+    );
+    let app = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({
+            "title": "Desk",
+            "html": "",
+            "file": launch_file,
+            "selection": [],
+            "deadline": now() + 600_000
+        }),
+    )
+    .await;
+    let id = app["id"].as_str().unwrap().to_string();
+    let token = app["token"].as_str().unwrap().to_string();
+    let secrets = |reply: &Value| {
+        let text = reply.to_string();
+        for secret in [step_secret, assistant_secret, server_secret, embed_secret] {
+            assert!(!text.contains(secret), "{secret} leaked into {text}");
+        }
+    };
+    let opened = ok(&f.app, "", &format!("/api/share/{token}"), Value::Null).await;
+    secrets(&opened);
+    let html = opened["html"].as_str().unwrap();
+    assert!(html.contains("\"accent\": \"#1c5a43\""), "{html}");
+    assert!(!html.contains("\"steps\""));
+    assert!(!html.contains("\"assistant\""));
+    assert!(!html.contains("\"embed\""));
+    assert!(!html.contains("untl-server"));
+    let records = ok(&f.app, "", &format!("/api/share/{token}/records"), Value::Null).await;
+    secrets(&records);
+
+    let release_file = file_with(
+        "Desk",
+        "<h1>Two</h1>",
+        "SECRET_STEP_TWO",
+        "SECRET_ASSISTANT_TWO",
+        "https://secret-embed-two.example",
+        "",
+    );
+    let created = ok(
+        &f.app,
+        &owner,
+        "/api/projects",
+        json!({"file": release_file, "message": "Second"}),
+    )
+    .await;
+    let project = created["project"]["id"].as_str().unwrap().to_string();
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{id}/release"),
+        json!({"project": project, "version": 1}),
+    )
+    .await;
+    let opened = ok(&f.app, "", &format!("/api/share/{token}"), Value::Null).await;
+    let text = opened.to_string();
+    for secret in [
+        "SECRET_STEP_TWO",
+        "SECRET_ASSISTANT_TWO",
+        "secret-embed-two",
+    ] {
+        assert!(!text.contains(secret), "{secret} leaked after release");
+    }
+    let html = opened["html"].as_str().unwrap();
+    assert!(html.contains("<h1>Two</h1>"), "{html}");
+    assert!(html.contains("\"accent\": \"#1c5a43\""), "{html}");
+    let records = ok(&f.app, "", &format!("/api/share/{token}/records"), Value::Null).await;
+    assert!(!records.to_string().contains("SECRET_"));
+}
+
+#[tokio::test]
 async fn git_bundle_clones_with_one_commit_per_version() {
     let f = Fixture::new();
     let owner = signup(&f.app, "bundle").await;

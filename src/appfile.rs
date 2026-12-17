@@ -135,8 +135,15 @@ fn take_block(text: &str, open: &str, _id: &str) -> Option<(String, String)> {
     let after = start + open.len();
     let end_rel = text[after..].find("</script>")?;
     let body = text[after..after + end_rel].to_owned();
+    // The settings block sits on its own line after <head>; remove the newline
+    // that put it there so parse and write stay stable.
+    let before = if open == APP_OPEN && text[..start].ends_with(">\n") {
+        start - 1
+    } else {
+        start
+    };
     let mut rest = String::with_capacity(text.len());
-    rest.push_str(&text[..start]);
+    rest.push_str(&text[..before]);
     rest.push_str(&text[after + end_rel + "</script>".len()..]);
     Some((rest, body))
 }
@@ -293,15 +300,19 @@ fn insert_after_head(html: &str, block: &str) -> String {
         && let Some(gt) = lower[start..].find('>')
     {
         let at = start + gt + 1;
-        let mut out = String::with_capacity(html.len() + block.len());
+        let mut out = String::with_capacity(html.len() + block.len() + 2);
         out.push_str(&html[..at]);
+        out.push('\n');
         out.push_str(block);
+        if !html[at..].starts_with('\n') {
+            out.push('\n');
+        }
         out.push_str(&html[at..]);
         return out;
     }
     if let Some(start) = lower.find("<!doctype html>") {
         let at = start + "<!doctype html>".len();
-        return format!("{}<head>{block}</head>{}", &html[..at], &html[at..]);
+        return format!("{}<head>\n{block}\n</head>{}", &html[..at], &html[at..]);
     }
     format!("{block}\n{html}")
 }
@@ -354,6 +365,24 @@ pub fn write(parts: &Parts) -> String {
         html = insert_before_body_end(&html, &server);
     }
     html
+}
+
+/// The HTML a guest receives: the page without settings or server blocks, and
+/// when there is a theme a small settings block with only untl, title and theme.
+pub fn guest_html(parts: &Parts) -> String {
+    let page = strip_blocks(&parts.html);
+    let Some(theme) = &parts.theme else {
+        return page;
+    };
+    let mut settings = Map::new();
+    settings.insert("untl".into(), json!(1));
+    settings.insert("title".into(), json!(parts.title));
+    settings.insert("theme".into(), json!(theme));
+    let pretty = serde_json::to_string_pretty(&Value::Object(settings))
+        .unwrap_or_else(|_| "{}".into())
+        .replace("</script", "<\\/script")
+        .replace("</SCRIPT", "<\\/SCRIPT");
+    insert_after_head(&page, &format!("{APP_OPEN}\n{pretty}\n</script>"))
 }
 
 /// Remove settings and server blocks from existing HTML so a rewritten file

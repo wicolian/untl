@@ -256,6 +256,7 @@ async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Laun
 
 pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Value> {
     let mut canonical_file: Option<String> = None;
+    let mut file_parts: Option<crate::appfile::Parts> = None;
     if let Some(raw) = input.file.clone()
         && !raw.trim().is_empty()
     {
@@ -268,6 +269,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
         input.assistant = parts.assistant.as_ref().map(|a| a.to_value());
         input.embed = parts.embed.as_ref().map(|origins| json!({"origins": origins}));
         canonical_file = Some(crate::appfile::write(&parts));
+        file_parts = Some(parts);
     }
     if input.html.starts_with(
         "<!doctype html><html><body><script type=\"application/json\" id=\"untl-stock-v1\">",
@@ -330,9 +332,11 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
             ))
         })
         .await?;
-    if let Some(file) = &canonical_file {
-        launch["html"] = json!(file);
-    }
+    let guest_file = match &file_parts {
+        Some(parts) => crate::appfile::guest_html(parts),
+        None => crate::appfile::strip_blocks(&input.html),
+    };
+    launch["html"] = json!(guest_file);
     let access_plan = input.access_plan;
     let ident = launch["id"]
         .as_str()
@@ -555,7 +559,26 @@ async fn close(
 pub async fn status(db: &Database, user: i64, id: String, close: bool) -> Outcome<Value> {
     crate::cloud::sync(db, user, &id, close).await?;
     db.transact(move|conn,now|{
-        if close {conn.execute("UPDATE custom_apps SET closed=?1,access=NULL WHERE id=?2 AND owner=?3 AND closed IS NULL", params![now,id,user])?;}
+        if close {
+            let stored: Option<(String, String)> = conn
+                .query_row(
+                    "SELECT html,snapshot FROM custom_apps WHERE id=?1 AND owner=?2 AND closed IS NULL",
+                    params![id, user],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((html, snapshot)) = stored {
+                let html = crate::appfile::strip_blocks(&html);
+                let mut snap: Value = serde_json::from_str(&snapshot).unwrap_or_else(|_| json!({}));
+                if let Some(old) = snap.get("html").and_then(Value::as_str) {
+                    snap["html"] = json!(crate::appfile::strip_blocks(old));
+                }
+                conn.execute(
+                    "UPDATE custom_apps SET closed=?1,access=NULL,html=?2,snapshot=?3 WHERE id=?4 AND owner=?5 AND closed IS NULL",
+                    params![now, html, snap.to_string(), id, user],
+                )?;
+            }
+        }
         Ok(read(conn,Some(user),&id)?.0)
     }).await
 }
@@ -681,13 +704,14 @@ async fn save_skill(State(db): State<Database>, h: HeaderMap, Json(input): Json<
         let user = owner(conn, &h)?;
         let title = input.title.trim();
         label(title)?;
-        generator::check(&input.html)?;
+        let html = crate::appfile::strip_blocks(&input.html);
+        generator::check(&html)?;
         let parsed_steps = crate::steps::parse_optional(input.steps.as_ref())?;
         let id = token();
         // Save only the title and code. Grants, data and results stay with the app.
         conn.execute(
             "INSERT INTO skills(id,owner,title,html,created) VALUES(?,?,?,?,?)",
-            params![id, user, title, input.html, now],
+            params![id, user, title, html, now],
         )?;
         if !input.server.is_empty() {
             if input.server.len() > 32000 {

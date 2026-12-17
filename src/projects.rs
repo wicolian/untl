@@ -36,6 +36,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     )?;
     add_column(conn, "custom_apps", "release", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(conn, "custom_apps", "project", "TEXT")?;
+    add_column(conn, "projects", "live", "INTEGER NOT NULL DEFAULT 0")?;
     Ok(())
 }
 
@@ -102,7 +103,7 @@ fn hash_version(parent: &str, file: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-fn project_row(conn: &Connection, owner_id: i64, id: &str) -> Outcome<Value> {
+pub(crate) fn project_row(conn: &Connection, owner_id: i64, id: &str) -> Outcome<Value> {
     conn.query_row(
         "SELECT id,title,created,updated,bytes,app,release FROM projects WHERE id=?1 AND owner=?2",
         params![id, owner_id],
@@ -143,7 +144,7 @@ fn version_rows(conn: &Connection, id: &str) -> Outcome<Vec<Value>> {
     Ok(rows)
 }
 
-fn insert_version(
+pub(crate) fn insert_version(
     conn: &Connection,
     project: &str,
     file: &str,
@@ -533,9 +534,9 @@ async fn release_app(
             }
             let steps = parts.steps.clone();
             let ai_limit = parts.ai_limit;
-            let canonical = file.clone();
+            let guest = appfile::guest_html(&parts);
             snap["title"] = json!(parts.title);
-            snap["html"] = json!(canonical);
+            snap["html"] = json!(guest);
             snap["server"] = json!(parts.server);
             if let Some(theme) = &parts.theme {
                 snap["theme"] = json!(theme);
@@ -551,7 +552,7 @@ async fn release_app(
             let hosted = crate::cloud::deployment(conn, &ident)?.is_some();
             let patch = json!({
                 "title": parts.title,
-                "html": canonical,
+                "html": guest,
                 "server": parts.server,
                 "theme": parts.theme,
             });
@@ -561,7 +562,7 @@ async fn release_app(
                 None => Value::Null,
             };
             let title = parts.title.clone();
-            let html = canonical;
+            let html = guest;
             let new_snapshot = snap.to_string();
             if !hosted {
                 conn.execute(
@@ -577,8 +578,8 @@ async fn release_app(
                     params![input.project, input.version],
                 )?;
                 conn.execute(
-                    "UPDATE projects SET app=?1,release=?2,updated=?3 WHERE id=?4",
-                    params![ident, release, now, input.project],
+                    "UPDATE projects SET app=?1,release=?2,live=?3,updated=?4 WHERE id=?5",
+                    params![ident, release, input.version, now, input.project],
                 )?;
             }
             Ok((release, hosted, patch, steps, ai_limit, assistant_value, embed_value, new_snapshot, title, html))
@@ -609,8 +610,8 @@ async fn release_app(
                 params![mark_project, version],
             )?;
             conn.execute(
-                "UPDATE projects SET app=?1,release=?2,updated=?3 WHERE id=?4",
-                params![mark_app, release, now, mark_project],
+                "UPDATE projects SET app=?1,release=?2,live=?3,updated=?4 WHERE id=?5",
+                params![mark_app, release, version, now, mark_project],
             )?;
             conn.execute(
                 "UPDATE custom_apps SET title=?1,html=?2,snapshot=?3,release=?4,project=?5 WHERE id=?6",

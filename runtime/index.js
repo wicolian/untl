@@ -10,6 +10,7 @@ const stock = require('./stock');
 const domain = require('./domain');
 const { reduce, preflight } = require('./sandbox');
 const live = require('./live');
+const { guestHtml } = require('./appfile');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 const identity = value => hex(value) && value === value.toLowerCase();
@@ -95,7 +96,7 @@ function deployment(app, now) {
     check(app.customDomain === true && assigned && domain.hostname(app.embedOrigin));
     assigned.state.domain = domain.fresh();
   }
-  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server, counting:counting||undefined, customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections });
+  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections });
   if (counting) {
     // Refuse jobs whose completed ledger could not fit, before opening access.
     const full = structuredClone(assigned.state);
@@ -359,7 +360,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         check(live.LIMITS.aiLimits.includes(raw), 400, 'Choose an AI step limit of 50, 200 or 1000.');
         aiLimit = app.demo === true ? Math.min(raw, 60) : raw;
       }
-      const next = { ...snapshot, title: event.snapshot.title, html: event.snapshot.html, server: newServer };
+      const next = { ...snapshot, title: event.snapshot.title, html: guestHtml(event.snapshot.html), server: newServer };
       if (event.snapshot.theme !== undefined && event.snapshot.theme !== null) next.theme = event.snapshot.theme;
       else delete next.theme;
       delete next.verification;
