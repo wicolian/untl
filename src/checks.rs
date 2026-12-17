@@ -18,7 +18,7 @@ use std::time::Instant;
 
 const MAX_FIELDS: usize = 40;
 const MAX_ROWS: usize = 20;
-const MAX_HTML: usize = 32_000;
+const MAX_HTML: usize = crate::generator::MAX_PAGE_BYTES;
 const MAX_SERVER: usize = 32_000;
 const MAX_STATE_BYTES: usize = 256 * 1024;
 const MAX_ISSUES: usize = 10;
@@ -90,7 +90,7 @@ fn scalar(v: &Value) -> bool {
 
 fn validate(input: &Input) -> Outcome<()> {
     if input.html.len() > MAX_HTML || input.server.len() > MAX_SERVER {
-        return Err(Error::bad("Keep the app source and action under 32 KB each."));
+        return Err(Error::bad("Keep the app source under 300 KB and its action under 32 KB."));
     }
     if input.fields.is_empty() || input.fields.len() > MAX_FIELDS {
         return Err(Error::bad("Send between 1 and 40 approved fields."));

@@ -725,7 +725,7 @@ const LISTEN_EXPR = `(() => {
   return true;
 })()`;
 
-function parseSnapshot(snapshotText) {
+export function parseSnapshot(snapshotText) {
   const lines = snapshotText.split("\n");
   const iframeAt = lines.findIndex((l) => /\[Iframe\b/.test(l) || /^\s*- Iframe /.test(l));
   const indent = (l) => l.length - l.trimStart().length;
@@ -922,7 +922,7 @@ async function hostAlert(session) {
   }
 }
 
-function browserErrors(session) {
+export function browserErrors(session) {
   try {
     const j = agentJson(session, ["errors"]);
     const list = (j.data && j.data.errors) || [];

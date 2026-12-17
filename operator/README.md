@@ -42,6 +42,16 @@ To verify the allowance against an isolated AWS Emulator stack (the same setup a
 node --test "$CHECKOUT/operator/verify-allowance.cjs"
 ```
 
+## App builds in the background
+
+`POST /api/builds` checks the request in the workspace (`--invoke` with `UNTL_BUILD_PREPARE=1`), takes one Nexus allowance unit and one build slot (held for up to 245 seconds), stores the job in two rows that expire after a day (`build:<id>` for progress, `build:<id>:job` for the gzipped request) and invokes the Studio function again with `{"task":"untl.build.v1","id":...}` as an Event. That invocation claims the job with a conditional write, so a repeated event does nothing, runs `untl --build` with the Nexus key in its environment only, copies the steps to the progress row about twice a second, and passes Stop on as SIGTERM. When the builder ends it loads a fresh copy of the workspace, saves the version with `untl --build-save` and retries a lost race. `GET /api/builds/<id>` and `POST /api/builds/<id>/cancel` read only the progress row and need the session that started the build. The function needs `lambda:InvokeFunction` on itself and on `untl-sandbox-v1`, `UNTL_SANDBOX_FUNCTION=untl-sandbox-v1` and a 240-second timeout (`infra/operator.tf`). Without the sandbox the builder makes a one-page app at once.
+
+```sh
+UNTL_LICENSE_FILE=... UNTL_FIREWORKS_KEY=... UNTL_OPERATOR_BIN=target/debug/untl node scripts/check-hosted-build.mjs
+```
+
+It runs three real builds through the handler against a local AWS Emulator and checks who may read and stop a build, a repeated event, a change that keeps another tab's save, Stop, that no row holds the key and that every slot is given back.
+
 ## Builder burst check
 
 `scripts/check-builders.mjs` measures what happens when 1, 5, 10, 20 and 30 people press Generate in the same second, each in their own demo workspace, and then runs a fair-admission check where one crowded signed-up workspace presses Generate 10 times while five demo workspaces each press once. It runs the real hosted operator handler against a throwaway local AWS Emulator and a local fake model server that answers after about 4 seconds. Only the Nexus Generate call is answered by the fake server; every other route uses the built operator binary, so no real model call is made. It prints how many finished, how many got a busy reply, the slowest answer, whether the shared daily counter matches the model calls exactly (no lost or double counts), and that the crowded workspace is capped while the other workspaces still finish. It needs `aws-emulator` on PATH, an operator license file, `runtime/node_modules` and the built operator binary.

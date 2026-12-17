@@ -1,0 +1,221 @@
+//! The promises other code and people rely on: which files a build may touch,
+//! when the loop stops, that a change keeps the files of the last turn, and
+//! that a build belongs to one account. Nexus and the sandbox are stand-ins.
+use super::*;
+use crate::model::token;
+use axum::{
+    body::{Body, to_bytes},
+    http::{HeaderValue, Request, header},
+    response::IntoResponse,
+};
+use std::path::PathBuf;
+use tower::ServiceExt;
+
+const PAGE: &str = "<!doctype html><html><head><title>x</title></head><body><div id=\"root\">BODY</div></body></html>";
+
+/// A Nexus that gives the same tool calls every time and counts its requests.
+async fn nexus(calls: Value) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let seen: Arc<Mutex<Vec<Value>>> = Default::default();
+    let log = seen.clone();
+    let delta: Vec<Value> = calls
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, c)| json!({"index": i, "id": format!("c{i}"), "function": {"name": c[0], "arguments": c[1].to_string()}}))
+        .collect();
+    let reply = format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({"model": "test-model", "choices": [{"delta": {"content": "", "tool_calls": delta}, "finish_reason": "tool_calls"}]}),
+        json!({"model": "test-model", "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "cost": 0.001}}),
+    );
+    let app = Router::new().route(
+        "/",
+        post(move |Json(body): Json<Value>| async move {
+            log.lock().unwrap().push(body);
+            ([(header::CONTENT_TYPE, "text/event-stream")], reply).into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (address, seen)
+}
+
+/// Every build passes and the page carries the text of App.tsx.
+fn passing() -> sandbox::Sandbox {
+    sandbox::Sandbox::Fake(Arc::new(|files| {
+        Ok(sandbox::Reply {
+            ok: true,
+            html: Some(PAGE.replace("BODY", &files["src/App.tsx"].replace(['<', '>'], ""))),
+            ..Default::default()
+        })
+    }))
+}
+
+fn broken() -> sandbox::Sandbox {
+    sandbox::Sandbox::Fake(Arc::new(|_| {
+        Ok(sandbox::Reply {
+            exit_code: 1,
+            diagnostics: vec![sandbox::Diagnostic {
+                file: "src/App.tsx".into(),
+                line: 1,
+                col: 1,
+                message: "TS1005: broken".into(),
+            }],
+            ..Default::default()
+        })
+    }))
+}
+
+struct Fixture {
+    path: PathBuf,
+    db: Database,
+    app: Router,
+}
+impl Fixture {
+    fn new() -> Self {
+        let path = PathBuf::from("target").join(format!("builder-test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        Self { app: crate::api::router(db.clone(), path.with_extension("dist")), db, path }
+    }
+    async fn call(&self, cookie: &str, path: &str, body: Value) -> (u16, Value, String) {
+        let request = if body.is_null() { Request::get(path) } else { Request::post(path) }
+            .header("host", "test.ts.net")
+            .header("origin", "https://test.ts.net")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::COOKIE, cookie)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let reply = self.app.clone().oneshot(request).await.unwrap();
+        let (code, set) = (reply.status().as_u16(), reply.headers().get(header::SET_COOKIE).cloned());
+        let bytes = to_bytes(reply.into_body(), usize::MAX).await.unwrap();
+        let cookie = set.map(|c| c.to_str().unwrap().split(';').next().unwrap().to_owned());
+        (code, serde_json::from_slice(&bytes).unwrap_or_default(), cookie.unwrap_or_default())
+    }
+    async fn signup(&self, name: &str) -> String {
+        let body = json!({"name": name, "email": format!("{name}@example.test"), "password": "test-password"});
+        self.call("", "/api/signup", body).await.2
+    }
+    /// One whole turn, from the request of a person to the saved version.
+    async fn turn(&self, cookie: &str, project: Option<String>, prompt: &str, code: &str) -> (Value, Vec<Value>) {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+        let input = Start { prompt: prompt.into(), selection: vec![], project: project.clone(), fault: String::new() };
+        let prepared = self.db.transact(move |conn, _| prepare(conn, &headers, input)).await.unwrap();
+        let user = prepared.owner;
+        let mut calls = vec![json!(["write_file", {"path": "src/App.tsx", "content": code}])];
+        if project.is_none() {
+            calls.push(json!(["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Thing\",\"steps\":[]}"}]));
+            calls.push(json!(["write_file", {"path": "src/lib/first.ts", "content": "export const first = 1;"}]));
+        }
+        calls.push(json!(["build", {}]));
+        calls.push(json!(["finish", {"summary": format!("Did: {prompt}"), "needs": [{"name": "github", "why": "To read pull requests."}]}]));
+        let (endpoint, seen) = nexus(json!(calls)).await;
+        let ending = work_at(prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &passing()).await;
+        assert!(ending.ok, "{}", ending.message);
+        let saved = store(&self.db, user, project, prompt, ending).await.unwrap_or_else(|e| panic!("{}", e.message()));
+        let asked = seen.lock().unwrap().clone();
+        (saved, asked)
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.path.parent().unwrap());
+    }
+}
+
+const APP: &str = "export default function App() { return <main>One</main>; }";
+
+#[test]
+fn only_the_apps_own_source_files_can_change() {
+    let mut project = files::Project::default();
+    for path in [
+        "src/../package.json", "../x.ts", "/src/App.tsx", "src//App.tsx", "src/./App.tsx", "src\\App.tsx",
+        "package.json", "vite.config.ts", "index.html", "src/run.sh", "src/a\n.ts", "",
+        "src/lib/untl.ts", "src/components/ui/button.tsx", "src/components/ui/new.tsx",
+    ] {
+        assert!(project.write(path, "x").is_err(), "{path:?} was written");
+        assert!(project.delete(path).is_err(), "{path:?} was deleted");
+    }
+    assert!(project.edit("src/lib/untl.ts", "export", "xport").is_err());
+    assert!(project.files.is_empty());
+    project.write("src/App.tsx", "a b a").unwrap();
+    assert!(project.edit("src/App.tsx", "a", "c").is_err(), "an unclear edit must be refused");
+    project.edit("src/App.tsx", "b", "c").unwrap();
+    assert_eq!(project.read("src/App.tsx").unwrap(), "a c a");
+    // Files stored before a rule existed are checked again.
+    let old = Files::from([("src/lib/untl.ts".into(), "x".into()), ("src/App.tsx".into(), "y".into())]);
+    assert_eq!(files::Project::new(old).files.len(), 1);
+}
+
+#[tokio::test]
+async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
+    let (endpoint, seen) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": "broken"}], ["build", {}],
+        ["finish", {"summary": "Done", "needs": []}]
+    ]))
+    .await;
+    let job = agent::Job {
+        prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
+        past: vec![], files: Files::new(), notes: String::new(),
+    };
+    let client = nexus::Nexus::new(&endpoint, "key").unwrap();
+    let steps = agent::Steps::new(Box::new(|_| {}));
+    let ended = agent::run(job, &client, &broken(), steps, Default::default(), 4).await;
+    let Err(failed) = ended else { panic!("a broken build was handed over") };
+    assert_eq!(seen.lock().unwrap().len(), 4);
+    assert_eq!(failed.calls.len(), 4, "every reply is counted, also in a failed build");
+}
+
+#[tokio::test]
+async fn a_change_keeps_the_files_and_a_restore_forgets_what_was_undone() {
+    let f = Fixture::new();
+    let me = f.signup("ann").await;
+    let (one, _) = f.turn(&me, None, "Make the first thing", APP).await;
+    assert_eq!(one["needs"][0]["name"], "github");
+    assert_eq!(one["receipt"]["tokens"], 15);
+    let id = one["project"].as_str().unwrap().to_owned();
+    let (two, asked) = f.turn(&me, Some(id.clone()), "Make it blue", &APP.replace("One", "Zebra")).await;
+    assert_eq!((&two["project"], &two["version"]["n"]), (&json!(id), &json!(2)));
+    let asked = asked[0]["messages"].to_string();
+    assert!(asked.contains("export const first = 1;") && asked.contains("Make the first thing"));
+    let path = format!("/api/projects/{id}");
+    let source = f.call(&me, &format!("{path}/versions/2"), Value::Null).await.1["source"].clone();
+    assert!(source["files"]["src/lib/first.ts"].is_string() && source["files"]["src/App.tsx"].as_str().unwrap().contains("Zebra"));
+
+    assert_eq!(f.call(&me, &format!("{path}/restore"), json!({"n": 1})).await.0, 200);
+    // A theme change in Studio saves the same page again. It is still this project.
+    let restored = f.call(&me, &format!("{path}/versions/3"), Value::Null).await.1;
+    let mut parts = appfile::parse(restored["file"].as_str().unwrap()).unwrap();
+    parts.title = "New name".into();
+    let saved = f.call(&me, &format!("{path}/versions"), json!({"file": appfile::write(&parts), "message": "Draft saved"})).await;
+    assert_eq!(saved.0, 200, "{}", saved.1);
+    let (_, asked) = f.turn(&me, Some(id.clone()), "Make it green", &APP.replace("One", "Yak")).await;
+    let asked = asked[0]["messages"].to_string();
+    assert!(asked.contains("<main>One</main>") && asked.contains("New name") && asked.contains("Make the first thing"));
+    assert!(!asked.contains("Make it blue") && !asked.contains("Zebra"), "an undone turn came back");
+}
+
+#[tokio::test]
+async fn a_build_belongs_to_the_account_that_started_it() {
+    let f = Fixture::new();
+    let (ann, ben) = (f.signup("ann").await, f.signup("ben").await);
+    let (one, _) = f.turn(&ann, None, "Make a thing", APP).await;
+    let build = token();
+    BUILDS.lock().unwrap().insert(build.clone(), Running {
+        owner: 1, at: Instant::now(), started: 1, state: "running", steps: vec![], result: Value::Null,
+        error: String::new(), cancel: Default::default(),
+    });
+    let path = format!("/api/builds/{build}");
+    assert_eq!(f.call(&ann, &path, Value::Null).await.0, 200);
+    for (cookie, code) in [(ben.as_str(), 404), ("", 401)] {
+        assert_eq!(f.call(cookie, &path, Value::Null).await.0, code);
+        assert_eq!(f.call(cookie, &format!("{path}/cancel"), json!({})).await.0, code);
+    }
+    assert!(!with(&build, |b| b.cancel.load(Ordering::Relaxed)).unwrap());
+    BUILDS.lock().unwrap().remove(&build);
+    // Another account's project cannot be read through a build either.
+    let start = json!({"prompt": "Show me", "project": one["project"]});
+    assert_eq!(f.call(&ben, "/api/builds", start).await.0, 404);
+}

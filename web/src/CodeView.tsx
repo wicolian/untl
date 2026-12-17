@@ -1,3 +1,4 @@
+import type { VersionSource } from "./agentBuild";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -32,6 +33,8 @@ export type ProjectVersion = {
   size: number;
   released: boolean;
   live?: boolean;
+  // What the project builder said about this version.
+  said?: VersionSource | null;
 };
 
 type Props = {

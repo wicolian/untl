@@ -1,0 +1,12 @@
+{
+  "prompts": [
+    { "id": "a1", "name": "Pull request reviewer", "prompt": "my greptile has been down, so I want to create a PR reviewing bot which will call my data and Slack messages, review based on which customer and how each customer use, it has to approve or post LGTM. And if something is wrong with the PR, it has to review changes requested too." },
+    { "id": "a2", "name": "Poll", "prompt": "Create a poll for the office book club's next book. Show four titles with live counts, a percentage bar for each, let people switch their pick, and show the leading title." },
+    { "id": "a3", "name": "Booking with seat limits", "prompt": "Make a sign-up page for three pottery workshops next week with 8 seats each. People enter their name and email and pick a workshop. Show seats left, put extra people on a waiting list, and let people cancel their own booking." },
+    { "id": "a4", "name": "Equipment loan", "prompt": "We lend cameras, tripods and microphones to our team. Build an app where people borrow an item with a return date, we see what is out and what is late, and items can be marked returned." },
+    { "id": "a5", "name": "Customer list", "prompt": "Build a simple CRM for my small agency. Add leads with company, contact, deal value and next step, move them between New, Talking, Proposal, Won and Lost, search them, and show the total value of open deals." },
+    { "id": "a6", "name": "Dashboard from data", "dataset": "stock_items", "prompt": "Make a dashboard from the attached stock sheet. Show total items and units, a chart by category, a low stock list with a limit I can change, and let people leave a reorder note on an item." },
+    { "id": "a7", "name": "Form with AI sorting", "prompt": "An IT help form for our office. People describe their problem and where they sit. AI should sort each request by type and urgency and write a one line summary, and the team sees a list they can filter and mark as solved." },
+    { "id": "a8", "name": "Quiz", "prompt": "Make a ten question quiz about world geography for our Friday team call. One question at a time, show right or wrong, then a score screen and a leaderboard of everyone who played." }
+  ]
+}
