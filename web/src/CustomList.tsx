@@ -40,26 +40,45 @@ export default function CustomList({
   open: (id: string) => void;
 }) {
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [links, setLinks] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState("");
   const [copyError, setCopyError] = useState("");
   useEffect(() => {
     let alive = true;
     for (const a of apps) {
-      if (counts[a.id] != null) continue;
-      api<{ count?: number; records?: unknown[] }>(
-        "/api/apps/" + encodeURIComponent(a.id) + "/records",
-      )
-        .then((r) => {
-          if (!alive) return;
-          const n = r.count ?? r.records?.length ?? 0;
-          setCounts((c) => (c[a.id] != null ? c : { ...c, [a.id]: n }));
-        })
-        .catch(() => {});
+      if (counts[a.id] == null)
+        api<{ count?: number; records?: unknown[] }>(
+          "/api/apps/" + encodeURIComponent(a.id) + "/records",
+        )
+          .then((r) => {
+            if (!alive) return;
+            const n = r.count ?? r.records?.length ?? 0;
+            setCounts((c) => (c[a.id] != null ? c : { ...c, [a.id]: n }));
+          })
+          .catch(() => {});
+      if (links[a.id] === undefined)
+        api<{ token?: string; guestOrigin?: string }>(
+          "/api/apps/" + encodeURIComponent(a.id),
+        )
+          .then((app) => {
+            if (!alive) return;
+            const origin = (app.guestOrigin || window.location.origin).replace(
+              /\/+$/,
+              "",
+            );
+            setLinks((l) => ({
+              ...l,
+              [a.id]: app.token ? origin + "/a/" + app.token : "",
+            }));
+          })
+          .catch(() => {
+            if (alive) setLinks((l) => ({ ...l, [a.id]: "" }));
+          });
     }
     return () => {
       alive = false;
     };
-  }, [apps, counts]);
+  }, [apps, counts, links]);
   const rows = useMemo<Row[]>(() => {
     const guided: Row[] = runs.map((r) => ({
       id: r.id,
@@ -89,12 +108,12 @@ export default function CustomList({
   }, [runs, apps, counts]);
   async function copyLink(appId: string) {
     setCopyError("");
+    const url = links[appId];
+    if (!url) {
+      setCopyError("This app has no link. Open the app to share it.");
+      return;
+    }
     try {
-      const app = await api<{ token?: string }>(
-        "/api/apps/" + encodeURIComponent(appId),
-      );
-      if (!app.token) throw Error("This app has no link.");
-      const url = window.location.origin + "/a/" + app.token;
       await navigator.clipboard.writeText(url);
       setCopied(appId);
       setTimeout(() => setCopied((c) => (c === appId ? "" : c)), 1800);
@@ -147,7 +166,7 @@ export default function CustomList({
               </span>
             </button>
             <div className="app-actions">
-              {r.kind === "app" && r.live && (
+              {r.kind === "app" && r.live && links[r.appId!] && (
                 <button
                   className="u-link"
                   onClick={() => void copyLink(r.appId!)}

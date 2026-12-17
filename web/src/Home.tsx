@@ -724,6 +724,12 @@ export function AppsPage({
             </div>
           </div>
         </div>
+        {tools && (
+          <details className="apps-more">
+            <summary>More</summary>
+            {tools}
+          </details>
+        )}
       </section>
     );
   return (

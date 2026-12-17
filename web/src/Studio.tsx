@@ -626,7 +626,7 @@ type Props = {
   refresh: () => Promise<void>;
   context: WorkspaceData;
   config: ProviderConfig;
-  configure: () => void;
+  configure: (keep?: string) => void;
   initialPrompt: string;
   connect: (text: string) => void;
   legacy: () => void;
@@ -1216,7 +1216,7 @@ export function Studio({
       className="studio-provider"
       title={needsKey ? "Choose a provider and model" : config.model || active}
       disabled={!!busy}
-      onClick={configure}
+      onClick={() => configure(prompt)}
     >
       <Sparkles size={15} />
       {providerLabel}
@@ -1451,7 +1451,7 @@ export function Studio({
     ).trim();
     if (!text || busy) return;
     if (!viaNexus && needsKey) {
-      configure();
+      configure(draft ? undefined : prompt);
       return;
     }
     const label =
@@ -2054,11 +2054,9 @@ export function Studio({
           onPath={(path) => {
             if (path === "skills") {
               setLimit("");
-              document
-                .getElementById("studio-skills")
-                ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              onAllTemplates();
             } else if (path === "template") open("layout");
-            else configure();
+            else configure(draft ? undefined : prompt);
           }}
           close={() => setLimit("")}
         />
@@ -2164,13 +2162,7 @@ export function Studio({
                           offer={["skills", "template"]}
                           onPath={(path) => {
                             setGuideLimit("");
-                            if (path === "skills")
-                              document
-                                .getElementById("studio-skills")
-                                ?.scrollIntoView({
-                                  behavior: "smooth",
-                                  block: "start",
-                                });
+                            if (path === "skills") onAllTemplates();
                             else open("layout");
                           }}
                           close={() => setGuideLimit("")}

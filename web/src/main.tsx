@@ -355,7 +355,7 @@ function Workspace({
     if (!t && !key.startsWith("draft-") && !key.startsWith("saved-")) return;
     if (t?.kind === "prompt") {
       preserve(t.prompt ?? "");
-      changeSession((prev) => ({ key: prev.key + 1, autoBuild: true }));
+      changeSession((prev) => ({ key: prev.key + 1 }));
       go("create");
       return;
     }
@@ -864,7 +864,13 @@ function Workspace({
                   <Providers
                     current={config}
                     enabled={!!extra.enabled}
-                    apply={configure}
+                    apply={(c) => {
+                      configure(c);
+                      if (storedPrompt.trim()) {
+                        changeSession((prev) => ({ key: prev.key + 1 }));
+                        go("create");
+                      }
+                    }}
                   />
                 ) : (
                   <p>Opening model keys…</p>
@@ -908,7 +914,10 @@ function Workspace({
                 reuse={session.reuse}
                 again={session.again}
                 config={config}
-                configure={() => go("settings/keys")}
+                configure={(keep) => {
+                  if (typeof keep === "string") preserve(keep);
+                  go("settings/keys");
+                }}
                 initialPrompt={storedPrompt}
                 connect={(text) => {
                   preserve(text);
