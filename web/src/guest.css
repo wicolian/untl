@@ -705,6 +705,30 @@
   flex-direction: column;
   gap: 12px;
 }
+.gv-loading-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.gv .gv-offline {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: -8px 0 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gv .gv-offline svg {
+  margin-top: 2px;
+  color: var(--accent);
+}
 .gv-skeleton i {
   display: block;
   height: 12px;
