@@ -4,13 +4,15 @@ Fix with Nexus sends the broken app HTML and the fault text to `POST /api/genera
 
 ## Method
 
-- 12 stored generated apps from `docs/eval/generator-after.json` were each broken in a different realistic way (script error, dead choice handler, save loses a field, wrong total, sideways overflow at 390, missing state after reload, save never called, runtime error on action, hidden main content, checkbox not saved, wrong difference sign, attached data rows not shown). Six more breaks on six different apps were kept unseen until after the repair instructions were improved.
+- 12 stored generated apps from `docs/eval/generator-after.json` were each broken in a different realistic way (script error, dead choice handler, save loses a field, wrong total, sideways overflow at 390, missing state after reload, save never called, runtime error on action, hidden main content, checkbox not saved, wrong difference sign, attached data rows not shown). Six more breaks on six different apps were unseen only for the first trial run (16 of 18); they were run again in the later trial runs after two case inputs were corrected.
 - Each case in `scripts/eval-repair-cases.json` holds the exact find and replace break, the plain fault text, the target check and feature markers: visible headings, controls and labels from the original app, plus attached data row values where the app uses a dataset.
 - Before repairing, the original app must pass all five generator checks (no JS error, main action works, state saved, state restored after reload, no sideways overflow at 390) and show every feature marker. The broken app must fail its target check.
 - The repaired draft is launched and opened at 390 px wide with agent-browser and checked the same way. A case passes only when all three checks pass: `working` (all five generator checks), `keptFeatures` (every feature marker still shown after reload) and `targetFixed` (the target check passes, or the saved state matches the original app's saved state for the same input ignoring ids and timestamps, or the expected text is shown).
 - Checks version 2. Script: `scripts/eval-repair.mjs`. All runs used local servers with the host Nexus key never printed or stored.
 
 ## Results
+
+The shipped Fix with Nexus repaired 17 of 18 broken apps (11 of 12 and 6 of 6).
 
 | Run | Cases | Passed | Working | Features kept | Target fixed | Median repair (s) | Worst repair (s) | Tokens | Cost (USD) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -22,7 +24,18 @@ The one old-instruction failure was c10 (cafe checklist checkbox change not save
 
 The trial instructions strengthened the repair prompt to name the fault root cause, keep every working feature and control, keep existing dataset names, fix formulas and saved fields together, and return one JSON object with escaped strings and no markdown fences. The exact trial prompt text is in `docs/eval/repair-trial-instructions.txt`; it was applied to the repair branch of `src/generator.rs` in a local build for the trial run and reverted afterwards. The rule was to ship the repair instruction change only if it is clearly better on both sets. The trial passed 12 of 12 on the first set against 11 of 12 old, but tied 6 of 6 on the new set, so the instruction change was not kept and `src/generator.rs` is unchanged.
 
-An earlier exploratory run of the old instructions on the first 12 passed 12 of 12 under checks version 1. Version 2 changed the check details before the published runs: feature markers must be shown in the page text after reload (not only after the action), a case passes only when the original baseline and the broken target validation also passed, `--validate-only` writes to a separate file, the Markdown names the cases file, and repaired HTML is stored. That earlier output file was overwritten by the version 2 rerun and is not published; the published old run passed 11 of 12. Both are stated rather than only the better one.
+### Run history
+
+All runs in time order, including the bad ones. The last two are the published runs.
+
+| Time (IST) | Instructions | Checks version | Passed | What changed from the run before |
+| --- | --- | --- | --- | --- |
+| 15:29 | Old (shipped) | 1 | 11 of 12 | First run. c12 failed: the break removed the only mention of the dataset name, which the repair request does not include. |
+| 15:36 | Trial | 1 | 16 of 18 | Trial instructions; 6 new breaks added, unseen for this first trial run. c12 and n02 failed features kept: c12 still had the old break and n02 had a hidden heading as a feature marker. |
+| 15:38 | Trial | 1 | 2 of 18 | c12 break corrected to a loop bound and n02 feature marker corrected to a visible heading; the server on port 4422 became unreachable after 2 cases and the rest failed with fetch failed. |
+| 15:45 | Trial | 1 | 18 of 18 | Server restarted on port 4425. |
+| 16:11 | Old (shipped) | 2 | 11 of 12 | Old instructions on checks version 2: feature markers must be shown in page text after reload, a case passes only when baseline and broken validation pass, `--validate-only` writes to a separate file, Markdown names the cases file, repaired HTML is stored. Published run; c10 failed. |
+| 16:16 | Trial | 2 | 18 of 18 | Trial instructions again on checks version 2. Published run. |
 
 ## Files
 
@@ -32,7 +45,7 @@ An earlier exploratory run of the old instructions on the first 12 passed 12 of 
 
 ## What this does not show
 
-- One model, one day, local servers. Results move between runs because the model answers differently each time; the 12-case old run moved by one app between runs.
+- One model, one day, local servers. Results move between runs because the model answers differently each time: the old 12-case runs failed c12 at 15:29 and c10 at 16:11.
 - The breaks are hand-written realistic faults, not all faults a person can cause.
 - Repair time is the `POST /api/generate` wall time only, not the person's time or the browser check time.
 - The check for kept features looks for visible text after reload; it does not prove every interaction still works.
