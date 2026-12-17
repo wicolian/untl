@@ -11,6 +11,7 @@ import {
   type CheckResult,
 } from "./appcheck";
 import { documentFor, MAX_INPUT, MAX_STATE } from "./frameBoot";
+import { RecordsController, type FrameRecords } from "./liveRecords";
 import "./check.css";
 import type { SharedState, Snapshot } from "./v2types";
 
@@ -51,6 +52,7 @@ function DocumentFrame({
   onFault,
   check = false,
   onChecked,
+  records,
 }: {
   onFault?: (info: string, message: string) => void;
   html: string;
@@ -67,6 +69,8 @@ function DocumentFrame({
   // frame at 390 px wide while a check is in progress.
   check?: boolean;
   onChecked?: (result: CheckResult) => void;
+  // Records and AI steps bridge. Missing for apps that do not use records.
+  records?: FrameRecords;
 }) {
   const el = useRef<HTMLIFrameElement>(null);
   const save = useRef(onSave);
@@ -77,6 +81,8 @@ function DocumentFrame({
   fault.current = onFault;
   const checked = useRef(onChecked);
   checked.current = onChecked;
+  const recordsCfg = useRef(records);
+  recordsCfg.current = records;
   const checking = useRef(check);
   // True while the check or its automatic repair is in progress.
   const quiet = useRef(check);
@@ -91,6 +97,7 @@ function DocumentFrame({
         links: scope.links,
         state: initial,
         server,
+        records: !!recordsCfg.current,
       },
       check,
     ),
@@ -115,6 +122,7 @@ function DocumentFrame({
         });
       }, CHECK_PARENT_TIMEOUT_MS);
     }
+    let controller: RecordsController | undefined;
     function start(e: MessageEvent) {
       if (
         port ||
@@ -123,7 +131,25 @@ function DocumentFrame({
       )
         return;
       port = e.ports[0];
+      if (recordsCfg.current) {
+        controller = new RecordsController(recordsCfg.current, (message) => {
+          try {
+            port?.postMessage(message);
+          } catch {}
+        });
+        controller.start();
+      }
       port.onmessage = async ({ data: m }) => {
+        if (
+          controller &&
+          m &&
+          typeof m === "object" &&
+          m.kind === "records" &&
+          typeof m.id === "string"
+        ) {
+          controller.handle(m);
+          return;
+        }
         if (m && typeof m === "object" && "check" in m) {
           if (!checking.current) return;
           const result = readCheckResult(m.check, offset);
@@ -215,6 +241,7 @@ function DocumentFrame({
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
       window.removeEventListener("message", start);
+      controller?.stop();
       port?.close();
     };
   }, [src, html, server]);

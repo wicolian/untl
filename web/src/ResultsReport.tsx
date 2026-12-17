@@ -22,6 +22,12 @@ import {
   reportTotals,
 } from "./report";
 import type { AppRun } from "./v2types";
+import {
+  RecordsPanel,
+  loadOwnerRecords,
+  hasRecords,
+  type OwnerRecordsData,
+} from "./RecordsReport";
 import "./report.css";
 
 const date = (ms: number) =>
@@ -40,6 +46,7 @@ export default function ResultsReport({
   nexusEnabled?: boolean;
 }) {
   const [app, setApp] = useState<AppRun>();
+  const [ownerRecords, setOwnerRecords] = useState<OwnerRecordsData | null>(null);
   const results = useResultDownload();
   const [error, fail] = useState("");
   const [summarizing, setSummarizing] = useState(false);
@@ -58,6 +65,19 @@ export default function ResultsReport({
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    let done = false;
+    loadOwnerRecords(id)
+      .then((data) => {
+        if (!done) setOwnerRecords(hasRecords(data) ? data : null);
+      })
+      .catch(() => {
+        if (!done) setOwnerRecords(null);
+      });
+    return () => {
+      done = true;
+    };
+  }, [id]);
   useEffect(() => {
     document.body.classList.add("report-open");
     window.scrollTo(0, 0);
@@ -140,6 +160,47 @@ export default function ResultsReport({
       </div>
     );
   const ended = app.closedAt ?? app.deadline;
+  if (ownerRecords && hasRecords(ownerRecords)) {
+    return (
+      <article className="report report-records">
+        <div className="report-actions">
+          <button className="studio-tool" onClick={back}>
+            <ArrowLeft size={15} />
+            Back to app
+          </button>
+          <span className="report-actions-end">
+            <button className="u-primary" onClick={() => window.print()}>
+              <Printer size={15} />
+              Print or save PDF
+            </button>
+          </span>
+        </div>
+        <header className="report-head">
+          <small>Results report</small>
+          <h1>{app.title}</h1>
+          <dl className="report-dates">
+            <div>
+              <dt>Created</dt>
+              <dd>{date(app.createdAt)}</dd>
+            </div>
+            <div>
+              <dt>{app.closedAt ? "Closed" : "Ends"}</dt>
+              <dd>{date(ended)}</dd>
+            </div>
+            <div>
+              <dt>Status</dt>
+              <dd>{app.closedAt ? "Closed" : "Open"}</dd>
+            </div>
+          </dl>
+        </header>
+        <RecordsPanel
+          data={ownerRecords}
+          aiLimit={app.aiLimit}
+          appTitle={app.title}
+        />
+      </article>
+    );
+  }
   return (
     <article className="report">
       <div className="report-actions">

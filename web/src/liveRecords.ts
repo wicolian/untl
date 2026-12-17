@@ -1,0 +1,452 @@
+import type {
+  LiveRecord,
+  RecordAi,
+  RecordsAi,
+  RecordsPage,
+  RecordsReply,
+  StepDef,
+  StepReport,
+} from "./liveTypes";
+
+export type RecordsRequest = <T>(path: string, body?: unknown) => Promise<T>;
+
+export type FrameRecords =
+  | {
+      mode: "live";
+      token: string;
+      request: RecordsRequest;
+      steps: StepDef[];
+    }
+  | {
+      mode: "preview";
+      steps: StepDef[];
+      preview: (body: Record<string, unknown>) => Promise<{
+        output: Record<string, unknown>;
+        receipt?: { model?: string; tokens?: number; ms?: number };
+      }>;
+    };
+
+type ChildMessage = {
+  id: string;
+  op: "add" | "update" | "run" | "report";
+  fields?: Record<string, unknown>;
+  rid?: string;
+  step?: string;
+};
+
+const POLL_MS = 3000;
+const HIDDEN_POLL_MS = 15000;
+const PAGE_SIZE = 25;
+const MAX_RUNS = 4;
+
+function plainError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error || "");
+  return message || "Could not complete that request. Try again.";
+}
+
+function hashFields(record: LiveRecord, step: StepDef): string {
+  const values = step.input.map((name) =>
+    record.fields[name] === undefined ? null : record.fields[name],
+  );
+  const text = JSON.stringify(values);
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+export class RecordsController {
+  private map = new Map<string, LiveRecord>();
+  private pages = new Map<number, RecordsPage>();
+  private reports: Record<string, StepReport> = {};
+  private ai: RecordsAi = { used: 0, limit: 0, available: true };
+  private steps: StepDef[];
+  private count = 0;
+  private more = false;
+  private loaded = false;
+  private used = false;
+  private mutation = 0;
+  private closed = false;
+  private timer: number | undefined;
+  private active = 0;
+  private queue: (() => void)[] = [];
+  private polling = false;
+  private previewSeq = 0;
+
+  constructor(
+    private cfg: FrameRecords,
+    private send: (message: Record<string, unknown>) => void,
+  ) {
+    this.steps = cfg.steps;
+  }
+
+  start() {
+    if (this.cfg.mode === "preview") {
+      this.loaded = true;
+      this.push();
+      return;
+    }
+    void this.refresh();
+  }
+
+  stop() {
+    this.closed = true;
+    if (this.timer !== undefined) window.clearTimeout(this.timer);
+  }
+
+  private all(): LiveRecord[] {
+    return Array.from(this.map.values());
+  }
+
+  private push() {
+    if (this.closed) return;
+    this.send({
+      push: "records",
+      records: this.all(),
+      reports: this.reports,
+      ai: this.ai,
+    });
+  }
+
+  private reply(id: string, payload: Record<string, unknown>) {
+    if (this.closed) return;
+    this.send({ id, kind: "records", ...payload });
+  }
+
+  handle(message: ChildMessage) {
+    this.used = true;
+    const id = message.id;
+    if (this.cfg.mode === "preview") {
+      void this.handlePreview(message).catch((error) => {
+        this.reply(id, { error: plainError(error) });
+      });
+      return;
+    }
+    if (message.op === "add") {
+      void this.add(id, message.fields || {});
+      return;
+    }
+    if (message.op === "update") {
+      void this.update(id, message.rid || "", message.fields || {});
+      return;
+    }
+    if (message.op === "run") {
+      void this.run(id, message.step || "", message.rid || "");
+      return;
+    }
+    if (message.op === "report") {
+      void this.report(id, message.step || "");
+      return;
+    }
+    this.reply(id, { error: "That record action is not supported." });
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const start = () => {
+        this.active++;
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            this.active--;
+            const next = this.queue.shift();
+            if (next) next();
+          });
+      };
+      if (this.active < MAX_RUNS) start();
+      else this.queue.push(start);
+    });
+  }
+
+  // Preview: records stay in memory; record steps call the preview endpoint.
+  private async handlePreview(message: ChildMessage) {
+    const id = message.id;
+    const cfg = this.cfg as Extract<FrameRecords, { mode: "preview" }>;
+    if (message.op === "add") {
+      const fields = message.fields || {};
+      const record: LiveRecord = {
+        id: "r" + ++this.previewSeq,
+        at: Date.now(),
+        updated: Date.now(),
+        v: 1,
+        fields: JSON.parse(JSON.stringify(fields)),
+        ai: {},
+      };
+      this.map.set(record.id, record);
+      this.loaded = true;
+      this.push();
+      this.reply(id, { record });
+      return;
+    }
+    if (message.op === "update") {
+      const current = this.map.get(message.rid || "");
+      if (!current) throw new Error("That record was not found.");
+      const next: LiveRecord = {
+        ...current,
+        fields: { ...current.fields, ...(message.fields || {}) },
+        updated: Date.now(),
+        v: current.v + 1,
+      };
+      this.map.set(next.id, next);
+      this.push();
+      this.reply(id, { record: next });
+      return;
+    }
+    if (message.op === "run") {
+      const step = this.steps.find((item) => item.name === message.step);
+      if (!step) throw new Error("This app has no step called " + message.step + ".");
+      if (step.kind !== "record") throw new Error("Use report for an all-records step.");
+      const record = this.map.get(message.rid || "");
+      if (!record) throw new Error("That record was not found.");
+      const running: LiveRecord = {
+        ...record,
+        ai: { ...(record.ai || {}), [step.name]: { status: "running" } },
+      };
+      this.map.set(running.id, running);
+      this.push();
+      try {
+        const result = await cfg.preview({
+          steps: cfg.steps,
+          step: step.name,
+          fields: record.fields,
+        });
+        const latest = this.map.get(record.id) || running;
+        const ai: RecordAi = {
+          status: "done",
+          output: result.output || {},
+          model: result.receipt?.model,
+          tokens: result.receipt?.tokens,
+          ms: result.receipt?.ms,
+          forV: hashFields(record, step),
+        };
+        const done: LiveRecord = {
+          ...latest,
+          ai: { ...(latest.ai || {}), [step.name]: ai },
+        };
+        this.map.set(done.id, done);
+        this.push();
+        this.reply(id, { record: done });
+      } catch (error) {
+        const latest = this.map.get(record.id) || running;
+        const failed: LiveRecord = {
+          ...latest,
+          ai: {
+            ...(latest.ai || {}),
+            [step.name]: { status: "failed", error: plainError(error) },
+          },
+        };
+        this.map.set(failed.id, failed);
+        this.push();
+        throw error;
+      }
+      return;
+    }
+    if (message.op === "report") {
+      const step = this.steps.find((item) => item.name === message.step);
+      if (!step) throw new Error("This app has no step called " + message.step + ".");
+      if (step.kind !== "all") throw new Error("Use run for a single-record step.");
+      const records = this.all().map((record) => record.fields);
+      const result = await cfg.preview({
+        steps: cfg.steps,
+        step: step.name,
+        records,
+      });
+      const report: StepReport = {
+        output: result.output || {},
+        at: Date.now(),
+        count: records.length,
+      };
+      this.reports = { ...this.reports, [step.name]: report };
+      this.push();
+      this.reply(id, { report });
+      return;
+    }
+    throw new Error("That record action is not supported.");
+  }
+
+  // Live: the parent talks to the server; the sandbox never sees a URL or token.
+  private liveConfig() {
+    return this.cfg as Extract<FrameRecords, { mode: "live" }>;
+  }
+
+  private base() {
+    return "/api/share/" + encodeURIComponent(this.liveConfig().token) + "/records";
+  }
+
+  private stepPath() {
+    return "/api/steps/" + encodeURIComponent(this.liveConfig().token);
+  }
+
+  private request() {
+    return this.liveConfig().request;
+  }
+
+  private rebuild() {
+    const next = new Map<string, LiveRecord>();
+    const keys = Array.from(this.pages.keys()).sort((a, b) => a - b);
+    for (const key of keys) {
+      const page = this.pages.get(key);
+      if (!page) continue;
+      for (const record of page.records) next.set(record.id, record);
+    }
+    this.map = next;
+  }
+
+  private schedule(immediate = false) {
+    if (this.closed || this.cfg.mode !== "live") return;
+    if (this.timer !== undefined) window.clearTimeout(this.timer);
+    if (!this.used && this.steps.length === 0 && this.count === 0) return;
+    const base = immediate
+      ? 50
+      : typeof document !== "undefined" && document.hidden
+        ? HIDDEN_POLL_MS
+        : POLL_MS;
+    const wait = immediate ? base : base + Math.floor(Math.random() * 1000);
+    this.timer = window.setTimeout(() => {
+      this.timer = undefined;
+      void this.refresh();
+    }, wait);
+  }
+
+  private async refresh() {
+    if (this.closed || this.polling || this.cfg.mode !== "live") return;
+    this.polling = true;
+    const startedMutation = this.mutation;
+    try {
+      const known = Array.from(this.pages.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([page, value]) => page + ":" + value.rev)
+        .join(",");
+      const query = known ? "?known=" + encodeURIComponent(known) : "";
+      const reply = await this.request()<RecordsReply>(this.base() + query);
+      if (this.closed) return;
+      if (startedMutation !== this.mutation) {
+        // A local change happened while this poll was in flight. Ask again so
+        // the page never drops a record we already showed.
+        this.polling = false;
+        this.schedule(true);
+        return;
+      }
+      if (reply && typeof reply === "object") {
+        if (reply.pages && typeof reply.pages === "object") {
+          for (const [key, page] of Object.entries(reply.pages)) {
+            const index = Number(key);
+            if (!Number.isInteger(index) || !page || !Array.isArray(page.records))
+              continue;
+            this.pages.set(index, { rev: Number(page.rev) || 0, records: page.records });
+          }
+          this.rebuild();
+        }
+        if (typeof reply.count === "number") this.count = reply.count;
+        this.more = !!reply.more;
+        if (Array.isArray(reply.steps)) this.steps = reply.steps;
+        if (reply.ai && typeof reply.ai === "object") {
+          this.ai = {
+            used: Number(reply.ai.used) || 0,
+            limit: Number(reply.ai.limit) || this.ai.limit,
+            available: reply.ai.available !== false,
+          };
+        }
+        if (reply.reports && typeof reply.reports === "object")
+          this.reports = reply.reports;
+        this.loaded = true;
+        this.push();
+      }
+    } catch {
+      // A server without records, or a closed link, simply stops polling.
+      if (!this.loaded && this.used) return;
+    } finally {
+      this.polling = false;
+    }
+    if (this.more && !this.closed) {
+      this.schedule(true);
+      return;
+    }
+    this.schedule();
+  }
+
+  private applyRecord(record: LiveRecord) {
+    if (!record || typeof record.id !== "string") return;
+    this.map.set(record.id, record);
+    const keys = Array.from(this.pages.keys()).sort((a, b) => a - b);
+    const last = keys.length ? keys[keys.length - 1] : 0;
+    const page = this.pages.get(last);
+    if (page) {
+      const index = page.records.findIndex((item) => item.id === record.id);
+      if (index >= 0) {
+        const records = page.records.slice();
+        records[index] = record;
+        this.pages.set(last, { ...page, records });
+      }
+    }
+  }
+
+  private async add(id: string, fields: Record<string, unknown>) {
+    try {
+      const reply = await this.request()<{ record: LiveRecord }>(this.base(), {
+        fields,
+      });
+      if (this.closed) return;
+      this.mutation++;
+      this.applyRecord(reply.record);
+      if (typeof reply.record?.at === "number")
+        this.count = Math.max(this.count, this.map.size);
+      this.push();
+      this.reply(id, { record: reply.record });
+      this.schedule(true);
+    } catch (error) {
+      this.reply(id, { error: plainError(error) });
+    }
+  }
+
+  private async update(id: string, rid: string, fields: Record<string, unknown>) {
+    try {
+      const reply = await this.request()<{ record: LiveRecord }>(
+        this.base() + "/" + encodeURIComponent(rid),
+        { fields },
+      );
+      if (this.closed) return;
+      this.mutation++;
+      this.applyRecord(reply.record);
+      this.push();
+      this.reply(id, { record: reply.record });
+      this.schedule(true);
+    } catch (error) {
+      this.reply(id, { error: plainError(error) });
+    }
+  }
+
+  private async run(id: string, step: string, rid: string) {
+    try {
+      const reply = await this.enqueue(() =>
+        this.request()<{ record: LiveRecord }>(this.stepPath(), { step, id: rid }),
+      );
+      if (this.closed) return;
+      this.applyRecord(reply.record);
+      this.push();
+      this.reply(id, { record: reply.record });
+    } catch (error) {
+      this.reply(id, { error: plainError(error) });
+    }
+  }
+
+  private async report(id: string, step: string) {
+    try {
+      const reply = await this.enqueue(() =>
+        this.request()<{ report: StepReport }>(this.stepPath(), { step }),
+      );
+      if (this.closed) return;
+      if (reply.report) {
+        this.reports = { ...this.reports, [step]: reply.report };
+        this.push();
+      }
+      this.reply(id, { report: reply.report });
+    } catch (error) {
+      this.reply(id, { error: plainError(error) });
+    }
+  }
+}
+
+export const RECORD_PAGE_SIZE = PAGE_SIZE;
