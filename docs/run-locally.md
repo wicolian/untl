@@ -38,4 +38,4 @@ The agent client checks run offline with `node --test agent/untl.test.mjs`. The 
 UNTL_LICENSE_FILE=/absolute/path/to/your-license node scripts/check-recovery.mjs
 ```
 
-Set `UNTL_PREVIOUS_REF` to choose the build to roll back to (default `HEAD~1`) and `CARGO_TARGET_DIR` to reuse one build folder. Measured on this box from a clean clone with warm npm and cargo caches: web install and build 11.4 s, cargo build 24.6 s, previous build 17.4 s (64.7 s including clone and runtime install), then 7 checks in 13.2 s.
+Set `UNTL_PREVIOUS_REF` to choose the build to roll back to (default `HEAD~1`) and `CARGO_TARGET_DIR` to reuse one build folder. Measured on this box from a clean clone with warm npm and cargo caches over two runs: web install and build 9.4 to 11.4 s, cargo build 23.0 to 24.6 s, previous build 16.1 to 17.4 s (54.8 to 64.7 s including clone and runtime install), then 7 checks in 11.2 to 13.2 s.
