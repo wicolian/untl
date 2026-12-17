@@ -836,6 +836,7 @@ export function Studio({
   );
   const input = useRef<HTMLTextAreaElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const revisionRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const saved = claimStoredDraft(ownerKey);
     if (!saved || reuse || seed || followUp || again) return;
@@ -1106,7 +1107,13 @@ export function Studio({
         },
         versionLabel,
       );
-      if (!draft || document.activeElement === document.body)
+      if (
+        !translateReturn.current &&
+        (document.activeElement === document.body ||
+          (document.activeElement as HTMLElement | null)?.classList.contains(
+            "studio-progress",
+          ))
+      )
         window.setTimeout(() => titleRef.current?.focus(), 0);
       edit((current) =>
         submittedRevision !== null && current === submittedRevision
@@ -1139,6 +1146,13 @@ export function Studio({
         if (blocked) setLimit(blocked.message);
         else fail((e as Error).message);
       }
+      window.setTimeout(() => {
+        if (translateReturn.current) return;
+        const target = draft
+          ? (revisionRef.current ?? titleRef.current)
+          : input.current;
+        target?.focus();
+      }, 0);
     } finally {
       if (buildController.current === controller)
         buildController.current = null;
@@ -2071,6 +2085,7 @@ export function Studio({
                     }}
                   >
                     <input
+                      ref={revisionRef}
                       aria-label="Request changes"
                       placeholder="Ask for a change…"
                       maxLength={4000}
