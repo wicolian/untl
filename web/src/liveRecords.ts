@@ -74,6 +74,7 @@ export class RecordsController {
   private queue: (() => void)[] = [];
   private polling = false;
   private previewSeq = 0;
+  private lastPush: string | null = null;
 
   constructor(
     private cfg: FrameRecords,
@@ -102,9 +103,13 @@ export class RecordsController {
 
   private push() {
     if (this.closed) return;
+    const records = this.all();
+    const key = JSON.stringify({ records, reports: this.reports, ai: this.ai });
+    if (key === this.lastPush) return;
+    this.lastPush = key;
     this.send({
       push: "records",
-      records: this.all(),
+      records,
       reports: this.reports,
       ai: this.ai,
     });

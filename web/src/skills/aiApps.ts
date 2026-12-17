@@ -218,6 +218,7 @@ var formMsgEl=document.getElementById('form-msg');
 var runBtn=document.getElementById('run-all-btn');
 var stopBtn=document.getElementById('stop-btn');
 var practiceBtn=document.getElementById('practice-btn');
+var reportBtn=document.getElementById('report-btn');
 var form=document.getElementById('request-form');
 
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -236,6 +237,7 @@ function render(){
  progressEl.textContent=progressText;
  runBtn.disabled=running||adding;
  practiceBtn.disabled=adding||running;
+ reportBtn.disabled=adding||running||records.length===0;
  stopBtn.hidden=!running;
  formMsgEl.textContent=formText;
  renderCounts();
@@ -427,6 +429,15 @@ async function runOne(id){
  try{await R.run('triage',id);setFormMsg('Triaged')}catch(e){setFormMsg('AI could not read it: '+e.message)}
 }
 
+async function reportOnly(){
+ if(running||adding)return;
+ if(!records.length){setFormMsg('Add or send a request first.');return}
+ running=true;stopFlag=false;progressText='Writing situation report...';render();
+ try{await R.report('report');progressText='Situation report ready.'}
+ catch(e){progressText='Report failed: '+e.message}
+ running=false;render();
+}
+
 form.addEventListener('submit',async function(ev){
  ev.preventDefault();
  if(submitting)return;
@@ -463,6 +474,7 @@ document.addEventListener('click',function(ev){
  if(act==='practice')addPractice();
  else if(act==='run-all')runAll();
  else if(act==='stop'){stopFlag=true;progressText='Stopping after running requests...';render()}
+ else if(act==='report')reportOnly();
  else if(act==='run')runOne(b.getAttribute('data-id'));
 });
 
@@ -500,6 +512,7 @@ export const reliefHtml = page(
   <button id="practice-btn" type="button" data-act="practice">Add practice data (24)</button>
   <button id="run-all-btn" type="button" class="primary" data-act="run-all">Run AI on all</button>
   <button id="stop-btn" type="button" class="danger" data-act="stop" hidden>Stop</button>
+  <button id="report-btn" type="button" data-act="report">Write situation report</button>
   <span id="run-progress" class="small muted" role="status"></span>
  </div>
  <p class="line">Practice data is made up. AI reads each request and suggests language, need, urgency, a translation and a reply. A person can change any suggestion before acting.</p>
@@ -647,6 +660,7 @@ var formMsgEl=document.getElementById('form-msg');
 var runBtn=document.getElementById('run-all-btn');
 var stopBtn=document.getElementById('stop-btn');
 var practiceBtn=document.getElementById('practice-btn');
+var reportBtn=document.getElementById('report-btn');
 var form=document.getElementById('offer-form');
 
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -703,6 +717,7 @@ function render(){
  progressEl.textContent=progressText;
  runBtn.disabled=running||adding;
  practiceBtn.disabled=adding||running;
+ reportBtn.disabled=adding||running||records.length===0;
  stopBtn.hidden=!running;
  formMsgEl.textContent=formText;
  renderMemo();
@@ -891,6 +906,15 @@ async function runOne(id){
  try{await R.run('extract',id);setFormMsg('Offer read')}catch(e){setFormMsg('AI could not read it: '+e.message)}
 }
 
+async function reportOnly(){
+ if(running||adding)return;
+ if(!records.length){setFormMsg('Add or paste an offer first.');return}
+ running=true;stopFlag=false;progressText='Writing decision memo...';render();
+ try{await R.report('memo');progressText='Decision memo ready.'}
+ catch(e){progressText='Memo failed: '+e.message}
+ running=false;render();
+}
+
 form.addEventListener('submit',async function(ev){
  ev.preventDefault();
  if(submitting)return;
@@ -922,6 +946,7 @@ document.addEventListener('click',function(ev){
  if(act==='practice')addPractice();
  else if(act==='run-all')runAll();
  else if(act==='stop'){stopFlag=true;progressText='Stopping after running offers...';render()}
+ else if(act==='report')reportOnly();
  else if(act==='run')runOne(b.getAttribute('data-id'));
  else if(act==='score'){
   var cell=b.closest('td');if(!cell)return;
@@ -966,6 +991,7 @@ export const bidHtml = page(
   <button id="practice-btn" type="button" data-act="practice">Add practice data (24)</button>
   <button id="run-all-btn" type="button" class="primary" data-act="run-all">Run AI on all</button>
   <button id="stop-btn" type="button" class="danger" data-act="stop" hidden>Stop</button>
+  <button id="report-btn" type="button" data-act="report">Write decision memo</button>
   <span id="run-progress" class="small muted" role="status"></span>
  </div>
  <p class="line">Practice data is made up. AI reads each offer into fields a person can change. Best value is marked by plain code from price and delivery, not by AI.</p>
@@ -1106,6 +1132,7 @@ var formMsgEl=document.getElementById('form-msg');
 var runBtn=document.getElementById('run-all-btn');
 var stopBtn=document.getElementById('stop-btn');
 var practiceBtn=document.getElementById('practice-btn');
+var reportBtn=document.getElementById('report-btn');
 var form=document.getElementById('ticket-form');
 var workerEl=document.getElementById('worker-name');
 
@@ -1142,6 +1169,7 @@ function render(){
  progressEl.textContent=progressText;
  runBtn.disabled=running||adding;
  practiceBtn.disabled=adding||running;
+ reportBtn.disabled=adding||running||records.length===0;
  stopBtn.hidden=!running;
  formMsgEl.textContent=formText;
  renderThemes();
@@ -1370,6 +1398,15 @@ async function runOne(id){
  try{await R.run('triage',id);setFormMsg('Ticket triaged')}catch(e){setFormMsg('AI could not read it: '+e.message)}
 }
 
+async function reportOnly(){
+ if(running||adding)return;
+ if(!records.length){setFormMsg('Add or paste a ticket first.');return}
+ running=true;stopFlag=false;progressText='Writing themes...';render();
+ try{await R.report('themes');progressText='Themes ready.'}
+ catch(e){progressText='Themes failed: '+e.message}
+ running=false;render();
+}
+
 form.addEventListener('submit',async function(ev){
  ev.preventDefault();
  if(submitting)return;
@@ -1404,6 +1441,7 @@ document.addEventListener('click',function(ev){
  if(act==='practice')addPractice();
  else if(act==='run-all')runAll();
  else if(act==='stop'){stopFlag=true;progressText='Stopping after running tickets...';render()}
+ else if(act==='report')reportOnly();
  else if(act==='run')runOne(id);
  else if(act==='save-reply')saveReply(id);
  else if(act==='approve')approveReply(id);
@@ -1444,6 +1482,7 @@ export const supportHtml = page(
   <button id="practice-btn" type="button" data-act="practice">Add practice data (24)</button>
   <button id="run-all-btn" type="button" class="primary" data-act="run-all">Run AI on all</button>
   <button id="stop-btn" type="button" class="danger" data-act="stop" hidden>Stop</button>
+  <button id="report-btn" type="button" data-act="report">Write themes and first fix</button>
   <span id="run-progress" class="small muted" role="status"></span>
  </div>
  <p class="line">Practice data is made up. AI suggests topic, area, severity, sentiment and a reply draft. Edit any suggestion and approve the reply before using it.</p>
