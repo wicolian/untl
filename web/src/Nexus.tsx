@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw, Sparkles } from "lucide-react";
 import { api } from "./api";
 import { plural } from "./plural";
-import { formatCost, receiptLine } from "./receipt";
+import { formatCost, receiptLine, receiptModel } from "./receipt";
 import type { ReceiptsData } from "./v2types";
 import "./nexus.css";
 
@@ -60,8 +60,8 @@ export default function Nexus() {
         <div>
           <h1>Nexus</h1>
           <p>
-            Model calls made in this workspace, newest first. Receipts keep no
-            prompts and no rows.
+            Totals cover the latest 50 receipts in this workspace. A build can
+            include several replies. Receipts contain no prompts or rows.
           </p>
         </div>
         <button
@@ -86,11 +86,11 @@ export default function Nexus() {
         <>
           <div className="nx-totals">
             <div>
-              <small>Calls</small>
-              <strong>{data.totals.calls}</strong>
+              <small>Receipts</small>
+              <strong>{data.receipts.length}</strong>
             </div>
             <div>
-              <small>Tokens</small>
+              <small>Reported tokens</small>
               <strong>{data.totals.tokens.toLocaleString("en-US")}</strong>
               <span className="nx-split">
                 {data.totals.promptTokens.toLocaleString("en-US")} prompt ·{" "}
@@ -100,7 +100,7 @@ export default function Nexus() {
             </div>
             {data.receipts.some((r) => r.costUsd != null) && (
               <div>
-                <small>Cost</small>
+                <small>Reported cost</small>
                 <strong>
                   {formatCost(
                     data.totals.costUsd ??
@@ -110,18 +110,21 @@ export default function Nexus() {
                       ),
                   )}
                 </strong>
-                <span className="nx-split">as reported by providers</span>
+                <span className="nx-split">
+                  {data.receipts.filter((r) => r.costUsd != null).length} of{" "}
+                  {plural(data.receipts.length, "receipt")} priced
+                </span>
               </div>
             )}
             <div className="nx-models-tile">
-              <small>Models used</small>
+              <small>Receipts by final model</small>
               {data.totals.models.length ? (
                 <ul className="nx-models">
                   {data.totals.models.map((m) => (
                     <li key={m.source + ":" + m.model}>
-                      <span>{m.model}</span>
+                      <span>{receiptModel(m.source, m.model)}</span>
                       <span>
-                        {plural(m.calls, "call")}
+                        {plural(m.calls, "receipt")}
                         {m.source === "byok"
                           ? " · your key"
                           : m.source === "operator"
@@ -155,6 +158,12 @@ export default function Nexus() {
                     <span className="nx-when">{when(r.at)}</span>
                   </div>
                   <p className="nx-line">{receiptLine(r)}</p>
+                  {!!r.priorModels?.length && (
+                    <p className="nx-meta">
+                      Earlier {r.priorModels.length === 1 ? "reply" : "replies"}{" "}
+                      from {r.priorModels.map((m) => receiptModel(r.source, m)).join(", ")}
+                    </p>
+                  )}
                   <p className="nx-meta">
                     {r.promptTokens.toLocaleString("en-US")} prompt ·{" "}
                     {r.completionTokens.toLocaleString("en-US")} completion ·{" "}
@@ -166,7 +175,7 @@ export default function Nexus() {
           ) : (
             <div className="zero nx-empty">
               <Sparkles size={26} />
-              <h3>No model calls yet</h3>
+              <h3>No receipts yet</h3>
               <p>
                 Build an app with Nexus Auto and its receipt appears here. Saved
                 skills and templates make no model call.
