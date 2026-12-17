@@ -112,10 +112,11 @@ async function launch(base, cookie, html, title) {
 // run the same submission so the comparison includes the same participant work.
 async function submitOnce(base, launched) {
   const t0 = performance.now();
-  await api(base, `/api/share/${launched.token}`, {
+  const { data } = await api(base, `/api/share/${launched.token}`, {
     method: "POST",
     body: { version: 0, state: { benchmark: { name: "Bench Guest", choice: "morning" } } },
   });
+  if (!data || data.version !== 1) throw new Error("Guest submission was not accepted");
   return performance.now() - t0;
 }
 
@@ -173,8 +174,8 @@ async function main() {
       repeat: i + 1,
       ms: Math.round(ms),
       tokens: data.tokens ?? data.receipt?.tokens ?? null,
-      promptTokens: data.receipt?.promptTokens ?? null,
-      completionTokens: data.receipt?.completionTokens ?? null,
+      promptTokens: data.promptTokens ?? data.receipt?.promptTokens ?? null,
+      completionTokens: data.completionTokens ?? data.receipt?.completionTokens ?? null,
       costUsd: data.receipt?.costUsd ?? null,
       participantActions: 1,
       participantMs: Math.round(participantMs),

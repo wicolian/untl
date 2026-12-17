@@ -34,9 +34,9 @@ An earlier run of the same job and script, before a few small script hardening e
 - Retries are included in the generated time, tokens and cost if they happen (none did in this run), but they are not shown separately in the table. Model failures, rate limits and allowance limits are not part of the measurement. Cost is the `usage.cost` returned on the Nexus receipts at the time of the run, not an invoice, and token counts include prompt and completion tokens.
 - Ten repeats give a rough median and worst case, not a confidence interval. Other prompts, models or providers were not measured.
 
-## Reuse a saved skill with one participant action per run
+## Reuse a saved skill with participant actions per run
 
-A second run on 17 Dec 2026, 3 repeats each way, against a local Untl server with Nexus Auto, using the same prompt and the extended script. Every launched app in both arms got the same one guest submission through its share link (`POST /api/share/{token}`), timed separately as `participantMs` and included in the run time:
+A second run on 17 Dec 2026, 3 repeats each way, against a local Untl server with Nexus Auto, using the same prompt and the extended script. Every launched app in both arms got the same one guest submission through its share link (`POST /api/share/{token}`), timed separately as `participantMs` (the local HTTP round trip for that one submission, not human time in a browser) and included in the run time:
 
 | Repeat | Generated each time: median | Generated each time: worst | Reused as a saved skill: median | Reused as a saved skill: worst |
 | --- | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ A second run on 17 Dec 2026, 3 repeats each way, against a local Untl server wit
 | Total tokens | 6,962 | 7,091 | 0 | 0 |
 | Cost (USD) | $0.006969 | $0.007038 | $0.000000 | $0.000000 |
 | Participant actions | 1 | 1 | 1 | 1 |
-| Participant action time | 13 ms | 14 ms | 12 ms | 13 ms |
+| Guest submission time | 13 ms | 14 ms | 12 ms | 13 ms |
 
 Totals over the 3 repeats: generated 20,612 tokens (7,467 prompt and 13,145 completion) and $0.020798; reused 0 tokens and $0; 3 participant actions in each arm. Saving the skill once took 14 ms and no model call. All 3 generations succeeded (0 retried, model `deepseek-v4p1-flash-1214-ultrafast`), all 3 reused apps launched, and all 6 guest submissions succeeded. The run made 3 model calls in total.
 
