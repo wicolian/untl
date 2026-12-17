@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 
-type Grant = { expires: number | null; token?: string };
+type Grant = { expires: number | null; drafts?: boolean; token?: string };
 export default function AgentAccess() {
   const [grant, set] = useState<Grant>();
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
   const [copied, confirm] = useState(false);
+  const [drafts, setDrafts] = useState(false);
   useEffect(() => {
     api<Grant>("/api/agent")
       .then(set)
@@ -19,9 +20,10 @@ export default function AgentAccess() {
     try {
       const result = await api<Grant>(
         revoke ? "/api/agent/revoke" : "/api/agent",
-        {},
+        revoke ? {} : { drafts },
       );
-      set(revoke ? { expires: null } : result);
+      set(revoke ? { expires: null, drafts: false } : result);
+      if (revoke) setDrafts(false);
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -62,6 +64,11 @@ export default function AgentAccess() {
       {grant?.expires ? (
         <>
           <p>
+            {grant.drafts
+              ? "This token can also draft apps. It cannot launch, share, change access, close or delete them."
+              : "This token can manage stand-ins only. Revoke it to create a token with app drafting."}
+          </p>
+          <p>
             Access ends {new Date(grant.expires).toLocaleString()} or when this
             workspace expires. Revoking disconnects the agent immediately.
           </p>
@@ -75,13 +82,31 @@ export default function AgentAccess() {
         </>
       ) : (
         grant && (
-          <button
-            className="u-primary"
-            disabled={busy}
-            onClick={() => change(false)}
-          >
-            Create 24-hour token
-          </button>
+          <>
+            <label className="slack-agree">
+              <input
+                type="checkbox"
+                checked={drafts}
+                disabled={busy}
+                onChange={(e) => setDrafts(e.target.checked)}
+              />
+              <span>
+                <strong>Let this agent draft apps</strong>
+                <br />
+                It can ask Nexus Auto for a draft, read drafts, list apps and
+                read app results. It cannot launch, share, change access, close
+                or delete. Drafts wait in Studio for you to preview and launch.
+                Drafting uses the same Nexus Auto allowance as Studio.
+              </span>
+            </label>
+            <button
+              className="u-primary"
+              disabled={busy}
+              onClick={() => change(false)}
+            >
+              Create 24-hour token
+            </button>
+          </>
         )
       )}
       {error && (

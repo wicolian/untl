@@ -83,6 +83,7 @@ export type Sketch = {
   model: string;
   tokens: number;
   receipt?: Receipt;
+  agentDraftId?: string;
   // Optional server action: source that defines handle(input, state, data, links).
   server?: string;
 };
@@ -153,9 +154,17 @@ export type SlackStatus = {
   linked: boolean;
 };
 export type SlackPairing = { code: string; expiresAt: number };
+export type AgentDraftSummary = {
+  id: string;
+  title: string;
+  createdAt: number;
+  selection: Selection[];
+  receipt?: Receipt;
+};
 export type WorkspaceData = ContextData & {
   retentionDays?: number;
   apps: AppSummary[];
+  agentDrafts?: AgentDraftSummary[];
   guidance?: boolean;
   enabled: boolean;
   skills: { id: string; title: string; createdAt: number }[];
