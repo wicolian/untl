@@ -207,11 +207,17 @@ pub(crate) async fn complete(
     brief: &str,
     unavailable: &'static str,
 ) -> Outcome<(String, Value, u64)> {
-    let client = Client::builder()
+    let client = match Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(25))
         .build()
-        .map_err(|_| Error::internal())?;
+    {
+        Ok(client) => client,
+        Err(_) => {
+            engine::refund();
+            return Err(Error::internal());
+        }
+    };
     let started = std::time::Instant::now();
     let body = json!({
         "model": "auto",
@@ -222,12 +228,17 @@ pub(crate) async fn complete(
             {"role": "user", "content": brief}
         ]
     });
-    let reply = engine::send_nexus(&client, key, &body)
-        .await
-        .map_err(|failure| match failure {
-            engine::Failure::Busy => Error::bad(engine::BUSY),
-            engine::Failure::Status(_) => Error::bad(unavailable),
-        })?
+    let response = match engine::send_nexus(&client, key, &body).await {
+        Ok(response) => response,
+        Err(failure) => {
+            engine::refund();
+            return Err(match failure {
+                engine::Failure::Busy => Error::bad(engine::BUSY),
+                engine::Failure::Status(_) => Error::bad(unavailable),
+            });
+        }
+    };
+    let reply = response
         .json::<Value>()
         .await
         .map_err(|_| Error::bad(unavailable))?;

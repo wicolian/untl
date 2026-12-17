@@ -1,5 +1,6 @@
 import type { Manifest, Source } from "./types";
 import { parseManifest } from "./manifest";
+import { clipUnits } from "./text";
 
 const MINUTE = 60_000;
 const MAX_DURATION_MINUTES = 365 * 24 * 60;
@@ -66,7 +67,7 @@ const titleFor = (kind: Kind, source: Source): string => {
   const full = `${subject}${suffix}`;
   if (full.length <= MAX_TITLE) return full;
   const room = MAX_TITLE - suffix.length;
-  return `${subject.slice(0, Math.max(1, room)).trimEnd()}${suffix}`;
+  return `${clipUnits(subject, Math.max(1, room)).trimEnd()}${suffix}`;
 };
 
 const placeholders = (kind: Kind, people: number): string[] => {

@@ -1,4 +1,5 @@
 import { plural } from "./plural";
+import { clipUnits } from "./text";
 import { useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, FormEvent } from "react";
 import Papa from "papaparse";
@@ -94,7 +95,7 @@ const norm = (s: string) =>
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
 const clean = (s: string | undefined, max: number) =>
-  (s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+  clipUnits((s ?? "").replace(/\s+/g, " ").trim(), max);
 
 function guessMapping(headers: string[]): Mapping {
   const n = headers.map(norm);
@@ -329,7 +330,7 @@ export default function ImportSource({
     setSubmitError(null);
     try {
       const source = await api<Source>("/api/sources", {
-        name: name.trim().slice(0, 120),
+        name: clipUnits(name.trim(), 120),
         items: result.items,
       });
       onImported(source);
