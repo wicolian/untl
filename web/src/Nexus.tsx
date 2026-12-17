@@ -24,6 +24,7 @@ const kinds: Record<string, string> = {
   guide: "Guide",
   adviser: "Adviser",
   summary: "Results summary",
+  question: "Results question",
 };
 
 export function providerLabel(provider: string) {

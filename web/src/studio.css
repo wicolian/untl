@@ -288,6 +288,53 @@
 .studio-summary-receipt {
   font-variant-numeric: tabular-nums;
 }
+.studio-ask {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.studio-ask-form label {
+  display: block;
+  font: 540 13px/1.3 Geist, sans-serif;
+  color: var(--ink);
+  margin-bottom: 5px;
+}
+.studio-ask-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.studio-ask-row input {
+  flex: 1;
+  min-width: 0;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--body);
+}
+.studio-ask-row .studio-tool {
+  flex-shrink: 0;
+}
+.studio-ask-answers {
+  display: grid;
+  gap: 8px;
+}
+.studio-ask-answers .studio-summary-text strong {
+  font: 520 13px/1.4 Geist, sans-serif;
+  color: var(--ink);
+}
+@media (max-width: 560px) {
+  .studio-ask-row {
+    flex-wrap: wrap;
+  }
+  .studio-ask-row input {
+    flex-basis: 100%;
+  }
+}
 .studio-archive p {
   margin: 9px 0 16px;
 }

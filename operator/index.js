@@ -64,7 +64,7 @@ const hostNexusForAccounts = () => process.env.UNTL_NEXUS_ACCOUNTS === "1";
 function usesHostNexus(method, route, body) {
   if (method !== "POST") return false;
   if (route === "/api/plan" || route === "/api/guide") return true;
-  if (/^\/api\/apps\/[0-9a-f]{64}\/summary$/.test(route)) return true;
+  if (/^\/api\/apps\/[0-9a-f]{64}\/(summary|question)$/.test(route)) return true;
   if (route === "/api/generate")
     return body.provider === "nexus" && !String(body.key || "").trim();
   return false;

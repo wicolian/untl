@@ -104,9 +104,19 @@ export type AppSummaryNote = {
   totalRows: number;
   capped: boolean;
 };
+export type AppQuestionNote = {
+  question: string;
+  answer: string;
+  receipt: Receipt;
+  at: number;
+  rows: number;
+  totalRows: number;
+  capped: boolean;
+};
 export type AppRun = AppSummary &
   Snapshot & {
     summary?: AppSummaryNote;
+    questions?: AppQuestionNote[];
     html: string;
     state: SharedState;
     token?: string;
