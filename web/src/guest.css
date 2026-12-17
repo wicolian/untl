@@ -516,6 +516,11 @@
   font-size: 16px; /* 16px keeps iOS from zooming on focus */
   outline: none;
 }
+.gv-search input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
 .gv-search input::placeholder {
   color: var(--quiet);
 }
@@ -528,8 +533,8 @@
 .gv-clear {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   color: var(--quiet);
 }

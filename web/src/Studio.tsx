@@ -29,6 +29,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import {
@@ -226,10 +227,34 @@ function Modal({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const d = ref.current!;
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     d.showModal();
-    return () => d.close();
+    return () => {
+      try {
+        d.close();
+      } catch {
+        // The dialog may already be detached from the page.
+      }
+      const target = opener.current;
+      window.setTimeout(() => {
+        if (target && target !== document.body && target.isConnected)
+          target.focus();
+        else {
+          const fallback = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".studio-draft .studio-title, .studio-head .u-primary, .studio-head .u-icon, main button",
+            ),
+          ).find((el) => el.getClientRects().length > 0);
+          fallback?.focus();
+        }
+      }, 0);
+    };
   }, []);
   return (
     <dialog
@@ -242,6 +267,7 @@ function Modal({
       aria-label={title}
     >
       <button
+        type="button"
         aria-label="Close"
         disabled={busy}
         className="u-icon u-close"
@@ -614,6 +640,38 @@ export function Studio({
   const [outdated, setOutdated] = useState(false);
   const [translating, translateMenu] = useState(false);
   const translateRef = useRef<HTMLDivElement>(null);
+  const translateBtn = useRef<HTMLButtonElement>(null);
+  const translateReturn = useRef(false);
+  const moveTranslate = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!translating) return;
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    const items = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled)',
+      ),
+    );
+    if (!items.length) return;
+    e.preventDefault();
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? items.length - 1
+          : e.key === "ArrowDown"
+            ? at < 0
+              ? 0
+              : (at + 1) % items.length
+            : at <= 0
+              ? items.length - 1
+              : (at - 1 + items.length) % items.length;
+    items[next]?.focus();
+  };
+  useEffect(() => {
+    if (busy || !translateReturn.current) return;
+    translateReturn.current = false;
+    translateBtn.current?.focus();
+  }, [busy]);
   useEffect(() => {
     if (!translating) return;
     const away = (e: PointerEvent) => {
@@ -621,7 +679,10 @@ export function Studio({
         translateMenu(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") translateMenu(false);
+      if (e.key === "Escape") {
+        translateMenu(false);
+        translateBtn.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", key);
@@ -1511,14 +1572,30 @@ export function Studio({
                   </button>
                 </form>
                 {context.enabled && (
-                  <div className="studio-translate" ref={translateRef}>
+                  <div
+                    className="studio-translate"
+                    ref={translateRef}
+                    onKeyDown={moveTranslate}
+                  >
                     <button
+                      ref={translateBtn}
                       type="button"
                       className="studio-tool"
                       aria-haspopup="menu"
                       aria-expanded={translating}
                       disabled={!!busy}
-                      onClick={() => translateMenu(!translating)}
+                      onClick={() => {
+                        const opening = !translating;
+                        translateMenu(opening);
+                        if (opening)
+                          window.requestAnimationFrame(() =>
+                            translateRef.current
+                              ?.querySelector<HTMLButtonElement>(
+                                '[role="menuitem"]:not(:disabled)',
+                              )
+                              ?.focus(),
+                          );
+                      }}
                     >
                       <Languages size={15} />
                       Translate
@@ -1538,6 +1615,7 @@ export function Studio({
                             disabled={!!busy}
                             onClick={() => {
                               translateMenu(false);
+                              translateReturn.current = true;
                               void build(false, {
                                 text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
                                 nexus: true,
