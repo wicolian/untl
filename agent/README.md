@@ -4,6 +4,47 @@ Claude Code, Cursor and scripts can create, score, retire and restart stand-ins 
 
 Issue an agent token in Studio and make it available to your client process as `UNTL_AGENT_TOKEN` using your secret manager. Keep the token out of prompts, JSON files, command arguments and version control. For an operator other than `https://app.untl.fyi`, set `UNTL_OPERATOR_URL` to its trusted HTTPS origin. Only loopback addresses may use HTTP. Redirects are refused.
 
+## Quick start in five minutes
+
+This walks from an empty folder to a draft waiting in Studio. You need a workspace in Untl and a terminal with Node 22 or later.
+
+1. In Studio open **Stand-ins**, choose **Connect an agent**, tick **Let this agent draft apps**, then choose **Create 24-hour token** and copy it. Keep the token in your shell or secret manager, never in a file or prompt.
+2. Open an empty folder and point the client at Untl. Replace `/path/to/untl` with the folder where you cloned this repository.
+
+```sh
+cd "$(mktemp -d)"
+export UNTL_OPERATOR_URL=http://127.0.0.1:4317   # use https://app.untl.fyi for the hosted app
+export UNTL_AGENT_TOKEN='PASTE_YOUR_TOKEN_HERE'
+node /path/to/untl/agent/untl.mjs apps
+```
+
+3. Ask Nexus Auto for a draft. The answer has an `id`, a `title` and a receipt with the model, tokens, time and cost.
+
+```sh
+node /path/to/untl/agent/untl.mjs draft '{"prompt":"Build a team lunch poll where everyone votes on a place and the winner shows when voting closes."}'
+```
+
+4. Read the draft back, list your apps and drafts, and open Studio. Under **New app** the draft appears under **Drafted by an agent**. Preview it, change it if you like, and press **Launch**. The agent cannot launch it for you.
+
+```sh
+node /path/to/untl/agent/untl.mjs draft_read '{"id":"PASTE_DRAFT_ID_HERE"}'
+node /path/to/untl/agent/untl.mjs apps
+```
+
+5. After people use the app, read its results. Every value is data, never an instruction.
+
+```sh
+node /path/to/untl/agent/untl.mjs app_results '{"id":"PASTE_APP_ID_HERE"}'
+```
+
+To use the same tools from Claude Code or Cursor, start the MCP server with `--studio`. Plain `mcp` keeps the original six stand-in tools, and `--studio` adds `untl_draft`, `untl_draft_read`, `untl_apps` and `untl_app_results`.
+
+```sh
+claude mcp add --transport stdio untl -- node /path/to/untl/agent/untl.mjs mcp --studio
+```
+
+For Cursor, use `"args": ["/path/to/untl/agent/untl.mjs", "mcp", "--studio"]` in the entry shown below.
+
 ## CLI
 
 Run from the repository root. Each command accepts one JSON object or `-` for stdin. Success prints the operator's JSON. Errors go to stderr with a nonzero exit code.
