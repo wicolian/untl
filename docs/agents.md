@@ -14,6 +14,8 @@ The account can have one active stand-in per slot. The slot is a name, not permi
 
 **Comparison and decision.** After a recorded run, **Comparison and decision** shows coverage, misses, human corrections, time per run, model calls, cost and the runs behind each number, with Unknown where there is no baseline. Mark a run as corrected in **Record event**. Type the vendor cost per run to see savings over completed runs; savings use only costs you typed and are a decision aid, not revenue. **Keep stand-in** and **Keep the tool** record the owner's choice and never cancel or close anything.
 
+**Tool shadow and frozen rules.** After a compared run, **Tool shadow and frozen rules** infers which repositories and event kinds the stand-in was observed to cover from the reviewed sample (runs marked Matched or Different), with counts only; accepted webhook kinds with no reviewed run show Not observed. A step can be frozen as a versioned rule that replays without a model call only when the sample proves it needs none: at least two reviewed runs, one identical outcome, zero model calls and zero tokens. The rule stores counts and an outcome fingerprint, never the text. Model calls before and after are shown, and the worker context names a frozen rule for matching events.
+
 ## Draft apps from an agent
 
 Drafting is a separate permission. In Studio open **Stand-ins**, choose **Connect an agent**, tick **Let this agent draft apps**, then choose **Create 24-hour token**. The permission is off by default. Tokens created before the permission existed never gain it; revoke the old token to replace it. Keep the token out of prompts, JSON files, command arguments and version control.

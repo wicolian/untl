@@ -63,7 +63,7 @@ pub(super) struct Work {
     pub(super) event_id: String,
     instruction: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    kind: Option<String>,
+    pub(super) kind: Option<String>,
     created_at: i64,
     pub(super) status: &'static str,
     attempts: i64,
@@ -120,6 +120,11 @@ fn item(conn: &Connection, s: &Standin, now: i64, event: &str) -> Outcome<Work> 
     entries(conn, s, now, Some(event))?
         .pop()
         .ok_or_else(Error::missing)
+}
+#[cfg(test)]
+pub(crate) fn worker_context(conn: &Connection, s: &Standin, event: &str) -> Outcome<Value> {
+    let work = item(conn, s, 0, event)?;
+    journal::context(conn, s, &work)
 }
 // A delivery waiting for evidence keeps one slot even if the worker exits.
 // Count distinct events, not attempts. The same event can reclaim its slot.
