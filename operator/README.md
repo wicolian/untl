@@ -42,6 +42,17 @@ To verify the allowance against an isolated AWS Emulator stack (the same setup a
 node --test "$CHECKOUT/operator/verify-allowance.cjs"
 ```
 
+## Demo smoke test
+
+`scripts/smoke-demo.mjs` runs the judge path against a server through the HTTP API: it starts a demo workspace, generates an app with Nexus Auto, checks the receipt fields, launches the app with an end time, saves one participant answer through the participant link, closes the app and checks that the participant link reports it closed. It prints one line per step with the time taken and exits non-zero on the first failure. It needs Node 22 or newer and no extra packages.
+
+```sh
+node scripts/smoke-demo.mjs
+node scripts/smoke-demo.mjs http://127.0.0.1:4317
+```
+
+The base URL defaults to `https://demo.untl.fyi`. Each run creates a 24-hour demo workspace and uses one Nexus Auto generation, so it counts against the demo allowance. Against the hosted demo the participant calls go to the guest origin returned by the launch response.
+
 ## Idle closeout
 
 Access ends at the deadline even when no browser is open. New hosted Studio launches and private Slack approvals write a retirement job in the same transaction as the workspace update. The queue holds only the opaque workspace key, deployment ID and due time. A single EventBridge rule invokes the operator every minute. The scheduler has permission to invoke that function only. There is no public retirement endpoint.
