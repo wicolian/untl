@@ -3,7 +3,7 @@
 // validated and never shown as markup.
 import { clipUnits } from "./text";
 
-export type CheckProblem = "error" | "rejection" | "empty" | "overflow";
+export type CheckProblem = "error" | "rejection" | "empty" | "overflow" | "startupSave";
 
 export type CheckFailure = {
   problem: CheckProblem;
@@ -20,7 +20,7 @@ export const CHECK_MAX_MS = 5000;
 export const CHECK_PARENT_TIMEOUT_MS =
   CHECK_MAX_MS + CHECK_EMPTY_WAIT_MS + 1500;
 const MAX_MEASURE = 100000;
-const PROBLEMS: CheckProblem[] = ["error", "rejection", "empty", "overflow"];
+const PROBLEMS: CheckProblem[] = ["error", "rejection", "empty", "overflow", "startupSave"];
 const ERROR_KINDS = [
   "TypeError",
   "ReferenceError",
@@ -61,6 +61,13 @@ export function failureFor(input: {
   viewport?: number;
 }): CheckFailure {
   const message = plain(input.message);
+  if (input.problem === "startupSave") {
+    return {
+      problem: "startupSave",
+      message: "Opening this app can change saved results.",
+      info: "Startup write: the page called untl.save or untl.run before any user action. Shared state may also be identifying every visitor as the same person.",
+    };
+  }
   if (input.problem === "error") {
     const kind = ERROR_KINDS.includes(input.kind as string)
       ? (input.kind as string)
@@ -195,6 +202,7 @@ export function decideCheck(
 }
 
 const SEVERITY: Record<CheckProblem, number> = {
+  startupSave: 3,
   overflow: 1,
   empty: 2,
   error: 3,
@@ -209,6 +217,7 @@ export function pickBetter(first: CheckFailure, second: CheckFailure) {
 }
 
 export function describeFailure(failure: CheckFailure) {
+  if (failure.problem === "startupSave") return "an automatic save on opening";
   if (failure.problem === "error")
     return failure.message
       ? "a script error: " + failure.message
