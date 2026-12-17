@@ -1156,7 +1156,6 @@ async fn agent_drafts_need_the_separate_permission_and_never_reach_launch() {
         404
     );
 }
-
 #[tokio::test]
 async fn agent_results_keep_prompt_text_as_data_and_revoked_tokens_stop_at_once() {
     let fx = Fixture::new();

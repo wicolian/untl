@@ -47,6 +47,7 @@ import {
   Download,
   ExternalLink,
   FileCode2,
+  FileText,
   Languages,
   Layers3,
   ClipboardCheck,
@@ -69,6 +70,7 @@ import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
+import { oversizedTables } from "./report";
 import type {
   AppRun,
   AppSummary,
@@ -2632,6 +2634,12 @@ export function CustomApp({
               <Layers3 />
               Reuse app
             </button>
+            {(tables.length > 0 || oversizedTables(app.state) > 0) && (
+              <a className="studio-tool" href={"#report/" + app.id}>
+                <FileText size={15} />
+                Results report
+              </a>
+            )}
             <SaveSkill app={app} refresh={refresh} />
             <button
               className="studio-tool"
