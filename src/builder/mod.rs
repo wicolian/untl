@@ -211,8 +211,7 @@ fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> 
             }
         }
         past.reverse();
-        // A restored version repeats the turn it came from.
-        past.dedup_by(|a, b| a.request == b.request && a.summary == b.summary);
+        past = still_true(past);
         match last {
             Some((file, false)) if files.is_empty() && file.contains(agent::MARK) => {
                 return Err(Error::bad(
@@ -238,6 +237,19 @@ fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> 
         ));
     }
     Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes })
+}
+
+/// A restored version repeats the turn it came from. The turns in between were
+/// undone, so the agent must not see them and build them again.
+fn still_true(turns: Vec<Turn>) -> Vec<Turn> {
+    let mut kept: Vec<Turn> = Vec::new();
+    for turn in turns {
+        if let Some(at) = kept.iter().position(|t| t.request == turn.request && t.summary == turn.summary) {
+            kept.truncate(at);
+        }
+        kept.push(turn);
+    }
+    kept
 }
 
 fn connections() -> String {
