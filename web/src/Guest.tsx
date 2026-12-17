@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Search,
   UserCheck,
+  WifiOff,
   X,
 } from "lucide-react";
 import { api } from "./api";
@@ -64,6 +65,23 @@ const dueFmt = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
   minute: "2-digit",
 });
+
+function useOnline() {
+  const [online, setOnline] = useState(
+    () => typeof navigator === "undefined" || navigator.onLine !== false,
+  );
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
+  }, []);
+  return online;
+}
 
 function useNow(intervalMs = 30000) {
   const [now, setNow] = useState(() => Date.now());
@@ -271,6 +289,10 @@ function Review({
     } catch (e) {
       const s = statusOf(e);
       if (s === 410 || s === 404) onFatal(s, messageOf(e));
+      else if (s === 0)
+        setError(
+          "You are offline or the connection dropped. Your scores are still here. Try again when you reconnect.",
+        );
       else setError(`${messageOf(e)} Your scores are still here. Try again.`);
     } finally {
       setBusy(false);
@@ -398,9 +420,11 @@ function Review({
             )}
             {busy
               ? "Saving"
-              : others.length === 0
-                ? "Submit final scores"
-                : "Submit scores"}
+              : error
+                ? "Try again"
+                : others.length === 0
+                  ? "Submit final scores"
+                  : "Submit scores"}
           </button>
         </div>
       </div>
@@ -493,7 +517,11 @@ function Checkin({
     } catch (e) {
       const s = statusOf(e);
       if (s === 410 || s === 404) onFatal(s, messageOf(e));
-      else setError(messageOf(e));
+      else if (s === 0)
+        setError(
+          "You are offline or the connection dropped. This check-in is still here. Try again when you reconnect.",
+        );
+      else setError(`${messageOf(e)} This check-in is still here. Try again.`);
     } finally {
       setBusy(false);
     }
@@ -661,7 +689,7 @@ function Checkin({
                 ) : (
                   <UserCheck aria-hidden="true" />
                 )}
-                {busy ? "Checking in" : "Check in"}
+                {busy ? "Checking in" : error ? "Try again" : "Check in"}
               </button>
             </div>
           </div>
@@ -736,6 +764,10 @@ function Awards({
     } catch (e) {
       const s = statusOf(e);
       if (s === 410 || s === 404) onFatal(s, messageOf(e));
+      else if (s === 0)
+        setError(
+          "You are offline or the connection dropped. Try accepting again when you reconnect.",
+        );
       else setError(messageOf(e));
     } finally {
       setBusy(false);
@@ -802,7 +834,7 @@ function Awards({
               ) : (
                 <Check aria-hidden="true" />
               )}
-              {busy ? "Accepting" : "Accept award"}
+              {busy ? "Accepting" : error ? "Try again" : "Accept award"}
             </button>
           )}
         </div>
@@ -844,6 +876,7 @@ function Done({ guest }: { guest: Guest }) {
 export default function GuestView({ token }: { token: string }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [kept, setKept] = useState<Item | null>(null);
+  const online = useOnline();
 
   const fetchGuest = useCallback(async () => {
     setLoad({ state: "loading" });
@@ -877,7 +910,10 @@ export default function GuestView({ token }: { token: string }) {
   if (load.state === "loading") {
     body = (
       <div className="gv-skeleton" aria-busy="true" aria-live="polite">
-        <span className="gv-sr">Loading your link</span>
+        <p className="gv-loading-text">
+          <LoaderCircle className="gv-spin" aria-hidden="true" />
+          Opening your link…
+        </p>
         <i style={{ width: "28%" }} />
         <i className="is-big" style={{ width: "72%" }} />
         <i style={{ width: "100%" }} />
@@ -929,7 +965,9 @@ export default function GuestView({ token }: { token: string }) {
         >
           <p>
             {load.status === 0
-              ? "Check your connection, then try again."
+              ? online
+                ? "Check your connection, then try again."
+                : "You are offline. Reconnect, then try again."
               : load.message}
           </p>
         </Notice>
@@ -960,6 +998,13 @@ export default function GuestView({ token }: { token: string }) {
       <div className={"gv" + (wide ? " is-wide" : "")}>
         <div className="gv-page">
           <Top guest={guest && guest.kind !== "awards" ? guest : undefined} />
+          {!online ? (
+            <p className="gv-offline" role="status">
+              <WifiOff aria-hidden="true" />
+              You are offline. Your work stays on this page; saves will work
+              when you reconnect.
+            </p>
+          ) : null}
           <main className="gv-main">{body}</main>
           <footer className="gv-foot gv-noprint">
             <span>Personal link for one person. Please do not share it.</span>
