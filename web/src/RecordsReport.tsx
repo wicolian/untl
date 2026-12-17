@@ -46,7 +46,7 @@ export async function loadOwnerRecords(
       cost: Number(ai.cost ?? ai.costUsd) || 0,
       failed: Number(ai.failed) || 0,
     },
-    limit: Number(raw?.limit ?? ai.limit) || undefined,
+    limit: Number(ai.limit ?? raw?.limit) || undefined,
   };
 }
 

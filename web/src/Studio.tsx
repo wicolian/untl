@@ -1617,7 +1617,9 @@ export function Studio({
         ...(draft.steps?.length
           ? {
               steps: draft.steps,
-              aiLimit: location.hostname === "demo.untl.fyi" ? 60 : aiLimit,
+              ...(location.hostname === "demo.untl.fyi"
+                ? {}
+                : { aiLimit }),
             }
           : {}),
         deadline: +new Date(deadline),
