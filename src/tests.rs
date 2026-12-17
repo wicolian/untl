@@ -2477,11 +2477,16 @@ async fn live_requests_bind_owner_parameters_deadline_budget_and_need_review_on_
     assert_eq!(pending["live"][0]["query"], "Pipeline");
     assert_eq!(pending["live"][0]["rowBudget"], 2);
     assert!(!pending.to_string().contains("SELECT"));
-    // More rows than the row budget are refused.
+    // More rows than the row budget fail that request without breaking the sync.
     let over = sync(app, key, json!({"rows":[],"revision":"one","ackOnly":true,
         "live":[{"id":req,"rows":[{"id":"a","stage":"demo"},{"id":"b","stage":"demo"},{"id":"c","stage":"demo"}],"durationMs":5}]})).await;
-    assert_eq!(over.0, 400);
+    assert_eq!(over.0, 200, "{over:?}");
+    let context = ok(app, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["products"][0]["requests"][0]["status"], "failed");
+    assert!(context["products"][0]["requests"][0]["error"].as_str().unwrap().contains("row budget"));
     // Changed results wait for owner review and do not replace the snapshot yet.
+    let ask2 = ok(app, &owner, &route, json!({"params":{"stage":"demo"},"deadline":now()+60_000,"rowBudget":2})).await;
+    let req = ask2["id"].as_str().unwrap();
     let changed = sync(app, key, json!({"rows":[],"revision":"one","ackOnly":true,
         "live":[{"id":req,"rows":[{"id":"a","stage":"demo"},{"id":"b","stage":"demo"}],"durationMs":12}]})).await;
     assert_eq!(changed.0, 200, "{changed:?}");
@@ -2495,6 +2500,14 @@ async fn live_requests_bind_owner_parameters_deadline_budget_and_need_review_on_
     assert_eq!(call(app, &other, &review, json!({"approve":true})).await.0, 404);
     let applied = ok(app, &owner, &review, json!({"approve":true})).await;
     assert_eq!(applied["status"], "applied");
+    assert_eq!(
+        ok(app, &owner, "/api/context", Value::Null).await["datasets"][0]["rows"],
+        json!([{"id":"a","stage":"demo"},{"id":"b","stage":"demo"}])
+    );
+    // An unchanged scheduled sync does not replace the approved live rows.
+    let resync = sync(app, key, json!({"rows":[{"id":"a","stage":"trial"}],"revision":"one"})).await;
+    assert_eq!(resync.0, 200);
+    assert_eq!(resync.1["version"], 2);
     assert_eq!(
         ok(app, &owner, "/api/context", Value::Null).await["datasets"][0]["rows"],
         json!([{"id":"a","stage":"demo"},{"id":"b","stage":"demo"}])

@@ -240,8 +240,8 @@ function LivePanel({
       for (const name of allowed) if (values[name]?.trim()) params[name] = values[name].trim();
       const wait = Number(minutes);
       const rows = Number(budget);
-      if (!Number.isInteger(wait) || wait < 1 || wait > 1440)
-        throw Error("Choose a deadline from 1 to 1440 minutes.");
+      if (!Number.isInteger(wait) || wait < 1 || wait > 1439)
+        throw Error("Choose a deadline from 1 to 1439 minutes.");
       if (!Number.isInteger(rows) || rows < 1 || rows > 500)
         throw Error("Choose a row budget from 1 to 500.");
       await api(`/api/products/${encodeURIComponent(product.id)}/requests`, {
@@ -305,7 +305,7 @@ function LivePanel({
                 className="cx-input"
                 type="number"
                 min={1}
-                max={1440}
+                max={1439}
                 value={minutes}
                 onChange={(e) => setMinutes(e.target.value)}
               />

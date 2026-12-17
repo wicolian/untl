@@ -18,7 +18,6 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 
 const MAX_WAITING: i64 = 5;
 const MAX_DEADLINE_MS: i64 = 86_400_000;
@@ -46,7 +45,8 @@ pub fn init(c: &Connection) -> Outcome<()> {
  changed INTEGER NOT NULL DEFAULT 0,
  error TEXT,
  result TEXT,
- reviewed INTEGER);
+ reviewed INTEGER,
+ base_version INTEGER NOT NULL DEFAULT 0);
  CREATE INDEX IF NOT EXISTS live_request_product ON live_requests(product, created);",
     )?;
     Ok(())
@@ -123,7 +123,8 @@ pub fn list(c: &Connection, owner_id: i64, product: &str, now: i64) -> Outcome<V
     expire(c, now)?;
     let mut q = c.prepare(
         "SELECT id,query,params,deadline,row_budget,created,status,completed,duration,rows,changed,error
-         FROM live_requests WHERE owner=? AND product=? ORDER BY created DESC,id DESC LIMIT 5",
+         FROM live_requests WHERE owner=? AND product=?
+         ORDER BY CASE WHEN status IN ('waiting','review') THEN 0 ELSE 1 END, created DESC, id DESC LIMIT 10",
     )?;
     let mut rows = q.query(params![owner_id, product])?;
     let mut out = vec![];
@@ -215,7 +216,12 @@ async fn create(
             [&id],
             |r| r.get(0),
         )?;
-        if waiting >= MAX_WAITING {
+        let pending_review: i64 = c.query_row(
+            "SELECT count(*) FROM live_requests WHERE product=? AND status IN ('waiting','review')",
+            [&id],
+            |r| r.get(0),
+        )?;
+        if waiting >= MAX_WAITING || pending_review >= 10 {
             return Err(Error::bad(
                 "Wait for a pending live request to finish or expire first.",
             ));
@@ -301,9 +307,8 @@ pub fn receive(
             )
             .optional()?;
         let Some((budget,)) = found else {
-            return Err(Error::bad(
-                "Unknown, answered or expired live request.",
-            ));
+            // A late or repeated answer is ignored so it cannot block other work.
+            continue;
         };
         if let Some(error) = answer.error {
             let error: String = error
@@ -317,39 +322,70 @@ pub fn receive(
             )?;
             continue;
         }
+        let fail = |message: &str| -> Outcome<()> {
+            c.execute(
+                "UPDATE live_requests SET status='failed',completed=?,error=? WHERE id=?",
+                params![now, message, answer.id],
+            )?;
+            Ok(())
+        };
         if answer.rows.len() > budget as usize {
-            return Err(Error::bad(
-                "The connector returned more rows than the row budget.",
-            ));
+            fail("The connector returned more rows than the row budget.")?;
+            continue;
         }
         if answer.duration_ms < 0 || answer.duration_ms > MAX_DEADLINE_MS {
-            return Err(Error::bad("Report a run time in milliseconds."));
+            fail("The connector reported an invalid run time.")?;
+            continue;
         }
+        let mut invalid: Option<&'static str> = None;
+        let mut keys = std::collections::HashSet::new();
+        let key_field = spec["key"].as_str().unwrap_or("");
         for row in &answer.rows {
-            let obj = row.as_object().ok_or(Error::bad(
-                "Live request rows must be flat records.",
-            ))?;
+            let Some(obj) = row.as_object() else {
+                invalid = Some("Live request rows must be flat records.");
+                break;
+            };
             if obj.keys().any(|k| !fields.contains(k)) {
-                return Err(Error::bad(
-                    "Live request rows must use only the approved view fields.",
-                ));
+                invalid = Some("Live request rows must use only the approved view fields.");
+                break;
             }
             if fields.iter().any(|f| !obj.contains_key(f)) {
-                return Err(Error::bad(
-                    "Missing a configured product field. Check the view schema.",
-                ));
+                invalid = Some("Missing a configured product field. Check the view schema.");
+                break;
+            }
+            let blank = |v: &Value| {
+                v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty())
+            };
+            if obj.values().all(blank) {
+                invalid = Some("Remove empty records before saving.");
+                break;
             }
             for v in obj.values() {
                 match v {
                     Value::Null | Value::Bool(_) | Value::Number(_) => {}
                     Value::String(s) if s.chars().count() <= MAX_TEXT => {}
                     _ => {
-                        return Err(Error::bad(
+                        invalid = Some(
                             "Live request values must be text, numbers, true/false or empty.",
-                        ));
+                        );
                     }
                 }
             }
+            if invalid.is_some() {
+                break;
+            }
+            if !key_field.is_empty() {
+                let value = &obj[key_field];
+                if blank(value) || !keys.insert(value.to_string()) {
+                    invalid =
+                        Some("Key values must be present and unique in every record.");
+                    break;
+                }
+            }
+        }
+        if let Some(message) = invalid {
+            fail(message)?;
+            continue;
         }
         let fresh = normalize(&answer.rows, &fields);
         let old: Value = c
@@ -364,8 +400,13 @@ pub fn receive(
             .unwrap_or_else(|| json!([]));
         let changed = changed_rows(&old, &fresh);
         let status = if changed == 0 { "applied" } else { "review" };
+        let base_version: i64 = c.query_row(
+            "SELECT version FROM products WHERE owner=? AND id=?",
+            params![user, product],
+            |r| r.get(0),
+        )?;
         c.execute(
-            "UPDATE live_requests SET status=?,completed=?,duration=?,rows=?,changed=?,result=? WHERE id=?",
+            "UPDATE live_requests SET status=?,completed=?,duration=?,rows=?,changed=?,result=?,base_version=? WHERE id=?",
             params![
                 status,
                 now,
@@ -377,6 +418,7 @@ pub fn receive(
                 } else {
                     Some(fresh.to_string())
                 },
+                base_version,
                 answer.id
             ],
         )?;
@@ -393,17 +435,27 @@ async fn review(
     db.transact(move |c, now| {
         let user = owner(c, &h)?;
         let (_, spec) = product_for(c, user, &id)?;
-        let (status, result): (String, Option<String>) = c
+        let (status, result, base): (String, Option<String>, i64) = c
             .query_row(
-                "SELECT status,result FROM live_requests WHERE id=? AND product=? AND owner=?",
+                "SELECT status,result,base_version FROM live_requests WHERE id=? AND product=? AND owner=?",
                 params![request, id, user],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or_else(Error::missing)?;
         if status != "review" {
             return Err(Error::conflict(
                 "This live request has no changed results waiting for review.",
+            ));
+        }
+        let current: i64 = c.query_row(
+            "SELECT version FROM products WHERE owner=? AND id=?",
+            params![user, id],
+            |r| r.get(0),
+        )?;
+        if current != base {
+            return Err(Error::conflict(
+                "The snapshot changed after this live result. Request fresh rows again.",
             ));
         }
         if !body.approve {
@@ -432,18 +484,12 @@ async fn review(
             "rows": rows
         });
         context::save_dataset(c, user, snapshot, now, Some(&id))?;
-        let revision = format!(
-            "{:x}",
-            Sha256::digest(rows.to_string().as_bytes())
-        );
-        let version: i64 = c.query_row(
-            "SELECT version FROM products WHERE owner=? AND id=?",
-            params![user, id],
-            |r| r.get(0),
-        )?;
+        let version = current;
+        // Keep the connector's last revision so an unchanged scheduled sync
+        // does not replace the approved live snapshot.
         c.execute(
-            "UPDATE products SET revision=?,version=?,updated=? WHERE owner=? AND id=?",
-            params![revision, version + 1, now, user, id],
+            "UPDATE products SET version=?,updated=? WHERE owner=? AND id=?",
+            params![version + 1, now, user, id],
         )?;
         c.execute(
             "UPDATE live_requests SET status='applied',reviewed=? WHERE id=?",
