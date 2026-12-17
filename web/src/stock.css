@@ -243,6 +243,9 @@
 }
 .stock-report :is(th, td):nth-child(-n + 2) {
   text-align: left;
+  min-width: 84px;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .stock-report td small {
   display: block;
