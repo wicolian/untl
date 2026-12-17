@@ -31,6 +31,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::cloud::init(conn)?;
     crate::slack::init(conn)?;
     crate::receipts::init(conn)?;
+    crate::autofix::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS skills (
         id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),
@@ -177,12 +178,27 @@ async fn generate(
     Json(input): Json<generator::Generate>,
 ) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    let token = input.auto_fix_token().to_owned();
+    if !token.is_empty() {
+        let Some((previous, previous_server)) = input.auto_fix_target() else {
+            return Err(Error::bad(crate::autofix::UNAVAILABLE));
+        };
+        crate::autofix::consume(&db, user, &token, previous, previous_server).await?;
+    }
+    let offers = input.offers_auto_fix();
     let selection = input.selection.clone();
     let meta = db
         .transact(move |conn, _| context::describe(conn, user, &selection))
         .await?;
-    let result = generator::make(input, meta).await?;
+    let mut result = generator::make(input, meta).await?;
     crate::receipts::record_json(&db, user, result.get("receipt")).await?;
+    if offers
+        && let Some(html) = result.get("html").and_then(Value::as_str)
+    {
+        let server = result.get("server").and_then(Value::as_str).unwrap_or("");
+        let token = crate::autofix::issue(&db, user, html, server).await?;
+        result["autoFix"] = json!(token);
+    }
     Ok(Json(result))
 }
 #[derive(Deserialize)]

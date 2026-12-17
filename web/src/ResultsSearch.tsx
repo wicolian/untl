@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, RefreshCw, Search, Sparkles } from "lucide-react";
 import { api } from "./api";
 import { receiptLine } from "./receipt";
-import { NexusLimit, nexusLimit } from "./NexusLimit";
+import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { plural } from "./plural";
 import {
   cellText,
@@ -116,11 +116,9 @@ const date = (ms: number) =>
 export default function ResultsSearch({
   open,
   nexusEnabled = false,
-  onAddKey,
 }: {
   open: (id: string) => void;
   nexusEnabled?: boolean;
-  onAddKey?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -303,17 +301,15 @@ export default function ResultsSearch({
               </div>
               {askNoKey && (
                 <p className="search-note">
-                  Add a model key to ask about these results.{" "}
-                  <button type="button" className="u-link" onClick={onAddKey}>
-                    Model keys
-                  </button>
+                  Ask about these results uses Nexus Auto, which is off on this
+                  server. Your search results and question are still here.
                 </p>
               )}
               {askLimit && (
                 <NexusLimit
-                  message={askLimit}
-                  offer={["keys"]}
-                  onPath={() => onAddKey?.()}
+                  message={`${withoutKeyStep(askLimit)} Ask about these results uses Nexus Auto only. Your search results and question are still here.`}
+                  offer={[]}
+                  onPath={() => {}}
                   close={() => setAskLimit("")}
                 />
               )}
