@@ -222,6 +222,53 @@
   display: block;
   margin-top: 6px;
 }
+.studio-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 13px;
+}
+.start .studio-progress {
+  margin: 0 0 14px;
+  text-align: left;
+}
+.studio-progress-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.studio-progress-text strong {
+  color: var(--ink);
+  font-weight: 540;
+}
+.studio-progress-text > span {
+  color: var(--quiet);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.studio-progress .studio-tool {
+  flex-shrink: 0;
+}
+.studio-build-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.studio-build-note.is-done {
+  color: var(--green);
+  font-weight: 500;
+}
 .studio-translate {
   position: relative;
   display: inline-block;

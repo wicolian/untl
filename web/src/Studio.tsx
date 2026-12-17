@@ -23,6 +23,7 @@ import {
 } from "./ui/manifest";
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
+import { postBuild, type BuildStage } from "./build";
 import {
   useMemo,
   useCallback,
@@ -278,6 +279,45 @@ function Modal({
       <h2>{title}</h2>
       {children}
     </dialog>
+  );
+}
+function BuildProgress({
+  label,
+  provider,
+  step,
+  startedAt,
+  now,
+  cancel,
+}: {
+  label: string;
+  provider: string;
+  step: BuildStage;
+  startedAt: number;
+  now: number;
+  cancel: () => void;
+}) {
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const stage =
+    step === "sending"
+      ? "Sending your request"
+      : step === "waiting"
+        ? `Waiting for ${provider}`
+        : "Checking the result";
+  return (
+    <div className="studio-progress">
+      <RefreshCw size={15} className="spin" aria-hidden="true" />
+      <span className="studio-progress-text">
+        <strong>{label}</strong>
+        <span>
+          <span aria-live="polite">{stage}</span>
+          {" · "}
+          <span aria-hidden="true">{seconds} s</span>
+        </span>
+      </span>
+      <button type="button" className="studio-tool" onClick={cancel}>
+        Cancel
+      </button>
+    </div>
   );
 }
 export function Providers({
@@ -698,6 +738,22 @@ export function Studio({
     markAppError("");
   };
   const [before, remember] = useState<Sketch | null>(null);
+  const [buildRun, setBuildRun] = useState<{
+    label: string;
+    provider: string;
+    step: BuildStage;
+    startedAt: number;
+    controller: AbortController;
+  } | null>(null);
+  const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
+  const [cancelled, setCancelled] = useState("");
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!buildRun) return;
+    setClock(Date.now());
+    const timer = window.setInterval(() => setClock(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [buildRun]);
   const input = useRef<HTMLTextAreaElement>(null);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
@@ -776,6 +832,8 @@ export function Studio({
     reset((x) => x + 1);
     fail("");
     setLimit("");
+    setDone(null);
+    setCancelled("");
     open(null);
   }
   async function openAgentDraft(d: { id: string }) {
@@ -824,7 +882,7 @@ export function Studio({
   }
   async function build(
     repair = false,
-    request?: { text: string; nexus?: boolean },
+    request?: { text: string; nexus?: boolean; label?: string },
   ) {
     const viaNexus =
       (repair && context.enabled) || (!!request?.nexus && context.enabled);
@@ -836,20 +894,32 @@ export function Studio({
       configure();
       return;
     }
-    work(
-      repair
-        ? "Fixing your app…"
+    const label =
+      request?.label ??
+      (repair
+        ? "Fixing the error"
         : draft
-          ? "Revising your app…"
-          : "Building your app…",
-    );
+          ? "Revising your app"
+          : "Building your app");
+    const providerName = viaNexus ? "Nexus Auto" : active;
+    const controller = new AbortController();
+    setDone(null);
+    setCancelled("");
+    setBuildRun({
+      label,
+      provider: providerName,
+      step: "sending",
+      startedAt: Date.now(),
+      controller,
+    });
+    work(label + "…");
     fail("");
     setLimit("");
     try {
       const snap = preview(context, selection);
       const prior = draft ? unpackSpec(draft.html) : null;
       const structured = draft ? !!prior : components && selection.length > 0;
-      const response = await api<Sketch & { manifest?: unknown }>(
+      const response = await postBuild<Sketch & { manifest?: unknown }>(
         "/api/generate",
         {
           prompt: text,
@@ -860,6 +930,11 @@ export function Studio({
           repair,
           ...(viaNexus ? { provider: "nexus", model: "", key: "" } : config),
         },
+        controller,
+        (step) =>
+          setBuildRun((run) =>
+            run && run.controller === controller ? { ...run, step } : run,
+          ),
       );
       if (structured) {
         const spec = parseSpec(response.manifest);
@@ -869,6 +944,7 @@ export function Studio({
         response.server = reviewAction(spec);
       }
       acceptSnapshot(snap, selection);
+      const ms = response.receipt?.ms;
       start({
         ...response,
         ...(draft?.agentDraftId
@@ -877,11 +953,34 @@ export function Studio({
         server: checkServer(response.server ?? draft?.server ?? ""),
       });
       edit("");
+      if (typeof ms === "number") {
+        const verb = repair
+          ? "Fixed"
+          : request?.label
+            ? "Translated"
+            : draft
+              ? "Revised"
+              : "Built";
+        setDone({ label: verb, ms });
+      }
     } catch (e) {
-      const blocked = nexusLimit(e);
-      if (blocked) setLimit(blocked.message);
-      else fail((e as Error).message);
+      const aborted =
+        e instanceof DOMException
+          ? e.name === "AbortError"
+          : (e as Error)?.name === "AbortError";
+      if (aborted) {
+        setCancelled(
+          draft || repair
+            ? "Cancelled. Your draft and request are still here."
+            : "Cancelled. Your prompt is still here.",
+        );
+      } else {
+        const blocked = nexusLimit(e);
+        if (blocked) setLimit(blocked.message);
+        else fail((e as Error).message);
+      }
     } finally {
+      setBuildRun((run) => (run?.controller === controller ? null : run));
       work("");
     }
   }
@@ -1071,7 +1170,7 @@ export function Studio({
                 write(e.target.value);
                 advise(null);
               }}
-              disabled={!!busy}
+              disabled={!!busy && !buildRun}
               placeholder="Build a launch countdown with a checklist for the team…"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void build();
@@ -1156,14 +1255,30 @@ export function Studio({
               )}
             </details>
           )}
-          <div className="composehint" role="status">
-            {busy ||
-              (needsKey
-                ? "Add a model key to generate an app, or start with a skill below."
-                : config.key
-                  ? `${config.model} uses your ${active} key. Rows stay in Untl.`
-                  : "Only your request and approved schema go to the model. Rows stay here.")}
-          </div>
+          {buildRun && !draft ? (
+            <BuildProgress
+              label={buildRun.label}
+              provider={buildRun.provider}
+              step={buildRun.step}
+              startedAt={buildRun.startedAt}
+              now={clock}
+              cancel={() => buildRun.controller.abort()}
+            />
+          ) : (
+            <div className="composehint" role="status">
+              {busy ||
+                (needsKey
+                  ? "Add a model key to generate an app, or start with a skill below."
+                  : config.key
+                    ? `${config.model} uses your ${active} key. Rows stay in Untl.`
+                    : "Only your request and approved schema go to the model. Rows stay here.")}
+            </div>
+          )}
+          {cancelled && !draft && !buildRun ? (
+            <p className="studio-build-note" role="status">
+              {cancelled}
+            </p>
+          ) : null}
           {context.agentDrafts && context.agentDrafts.length > 0 && (
             <section className="studio-saved">
               <div className="u-row">
@@ -1383,6 +1498,8 @@ export function Studio({
               onClick={() => {
                 update(null);
                 fail("");
+                setDone(null);
+                setCancelled("");
               }}
               disabled={!!busy}
             >
@@ -1465,6 +1582,27 @@ export function Studio({
                 : `${draft.model} · ${plural(draft.tokens, "token")}`}
             </span>
           </div>
+          {buildRun && draft ? (
+            <BuildProgress
+              label={buildRun.label}
+              provider={buildRun.provider}
+              step={buildRun.step}
+              startedAt={buildRun.startedAt}
+              now={clock}
+              cancel={() => buildRun.controller.abort()}
+            />
+          ) : null}
+          {done && !buildRun ? (
+            <p className="studio-build-note is-done" role="status">
+              <Check size={13} aria-hidden="true" />
+              {done.label} in {(done.ms / 1000).toFixed(1)} s
+            </p>
+          ) : null}
+          {cancelled && !buildRun ? (
+            <p className="studio-build-note" role="status">
+              {cancelled}
+            </p>
+          ) : null}
           {fault && (
             <div className="studio-line studio-warning">
               <span>This app hit an error: {appError}</span>
@@ -1562,7 +1700,7 @@ export function Studio({
                     maxLength={4000}
                     value={revision}
                     onChange={(e) => edit(e.target.value)}
-                    disabled={!!busy}
+                    disabled={!!busy && !buildRun}
                   />
                   <button
                     className="u-primary"
@@ -1619,6 +1757,7 @@ export function Studio({
                               void build(false, {
                                 text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
                                 nexus: true,
+                                label: `Translating to ${language}`,
                               });
                             }}
                           >
