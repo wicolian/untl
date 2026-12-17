@@ -11,16 +11,30 @@
 //   node scripts/eval-generator.mjs --base http://127.0.0.1:4412 \
 //     --out docs/eval/generator-before [--prompts file.json] [--only p01,p02]
 //     [--concurrency 4] [--session untl-nx-quality] [--shots dir] [--force]
+//   Hosted mode (same instructions as the hosted site):
+//   node scripts/eval-generator.mjs --mode hosted \
+//     --hosted-base http://127.0.0.1:4414 --base http://127.0.0.1:4412 --out ...
 //
-// The server must run with UNTL_FIREWORKS_KEY (host Nexus key) and a plan
+// --base is a normal local server (no UNTL_GUEST_ORIGIN) used to launch apps
+// and run the browser checks. In hosted mode, generation goes to --hosted-base,
+// a local server started with UNTL_GUEST_ORIGIN=https://run.untl.fyi so the
+// hosted instructions are used. The script never launches to AWS and never
+// calls run.untl.fyi: replies with a server action are run through the
+// repository's local runtime sandbox (runtime/sandbox.js and rehearse.js)
+// behind the page's own window.untl.run calls. Install runtime dependencies
+// first with: (cd runtime && npm ci --ignore-scripts).
+//
+// The servers must run with UNTL_FIREWORKS_KEY (host Nexus key) and a plan
 // limit high enough for the run (UNTL_PLAN_LIMIT=1000). Never pass the key
 // here or write it to a file.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-export const CHECKS_VERSION = 2;
+export const CHECKS_VERSION = 4;
 export const CHECKS = {
   jsError:
     "No uncaught JavaScript error in the app frame or host page while loading, using the main action or reloading.",
@@ -29,7 +43,7 @@ export const CHECKS = {
   stateSaved:
     "After the main action the server holds a new version, measured from the state just before the primary click, with a non-empty saved state object. Saves made during page load or field preparation do not count.",
   stateRestored:
-    "State saved must pass; reloading then keeps that state, restores checked checkboxes, and shows it on the page: at least 40% of the saved values (ids, timestamps and version counters ignored) and at least one saved non-zero number appear in the reloaded app text.",
+    "State saved must pass; reloading then keeps that state, restores checked checkboxes, shows at least 40% of the saved values (ids, timestamps, negative sentinels and version counters ignored), and the reloaded page differs from the first load.",
   overflow:
     "At 390 px wide the app frame has no horizontal overflow (scrollWidth <= innerWidth + 1) at load and after the main action.",
 };
@@ -61,6 +75,18 @@ const DATASETS = {
       { sku: "A105", name: "Napkins", category: "Packaging", on_hand: 150 },
       { sku: "A106", name: "Almond milk", category: "Dairy", on_hand: 18 },
       { sku: "A107", name: "Lids", category: "Packaging", on_hand: 220 },
+    ],
+  },
+  staff_shifts: {
+    description: "Staff available for the weekend shifts",
+    fields: ["id", "name", "role", "hours"],
+    rows: [
+      { id: "s1", name: "Aisha Khan", role: "Front desk", hours: 16 },
+      { id: "s2", name: "Bruno Silva", role: "Kitchen", hours: 12 },
+      { id: "s3", name: "Chen Wei", role: "Front desk", hours: 20 },
+      { id: "s4", name: "Dana Fox", role: "Kitchen", hours: 8 },
+      { id: "s5", name: "Efe Adeyemi", role: "Cleaner", hours: 16 },
+      { id: "s6", name: "Gina Rossi", role: "Kitchen", hours: 24 },
     ],
   },
 };
@@ -211,6 +237,8 @@ const nowIso = () => new Date().toISOString();
 function parseArgs(argv) {
   const opts = {
     base: "http://127.0.0.1:4412",
+    hostedBase: "",
+    mode: "normal",
     out: "docs/eval/generator",
     prompts: "",
     only: "",
@@ -229,6 +257,8 @@ function parseArgs(argv) {
       return v;
     };
     if (a === "--base") opts.base = next().replace(/\/+$/, "");
+    else if (a === "--hosted-base") opts.hostedBase = next().replace(/\/+$/, "");
+    else if (a === "--mode") opts.mode = next();
     else if (a === "--out") opts.out = next();
     else if (a === "--prompts") opts.prompts = next();
     else if (a === "--only") opts.only = next();
@@ -240,10 +270,17 @@ function parseArgs(argv) {
     else if (a === "--keep-browser") opts.keepBrowser = true;
     else if (a === "--help" || a === "-h") {
       console.log(
-        "Usage: node scripts/eval-generator.mjs --base URL --out PATH [--prompts FILE] [--only p01,p02] [--concurrency 4] [--session NAME] [--shots DIR] [--force]",
+        "Usage: node scripts/eval-generator.mjs --base URL --out PATH [--mode normal|hosted] [--hosted-base URL] [--prompts FILE] [--only p01,p02] [--concurrency 4] [--session NAME] [--shots DIR] [--force] [--retry-failed]",
       );
       process.exit(0);
     } else throw new Error(`Unknown option ${a}`);
+  }
+  if (opts.mode !== "normal" && opts.mode !== "hosted") {
+    throw new Error("--mode must be normal or hosted");
+  }
+  if (opts.hostedBase && opts.mode === "normal") opts.mode = "hosted";
+  if (opts.mode === "hosted" && !opts.hostedBase) {
+    throw new Error("--mode hosted needs --hosted-base (local server with UNTL_GUEST_ORIGIN)");
   }
   if (opts.shots) mkdirSync(opts.shots, { recursive: true });
   return opts;
@@ -312,6 +349,111 @@ async function checkServer(base) {
     throw new Error(`Local server not reachable at ${base}: ${e.message}`);
   }
 }
+
+// --- local runtime sandbox runner (hosted mode, server actions) -------------
+
+function runtimeTools() {
+  const dir = fileURLToPath(new URL("../runtime", import.meta.url));
+  const req = createRequire(join(dir, "package.json"));
+  return { sandbox: req("./sandbox.js"), rehearse: req("./rehearse.js").rehearse };
+}
+
+export async function startRunner() {
+  const tools = runtimeTools();
+  const child = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("./eval-runner.cjs", import.meta.url))],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const url = await new Promise((resolve, reject) => {
+    let buf = "";
+    const fail = (error) => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* ignore */
+      }
+      reject(error);
+    };
+    const timer = setTimeout(
+      () => fail(new Error("runner did not start: " + stderr.slice(0, 200))),
+      10000,
+    );
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      fail(e);
+    });
+    child.stdout.on("data", (chunk) => {
+      buf += chunk;
+      if (!buf.includes("\n")) return;
+      clearTimeout(timer);
+      try {
+        resolve(JSON.parse(buf.split("\n")[0]).url);
+      } catch (e) {
+        fail(e);
+      }
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      fail(new Error(`runner exited ${code}: ${stderr.slice(0, 200)}`));
+    });
+  });
+  return {
+    url,
+    async register(app) {
+      const res = await fetch(url + "/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(app),
+      });
+      if (!res.ok) throw new Error("runner register failed");
+      const { id } = await res.json();
+      return `${url}/runner/${id}`;
+    },
+    async preflight(serverSource) {
+      class Failure extends Error {
+        constructor(status, message) {
+          super(message);
+          this.status = status;
+        }
+      }
+      const app = {
+        id: "eval",
+        server: serverSource,
+        snapshot: JSON.stringify({ projections: {} }),
+        state: "{}",
+        deadline: Date.now() + 86400000,
+      };
+      const env = {
+        check(condition, status = 400, message = "Invalid.") {
+          if (!condition) throw new Failure(status, message);
+        },
+        Failure,
+        deployment: () => ({ snapshot: app.snapshot, state: app.state, deadline: app.deadline }),
+        preflight: (source) => tools.sandbox.preflight(source),
+        update: async (_kind, _grant, source, body, state, data, links) =>
+          tools.sandbox.reduce(source, body.input, state, data, links),
+        encodeState: (state) => {
+          if (Buffer.byteLength(JSON.stringify(state)) > 64_000) throw new Failure(413, "State exceeds 64 KB.");
+        },
+        clock: () => Date.now(),
+      };
+      await tools.rehearse({ app, index: 0, inputs: [] }, env);
+    },
+    close() {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
+
 
 // --- agent-browser and CDP helpers -----------------------------------------
 
@@ -666,10 +808,10 @@ function leafEntries(value, key, out) {
 const META_KEY = /^(id|.*Id|.*_id|rev|version|updatedAt|updated_at|at|createdAt|created_at|timestamp|ts|seq|nonce|token|uid|uuid)$/;
 
 // After reload, the saved data must be shown on the page. Ignore ids,
-// timestamps, version counters and long internal floats; count values that
-// appear in the reloaded app text (numbers may be formatted, e.g. 5 as
-// "$5.00"). At least half the values, and at least one non-zero number when
-// one was saved, must be visible.
+// timestamps, version counters, negative sentinels and long internal floats;
+// count values that appear in the reloaded app text (numbers may be formatted,
+// e.g. 5 as "$5.00"). At least 40% must be visible. The caller also requires
+// the reloaded page to differ from the first load, so a reset page fails.
 export function restoredStateMatches(savedState, restoredText) {
   const text = norm(restoredText).toLowerCase();
   if (!text) return { ok: false, detail: "app is blank after reload" };
@@ -677,6 +819,7 @@ export function restoredStateMatches(savedState, restoredText) {
     if (META_KEY.test(key)) return false;
     if (typeof value === "number") {
       if (!Number.isFinite(value) || Math.abs(value) >= 1_000_000) return false;
+      if (value < 0) return false;
       if (!Number.isInteger(value) && Math.abs(value * 100 - Math.round(value * 100)) > 1e-9) return false;
       return true;
     }
@@ -697,11 +840,7 @@ export function restoredStateMatches(savedState, restoredText) {
     return text.includes(value.trim().toLowerCase());
   };
   const visible = entries.filter(shownValue);
-  const nonZero = entries.filter(({ value }) => typeof value === "number" && value !== 0);
   if (!visible.length) return { ok: false, detail: "saved values not shown after reload" };
-  if (nonZero.length && !nonZero.some(shownValue)) {
-    return { ok: false, detail: "no saved non-zero number shown after reload" };
-  }
   if (visible.length / entries.length < 0.4) {
     return { ok: false, detail: `only ${visible.length} of ${entries.length} saved values shown after reload` };
   }
@@ -727,7 +866,7 @@ async function settledText(cdp, frameSession, maxMs = 4500) {
 
 async function checkApp(opts, result, app, cdpUrl) {
   const { session, base, shots } = opts;
-  const url = `${base}/a/${app.token}`;
+  const url = app.url || `${base}/a/${app.token}`;
   const checks = {};
   const notes = [];
   const set = (key, ok, detail = "") => {
@@ -767,7 +906,9 @@ async function checkApp(opts, result, app, cdpUrl) {
     await cdp.eval(frameSession, LISTEN_EXPR);
 
     // Read interactive controls (agent-browser snapshot includes the app frame).
+    const stripRefs = (s) => String(s || "").replace(/ref=e\d+/g, "ref").replace(/\s+/g, " ").trim();
     let snap = agentJson(session, ["snapshot", "-i"]);
+    const loadSnap = stripRefs(snap.data.snapshot);
     let controls = parseSnapshot(snap.data.snapshot || "");
 
     // Fill empty text fields with plausible values.
@@ -797,10 +938,9 @@ async function checkApp(opts, result, app, cdpUrl) {
     notes.push(...prep.notes);
 
     // Fresh snapshot for the primary action button.
-    const stripRefs = (s) => String(s || "").replace(/ref=e\d+/g, "ref").replace(/\s+/g, " ").trim();
     snap = agentJson(session, ["snapshot", "-i"]);
     controls = parseSnapshot(snap.data.snapshot || "");
-    const beforeSnap = stripRefs(snap.data.snapshot);
+    const prepSnap = stripRefs(snap.data.snapshot);
     let button = choosePrimaryButton(controls);
     let clickedName = "";
     const click = (c) => {
@@ -815,8 +955,8 @@ async function checkApp(opts, result, app, cdpUrl) {
     };
     // Select an option first when the app offers choice buttons (time slots,
     // plans) that are neither the primary action nor a secondary control.
-    // Require a non-empty name and a number or pressed state so plain filter
-    // tabs and icon-only buttons are left alone.
+    // Require a non-empty name with a number (time, price, count) so plain
+    // filter tabs and icon-only buttons are left alone.
     const option =
       button &&
       controls.find(
@@ -827,20 +967,44 @@ async function checkApp(opts, result, app, cdpUrl) {
           c.name.trim().length > 0 &&
           !SECONDARY.test(c.name) &&
           !PRIMARY.test(c.name) &&
-          (/\d/.test(c.name) || /pressed=/.test(c.rest)),
+          /\d/.test(c.name),
       );
-    if (option && click(option)) {
-      snap = agentJson(session, ["snapshot", "-i"]);
-      controls = parseSnapshot(snap.data.snapshot || "");
-      button = choosePrimaryButton(controls);
+    let preClickState = null;
+    let preClickInspect = null;
+    let optionClicked = false;
+    if (option) {
+      preClickState = await guestState(base, app.token);
+      preClickInspect = await cdp.eval(frameSession, INSPECT_EXPR);
+      if (click(option)) {
+        optionClicked = true;
+        snap = agentJson(session, ["snapshot", "-i"]);
+        controls = parseSnapshot(snap.data.snapshot || "");
+        button = choosePrimaryButton(controls);
+        // Apps where the option click is the whole action have no separate
+        // primary button; do not click the same option again.
+        if (button && button.name === option.name && button.role === option.role) button = null;
+      }
     }
 
     // Baseline just before the primary click: preparation changes must not
     // count as the main action or as its saved state. Apps with no primary
     // button are driven by field changes, so their baseline is page load.
-    const actionState = button ? await guestState(base, app.token) : loadState;
-    const preAction = await cdp.eval(frameSession, INSPECT_EXPR);
-    const preActionSnap = stripRefs(agentJson(session, ["snapshot", "-i"]).data.snapshot);
+    let actionState;
+    let preActionText;
+    let preActionSnap;
+    if (optionClicked && !button) {
+      actionState = preClickState;
+      preActionText = preClickInspect.text;
+      preActionSnap = prepSnap;
+    } else if (button) {
+      actionState = await guestState(base, app.token);
+      preActionText = (await cdp.eval(frameSession, INSPECT_EXPR)).text;
+      preActionSnap = stripRefs(agentJson(session, ["snapshot", "-i"]).data.snapshot);
+    } else {
+      actionState = loadState;
+      preActionText = before.text;
+      preActionSnap = loadSnap;
+    }
     if (button) click(button);
 
     // Wait for the app to save or change its visible output. When the output
@@ -856,8 +1020,8 @@ async function checkApp(opts, result, app, cdpUrl) {
       while (Date.now() < deadline) {
         if (isSaved()) break;
         const changedText = clickedName
-          ? norm(after.text) !== norm(preAction.text)
-          : norm(after.text) !== norm(before.text);
+          ? norm(after.text) !== norm(preActionText)
+          : norm(after.text) !== norm(preActionText);
         if (changedText && !changedSince) changedSince = Date.now();
         if (changedSince && Date.now() - changedSince > 1600) break;
         await sleep(200);
@@ -919,12 +1083,12 @@ async function checkApp(opts, result, app, cdpUrl) {
     if (!touched) {
       set("mainAction", false, "no visible enabled control found");
     } else if (clickedName) {
-      const textChanged = norm(after.text) !== norm(preAction.text) || afterSnap !== preActionSnap;
+      const textChanged = norm(after.text) !== norm(preActionText) || afterSnap !== preActionSnap;
       if (textChanged || stateChanged || versionChanged) set("mainAction", true, actionLabel);
       else set("mainAction", false, `no visible or saved change after ${actionLabel}`);
     } else {
       // Apps driven only by field changes (checkboxes, selects, typing).
-      const textChanged = norm(after.text) !== norm(before.text) || afterSnap !== beforeSnap;
+      const textChanged = norm(after.text) !== norm(preActionText) || afterSnap !== preActionSnap;
       const loadChanged =
         JSON.stringify(afterState.state) !== JSON.stringify(loadState.state) ||
         afterState.version > loadState.version;
@@ -960,7 +1124,11 @@ async function checkApp(opts, result, app, cdpUrl) {
         const textCheck = restoredStateMatches(afterState.state, restoredText);
         const sameState = JSON.stringify(restoredState.state) === JSON.stringify(afterState.state);
         const checkedSame = (restoredInfo?.checked || "") === (after.checked || "");
-        const ok = textCheck.ok && sameState && checkedSame && restoredState.version === afterState.version;
+        const changedFromLoad =
+          norm(restoredText) !== norm(before.text) ||
+          (restoredInfo?.checked || "") !== (before.checked || "");
+        const ok =
+          textCheck.ok && sameState && checkedSame && changedFromLoad && restoredState.version === afterState.version;
         set(
           "stateRestored",
           ok,
@@ -970,7 +1138,9 @@ async function checkApp(opts, result, app, cdpUrl) {
               ? "saved state changed after reload"
               : !checkedSame
                 ? "checked fields changed after reload"
-                : textCheck.detail,
+                : !changedFromLoad
+                  ? "reloaded page looks like the first load"
+                  : textCheck.detail,
         );
       }
       if (shots) agent(session, ["screenshot", join(shots, `${result.id}-reload.png`)]);
@@ -1025,6 +1195,9 @@ async function runPrompt(opts, ctx, prompt, datasets) {
     receipt: null,
     tokens: null,
     costUsd: null,
+    attempts: 1,
+    serverAction: false,
+    mode: opts.mode,
     html: "",
     server: "",
     appId: null,
@@ -1043,29 +1216,39 @@ async function runPrompt(opts, ctx, prompt, datasets) {
     overflow: { ok: false, detail },
   });
 
-  let selection = [];
+  let genSelection = [];
+  let launchSelection = [];
   let launched = null;
+  const hosted = opts.mode === "hosted";
+  const genBase = hosted ? opts.hostedBase : opts.base;
+  const genCookie = hosted ? ctx.hostedCookie : ctx.cookie;
   try {
     if (prompt.dataset) {
       if (!datasets.has(prompt.dataset)) {
         const ds = DATASETS[prompt.dataset];
         if (!ds) throw new Error(`Unknown dataset ${prompt.dataset}`);
-        const { data } = await api(opts.base, "/api/datasets", {
-          method: "POST",
-          cookie: ctx.cookie,
-          body: { name: prompt.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
-        });
-        datasets.set(prompt.dataset, { id: data.id, fields: ds.fields });
+        const create = async (base, cookie) => {
+          const { data } = await api(base, "/api/datasets", {
+            method: "POST",
+            cookie,
+            body: { name: prompt.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
+          });
+          return { id: data.id, fields: ds.fields };
+        };
+        const entry = { base: await create(opts.base, ctx.cookie) };
+        if (hosted) entry.hosted = await create(opts.hostedBase, ctx.hostedCookie);
+        datasets.set(prompt.dataset, entry);
       }
       const ds = datasets.get(prompt.dataset);
-      selection = [{ id: ds.id, fields: ds.fields }];
+      launchSelection = [{ id: ds.base.id, fields: ds.base.fields }];
+      genSelection = hosted ? [{ id: ds.hosted.id, fields: ds.hosted.fields }] : launchSelection;
     }
     const started = Date.now();
-    const { data } = await api(opts.base, "/api/generate", {
+    const { data } = await api(genBase, "/api/generate", {
       method: "POST",
-      cookie: ctx.cookie,
-      timeout: 120000,
-      body: { selection, prompt: prompt.prompt, provider: "nexus", model: "", key: "" },
+      cookie: genCookie,
+      timeout: 125000,
+      body: { selection: genSelection, prompt: prompt.prompt, provider: "nexus", model: "", key: "" },
     });
     result.wallMs = Date.now() - started;
     result.title = data.title || "";
@@ -1075,39 +1258,97 @@ async function runPrompt(opts, ctx, prompt, datasets) {
     result.receipt = data.receipt || null;
     result.tokens = data.tokens ?? data.receipt?.tokens ?? null;
     result.costUsd = data.receipt?.costUsd ?? null;
+    result.attempts = Number.isInteger(data.attempts) ? data.attempts : data.attempts || 1;
+    result.serverAction = !!(result.server && result.server.trim());
     if (!result.html) throw new Error("generation returned no HTML");
 
+    // Never launch to AWS: the hosted-instructions server is only used for
+    // generation. Apps always launch on the normal local --base server.
     const launch = await api(opts.base, "/api/apps", {
       method: "POST",
       cookie: ctx.cookie,
       body: {
         title: result.title || "Untitled app",
         html: result.html,
-        selection,
+        selection: launchSelection,
         deadline: Date.now() + 7 * 86400000,
-        server: result.server,
+        server: "",
       },
     });
     result.appId = launch.data.id;
     result.token = launch.data.token;
     result.url = `${opts.base}/a/${launch.data.token}`;
-    launched = { token: launch.data.token, version: launch.data.version ?? 0, state: launch.data.state ?? {} };
+    launched = { token: launch.data.token, version: launch.data.version ?? 0, state: launch.data.state ?? {}, url: result.url };
+    if (hosted && result.serverAction) {
+      result.url = await ctx.runner.register({
+        html: result.html,
+        server: result.server,
+        token: launch.data.token,
+        base: opts.base,
+        data: launch.data.data || {},
+        links: launch.data.links || [],
+      });
+      launched.url = result.url;
+    }
   } catch (e) {
     result.error = e.message || String(e);
-    result.checks = notRun("not run: " + result.error.slice(0, 100));
+    result.checks = notRun("not run: " + result.error.slice(0, 120));
+    if (result.appId) {
+      try {
+        await api(opts.base, `/api/apps/${result.appId}/close`, { method: "POST", cookie: ctx.cookie, body: {} });
+      } catch {
+        /* local cleanup only */
+      }
+    }
     return result;
   }
 
   try {
-    const browser = await ctx.browserQueue(() => {
-      const cdpUrl = agentJson(opts.session, ["get", "cdp-url"]).data?.cdpUrl;
-      if (!cdpUrl) throw new Error("could not read the agent-browser CDP address");
-      return checkApp(opts, result, launched, cdpUrl);
+    if (hosted && result.serverAction) {
+      try {
+        await ctx.runner.preflight(result.server);
+      } catch (e) {
+        throw new Error("server action preflight failed: " + (e.message || String(e)).slice(0, 120));
+      }
+    }
+    const browser = await ctx.browserQueue(async () => {
+      const isBrowserError = (checks) => {
+        const details = Object.values(checks || {}).map((c) => c.detail || "");
+        return (
+          details.length > 0 &&
+          details.every((d) => !d || d === "ok") === false &&
+          details.every((d) =>
+            /Session with given id|outcome_unknown|CDP .*timed out|CDP connection|app frame did not appear|could not open app|agent-browser get failed|browser check failed/.test(d),
+          ) &&
+          details.some(Boolean)
+        );
+      };
+      let last = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          agent(opts.session, ["close"]);
+          const opened = agent(opts.session, ["open", "about:blank"]);
+          if (!opened.ok) throw new Error((opened.stderr || opened.stdout).trim().slice(0, 120));
+          const cdpUrl = agentJson(opts.session, ["get", "cdp-url"]).data?.cdpUrl;
+          if (!cdpUrl) throw new Error("could not read the agent-browser CDP address");
+          const checked = await checkApp(opts, result, launched, cdpUrl);
+          last = checked;
+          if (!isBrowserError(checked.checks)) break;
+          checked.notes.push("browser error, retried with a fresh browser session");
+        } catch (e) {
+          last = { checks: notRun("browser check failed: " + (e.message || String(e)).slice(0, 120)), notes: [] };
+          if (attempt === 0) continue;
+          throw e;
+        } finally {
+          agent(opts.session, ["close"]);
+        }
+      }
+      return last;
     });
     result.checks = browser.checks;
     result.notes = browser.notes;
   } catch (e) {
-    result.checks = notRun("browser check failed: " + (e.message || String(e)).slice(0, 100));
+    result.checks = notRun("browser check failed: " + (e.message || String(e)).slice(0, 120));
     result.error = e.message || String(e);
   } finally {
     // Close the app this run created so no guest link stays open.
@@ -1153,6 +1394,9 @@ function summarize(results, prompts) {
     timeMs: { median: median(times), max: times.length ? times[times.length - 1] : null },
     tokens: { total: tokens.reduce((a, b) => a + b, 0), median: median(tokens) },
     costUsd: { total: costs.reduce((a, b) => a + b, 0), median: median(costs) },
+    attemptsTotal: results.reduce((n, r) => n + (Number(r.attempts) || 1), 0),
+    retried: results.filter((r) => (Number(r.attempts) || 1) > 1).length,
+    serverActions: results.filter((r) => r.serverAction).length,
   };
 }
 
@@ -1169,15 +1413,19 @@ function renderMarkdown(doc) {
   const lines = [];
   lines.push(`# Generator evaluation: ${doc.name || "run"}`);
   lines.push("");
+  const modeLine =
+    doc.method.mode === "hosted"
+      ? `Hosted mode: generation used a local server started with UNTL_GUEST_ORIGIN=https://run.untl.fyi at ${doc.method.hostedBase} so the hosted instructions applied; apps were launched and checked on the normal local server (${doc.method.base}); replies with a server action ran through the repository local sandbox (runtime/sandbox.js and rehearse.js) behind the page's untl.run calls. Nothing was launched to AWS and run.untl.fyi was never called.`
+      : "Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.";
   lines.push(
-    `Method: ${doc.prompts.length} prompts through a local Untl server (${doc.method.base}) with Nexus Auto, ${doc.method.concurrency} generations at a time, each launched and opened at ${doc.method.viewport} wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset.`,
+    `Method: ${doc.prompts.length} prompts through a local Untl server with Nexus Auto, ${doc.method.concurrency} generations at a time, each launched and opened at ${doc.method.viewport} wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. ${modeLine}`,
   );
   lines.push("");
   lines.push(`Checks (version ${doc.checksVersion}, fixed before the first run):`);
   for (const [k, v] of Object.entries(doc.checks)) lines.push(`- \`${k}\`: ${v}`);
   lines.push("");
   lines.push(
-    `Summary: ${summary.completed} of ${summary.prompts} prompts run, ${summary.passedAll} passed every check. Failures: JS error ${summary.failed.jsError}, main action ${summary.failed.mainAction}, state saved ${summary.failed.stateSaved}, state restored ${summary.failed.stateRestored}, overflow ${summary.failed.overflow}, generation ${summary.failed.generation}. Generation time median ${fmtSec(summary.timeMs.median)} s (max ${fmtSec(summary.timeMs.max)} s), tokens total ${summary.tokens.total}, cost total ${fmtCost(summary.costUsd.total)}.`,
+    `Summary: ${summary.completed} of ${summary.prompts} prompts run, ${summary.passedAll} passed every check. Failures: JS error ${summary.failed.jsError}, main action ${summary.failed.mainAction}, state saved ${summary.failed.stateSaved}, state restored ${summary.failed.stateRestored}, overflow ${summary.failed.overflow}, generation ${summary.failed.generation}. Generation time median ${fmtSec(summary.timeMs.median)} s (max ${fmtSec(summary.timeMs.max)} s), tokens total ${summary.tokens.total}, cost total ${fmtCost(summary.costUsd.total)}. Retries: ${summary.retried} of ${summary.completed} generations needed more than one Nexus call (${summary.attemptsTotal} calls total). Server actions: ${summary.serverActions}.`,
   );
   lines.push("");
   lines.push(
@@ -1198,6 +1446,8 @@ function renderMarkdown(doc) {
     };
     const noteParts = [];
     if (r.error) noteParts.push(r.error);
+    if ((Number(r.attempts) || 1) > 1) noteParts.push(`attempts: ${r.attempts}`);
+    if (r.serverAction) noteParts.push("server action");
     if (r.notes && r.notes.length) noteParts.push(r.notes.join("; "));
     if (r.title) noteParts.push(`title: ${r.title}`);
     lines.push(
@@ -1222,15 +1472,25 @@ function writeOutputs(out, doc) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  let runner = null;
   try {
+    if (opts.mode === "hosted") runner = await startRunner();
+    opts.runner = runner;
     await run(opts);
   } finally {
+    if (runner) runner.close();
     if (!opts.keepBrowser) agent(opts.session, ["close"]);
   }
 }
 
 async function run(opts) {
   await checkServer(opts.base);
+  if (opts.mode === "hosted") {
+    await checkServer(opts.hostedBase);
+    if (opts.hostedBase === opts.base) {
+      throw new Error("Hosted mode needs a separate normal --base server; never launch on the hosted-instructions server");
+    }
+  }
   const prompts = loadPrompts(opts.prompts);
   const only = opts.only ? new Set(opts.only.split(",").map((s) => s.trim()).filter(Boolean)) : null;
   const selected = only ? prompts.filter((p) => only.has(p.id)) : prompts;
@@ -1243,14 +1503,21 @@ async function run(opts) {
       doc = null;
     }
   }
-  if (!doc || doc.checksVersion !== CHECKS_VERSION) {
+  if (
+    !doc ||
+    doc.checksVersion !== CHECKS_VERSION ||
+    doc.method?.mode !== opts.mode ||
+    (opts.mode === "hosted" && !doc.method?.hostedBase)
+  ) {
     doc = {
       script: "scripts/eval-generator.mjs",
       name: opts.out.split("/").pop(),
       checksVersion: CHECKS_VERSION,
       checks: CHECKS,
       method: {
+        mode: opts.mode,
         base: opts.base,
+        hostedBase: opts.hostedBase,
         concurrency: opts.concurrency,
         viewport: "390x844",
         session: opts.session,
@@ -1266,7 +1533,9 @@ async function run(opts) {
   }
   doc.method = {
     ...doc.method,
+    mode: opts.mode,
     base: opts.base,
+    hostedBase: opts.hostedBase,
     concurrency: opts.concurrency,
     viewport: "390x844",
     session: opts.session,
@@ -1290,23 +1559,40 @@ async function run(opts) {
     console.log(`Nothing to do: all ${selected.length} selected prompts already have results in ${opts.out}.json (use --force to rerun, --retry-failed for failed prompts).`);
   } else {
     const cookie = await signup(opts.base);
+    const hostedCookie = opts.mode === "hosted" ? await signup(opts.hostedBase) : "";
+    const checkRuntime = async (base, auth, want, label) => {
+      const { data } = await api(base, "/api/context", { cookie: auth });
+      if (data.runtime !== want) {
+        throw new Error(`${label} must be a ${want} server (got runtime ${data.runtime}); refusing to launch or generate`);
+      }
+    };
+    await checkRuntime(opts.base, cookie, "local", "--base");
+    if (opts.mode === "hosted") await checkRuntime(opts.hostedBase, hostedCookie, "aws", "--hosted-base");
     const datasets = new Map();
     // Create the datasets needed by this run once, in order, so two workers
-    // never race to create the same one.
+    // never race to create the same one. In hosted mode each server has its
+    // own copy: generation uses the hosted server, launch uses the normal one.
     for (const p of todo) {
       if (!p.dataset || datasets.has(p.dataset)) continue;
       const ds = DATASETS[p.dataset];
       if (!ds) throw new Error(`Unknown dataset ${p.dataset}`);
-      const { data } = await api(opts.base, "/api/datasets", {
-        method: "POST",
-        cookie,
-        body: { name: p.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
-      });
-      datasets.set(p.dataset, { id: data.id, fields: ds.fields });
+      const create = async (base, auth) => {
+        const { data } = await api(base, "/api/datasets", {
+          method: "POST",
+          cookie: auth,
+          body: { name: p.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
+        });
+        return { id: data.id, fields: ds.fields };
+      };
+      const entry = { base: await create(opts.base, cookie) };
+      if (opts.mode === "hosted") entry.hosted = await create(opts.hostedBase, hostedCookie);
+      datasets.set(p.dataset, entry);
     }
     let browserChain = Promise.resolve();
     const ctx = {
       cookie,
+      hostedCookie,
+      runner: opts.runner,
       browserQueue: (fn) => {
         const run = browserChain.then(fn, fn);
         browserChain = run.catch(() => {});
@@ -1343,9 +1629,20 @@ async function run(opts) {
     } finally {
       for (const ds of datasets.values()) {
         try {
-          await api(opts.base, `/api/datasets/${ds.id}/remove`, { method: "POST", cookie, body: {} });
+          await api(opts.base, `/api/datasets/${ds.base.id}/remove`, { method: "POST", cookie, body: {} });
         } catch {
           /* local cleanup only */
+        }
+        if (ds.hosted) {
+          try {
+            await api(opts.hostedBase, `/api/datasets/${ds.hosted.id}/remove`, {
+              method: "POST",
+              cookie: hostedCookie,
+              body: {},
+            });
+          } catch {
+            /* local cleanup only */
+          }
         }
       }
     }
