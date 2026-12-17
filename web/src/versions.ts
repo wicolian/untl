@@ -1,5 +1,5 @@
 import { plural } from "./plural";
-import type { Sketch } from "./v2types";
+import type { Selection, Sketch } from "./v2types";
 
 export type DraftVersion = {
   id: string;
@@ -10,7 +10,7 @@ export type DraftVersion = {
 
 export const MAX_VERSIONS = 5;
 const STORAGE_PREFIX = "untl-draft-versions:";
-let restoredThisPage = false;
+const claimedOwners = new Set<string>();
 
 export function newVersionId() {
   return (
@@ -28,8 +28,47 @@ const decode = (s: string) =>
     .replace(/&#39;/gi, "'")
     .replace(/&#x27;/gi, "'");
 
+function prettyJson(raw: string) {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+// Expand one-line structured layout or stock JSON so lines and text compare.
+function expandJsonScripts(html: string) {
+  return html.replace(
+    /<script\b[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi,
+    (_, body: string) => "\n" + prettyJson(body) + "\n",
+  );
+}
+
+function jsonStrings(raw: string) {
+  const out: string[] = [];
+  const walk = (value: unknown, key: string) => {
+    if (typeof value === "string") {
+      const clean = value.replace(/\s+/g, " ").trim();
+      if (clean) {
+        out.push(clean);
+        if (key) out.push(`${key}: ${clean}`);
+      }
+    } else if (typeof value === "number" || typeof value === "boolean") {
+      if (key) out.push(`${key}: ${String(value)}`);
+    } else if (Array.isArray(value)) value.forEach((v) => walk(v, key));
+    else if (value && typeof value === "object")
+      for (const [k, v] of Object.entries(value)) walk(v, k);
+  };
+  try {
+    walk(JSON.parse(raw), "");
+  } catch {
+    // Not JSON; the plain text pass still covers it.
+  }
+  return out;
+}
+
 function lines(html: string) {
-  return html
+  return expandJsonScripts(html)
     .replace(/\r\n/g, "\n")
     .split("\n")
     .map((line) => line.trim())
@@ -38,10 +77,19 @@ function lines(html: string) {
 
 // Visible text plus common readable attributes, without scripts or styles.
 function textBits(html: string) {
+  const structured: string[] = [];
+  html.replace(
+    /<script\b[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi,
+    (_, body: string) => {
+      structured.push(...jsonStrings(body));
+      return "";
+    },
+  );
   const without = html
     .replace(/<script\b[\s\S]*?<\/script>/gi, "\n")
     .replace(/<style\b[\s\S]*?<\/style>/gi, "\n")
     .replace(/<!--[\s\S]*?-->/g, "\n");
+  const bits: string[] = [...structured];
   const bits: string[] = [];
   const attr =
     /\b(?:placeholder|aria-label|title|alt)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
@@ -144,19 +192,39 @@ function validVersion(value: unknown): value is DraftVersion {
   );
 }
 
-// Only the first Studio mount after a page load restores a saved draft.
-export function claimStoredDraft(owner: string): {
+function validSelection(value: unknown): value is Selection[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        item &&
+        typeof item === "object" &&
+        typeof (item as Selection).id === "string" &&
+        Array.isArray((item as Selection).fields) &&
+        (item as Selection).fields.every((f) => typeof f === "string"),
+    )
+  );
+}
+
+export type StoredDraft = {
   versions: DraftVersion[];
   draft: Sketch;
-} | null {
-  if (restoredThisPage) return null;
-  restoredThisPage = true;
+  selection: Selection[];
+  productVersions: Record<string, number>;
+};
+
+// Each owner restores at most once per page load.
+export function claimStoredDraft(owner: string): StoredDraft | null {
+  if (claimedOwners.has(owner)) return null;
+  claimedOwners.add(owner);
   try {
     const raw = localStorage.getItem(STORAGE_PREFIX + owner);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as {
       versions?: unknown;
       draft?: unknown;
+      selection?: unknown;
+      productVersions?: unknown;
     };
     if (!parsed || !Array.isArray(parsed.versions)) return null;
     const versions = parsed.versions
@@ -166,7 +234,16 @@ export function claimStoredDraft(owner: string): {
     const draft = validSketch(parsed.draft)
       ? parsed.draft
       : versions[versions.length - 1].sketch;
-    return { versions, draft };
+    const selection = validSelection(parsed.selection)
+      ? parsed.selection
+      : [];
+    const productVersions: Record<string, number> = {};
+    if (parsed.productVersions && typeof parsed.productVersions === "object")
+      for (const [key, value] of Object.entries(
+        parsed.productVersions as Record<string, unknown>,
+      ))
+        if (typeof value === "number") productVersions[key] = value;
+    return { versions, draft, selection, productVersions };
   } catch {
     return null;
   }
@@ -176,12 +253,17 @@ export function saveStoredDraft(
   owner: string,
   versions: DraftVersion[],
   draft: Sketch,
+  selection: Selection[] = [],
+  productVersions: Record<string, number> = {},
 ) {
   const key = STORAGE_PREFIX + owner;
   let list = versions.slice(-MAX_VERSIONS);
   while (list.length) {
     try {
-      localStorage.setItem(key, JSON.stringify({ versions: list, draft }));
+      localStorage.setItem(
+        key,
+        JSON.stringify({ versions: list, draft, selection, productVersions }),
+      );
       return;
     } catch {
       list = list.slice(1);
