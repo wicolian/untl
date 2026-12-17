@@ -137,3 +137,26 @@
     flex-grow: 1;
   }
 }
+.pv-live {
+  margin: 8px 0 4px;
+}
+.pv-requests {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: grid;
+  gap: 8px;
+}
+.pv-requests li {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--paper);
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.pv-requests code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

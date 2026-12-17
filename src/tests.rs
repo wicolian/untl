@@ -2419,3 +2419,92 @@ async fn decisions_keep_provenance_and_evidence_for_owner_only_until_the_app_is_
         .unwrap();
     assert_eq!(left, 0);
 }
+
+#[tokio::test]
+async fn live_requests_bind_owner_parameters_deadline_budget_and_need_review_on_change() {
+    let fixture = Fixture::new();
+    let app = &fixture.app;
+    let owner = signup(app, "seller").await;
+    let other = signup(app, "intruder").await;
+    let view = ok(
+        app,
+        &owner,
+        "/api/products",
+        json!({"name":"Pipeline","description":"Sales","key":"id","fields":["id","stage"],"params":["stage"],"feedback":false}),
+    )
+    .await;
+    let id = view["product"]["id"].as_str().unwrap();
+    let key = view["token"].as_str().unwrap();
+    async fn sync(app: &Router, key: &str, payload: Value) -> (u16, Value) {
+        let req = Request::post("/api/products/sync")
+            .header("host", "test.ts.net")
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(req).await.unwrap();
+        let code = response.status().as_u16();
+        (
+            code,
+            serde_json::from_slice(&to_bytes(response.into_body(), 1_000_000).await.unwrap())
+                .unwrap(),
+        )
+    }
+    let first = json!({"rows":[{"id":"a","stage":"trial"}],"revision":"one"});
+    assert_eq!(sync(app, key, first).await.1["version"], 1);
+    let route = format!("/api/products/{id}/requests");
+    let ask = json!({"params":{"stage":"demo"},"deadline":now()+60_000,"rowBudget":2});
+    // Another workspace cannot ask this product view.
+    assert_eq!(call(app, &other, &route, ask.clone()).await.0, 404);
+    // Raw SQL, unknown parameters, past deadlines and oversized budgets are refused.
+    let mut sql = ask.clone();
+    sql["sql"] = json!("SELECT * FROM secrets");
+    assert_eq!(call(app, &owner, &route, sql).await.0, 400);
+    let mut bad_param = ask.clone();
+    bad_param["params"] = json!({"account":"secret"});
+    assert_eq!(call(app, &owner, &route, bad_param).await.0, 400);
+    let mut late = ask.clone();
+    late["deadline"] = json!(now() - 1);
+    assert_eq!(call(app, &owner, &route, late).await.0, 400);
+    let mut big = ask.clone();
+    big["rowBudget"] = json!(501);
+    assert_eq!(call(app, &owner, &route, big).await.0, 400);
+    let created = ok(app, &owner, &route, ask.clone()).await;
+    let req = created["id"].as_str().unwrap();
+    let pending = sync(app, key, json!({"rows":[],"revision":"one","ackOnly":true})).await.1;
+    assert_eq!(pending["live"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["live"][0]["id"], req);
+    assert_eq!(pending["live"][0]["query"], "Pipeline");
+    assert_eq!(pending["live"][0]["rowBudget"], 2);
+    assert!(!pending.to_string().contains("SELECT"));
+    // More rows than the row budget are refused.
+    let over = sync(app, key, json!({"rows":[],"revision":"one","ackOnly":true,
+        "live":[{"id":req,"rows":[{"id":"a","stage":"demo"},{"id":"b","stage":"demo"},{"id":"c","stage":"demo"}],"durationMs":5}]})).await;
+    assert_eq!(over.0, 400);
+    // Changed results wait for owner review and do not replace the snapshot yet.
+    let changed = sync(app, key, json!({"rows":[],"revision":"one","ackOnly":true,
+        "live":[{"id":req,"rows":[{"id":"a","stage":"demo"},{"id":"b","stage":"demo"}],"durationMs":12}]})).await;
+    assert_eq!(changed.0, 200, "{changed:?}");
+    let context = ok(app, &owner, "/api/context", Value::Null).await;
+    let request = &context["products"][0]["requests"][0];
+    assert_eq!(request["status"], "review");
+    assert_eq!(request["durationMs"], 12);
+    assert_eq!(request["rowsReturned"], 2);
+    assert_eq!(context["datasets"][0]["rows"], json!([{"id":"a","stage":"trial"}]));
+    let review = format!("/api/products/{id}/requests/{req}/review");
+    assert_eq!(call(app, &other, &review, json!({"approve":true})).await.0, 404);
+    let applied = ok(app, &owner, &review, json!({"approve":true})).await;
+    assert_eq!(applied["status"], "applied");
+    assert_eq!(
+        ok(app, &owner, "/api/context", Value::Null).await["datasets"][0]["rows"],
+        json!([{"id":"a","stage":"demo"},{"id":"b","stage":"demo"}])
+    );
+    // Identical results apply without another review or version change.
+    let again = ok(app, &owner, &route, ask).await;
+    let req2 = again["id"].as_str().unwrap();
+    sync(app, key, json!({"rows":[],"revision":"one","ackOnly":true,
+        "live":[{"id":req2,"rows":[{"id":"a","stage":"demo"},{"id":"b","stage":"demo"}],"durationMs":7}]})).await;
+    let context = ok(app, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["products"][0]["requests"][0]["status"], "applied");
+    assert_eq!(context["products"][0]["version"], 2);
+}

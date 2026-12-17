@@ -73,10 +73,28 @@ function delivery(item) {
   );
 }
 
+function liveRequest(item) {
+  return (
+    record(item) &&
+    typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 128 &&
+    typeof item.query === 'string' && item.query.length > 0 &&
+    record(item.params) &&
+    Object.keys(item.params).length <= 10 &&
+    Object.values(item.params).every(
+      (v) => v === null || typeof v === 'boolean' ||
+        (typeof v === 'number' && Number.isFinite(v)) ||
+        (typeof v === 'string' && v.length <= 200),
+    ) &&
+    Number.isSafeInteger(item.rowBudget) && item.rowBudget >= 1 && item.rowBudget <= 500 &&
+    Number.isSafeInteger(item.deadline) && item.deadline > 0
+  );
+}
+
 export async function sync({
   fields,
   read,
   writeFeedback,
+  query,
   token = process.env.UNTL_PRODUCT_TOKEN,
   origin = process.env.UNTL_OPERATOR_URL || 'https://app.untl.fyi',
 }) {
@@ -95,18 +113,25 @@ export async function sync({
   if (typeof read !== 'function' || typeof writeFeedback !== 'function') {
     throw Error('Provide read() and writeFeedback(delivery).');
   }
+  if (query !== undefined && typeof query !== 'function') {
+    throw Error('Provide query(name, params, { rowBudget }) or leave it out.');
+  }
 
   const selection = [...fields];
   const rows = project(await read(), selection);
   const revision = createHash('sha256').update(JSON.stringify(rows)).digest('hex');
-  async function post(acknowledged, ackOnly = false) {
+  async function post(acknowledged, ackOnly = false, live = []) {
+    const body = ackOnly
+      ? { rows: [], revision, acknowledged, ackOnly }
+      : { rows, revision, acknowledged };
+    if (live.length) body.live = live;
     const response = await fetch(url, {
       method: 'POST',
       redirect: 'error',
       credentials: 'omit',
       signal: AbortSignal.timeout(30_000),
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(ackOnly ? { rows: [], revision, acknowledged, ackOnly } : { rows, revision, acknowledged }),
+      body: JSON.stringify(body),
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -114,13 +139,18 @@ export async function sync({
     }
     const result = await response.json().catch(() => null);
     const queue = result?.feedback;
+    const pendingLive = result?.live ?? [];
     if (
       !Number.isSafeInteger(result?.version) ||
       !Number.isSafeInteger(result?.updatedAt) ||
       !Array.isArray(queue) ||
       queue.length > 10 ||
       !queue.every(delivery) ||
-      new Set(queue.map((item) => item.id)).size !== queue.length
+      new Set(queue.map((item) => item.id)).size !== queue.length ||
+      !Array.isArray(pendingLive) ||
+      pendingLive.length > 5 ||
+      !pendingLive.every(liveRequest) ||
+      new Set(pendingLive.map((item) => item.id)).size !== pendingLive.length
     ) {
       throw Error('Invalid Untl feedback response.');
     }
@@ -129,15 +159,44 @@ export async function sync({
 
   let result = await post([]);
   const acknowledged = [];
+  const answered = [];
   try {
     for (const item of result.feedback) {
       const id = item.id;
       await writeFeedback(item);
       acknowledged.push(id);
     }
+    if (query) {
+      for (const item of result.live ?? []) {
+        const started = performance.now();
+        try {
+          const found = await query(item.query, item.params, {
+            rowBudget: item.rowBudget,
+          });
+          answered.push({
+            id: item.id,
+            rows: project(found, selection).slice(0, item.rowBudget),
+            durationMs: Math.max(0, Math.round(performance.now() - started)),
+          });
+        } catch (error) {
+          answered.push({
+            id: item.id,
+            rows: [],
+            durationMs: Math.max(0, Math.round(performance.now() - started)),
+            error: String(error?.message || error).slice(0, 300),
+          });
+        }
+      }
+    }
   } finally {
     // A later failed write must not hold up receipts for earlier commits.
-    if (acknowledged.length) result = await post(acknowledged, result.supportsAckOnly === true);
+    if (acknowledged.length || answered.length) {
+      result = await post(
+        acknowledged,
+        result.supportsAckOnly === true && answered.length === 0,
+        answered,
+      );
+    }
   }
   return {
     version: result.version,
@@ -145,6 +204,8 @@ export async function sync({
     rows: rows.length,
     acknowledged: acknowledged.length,
     pending: result.feedback.length,
+    liveAnswered: answered.length,
+    livePending: (result.live ?? []).length,
   };
 }
 
