@@ -47,6 +47,7 @@ import {
   Download,
   ExternalLink,
   FileCode2,
+  Languages,
   Layers3,
   ClipboardCheck,
   Timer,
@@ -530,6 +531,7 @@ const starterPrompts: {
     icon: ClipboardCheck,
   },
 ];
+const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
 export function Studio({
   refresh,
   context,
@@ -607,6 +609,24 @@ export function Studio({
   const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
   const [outdated, setOutdated] = useState(false);
+  const [translating, translateMenu] = useState(false);
+  const translateRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!translating) return;
+    const away = (e: PointerEvent) => {
+      if (!translateRef.current?.contains(e.target as Node))
+        translateMenu(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") translateMenu(false);
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", key);
+    };
+  }, [translating]);
   const [fault, markFault] = useState("");
   const [appError, markAppError] = useState("");
   const clearFault = () => {
@@ -694,9 +714,15 @@ export function Studio({
     setLimit("");
     open(null);
   }
-  async function build(repair = false) {
-    const viaNexus = repair && context.enabled;
-    const text = (repair ? fault : draft ? revision : prompt).trim();
+  async function build(
+    repair = false,
+    request?: { text: string; nexus?: boolean },
+  ) {
+    const viaNexus =
+      (repair && context.enabled) || (!!request?.nexus && context.enabled);
+    const text = (
+      request?.text ?? (repair ? fault : draft ? revision : prompt)
+    ).trim();
     if (!text || busy) return;
     if (!viaNexus && needsKey) {
       configure();
@@ -1376,6 +1402,47 @@ export function Studio({
                     {busy || "Revise"}
                   </button>
                 </form>
+                {context.enabled && (
+                  <div className="studio-translate" ref={translateRef}>
+                    <button
+                      type="button"
+                      className="studio-tool"
+                      aria-haspopup="menu"
+                      aria-expanded={translating}
+                      disabled={!!busy}
+                      onClick={() => translateMenu(!translating)}
+                    >
+                      <Languages size={15} />
+                      Translate
+                      <ChevronDown size={13} />
+                    </button>
+                    {translating && (
+                      <div
+                        className="studio-translate-menu"
+                        role="menu"
+                        aria-label="Translate to"
+                      >
+                        {translateLanguages.map((language) => (
+                          <button
+                            key={language}
+                            type="button"
+                            role="menuitem"
+                            disabled={!!busy}
+                            onClick={() => {
+                              translateMenu(false);
+                              void build(false, {
+                                text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
+                                nexus: true,
+                              });
+                            }}
+                          >
+                            {language}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <small>
                   Revisions send the current code, schema and your change
                   request to the selected provider.
