@@ -25,6 +25,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::assignments::init(conn)?;
     crate::sheets::init(conn)?;
     crate::agent::init(conn)?;
+    crate::agent_apps::init(conn)?;
     crate::standins::init(conn)?;
     context::init(conn)?;
     crate::cloud::init(conn)?;
@@ -101,6 +102,7 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         context["products"] = crate::products::list(conn,user)?;
+        context["agentDrafts"] = crate::agent_apps::list(conn, user)?;
         context["skills"] = Value::Array(skills);
         context["apps"] = Value::Array(apps);
         context["retentionDays"]=json!(retention::policy(conn,user)?);
@@ -193,6 +195,8 @@ pub struct Launch {
     pub deadline: i64,
     #[serde(default)]
     pub server: String,
+    #[serde(default, rename = "draftId")]
+    pub draft_id: Option<String>,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
@@ -275,6 +279,9 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
       retention::capture(conn,user,&id)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;
+      }
+      if let Some(draft_id)=&input.draft_id && !draft_id.is_empty() {
+          conn.execute("DELETE FROM agent_drafts WHERE owner=? AND id=?", params![user,draft_id])?;
       }
       if let Some(host)=guest{conn.execute("INSERT INTO deployments(id,origin,server) VALUES(?,?,?)",params![id,host,input.server])?;}
       Ok(read(conn,Some(user),&id)?.0)

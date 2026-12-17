@@ -11,14 +11,29 @@
 //   node scripts/eval-generator.mjs --base http://127.0.0.1:4412 \
 //     --out docs/eval/generator-before [--prompts file.json] [--only p01,p02]
 //     [--concurrency 4] [--session untl-nx-quality] [--shots dir] [--force]
+//   Hosted mode (same instructions as the hosted site):
+//   node scripts/eval-generator.mjs --mode hosted \
+//     --hosted-base http://127.0.0.1:4414 --base http://127.0.0.1:4412 --out ...
 //
-// The server must run with UNTL_FIREWORKS_KEY (host Nexus key) and a plan
+// --base is a normal local server (no UNTL_GUEST_ORIGIN) used to launch apps
+// and run the browser checks. In hosted mode, generation goes to --hosted-base,
+// a local server started with UNTL_GUEST_ORIGIN=https://run.untl.fyi so the
+// hosted instructions are used. The script never launches to AWS and never
+// calls run.untl.fyi: replies with a server action are run through the
+// repository's local runtime sandbox (runtime/sandbox.js and rehearse.js)
+// behind the page's own window.untl.run calls. Install runtime dependencies
+// first with: (cd runtime && npm ci --ignore-scripts).
+//
+// The servers must run with UNTL_FIREWORKS_KEY (host Nexus key) and a plan
 // limit high enough for the run (UNTL_PLAN_LIMIT=1000). Never pass the key
 // here or write it to a file.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const CHECKS_VERSION = 3;
 export const CHECKS = {
@@ -223,6 +238,8 @@ const nowIso = () => new Date().toISOString();
 function parseArgs(argv) {
   const opts = {
     base: "http://127.0.0.1:4412",
+    hostedBase: "",
+    mode: "normal",
     out: "docs/eval/generator",
     prompts: "",
     only: "",
@@ -241,6 +258,8 @@ function parseArgs(argv) {
       return v;
     };
     if (a === "--base") opts.base = next().replace(/\/+$/, "");
+    else if (a === "--hosted-base") opts.hostedBase = next().replace(/\/+$/, "");
+    else if (a === "--mode") opts.mode = next();
     else if (a === "--out") opts.out = next();
     else if (a === "--prompts") opts.prompts = next();
     else if (a === "--only") opts.only = next();
@@ -252,10 +271,17 @@ function parseArgs(argv) {
     else if (a === "--keep-browser") opts.keepBrowser = true;
     else if (a === "--help" || a === "-h") {
       console.log(
-        "Usage: node scripts/eval-generator.mjs --base URL --out PATH [--prompts FILE] [--only p01,p02] [--concurrency 4] [--session NAME] [--shots DIR] [--force]",
+        "Usage: node scripts/eval-generator.mjs --base URL --out PATH [--mode normal|hosted] [--hosted-base URL] [--prompts FILE] [--only p01,p02] [--concurrency 4] [--session NAME] [--shots DIR] [--force] [--retry-failed]",
       );
       process.exit(0);
     } else throw new Error(`Unknown option ${a}`);
+  }
+  if (opts.mode !== "normal" && opts.mode !== "hosted") {
+    throw new Error("--mode must be normal or hosted");
+  }
+  if (opts.hostedBase && opts.mode === "normal") opts.mode = "hosted";
+  if (opts.mode === "hosted" && !opts.hostedBase) {
+    throw new Error("--mode hosted needs --hosted-base (local server with UNTL_GUEST_ORIGIN)");
   }
   if (opts.shots) mkdirSync(opts.shots, { recursive: true });
   return opts;
@@ -324,6 +350,99 @@ async function checkServer(base) {
     throw new Error(`Local server not reachable at ${base}: ${e.message}`);
   }
 }
+
+// --- local runtime sandbox runner (hosted mode, server actions) -------------
+
+function runtimeTools() {
+  const dir = fileURLToPath(new URL("../runtime", import.meta.url));
+  const req = createRequire(join(dir, "package.json"));
+  return { sandbox: req("./sandbox.js"), rehearse: req("./rehearse.js").rehearse };
+}
+
+export async function startRunner() {
+  const tools = runtimeTools();
+  const child = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("./eval-runner.cjs", import.meta.url))],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const url = await new Promise((resolve, reject) => {
+    let buf = "";
+    const timer = setTimeout(
+      () => reject(new Error("runner did not start: " + stderr.slice(0, 200))),
+      10000,
+    );
+    child.stdout.on("data", (chunk) => {
+      buf += chunk;
+      if (!buf.includes("\n")) return;
+      clearTimeout(timer);
+      try {
+        resolve(JSON.parse(buf.split("\n")[0]).url);
+      } catch (e) {
+        reject(e);
+      }
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`runner exited ${code}: ${stderr.slice(0, 200)}`));
+    });
+  });
+  return {
+    url,
+    async register(app) {
+      const res = await fetch(url + "/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(app),
+      });
+      if (!res.ok) throw new Error("runner register failed");
+      const { id } = await res.json();
+      return `${url}/runner/${id}`;
+    },
+    async preflight(serverSource) {
+      class Failure extends Error {
+        constructor(status, message) {
+          super(message);
+          this.status = status;
+        }
+      }
+      const app = {
+        id: "eval",
+        server: serverSource,
+        snapshot: JSON.stringify({ projections: {} }),
+        state: "{}",
+        deadline: Date.now() + 86400000,
+      };
+      const env = {
+        check(condition, status = 400, message = "Invalid.") {
+          if (!condition) throw new Failure(status, message);
+        },
+        Failure,
+        deployment: () => ({ snapshot: app.snapshot, state: app.state, deadline: app.deadline }),
+        preflight: (source) => tools.sandbox.preflight(source),
+        update: async (_kind, _grant, source, body, state, data, links) =>
+          tools.sandbox.reduce(source, body.input, state, data, links),
+        encodeState: (state) => {
+          if (Buffer.byteLength(JSON.stringify(state)) > 64_000) throw new Failure(413, "State exceeds 64 KB.");
+        },
+        clock: () => Date.now(),
+      };
+      await tools.rehearse({ app, index: 0, inputs: [] }, env);
+    },
+    close() {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
+
 
 // --- agent-browser and CDP helpers -----------------------------------------
 
@@ -748,7 +867,7 @@ async function settledText(cdp, frameSession, maxMs = 4500) {
 
 async function checkApp(opts, result, app, cdpUrl) {
   const { session, base, shots } = opts;
-  const url = `${base}/a/${app.token}`;
+  const url = app.url || `${base}/a/${app.token}`;
   const checks = {};
   const notes = [];
   const set = (key, ok, detail = "") => {
@@ -1071,6 +1190,9 @@ async function runPrompt(opts, ctx, prompt, datasets) {
     receipt: null,
     tokens: null,
     costUsd: null,
+    attempts: 1,
+    serverAction: false,
+    mode: opts.mode,
     html: "",
     server: "",
     appId: null,
@@ -1089,29 +1211,39 @@ async function runPrompt(opts, ctx, prompt, datasets) {
     overflow: { ok: false, detail },
   });
 
-  let selection = [];
+  let genSelection = [];
+  let launchSelection = [];
   let launched = null;
+  const hosted = opts.mode === "hosted";
+  const genBase = hosted ? opts.hostedBase : opts.base;
+  const genCookie = hosted ? ctx.hostedCookie : ctx.cookie;
   try {
     if (prompt.dataset) {
       if (!datasets.has(prompt.dataset)) {
         const ds = DATASETS[prompt.dataset];
         if (!ds) throw new Error(`Unknown dataset ${prompt.dataset}`);
-        const { data } = await api(opts.base, "/api/datasets", {
-          method: "POST",
-          cookie: ctx.cookie,
-          body: { name: prompt.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
-        });
-        datasets.set(prompt.dataset, { id: data.id, fields: ds.fields });
+        const create = async (base, cookie) => {
+          const { data } = await api(base, "/api/datasets", {
+            method: "POST",
+            cookie,
+            body: { name: prompt.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
+          });
+          return { id: data.id, fields: ds.fields };
+        };
+        const entry = { base: await create(opts.base, ctx.cookie) };
+        if (hosted) entry.hosted = await create(opts.hostedBase, ctx.hostedCookie);
+        datasets.set(prompt.dataset, entry);
       }
       const ds = datasets.get(prompt.dataset);
-      selection = [{ id: ds.id, fields: ds.fields }];
+      launchSelection = [{ id: ds.base.id, fields: ds.base.fields }];
+      genSelection = hosted ? [{ id: ds.hosted.id, fields: ds.hosted.fields }] : launchSelection;
     }
     const started = Date.now();
-    const { data } = await api(opts.base, "/api/generate", {
+    const { data } = await api(genBase, "/api/generate", {
       method: "POST",
-      cookie: ctx.cookie,
-      timeout: 120000,
-      body: { selection, prompt: prompt.prompt, provider: "nexus", model: "", key: "" },
+      cookie: genCookie,
+      timeout: 125000,
+      body: { selection: genSelection, prompt: prompt.prompt, provider: "nexus", model: "", key: "" },
     });
     result.wallMs = Date.now() - started;
     result.title = data.title || "";
@@ -1121,30 +1253,52 @@ async function runPrompt(opts, ctx, prompt, datasets) {
     result.receipt = data.receipt || null;
     result.tokens = data.tokens ?? data.receipt?.tokens ?? null;
     result.costUsd = data.receipt?.costUsd ?? null;
+    result.attempts = Number.isInteger(data.attempts) ? data.attempts : data.attempts || 1;
+    result.serverAction = !!(result.server && result.server.trim());
     if (!result.html) throw new Error("generation returned no HTML");
 
+    // Never launch to AWS: the hosted-instructions server is only used for
+    // generation. Apps always launch on the normal local --base server.
     const launch = await api(opts.base, "/api/apps", {
       method: "POST",
       cookie: ctx.cookie,
       body: {
         title: result.title || "Untitled app",
         html: result.html,
-        selection,
+        selection: launchSelection,
         deadline: Date.now() + 7 * 86400000,
-        server: result.server,
+        server: "",
       },
     });
     result.appId = launch.data.id;
     result.token = launch.data.token;
     result.url = `${opts.base}/a/${launch.data.token}`;
-    launched = { token: launch.data.token, version: launch.data.version ?? 0, state: launch.data.state ?? {} };
+    launched = { token: launch.data.token, version: launch.data.version ?? 0, state: launch.data.state ?? {}, url: result.url };
+    if (hosted && result.serverAction) {
+      result.url = ctx.runner.register({
+        html: result.html,
+        server: result.server,
+        token: launch.data.token,
+        base: opts.base,
+        data: launch.data.data || {},
+        links: launch.data.links || [],
+      });
+      launched.url = result.url;
+    }
   } catch (e) {
     result.error = e.message || String(e);
-    result.checks = notRun("not run: " + result.error.slice(0, 100));
+    result.checks = notRun("not run: " + result.error.slice(0, 120));
     return result;
   }
 
   try {
+    if (hosted && result.serverAction) {
+      try {
+        await ctx.runner.preflight(result.server);
+      } catch (e) {
+        throw new Error("server action preflight failed: " + (e.message || String(e)).slice(0, 120));
+      }
+    }
     const browser = await ctx.browserQueue(() => {
       const cdpUrl = agentJson(opts.session, ["get", "cdp-url"]).data?.cdpUrl;
       if (!cdpUrl) throw new Error("could not read the agent-browser CDP address");
@@ -1153,7 +1307,7 @@ async function runPrompt(opts, ctx, prompt, datasets) {
     result.checks = browser.checks;
     result.notes = browser.notes;
   } catch (e) {
-    result.checks = notRun("browser check failed: " + (e.message || String(e)).slice(0, 100));
+    result.checks = notRun("browser check failed: " + (e.message || String(e)).slice(0, 120));
     result.error = e.message || String(e);
   } finally {
     // Close the app this run created so no guest link stays open.
@@ -1199,6 +1353,9 @@ function summarize(results, prompts) {
     timeMs: { median: median(times), max: times.length ? times[times.length - 1] : null },
     tokens: { total: tokens.reduce((a, b) => a + b, 0), median: median(tokens) },
     costUsd: { total: costs.reduce((a, b) => a + b, 0), median: median(costs) },
+    attemptsTotal: results.reduce((n, r) => n + (Number(r.attempts) || 1), 0),
+    retried: results.filter((r) => (Number(r.attempts) || 1) > 1).length,
+    serverActions: results.filter((r) => r.serverAction).length,
   };
 }
 
@@ -1215,15 +1372,19 @@ function renderMarkdown(doc) {
   const lines = [];
   lines.push(`# Generator evaluation: ${doc.name || "run"}`);
   lines.push("");
+  const modeLine =
+    doc.method.mode === "hosted"
+      ? `Hosted mode: generation used a local server started with UNTL_GUEST_ORIGIN=https://run.untl.fyi at ${doc.method.hostedBase} so the hosted instructions applied; apps were launched and checked on the normal local server (${doc.method.base}); replies with a server action ran through the repository local sandbox (runtime/sandbox.js and rehearse.js) behind the page's untl.run calls. Nothing was launched to AWS and run.untl.fyi was never called.`
+      : "Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.";
   lines.push(
-    `Method: ${doc.prompts.length} prompts through a local Untl server (${doc.method.base}) with Nexus Auto, ${doc.method.concurrency} generations at a time, each launched and opened at ${doc.method.viewport} wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset.`,
+    `Method: ${doc.prompts.length} prompts through a local Untl server with Nexus Auto, ${doc.method.concurrency} generations at a time, each launched and opened at ${doc.method.viewport} wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. ${modeLine}`,
   );
   lines.push("");
   lines.push(`Checks (version ${doc.checksVersion}, fixed before the first run):`);
   for (const [k, v] of Object.entries(doc.checks)) lines.push(`- \`${k}\`: ${v}`);
   lines.push("");
   lines.push(
-    `Summary: ${summary.completed} of ${summary.prompts} prompts run, ${summary.passedAll} passed every check. Failures: JS error ${summary.failed.jsError}, main action ${summary.failed.mainAction}, state saved ${summary.failed.stateSaved}, state restored ${summary.failed.stateRestored}, overflow ${summary.failed.overflow}, generation ${summary.failed.generation}. Generation time median ${fmtSec(summary.timeMs.median)} s (max ${fmtSec(summary.timeMs.max)} s), tokens total ${summary.tokens.total}, cost total ${fmtCost(summary.costUsd.total)}.`,
+    `Summary: ${summary.completed} of ${summary.prompts} prompts run, ${summary.passedAll} passed every check. Failures: JS error ${summary.failed.jsError}, main action ${summary.failed.mainAction}, state saved ${summary.failed.stateSaved}, state restored ${summary.failed.stateRestored}, overflow ${summary.failed.overflow}, generation ${summary.failed.generation}. Generation time median ${fmtSec(summary.timeMs.median)} s (max ${fmtSec(summary.timeMs.max)} s), tokens total ${summary.tokens.total}, cost total ${fmtCost(summary.costUsd.total)}. Retries: ${summary.retried} of ${summary.completed} generations needed more than one Nexus call (${summary.attemptsTotal} calls total). Server actions: ${summary.serverActions}.`,
   );
   lines.push("");
   lines.push(
@@ -1244,6 +1405,8 @@ function renderMarkdown(doc) {
     };
     const noteParts = [];
     if (r.error) noteParts.push(r.error);
+    if ((Number(r.attempts) || 1) > 1) noteParts.push(`attempts: ${r.attempts}`);
+    if (r.serverAction) noteParts.push("server action");
     if (r.notes && r.notes.length) noteParts.push(r.notes.join("; "));
     if (r.title) noteParts.push(`title: ${r.title}`);
     lines.push(
@@ -1268,15 +1431,25 @@ function writeOutputs(out, doc) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  let runner = null;
   try {
+    if (opts.mode === "hosted") runner = await startRunner();
+    opts.runner = runner;
     await run(opts);
   } finally {
+    if (runner) runner.close();
     if (!opts.keepBrowser) agent(opts.session, ["close"]);
   }
 }
 
 async function run(opts) {
   await checkServer(opts.base);
+  if (opts.mode === "hosted") {
+    await checkServer(opts.hostedBase);
+    if (opts.hostedBase === opts.base) {
+      throw new Error("Hosted mode needs a separate normal --base server; never launch on the hosted-instructions server");
+    }
+  }
   const prompts = loadPrompts(opts.prompts);
   const only = opts.only ? new Set(opts.only.split(",").map((s) => s.trim()).filter(Boolean)) : null;
   const selected = only ? prompts.filter((p) => only.has(p.id)) : prompts;
@@ -1289,14 +1462,21 @@ async function run(opts) {
       doc = null;
     }
   }
-  if (!doc || doc.checksVersion !== CHECKS_VERSION) {
+  if (
+    !doc ||
+    doc.checksVersion !== CHECKS_VERSION ||
+    doc.method?.mode !== opts.mode ||
+    (opts.mode === "hosted" && doc.method?.hostedBase !== opts.hostedBase)
+  ) {
     doc = {
       script: "scripts/eval-generator.mjs",
       name: opts.out.split("/").pop(),
       checksVersion: CHECKS_VERSION,
       checks: CHECKS,
       method: {
+        mode: opts.mode,
         base: opts.base,
+        hostedBase: opts.hostedBase,
         concurrency: opts.concurrency,
         viewport: "390x844",
         session: opts.session,
@@ -1312,7 +1492,9 @@ async function run(opts) {
   }
   doc.method = {
     ...doc.method,
+    mode: opts.mode,
     base: opts.base,
+    hostedBase: opts.hostedBase,
     concurrency: opts.concurrency,
     viewport: "390x844",
     session: opts.session,
@@ -1336,23 +1518,32 @@ async function run(opts) {
     console.log(`Nothing to do: all ${selected.length} selected prompts already have results in ${opts.out}.json (use --force to rerun, --retry-failed for failed prompts).`);
   } else {
     const cookie = await signup(opts.base);
+    const hostedCookie = opts.mode === "hosted" ? await signup(opts.hostedBase) : "";
     const datasets = new Map();
     // Create the datasets needed by this run once, in order, so two workers
-    // never race to create the same one.
+    // never race to create the same one. In hosted mode each server has its
+    // own copy: generation uses the hosted server, launch uses the normal one.
     for (const p of todo) {
       if (!p.dataset || datasets.has(p.dataset)) continue;
       const ds = DATASETS[p.dataset];
       if (!ds) throw new Error(`Unknown dataset ${p.dataset}`);
-      const { data } = await api(opts.base, "/api/datasets", {
-        method: "POST",
-        cookie,
-        body: { name: p.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
-      });
-      datasets.set(p.dataset, { id: data.id, fields: ds.fields });
+      const create = async (base, auth) => {
+        const { data } = await api(base, "/api/datasets", {
+          method: "POST",
+          cookie: auth,
+          body: { name: p.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
+        });
+        return { id: data.id, fields: ds.fields };
+      };
+      const entry = { base: await create(opts.base, cookie) };
+      if (opts.mode === "hosted") entry.hosted = await create(opts.hostedBase, hostedCookie);
+      datasets.set(p.dataset, entry);
     }
     let browserChain = Promise.resolve();
     const ctx = {
       cookie,
+      hostedCookie,
+      runner: opts.runner,
       browserQueue: (fn) => {
         const run = browserChain.then(fn, fn);
         browserChain = run.catch(() => {});
@@ -1389,9 +1580,20 @@ async function run(opts) {
     } finally {
       for (const ds of datasets.values()) {
         try {
-          await api(opts.base, `/api/datasets/${ds.id}/remove`, { method: "POST", cookie, body: {} });
+          await api(opts.base, `/api/datasets/${ds.base.id}/remove`, { method: "POST", cookie, body: {} });
         } catch {
           /* local cleanup only */
+        }
+        if (ds.hosted) {
+          try {
+            await api(opts.hostedBase, `/api/datasets/${ds.hosted.id}/remove`, {
+              method: "POST",
+              cookie: hostedCookie,
+              body: {},
+            });
+          } catch {
+            /* local cleanup only */
+          }
         }
       }
     }

@@ -7,13 +7,13 @@ SUPPORT ANYTHING expressible as an interactive local web app: dashboards, calcul
 SANDBOX CONTRACT (the page runs in a sandboxed iframe with a provided bridge). Do not overwrite, replace, wrap, or delete `window.untl` or any of its properties, and do not send messages via postMessage. Before your own script runs at page load, `window.untl` is already present:
 - `untl.data` — frozen object keyed by dataset NAME. Each value is an array of plain record objects containing only selected columns. Rows are read-only. Real rows are NOT in the metadata below; only dataset names, fields, descriptions and link structure are. Never fabricate rows. Datasets may be missing or empty — handle zero rows gracefully.
 - `untl.links` — array of `{from, fromField, to, toField, label}` where `from` and `to` are dataset names. Use them for relationships.
-- `untl.state` — a JSON object shared across all viewers of this app, initially `{}`. Read it synchronously at load. It is read-only: never assign to `untl.state`, `window.untl.state`, `window.untl` or `untl.data`; always build a new object and pass it to `await untl.save(next)` where `next` is the whole next state object; it resolves with the saved object or rejects on failure (catch errors and surface a small non-blocking notice).
+- `untl.state` — a JSON object shared across all viewers of this app, initially `{}`. Read it synchronously at load. It is read-only: never assign to `untl.state`, `window.untl.state`, `window.untl` or `untl.data`. An app WITHOUT a server action saves with `await untl.save(next)` where `next` is the whole next state object (it resolves with the saved object or rejects on failure; catch errors and surface a small non-blocking notice). An app WITH a server action changes state only through `await window.untl.run(input)`, which updates `untl.state` from the action result, and never calls `untl.save`.
 - Nothing else exists: no fetch, no network, no storage APIs you can rely on, no files, no permissions, no sign-in, no clipboard guarantee, no external navigation. Explicitly forbid external calls, remote scripts/fonts/images, `<iframe>`, navigation/`location` changes, and app-level authentication. Everything must work offline from the single file.
 - Do not use browser storage.  `untl.state` is the source of truth. Preserve unrelated keys when updating state; keep your own keys namespaced.
 
 DATA RULES: only access `untl.data[name]`; never assume columns beyond the listed fields; coerce values defensively (`String(v ?? '')`, `Number.isFinite`). Treat all cell values as untrusted text: always assign via `textContent` or create DOM nodes; never interpolate data into `innerHTML`; when building tables/options, use `document.createElement`. Escape when constructing HTML strings is unavoidable. Scope all CSS under one unique class prefix (e.g. `.nx-`) to avoid collisions; never use bare element selectors globally beyond resets you scope. Ensure `untl` is available before reading: check `if (!window.untl) { ... }` and degrade to an informative empty state rather than throwing.
 
-PERSISTENCE EXAMPLE (copy this pattern and adapt it):
+PERSISTENCE EXAMPLE for apps WITHOUT a server action (the normal case; copy this pattern and adapt it):
 ```js
 let saving = false, queued = null;
 async function saveState(patch){
@@ -28,12 +28,15 @@ async function saveState(patch){
   }
 }
 ```
+For an app WITH a server action (see SERVER ACTIONS below), do not use this save helper or `untl.save`. Call `var result = await window.untl.run(inputObject)` for every user action; the host runs the action and updates `untl.state`. The action's `handle(input,state,data,links)` must itself return the complete next state and output.
+
 Read `untl.state` once at startup, then mutate copies, never the frozen data arrays. Put primary collections in named arrays of flat records in state, not nested, so they can be used in future apps. Keep the total shared state under 256KB. Show an explicit Save for forms. Always keep edits on a failed save.
 
 SAVING RULES (every app must follow them):
-- Save after every user action that changes data: vote, sign-up, add or tick an item, check in, book, add a habit or expense, save a calculation. Quizzes and games must also save after every answer, move, guess or round: score, progress, current question, moves, attempts, best score and history, not only at the end or on completion.
-- On load, read `untl.state` and render everything you saved (lists, counts, scores, current question, checked boxes, in-progress game). Never call `untl.save` during initial render or load; saves run only from user actions, so reloading never resets or changes saved data. Do not start a fresh game or clear entries when saved state exists.
-- Never start a second `untl.save` while one is pending. Queue the latest state as in the example so rapid clicks are not lost. If a save fails, keep the change on screen and show a small notice.
+- Without a server action: save after every user action that changes data with `untl.save` as in the example (vote, sign-up, add or tick an item, check in, book, add a habit or expense, save a calculation). With a server action: every user action that changes data calls `await window.untl.run(input)` and the handle function validates the input, applies the change and returns the complete next state; never call `untl.save` in that app.
+- Quizzes and games must also save after every answer, move, guess or round: score, progress, current question, moves, attempts, best score and history, not only at the end or on completion. In a server-action app the handle function returns that updated progress state; in a normal app call `untl.save`.
+- On load, read `untl.state` and render everything you saved (lists, counts, scores, current question, checked boxes, in-progress game). Never call `untl.save` or `untl.run` during initial render or load; writes run only from user actions, so reloading never resets or changes saved data. Do not start a fresh game or clear entries when saved state exists.
+- Never start a second `untl.save` or `untl.run` while one is pending. Queue the latest state as in the example so rapid clicks are not lost. If a write fails, keep the change on screen and show a small notice.
 - Store only plain JSON values in state (strings, numbers, booleans, arrays, objects). Save from functions that only run after the user acts, and await the save before showing "Saved" only when the result matters. Never write `untl.state = ...` or `window.untl.state = ...`; that property has only a getter and throws.
 
 CORRECTNESS RULES:
@@ -48,6 +51,10 @@ UX: concise, high-design, calm and purposeful; strong hierarchy, generous spacin
 PHONE LAYOUT RULES (360px wide, after the user adds several entries):
 - No horizontal page overflow. Avoid fixed widths above 320px. Use `max-width:100%` and `min-width:0` on flex and grid children, allow wrapping, and use `overflow-wrap:anywhere` for long text, emails and notes.
 - Tables, history lists, result rows and booking rows must wrap into stacked lines or sit inside a wrapper with `overflow-x:auto;max-width:100%`; never use long single-line rows that widen the page. Check the layout mentally after adding items to every list.
+
+SERVER ACTIONS (only when the host allows and asks for one):
+- Use a server action ONLY when a rule must be enforced between people: seat allocation or capacity limits, stock counts, one claim per person, quotas or unique sign-ups. Do not use one for quizzes, polls, checklists, calculators, games, trackers, reminders or simple forms that only store entries; build those with `untl.save` as above.
+- When an app has a server action, the HTML uses `await window.untl.run(inputObject)` for every state change and never calls `untl.save`. The action is a pure synchronous function `handle(input,state,data,links)` that returns `{state: nextState, output: outputObject}`; it validates the entire input and returns the unchanged state with a clear error when a rule is broken. Calls are disabled in preview, so render from saved state or empty defaults and never require a server call on load.
 
 METADATA (context only — no rows, no secrets):
 "#.to_string();
@@ -81,6 +88,24 @@ pub struct Generate {
     key: String,
 }
 
+impl Generate {
+    /// Agent drafts always use Nexus Auto and never accept a provider key.
+    pub(crate) fn draft(prompt: String, selection: Vec<crate::context::Selection>) -> Self {
+        Self {
+            components: false,
+            repair_action: false,
+            selection,
+            prompt,
+            previous: String::new(),
+            previous_server: String::new(),
+            repair: false,
+            provider: "nexus".to_string(),
+            model: String::new(),
+            key: String::new(),
+        }
+    }
+}
+
 fn valid_html(doc: &str) -> bool {
     let lower = doc.trim().to_ascii_lowercase();
     !doc.is_empty()
@@ -95,6 +120,311 @@ pub fn check(doc: &str) -> Outcome<()> {
         ));
     }
     Ok(())
+}
+
+/// Total wall time allowed for one Nexus generation including validation
+/// retries. The hosted studio Lambda timeout is 125 seconds; leave a small
+/// margin to return the response.
+const HOSTED_GENERATION_BUDGET_MS: u64 = 122_000;
+
+fn html_error(doc: &str) -> Option<String> {
+    let trimmed = doc.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return Some("The reply was empty. Return a complete HTML document.".into());
+    }
+    if trimmed.len() > 160_000 {
+        return Some("The HTML document is larger than 160 KB.".into());
+    }
+    if !(lower.starts_with("<!doctype html") || lower.starts_with("<html")) {
+        return Some("The HTML must start with <!doctype html>.".into());
+    }
+    if !lower.ends_with("</html>") {
+        return Some("The HTML document must end with </html>.".into());
+    }
+    None
+}
+
+/// Conservative JavaScript syntax check: unclosed strings, comments, template
+/// literals and unbalanced brackets. Not a full parser, but it catches the
+/// common broken-script replies before they reach a person.
+fn js_syntax_error(source: &str) -> Option<String> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut i = 0usize;
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    let mut line = 1usize;
+    let mut prev: Option<char> = None;
+    let regex_allowed = |p: Option<char>| match p {
+        None => true,
+        Some(c) => matches!(
+            c,
+            '(' | ','
+                | '='
+                | ':'
+                | '['
+                | '!'
+                | '&'
+                | '|'
+                | '?'
+                | '{'
+                | '}'
+                | ';'
+                | '+'
+                | '-'
+                | '*'
+                | '%'
+                | '<'
+                | '>'
+                | '~'
+                | '^'
+        ),
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\n' {
+            line += 1;
+        }
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            i += 2;
+            let mut closed = false;
+            while i + 1 < chars.len() {
+                if chars[i] == '\n' {
+                    line += 1;
+                }
+                if chars[i] == '*' && chars[i + 1] == '/' {
+                    i += 2;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Some("unclosed block comment".into());
+            }
+        } else if c == '\'' || c == '"' {
+            let quote = c;
+            let start = line;
+            i += 1;
+            let mut closed = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '\n' {
+                    line += 1;
+                }
+                if ch == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if ch == quote {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Some(format!("unterminated string starting on line {start}"));
+            }
+            prev = Some(quote);
+        } else if c == '`' {
+            let start = line;
+            i += 1;
+            let mut closed = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '\n' {
+                    line += 1;
+                }
+                if ch == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if ch == '`' {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Some(format!(
+                    "unterminated template literal starting on line {start}"
+                ));
+            }
+            prev = Some('`');
+        } else if c == '/' && regex_allowed(prev) {
+            let start = line;
+            i += 1;
+            let mut in_class = false;
+            let mut closed = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '\n' {
+                    break;
+                }
+                if ch == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if ch == '[' {
+                    in_class = true;
+                } else if ch == ']' {
+                    in_class = false;
+                } else if ch == '/' && !in_class {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Some(format!(
+                    "unterminated regular expression near line {start}"
+                ));
+            }
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            prev = Some('/');
+        } else if matches!(c, '(' | '[' | '{') {
+            stack.push((c, line));
+            prev = Some(c);
+            i += 1;
+        } else if matches!(c, ')' | ']' | '}') {
+            let want = match c {
+                ')' => '(',
+                ']' => '[',
+                _ => '{',
+            };
+            match stack.pop() {
+                Some((open, _)) if open == want => {}
+                Some((open, at)) => {
+                    return Some(format!(
+                        "mismatched '{open}' on line {at} and '{c}' on line {line}"
+                    ));
+                }
+                None => return Some(format!("unexpected '{c}' on line {line}")),
+            }
+            prev = Some(c);
+            i += 1;
+        } else {
+            prev = Some(c);
+            i += 1;
+        }
+    }
+    if let Some((open, at)) = stack.pop() {
+        let close = match open {
+            '(' => ')',
+            '[' => ']',
+            _ => '}',
+        };
+        return Some(format!("missing '{close}' for '{open}' on line {at}"));
+    }
+    None
+}
+
+fn inline_scripts(doc: &str) -> Result<Vec<String>, String> {
+    let lower = doc.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("<script") {
+        let start = pos + rel;
+        let Some(gt_rel) = lower[start..].find('>') else {
+            return Err("unclosed <script> tag".into());
+        };
+        let tag_end = start + gt_rel;
+        let attrs = &lower[start + 7..tag_end];
+        let content_start = tag_end + 1;
+        let Some(end_rel) = lower[content_start..].find("</script") else {
+            return Err("unclosed <script> block".into());
+        };
+        let content_end = content_start + end_rel;
+        if !attrs.contains("src=") {
+            out.push(doc[content_start..content_end].to_string());
+        }
+        let close_end = lower[content_end..]
+            .find('>')
+            .map(|r| content_end + r + 1)
+            .unwrap_or(lower.len());
+        pos = close_end;
+    }
+    Ok(out)
+}
+
+fn script_error(doc: &str) -> Option<String> {
+    match inline_scripts(doc) {
+        Err(reason) => Some(reason),
+        Ok(scripts) => scripts.iter().find_map(|s| js_syntax_error(s)),
+    }
+}
+
+fn document_problem(doc: &str, server: &str) -> Option<String> {
+    if let Some(reason) = html_error(doc) {
+        return Some(reason);
+    }
+    if !server.is_empty() {
+        if !server.contains("function handle(") {
+            return Some(
+                "The server action must define function handle(input, state, data, links).".into(),
+            );
+        }
+        if server.len() > 32000 {
+            return Some("The server action is longer than 32000 bytes.".into());
+        }
+        if !doc.contains(".run(") {
+            return Some(
+                "The HTML has a server action but never calls window.untl.run(...).".into(),
+            );
+        }
+        if let Some(reason) = js_syntax_error(server) {
+            return Some(format!(
+                "The server action is not valid JavaScript: {reason}."
+            ));
+        }
+    }
+    if let Some(reason) = script_error(doc) {
+        return Some(format!(
+            "The inline script is not valid JavaScript: {reason}."
+        ));
+    }
+    None
+}
+
+fn aggregate_receipt(
+    source: &str,
+    provider: &str,
+    kind: &str,
+    requested: &str,
+    model: &str,
+    responses: &[Value],
+    ms: u64,
+) -> crate::receipts::Receipt {
+    let mut total = crate::receipts::make(source, provider, kind, requested, &responses[0], ms);
+    total.model = model.to_string();
+    total.ultrafast = crate::receipts::ultrafast(model);
+    total.ms = ms;
+    for response in responses.iter().skip(1) {
+        let one = crate::receipts::make(source, provider, kind, requested, response, 0);
+        total.prompt_tokens += one.prompt_tokens;
+        total.completion_tokens += one.completion_tokens;
+        total.tokens += one.tokens;
+        total.cost_usd = match (total.cost_usd, one.cost_usd) {
+            (Some(a), Some(b)) => Some(a + b),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+    }
+    total
 }
 
 fn generation_request(
@@ -289,7 +619,8 @@ pub async fn make(request: Generate, metadata: Value) -> Outcome<Value> {
                 "Reply with the HTML and optional server section only",
             );
         instructions.push_str(r#"
-AWS EXTENSION: If the task requires server-side enforcement (seat allocation, quotas, inventory, claim limits, validation of shared data), or an existing server action, include a server action. In this case ONLY, after </html>, append a line containing UNTL_SERVER and then plain JavaScript source defining a pure synchronous function handle(input,state,data,links) returning {state:object,output:object}. The host runs it inside a fresh, bounded QuickJS runtime. No dates, DOM, promises, ambient functions, network or state outside those four JSON arguments. Validate the entire input. Do not rely on browser checks. Do not request passwords, payment or API keys. Return the unchanged state and output with a clear error on invalid changes. The action must fit 32000 bytes. Use await window.untl.run(inputObject) in the HTML; it returns output and updates untl.state automatically. Do not use untl.save when there is a server action. Calls are disabled in preview, so render from state or empty defaults, never require a server call on load. Keep state under 64KB. Otherwise return just the single HTML document. Never include a server action inside the HTML. When returning a server section, end the response with the closing brace of handle. Do not repeat </html>.
+AWS EXTENSION: This host accepts an optional server action, under the SERVER ACTIONS rules above. Include one ONLY when a rule must be enforced between people (seat allocation, capacity, quotas, inventory or stock counts, claim limits, unique sign-ups), or when an existing server action must be kept compatible. Quizzes, polls, checklists, calculators, games, trackers and simple forms do NOT need a server action; return just the single HTML document for those.
+When you do include a server action: end the HTML section with </html>, then append a line containing UNTL_SERVER and then plain JavaScript source defining the pure synchronous function handle(input,state,data,links) returning {state:object,output:object}. The host runs it inside a fresh, bounded QuickJS runtime. No dates, DOM, promises, ambient functions, network or state outside those four JSON arguments. Validate the entire input. Do not rely on browser checks. Do not request passwords, payment or API keys. Return the unchanged state and output with a clear error on invalid changes. The action must fit 32000 bytes. Use await window.untl.run(inputObject) in the HTML for every state change; it returns output and updates untl.state automatically. Never use untl.save in an app with a server action. Calls are disabled in preview, so render from state or empty defaults and never require a server call on load. Keep state under 64KB. Never include a server action inside the HTML. When returning a server section, end the response with the closing brace of handle. Do not repeat </html>. Otherwise return just the single HTML document ending in </html>.
 "#);
     }
     let mut user = if repair_action {
@@ -313,6 +644,151 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
         model.trim()
     };
     let started = std::time::Instant::now();
+    if provider == "nexus" && !components && !repair_action && !repair {
+        if !key.trim().is_empty() {
+            return Err(Error::bad("Select a provider to use your own key."));
+        }
+        let secret = crate::engine::reserve()?;
+        let kind = if previous.is_empty() { "app" } else { "revision" };
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| Error::internal())?;
+        let deadline = started + std::time::Duration::from_millis(HOSTED_GENERATION_BUDGET_MS);
+        let base_instructions = instructions.clone();
+        let base_user = user.clone();
+        let mut attempt_instructions = instructions;
+        let mut attempt_user = user;
+        let mut responses: Vec<Value> = Vec::new();
+        let mut had_server_reply = false;
+        for attempt in 0..3usize {
+            if attempt > 0
+                && deadline.saturating_duration_since(std::time::Instant::now())
+                    < std::time::Duration::from_secs(3)
+            {
+                break;
+            }
+            let body = chat_body("auto", 8000, &attempt_instructions, &attempt_user, true);
+            let response = match crate::engine::send_nexus_deadline(&client, &secret, &body, deadline)
+                .await
+            {
+                Ok(response) => response,
+                Err(crate::engine::Failure::Busy) => {
+                    if attempt == 0 {
+                        return Err(Error::bad(crate::engine::BUSY));
+                    }
+                    break;
+                }
+                Err(crate::engine::Failure::Status(code)) => {
+                    if attempt == 0 {
+                        return Err(Error::bad(status_message(code)));
+                    }
+                    break;
+                }
+            };
+            let data = response
+                .json::<Value>()
+                .await
+                .map_err(|_| Error::bad("Unexpected response from the provider."))?;
+            if data.get("error").is_some_and(|error| !error.is_null()) {
+                return Err(Error::bad(
+                    "The provider could not finish this request. Check model access and available credit.",
+                ));
+            }
+            if data
+                .pointer("/choices/0/finish_reason")
+                .and_then(Value::as_str)
+                == Some("length")
+                || data["stop_reason"] == "max_tokens"
+                || data["status"] == "incomplete"
+            {
+                return Err(Error::bad(
+                    "The model reached its output limit. Ask for a smaller app or switch models.",
+                ));
+            }
+            let Some(raw) = data.pointer("/choices/0/message/content").and_then(Value::as_str)
+            else {
+                return Err(Error::bad(
+                    "The model ran out of space. Try a narrower request.",
+                ));
+            };
+            let normalized = raw.replace("\r\n", "\n");
+            let text = normalized.trim();
+            let doc_text = if text.starts_with("```") {
+                text.split_once('\n')
+                    .map(|(_, s)| s.trim_end_matches("```").trim())
+                    .unwrap_or("")
+            } else {
+                text
+            };
+            let (doc, server) = match doc_text.split_once("\nUNTL_SERVER\n") {
+                Some((html, source)) => (html.trim_end(), action_source(source)),
+                None => (doc_text, previous_server.as_str()),
+            };
+            if doc_text.contains("\nUNTL_SERVER\n") || !server.is_empty() {
+                had_server_reply = true;
+            }
+            responses.push(data);
+            if let Some(problem) = document_problem(doc, server) {
+                if attempt == 0 {
+                    attempt_instructions = base_instructions.clone();
+                    attempt_user = format!(
+                        "{base_user}\n\nYour previous reply was rejected: {problem}\nFailed reply:\n{doc_text}\nReturn the complete corrected reply only, fixing this exact problem."
+                    );
+                    continue;
+                }
+                if attempt == 1 && previous_server.is_empty() && had_server_reply {
+                    attempt_instructions = format!(
+                        "{base_instructions}\n\nIMPORTANT: Return only the single HTML document with no server action and no UNTL_SERVER section, even if the request mentions shared limits, seats or stock. Use untl.save for shared state as described above, and end with </html>."
+                    );
+                    attempt_user = format!(
+                        "{base_user}\n\nYour previous reply was rejected: {problem}\nFailed reply:\n{doc_text}\nReturn a corrected single HTML document without any server action, ending with </html>."
+                    );
+                    continue;
+                }
+                break;
+            }
+            let final_model = responses
+                .last()
+                .and_then(|response| response["model"].as_str())
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or("auto")
+                .to_string();
+            let receipt = aggregate_receipt(
+                "nexus",
+                "nexus",
+                kind,
+                "auto",
+                &final_model,
+                &responses,
+                started.elapsed().as_millis() as u64,
+            );
+            let title = doc
+                .split_once("<title>")
+                .and_then(|(_, r)| r.split_once("</title>"))
+                .map(|(s, _)| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Untitled app")
+                .chars()
+                .take(80)
+                .collect::<String>();
+            let tokens = receipt.tokens;
+            return Ok(json!({
+                "html": doc,
+                "server": server,
+                "title": title,
+                "tokens": tokens,
+                "model": final_model,
+                "receipt": receipt,
+                "attempts": responses.len()
+
+            }));
+        }
+        return Err(Error::bad(
+            "The model could not build this app cleanly. Try again.",
+        ));
+    }
     let res = if provider == "nexus" {
         if !key.trim().is_empty() {
             return Err(Error::bad("Select a provider to use your own key."));

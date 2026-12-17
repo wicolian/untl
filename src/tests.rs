@@ -868,3 +868,291 @@ async fn questions_keep_the_last_three_and_stay_hidden_from_guests() {
         json!(questions)
     );
 }
+
+#[tokio::test]
+async fn agent_drafts_need_the_separate_permission_and_never_reach_launch() {
+    use sha2::{Digest, Sha256};
+    let fx = Fixture::new();
+    let app = &fx.app;
+    async fn bearer(app: &Router, token: &str, path: &str, body: Value) -> (u16, Value) {
+        let mut req = if body.is_null() {
+            Request::get(path)
+        } else {
+            Request::post(path)
+        };
+        req = req
+            .header("host", "test.ts.net")
+            .header("origin", "https://test.ts.net")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        let response = app
+            .clone()
+            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let code = response.status().as_u16();
+        let out: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1_000_000).await.unwrap())
+                .unwrap();
+        if code >= 400 {
+            assert!(out["error"].is_string());
+        }
+        (code, out)
+    }
+    let owner = signup(app, "draft-owner").await;
+    let other = signup(app, "draft-other").await;
+    let legacy = signup(app, "draft-legacy").await;
+    let expired_owner = signup(app, "draft-expired").await;
+    // A token issued without the drafting permission gains nothing new.
+    let plain = ok(app, &owner, "/api/agent", json!({})).await;
+    assert_eq!(plain["drafts"], false);
+    assert_eq!(
+        bearer(app, plain["token"].as_str().unwrap(), "/api/agent/apps", Value::Null).await.0,
+        403
+    );
+    // A token issued before the permission existed has the same default.
+    let old = format!("untl_{}", "1".repeat(64));
+    let legacy_id = fx
+        .db
+        .transact({
+            let legacy = legacy.clone();
+            move |conn, _| {
+                conn.query_row(
+                    "SELECT owner FROM sessions WHERE digest=?1",
+                    [Sha256::digest(
+                        legacy.split_once('=').unwrap().1.as_bytes(),
+                    )
+                    .to_vec()],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(Into::into)
+            }
+        })
+        .await
+        .unwrap();
+    let old_digest = Sha256::digest("1".repeat(64).as_bytes()).to_vec();
+    let now_ms = now();
+    fx.db.transact(move |conn, _| {
+        conn.execute(
+            "INSERT INTO agent_grants(owner,digest,expires) VALUES(?,?,?)",
+            rusqlite::params![legacy_id, old_digest, now_ms + 86_400_000],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        bearer(app, &old, "/api/agent/apps", json!({"prompt":"Build a timer"})).await.0,
+        403
+    );
+    assert_eq!(bearer(app, &old, "/api/standins", Value::Null).await.0, 200);
+    // An expired drafting token is refused.
+    let expiring = ok(app, &expired_owner, "/api/agent", json!({"drafts":true})).await;
+    assert_eq!(expiring["drafts"], true);
+    let expired_token = expiring["token"].as_str().unwrap().to_owned();
+    let expired_digest = Sha256::digest(expired_token.strip_prefix("untl_").unwrap().as_bytes()).to_vec();
+    fx.db.transact(move |conn, now| {
+        conn.execute(
+            "UPDATE agent_grants SET expires=?1 WHERE digest=?2",
+            rusqlite::params![now - 1, expired_digest],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        bearer(app, &expired_token, "/api/agent/apps", Value::Null).await.0,
+        401
+    );
+    // A drafting token reads its own draft, lists its apps and reads results.
+    let issued = ok(app, &owner, "/api/agent", json!({"drafts":true})).await;
+    let token = issued["token"].as_str().unwrap();
+    let other_token = ok(app, &other, "/api/agent", json!({"drafts":true})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let draft_id = "d".repeat(64);
+    let owner_id = fx
+        .db
+        .transact({
+            let token = token.to_owned();
+            move |conn, _| {
+                conn.query_row(
+                    "SELECT owner FROM agent_grants WHERE digest=?1",
+                    [Sha256::digest(token.strip_prefix("untl_").unwrap().as_bytes()).to_vec()],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(Into::into)
+            }
+        })
+        .await
+        .unwrap();
+    let html = "<!doctype html><html><title>Agent timer</title><body></body></html>";
+    let saved_draft = draft_id.clone();
+    fx.db.transact(move |conn, now| {
+        conn.execute(
+            "INSERT INTO agent_drafts(id,owner,title,html,server,selection,receipt,created)
+             VALUES(?1,?2,?3,?4,'','[]',NULL,?5)",
+            rusqlite::params![saved_draft, owner_id, "Agent timer", html, now],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (code, draft) = bearer(
+        app,
+        token,
+        &format!("/api/agent/drafts/{draft_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200, "{draft}");
+    assert_eq!(draft["html"], html);
+    assert_eq!(draft["draftedBy"], "agent");
+    assert_eq!(draft["status"], "draft");
+    assert_eq!(
+        bearer(
+            app,
+            &other_token,
+            &format!("/api/agent/drafts/{draft_id}"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+    // Owner session sees the waiting draft in Studio context and can read it.
+    let context = ok(app, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["agentDrafts"][0]["id"], draft_id);
+    assert!(context["agentDrafts"][0].get("html").is_none());
+    assert_eq!(
+        ok(app, &owner, &format!("/api/agent-drafts/{draft_id}"), Value::Null).await["html"],
+        html
+    );
+    assert_eq!(
+        call(app, &other, &format!("/api/agent-drafts/{draft_id}"), Value::Null)
+            .await
+            .0,
+        404
+    );
+    // Launch through the owner session; the agent token can never launch or close.
+    let launch = json!({"selection":[],"deadline":now()+60000,"html":html,"title":"Agent timer"});
+    assert_eq!(
+        bearer(app, token, "/api/apps", launch.clone()).await.0,
+        401
+    );
+    let live = ok(app, &owner, "/api/apps", launch).await;
+    let app_id = live["id"].as_str().unwrap();
+    assert_eq!(
+        bearer(app, token, &format!("/api/apps/{app_id}/close"), json!({})).await.0,
+        401
+    );
+    assert_eq!(
+        bearer(app, token, &format!("/api/apps/{app_id}"), Value::Null).await.0,
+        401
+    );
+    let (code, results) = bearer(
+        app,
+        token,
+        &format!("/api/agent/apps/{app_id}/results"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200, "{results}");
+    assert!(results["state"].is_object());
+    assert_eq!(
+        bearer(
+            app,
+            &other_token,
+            &format!("/api/agent/apps/{app_id}/results"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+    let (code, listed) = bearer(app, token, "/api/agent/apps", Value::Null).await;
+    assert_eq!(code, 200, "{listed}");
+    let kinds: Vec<_> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["kind"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(kinds.contains(&"app".to_string()));
+    assert!(kinds.contains(&"draft".to_string()));
+    let (_, other_list) = bearer(app, &other_token, "/api/agent/apps", Value::Null).await;
+    assert_eq!(other_list["items"], json!([]));
+    // An empty prompt is refused after authentication and costs no model call.
+    assert_eq!(
+        bearer(app, token, "/api/agent/apps", json!({"prompt":"   "})).await.0,
+        400
+    );
+    // Launching the draft through the owner removes the waiting draft.
+    let from_draft = json!({"selection":[],"deadline":now()+60000,"html":html,"title":"Agent timer","draftId":draft_id});
+    ok(app, &owner, "/api/apps", from_draft).await;
+    assert_eq!(
+        bearer(
+            app,
+            token,
+            &format!("/api/agent/drafts/{draft_id}"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+    // The owner can remove a waiting draft; another owner and the agent token cannot.
+    let spare = "e".repeat(64);
+    let spare_id = spare.clone();
+    fx.db.transact(move |conn, now| {
+        conn.execute(
+            "INSERT INTO agent_drafts(id,owner,title,html,server,selection,receipt,created)
+             VALUES(?1,?2,?3,?4,'','[]',NULL,?5)",
+            rusqlite::params![spare_id, owner_id, "Spare", html, now],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        call(
+            app,
+            &other,
+            &format!("/api/agent-drafts/{spare}/remove"),
+            json!({})
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        bearer(
+            app,
+            token,
+            &format!("/api/agent-drafts/{spare}/remove"),
+            json!({})
+        )
+        .await
+        .0,
+        401
+    );
+    ok(
+        app,
+        &owner,
+        &format!("/api/agent-drafts/{spare}/remove"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        call(
+            app,
+            &owner,
+            &format!("/api/agent-drafts/{spare}"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+}
