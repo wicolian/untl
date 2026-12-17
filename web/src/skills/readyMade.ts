@@ -8,62 +8,54 @@ import {
   RefreshCw,
   Vote,
 } from "lucide-react";
-import eventCheckin from "./event-checkin.html?raw";
-import teamPoll from "./team-poll.html?raw";
-import stockFollowup from "./stock-followup.html?raw";
-import shiftSwap from "./shift-swap.html?raw";
-import customerFeedback from "./customer-feedback.html?raw";
-import equipmentLoan from "./equipment-loan.html?raw";
-import trainingSignup from "./training-signup.html?raw";
-import incidentLog from "./incident-log.html?raw";
 
 export const readyMade = [
   {
     title: "Event check-in",
     detail: "Guests check in and the team sees who arrived",
-    html: eventCheckin,
+    load: () => import("./event-checkin.html?raw").then((m) => m.default),
     icon: ClipboardCheck,
   },
   {
     title: "Team poll",
     detail: "Everyone votes on a lunch place and the leader shows",
-    html: teamPoll,
+    load: () => import("./team-poll.html?raw").then((m) => m.default),
     icon: Vote,
   },
   {
     title: "Stock count follow-up",
     detail: "Count items and highlight shortages and overages",
-    html: stockFollowup,
+    load: () => import("./stock-followup.html?raw").then((m) => m.default),
     icon: PackageCheck,
   },
   {
     title: "Shift swap",
     detail: "Post a shift and let a teammate offer cover",
-    html: shiftSwap,
+    load: () => import("./shift-swap.html?raw").then((m) => m.default),
     icon: RefreshCw,
   },
   {
     title: "Customer feedback",
     detail: "Collect ratings and comments and see the average",
-    html: customerFeedback,
+    load: () => import("./customer-feedback.html?raw").then((m) => m.default),
     icon: MessageSquareText,
   },
   {
     title: "Equipment loan",
     detail: "Check equipment out, return it and see who has it",
-    html: equipmentLoan,
+    load: () => import("./equipment-loan.html?raw").then((m) => m.default),
     icon: Layers3,
   },
   {
     title: "Training sign-up",
     detail: "Sign people up for sessions and waitlist when full",
-    html: trainingSignup,
+    load: () => import("./training-signup.html?raw").then((m) => m.default),
     icon: CalendarCheck,
   },
   {
     title: "Incident log",
     detail: "Log incidents and mark them resolved",
-    html: incidentLog,
+    load: () => import("./incident-log.html?raw").then((m) => m.default),
     icon: Clipboard,
   },
 ];

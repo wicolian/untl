@@ -1590,11 +1590,11 @@ export function Studio({
             </button>
           </div>
           <section className="studio-saved">
-            <h3>My skills</h3>
+            <h3>Ready-made apps</h3>
             <div className="u-row">
               <span className="studio-note">
-                Ready-made jobs with fictional sample data. Open one with no
-                model call.
+                Eight ready-made jobs with fictional sample data. Open one with
+                no model call.
               </span>
             </div>
             <div className="starters">
@@ -1602,20 +1602,29 @@ export function Studio({
                 <button
                   key={s.title}
                   disabled={!!busy}
-                  onClick={() => {
+                  onClick={async () => {
+                    if (busy) return;
+                    work("Opening ready-made app…");
+                    fail("");
                     try {
+                      const html = await s.load();
                       acceptSnapshot(preview(context, selection), selection);
                       start(
                         {
                           title: s.title,
-                          html: s.html,
+                          html,
                           model: "Ready-made skill",
                           tokens: 0,
                         },
                         "Ready-made skill",
                       );
                     } catch (e) {
-                      fail((e as Error).message);
+                      fail(
+                        (e as Error)?.message ||
+                          "Could not open this ready-made app. Try again.",
+                      );
+                    } finally {
+                      work("");
                     }
                   }}
                 >
@@ -1625,10 +1634,11 @@ export function Studio({
                 </button>
               ))}
             </div>
-            {context.skills.length > 0 && (
-              <>
-                <h3>Saved skills</h3>
-                {context.skills.map((s) => (
+          </section>
+          {context.skills.length > 0 && (
+            <section className="studio-saved">
+              <h3>My skills</h3>
+              {context.skills.map((s) => (
                 <div key={s.id} className="u-row">
                   <button
                     className="studio-use"
@@ -1705,9 +1715,8 @@ export function Studio({
                   )}
                 </div>
               ))}
-              </>
-            )}
-          </section>
+            </section>
+          )}
           <div className="lt-actions">
             <button
               className="studio-bring"
