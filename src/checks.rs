@@ -279,7 +279,7 @@ fn tool_contract(input: &Input) -> Finding {
         }
     }
     let saves = input.html.to_ascii_lowercase().contains("untl.save");
-    let control = ["<button", "<form", "onclick", "onsubmit", "addEventListener"]
+    let control = ["<button", "<form", "onclick", "onsubmit", "addeventlistener"]
         .iter()
         .any(|c| input.html.to_ascii_lowercase().contains(c));
     if saves && !control {

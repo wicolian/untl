@@ -116,7 +116,7 @@ After you have run the same job title twice and both runs are closed, the Apps p
 
 ## Read-only checks after a build
 
-Run `UNTL_COOKIE=... node scripts/checks.mjs draft.json [--escalate]` against a local server. Three read-only investigators run side by side (data map, tool contract, saved data), each with only its own context and no write right. Deterministic checks run first; a low-cost Nexus Auto call is used only for unresolved items and receives field names and counts only, never rows, names, emails or member IDs. The report keeps the draft reference hash and marks every proposal awaiting owner approval; nothing is applied. Parallel mode ran the three checks side by side then one model call for unresolved items; single mode sent one combined check to one model call. It stays off the default build path because it was slower on the same five synthetic apps: parallel 5,341 ms and 1,773 tokens, single 5,218 ms and 1,967 tokens, both $0.0011 (10 Nexus Auto calls, local server).
+Run `UNTL_COOKIE=... node scripts/checks.mjs draft.json [--escalate]` against a local server. Three read-only investigators run side by side (data map, tool contract, saved data), each with only its own context and no write right. Deterministic checks run first; a low-cost Nexus Auto call is used only for unresolved items and receives field names and counts only, never rows, names, emails or member IDs. The report keeps the draft reference hash and marks every proposal awaiting owner approval; nothing is applied. Parallel mode ran the three checks side by side then one model call for unresolved items; single mode sent one combined check to one model call. On the same five synthetic apps, parallel took 5,341 ms and 1,773 tokens in total, and single took 5,218 ms and 1,967 tokens, both $0.0011 (10 Nexus Auto calls, local server). That is 10% fewer tokens and no speed gain: the 123 ms gap is within normal model timing noise for one run of five apps. So the checks stay off the default build path. The hosted site runs the deterministic checks only and makes no model call here.
 
 | App | Parallel ms | Single ms | Parallel tokens | Single tokens | Parallel cost USD | Single cost USD |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -125,3 +125,10 @@ Run `UNTL_COOKIE=... node scripts/checks.mjs draft.json [--escalate]` against a 
 | 3 | 1244 | 841 | 378 | 414 | 0.0002 | 0.0003 |
 | 4 | 1001 | 1023 | 352 | 381 | 0.0002 | 0.0002 |
 | 5 | 1067 | 1056 | 314 | 388 | 0.0002 | 0.0002 |
+
+## Evidence, commitments and sample charges
+
+Open an app on a local server and choose **Evidence and charges**; the page is hidden on the hosted site and there is no sidebar item. Every scan, commitment and charge belongs to that app and is removed when the app is deleted.
+- **Signed delivery scan** saves a synthetic test payload with source, time, consent and uncertainty (0 to 100). No real scan or document is uploaded. A result that disagrees with an earlier scan, or uncertainty of 60 or more, goes to manual review; accept or reject it with a note before it can be used. Keep up to 50 scans per app.
+- **Commitment record** stores buyer, performer, scope, price, due time, required proof and dispute rule. Both sides must accept before it is active. You record both acceptances here. The other side does not sign in yet. History only grows: a correction is a new entry with a note, and both sides accept again. Keep up to 50 commitments per app and 200 history entries per commitment.
+- **Sample charge** uses simulated funds only, with no payment provider. Verified success charges 100%, partial delivery 50%, late work 90%, and cancellation or missed work 0%. Every amount is labelled Simulated, and missed work is never charged.

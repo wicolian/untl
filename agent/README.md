@@ -168,6 +168,18 @@ The original MCP mode exposes six tools, and `--inbox` adds four. The opt-in `--
 
 From the CLI, `node agent/untl.mjs wait -` accepts the same JSON input as `next` on stdin. It polls idle responses for up to a minute and exits after one successful claim. Each HTTP request has its own timeout. A worker supervisor must run it again after an idle response. No command executes the instruction, retries a failed claim or posts messages. Do not send its full output to a model. Pass only the compact context, then recover approved input from the original system by its reference. Check its hash before continuing.
 
+`node agent/untl.mjs watch <stand-in> -- <command>` is that supervisor. It stays running, claims one event at a time through `/next`, and starts the command once per claim with `UNTL_STANDIN_ID`, `UNTL_EVENT_ID` and `UNTL_CLAIM_ID` in the environment, never in the arguments. After a network error, an operator restart or a failed command it keeps going with a growing pause up to one minute. Stop it with Ctrl C. There is no exactly-once promise: a command interrupted after an external write must reconcile against provider receipts before running again.
+
+```ini
+# ~/.config/systemd/user/untl-watch.service
+[Service]
+EnvironmentFile=%h/.config/untl-watch.env
+ExecStart=/usr/bin/node /path/to/untl/agent/untl.mjs watch REPLACE_WITH_ID -- /path/to/worker.sh
+Restart=on-failure
+[Install]
+WantedBy=default.target
+```
+
 ### Checkpoint order
 
 1. Use the current claim. Start each event at sequence 1. A replacement starts at `context.facts.sequence + 1`. Every digest is a lowercase SHA-256 fingerprint. Checkpoints contain references, not the underlying documents. Retain originals in the authorized source.
