@@ -601,7 +601,7 @@ const starterPrompts: {
     label: "Team lunch poll",
     detail: "Everyone votes, the winner shows",
     prompt:
-      "Build a team lunch poll where everyone votes on a place and the winner shows.",
+      "Build a team lunch poll where everyone votes on a place and the winner shows when voting closes.",
     icon: Vote,
   },
   {
@@ -1697,7 +1697,7 @@ export function Studio({
               className="studio-title"
               maxLength={100}
               aria-label="App name"
-              title="Click to edit the app name"
+              title={viewingOlder ? undefined : "Click to edit the app name"}
               placeholder="App name"
               value={shown.title}
               readOnly={viewingOlder}
@@ -2882,10 +2882,10 @@ export function CustomApp({
           </span>
         )}
         <span role="status">
-          {message ||
-            (newer && !finished
-              ? "New version ready"
-              : app.accessPlan
+          {newer && !finished
+            ? "New version ready"
+            : message ||
+              (app.accessPlan
                 ? "Assigned access"
                 : app.version + (app.version === 1 ? " save" : " saves"))}
         </span>
