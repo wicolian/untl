@@ -100,6 +100,21 @@ test("totals and what is missing follow the saved results", () => {
     totalRows: 5,
     capped: true,
   });
+  // A changed vote can leave the row count unchanged.
+  const votes = [{ name: "Ari", choice: "Pizza" }];
+  const summary = {
+    text: "One vote for tacos",
+    receipt,
+    at: 1,
+    rows: 1,
+    totalRows: 1,
+    capped: false,
+    resultVersion: 1,
+  };
+  const gaps = (version: number) =>
+    missingItems([{ name: "votes", rows: votes }], { votes }, version, summary);
+  assert.deepEqual(gaps(1), []);
+  assert.deepEqual(gaps(2), ["No verified summary for these results."]);
   assert.ok(
     capped.includes(
       "The saved summary used 1 of 5 rows; 4 rows were left out.",

@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { receiptLine } from "./receipt";
+import { ResultNote } from "./ResultNote";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { plural } from "./plural";
 import { resultTables } from "./projection";
@@ -19,7 +20,7 @@ import {
   readableCsv,
   reportTotals,
 } from "./report";
-import type { AppRun, AppSummaryNote } from "./v2types";
+import type { AppRun } from "./v2types";
 import "./report.css";
 
 const date = (ms: number) =>
@@ -88,13 +89,15 @@ export default function ResultsReport({
     setNoKeyNote(false);
     setSummarizing(true);
     try {
-      const reply = await api<{ summary: AppSummaryNote }>(
-        "/api/apps/" + id + "/summary",
-        {},
-      );
-      setApp((current) =>
-        current ? { ...current, summary: reply.summary } : current,
-      );
+      await api("/api/apps/" + id + "/summary", {});
+      // The last vote may have changed while the summary was being written.
+      try {
+        setApp(await api<AppRun>("/api/apps/" + id));
+      } catch {
+        setSummaryError(
+          "Summary saved. Reload the report to see the latest results.",
+        );
+      }
     } catch (e) {
       const limited = nexusLimit(e);
       if (limited) setSummaryLimit(limited.message);
@@ -260,21 +263,28 @@ export default function ResultsReport({
       )}
       <section className="report-section">
         <h2>Saved Nexus summary</h2>
-        {app.summary ? (
+        {app.summary && (
           <div className="report-summary">
-            <p dir="auto">{app.summary.text}</p>
-            {app.summary.capped && (
-              <small>
-                Based on {app.summary.rows} of {app.summary.totalRows} rows.
+            <ResultNote note={app.summary} version={app.version}>
+              <p dir="auto">{app.summary.text}</p>
+              {app.summary.capped && (
+                <small>
+                  Based on {app.summary.rows} of {app.summary.totalRows} rows.
+                </small>
+              )}
+              <small className="report-receipt">
+                {receiptLine(app.summary.receipt)}
               </small>
-            )}
-            <small className="report-receipt">
-              {receiptLine(app.summary.receipt)}
-            </small>
+            </ResultNote>
           </div>
-        ) : (
+        )}
+        {tables.length > 0 && app.summary?.resultVersion !== app.version && (
           <div className="report-missing-summary">
-            <p>No saved summary yet.</p>
+            <p>
+              {app.summary
+                ? "Updating sends the title, field names and up to 200 rows to Nexus Auto."
+                : "No saved summary yet."}
+            </p>
             {noKeyNote && (
               <p className="report-note">
                 Summarize results uses Nexus Auto, which is off on this server.
@@ -304,7 +314,11 @@ export default function ResultsReport({
               ) : (
                 <Sparkles size={15} />
               )}
-              {summarizing ? "Summarizing…" : "Summarize results"}
+              {summarizing
+                ? "Summarizing…"
+                : app.summary
+                  ? "Update summary"
+                  : "Summarize results"}
             </button>
           </div>
         )}
