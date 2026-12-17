@@ -2919,7 +2919,7 @@ export function Studio({
       )}
       {modal === "publish" && draft && (
         <Modal title="Launch this app" close={() => open(null)}>
-          <strong>{draft.title}</strong>
+          <strong className="launch-title">{draft.title}</strong>
           {hasData && (
             <AccessEditor
               stock={stock?.expected}
@@ -3064,15 +3064,19 @@ export function Studio({
                           ? " (runs on each new record)"
                           : " (one record)"}
                     </strong>
-                    <span>Reads: {step.input.join(", ")}</span>
-                    <span>
-                      Returns:{" "}
-                      {Object.entries(step.output)
-                        .map(
-                          ([key, type]) => key + " (" + outputLabel(type) + ")",
-                        )
-                        .join(", ")}
-                    </span>
+                    <details>
+                      <summary>What it reads and returns</summary>
+                      <p>Reads: {step.input.join(", ")}</p>
+                      <p>
+                        Returns:{" "}
+                        {Object.entries(step.output)
+                          .map(
+                            ([key, type]) =>
+                              key + " (" + outputLabel(type) + ")",
+                          )
+                          .join(", ")}
+                      </p>
+                    </details>
                   </li>
                 ))}
               </ul>
@@ -3898,9 +3902,14 @@ export function CustomApp({
               (app.accessPlan
                 ? "Assigned access"
                 : app.version === 0
-                  ? finished
-                    ? "No saves"
-                    : "No saves yet"
+                  ? ownerRecords
+                    ? ownerRecords.records.length +
+                      (ownerRecords.records.length === 1 ? " record" : " records")
+                    : guest
+                      ? ""
+                      : finished
+                        ? "No saves"
+                        : "No saves yet"
                   : app.version + (app.version === 1 ? " save" : " saves"))}
         </span>
       </div>
