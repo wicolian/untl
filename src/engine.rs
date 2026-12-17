@@ -8,6 +8,8 @@ use crate::api::{Error, Outcome};
 
 const MODEL: &str = "auto";
 const ENDPOINT: &str = "https://api.fireworks.ai/inference/v1/chat/completions";
+/// Nexus Auto chat completions endpoint, shared with generator validation retries.
+pub const NEXUS_ENDPOINT: &str = ENDPOINT;
 const PLACEHOLDER_SOURCE_ID: &str = "active";
 pub const BUSY: &str = "Nexus is busy. Try again in a moment.";
 const RETRY_WAIT: Duration = Duration::from_millis(800);
@@ -28,6 +30,52 @@ pub async fn send_nexus(
     body: &Value,
 ) -> Result<reqwest::Response, Failure> {
     send_nexus_at(ENDPOINT, client, key, body).await
+}
+
+/// Send one Nexus Auto request to the given endpoint while keeping every
+/// attempt inside the deadline. Used by generator validation retries so extra
+/// calls never run past the hosted request limit.
+pub async fn send_nexus_deadline_at(
+    endpoint: &str,
+    client: &reqwest::Client,
+    key: &str,
+    body: &Value,
+    deadline: std::time::Instant,
+) -> Result<reqwest::Response, Failure> {
+    let retryable = |status: u16| status == 429 || (500..=599).contains(&status);
+    for attempt in 0..2 {
+        if attempt == 1 {
+            if deadline.saturating_duration_since(std::time::Instant::now()) <= RETRY_WAIT {
+                return Err(Failure::Busy);
+            }
+            tokio::time::sleep(RETRY_WAIT).await;
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(Failure::Busy);
+        }
+        let request = client
+            .post(endpoint)
+            .bearer_auth(key)
+            .json(body)
+            .timeout(left.min(Duration::from_secs(50)));
+        match request.send().await {
+            Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response) if retryable(response.status().as_u16()) => {
+                if attempt == 1 {
+                    return Err(Failure::Busy);
+                }
+            }
+            Ok(response) => return Err(Failure::Status(response.status().as_u16())),
+            Err(error) if error.is_timeout() || error.is_connect() || error.is_request() => {
+                if attempt == 1 {
+                    return Err(Failure::Busy);
+                }
+            }
+            Err(_) => return Err(Failure::Busy),
+        }
+    }
+    Err(Failure::Busy)
 }
 
 async fn send_nexus_at(

@@ -91,6 +91,340 @@ pub fn check(doc: &str) -> Outcome<()> {
     Ok(())
 }
 
+/// Total wall time allowed for one Nexus generation including validation
+/// retries. The hosted studio Lambda timeout is 125 seconds; leave a small
+/// margin to return the response.
+const HOSTED_GENERATION_BUDGET_MS: u64 = 114_000;
+
+fn html_error(doc: &str) -> Option<String> {
+    let trimmed = doc.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return Some("The reply was empty. Return a complete HTML document.".into());
+    }
+    if trimmed.len() > 160_000 {
+        return Some("The HTML document is larger than 160 KB.".into());
+    }
+    if !(lower.starts_with("<!doctype html") || lower.starts_with("<html")) {
+        return Some("The HTML must start with <!doctype html>.".into());
+    }
+    if !lower.ends_with("</html>") {
+        return Some("The HTML document must end with </html>.".into());
+    }
+    None
+}
+
+/// Conservative JavaScript syntax check: unclosed strings, comments, template
+/// literals and unbalanced brackets. Not a full parser, but it catches the
+/// common broken-script replies before they reach a person.
+fn js_syntax_error(source: &str) -> Option<String> {
+    let chars: Vec<char> = source.chars().collect();
+    let mut i = 0usize;
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    let mut line = 1usize;
+    let mut prev: Option<char> = None;
+    let mut word = String::new();
+    let regex_allowed = |p: Option<char>, w: &str| match p {
+        None => true,
+        Some(c) if c.is_alphanumeric() || c == '_' || c == ')' || c == ']' || c == '}' => matches!(
+            w,
+            "return" | "typeof" | "case" | "delete" | "void" | "throw" | "new" | "in" | "of" | "else" | "do" | "yield" | "await"
+        ),
+        Some(c) => matches!(
+            c,
+            '(' | ','
+                | '='
+                | ':'
+                | '['
+                | '!'
+                | '&'
+                | '|'
+                | '?'
+                | '{'
+                | '}'
+                | ';'
+                | '*'
+                | '%'
+                | '<'
+                | '>'
+                | '~'
+                | '^'
+        ),
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\n' {
+            line += 1;
+        }
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            i += 2;
+            let mut closed = false;
+            while i + 1 < chars.len() {
+                if chars[i] == '\n' {
+                    line += 1;
+                }
+                if chars[i] == '*' && chars[i + 1] == '/' {
+                    i += 2;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Some("unclosed block comment".into());
+            }
+        } else if c == '\'' || c == '"' {
+            let quote = c;
+            let start = line;
+            i += 1;
+            let mut closed = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '\n' {
+                    break;
+                }
+                if ch == '\\' {
+                    if i + 1 < chars.len() && chars[i + 1] == '\n' {
+                        line += 1;
+                    }
+                    i += 2;
+                    continue;
+                }
+                if ch == quote {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Some(format!("unterminated string starting on line {start}"));
+            }
+            prev = Some(quote);
+            word.clear();
+        } else if c == '`' {
+            let start = line;
+            i += 1;
+            let mut closed = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '\n' {
+                    line += 1;
+                }
+                if ch == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if ch == '`' {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Some(format!(
+                    "unterminated template literal starting on line {start}"
+                ));
+            }
+            prev = Some('`');
+            word.clear();
+        } else if c == '/' && regex_allowed(prev, &word) {
+            let start = line;
+            i += 1;
+            let mut in_class = false;
+            let mut closed = false;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch == '\n' {
+                    break;
+                }
+                if ch == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if ch == '[' {
+                    in_class = true;
+                } else if ch == ']' {
+                    in_class = false;
+                } else if ch == '/' && !in_class {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if !closed {
+                return Some(format!(
+                    "unterminated regular expression near line {start}"
+                ));
+            }
+            while i < chars.len() && chars[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            prev = Some('/');
+            word.clear();
+        } else if matches!(c, '(' | '[' | '{') {
+            stack.push((c, line));
+            prev = Some(c);
+            word.clear();
+            i += 1;
+        } else if matches!(c, ')' | ']' | '}') {
+            let want = match c {
+                ')' => '(',
+                ']' => '[',
+                _ => '{',
+            };
+            match stack.pop() {
+                Some((open, _)) if open == want => {}
+                Some((open, at)) => {
+                    return Some(format!(
+                        "mismatched '{open}' on line {at} and '{c}' on line {line}"
+                    ));
+                }
+                None => return Some(format!("unexpected '{c}' on line {line}")),
+            }
+            prev = Some(c);
+            word.clear();
+            i += 1;
+        } else {
+            if c.is_alphanumeric() || c == '_' || c == '$' {
+                word.push(c);
+            } else {
+                word.clear();
+            }
+            prev = Some(c);
+            i += 1;
+        }
+    }
+    if let Some((open, at)) = stack.pop() {
+        let close = match open {
+            '(' => ')',
+            '[' => ']',
+            _ => '}',
+        };
+        return Some(format!("missing '{close}' for '{open}' on line {at}"));
+    }
+    None
+}
+
+fn inline_scripts(doc: &str) -> Result<Vec<String>, String> {
+    let lower = doc.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("<script") {
+        let start = pos + rel;
+        let after = &lower[start + 7..];
+        if !(after.starts_with('>') || after.starts_with(char::is_whitespace)) {
+            pos = start + 7;
+            continue;
+        }
+        let Some(gt_rel) = lower[start..].find('>') else {
+            return Err("unclosed <script> tag".into());
+        };
+        let tag_end = start + gt_rel;
+        let attrs = &lower[start + 7..tag_end];
+        let content_start = tag_end + 1;
+        let Some(end_rel) = lower[content_start..].find("</script") else {
+            return Err("unclosed <script> block".into());
+        };
+        let content_end = content_start + end_rel;
+        let has_src = attrs.split_whitespace().any(|a| a == "src" || a.starts_with("src="));
+        let non_js_type = attrs.split_whitespace().any(|a| {
+            a.starts_with("type=")
+                && !matches!(
+                    a.trim_matches('"').trim_matches('\''),
+                    "type=text/javascript" | "type=application/javascript" | "type=module"
+                )
+        });
+        if !has_src && !non_js_type {
+            out.push(doc[content_start..content_end].to_string());
+        }
+        let close_end = lower[content_end..]
+            .find('>')
+            .map(|r| content_end + r + 1)
+            .unwrap_or(lower.len());
+        pos = close_end;
+    }
+    Ok(out)
+}
+
+fn script_error(doc: &str) -> Option<String> {
+    match inline_scripts(doc) {
+        Err(reason) => Some(reason),
+        Ok(scripts) => scripts.iter().find_map(|s| js_syntax_error(s)),
+    }
+}
+
+fn document_problem(doc: &str, server: &str, returned_server: bool) -> Option<String> {
+    if let Some(reason) = html_error(doc) {
+        return Some(reason);
+    }
+    if !server.is_empty() {
+        if !server.contains("function handle(") {
+            return Some(
+                "The server action must define function handle(input, state, data, links).".into(),
+            );
+        }
+        if server.len() > 32000 {
+            return Some("The server action is longer than 32000 bytes.".into());
+        }
+        if !doc.contains(".run(") {
+            return Some(
+                "The HTML has a server action but never calls window.untl.run(...).".into(),
+            );
+        }
+        if returned_server
+            && let Some(reason) = js_syntax_error(server)
+        {
+            return Some(format!(
+                "The server action is not valid JavaScript: {reason}."
+            ));
+        }
+    }
+    if let Some(reason) = script_error(doc) {
+        return Some(format!(
+            "The inline script is not valid JavaScript: {reason}."
+        ));
+    }
+    None
+}
+
+fn aggregate_receipt(
+    source: &str,
+    provider: &str,
+    kind: &str,
+    requested: &str,
+    model: &str,
+    responses: &[Value],
+    ms: u64,
+) -> crate::receipts::Receipt {
+    let mut total = crate::receipts::make(source, provider, kind, requested, &responses[0], ms);
+    total.model = model.to_string();
+    total.ultrafast = crate::receipts::ultrafast(model);
+    total.ms = ms;
+    for response in responses.iter().skip(1) {
+        let one = crate::receipts::make(source, provider, kind, requested, response, 0);
+        total.prompt_tokens += one.prompt_tokens;
+        total.completion_tokens += one.completion_tokens;
+        total.tokens += one.tokens;
+        total.cost_usd = match (total.cost_usd, one.cost_usd) {
+            (Some(a), Some(b)) => Some(a + b),
+            _ => None,
+        };
+    }
+    total
+}
+
 fn generation_request(
     provider: &str,
     model: &str,
@@ -214,6 +548,15 @@ fn status_message(status: u16) -> &'static str {
 }
 
 pub async fn make(request: Generate, metadata: Value) -> Outcome<Value> {
+    make_at(crate::engine::NEXUS_ENDPOINT, None, request, metadata).await
+}
+
+async fn make_at(
+    endpoint: &str,
+    test_key: Option<&str>,
+    request: Generate,
+    metadata: Value,
+) -> Outcome<Value> {
     let Generate {
         components,
         repair_action,
@@ -307,6 +650,172 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
         model.trim()
     };
     let started = std::time::Instant::now();
+    if provider == "nexus" && !components && !repair_action && !repair {
+        if !key.trim().is_empty() {
+            return Err(Error::bad("Select a provider to use your own key."));
+        }
+        // One allowance slot for the whole request, including validation retries.
+        let secret = match test_key {
+            Some(key) => key.to_string(),
+            None => crate::engine::reserve()?,
+        };
+        let kind = if previous.is_empty() { "app" } else { "revision" };
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| Error::internal())?;
+        let deadline = started + std::time::Duration::from_millis(HOSTED_GENERATION_BUDGET_MS);
+        let base_instructions = instructions.clone();
+        let base_user = user.clone();
+        let mut attempt_instructions = instructions;
+        let mut attempt_user = user;
+        let mut responses: Vec<Value> = Vec::new();
+        let mut had_server_reply = false;
+        for attempt in 0..3usize {
+            if attempt > 0
+                && deadline.saturating_duration_since(std::time::Instant::now())
+                    < std::time::Duration::from_secs(3)
+            {
+                break;
+            }
+            let body = chat_body("auto", 8000, &attempt_instructions, &attempt_user, true);
+            let response =
+                match crate::engine::send_nexus_deadline_at(endpoint, &client, &secret, &body, deadline)
+                    .await
+                {
+                    Ok(response) => response,
+                    Err(crate::engine::Failure::Busy) => {
+                        if attempt == 0 {
+                            return Err(Error::bad(crate::engine::BUSY));
+                        }
+                        break;
+                    }
+                    Err(crate::engine::Failure::Status(code)) => {
+                        if attempt == 0 {
+                            return Err(Error::bad(status_message(code)));
+                        }
+                        break;
+                    }
+                };
+            let data = match response.json::<Value>().await {
+                Ok(data) => data,
+                Err(_) if attempt == 0 => {
+                    return Err(Error::bad("Unexpected response from the provider."));
+                }
+                Err(_) => break,
+            };
+            if data.get("error").is_some_and(|error| !error.is_null()) {
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The provider could not finish this request. Check model access and available credit.",
+                    ));
+                }
+                break;
+            }
+            if data
+                .pointer("/choices/0/finish_reason")
+                .and_then(Value::as_str)
+                == Some("length")
+                || data["stop_reason"] == "max_tokens"
+                || data["status"] == "incomplete"
+            {
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The model reached its output limit. Ask for a smaller app or switch models.",
+                    ));
+                }
+                break;
+            }
+            let Some(raw) = data.pointer("/choices/0/message/content").and_then(Value::as_str)
+            else {
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The model ran out of space. Try a narrower request.",
+                    ));
+                }
+                break;
+            };
+            let normalized = raw.replace("\r\n", "\n");
+            let text = normalized.trim();
+            let doc_text = if text.starts_with("```") {
+                text.split_once('\n')
+                    .map(|(_, s)| s.trim_end_matches("```").trim())
+                    .unwrap_or("")
+            } else {
+                text
+            };
+            let returned_server = doc_text.contains("\nUNTL_SERVER\n");
+            let (doc, server) = match doc_text.split_once("\nUNTL_SERVER\n") {
+                Some((html, source)) => (html.trim_end(), action_source(source)),
+                None => (doc_text, previous_server.as_str()),
+            };
+            if returned_server || !server.is_empty() {
+                had_server_reply = true;
+            }
+            responses.push(data);
+            if let Some(problem) = document_problem(doc, server, returned_server) {
+                if attempt == 0 {
+                    attempt_instructions = base_instructions.clone();
+                    attempt_user = format!(
+                        "{base_user}\n\nYour previous reply was rejected: {problem}\nFailed reply:\n{doc_text}\nReturn the complete corrected reply only, fixing this exact problem."
+                    );
+                    continue;
+                }
+                if attempt == 1 && previous_server.is_empty() && had_server_reply {
+                    let plain_base = base_instructions
+                        .split("\nAWS EXTENSION:")
+                        .next()
+                        .unwrap_or(&base_instructions);
+                    attempt_instructions = format!(
+                        "{plain_base}\n\nIMPORTANT: Return only the single HTML document with no server action and no UNTL_SERVER section. Use untl.save for shared state, and end with </html>."
+                    );
+                    attempt_user = format!(
+                        "{base_user}\n\nYour previous reply was rejected: {problem}\nFailed reply:\n{doc_text}\nReturn a corrected single HTML document that uses untl.save and no server action, ending with </html>."
+                    );
+                    continue;
+                }
+                break;
+            }
+            let final_model = responses
+                .last()
+                .and_then(|response| response["model"].as_str())
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or("auto")
+                .to_string();
+            let receipt = aggregate_receipt(
+                "nexus",
+                "nexus",
+                kind,
+                "auto",
+                &final_model,
+                &responses,
+                started.elapsed().as_millis() as u64,
+            );
+            let title = doc
+                .split_once("<title>")
+                .and_then(|(_, r)| r.split_once("</title>"))
+                .map(|(s, _)| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Untitled app")
+                .chars()
+                .take(80)
+                .collect::<String>();
+            let tokens = receipt.tokens;
+            return Ok(json!({
+                "html": doc,
+                "server": server,
+                "title": title,
+                "tokens": tokens,
+                "model": final_model,
+                "receipt": receipt,
+                "attempts": responses.len()
+            }));
+        }
+        return Err(Error::bad(
+            "Nexus could not finish this app. Your description is still here. Try again, or describe it a little shorter.",
+        ));
+    }
     let res = if provider == "nexus" {
         if !key.trim().is_empty() {
             return Err(Error::bad("Select a provider to use your own key."));
@@ -617,5 +1126,142 @@ mod tests {
             "let x = 1; x += 1;"
         );
         assert!(super::apply_changes(doc, r#"{"edits":[{"find":"x","replace":"y"}]}"#).is_err());
+    }
+
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn fake_nexus(replies: Vec<String>, requests: Arc<Mutex<Vec<String>>>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            for content in replies {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut header_end = None;
+                let mut length = 0usize;
+                while let Ok(n) = stream.read(&mut chunk).await {
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+                        for line in headers.lines() {
+                            if let Some(v) = line.strip_prefix("content-length:") {
+                                length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && buf.len() >= end + length
+                    {
+                        break;
+                    }
+                }
+                if let Some(end) = header_end {
+                    requests
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&buf[end..]).to_string());
+                }
+                let payload = serde_json::json!({
+                    "model": "fake-model-ultrafast",
+                    "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30, "cost": 0.001}
+                });
+                let body = payload.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        url
+    }
+
+    fn nexus_request(prompt: &str) -> super::Generate {
+        super::Generate {
+            components: false,
+            repair_action: false,
+            selection: Vec::new(),
+            prompt: prompt.to_string(),
+            previous: String::new(),
+            previous_server: String::new(),
+            repair: false,
+            provider: "nexus".into(),
+            model: String::new(),
+            key: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn nexus_validation_retry_returns_one_app_and_one_summed_receipt() {
+        let bad = "<!doctype html><html><body><script>window.untl.run({})</script></body></html>\nUNTL_SERVER\nfunction wrong(){}".to_string();
+        let good = "<!doctype html><html><head><title>Retry ok</title></head><body><button>Save</button><script>window.untl.save({})</script></body></html>".to_string();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let url = fake_nexus(vec![bad.clone(), good], requests.clone()).await;
+        let result = super::make_at(
+            &url,
+            Some("synthetic-local-key"),
+            nexus_request("make a poll"),
+            serde_json::json!({"datasets": []}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["title"], "Retry ok");
+        assert_eq!(result["attempts"], 2);
+        assert_eq!(result["tokens"], 60);
+        assert_eq!(result["receipt"]["tokens"], 60);
+        assert_eq!(result["receipt"]["promptTokens"], 20);
+        assert_eq!(result["receipt"]["completionTokens"], 40);
+        assert_eq!(result["receipt"]["costUsd"], 0.002);
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[1].contains("Your previous reply was rejected"));
+        assert!(sent[1].contains("function handle"));
+        assert!(sent[1].contains("function wrong"));
+    }
+
+    #[tokio::test]
+    async fn nexus_validation_retry_gives_the_plain_error_after_three_bad_replies() {
+        let bad_server = "<!doctype html><html><body><script>window.untl.run({})</script></body></html>\nUNTL_SERVER\nfunction wrong(){}".to_string();
+        let bad_html = "<!doctype html><html><body>no end".to_string();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let url = fake_nexus(
+            vec![bad_server.clone(), bad_server, bad_html],
+            requests.clone(),
+        )
+        .await;
+        let error = super::make_at(
+            &url,
+            Some("synthetic-local-key"),
+            nexus_request("make a pottery sign-up"),
+            serde_json::json!({"datasets": []}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            format!("{:?}", error),
+            format!(
+                "{:?}",
+                crate::api::Error::bad("Nexus could not finish this app. Your description is still here. Try again, or describe it a little shorter.")
+            )
+        );
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 3);
+        assert!(sent.iter().all(|body| body.contains("make a pottery sign-up")));
+        assert!(sent[2].contains("no server action"));
+        assert!(sent[2].contains("untl.save"));
     }
 }
