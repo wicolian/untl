@@ -97,7 +97,7 @@ resource "aws_lambda_function" "runtime" {
   runtime                        = "nodejs22.x"
   timeout                        = 10
   memory_size                    = 1024
-  reserved_concurrent_executions = 6
+  reserved_concurrent_executions = 100
   environment { variables = { UNTL_TABLE = aws_dynamodb_table.apps.name } }
   depends_on = [aws_iam_role_policy.runtime]
 }
@@ -130,8 +130,8 @@ resource "aws_apigatewayv2_stage" "guest" {
   name        = "$default"
   auto_deploy = true
   default_route_settings {
-    throttling_burst_limit = 30
-    throttling_rate_limit  = 12
+    throttling_burst_limit = 200
+    throttling_rate_limit  = 50
   }
   depends_on = [aws_apigatewayv2_route.guest, aws_lambda_permission.guest]
 }
