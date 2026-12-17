@@ -115,6 +115,16 @@ export async function openConnect(scope: string) {
     api<State>(`/api/connections?scope=${encodeURIComponent(scope)}`),
     api<{ notes: string }>("/api/connections/notes"),
   ]);
+  // A linked installation that cannot see the chosen repository is said plainly.
+  const chosen = state.binding.github?.mode === "app" ? state.binding.github.repo : "";
+  let missing = "";
+  if (chosen && state.github.login)
+    try {
+      const { repos } = await api<{ repos: { name: string }[] }>("/api/connections/github/repos");
+      if (!repos.some((r) => r.name.toLowerCase() === chosen.toLowerCase())) missing = chosen;
+    } catch {
+      missing = "";
+    }
   const repo = el("input", "font:inherit;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px");
   repo.placeholder = "owner/name";
   repo.value = state.binding.github?.repo || "";
@@ -152,6 +162,24 @@ export async function openConnect(scope: string) {
           state.github.login ? `GitHub: connected as @${state.github.login}` : state.github.status === "connected" ? "GitHub: connected" : "GitHub: not connected",
         ),
       );
+      if (!state.github.app)
+        gh.append(el("span", "opacity:.75", "GitHub is not set up on this server. Name a public repository below, read only."));
+      else if (!state.github.login)
+        body.append(
+          el(
+            "p",
+            "margin:0;opacity:.8",
+            "Click Connect GitHub. On GitHub, choose the account that owns the repository, pick the repository, and click Install. You come back here when it is done.",
+          ),
+        );
+      if (missing)
+        body.append(
+          el(
+            "p",
+            "margin:0;color:var(--danger,#b91c1c)",
+            `The Untl GitHub app cannot see ${missing} yet. Click Change, then add ${missing} under Repository access on GitHub.`,
+          ),
+        );
       if (state.github.app) {
         const link = el("button", BUTTON, state.github.login ? "Change" : "Connect GitHub");
         link.type = "button";
@@ -178,6 +206,30 @@ export async function openConnect(scope: string) {
   await api("/api/connections/notes", { notes: text.value });
 }
 
+/** A bar on the host page when GitHub cannot be read, with the button that fixes it. */
+function notice(text: string, scope: string) {
+  document.getElementById("untl-hands-notice")?.remove();
+  const bar = el(
+    "div",
+    "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:999;width:min(620px,calc(100% - 32px));display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--paper,#fff);color:var(--ink,#18181b);border:1px solid var(--line,#d4d4d8);border-radius:10px;padding:10px 12px;font:14px/1.45 Geist,system-ui,sans-serif;box-shadow:0 6px 24px rgb(0 0 0 / .12)",
+  );
+  bar.id = "untl-hands-notice";
+  bar.setAttribute("role", "status");
+  const open = el("button", PRIMARY, "Open Connections");
+  open.type = "button";
+  open.onclick = () => {
+    bar.remove();
+    void openConnect(scope).catch(() => {});
+  };
+  const close = el("button", BUTTON, "Dismiss");
+  close.type = "button";
+  close.onclick = () => bar.remove();
+  bar.append(el("span", "flex:1 1 260px", text), open, close);
+  document.body.append(bar);
+}
+
+const needsConnect = (text: string) => /Connect GitHub|Untl GitHub app cannot see|Choose a GitHub repository/.test(text);
+
 function hasHands(file: AppFile) {
   return !!(file.feeds?.length || file.actions?.length);
 }
@@ -188,8 +240,14 @@ export function previewHands(file: AppFile, onConnected?: () => void): FrameHand
   return {
     load: file.feeds?.length
       ? async () => {
-          const reply = await api<{ records: LiveRecord[] }>("/api/hands/preview/feed", { feeds: file.feeds });
-          return reply.records.map((r) => ({ ...r, at: Date.now(), updated: Date.now(), v: 1, ai: {} }));
+          try {
+            const reply = await api<{ records: LiveRecord[] }>("/api/hands/preview/feed", { feeds: file.feeds });
+            return reply.records.map((r) => ({ ...r, at: Date.now(), updated: Date.now(), v: 1, ai: {} }));
+          } catch (error) {
+            const text = error instanceof Error ? error.message : "";
+            if (needsConnect(text)) notice(text, "draft");
+            throw error;
+          }
         }
       : undefined,
     connect: () => void openConnect("draft").then(onConnected, () => {}),
@@ -213,7 +271,12 @@ export function previewHands(file: AppFile, onConnected?: () => void): FrameHand
 export function liveHands(appId: string, owner: boolean, onConnected?: () => void): FrameHands {
   if (!owner) return {};
   return {
-    sync: async () => (await api<{ run?: string[] }>(`/api/apps/${appId}/feeds/sync`, {})).run ?? [],
+    sync: async () => {
+      const reply = await api<{ run?: string[]; errors?: string[] }>(`/api/apps/${appId}/feeds/sync`, {});
+      const blocked = reply.errors?.find(needsConnect);
+      if (blocked) notice(blocked, appId);
+      return reply.run ?? [];
+    },
     connect: () => void openConnect(appId).then(onConnected, () => {}),
     act: async (action, record) => {
       const d = await api<Described>(`/api/apps/${appId}/act`, { action, id: record.id, dry: true });

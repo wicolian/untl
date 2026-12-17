@@ -255,6 +255,20 @@ fn list_names(step: &Step) -> Vec<String> {
         .collect()
 }
 
+/// What to click when GitHub is not connected for this repository.
+pub const CONNECT_GITHUB: &str = "Connect GitHub to read this repository. Open Connections, click Connect GitHub, \
+choose the account that owns the repository, pick it, and click Install.";
+
+/// GitHub answered "not found" for a repository the installation cannot see.
+fn explain(ctx: &Ctx, repo: &str, e: GhError) -> String {
+    match &e {
+        GhError::Refused(m) if ctx.installation.is_some() && m.contains("Check that Untl can see") => format!(
+            "The Untl GitHub app cannot see {repo}. Open Connections, click Change, and add {repo} to the app's repositories on GitHub."
+        ),
+        _ => e.message(),
+    }
+}
+
 /// GitHub access for this binding, or the plain sentence to show.
 async fn github_for(ctx: &Ctx, write: bool) -> Result<(Access, String), String> {
     let repo = ctx.binding.repo.clone();
@@ -267,7 +281,7 @@ async fn github_for(ctx: &Ctx, write: bool) -> Result<(Access, String), String> 
         }
         return match github::is_public(&repo).await {
             Ok(true) => Ok((Access::Public, repo)),
-            Ok(false) => Err("Connect GitHub to read this repository.".into()),
+            Ok(false) => Err(CONNECT_GITHUB.into()),
             Err(e) => Err(e.message()),
         };
     }
@@ -280,7 +294,7 @@ async fn github_for(ctx: &Ctx, write: bool) -> Result<(Access, String), String> 
     if let Some(token) = github::dev_token() {
         return Ok((Access::Token(token), repo));
     }
-    Err("Connect GitHub to read this repository.".into())
+    Err(CONNECT_GITHUB.into())
 }
 
 // ---------- read tools before a step ----------
@@ -311,7 +325,7 @@ pub async fn gather(ctx: &Ctx, step: &Step, fields: &Value, ai: &Value) -> Resul
             "github.pull" => {
                 let number = number_of(&arg("number")).ok_or("This record has no pull request number.")?;
                 let (access, repo) = github_for(ctx, false).await?;
-                let pull = github::pull(&access, &repo, number).await.map_err(|e| e.message())?;
+                let pull = github::pull(&access, &repo, number).await.map_err(|e| explain(ctx, &repo, e))?;
                 head = Some(pull.head_sha.clone());
                 out.push_str(&steps::tool_block(&format!("github.pull {repo}#{number}"), &pull.text));
             }
@@ -469,7 +483,7 @@ async fn feed_rows(ctx: &Ctx, feed: &Feed, known: &HashMap<i64, (String, Value)>
         "github.issues" => github::issues(&access, &repo).await,
         _ => return Err("This feed uses a tool this server does not have.".into()),
     };
-    rows.map_err(|e| e.message())
+    rows.map_err(|e| explain(ctx, &repo, e))
 }
 
 /// Rows for a draft preview: real data, nothing stored.
@@ -1314,7 +1328,13 @@ async fn dev_link(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Valu
     let login = me["login"].as_str().unwrap_or("").to_string();
     let installation = github::installation_for_account(&login)
         .await
-        .map_err(|e| Error::bad_text(format!("The GitHub app is not installed on this account. {}", e.message())))?;
+        .map_err(|e| {
+            Error::bad_text(format!(
+                "The Untl GitHub app is not installed on @{login}. Install it at https://github.com/apps/{}/installations/new and pick the repository, then try again. ({})",
+                github::app_config().map(|a| a.slug).unwrap_or_default(),
+                e.message()
+            ))
+        })?;
     let shown = login.clone();
     db.transact(move |conn, now| {
         conn.execute(

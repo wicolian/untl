@@ -64,7 +64,9 @@ function readNexusKey() {
       });
   return nexusKey;
 }
-readNexusKey();
+// Warm the key on a Lambda cold start only. A local check that loads this
+// file must never reach a real AWS account.
+if (process.env.AWS_LAMBDA_FUNCTION_NAME) readNexusKey();
 // The voice key is read from SSM only when a voice route or app view needs it.
 const VOICE_PARAMETER = "/untl/voice-key";
 let voiceKey;
