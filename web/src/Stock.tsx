@@ -738,7 +738,13 @@ export function StockReport({
           {words.lang}
         </button>
         {app.closedAt && again && (
-          <button onClick={() => edit(!runAgain)} aria-expanded={runAgain}>
+          <button
+            onClick={() => {
+              edit(!runAgain);
+              setView("finance");
+            }}
+            aria-expanded={runAgain}
+          >
             <RotateCcw size={14} />
             {words.next}
           </button>
@@ -765,13 +771,13 @@ export function StockReport({
           </button>
         ))}
       </div>
-      {view === "finance" && (
-        <div
-          role="tabpanel"
-          id="stock-panel-finance"
-          aria-labelledby="stock-tab-finance"
-          tabIndex={0}
-        >
+      <div
+        role="tabpanel"
+        id="stock-panel-finance"
+        aria-labelledby="stock-tab-finance"
+        tabIndex={0}
+        hidden={view !== "finance"}
+      >
           {runAgain && (
             <section className="stock-next">
               <h3>{words.snapshot}</h3>
@@ -892,46 +898,39 @@ export function StockReport({
             </TableBody>
           </Table>
           {only && !child?.items.length && <p>{words.none}</p>}
-        </div>
-      )}
-      {view === "lead" && (
-        <div
-          role="tabpanel"
-          id="stock-panel-lead"
-          aria-labelledby="stock-tab-lead"
-          tabIndex={0}
-          aria-label={words.leadPreview}
-        >
-          {spec && leadScope ? (
-            <StockCounter
-              spec={spec}
-              scope={leadScope}
-              language={language}
-              hideSwitch
-            />
-          ) : (
-            <p>{words.noItem}</p>
-          )}
-        </div>
-      )}
-      {view === "supplier" && (
-        <div
-          role="tabpanel"
-          id="stock-panel-supplier"
-          aria-labelledby="stock-tab-supplier"
-          tabIndex={0}
-        >
-          {target ? (
-            <SupplierView
-              key={target.id + language}
-              row={target}
-              language={language}
-            />
-          ) : (
-            <p>{words.noItem}</p>
-          )}
-        </div>
-      )}
+      </div>
+      <div
+        role="tabpanel"
+        id="stock-panel-lead"
+        aria-labelledby="stock-tab-lead"
+        tabIndex={0}
+        aria-label={words.leadPreview}
+        hidden={view !== "lead"}
+      >
+        {spec && leadScope ? (
+          <StockCounter
+            spec={spec}
+            scope={leadScope}
+            language={language}
+            hideSwitch
+          />
+        ) : (
+          <p>{words.noItem}</p>
+        )}
+      </div>
+      <div
+        role="tabpanel"
+        id="stock-panel-supplier"
+        aria-labelledby="stock-tab-supplier"
+        tabIndex={0}
+        hidden={view !== "supplier"}
+      >
+        {target ? (
+          <SupplierView row={target} language={language} />
+        ) : (
+          <p>{words.noItem}</p>
+        )}
+      </div>
     </section>
   );
 }

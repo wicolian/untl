@@ -5,7 +5,7 @@ use std::{
     error::Error,
     fs::File,
     io::Read,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicI64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -13,14 +13,24 @@ const ISSUER: &[u8] = include_bytes!("../licensing/issuer.der");
 const MAX_FILE: u64 = 4096;
 const INVALID: &str = "Invalid Untl license. Install the original signed license file.";
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static EXPIRES: AtomicI64 = AtomicI64::new(0);
 
-/// True once the signed license file passed verification at startup.
+/// True while the signed license that passed verification at startup has not expired.
 pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    ACTIVE.load(Ordering::Relaxed) && now < EXPIRES.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
 pub(crate) fn mark_active_for_test() {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    EXPIRES.store(now + 3600, Ordering::Relaxed);
     ACTIVE.store(true, Ordering::Relaxed);
 }
 
@@ -46,12 +56,13 @@ pub fn verify() -> Result<(), Box<dyn Error>> {
         .read_to_string(&mut text)
         .map_err(|_| INVALID)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    check(&text, ISSUER, now)?;
+    let expires = check(&text, ISSUER, now)?;
+    EXPIRES.store(expires as i64, Ordering::Relaxed);
     ACTIVE.store(true, Ordering::Relaxed);
     Ok(())
 }
 
-fn check(text: &str, issuer: &[u8], now: u64) -> Result<(), &'static str> {
+fn check(text: &str, issuer: &[u8], now: u64) -> Result<u64, &'static str> {
     if text.len() > MAX_FILE as usize {
         return Err(INVALID);
     }
@@ -84,7 +95,7 @@ fn check(text: &str, issuer: &[u8], now: u64) -> Result<(), &'static str> {
     if now >= claims.expires_at {
         return Err("Untl license has expired. Install a renewed license and restart Untl.");
     }
-    Ok(())
+    Ok(claims.expires_at)
 }
 
 #[cfg(test)]

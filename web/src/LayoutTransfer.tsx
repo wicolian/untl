@@ -187,6 +187,8 @@ export function LayoutBinder({
               await read(await selected.text());
             } catch {
               fail("The file could not be read. Choose it again.");
+            } finally {
+              wait(false);
             }
           }}
         />
