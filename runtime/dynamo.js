@@ -21,27 +21,30 @@ function reason(error, index) {
 
 function dynamo(TableName) {
   // Do not replay a write with an old deadline check after SDK backoff.
-  const client = new DynamoDBClient({ maxAttempts: 1 });
+  const db = new DynamoDBClient({ maxAttempts: 1 });
+  // DynamoDB refuses a write while another transaction holds the same item and
+  // applies nothing. When many guests write at once that is normal, so wait a
+  // few milliseconds, at most half a second in total, and send it again.
+  const client = {
+    async send(command) {
+      for (let i = 1; ; i++) {
+        try {
+          return await db.send(command);
+        } catch (error) {
+          const busy = error.name === 'TransactionConflictException' ||
+            (cancelled(error) && (error.CancellationReasons || []).some(r => r?.Code === 'TransactionConflict') &&
+              !(error.CancellationReasons || []).some(r => r?.Code === 'ConditionalCheckFailed'));
+          if (!busy || i === 8) throw error;
+          await new Promise(done => setTimeout(done, 5 + Math.random() * 15 * i));
+        }
+      }
+    },
+  };
   async function get(id) {
     const result = await client.send(new GetItemCommand({ TableName, Key: key(id), ConsistentRead: true }));
     return result.Item;
   }
-  async function transact(items, attempts = 4) {
-    for (let i = 0; i < attempts; i++) {
-      try {
-        await client.send(new TransactWriteItemsCommand({ TransactItems: items }));
-        return;
-      } catch (error) {
-        if (error.name === 'TransactionCanceledException' &&
-            (error.CancellationReasons || []).some(r => r?.Code === 'TransactionConflict') &&
-            i < attempts - 1) {
-          await new Promise(r => setTimeout(r, 20 * (i + 1)));
-          continue;
-        }
-        throw error;
-      }
-    }
-  }
+  const transact = items => client.send(new TransactWriteItemsCommand({ TransactItems: items }));
 
   return {
     async create(app) {
