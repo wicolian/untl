@@ -595,6 +595,15 @@ mod tests {
         *TEST_ENDPOINT.lock().unwrap() = Some(url);
         *TEST_KEY.lock().unwrap() = Some("test-voice-key".into());
 
+        // The limit counts per clock minute: start each batch early in a minute,
+        // so a slow test run cannot split one batch across two minutes.
+        async fn fresh_minute() {
+            let into = crate::model::now() % 60_000;
+            if into > 30_000 {
+                tokio::time::sleep(std::time::Duration::from_millis((60_000 - into + 50) as u64)).await;
+            }
+        }
+        fresh_minute().await;
         for i in 0..CLIPS_PER_MINUTE {
             let (code, out, _) = call(
                 app,
@@ -618,6 +627,7 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), CLIPS_PER_MINUTE as usize);
 
         // The signed-in route has its own counter and refuses before the provider.
+        fresh_minute().await;
         for _ in 0..CLIPS_PER_MINUTE {
             let (code, out, _) = call(app, &cookie, "/api/voice", "audio/webm", vec![1, 2, 3]).await;
             assert_eq!(code, 200, "{out}");
