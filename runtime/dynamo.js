@@ -526,7 +526,7 @@ function dynamo(TableName) {
       const removes = [];
       const names = { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' };
       const values = {
-        ':null': null, ':now': now, ':old': Number(app.release) || 0,
+        ':now': now, ':old': Number(app.release) || 0,
         ':snapshot': snapshot, ':release': release, ':steps': steps, ':aiLimit': aiLimit,
       };
       if (marks) {
@@ -548,7 +548,7 @@ function dynamo(TableName) {
       try {
         await client.send(new UpdateItemCommand({
           TableName, Key: key(app.id),
-          ConditionExpression: 'attribute_exists(id) AND #closed = :null AND #deadline > :now AND (attribute_not_exists(#r) OR #r = :old)',
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now AND (attribute_not_exists(#r) OR #r = :old)',
           UpdateExpression: expression,
           ExpressionAttributeNames: names,
           ExpressionAttributeValues: marshall(values),
