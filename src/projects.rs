@@ -17,6 +17,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+/// Built pages kept per project. Older versions keep only their sources.
+const KEEP_BUILT: i64 = 3;
 pub const MAX_VERSIONS: i64 = 60;
 pub const MAX_PROJECT_BYTES: i64 = 2_000_000;
 pub const MAX_OWNER_BYTES: i64 = 3_000_000;
@@ -314,6 +316,15 @@ pub(crate) fn insert_built(
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?10)",
         params![project, n, id, parent, message, author, now, size, normalized, source],
     )?;
+    // A built project page is about 200 KB and the hosted Studio reads the whole
+    // workspace on every request, so only the newest few keep their page.
+    while conn.query_row(
+        "SELECT COUNT(*) FROM project_versions WHERE project=?1 AND source IS NOT NULL AND file<>''",
+        [project],
+        |r| r.get::<_, i64>(0),
+    )? > KEEP_BUILT
+        && thin(conn, Some(project), owner)?.is_some()
+    {}
     let mut bytes: i64 = conn.query_row(
         "SELECT COALESCE(SUM(size),0) FROM project_versions WHERE project=?1",
         [project],

@@ -36,12 +36,15 @@ pub struct Reply {
     pub error: Option<String>,
 }
 
+#[cfg(test)]
+pub type FakeBuild = dyn Fn(&Files) -> Result<Reply, String> + Send + Sync;
+
 #[derive(Clone)]
 pub enum Sandbox {
     Lambda(String),
     Local(PathBuf),
     #[cfg(test)]
-    Fake(std::sync::Arc<dyn Fn(&Files) -> Result<Reply, String> + Send + Sync>),
+    Fake(std::sync::Arc<FakeBuild>),
 }
 
 impl Sandbox {
@@ -53,6 +56,17 @@ impl Sandbox {
                     .map(PathBuf::from)
                     .unwrap_or_else(|| "sandbox/cli.mjs".into()),
             ),
+        }
+    }
+
+    /// False when this server was never set up to build projects, so the
+    /// one-page builder can start at once.
+    pub fn installed(&self) -> bool {
+        match self {
+            Self::Local(cli) => {
+                cli.is_file() && cli.with_file_name("template").join("node_modules").is_dir()
+            }
+            _ => true,
         }
     }
 

@@ -1,5 +1,5 @@
 //! The hosted build job. The operator starts `--build` outside any web request
-//! and reads one JSON line per step; `--build-save` then puts the finished app
+//! and reads the list of steps as JSON lines; `--build-save` then puts the finished app
 //! into the workspace. The workspace file is never open while Nexus works.
 use super::{Ending, Prepared};
 use serde::Deserialize;
@@ -14,10 +14,22 @@ fn say(line: &Value) {
 
 pub async fn build() -> Result<(), Box<dyn std::error::Error>> {
     let prepared: Prepared = serde_json::from_reader(std::io::stdin().lock())?;
+    // Stop in Studio reaches this process as SIGTERM.
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut stop = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let heard = cancel.clone();
+    tokio::spawn(async move {
+        stop.recv().await;
+        heard.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let mut steps = Vec::new();
     let ending = super::work(
         prepared,
-        Box::new(|step| say(&json!({"step": step}))),
-        Default::default(),
+        Box::new(move |step| {
+            super::put_step(&mut steps, step);
+            say(&json!({"steps": steps}));
+        }),
+        cancel,
     )
     .await;
     say(&json!({"ending": ending}));

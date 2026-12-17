@@ -306,7 +306,14 @@ async fn work_at(
         Ok(nexus) => nexus,
         Err(message) => return Ending { message, ..Ending::default() },
     };
-    let ran = agent::run(job, &nexus, sandbox, steps, cancel.clone(), agent::MAX_CALLS).await;
+    let ran = if sandbox.installed() {
+        agent::run(job, &nexus, sandbox, steps, cancel.clone(), agent::MAX_CALLS).await
+    } else {
+        Err(agent::Failed {
+            message: "This server cannot build projects yet. Install the build sandbox first (docs/sandbox.md).".into(),
+            calls: Vec::new(),
+        })
+    };
     let ms = |from: Instant| from.elapsed().as_millis() as u64;
     let failed = match ran {
         Ok(done) => {

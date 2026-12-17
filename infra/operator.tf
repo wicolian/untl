@@ -3,7 +3,10 @@ variable "operator_archive" {
   description = "Path to the packaged hosted operator. This bundle has no license or private signing material."
 }
 
-locals { operator = "untl-studio-v1" }
+locals {
+  operator = "untl-studio-v1"
+  sandbox  = "untl-sandbox-v1"
+}
 
 resource "aws_dynamodb_table" "studio" {
   on_demand_throughput {
@@ -43,6 +46,8 @@ resource "aws_iam_role_policy" "studio" {
       { Action = ["dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"], Effect = "Allow", Resource = aws_dynamodb_table.retirements.arn },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.studio.arn}:*" },
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = aws_lambda_function.runtime.arn },
+      # App builds: Studio starts its own background job and calls the build sandbox (infra/sandbox).
+      { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = [for name in [local.operator, local.sandbox] : "arn:aws:lambda:us-east-1:${var.account}:function:${name}"] },
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = ["arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key", "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/voice-key"] }
     ]
   })
@@ -55,15 +60,16 @@ resource "aws_lambda_function" "studio" {
   handler                        = "index.handler"
   architectures                  = ["arm64"]
   runtime                        = "nodejs22.x"
-  timeout                        = 125
+  timeout                        = 240 # Background app builds. A web request still ends at 30 s.
   memory_size                    = 1024
   reserved_concurrent_executions = 20
   environment {
     variables = {
-      UNTL_WORKSPACES     = aws_dynamodb_table.studio.name
-      UNTL_RETIREMENTS    = aws_dynamodb_table.retirements.name
-      UNTL_GUEST_ORIGIN   = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
-      UNTL_NEXUS_ACCOUNTS = "1"
+      UNTL_WORKSPACES       = aws_dynamodb_table.studio.name
+      UNTL_RETIREMENTS      = aws_dynamodb_table.retirements.name
+      UNTL_GUEST_ORIGIN     = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
+      UNTL_NEXUS_ACCOUNTS   = "1"
+      UNTL_SANDBOX_FUNCTION = local.sandbox
     }
   }
   depends_on = [aws_iam_role_policy.studio]

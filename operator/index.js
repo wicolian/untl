@@ -101,6 +101,7 @@ function usesHostNexus(method, route, body) {
   if (route === "/api/assist/preview") return true;
   if (route === "/api/search/ask") return true;
   if (route === "/api/agent/apps") return true;
+  if (route === "/api/builds") return true;
   if (route === "/api/generate")
     return body.provider === "nexus" && !String(body.key || "").trim();
   return false;
@@ -208,9 +209,11 @@ const ttl = (at) => (at ? { purgeAt: { N: String(at) } } : {});
 // release, or null when every slot of this workspace is busy.
 const NEXUS_WORKSPACE_SLOTS = 5;
 const NEXUS_SLOT_SECONDS = 115;
-async function claimBuildSlot(scope) {
+// A background app build may take as long as the function itself.
+const BUILD_SLOT_SECONDS = 245;
+async function claimBuildSlot(scope, seconds = NEXUS_SLOT_SECONDS) {
   const now = Math.floor(Date.now() / 1000);
-  const until = now + NEXUS_SLOT_SECONDS;
+  const until = now + seconds;
   const owner = nonce();
   for (let slot = 0; slot < NEXUS_WORKSPACE_SLOTS; slot++) {
     const id = "nexus:slot:" + scope + ":" + slot;
@@ -530,6 +533,8 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     else delete env.UNTL_WORKSPACE_SCOPE;
     if (nexus.voice) env.UNTL_VOICE_AVAILABLE = "1";
     else delete env.UNTL_VOICE_AVAILABLE;
+    if (nexus.prepare) env.UNTL_BUILD_PREPARE = "1";
+    else delete env.UNTL_BUILD_PREPARE;
     const child = execFile(
       path.join(__dirname, "untl"),
       [mode],
@@ -554,7 +559,7 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
 }
 // Invoke the guest runtime Lambda for live record and step control. Uses a
 // signed HTTPS request so the operator bundle needs no extra SDK package.
-async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
+async function invokeRuntime(payload, functionName = "untl-runtime-v1", later = false) {
   const { defaultProvider } = require("@aws-sdk/credential-provider-node");
   const credentials = await defaultProvider()();
   const region = process.env.AWS_REGION || "us-east-1";
@@ -564,6 +569,8 @@ async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
   const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
   const date = amzDate.slice(0, 8);
   const headers = { "content-type": "application/json", host, "x-amz-date": amzDate };
+  // Lambda queues the call and answers 202 at once, without a result.
+  if (later) headers["x-amz-invocation-type"] = "Event";
   if (credentials.sessionToken) headers["x-amz-security-token"] = credentials.sessionToken;
   const names = Object.keys(headers).sort();
   const canonicalHeaders = names.map((name) => name + ":" + String(headers[name]).trim() + "\n").join("");
@@ -583,6 +590,10 @@ async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
       response.on("end", () => {
+        if (later)
+          return response.statusCode === 202
+            ? resolve()
+            : reject(Error("Background start refused"));
         try {
           resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
         } catch {
@@ -595,6 +606,12 @@ async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
     request.end(body);
   });
 }
+const builds = require("./builds.js")({
+  db, TableName, key, get, load, save, readNexusKey, releaseBuildSlot, nonce, hash,
+  bin: path.join(__dirname, "untl"),
+  invokeSelf: (payload) =>
+    invokeRuntime(payload, process.env.AWS_LAMBDA_FUNCTION_NAME, true),
+});
 // Steps share this function with the studio. Keep most of it free. This runs
 // before a step starts, so a busy moment never marks a record as failed.
 async function stepBurst() {
@@ -1152,6 +1169,13 @@ async function route(event) {
     scope = (await get("sid:" + hash(session)))?.scope.S;
     if (!scope?.startsWith(prefix)) return error(401, "Sign in to continue.");
   }
+  const build = builds.ROUTE.exec(route);
+  if (build && !guest && !agent && !product) {
+    if (method !== (build[2] ? "POST" : "GET")) return error(404, "Unknown route.");
+    const reply = await builds.show(build[1], scope, session, !!build[2]);
+    if (!reply) return error(404, "This build was not found.");
+    return { statusCode: 200, headers, body: JSON.stringify(reply) };
+  }
   const { meta, bytes } = await load(scope);
   if (!meta && !start && !signup)
     return error(
@@ -1201,7 +1225,10 @@ async function route(event) {
         .catch(() => {});
   };
   if (nexusKey && usesHostNexus(method, route, body) && !draftClaim?.replay) {
-    buildSlot = await claimBuildSlot(scope);
+    buildSlot = await claimBuildSlot(
+      scope,
+      route === "/api/builds" ? BUILD_SLOT_SECONDS : undefined,
+    );
     if (!buildSlot) {
       await releaseDraftClaim();
       return error(
@@ -1259,6 +1286,9 @@ async function route(event) {
       );
     nexusAllowed = true;
   }
+  const building = route === "/api/builds" && method === "POST";
+  if (building && !nexusAllowed)
+    return error(400, "AI generation is disabled on this server.");
   let dir = null;
   let claimSettled = !draftClaim?.owned;
   try {
@@ -1289,7 +1319,9 @@ async function route(event) {
       },
       "--invoke",
       {
-        key: nexusAllowed ? nexusKey : "",
+        // A build gets the key later, in its own invocation.
+        key: nexusAllowed && !building ? nexusKey : "",
+        prepare: building,
         hosted: !!nexusKey,
         scope,
         voice: voiceOn,
@@ -1298,6 +1330,17 @@ async function route(event) {
     const changed = await readFile(path.join(dir, "account.db"));
     const out = { statusCode: response.status, headers, body: response.body };
     if (response.status >= 400) return out;
+    if (building) {
+      const started = await builds.start({
+        scope,
+        session,
+        prepared: response.body,
+        slot: buildSlot,
+        expires,
+      });
+      buildSlot = null;
+      return { ...out, body: JSON.stringify(started) };
+    }
     const lookups = response.grants.map((token) => "link:" + hash(token));
     if (
       method === "POST" &&
@@ -1376,6 +1419,8 @@ exports.handler = async (event, context) => {
     event.task === "untl.retire.v1"
   )
     return sweep(context);
+  if (!Object.hasOwn(event, "requestContext") && event.task === builds.TASK)
+    return builds.work(event.id, context);
   const tries = workspaceRetry(event) ? 3 : 1;
   for (let attempt = 0; ; attempt++) {
     try {

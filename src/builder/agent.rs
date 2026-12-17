@@ -18,7 +18,11 @@ use std::{
 };
 
 pub const MAX_CALLS: usize = 24;
-pub const TIME_LIMIT: Duration = Duration::from_secs(150);
+/// The whole loop. The hosted job passes less when its function has less left.
+fn time_limit() -> Duration {
+    let seconds = std::env::var("UNTL_BUILD_SECONDS").ok().and_then(|s| s.parse().ok());
+    Duration::from_secs(seconds.unwrap_or(150))
+}
 /// Time kept back for a last build after the model stops.
 const RESERVE: Duration = Duration::from_secs(12);
 const MAX_READ: usize = 24_000;
@@ -110,7 +114,7 @@ pub async fn run(
     cancel: Arc<AtomicBool>,
     max_calls: usize,
 ) -> Result<Done, Failed> {
-    let deadline = Instant::now() + TIME_LIMIT;
+    let deadline = Instant::now() + time_limit();
     let tools = prompt::tools();
     let mut messages = vec![
         json!({"role": "system", "content": prompt::system()}),
