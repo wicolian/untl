@@ -8,6 +8,8 @@ use crate::api::{Error, Outcome};
 
 const MODEL: &str = "auto";
 const ENDPOINT: &str = "https://api.fireworks.ai/inference/v1/chat/completions";
+/// Nexus Auto chat completions endpoint, shared with generator validation retries.
+pub const NEXUS_ENDPOINT: &str = ENDPOINT;
 const PLACEHOLDER_SOURCE_ID: &str = "active";
 pub const BUSY: &str = "Nexus is busy. Try again in a moment.";
 const RETRY_WAIT: Duration = Duration::from_millis(800);
@@ -30,10 +32,11 @@ pub async fn send_nexus(
     send_nexus_at(ENDPOINT, client, key, body).await
 }
 
-/// Send one Nexus Auto request while keeping every attempt inside the given
-/// deadline. Used by generator validation retries so extra calls never run
-/// past the hosted request limit.
-pub async fn send_nexus_deadline(
+/// Send one Nexus Auto request to the given endpoint while keeping every
+/// attempt inside the deadline. Used by generator validation retries so extra
+/// calls never run past the hosted request limit.
+pub async fn send_nexus_deadline_at(
+    endpoint: &str,
     client: &reqwest::Client,
     key: &str,
     body: &Value,
@@ -52,7 +55,7 @@ pub async fn send_nexus_deadline(
             return Err(Failure::Busy);
         }
         let request = client
-            .post(ENDPOINT)
+            .post(endpoint)
             .bearer_auth(key)
             .json(body)
             .timeout(left.min(Duration::from_secs(50)));

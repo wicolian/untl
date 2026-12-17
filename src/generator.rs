@@ -39,6 +39,8 @@ SAVING RULES (every app must follow them):
 - Never start a second `untl.save` or `untl.run` while one is pending. Queue the latest state as in the example so rapid clicks are not lost. If a write fails, keep the change on screen and show a small notice.
 - Store only plain JSON values in state (strings, numbers, booleans, arrays, objects). Save from functions that only run after the user acts, and await the save before showing "Saved" only when the result matters. Never write `untl.state = ...` or `window.untl.state = ...`; that property has only a getter and throws.
 
+SHARED RESULTS: every viewer of the link shares the same state. Do not give every viewer a button that clears or removes other people's entries, votes or responses unless the request explicitly asks for it. If the request asks for a reset or delete action, ask for confirmation first and label it clearly.
+
 CORRECTNESS RULES:
 - Keep the script simple vanilla JavaScript. Every element id you look up with `getElementById` must exist in the HTML, and guard cached elements before use. Declare every variable before use with `var`, `let` or `const`; every identifier you call or assign (for example a hidden next button or a render helper) must be declared somewhere in the script. Never shadow a function with a variable of the same name.
 - Write every object property explicitly as `name: value` with a colon; never use property shorthand like `{ name }` and never leave a value missing after the colon.
@@ -125,7 +127,7 @@ pub fn check(doc: &str) -> Outcome<()> {
 /// Total wall time allowed for one Nexus generation including validation
 /// retries. The hosted studio Lambda timeout is 125 seconds; leave a small
 /// margin to return the response.
-const HOSTED_GENERATION_BUDGET_MS: u64 = 122_000;
+const HOSTED_GENERATION_BUDGET_MS: u64 = 114_000;
 
 fn html_error(doc: &str) -> Option<String> {
     let trimmed = doc.trim();
@@ -154,8 +156,13 @@ fn js_syntax_error(source: &str) -> Option<String> {
     let mut stack: Vec<(char, usize)> = Vec::new();
     let mut line = 1usize;
     let mut prev: Option<char> = None;
-    let regex_allowed = |p: Option<char>| match p {
+    let mut word = String::new();
+    let regex_allowed = |p: Option<char>, w: &str| match p {
         None => true,
+        Some(c) if c.is_alphanumeric() || c == '_' || c == ')' || c == ']' || c == '}' => matches!(
+            w,
+            "return" | "typeof" | "case" | "delete" | "void" | "throw" | "new" | "in" | "of" | "else" | "do" | "yield" | "await"
+        ),
         Some(c) => matches!(
             c,
             '(' | ','
@@ -169,8 +176,6 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 | '{'
                 | '}'
                 | ';'
-                | '+'
-                | '-'
                 | '*'
                 | '%'
                 | '<'
@@ -218,9 +223,12 @@ fn js_syntax_error(source: &str) -> Option<String> {
             while i < chars.len() {
                 let ch = chars[i];
                 if ch == '\n' {
-                    line += 1;
+                    break;
                 }
                 if ch == '\\' {
+                    if i + 1 < chars.len() && chars[i + 1] == '\n' {
+                        line += 1;
+                    }
                     i += 2;
                     continue;
                 }
@@ -235,6 +243,7 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 return Some(format!("unterminated string starting on line {start}"));
             }
             prev = Some(quote);
+            word.clear();
         } else if c == '`' {
             let start = line;
             i += 1;
@@ -261,7 +270,8 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 ));
             }
             prev = Some('`');
-        } else if c == '/' && regex_allowed(prev) {
+            word.clear();
+        } else if c == '/' && regex_allowed(prev, &word) {
             let start = line;
             i += 1;
             let mut in_class = false;
@@ -295,9 +305,11 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 i += 1;
             }
             prev = Some('/');
+            word.clear();
         } else if matches!(c, '(' | '[' | '{') {
             stack.push((c, line));
             prev = Some(c);
+            word.clear();
             i += 1;
         } else if matches!(c, ')' | ']' | '}') {
             let want = match c {
@@ -315,8 +327,14 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 None => return Some(format!("unexpected '{c}' on line {line}")),
             }
             prev = Some(c);
+            word.clear();
             i += 1;
         } else {
+            if c.is_alphanumeric() || c == '_' || c == '$' {
+                word.push(c);
+            } else {
+                word.clear();
+            }
             prev = Some(c);
             i += 1;
         }
@@ -338,6 +356,11 @@ fn inline_scripts(doc: &str) -> Result<Vec<String>, String> {
     let mut pos = 0usize;
     while let Some(rel) = lower[pos..].find("<script") {
         let start = pos + rel;
+        let after = &lower[start + 7..];
+        if !(after.starts_with('>') || after.starts_with(char::is_whitespace)) {
+            pos = start + 7;
+            continue;
+        }
         let Some(gt_rel) = lower[start..].find('>') else {
             return Err("unclosed <script> tag".into());
         };
@@ -348,7 +371,15 @@ fn inline_scripts(doc: &str) -> Result<Vec<String>, String> {
             return Err("unclosed <script> block".into());
         };
         let content_end = content_start + end_rel;
-        if !attrs.contains("src=") {
+        let has_src = attrs.split_whitespace().any(|a| a == "src" || a.starts_with("src="));
+        let non_js_type = attrs.split_whitespace().any(|a| {
+            a.starts_with("type=")
+                && !matches!(
+                    a.trim_matches('"').trim_matches('\''),
+                    "type=text/javascript" | "type=application/javascript" | "type=module"
+                )
+        });
+        if !has_src && !non_js_type {
             out.push(doc[content_start..content_end].to_string());
         }
         let close_end = lower[content_end..]
@@ -367,7 +398,7 @@ fn script_error(doc: &str) -> Option<String> {
     }
 }
 
-fn document_problem(doc: &str, server: &str) -> Option<String> {
+fn document_problem(doc: &str, server: &str, returned_server: bool) -> Option<String> {
     if let Some(reason) = html_error(doc) {
         return Some(reason);
     }
@@ -385,7 +416,9 @@ fn document_problem(doc: &str, server: &str) -> Option<String> {
                 "The HTML has a server action but never calls window.untl.run(...).".into(),
             );
         }
-        if let Some(reason) = js_syntax_error(server) {
+        if returned_server
+            && let Some(reason) = js_syntax_error(server)
+        {
             return Some(format!(
                 "The server action is not valid JavaScript: {reason}."
             ));
@@ -419,9 +452,7 @@ fn aggregate_receipt(
         total.tokens += one.tokens;
         total.cost_usd = match (total.cost_usd, one.cost_usd) {
             (Some(a), Some(b)) => Some(a + b),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
+            _ => None,
         };
     }
     total
@@ -550,6 +581,15 @@ fn status_message(status: u16) -> &'static str {
 }
 
 pub async fn make(request: Generate, metadata: Value) -> Outcome<Value> {
+    make_at(crate::engine::NEXUS_ENDPOINT, None, request, metadata).await
+}
+
+async fn make_at(
+    endpoint: &str,
+    test_key: Option<&str>,
+    request: Generate,
+    metadata: Value,
+) -> Outcome<Value> {
     let Generate {
         components,
         repair_action,
@@ -648,7 +688,11 @@ When you do include a server action: end the HTML section with </html>, then app
         if !key.trim().is_empty() {
             return Err(Error::bad("Select a provider to use your own key."));
         }
-        let secret = crate::engine::reserve()?;
+        // One allowance slot for the whole request, including validation retries.
+        let secret = match test_key {
+            Some(key) => key.to_string(),
+            None => crate::engine::reserve()?,
+        };
         let kind = if previous.is_empty() { "app" } else { "revision" };
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
@@ -670,31 +714,38 @@ When you do include a server action: end the HTML section with </html>, then app
                 break;
             }
             let body = chat_body("auto", 8000, &attempt_instructions, &attempt_user, true);
-            let response = match crate::engine::send_nexus_deadline(&client, &secret, &body, deadline)
-                .await
-            {
-                Ok(response) => response,
-                Err(crate::engine::Failure::Busy) => {
-                    if attempt == 0 {
-                        return Err(Error::bad(crate::engine::BUSY));
+            let response =
+                match crate::engine::send_nexus_deadline_at(endpoint, &client, &secret, &body, deadline)
+                    .await
+                {
+                    Ok(response) => response,
+                    Err(crate::engine::Failure::Busy) => {
+                        if attempt == 0 {
+                            return Err(Error::bad(crate::engine::BUSY));
+                        }
+                        break;
                     }
-                    break;
-                }
-                Err(crate::engine::Failure::Status(code)) => {
-                    if attempt == 0 {
-                        return Err(Error::bad(status_message(code)));
+                    Err(crate::engine::Failure::Status(code)) => {
+                        if attempt == 0 {
+                            return Err(Error::bad(status_message(code)));
+                        }
+                        break;
                     }
-                    break;
+                };
+            let data = match response.json::<Value>().await {
+                Ok(data) => data,
+                Err(_) if attempt == 0 => {
+                    return Err(Error::bad("Unexpected response from the provider."));
                 }
+                Err(_) => break,
             };
-            let data = response
-                .json::<Value>()
-                .await
-                .map_err(|_| Error::bad("Unexpected response from the provider."))?;
             if data.get("error").is_some_and(|error| !error.is_null()) {
-                return Err(Error::bad(
-                    "The provider could not finish this request. Check model access and available credit.",
-                ));
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The provider could not finish this request. Check model access and available credit.",
+                    ));
+                }
+                break;
             }
             if data
                 .pointer("/choices/0/finish_reason")
@@ -703,15 +754,21 @@ When you do include a server action: end the HTML section with </html>, then app
                 || data["stop_reason"] == "max_tokens"
                 || data["status"] == "incomplete"
             {
-                return Err(Error::bad(
-                    "The model reached its output limit. Ask for a smaller app or switch models.",
-                ));
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The model reached its output limit. Ask for a smaller app or switch models.",
+                    ));
+                }
+                break;
             }
             let Some(raw) = data.pointer("/choices/0/message/content").and_then(Value::as_str)
             else {
-                return Err(Error::bad(
-                    "The model ran out of space. Try a narrower request.",
-                ));
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The model ran out of space. Try a narrower request.",
+                    ));
+                }
+                break;
             };
             let normalized = raw.replace("\r\n", "\n");
             let text = normalized.trim();
@@ -722,15 +779,16 @@ When you do include a server action: end the HTML section with </html>, then app
             } else {
                 text
             };
+            let returned_server = doc_text.contains("\nUNTL_SERVER\n");
             let (doc, server) = match doc_text.split_once("\nUNTL_SERVER\n") {
                 Some((html, source)) => (html.trim_end(), action_source(source)),
                 None => (doc_text, previous_server.as_str()),
             };
-            if doc_text.contains("\nUNTL_SERVER\n") || !server.is_empty() {
+            if returned_server || !server.is_empty() {
                 had_server_reply = true;
             }
             responses.push(data);
-            if let Some(problem) = document_problem(doc, server) {
+            if let Some(problem) = document_problem(doc, server, returned_server) {
                 if attempt == 0 {
                     attempt_instructions = base_instructions.clone();
                     attempt_user = format!(
@@ -739,11 +797,15 @@ When you do include a server action: end the HTML section with </html>, then app
                     continue;
                 }
                 if attempt == 1 && previous_server.is_empty() && had_server_reply {
+                    let plain_base = base_instructions
+                        .split("\nAWS EXTENSION:")
+                        .next()
+                        .unwrap_or(&base_instructions);
                     attempt_instructions = format!(
-                        "{base_instructions}\n\nIMPORTANT: Return only the single HTML document with no server action and no UNTL_SERVER section, even if the request mentions shared limits, seats or stock. Use untl.save for shared state as described above, and end with </html>."
+                        "{plain_base}\n\nIMPORTANT: Return only the single HTML document with no server action and no UNTL_SERVER section. Use untl.save for shared state, and end with </html>."
                     );
                     attempt_user = format!(
-                        "{base_user}\n\nYour previous reply was rejected: {problem}\nFailed reply:\n{doc_text}\nReturn a corrected single HTML document without any server action, ending with </html>."
+                        "{base_user}\n\nYour previous reply was rejected: {problem}\nFailed reply:\n{doc_text}\nReturn a corrected single HTML document that uses untl.save and no server action, ending with </html>."
                     );
                     continue;
                 }
@@ -782,11 +844,10 @@ When you do include a server action: end the HTML section with </html>, then app
                 "model": final_model,
                 "receipt": receipt,
                 "attempts": responses.len()
-
             }));
         }
         return Err(Error::bad(
-            "The model could not build this app cleanly. Try again.",
+            "Nexus could not finish this app. Your description is still here. Try again, or describe it a little shorter.",
         ));
     }
     let res = if provider == "nexus" {
@@ -1092,5 +1153,142 @@ mod tests {
             "let x = 1; x += 1;"
         );
         assert!(super::apply_changes(doc, r#"{"edits":[{"find":"x","replace":"y"}]}"#).is_err());
+    }
+
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn fake_nexus(replies: Vec<String>, requests: Arc<Mutex<Vec<String>>>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            for content in replies {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut header_end = None;
+                let mut length = 0usize;
+                while let Ok(n) = stream.read(&mut chunk).await {
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&buf[..pos]).to_ascii_lowercase();
+                        for line in headers.lines() {
+                            if let Some(v) = line.strip_prefix("content-length:") {
+                                length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && buf.len() >= end + length
+                    {
+                        break;
+                    }
+                }
+                if let Some(end) = header_end {
+                    requests
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&buf[end..]).to_string());
+                }
+                let payload = serde_json::json!({
+                    "model": "fake-model-ultrafast",
+                    "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30, "cost": 0.001}
+                });
+                let body = payload.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        url
+    }
+
+    fn nexus_request(prompt: &str) -> super::Generate {
+        super::Generate {
+            components: false,
+            repair_action: false,
+            selection: Vec::new(),
+            prompt: prompt.to_string(),
+            previous: String::new(),
+            previous_server: String::new(),
+            repair: false,
+            provider: "nexus".into(),
+            model: String::new(),
+            key: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn nexus_validation_retry_returns_one_app_and_one_summed_receipt() {
+        let bad = "<!doctype html><html><body><script>window.untl.run({})</script></body></html>\nUNTL_SERVER\nfunction wrong(){}".to_string();
+        let good = "<!doctype html><html><head><title>Retry ok</title></head><body><button>Save</button><script>window.untl.save({})</script></body></html>".to_string();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let url = fake_nexus(vec![bad.clone(), good], requests.clone()).await;
+        let result = super::make_at(
+            &url,
+            Some("synthetic-local-key"),
+            nexus_request("make a poll"),
+            serde_json::json!({"datasets": []}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["title"], "Retry ok");
+        assert_eq!(result["attempts"], 2);
+        assert_eq!(result["tokens"], 60);
+        assert_eq!(result["receipt"]["tokens"], 60);
+        assert_eq!(result["receipt"]["promptTokens"], 20);
+        assert_eq!(result["receipt"]["completionTokens"], 40);
+        assert_eq!(result["receipt"]["costUsd"], 0.002);
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[1].contains("Your previous reply was rejected"));
+        assert!(sent[1].contains("function handle"));
+        assert!(sent[1].contains("function wrong"));
+    }
+
+    #[tokio::test]
+    async fn nexus_validation_retry_gives_the_plain_error_after_three_bad_replies() {
+        let bad_server = "<!doctype html><html><body><script>window.untl.run({})</script></body></html>\nUNTL_SERVER\nfunction wrong(){}".to_string();
+        let bad_html = "<!doctype html><html><body>no end".to_string();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let url = fake_nexus(
+            vec![bad_server.clone(), bad_server, bad_html],
+            requests.clone(),
+        )
+        .await;
+        let error = super::make_at(
+            &url,
+            Some("synthetic-local-key"),
+            nexus_request("make a pottery sign-up"),
+            serde_json::json!({"datasets": []}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            format!("{:?}", error),
+            format!(
+                "{:?}",
+                crate::api::Error::bad("Nexus could not finish this app. Your description is still here. Try again, or describe it a little shorter.")
+            )
+        );
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 3);
+        assert!(sent.iter().all(|body| body.contains("make a pottery sign-up")));
+        assert!(sent[2].contains("no server action"));
+        assert!(sent[2].contains("untl.save"));
     }
 }
