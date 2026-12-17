@@ -554,9 +554,11 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         requestBody(event, operation === 'save' ? 'state' : 'input') : null;
       return json(200, await participate(app, {member, method:operation, body}));
     }
-    // Only the owner frame's versioned writes use the guest API on the Studio hosts.
+    // Only the owner frame uses the guest API on the Studio hosts: its versioned
+    // writes, and reading the live records it shows.
     if (['app.untl.fyi', 'demo.untl.fyi'].includes(event.requestContext.domainName) &&
-        !(method === 'POST' && route.startsWith('/api/share/'))) {
+        !(method === 'POST' && route.startsWith('/api/share/')) &&
+        !(method === 'GET' && /^\/api\/share\/[0-9a-f]{64}\/records$/.test(route))) {
       check(method === 'GET' && (route === '/' || route === '/index.html' || /^\/g\/[0-9a-f]{64}$/.test(route)), 404, 'Route not found.');
       return serve(root, '/index.html', accept);
     }

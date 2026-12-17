@@ -655,6 +655,18 @@ test('two guests add 200 records at the same time through the runtime store and 
   assert.deepEqual(poll.reports, {});
 });
 
+test('the owner page on the studio hosts reads the live records it can write', async () => {
+  const { run, live } = await liveSetup();
+  const share = '/api/share/' + live.token + '/records';
+  for (const [index, host] of ['app.untl.fyi', 'demo.untl.fyi'].entries()) {
+    const at = event => { event.requestContext.domainName = host; return run(event); };
+    body(await at(liveHttp(share, { fields: { title: host } })));
+    assert.equal(body(await at(liveHttp(share))).count, index + 1);
+    body(await at(liveHttp(share + '/r1')), 404);
+    body(await at(liveHttp('/api/share/' + live.token)), 404);
+  }
+});
+
 test('a token of app A cannot read change or run on app B through the runtime store', async () => {
   const { run, live } = await liveSetup();
   const other = liveApp({ id: '3'.repeat(64), token: '4'.repeat(64) });
