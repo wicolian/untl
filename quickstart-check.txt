@@ -1,0 +1,22 @@
+Quick start followed from an empty folder (mktemp -d) on a local Untl server with Nexus Auto.
+UNTL_AGENT_TOKEN was read with `read -rs` from the token created in Studio.
+
+$ node /path/to/untl/agent/untl.mjs apps
+apps items: 2
+
+$ node /path/to/untl/agent/untl.mjs draft '{"prompt":"Build a team lunch poll where everyone votes on a place and the winner shows when voting closes."}'
+draft id 760b34b8f5f25e8842702ceb1ba0b68195d0cab0e4e41c6979e7a8ea1b972e60
+title Team Lunch Poll
+model deepseek-v4p1-flash-1214-ultrafast
+tokens 7193
+ms 5001
+costUsd 0.00926232
+
+$ node /path/to/untl/agent/untl.mjs draft_read '{"id":"760b34b8f5f25e8842702ceb1ba0b68195d0cab0e4e41c6979e7a8ea1b972e60"}'
+draft_read: Team Lunch Poll draft agent 19893 html characters
+
+$ node /path/to/untl/agent/untl.mjs apps
+apps now: [('draft', 'Team Lunch Poll'), ('app', 'Event Check-In'), ('draft', 'Event Check-In')]
+
+$ node /path/to/untl/agent/untl.mjs app_results '{"id":"379afefefa937493d7518a2d99efe8664f1fde81ae281c70aa9cb169bff25f3c"}'
+results: Event Check-In active 1 {'guests': [{'arrived': True, 'name': 'Asha'}, {'arrived': False, 'name': 'Ben'}]}
