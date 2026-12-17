@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sample Team — Shift Swap Board</title>
+<style>
+  .nx-root, .nx-root * { box-sizing: border-box; }
+  .nx-root {
+    --bg: #f5f6f8;
+    --card: #ffffff;
+    --ink: #16181d;
+    --muted: #5b6270;
+    --line: #dfe3ea;
+    --accent: #1f5fbf;
+    --accent-ink: #ffffff;
+    --open: #b45309;
+    --open-bg: #fff4e2;
+    --done: #166534;
+    --done-bg: #e7f6ec;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    margin: 0;
+    padding: 0;
+    line-height: 1.45;
+    font-size: 16px;
+    min-height: 100vh;
+  }
+  .nx-wrap { max-width: 1040px; margin: 0 auto; padding: 24px 16px 64px; }
+  .nx-head { margin-bottom: 20px; }
+  .nx-title { font-size: 1.55rem; font-weight: 700; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .nx-sub { color: var(--muted); font-size: 0.9rem; margin: 0; }
+  .nx-fic { color: var(--muted); font-size: 0.8rem; margin: 10px 0 0; font-style: italic; }
+  .nx-grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
+  @media (min-width: 820px) { .nx-grid { grid-template-columns: 1fr 1fr; } }
+  .nx-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px;
+  }
+  .nx-card h2 { font-size: 1.05rem; margin: 0 0 14px; font-weight: 650; }
+  .nx-field { display: block; margin-bottom: 12px; }
+  .nx-label { display: block; font-size: 0.78rem; font-weight: 600; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.03em; }
+  .nx-input, .nx-select, .nx-textarea {
+    width: 100%;
+    font: inherit;
+    color: var(--ink);
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 9px 10px;
+    min-height: 42px;
+  }
+  .nx-textarea { resize: vertical; min-height: 68px; }
+  .nx-input:focus, .nx-select:focus, .nx-textarea:focus, .nx-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: var(--accent);
+  }
+  .nx-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .nx-btn {
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: 8px;
+    padding: 10px 16px;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--accent-ink);
+    min-height: 42px;
+  }
+  .nx-btn:hover { filter: brightness(1.08); }
+  .nx-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .nx-btn-ghost {
+    background: #fff;
+    color: var(--accent);
+  }
+  .nx-btn-ghost:hover { background: #eef3fb; filter: none; }
+  .nx-btn-sm { padding: 6px 12px; min-height: 36px; font-size: 0.85rem; }
+  .nx-section { margin-top: 24px; }
+  .nx-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+  .nx-section-head h2 { font-size: 1.15rem; margin: 0; font-weight: 650; }
+  .nx-count { color: var(--muted); font-size: 0.82rem; }
+  .nx-list { display: grid; gap: 12px; grid-template-columns: 1fr; }
+  @media (min-width: 720px) { .nx-list { grid-template-columns: 1fr 1fr; } }
+  .nx-item {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .nx-item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .nx-shift { font-weight: 650; font-size: 1rem; margin: 0; }
+  .nx-meta { color: var(--muted); font-size: 0.86rem; margin: 4px 0 0; overflow-wrap: anywhere; }
+  .nx-badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .nx-badge-open { color: var(--open); background: var(--open-bg); }
+  .nx-badge-done { color: var(--done); background: var(--done-bg); }
+  .nx-note { font-size: 0.88rem; color: var(--ink); margin: 10px 0 0; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  @media (max-width: 420px) { .nx-row2 { grid-template-columns: 1fr; } }
+  .nx-people { font-size: 0.82rem; color: var(--muted); margin: 10px 0 0; overflow-wrap: anywhere; }
+  .nx-people b { color: var(--ink); font-weight: 600; }
+  .nx-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .nx-cover-form { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+  .nx-cover-form .nx-field { margin-bottom: 8px; }
+  .nx-empty {
+    background: var(--card);
+    border: 1px dashed var(--line);
+    border-radius: 12px;
+    padding: 28px 18px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+  .nx-notice {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    background: #16181d;
+    color: #fff;
+    font-size: 0.85rem;
+    padding: 9px 16px;
+    border-radius: 999px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.22);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+    z-index: 50;
+    max-width: 90vw;
+    text-align: center;
+  }
+  .nx-notice.show { opacity: 1; }
+  .nx-hint { font-size: 0.78rem; color: var(--muted); margin: -6px 0 12px; }
+  .nx-visually-hidden {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  }
+</style>
+</head>
+<body>
+<div class="nx-root" id="nxRoot">
+  <div class="nx-wrap">
+    <header class="nx-head">
+      <h1 class="nx-title">Sample Team — Shift Swap Board</h1>
+      <p class="nx-sub">Post a shift you need covered, or offer to cover an open one.</p>
+      <p class="nx-fic">Sample data is fictional.</p>
+    </header>
+
+    <div id="nxNoUntl" class="nx-empty" hidden>
+      This board needs the Untl sandbox to store swaps. Saved records are unavailable right now.
+    </div>
+
+    <div id="nxApp">
+      <section class="nx-card" aria-labelledby="nxPostHeading">
+        <h2 id="nxPostHeading">Post a shift</h2>
+        <form id="nxPostForm" novalidate>
+          <div class="nx-field">
+            <label class="nx-label" for="nxShift">Example shift</label>
+            <select class="nx-select" id="nxShift" name="shift"></select>
+          </div>
+          <div class="nx-row2">
+            <div class="nx-field">
+              <label class="nx-label" for="nxDate">Date</label>
+              <input class="nx-input" id="nxDate" name="date" type="date" required>
+            </div>
+            <div class="nx-field">
+              <label class="nx-label" for="nxTime">Time</label>
+              <input class="nx-input" id="nxTime" name="time" type="text" placeholder="e.g. 9–5" autocomplete="off" maxlength="40">
+            </div>
+          </div>
+          <div class="nx-field">
+            <label class="nx-label" for="nxRole">Role</label>
+            <input class="nx-input" id="nxRole" name="role" type="text" placeholder="e.g. Front desk" autocomplete="off" maxlength="80">
+          </div>
+          <div class="nx-field">
+            <label class="nx-label" for="nxPostedBy">Your name</label>
+            <input class="nx-input" id="nxPostedBy" name="postedBy" type="text" placeholder="e.g. Riley Sample" autocomplete="off" maxlength="80" required>
+          </div>
+          <div class="nx-field">
+            <label class="nx-label" for="nxNote">Note</label>
+            <textarea class="nx-textarea" id="nxNote" name="note" maxlength="300" placeholder="Anything the cover person should know."></textarea>
+          </div>
+          <p class="nx-hint" id="nxPostHint">Pick an example shift to auto-fill its time and role, or edit them.</p>
+          <button class="nx-btn" type="submit" id="nxPostBtn">Post open shift</button>
+        </form>
+      </section>
+
+      <section class="nx-section" aria-labelledby="nxOpenHeading">
+        <div class="nx-section-head">
+          <h2 id="nxOpenHeading">Open shifts</h2>
+          <span class="nx-count" id="nxOpenCount" aria-live="polite">0 open</span>
+        </div>
+        <div id="nxOpenList" class="nx-list"></div>
+        <div id="nxOpenEmpty" class="nx-empty" hidden>No open shifts. Post one above.</div>
+      </section>
+
+      <section class="nx-section" aria-labelledby="nxDoneHeading">
+        <div class="nx-section-head">
+          <h2 id="nxDoneHeading">Covered shifts</h2>
+          <span class="nx-count" id="nxDoneCount" aria-live="polite">0 covered</span>
+        </div>
+        <div id="nxDoneList" class="nx-list"></div>
+        <div id="nxDoneEmpty" class="nx-empty" hidden>No covered shifts yet.</div>
+      </section>
+    </div>
+  </div>
+  <div class="nx-notice" id="nxNotice" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var EXAMPLE_SHIFTS = [
+    { key: 'mon-front', label: 'Monday 9–5 · Front desk', time: '9–5', role: 'Front desk' },
+    { key: 'wed-stock', label: 'Wednesday 2–10 · Stock room', time: '2–10', role: 'Stock room' },
+    { key: 'sat-checkout', label: 'Saturday 10–6 · Checkout', time: '10–6', role: 'Checkout' }
+  ];
+
+  var FIELDS = ['shift', 'date', 'time', 'role', 'postedBy', 'coverBy', 'status', 'note'];
+
+  var root = document.getElementById('nxRoot');
+  var noUntl = document.getElementById('nxNoUntl');
+  var appEl = document.getElementById('nxApp');
+  var noticeEl = document.getElementById('nxNotice');
+
+  var shiftSelect = document.getElementById('nxShift');
+  var dateInput = document.getElementById('nxDate');
+  var timeInput = document.getElementById('nxTime');
+  var roleInput = document.getElementById('nxRole');
+  var postedByInput = document.getElementById('nxPostedBy');
+  var noteInput = document.getElementById('nxNote');
+  var postForm = document.getElementById('nxPostForm');
+  var postBtn = document.getElementById('nxPostBtn');
+
+  var openList = document.getElementById('nxOpenList');
+  var openEmpty = document.getElementById('nxOpenEmpty');
+  var openCount = document.getElementById('nxOpenCount');
+  var doneList = document.getElementById('nxDoneList');
+  var doneEmpty = document.getElementById('nxDoneEmpty');
+  var doneCount = document.getElementById('nxDoneCount');
+
+  var swaps = [];
+  var noticeTimer = null;
+  var saving = false;
+
+  function showNotice(msg) {
+    if (!noticeEl) return;
+    noticeEl.textContent = msg;
+    noticeEl.classList.add('show');
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(function () {
+      noticeEl.classList.remove('show');
+    }, 2600);
+  }
+
+  function str(v) {
+    return v === null || v === undefined ? '' : String(v);
+  }
+
+  function normalizeRecord(r) {
+    var out = {};
+    for (var i = 0; i < FIELDS.length; i++) {
+      out[FIELDS[i]] = str(r && r[FIELDS[i]]);
+    }
+    if (out.status !== 'covered') out.status = 'open';
+    return out;
+  }
+
+  function loadState() {
+    if (!window.untl || !window.untl.state) return [];
+    var raw = window.untl.state.swaps;
+    if (!Array.isArray(raw)) return [];
+    var result = [];
+    for (var i = 0; i < raw.length; i++) {
+      if (raw[i] && typeof raw[i] === 'object') result.push(normalizeRecord(raw[i]));
+    }
+    return result;
+  }
+
+  function saveSwaps(nextSwaps) {
+    if (!window.untl || typeof window.untl.save !== 'function') {
+      return Promise.resolve();
+    }
+    var next = Object.assign({}, window.untl.state, { swaps: nextSwaps });
+    return window.untl.save(next);
+  }
+
+  function persist(nextSwaps) {
+    saving = true;
+    return saveSwaps(nextSwaps).then(function () {
+      swaps = nextSwaps;
+      saving = false;
+      render();
+      return true;
+    }).catch(function () {
+      saving = false;
+      showNotice('Could not save. Another person may have saved first. Reload to see the latest shifts and try again.');
+      return false;
+    });
+  }
+
+  function makeEl(tag, className, text) {
+    var el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function buildShiftOptions() {
+    shiftSelect.textContent = '';
+    for (var i = 0; i < EXAMPLE_SHIFTS.length; i++) {
+      var opt = document.createElement('option');
+      opt.value = EXAMPLE_SHIFTS[i].key;
+      opt.textContent = EXAMPLE_SHIFTS[i].label;
+      shiftSelect.appendChild(opt);
+    }
+    applyExampleShift();
+  }
+
+  function applyExampleShift() {
+    var key = shiftSelect.value;
+    var found = null;
+    for (var i = 0; i < EXAMPLE_SHIFTS.length; i++) {
+      if (EXAMPLE_SHIFTS[i].key === key) { found = EXAMPLE_SHIFTS[i]; break; }
+    }
+    if (found) {
+      timeInput.value = found.time;
+      roleInput.value = found.role;
+    }
+  }
+
+  function formatDateLabel(dateStr) {
+    if (!dateStr) return 'Date not set';
+    var parts = dateStr.split('-');
+    if (parts.length === 3) {
+      var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      if (!isNaN(d.getTime())) {
+        try {
+          return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        } catch (e) { /* fall through */ }
+      }
+    }
+    return dateStr;
+  }
+
+  function shiftLabelFor(rec) {
+    var parts = [];
+    if (rec.time) parts.push(rec.time);
+    if (rec.role) parts.push(rec.role);
+    return parts.join(' · ') || 'Shift';
+  }
+
+  function renderCard(rec, index, isOpen) {
+    var item = makeEl('article', 'nx-item');
+    item.setAttribute('aria-label', (isOpen ? 'Open shift: ' : 'Covered shift: ') + shiftLabelFor(rec));
+
+    var top = makeEl('div', 'nx-item-top');
+    var left = makeEl('div');
+    var title = makeEl('p', 'nx-shift', shiftLabelFor(rec));
+    left.appendChild(title);
+    var dateLine = makeEl('p', 'nx-meta', formatDateLabel(rec.date));
+    left.appendChild(dateLine);
+    top.appendChild(left);
+
+    var badge = makeEl('span', 'nx-badge ' + (isOpen ? 'nx-badge-open' : 'nx-badge-done'), isOpen ? 'Open' : 'Covered');
+    top.appendChild(badge);
+    item.appendChild(top);
+
+    if (rec.note) {
+      var noteEl = makeEl('p', 'nx-note', rec.note);
+      item.appendChild(noteEl);
+    }
+
+    var people = makeEl('p', 'nx-people');
+    var postedLabel = makeEl('span', null, 'Posted by ');
+    var postedName = makeEl('b', null, rec.postedBy || 'Unknown');
+    people.appendChild(postedLabel);
+    people.appendChild(postedName);
+    if (!isOpen && rec.coverBy) {
+      people.appendChild(document.createTextNode(' · Covered by '));
+      var coverName = makeEl('b', null, rec.coverBy);
+      people.appendChild(coverName);
+    }
+    item.appendChild(people);
+
+    if (isOpen) {
+      var actions = makeEl('div', 'nx-actions');
+      var toggleBtn = makeEl('button', 'nx-btn nx-btn-ghost nx-btn-sm', 'Offer to cover');
+      toggleBtn.type = 'button';
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      var formWrap = makeEl('div', 'nx-cover-form');
+      formWrap.hidden = true;
+      formWrap.style.display = 'none';
+
+      var nameField = makeEl('div', 'nx-field');
+      var nameId = 'nxCoverName' + index;
+      var nameLabel = makeEl('label', 'nx-label', 'Your name');
+      nameLabel.setAttribute('for', nameId);
+      var nameInput = makeEl('input', 'nx-input');
+      nameInput.type = 'text';
+      nameInput.id = nameId;
+      nameInput.setAttribute('autocomplete', 'off');
+      nameInput.maxLength = 80;
+      nameInput.placeholder = 'e.g. Alex Sample';
+      nameField.appendChild(nameLabel);
+      nameField.appendChild(nameInput);
+
+      var noteField = makeEl('div', 'nx-field');
+      var noteId = 'nxCoverNote' + index;
+      var noteLabel = makeEl('label', 'nx-label', 'Note (optional)');
+      noteLabel.setAttribute('for', noteId);
+      var coverNote = makeEl('textarea', 'nx-textarea');
+      coverNote.id = noteId;
+      coverNote.placeholder = 'Confirm you can work this shift.';
+      noteField.appendChild(noteLabel);
+      noteField.appendChild(coverNote);
+
+      var submitBtn = makeEl('button', 'nx-btn nx-btn-sm', 'Confirm cover');
+      submitBtn.type = 'button';
+
+      formWrap.appendChild(nameField);
+      formWrap.appendChild(noteField);
+      formWrap.appendChild(submitBtn);
+
+      toggleBtn.addEventListener('click', function () {
+        var willShow = formWrap.hidden;
+        if (willShow) {
+          var allForms = document.querySelectorAll('.nx-cover-form');
+          for (var a = 0; a < allForms.length; a++) {
+            var other = allForms[a];
+            if (other === formWrap) continue;
+            other.hidden = true;
+            other.style.display = 'none';
+            var otherItem = other.parentNode;
+            var otherBtn = otherItem ? otherItem.querySelector('.nx-actions button') : null;
+            if (otherBtn) {
+              otherBtn.textContent = 'Offer to cover';
+              otherBtn.setAttribute('aria-expanded', 'false');
+            }
+          }
+        }
+        formWrap.hidden = !willShow;
+        formWrap.style.display = willShow ? '' : 'none';
+        toggleBtn.setAttribute('aria-expanded', willShow ? 'true' : 'false');
+        toggleBtn.textContent = willShow ? 'Cancel' : 'Offer to cover';
+        if (willShow) nameInput.focus();
+      });
+
+      submitBtn.addEventListener('click', function () {
+        var coverName = nameInput.value.trim();
+        if (!coverName) {
+          showNotice('Enter your name to offer cover.');
+          nameInput.focus();
+          return;
+        }
+        if (saving) return;
+        var next = swaps.slice();
+        var rec = normalizeRecord(next[index]);
+        rec.coverBy = coverName;
+        if (coverNote.value.trim()) {
+          rec.note = rec.note ? rec.note + ' — ' + coverNote.value.trim() : coverNote.value.trim();
+        }
+        rec.status = 'covered';
+        next[index] = rec;
+        submitBtn.disabled = true;
+        persist(next).then(function (ok) {
+          submitBtn.disabled = false;
+          if (!ok) return;
+          showNotice('Shift covered. Thanks!');
+        });
+      });
+
+      actions.appendChild(toggleBtn);
+      item.appendChild(actions);
+      item.appendChild(formWrap);
+    }
+
+    return item;
+  }
+
+  function render() {
+    if (!openList || !doneList) return;
+
+    openList.textContent = '';
+    doneList.textContent = '';
+    var openItems = [];
+    var doneItems = [];
+
+    for (var i = 0; i < swaps.length; i++) {
+      var rec = swaps[i];
+      if (rec.status === 'covered') doneItems.push({ rec: rec, idx: i });
+      else openItems.push({ rec: rec, idx: i });
+    }
+
+    for (var j = 0; j < openItems.length; j++) {
+      openList.appendChild(renderCard(openItems[j].rec, openItems[j].idx, true));
+    }
+    for (var k = 0; k < doneItems.length; k++) {
+      doneList.appendChild(renderCard(doneItems[k].rec, doneItems[k].idx, false));
+    }
+
+    openEmpty.hidden = openItems.length > 0;
+    doneEmpty.hidden = doneItems.length > 0;
+    openCount.textContent = openItems.length + (openItems.length === 1 ? ' open' : ' open');
+    doneCount.textContent = doneItems.length + (doneItems.length === 1 ? ' covered' : ' covered');
+  }
+
+  function handlePost(e) {
+    e.preventDefault();
+    if (saving) return;
+
+    var postedBy = postedByInput.value.trim();
+    var date = dateInput.value;
+    var shiftKey = shiftSelect.value;
+    var selected = null;
+    for (var i = 0; i < EXAMPLE_SHIFTS.length; i++) {
+      if (EXAMPLE_SHIFTS[i].key === shiftKey) { selected = EXAMPLE_SHIFTS[i]; break; }
+    }
+    var time = timeInput.value.trim() || (selected ? selected.time : '');
+    var role = roleInput.value.trim() || (selected ? selected.role : '');
+
+    if (!postedBy) {
+      showNotice('Enter your name to post a shift.');
+      postedByInput.focus();
+      return;
+    }
+    if (!date) {
+      showNotice('Choose a date for the shift.');
+      dateInput.focus();
+      return;
+    }
+    if (!time || !role) {
+      showNotice('Enter a time and role for the shift.');
+      return;
+    }
+
+    var record = normalizeRecord({
+      shift: shiftKey,
+      date: date,
+      time: time,
+      role: role,
+      postedBy: postedBy,
+      coverBy: '',
+      status: 'open',
+      note: noteInput.value.trim()
+    });
+
+    var next = swaps.slice();
+    next.push(record);
+
+    postBtn.disabled = true;
+    persist(next).then(function (ok) {
+      postBtn.disabled = false;
+      if (!ok) return;
+      postedByInput.value = '';
+      noteInput.value = '';
+      showNotice('Shift posted as open.');
+    });
+  }
+
+  function init() {
+    if (!window.untl) {
+      noUntl.hidden = false;
+      appEl.hidden = true;
+      return;
+    }
+    swaps = loadState();
+    if (!dateInput.value) {
+      var now = new Date();
+      dateInput.value = now.getFullYear() + '-' +
+        String(now.getMonth() + 1).padStart(2, '0') + '-' +
+        String(now.getDate()).padStart(2, '0');
+    }
+    buildShiftOptions();
+    postForm.addEventListener('submit', handlePost);
+    shiftSelect.addEventListener('change', applyExampleShift);
+    render();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

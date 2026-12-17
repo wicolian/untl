@@ -11,12 +11,13 @@ import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit } from "./NexusLimit";
 import { plural } from "./plural";
 import { resultTables } from "./projection";
+import { cellText, atAGlance, formatNumber, readableTables } from "./readable";
 import {
   csvFileName,
   missingItems,
   oversizedTables,
+  readableCsv,
   reportTotals,
-  resultsCsv,
 } from "./report";
 import type { AppRun, AppSummaryNote } from "./v2types";
 import "./report.css";
@@ -26,11 +27,6 @@ const date = (ms: number) =>
     dateStyle: "medium",
     timeStyle: "short",
   });
-
-function cellText(value: unknown) {
-  if (value === null || value === undefined) return "";
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
-}
 
 export default function ResultsReport({
   id,
@@ -48,6 +44,7 @@ export default function ResultsReport({
   const [summarizing, setSummarizing] = useState(false);
   const [summaryError, setSummaryError] = useState("");
   const [summaryLimit, setSummaryLimit] = useState("");
+  const [raw, setRaw] = useState(false);
   const load = useCallback(async () => {
     try {
       setApp(await api<AppRun>("/api/apps/" + id));
@@ -66,6 +63,8 @@ export default function ResultsReport({
   }, []);
   const tables = useMemo(() => (app ? resultTables(app.state) : []), [app]);
   const big = useMemo(() => (app ? oversizedTables(app.state) : 0), [app]);
+  const readable = useMemo(() => readableTables(tables), [tables]);
+  const glance = useMemo(() => atAGlance(tables), [tables]);
   const totals = app
     ? reportTotals(tables, app.version, app.questions?.length ?? 0)
     : null;
@@ -77,6 +76,7 @@ export default function ResultsReport({
         app.summary,
         app.questions,
         !!app.closedAt,
+        true,
       )
     : [];
   async function summarize() {
@@ -105,7 +105,7 @@ export default function ResultsReport({
   }
   function downloadCsv() {
     if (!app || !tables.length) return;
-    const blob = new Blob(["\uFEFF" + resultsCsv(tables)], {
+    const blob = new Blob(["\uFEFF" + readableCsv(tables)], {
       type: "text/csv;charset=utf-8",
     });
     const a = document.createElement("a");
@@ -171,6 +171,73 @@ export default function ResultsReport({
           </div>
         </dl>
       </header>
+      <section
+        className="report-section report-glance"
+        aria-label="At a glance"
+      >
+        <h2>At a glance</h2>
+        {tables.length === 0 && (
+          <p className="report-quiet">
+            {big
+              ? "The saved results have more than 500 rows and are not summarized here."
+              : "No results to summarize yet."}
+          </p>
+        )}
+        {(glance.counts.length > 0 || glance.numbers.length > 0) && (
+          <dl className="report-glance-list">
+            {glance.counts.map((item, index) => (
+              <div key={"count-" + index}>
+                <dt>
+                  {item.table} · {item.column}
+                </dt>
+                <dd>
+                  {item.counts.map((entry, entryIndex) => (
+                    <span key={entryIndex}>
+                      {entryIndex > 0 ? ", " : ""}
+                      <span dir="auto">
+                        {entry.value} {entry.count}
+                      </span>
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            ))}
+            {glance.numbers.map((item, index) => (
+              <div key={"number-" + index}>
+                <dt>
+                  {item.table} · {item.column}
+                </dt>
+                <dd dir="auto">
+                  Sum {formatNumber(item.sum)} · average{" "}
+                  {formatNumber(item.average)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <dl className="report-dates report-saves">
+          <div>
+            <dt>First save</dt>
+            <dd>
+              {app.version === 0
+                ? "No saves yet"
+                : app.firstSave
+                  ? date(app.firstSave)
+                  : "Not recorded"}
+            </dd>
+          </div>
+          <div>
+            <dt>Last save</dt>
+            <dd>
+              {app.version === 0
+                ? "No saves yet"
+                : app.lastSave
+                  ? date(app.lastSave)
+                  : "Not recorded"}
+            </dd>
+          </div>
+        </dl>
+      </section>
       {totals && (
         <section className="report-totals" aria-label="Totals">
           <div>
@@ -195,7 +262,7 @@ export default function ResultsReport({
         <h2>Saved Nexus summary</h2>
         {app.summary ? (
           <div className="report-summary">
-            <p>{app.summary.text}</p>
+            <p dir="auto">{app.summary.text}</p>
             {app.summary.capped && (
               <small>
                 Based on {app.summary.rows} of {app.summary.totalRows} rows.
@@ -241,14 +308,26 @@ export default function ResultsReport({
         )}
       </section>
       <section className="report-section">
-        <h2>Results</h2>
+        <div className="report-results-head">
+          <h2>Results</h2>
+          {tables.length > 0 && (
+            <label className="report-raw-toggle">
+              <input
+                type="checkbox"
+                checked={raw}
+                onChange={(event) => setRaw(event.target.checked)}
+              />
+              Show raw values
+            </label>
+          )}
+        </div>
         {tables.length === 0 ? (
           <p className="report-quiet">
             {big
               ? "The saved results have more than 500 rows and are not shown."
               : "No results are saved for this app."}
           </p>
-        ) : (
+        ) : raw ? (
           tables.map((table, index) => {
             const fields = table.rows.length ? Object.keys(table.rows[0]) : [];
             return (
@@ -269,7 +348,9 @@ export default function ResultsReport({
                       {table.rows.map((row, rowIndex) => (
                         <tr key={rowIndex}>
                           {fields.map((field) => (
-                            <td key={field}>{cellText(row[field])}</td>
+                            <td key={field} dir="auto">
+                              {cellText(row[field])}
+                            </td>
                           ))}
                         </tr>
                       ))}
@@ -279,6 +360,36 @@ export default function ResultsReport({
               </div>
             );
           })
+        ) : (
+          readable.map((table, index) => (
+            <div className="report-table" key={index}>
+              <h3>
+                {table.name} · {plural(table.rows.length, "row")}
+              </h3>
+              <div className="report-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      {table.columns.map((column) => (
+                        <th key={column.key}>{column.label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {table.rows.map((row, rowIndex) => (
+                      <tr key={rowIndex}>
+                        {table.columns.map((column) => (
+                          <td key={column.key} dir="auto">
+                            {cellText(row[column.key])}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))
         )}
       </section>
       <section className="report-section">

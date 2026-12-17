@@ -1630,3 +1630,35 @@ async fn agent_draft_request_id_returns_existing_draft_for_same_owner_only() {
     .await;
     assert_eq!(code, 400);
 }
+
+#[tokio::test]
+async fn save_times_are_kept_for_the_owner_only() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let c = signup(a, "organizer").await;
+    let live = ok(
+        a,
+        &c,
+        "/api/apps",
+        json!({"selection":[],"deadline":now()+60000,
+            "html":"<!doctype html><html><body></body></html>\n","title":"Poll"}),
+    )
+    .await;
+    let id = live["id"].as_str().unwrap().to_owned();
+    let private = format!("/api/apps/{id}");
+    let access = format!("/api/share/{}", live["token"].as_str().unwrap());
+    assert!(ok(a, &c, &private, Value::Null).await.get("firstSave").is_none());
+    ok(
+        a,
+        "",
+        &access,
+        json!({"version":0,"state":{"vote":"yes"}}),
+    )
+    .await;
+    let first = ok(a, &c, &private, Value::Null).await;
+    assert!(first["firstSave"].as_i64().is_some());
+    assert_eq!(first["firstSave"], first["lastSave"]);
+    let guest = ok(a, "", &access, Value::Null).await;
+    assert!(guest.get("firstSave").is_none());
+    assert!(guest.get("lastSave").is_none());
+}

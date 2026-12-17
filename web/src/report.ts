@@ -1,3 +1,4 @@
+import { plainFieldName, plainTableName, readableTables } from "./readable";
 import type {
   AppQuestionNote,
   AppSummaryNote,
@@ -70,9 +71,11 @@ export function missingItems(
   summary?: AppSummaryNote,
   questions?: AppQuestionNote[],
   closed = true,
+  readable = false,
 ): string[] {
   const items: string[] = [];
   const big = oversizedTables(state);
+  const rawNames = tables.map((table) => table.name);
   if (version === 0) {
     items.push(
       closed
@@ -91,9 +94,13 @@ export function missingItems(
         count: table.rows.filter((row) => blank(row[field])).length,
       }))
       .filter((entry) => entry.count > 0);
+    const tableLabel = readable
+      ? plainTableName(table.name, rawNames)
+      : table.name;
     for (const entry of empty) {
+      const fieldLabel = readable ? plainFieldName(entry.field) : entry.field;
       items.push(
-        `${table.name}: ${entry.field} is empty in ${entry.count} of ${table.rows.length} ${
+        `${tableLabel}: ${fieldLabel} is empty in ${entry.count} of ${table.rows.length} ${
           table.rows.length === 1 ? "row" : "rows"
         }.`,
       );
@@ -160,6 +167,30 @@ export function resultsCsv(tables: ReportTable[]): string {
     for (const row of table.rows) {
       lines.push(fields.map((field) => csvCell(row[field])).join(","));
     }
+  });
+  return lines.join("\r\n") + (lines.length ? "\r\n" : "");
+}
+
+// CSV for people: plain table and field names, resolved names in reference
+// columns, hidden pure id columns, and each reference column's raw id in a
+// final column.
+export function readableCsv(tables: ReportTable[]): string {
+  const lines: string[] = [];
+  readableTables(tables).forEach((table, index) => {
+    if (index) lines.push("");
+    lines.push(csvCell(table.name));
+    const header = [
+      ...table.columns.map((column) => column.label),
+      ...table.rawIds.map((column) => column.label),
+    ];
+    lines.push(header.map(csvCell).join(","));
+    table.rows.forEach((row, rowIndex) => {
+      const cells = table.columns.map((column) => csvCell(row[column.key]));
+      for (const raw of table.rawIds) {
+        cells.push(csvCell(table.rawRows[rowIndex][raw.key]));
+      }
+      lines.push(cells.join(","));
+    });
   });
   return lines.join("\r\n") + (lines.length ? "\r\n" : "");
 }

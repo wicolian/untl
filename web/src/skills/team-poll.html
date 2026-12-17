@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Team Lunch Poll</title>
+<style>
+  .tlp-root{--bg:#f6f5f1;--card:#ffffff;--ink:#1c1b18;--muted:#6b675e;--line:#e3e0d8;--accent:#2f6b4f;--accent-soft:#e6f0ea;--warn:#8a4b2a;--radius:14px;
+    box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:var(--bg);color:var(--ink);min-height:100vh;line-height:1.5;-webkit-font-smoothing:antialiased}
+  .tlp-root *,.tlp-root *::before,.tlp-root *::after{box-sizing:border-box}
+  .tlp-wrap{max-width:1040px;margin:0 auto;padding:clamp(16px,4vw,40px) clamp(14px,3vw,28px) 64px}
+  .tlp-head{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+  .tlp-title{font-size:clamp(1.5rem,4.2vw,2.1rem);font-weight:650;letter-spacing:-.02em;margin:0}
+  .tlp-sub{color:var(--muted);font-size:.9rem;margin:0 0 22px}
+  .tlp-fictional{display:inline-block;font-size:.76rem;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);
+    border:1px solid var(--line);background:var(--card);border-radius:999px;padding:3px 10px}
+  .tlp-grid{display:grid;gap:20px;grid-template-columns:1fr}
+  @media(min-width:820px){.tlp-grid{grid-template-columns:minmax(0,340px) minmax(0,1fr);align-items:start}}
+  .tlp-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+  .tlp-card h2{font-size:1rem;font-weight:650;margin:0 0 14px;letter-spacing:-.01em}
+  .tlp-field{display:block;margin-bottom:14px}
+  .tlp-label{display:block;font-size:.8rem;font-weight:600;color:var(--muted);margin-bottom:6px;letter-spacing:.02em}
+  .tlp-input,.tlp-select,.tlp-textarea{width:100%;font:inherit;font-size:.95rem;color:var(--ink);background:#fbfaf7;
+    border:1px solid var(--line);border-radius:10px;padding:10px 12px;transition:border-color .15s,box-shadow .15s}
+  .tlp-textarea{resize:vertical;min-height:70px}
+  .tlp-input:focus,.tlp-select:focus,.tlp-textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .tlp-hint{font-size:.75rem;color:var(--muted);margin-top:5px}
+  .tlp-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:inherit;font-size:.95rem;font-weight:600;
+    width:100%;padding:11px 16px;border-radius:10px;border:1px solid transparent;background:var(--accent);color:#fff;cursor:pointer;
+    transition:filter .15s,transform .05s}
+  .tlp-btn:hover{filter:brightness(1.08)}
+  .tlp-btn:active{transform:translateY(1px)}
+  .tlp-btn:focus-visible{outline:none;box-shadow:0 0 0 3px var(--accent-soft),0 0 0 1px var(--accent)}
+  .tlp-btn[disabled]{opacity:.55;cursor:default;filter:none;transform:none}
+  .tlp-btn-ghost{background:transparent;border-color:var(--line);color:var(--ink);font-weight:550;padding:8px 12px;width:auto;font-size:.85rem}
+  .tlp-btn-ghost:hover{background:#f2f0ea;filter:none}
+  .tlp-status{min-height:1.3em;font-size:.82rem;color:var(--muted);margin-top:10px}
+  .tlp-notice{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#2b2822;color:#fff;font-size:.85rem;
+    padding:9px 16px;border-radius:999px;box-shadow:0 6px 20px rgba(0,0,0,.22);opacity:0;pointer-events:none;
+    transition:opacity .2s;z-index:20;max-width:88vw;text-align:center}
+  .tlp-notice.tlp-on{opacity:1}
+  .tlp-list{display:flex;flex-direction:column;gap:12px}
+  .tlp-item{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#fbfaf7;transition:border-color .2s,background .2s}
+  .tlp-item.tlp-lead{border-color:var(--accent);background:var(--accent-soft)}
+  .tlp-item-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+  .tlp-place{font-weight:650;font-size:1rem;letter-spacing:-.01em;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .tlp-badge{font-size:.68rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#fff;background:var(--accent);
+    border-radius:999px;padding:2px 8px}
+  .tlp-count{font-variant-numeric:tabular-nums;font-weight:650;font-size:.95rem;color:var(--muted);white-space:nowrap}
+  .tlp-item.tlp-lead .tlp-count{color:var(--accent)}
+  .tlp-bar{height:7px;border-radius:999px;background:#e7e4dc;margin-top:11px;overflow:hidden}
+  .tlp-bar-fill{height:100%;border-radius:999px;background:var(--accent);transition:width .35s ease}
+  .tlp-voters{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}
+  .tlp-chip{font-size:.76rem;background:#fff;border:1px solid var(--line);border-radius:999px;padding:2px 9px;color:var(--muted)}
+  .tlp-chip-me{border-color:var(--accent);color:var(--accent);font-weight:600}
+  .tlp-quote{font-size:.8rem;color:var(--muted);margin-top:8px;padding-left:10px;border-left:2px solid var(--line);word-break:break-word}
+  .tlp-empty{font-size:.88rem;color:var(--muted);padding:14px 0}
+  .tlp-meta{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-top:16px;font-size:.78rem;color:var(--muted)}
+  .tlp-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+</style>
+</head>
+<body>
+<div class="tlp-root">
+  <div class="tlp-wrap">
+    <header class="tlp-head">
+      <h1 class="tlp-title">Team Lunch Poll</h1>
+      <span class="tlp-fictional">Sample data is fictional.</span>
+    </header>
+    <p class="tlp-sub">Pick a place for the next team lunch. Same name can vote again to change their pick.</p>
+
+    <div class="tlp-grid">
+      <section class="tlp-card" aria-labelledby="tlp-form-h">
+        <h2 id="tlp-form-h">Cast your vote</h2>
+        <form id="tlp-form" novalidate>
+          <label class="tlp-field">
+            <span class="tlp-label">Your name</span>
+            <input class="tlp-input" id="tlp-name" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Ada L." required>
+          </label>
+          <label class="tlp-field">
+            <span class="tlp-label">Lunch place</span>
+            <select class="tlp-select" id="tlp-place" required></select>
+          </label>
+          <label class="tlp-field">
+            <span class="tlp-label">Comment <span style="font-weight:400;text-transform:none">(optional, 120 chars)</span></span>
+            <textarea class="tlp-textarea" id="tlp-comment" maxlength="120" placeholder="Any notes on the pick?"></textarea>
+          </label>
+          <button class="tlp-btn" id="tlp-submit" type="submit">Vote</button>
+          <p class="tlp-status" id="tlp-status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section class="tlp-card" aria-labelledby="tlp-res-h">
+        <h2 id="tlp-res-h">Current standings</h2>
+        <div class="tlp-list" id="tlp-results"></div>
+        <div class="tlp-meta">
+          <span id="tlp-total">0 votes</span>
+          <button class="tlp-btn tlp-btn-ghost" id="tlp-clear" type="button">Clear my vote</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div class="tlp-notice" id="tlp-notice" role="alert" aria-live="assertive"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var PLACES = ["Fictional Cafe", "Demo Diner", "Example Eats", "Test Kitchen"];
+  var root = document.querySelector(".tlp-root");
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = String(text);
+    return n;
+  }
+
+  var noticeEl = document.getElementById("tlp-notice");
+  var noticeTimer = null;
+  function showNotice(msg) {
+    if (!noticeEl) return;
+    noticeEl.textContent = String(msg);
+    noticeEl.classList.add("tlp-on");
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(function () { noticeEl.classList.remove("tlp-on"); }, 2600);
+  }
+
+  var hasUntl = !!(window.untl && typeof window.untl === "object");
+  var state = {};
+  if (hasUntl && window.untl.state && typeof window.untl.state === "object") {
+    state = Object.assign({}, window.untl.state);
+  }
+
+  // Normalize stored votes into a clean flat array with fixed keys.
+  function normalizeVotes(raw) {
+    var out = [];
+    if (!Array.isArray(raw)) return out;
+    for (var i = 0; i < raw.length; i++) {
+      var r = raw[i];
+      if (!r || typeof r !== "object") continue;
+      var name = String(r.name == null ? "" : r.name).trim();
+      var place = String(r.place == null ? "" : r.place);
+      var comment = String(r.comment == null ? "" : r.comment).trim().slice(0, 120);
+      if (!name || PLACES.indexOf(place) === -1) continue;
+      out.push({ name: name, place: place, comment: comment });
+    }
+    return out;
+  }
+
+  var votes = normalizeVotes(state.votes);
+
+  async function persist(nextVotes) {
+    if (!hasUntl || typeof window.untl.save !== "function") {
+      showNotice("Saving is unavailable in this view.");
+      return false;
+    }
+    var next = Object.assign({}, state, { votes: nextVotes });
+    try {
+      var saved = await window.untl.save(next);
+      state = Object.assign({}, state, saved && typeof saved === "object" ? saved : next, { votes: nextVotes });
+      if (!Array.isArray(state.votes)) state.votes = nextVotes;
+      return true;
+    } catch (e) {
+      showNotice("Could not save. Another person may have saved first. Reload to see the latest votes and try again.");
+      return false;
+    }
+  }
+
+  // Build place select
+  var placeSelect = document.getElementById("tlp-place");
+  if (placeSelect) {
+    PLACES.forEach(function (p) {
+      var o = document.createElement("option");
+      o.value = p;
+      o.textContent = p;
+      placeSelect.appendChild(o);
+    });
+  }
+
+  var form = document.getElementById("tlp-form");
+  var nameInput = document.getElementById("tlp-name");
+  var commentInput = document.getElementById("tlp-comment");
+  var submitBtn = document.getElementById("tlp-submit");
+  var statusEl = document.getElementById("tlp-status");
+  var resultsEl = document.getElementById("tlp-results");
+  var totalEl = document.getElementById("tlp-total");
+  var clearBtn = document.getElementById("tlp-clear");
+
+  function findVoter(name) {
+    var key = name.trim().toLowerCase();
+    for (var i = 0; i < votes.length; i++) {
+      if (String(votes[i].name).trim().toLowerCase() === key) return i;
+    }
+    return -1;
+  }
+
+  function render() {
+    if (!resultsEl) return;
+    // Count votes per place
+    var counts = {};
+    var votersByPlace = {};
+    PLACES.forEach(function (p) { counts[p] = 0; votersByPlace[p] = []; });
+    votes.forEach(function (v) {
+      if (counts.hasOwnProperty(v.place)) {
+        counts[v.place]++;
+        votersByPlace[v.place].push(v);
+      }
+    });
+    var max = 0;
+    PLACES.forEach(function (p) { if (counts[p] > max) max = counts[p]; });
+
+    var myName = nameInput ? nameInput.value.trim().toLowerCase() : "";
+    var leaderExists = max > 0;
+
+    resultsEl.textContent = "";
+
+    if (votes.length === 0) {
+      resultsEl.appendChild(el("p", "tlp-empty", "No votes yet. Be the first to pick a lunch place."));
+    }
+
+    PLACES.forEach(function (p) {
+      var c = counts[p];
+      var isLead = leaderExists && c === max;
+      var item = el("div", "tlp-item" + (isLead ? " tlp-lead" : ""));
+      var top = el("div", "tlp-item-top");
+      var placeWrap = el("div", "tlp-place");
+      placeWrap.appendChild(el("span", null, p));
+      if (isLead) placeWrap.appendChild(el("span", "tlp-badge", "Leading"));
+      var countWrap = el("span", "tlp-count", c + (c === 1 ? " vote" : " votes"));
+      top.appendChild(placeWrap);
+      top.appendChild(countWrap);
+      item.appendChild(top);
+
+      var bar = el("div", "tlp-bar");
+      var fill = el("div", "tlp-bar-fill");
+      fill.style.width = (max > 0 ? Math.round((c / max) * 100) : 0) + "%";
+      bar.appendChild(fill);
+      item.appendChild(bar);
+
+      var voters = votersByPlace[p];
+      if (voters.length) {
+        var chipRow = el("div", "tlp-voters");
+        voters.forEach(function (v) {
+          var mine = myName && String(v.name).trim().toLowerCase() === myName;
+          chipRow.appendChild(el("span", "tlp-chip" + (mine ? " tlp-chip-me" : ""), v.name));
+        });
+        item.appendChild(chipRow);
+
+        voters.forEach(function (v) {
+          if (v.comment) {
+            item.appendChild(el("p", "tlp-quote", "“" + v.comment + "” — " + v.name));
+          }
+        });
+      }
+
+      resultsEl.appendChild(item);
+    });
+
+    if (totalEl) {
+      totalEl.textContent = votes.length + (votes.length === 1 ? " vote" : " votes") + " total";
+    }
+  }
+
+  // Prefill existing vote when name is typed
+  function syncNameToExisting() {
+    var idx = findVoter(nameInput.value);
+    if (idx !== -1) {
+      if (placeSelect) placeSelect.value = votes[idx].place;
+      if (commentInput) commentInput.value = votes[idx].comment || "";
+      if (statusEl) statusEl.textContent = "Found existing vote for " + votes[idx].name + ". Voting again will update it.";
+    } else if (statusEl && /Found existing vote/.test(statusEl.textContent || "")) {
+      statusEl.textContent = "";
+    }
+    render();
+  }
+  if (nameInput) nameInput.addEventListener("input", syncNameToExisting);
+
+  if (form) {
+    form.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      var name = nameInput ? nameInput.value.trim() : "";
+      var place = placeSelect ? placeSelect.value : "";
+      var comment = commentInput ? commentInput.value.trim().slice(0, 120) : "";
+
+      if (!name) {
+        if (statusEl) statusEl.textContent = "Please enter your name.";
+        if (nameInput) nameInput.focus();
+        return;
+      }
+      if (name.length > 40) name = name.slice(0, 40);
+      if (PLACES.indexOf(place) === -1) {
+        if (statusEl) statusEl.textContent = "Please pick a lunch place.";
+        return;
+      }
+
+      var nextVotes = votes.map(function (v) { return { name: v.name, place: v.place, comment: v.comment }; });
+      var idx = findVoter(name);
+      var updated = false;
+      if (idx !== -1) {
+        nextVotes[idx] = { name: name, place: place, comment: comment };
+        updated = true;
+      } else {
+        nextVotes.push({ name: name, place: place, comment: comment });
+      }
+
+      if (submitBtn) submitBtn.disabled = true;
+      if (statusEl) statusEl.textContent = "Saving…";
+      var ok = await persist(nextVotes);
+      if (ok) votes = nextVotes;
+      if (submitBtn) submitBtn.disabled = false;
+      if (statusEl) {
+        statusEl.textContent = ok
+          ? (updated ? "Vote updated for " + name + "." : "Vote saved for " + name + ".")
+          : "Could not save. Another person may have saved first. Reload and try again.";
+      }
+      render();
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", async function () {
+      var name = nameInput ? nameInput.value.trim() : "";
+      if (!name) {
+        if (statusEl) statusEl.textContent = "Enter your name to clear your vote.";
+        return;
+      }
+      var idx = findVoter(name);
+      if (idx === -1) {
+        if (statusEl) statusEl.textContent = "No vote found for " + name + ".";
+        return;
+      }
+      var nextVotes = votes.filter(function (_, i) { return i !== idx; });
+      clearBtn.disabled = true;
+      var ok = await persist(nextVotes);
+      if (ok) votes = nextVotes;
+      clearBtn.disabled = false;
+      if (statusEl) statusEl.textContent = ok ? "Vote removed for " + name + "." : "Could not save. Another person may have saved first. Reload and try again.";
+      render();
+    });
+  }
+
+  if (!hasUntl) {
+    if (statusEl) statusEl.textContent = "Shared saving is unavailable. Votes will not persist.";
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -116,6 +116,8 @@ export type AppQuestionNote = {
 };
 export type AppRun = AppSummary &
   Snapshot & {
+    firstSave?: number;
+    lastSave?: number;
     summary?: AppSummaryNote;
     questions?: AppQuestionNote[];
     reuse?: { selection: Selection[] };
