@@ -688,6 +688,7 @@ export async function watch(standin, command, options = {}) {
     }
     const result = JSON.parse(raw);
     if (result.idle) {
+      failures = 0;
       const delay = Math.max(
         250,
         Math.min(5000, Number(result.retryAfterMs) || 5000),
