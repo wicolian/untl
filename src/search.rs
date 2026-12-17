@@ -641,6 +641,27 @@ async fn search(
     })))
 }
 
+// The model sees the approved result, the reason and the evidence row, never
+// the actor's account.
+fn decision_ask_source(decision: crate::history::DecisionRow) -> (String, ClosedApp) {
+    let text = format!("{} {}", decision.result, decision.reason);
+    let row = decision.evidence["row"].clone();
+    let mut state = serde_json::Map::new();
+    if row.is_object() {
+        state.insert("decisionEvidence".into(), json!([row]));
+    }
+    (
+        text.clone(),
+        ClosedApp {
+            id: decision.app,
+            title: decision.app_title,
+            closed: decision.closed,
+            state: Value::Object(state),
+            snapshot: json!({"summary": {"text": text}}),
+        },
+    )
+}
+
 async fn ask(
     State(db): State<Database>,
     h: HeaderMap,
@@ -657,25 +678,11 @@ async fn ask(
     let terms = terms(&query);
     let mut ask_apps = apps;
     for decision in decisions {
-        let text = format!(
-            "{} {} {}",
-            decision.result, decision.reason, decision.actor
-        );
+        let (text, app) = decision_ask_source(decision);
         if !matches(&text, &terms) {
             continue;
         }
-        let row = decision.evidence["row"].clone();
-        let mut state = serde_json::Map::new();
-        if row.is_object() {
-            state.insert("decisionEvidence".into(), json!([row]));
-        }
-        ask_apps.push(ClosedApp {
-            id: decision.app,
-            title: decision.app_title,
-            closed: decision.closed,
-            state: Value::Object(state),
-            snapshot: json!({"summary": {"text": text}}),
-        });
+        ask_apps.push(app);
     }
     let (payload, rows, total_rows, capped, used) =
         build_payload(&query, &question, &ask_apps, &terms);
@@ -824,5 +831,33 @@ mod tests {
         assert_eq!((sent, total, capped), (1, 1, false));
         assert_eq!(payload["apps"][0]["tables"][0]["rows"][0]["choice"], "Pizza");
         assert_eq!(used[0].title, "Lunch poll");
+    }
+
+    #[test]
+    fn a_decision_ask_source_keeps_the_actor_out_of_the_model_payload() {
+        let decision = crate::history::DecisionRow {
+            app: "app1".into(),
+            app_title: "Renewal review".into(),
+            closed: 100,
+            actor: "private-owner@example.test".into(),
+            at: 110,
+            source_version: 3,
+            result: "Renew the annual plan".into(),
+            reason: "Budget approved".into(),
+            evidence: json!({"table": "votes", "row": {"name": "Ari", "choice": "Renew"}}),
+        };
+        let (text, app) = decision_ask_source(decision);
+        assert!(text.contains("Renew the annual plan"));
+        assert!(text.contains("Budget approved"));
+        assert!(!text.contains("private-owner@example.test"));
+        assert_eq!(app.state["decisionEvidence"][0]["name"], "Ari");
+        let payload = json!({
+            "text": text,
+            "id": app.id,
+            "title": app.title,
+            "state": app.state,
+            "snapshot": app.snapshot
+        });
+        assert!(!payload.to_string().contains("private-owner@example.test"));
     }
 }

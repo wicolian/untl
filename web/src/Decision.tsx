@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { api } from "./api";
 import { resultTables } from "./projection";
 import { cellText, plainFieldName } from "./readable";
@@ -53,6 +54,8 @@ export default function Decision({ app }: { app: AppRun }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [open, setOpen] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -82,6 +85,7 @@ export default function Decision({ app }: { app: AppRun }) {
       });
       setDecisions((list) => [saved, ...list]);
       setReason("");
+      setFormOpen(false);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -89,91 +93,126 @@ export default function Decision({ app }: { app: AppRun }) {
     }
   }
 
+  const label =
+    decisions.length > 0
+      ? `Record a decision · ${decisions.length} recorded`
+      : "Record a decision";
+  const showForm = options.length > 0 && (decisions.length === 0 || formOpen);
   return (
-    <section className="decision-panel" aria-label="Decision history">
-      <h2>Decision history</h2>
-      <p>
-        Record what you approved, why, and the exact result row behind it.
-        Search on the Apps page finds it with the same row.
-      </p>
-      {loadError && (
-        <p className="error" role="alert">
-          {loadError}
-        </p>
-      )}
-      {decisions.length > 0 && (
-        <ul className="decision-list">
-          {decisions.map((item) => (
-            <li key={item.id}>
-              <strong dir="auto">{item.result}</strong>
-              <small>
-                {item.actor} · {date(item.at)} · source version{" "}
-                {item.sourceVersion}
-              </small>
-              <p dir="auto">Reason: {item.reason}</p>
-              <div className="decision-row" dir="auto">
-                Evidence{item.evidence.table ? ` (${item.evidence.table})` : ""}
-                : {rowText(item.evidence.row)}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      {options.length > 0 ? (
-        <form
-          className="decision-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          <label>
-            Approved result
-            <input
-              value={result}
-              maxLength={500}
-              onChange={(event) => setResult(event.target.value)}
-            />
-          </label>
-          <label>
-            Reason
-            <input
-              value={reason}
-              maxLength={500}
-              placeholder="Why you approved this result"
-              onChange={(event) => setReason(event.target.value)}
-            />
-          </label>
-          <label>
-            Evidence row
-            <select
-              value={pick}
-              onChange={(event) => setPick(event.target.value)}
-            >
-              {options.map((option, index) => (
-                <option key={index} value={index}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {error && (
+    <section
+      className={"decision-panel" + (open ? "" : " is-closed")}
+      aria-label="Decision history"
+    >
+      <button
+        type="button"
+        className="decision-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <ChevronDown
+          size={15}
+          className={open ? "decision-chev" : "decision-chev is-closed"}
+          aria-hidden="true"
+        />
+        {label}
+      </button>
+      {open && (
+        <>
+          <p>
+            Record what you approved, why, and the exact result row behind it.
+            Search on the Apps page finds it with the same row.
+          </p>
+          {loadError && (
             <p className="error" role="alert">
-              {error}
+              {loadError}
             </p>
           )}
-          <div>
-            <button
-              type="submit"
-              className="studio-tool"
-              disabled={busy || !result.trim() || !reason.trim()}
+          {decisions.length > 0 && (
+            <ul className="decision-list">
+              {decisions.map((item) => (
+                <li key={item.id}>
+                  <strong dir="auto">{item.result}</strong>
+                  <small>
+                    {item.actor} · {date(item.at)} · source version{" "}
+                    {item.sourceVersion}
+                  </small>
+                  <p dir="auto">Reason: {item.reason}</p>
+                  <div className="decision-row" dir="auto">
+                    Evidence
+                    {item.evidence.table ? ` (${item.evidence.table})` : ""}:{" "}
+                    {rowText(item.evidence.row)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {showForm ? (
+            <form
+              className="decision-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void save();
+              }}
             >
-              {busy ? "Saving…" : "Record decision"}
-            </button>
-          </div>
-        </form>
-      ) : (
-        <p>This app has no result rows to cite as evidence.</p>
+              <label>
+                Approved result
+                <input
+                  value={result}
+                  maxLength={500}
+                  onChange={(event) => setResult(event.target.value)}
+                />
+              </label>
+              <label>
+                Reason
+                <input
+                  value={reason}
+                  maxLength={500}
+                  placeholder="Why you approved this result"
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              </label>
+              <label>
+                Evidence row
+                <select
+                  value={pick}
+                  onChange={(event) => setPick(event.target.value)}
+                >
+                  {options.map((option, index) => (
+                    <option key={index} value={index}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {error && (
+                <p className="error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div>
+                <button
+                  type="submit"
+                  className="studio-tool"
+                  disabled={busy || !result.trim() || !reason.trim()}
+                >
+                  {busy ? "Saving…" : "Record decision"}
+                </button>
+              </div>
+            </form>
+          ) : options.length === 0 ? (
+            <p>This app has no result rows to cite as evidence.</p>
+          ) : (
+            <div>
+              <button
+                type="button"
+                className="u-link"
+                onClick={() => setFormOpen(true)}
+              >
+                Record another decision
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

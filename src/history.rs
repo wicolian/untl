@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 const TEXT_CAP: usize = 500;
 const EVIDENCE_CAP: usize = 4096;
 const TABLE_CAP: usize = 200;
+const MAX_DECISIONS: i64 = 100;
 
 pub fn init(c: &Connection) -> Outcome<()> {
     c.execute_batch(
@@ -198,6 +199,14 @@ async fn record(
             return Err(Error::bad(
                 "Choose an evidence row from this app's saved results.",
             ));
+        }
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM decisions WHERE app=?1 AND owner=?2",
+            params![&id, user],
+            |row| row.get(0),
+        )?;
+        if count >= MAX_DECISIONS {
+            return Err(Error::bad("Keep up to 100 decisions per app."));
         }
         let decision = token();
         conn.execute(

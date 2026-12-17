@@ -2340,6 +2340,58 @@ async fn decisions_keep_provenance_and_evidence_for_owner_only_until_the_app_is_
         call(a, "", "/api/search", json!({"query":"finance"})).await.0,
         401
     );
+    // Local search still matches the actor, even though Ask leaves it out.
+    let by_actor = ok(a, &owner, "/api/search", json!({"query":"approver@example.test"})).await;
+    assert!(by_actor["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["kind"] == "decision"));
+    // Up to 100 decisions are kept per app.
+    let cap_id = id.clone();
+    fx.db
+        .transact(move |conn, _| {
+            let owner_id: i64 = conn.query_row(
+                "SELECT owner FROM custom_apps WHERE id=?",
+                [&cap_id],
+                |r| r.get(0),
+            )?;
+            for i in 0..99 {
+                conn.execute(
+                    "INSERT INTO decisions(id,owner,app,actor,at,source_version,result,reason,evidence)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                    rusqlite::params![
+                        format!("cap-{i}"),
+                        owner_id,
+                        cap_id,
+                        "approver@example.test",
+                        1i64,
+                        1i64,
+                        "Renew",
+                        "Reason",
+                        "{\"row\":{\"name\":\"Ari\"}}"
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let capped = call(
+        a,
+        &owner,
+        &format!("/api/apps/{id}/decisions"),
+        json!({"result":"Renew the annual plan","reason":"Budget approved by finance",
+            "evidence":{"table":"votes","row":row.clone()}}),
+    )
+    .await;
+    assert_eq!(capped.0, 400);
+    assert!(
+        capped.1["error"]
+            .as_str()
+            .unwrap()
+            .contains("100 decisions per app")
+    );
     // Deleting the app removes its decision from search and the app list.
     ok(
         a,
