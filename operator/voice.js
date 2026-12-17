@@ -181,7 +181,7 @@ async function handle(event, host, deps) {
   const h = event.headers || {};
   if (h.origin && h.origin !== "https://" + host)
     return error(403, "Use this address.");
-  if (h["sec-fetch-site"] && !["none", "same-origin"].includes(h["sec-fetch-site"]))
+  if (!h.origin && h["sec-fetch-site"] && !["none", "same-origin"].includes(h["sec-fetch-site"]))
     return error(403, "Use this address.");
   const route = event.rawPath || "";
   const guest = /^\/api\/voice\/([0-9a-f]{64})$/.exec(route);

@@ -738,7 +738,7 @@ function runStepBinary(step, steps, kind, input, tools) {
 async function stepRoute(event, host) {
   if (event.headers?.origin && event.headers.origin !== "https://" + host)
     return error(403, "Use this address.");
-  if (event.headers?.["sec-fetch-site"] && !["none", "same-origin"].includes(event.headers["sec-fetch-site"]))
+  if (!event.headers?.origin && event.headers?.["sec-fetch-site"] && !["none", "same-origin"].includes(event.headers["sec-fetch-site"]))
     return error(403, "Use this address.");
   if (!/^application\/json(?:;|$)/i.test(event.headers?.["content-type"] || ""))
     return error(415, "Send JSON.");
@@ -844,7 +844,7 @@ function runAssistBinary(info) {
 async function assistRoute(event, host) {
   if (event.headers?.origin && event.headers.origin !== "https://" + host)
     return error(403, "Use this address.");
-  if (event.headers?.["sec-fetch-site"] && !["none", "same-origin"].includes(event.headers["sec-fetch-site"]))
+  if (!event.headers?.origin && event.headers?.["sec-fetch-site"] && !["none", "same-origin"].includes(event.headers["sec-fetch-site"]))
     return error(403, "Use this address.");
   if (!/^application\/json(?:;|$)/i.test(event.headers?.["content-type"] || ""))
     return error(415, "Send JSON.");
@@ -1196,8 +1196,12 @@ async function route(event) {
   };
   if (!githubReturn && event.headers?.origin && event.headers.origin !== "https://" + host)
     return refuse("origin");
+  // An exact Origin match is the stronger proof of a same-site call; some phone
+  // browsers send a wrong Sec-Fetch-Site on same-origin calls. Check it only
+  // when there is no Origin header.
   if (
     !githubReturn &&
+    !event.headers?.origin &&
     event.headers?.["sec-fetch-site"] &&
     !["none", "same-origin"].includes(event.headers["sec-fetch-site"])
   )
