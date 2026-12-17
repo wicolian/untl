@@ -17,6 +17,7 @@ mod license;
 mod model;
 mod pairing;
 mod participant_agents;
+mod plans;
 mod products;
 mod receipts;
 mod scope;
