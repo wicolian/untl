@@ -176,7 +176,7 @@ export default function Evidence({ apps }: { apps: AppSummary[] }) {
                     <button className="u-link" onClick={() => {
                       const next = !correcting[c.id];
                       setCorrecting({ ...correcting, [c.id]: next });
-                      if (next && !draft)
+                      if (next)
                         setDrafts({ ...drafts, [c.id]: { buyer: c.buyer, performer: c.performer, scope: c.scope, price: (c.priceCents / 100).toFixed(2), dueAt: localInput(c.dueAt), proof: c.proof, rule: c.disputeRule, note: "" } });
                     }}>{correcting[c.id] ? "Close correction" : "Add correction"}</button>
                   )}
@@ -199,7 +199,7 @@ export default function Evidence({ apps }: { apps: AppSummary[] }) {
                       <option value="">No verified evidence (missed work)</option>
                       {verified.map((s) => <option key={s.id} value={s.id}>{SOURCES[s.source]} · {OUTCOMES[s.observed]} · {when(s.observedAt)}</option>)}
                     </select>
-                    <button disabled={busy} onClick={() => void run(() => api(`/api/commitments/${c.id}/settle`, { scanId: pick[c.id] ?? (verified[0]?.id || null) }))}>Calculate sample charge</button>
+                    <button disabled={busy} onClick={() => void run(() => api(`/api/commitments/${c.id}/settle`, { scanId: (pick[c.id] ?? (verified[0]?.id || "")) || null }))}>Calculate sample charge</button>
                   </div>
                 )}
                 {settled && <p className="evidence-amount">{STATUS[settled.outcome] || settled.outcome}: charged {settled.chargeLabel}, withheld {settled.withheldLabel} of {settled.priceLabel}. Simulated funds only.</p>}

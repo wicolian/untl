@@ -154,7 +154,7 @@ async fn create_scan(State(db): State<Database>, h: HeaderMap, Json(input): Json
             return Err(Error::bad("Uncertainty must be between 0 and 100."));
         }
         let observed_at = input.observed_at.unwrap_or(now);
-        if observed_at <= 0 || observed_at > now + 10 * 365 * 86_400_000 {
+        if observed_at <= 0 || observed_at > now + 60_000 {
             return Err(Error::bad("Use a real observation time."));
         }
         let count: i64 = c.query_row(
@@ -312,7 +312,7 @@ fn append_entry(c: &Connection, commitment: &str, now: i64, kind: &str, actor: &
         [commitment],
         |r| r.get(0),
     )?;
-    if count >= MAX_ENTRIES {
+    if kind != "settled" && count >= MAX_ENTRIES {
         return Err(Error::limit("Keep up to 200 history entries per commitment.", "history_limit"));
     }
     c.execute(

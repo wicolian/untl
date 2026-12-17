@@ -2451,6 +2451,9 @@ async fn evidence_and_commitments_are_owner_only_append_only_and_cascade_on_dele
     let mut no_consent = scan_body.clone();
     no_consent["consent"] = json!(false);
     assert_eq!(call(a, &owner, "/api/evidence", no_consent).await.0, 400);
+    let mut future = scan_body.clone();
+    future["observedAt"] = json!(now() + 172_800_000);
+    assert_eq!(call(a, &owner, "/api/evidence", future).await.0, 400);
     let scan = ok(a, &owner, "/api/evidence", scan_body).await;
     assert_eq!(scan["status"], "verified");
     assert_eq!(scan["synthetic"], true);
