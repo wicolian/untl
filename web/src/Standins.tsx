@@ -1,4 +1,7 @@
 import WorkerJournal from "./WorkerJournal";
+import StandinSignals from "./StandinSignals";
+import StandinCompare from "./StandinCompare";
+import StandinShadow from "./StandinShadow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRightLeft,
@@ -32,6 +35,13 @@ type Standin = {
     outputTokens: number;
   };
   revision: number;
+  handback?: {
+    createdAt: number;
+    revision: number;
+    queuedCancelled: number;
+    claimsFenced: number;
+    completedRuns: number;
+  };
 };
 const actions = {
   create: "Create stand-in",
@@ -62,6 +72,8 @@ function closure(item: Standin) {
   if (item.reason === "goal") return "Run limit reached";
   if (item.reason === "manual" || item.reason === "handback")
     return "Handed back";
+  if (item.reason === "webhook") return "Business event from webhook";
+  if (item.reason === "recovery") return "Vendor reported recovery";
   return "Retired";
 }
 const runs = (n: number) => n.toLocaleString() + (n === 1 ? " run" : " runs");
@@ -121,6 +133,7 @@ type Observation = {
   summary: string;
   outcome: string;
   matched?: boolean;
+  corrected?: boolean;
   costMicros: number;
   inputTokens: number;
   outputTokens: number;
@@ -164,6 +177,7 @@ function RunLog({ item }: { item: Standin }) {
                 : e.matched
                   ? "Matched"
                   : "Different"}
+              {e.corrected === true ? " · Corrected" : ""}
             </span>
           </div>
         ))
@@ -251,6 +265,7 @@ function Editor({
     if (op === "retire") return api<Standin>(endpoint(item, op), {});
     if (op === "events") {
       const match = read("matched");
+      const corrected = read("corrected");
       await api(endpoint(item, op), {
         eventId: required("eventId", "a unique event ID"),
         summary: required("summary", "a summary"),
@@ -259,6 +274,7 @@ function Editor({
         inputTokens: Number(read("inputTokens")),
         outputTokens: Number(read("outputTokens")),
         ...(match ? { matched: match === "yes" } : {}),
+        ...(corrected ? { corrected: corrected === "yes" } : {}),
       });
       return null;
     }
@@ -399,6 +415,14 @@ function Editor({
                 <option value="">Not compared</option>
                 <option value="yes">Matched</option>
                 <option value="no">Different</option>
+              </select>
+            </label>
+            <label>
+              Corrected by a person
+              <select name="corrected">
+                <option value="">Not marked</option>
+                <option value="yes">Corrected</option>
+                <option value="no">No correction needed</option>
               </select>
             </label>
             <div className="si-fields">
@@ -629,6 +653,23 @@ export default function Standins() {
                         Started {date(item.createdAt)}.
                       </p>
                       <Score item={item} />
+                      {item.handback && (
+                        <p className="si-caption si-receipt">
+                          <strong>Handback receipt</strong> ·{" "}
+                          {date(item.handback.createdAt)}:{" "}
+                          {item.handback.queuedCancelled} queued{" "}
+                          {item.handback.queuedCancelled === 1
+                            ? "item"
+                            : "items"}{" "}
+                          cancelled, {item.handback.claimsFenced} active{" "}
+                          {item.handback.claimsFenced === 1
+                            ? "claim"
+                            : "claims"}{" "}
+                          fenced, {item.handback.completedRuns} completed{" "}
+                          {item.handback.completedRuns === 1 ? "run" : "runs"}.
+                          Late writes are refused.
+                        </p>
+                      )}
                       {live && !item.score.runs && (
                         <p className="si-caption">
                           Your scorecard updates when you record a run.
@@ -660,6 +701,9 @@ export default function Standins() {
                         )}
                       </div>
                       <WorkerJournal key={item.status} standin={item} />
+                      <StandinSignals item={item} refresh={load} />
+                      {item.score.runs > 0 && <StandinCompare item={item} />}
+                      {item.score.compared > 0 && <StandinShadow item={item} />}
                       {item.score.runs > 0 && <RunLog item={item} />}
                       {live && <AgentApi item={item} />}
                     </div>

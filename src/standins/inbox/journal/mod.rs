@@ -100,7 +100,7 @@ pub(super) fn check_completion(c: &Connection, s: &Standin, event: &Event) -> Ou
     Ok(())
 }
 
-fn context(c: &Connection, s: &Standin, work: &Work) -> Outcome<Value> {
+pub(super) fn context(c: &Connection, s: &Standin, work: &Work) -> Outcome<Value> {
     let facts = summary(c, &s.id, &work.event_id)?;
     let phase = match (work.status, facts.verified, facts.plan.is_some()) {
         ("cancelled", _, _) => "cancelled",
@@ -113,12 +113,14 @@ fn context(c: &Connection, s: &Standin, work: &Work) -> Outcome<Value> {
     };
     // Do not include instructions, worker display names, vendor IDs, raw events,
     // model-provided text, receipts or claim material in the compact context.
-    Ok(
-        json!({"id":s.id,"revision":s.revision,"deadline":s.spec.deadline,
+    let mut body = json!({"id":s.id,"revision":s.revision,"deadline":s.spec.deadline,
     "inputDigest":format!("{:x}",Sha256::digest(work.instruction.as_bytes())),
     "attempt":work.attempts,"status":work.status,"expiresAt":work.expires_at,
-    "phase":phase,"facts":facts}),
-    )
+    "phase":phase,"facts":facts});
+    if let Some(rule) = crate::standins::shadow::rule_for(c, s, work)? {
+        body["frozenRule"] = rule;
+    }
+    Ok(body)
 }
 
 fn append_fact(c: &Connection, s: &Standin, user: i64, now: i64, post: Post) -> Outcome<Value> {
@@ -346,6 +348,7 @@ mod tests {
                 Offer {
                     event_id: event.into(),
                     instruction: "No raw instructions in the handoff".into(),
+                    kind: None,
                 },
             )
             .unwrap();
@@ -369,6 +372,7 @@ mod tests {
             summary: "Done".into(),
             outcome: "Private result".into(),
             matched: None,
+            corrected: None,
             input_tokens: 30,
             output_tokens: 9,
             cost_micros: 12,
