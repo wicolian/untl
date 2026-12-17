@@ -94,7 +94,7 @@ pub fn check(doc: &str) -> Outcome<()> {
 /// Total wall time allowed for one Nexus generation including validation
 /// retries. The hosted studio Lambda timeout is 125 seconds; leave a small
 /// margin to return the response.
-const HOSTED_GENERATION_BUDGET_MS: u64 = 117_000;
+const HOSTED_GENERATION_BUDGET_MS: u64 = 114_000;
 
 fn html_error(doc: &str) -> Option<String> {
     let trimmed = doc.trim();
@@ -123,8 +123,13 @@ fn js_syntax_error(source: &str) -> Option<String> {
     let mut stack: Vec<(char, usize)> = Vec::new();
     let mut line = 1usize;
     let mut prev: Option<char> = None;
-    let regex_allowed = |p: Option<char>| match p {
+    let mut word = String::new();
+    let regex_allowed = |p: Option<char>, w: &str| match p {
         None => true,
+        Some(c) if c.is_alphanumeric() || c == '_' || c == ')' || c == ']' || c == '}' => matches!(
+            w,
+            "return" | "typeof" | "case" | "delete" | "void" | "throw" | "new" | "in" | "of" | "else" | "do" | "yield" | "await"
+        ),
         Some(c) => matches!(
             c,
             '(' | ','
@@ -138,8 +143,6 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 | '{'
                 | '}'
                 | ';'
-                | '+'
-                | '-'
                 | '*'
                 | '%'
                 | '<'
@@ -187,9 +190,12 @@ fn js_syntax_error(source: &str) -> Option<String> {
             while i < chars.len() {
                 let ch = chars[i];
                 if ch == '\n' {
-                    line += 1;
+                    break;
                 }
                 if ch == '\\' {
+                    if i + 1 < chars.len() && chars[i + 1] == '\n' {
+                        line += 1;
+                    }
                     i += 2;
                     continue;
                 }
@@ -204,6 +210,7 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 return Some(format!("unterminated string starting on line {start}"));
             }
             prev = Some(quote);
+            word.clear();
         } else if c == '`' {
             let start = line;
             i += 1;
@@ -230,7 +237,8 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 ));
             }
             prev = Some('`');
-        } else if c == '/' && regex_allowed(prev) {
+            word.clear();
+        } else if c == '/' && regex_allowed(prev, &word) {
             let start = line;
             i += 1;
             let mut in_class = false;
@@ -264,9 +272,11 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 i += 1;
             }
             prev = Some('/');
+            word.clear();
         } else if matches!(c, '(' | '[' | '{') {
             stack.push((c, line));
             prev = Some(c);
+            word.clear();
             i += 1;
         } else if matches!(c, ')' | ']' | '}') {
             let want = match c {
@@ -284,8 +294,14 @@ fn js_syntax_error(source: &str) -> Option<String> {
                 None => return Some(format!("unexpected '{c}' on line {line}")),
             }
             prev = Some(c);
+            word.clear();
             i += 1;
         } else {
+            if c.is_alphanumeric() || c == '_' || c == '$' {
+                word.push(c);
+            } else {
+                word.clear();
+            }
             prev = Some(c);
             i += 1;
         }
@@ -307,6 +323,11 @@ fn inline_scripts(doc: &str) -> Result<Vec<String>, String> {
     let mut pos = 0usize;
     while let Some(rel) = lower[pos..].find("<script") {
         let start = pos + rel;
+        let after = &lower[start + 7..];
+        if !(after.starts_with('>') || after.starts_with(char::is_whitespace)) {
+            pos = start + 7;
+            continue;
+        }
         let Some(gt_rel) = lower[start..].find('>') else {
             return Err("unclosed <script> tag".into());
         };
@@ -317,7 +338,15 @@ fn inline_scripts(doc: &str) -> Result<Vec<String>, String> {
             return Err("unclosed <script> block".into());
         };
         let content_end = content_start + end_rel;
-        if !attrs.contains("src=") {
+        let has_src = attrs.split_whitespace().any(|a| a == "src" || a.starts_with("src="));
+        let non_js_type = attrs.split_whitespace().any(|a| {
+            a.starts_with("type=")
+                && !matches!(
+                    a.trim_matches('"').trim_matches('\''),
+                    "type=text/javascript" | "type=application/javascript" | "type=module"
+                )
+        });
+        if !has_src && !non_js_type {
             out.push(doc[content_start..content_end].to_string());
         }
         let close_end = lower[content_end..]
@@ -336,7 +365,7 @@ fn script_error(doc: &str) -> Option<String> {
     }
 }
 
-fn document_problem(doc: &str, server: &str) -> Option<String> {
+fn document_problem(doc: &str, server: &str, returned_server: bool) -> Option<String> {
     if let Some(reason) = html_error(doc) {
         return Some(reason);
     }
@@ -354,7 +383,9 @@ fn document_problem(doc: &str, server: &str) -> Option<String> {
                 "The HTML has a server action but never calls window.untl.run(...).".into(),
             );
         }
-        if let Some(reason) = js_syntax_error(server) {
+        if returned_server
+            && let Some(reason) = js_syntax_error(server)
+        {
             return Some(format!(
                 "The server action is not valid JavaScript: {reason}."
             ));
@@ -388,9 +419,7 @@ fn aggregate_receipt(
         total.tokens += one.tokens;
         total.cost_usd = match (total.cost_usd, one.cost_usd) {
             (Some(a), Some(b)) => Some(a + b),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
+            _ => None,
         };
     }
     total
@@ -669,14 +698,20 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
                         break;
                     }
                 };
-            let data = response
-                .json::<Value>()
-                .await
-                .map_err(|_| Error::bad("Unexpected response from the provider."))?;
+            let data = match response.json::<Value>().await {
+                Ok(data) => data,
+                Err(_) if attempt == 0 => {
+                    return Err(Error::bad("Unexpected response from the provider."));
+                }
+                Err(_) => break,
+            };
             if data.get("error").is_some_and(|error| !error.is_null()) {
-                return Err(Error::bad(
-                    "The provider could not finish this request. Check model access and available credit.",
-                ));
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The provider could not finish this request. Check model access and available credit.",
+                    ));
+                }
+                break;
             }
             if data
                 .pointer("/choices/0/finish_reason")
@@ -685,15 +720,21 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
                 || data["stop_reason"] == "max_tokens"
                 || data["status"] == "incomplete"
             {
-                return Err(Error::bad(
-                    "The model reached its output limit. Ask for a smaller app or switch models.",
-                ));
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The model reached its output limit. Ask for a smaller app or switch models.",
+                    ));
+                }
+                break;
             }
             let Some(raw) = data.pointer("/choices/0/message/content").and_then(Value::as_str)
             else {
-                return Err(Error::bad(
-                    "The model ran out of space. Try a narrower request.",
-                ));
+                if attempt == 0 {
+                    return Err(Error::bad(
+                        "The model ran out of space. Try a narrower request.",
+                    ));
+                }
+                break;
             };
             let normalized = raw.replace("\r\n", "\n");
             let text = normalized.trim();
@@ -704,15 +745,16 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
             } else {
                 text
             };
+            let returned_server = doc_text.contains("\nUNTL_SERVER\n");
             let (doc, server) = match doc_text.split_once("\nUNTL_SERVER\n") {
                 Some((html, source)) => (html.trim_end(), action_source(source)),
                 None => (doc_text, previous_server.as_str()),
             };
-            if doc_text.contains("\nUNTL_SERVER\n") || !server.is_empty() {
+            if returned_server || !server.is_empty() {
                 had_server_reply = true;
             }
             responses.push(data);
-            if let Some(problem) = document_problem(doc, server) {
+            if let Some(problem) = document_problem(doc, server, returned_server) {
                 if attempt == 0 {
                     attempt_instructions = base_instructions.clone();
                     attempt_user = format!(
@@ -721,8 +763,12 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
                     continue;
                 }
                 if attempt == 1 && previous_server.is_empty() && had_server_reply {
+                    let plain_base = base_instructions
+                        .split("\nAWS EXTENSION:")
+                        .next()
+                        .unwrap_or(&base_instructions);
                     attempt_instructions = format!(
-                        "{base_instructions}\n\nIMPORTANT: Return only the single HTML document with no server action and no UNTL_SERVER section. Use untl.save for shared state, and end with </html>."
+                        "{plain_base}\n\nIMPORTANT: Return only the single HTML document with no server action and no UNTL_SERVER section. Use untl.save for shared state, and end with </html>."
                     );
                     attempt_user = format!(
                         "{base_user}\n\nYour previous reply was rejected: {problem}\nFailed reply:\n{doc_text}\nReturn a corrected single HTML document that uses untl.save and no server action, ending with </html>."
