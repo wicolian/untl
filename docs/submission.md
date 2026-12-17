@@ -7,7 +7,7 @@ Untl lets a team describe a temporary web app, attach only the records it needs,
 - **User:** an operations, HR or field lead who needs a short-lived tool without engineering or a permanent seat. Participants open one link.
 - **Problem:** small workflows end up in spreadsheets and chat threads; general app builders make apps that live forever, with no deadline, close or reuse, and rarely show the model or cost.
 - **Approach:** Untl treats an app as temporary: describe it, optionally attach data, preview, set audience and end time, launch. At the deadline or close, guest access ends; results can be saved as data or the app as a skill. Builds show real stage, elapsed time and Cancel that keeps the prompt. After a revision, translation or repair, the owner compares and keeps the last 5 versions with a code change list. Closed apps offer a results report (print or CSV), Run again with fields and audience prefilled, and search with Ask about these. Agent drafting is off by default; an agent can never launch, share, change access, close or delete an app.
-- **Nexus and hosted allowance:** by default planner, generator, repair, layout, summary, question, search, translate and agent draft calls use Nexus Auto and return a receipt with model, tokens, wall time and cost. Hosted: 5 generations per demo workspace, 150 calls per UTC day across hosted workspaces, and 20 calls per UTC day per signed-up account when enabled. The host key stays in SSM, never browser, Terraform state, logs or Git. Saved skills, templates and Model keys need no Nexus call.
+- **Nexus and hosted allowance:** by default planner, generator, repair, layout, summary, question, search, translate and agent draft calls use Nexus Auto and return a receipt with model, tokens, wall time and cost when returned. Hosted: 5 Nexus Auto calls per demo workspace, 150 per UTC day across hosted workspaces, 20 per UTC day per signed-up account when enabled. The host key stays in SSM, never browser, Terraform state, logs or Git. Saved skills, templates and Model keys need no Nexus call.
 
 ## Builders
 
@@ -19,12 +19,12 @@ Startup.
 
 ## Coding agents
 
-Codex and Claude assisted with runtime, design, source import, guest screens and verification. Earlier drafts and the final stretch used a Claude Code agent routed through Nexus Auto.
+Codex and Claude assisted with runtime, design, source import, guest screens and verification. Earlier implementation drafts used Codex, Claude and Fireworks Nexus Auto directly; the final stretch used a Claude Code agent routed through Nexus Auto.
 
 ## Model option
 
-Nexus Auto (open + closed) picks the model by default and records it on the receipt. Model keys lets a user bring their own provider key and model, labelled as their own key. The optional private planning advisor calls Claude and OpenAI with operator keys and Nexus Auto combines the result into an editable brief.
+Nexus Auto (open + closed) picks the model by default and records it on the receipt. Model keys lets a user bring their own provider key and model, labelled as their own key. Optional private planning calls Claude and OpenAI with operator keys and Nexus Auto combines the result into an editable brief.
 
 ## AI-assistance disclosure
 
-Most of the app was written with AI coding agents (Codex, Claude and Nexus Auto) under human review. Tests, clippy, build and browser checks ran with each change. An evaluation of 24 prompts in docs/eval/generator-before.md passed every check on 15, median generation 3.9 s, total cost $0.162374. Final Nexus totals are {{NEXUS_TOTALS}}.
+Most of the app was written with AI coding agents (Codex, Claude, Nexus Auto) under human review. Verification ran with each change. An evaluation of 24 prompts in docs/eval/generator-before.md passed every check on 15, median generation 3.9 s, cost $0.162374. Final Nexus totals are {{NEXUS_TOTALS}}.
