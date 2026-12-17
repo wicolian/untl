@@ -13,6 +13,7 @@ const { createHash, createHmac, randomBytes } = require("node:crypto");
 const https = require("node:https");
 const billing = require("./billing.js");
 const voice = require("./voice.js");
+const github = require("./github.js");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
 const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
@@ -91,6 +92,38 @@ function readVoiceKey() {
       });
   return voiceKey;
 }
+// The GitHub App (id, private key, client secret, webhook secret) is read from
+// SSM only for a request that needs it and handed only to the Rust process
+// environment. It is never a log line, a workspace record or a page value.
+const GITHUB_PARAMETER = "/untl/github-app";
+let githubCache;
+let githubRetry = 0;
+function readGithubApp() {
+  if (Date.now() < githubRetry) return Promise.resolve("");
+  if (!githubCache)
+    githubCache = Promise.resolve()
+      .then(() => {
+        const { SSMClient, GetParameterCommand } = require("@aws-sdk/client-ssm");
+        return new SSMClient({ maxAttempts: 2 }).send(
+          new GetParameterCommand({ Name: GITHUB_PARAMETER, WithDecryption: true }),
+        );
+      })
+      .then((r) => {
+        const text = (r.Parameter?.Value || "").trim();
+        JSON.parse(text);
+        return text;
+      })
+      .catch((e) => {
+        console.error("GitHub app unavailable", e.name);
+        githubCache = undefined;
+        githubRetry = Date.now() + 300000;
+        return "";
+      });
+  return githubCache;
+}
+// Routes that read GitHub or post to it.
+const usesGithub = (route) =>
+  /^\/api\/(?:connections(?:\/|$)|hands\/|steps\/preview$|apps\/[0-9a-f]{64}(?:\/feeds\/sync|\/act)?$|apps$)/.test(route || "");
 // Signed-up hosted workspaces bring their own key unless the operator opts in.
 const hostNexusForAccounts = () => process.env.UNTL_NEXUS_ACCOUNTS === "1";
 function usesHostNexus(method, route, body) {
@@ -530,6 +563,9 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     else delete env.UNTL_WORKSPACE_SCOPE;
     if (nexus.voice) env.UNTL_VOICE_AVAILABLE = "1";
     else delete env.UNTL_VOICE_AVAILABLE;
+    if (nexus.github) env.UNTL_GITHUB_APP = nexus.github;
+    else delete env.UNTL_GITHUB_APP;
+    delete env.UNTL_GITHUB_TOKEN;
     const child = execFile(
       path.join(__dirname, "untl"),
       [mode],
@@ -554,7 +590,7 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
 }
 // Invoke the guest runtime Lambda for live record and step control. Uses a
 // signed HTTPS request so the operator bundle needs no extra SDK package.
-async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
+async function invokeRuntime(payload, functionName = "untl-runtime-v1", queued = false) {
   const { defaultProvider } = require("@aws-sdk/credential-provider-node");
   const credentials = await defaultProvider()();
   const region = process.env.AWS_REGION || "us-east-1";
@@ -564,6 +600,7 @@ async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
   const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
   const date = amzDate.slice(0, 8);
   const headers = { "content-type": "application/json", host, "x-amz-date": amzDate };
+  if (queued) headers["x-amz-invocation-type"] = "Event";
   if (credentials.sessionToken) headers["x-amz-security-token"] = credentials.sessionToken;
   const names = Object.keys(headers).sort();
   const canonicalHeaders = names.map((name) => name + ":" + String(headers[name]).trim() + "\n").join("");
@@ -583,6 +620,7 @@ async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
       response.on("end", () => {
+        if (queued) return response.statusCode === 202 ? resolve({ queued: true }) : reject(Error("Not queued"));
         try {
           resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
         } catch {
@@ -663,11 +701,13 @@ async function reserveStep(mark, demo) {
     }
   }
 }
-function runStepBinary(step, steps, kind, input) {
-  return readNexusKey().then((nexusKey) => {
+function runStepBinary(step, steps, kind, input, tools) {
+  return Promise.all([readNexusKey(), tools ? readGithubApp() : ""]).then(([nexusKey, github]) => {
     if (!nexusKey) return { ok: false, error: "AI steps are not available right now." };
     return new Promise((resolve) => {
       const env = { ...process.env, UNTL_FIREWORKS_KEY: nexusKey };
+      delete env.UNTL_GITHUB_TOKEN;
+      if (github) env.UNTL_GITHUB_APP = github;
       const child = execFile(path.join(__dirname, "untl"), ["--step"], {
         cwd: "/tmp", env, maxBuffer: 1024 * 1024, timeout: 27000,
       }, (e, out) => {
@@ -676,7 +716,8 @@ function runStepBinary(step, steps, kind, input) {
         catch { resolve({ ok: false, error: "Nexus could not run this step. Try again in a moment." }); }
       });
       child.stdin.on("error", () => {});
-      child.stdin.end(JSON.stringify({ steps: steps || [step], step: step.name, kind, input }));
+      child.stdin.end(JSON.stringify({ steps: steps || [step], step: step.name, kind, input,
+        ...(tools ? { tools } : {}) }));
     });
   });
 }
@@ -699,6 +740,12 @@ async function stepRoute(event, host) {
       (body.id !== undefined && body.id !== null && typeof body.id !== "string"))
     return error(400, "Invalid request.");
   const token = event.rawPath.slice("/api/steps/".length);
+  return runStep(token, body.step, body.id ?? null);
+}
+// One AI step on the guest runtime: begin, allowance, model, end. The page
+// route and the webhook task share it, so both count against the same limits.
+async function runStep(token, stepName, recordId) {
+  const body = { step: stepName, id: recordId };
   let begin;
   try {
     if (!(await stepBurst()))
@@ -729,7 +776,10 @@ async function stepRoute(event, host) {
       ? "This demo has used its AI steps for today."
       : "You have used today's AI steps. Try again tomorrow.");
   }
-  const reply = await runStepBinary(info.step, info.steps, info.kind, info.input);
+  // A step with read tools gets its record and the owner's tool settings from
+  // the runtime. They go to the Rust process only.
+  const tools = info.record && info.hands ? { record: info.record, hands: info.hands } : null;
+  const reply = await runStepBinary(info.step, info.steps, info.kind, info.input, tools);
   const ok = reply.ok === true;
   const errorMessage = ok ? null : (reply.error || "The AI reply did not match the required fields.");
   const report = ok ? { output: reply.output, at: Date.now(), count: info.count || 0 } : null;
@@ -741,6 +791,7 @@ async function stepRoute(event, host) {
       output: ok ? reply.output : null, error: errorMessage,
       model: reply.model || "", tokens: reply.tokens || 0, ms: reply.ms || 0,
       cost: reply.cost || 0, forV: info.forV ?? null, count: info.count || 0, report,
+      ...(ok && typeof reply.head === "string" ? { head: reply.head } : {}),
     });
   } catch {
     await endFailure("AI steps are not available right now.");
@@ -997,6 +1048,76 @@ async function sweep(context) {
   return { retired, failed };
 }
 
+// GitHub calls this when a pull request or issue changes. The signature is
+// checked here, the answer comes at once, and the work runs in a second,
+// queued call of this Lambda.
+async function hookRoute(event) {
+  const raw = event.isBase64Encoded
+    ? Buffer.from(event.body || "", "base64")
+    : Buffer.from(event.body || "");
+  if (raw.length > 4000000) return error(413, "Request is too large.");
+  const text = await readGithubApp();
+  if (!text) return error(503, "GitHub is not set up.");
+  const hook = github.readHook(raw, event.headers, JSON.parse(text).webhook_secret);
+  if (hook.status === 401) return error(401, "Bad signature.");
+  if (hook.status === 400) return error(400, "Invalid JSON.");
+  const accepted = { statusCode: 202, headers, body: JSON.stringify({ ok: true }) };
+  if (!hook.target) return accepted;
+  const { installation, repo } = hook.target;
+  const scope = (await get("gh:" + installation))?.scope?.S;
+  if (!scope?.startsWith("account:")) return accepted;
+  try {
+    await invokeRuntime({ task: "untl.hands.v1", scope, installation, repo },
+      process.env.AWS_LAMBDA_FUNCTION_NAME, true);
+  } catch (e) {
+    console.error("Hands task not queued", e.name);
+    return error(503, "Try again.");
+  }
+  return accepted;
+}
+// The queued webhook work: sync the apps that watch the repository, run their
+// automatic steps through the same step route as a page, then the automatic
+// actions the owner allowed. Each post is guarded by its write key.
+async function handsTask(event, context) {
+  const { scope, installation, repo } = event;
+  if (!github.validTask(event)) throw Error("Invalid hands task");
+  const license = (await get("operator-license"))?.value?.S;
+  const githubApp = await readGithubApp();
+  if (!license || !githubApp) throw Error("Operator unavailable");
+  const inWorkspace = async (request, keep) => {
+    const { meta, bytes } = await load(scope);
+    if (!meta) return null;
+    const dir = await mkdtemp("/tmp/untl-hands-");
+    try {
+      await writeFile(path.join(dir, "operator.license"), license, { mode: 0o600 });
+      if (bytes) await writeFile(path.join(dir, "account.db"), bytes, { mode: 0o600 });
+      const reply = await invoke(dir, request, "--hands", { github: githubApp, scope });
+      const changed = await readFile(path.join(dir, "account.db"));
+      if (keep && !bytes?.equals(changed))
+        await save(scope, meta, changed, Number(meta.purgeAt?.N || 0), [], null, null);
+      return reply;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+  const plan = await inWorkspace({ installation, repo }, true);
+  const act = [];
+  let steps = 0;
+  for (const app of plan?.apps || []) {
+    for (const record of app.run || []) {
+      for (const step of app.steps || []) {
+        if (context?.getRemainingTimeInMillis?.() < 35000) break;
+        const result = await runStep(app.token, step, record);
+        steps++;
+        if (result.statusCode !== 200) break;
+      }
+      for (const action of app.actions || []) act.push({ app: app.app, action, record });
+    }
+  }
+  const done = act.length ? await inWorkspace({ act }, false) : null;
+  console.info("Untl hands task", JSON.stringify({ apps: plan?.apps?.length || 0, steps, actions: done?.done?.length || 0 }));
+  return { ok: true };
+}
 async function route(event) {
   // Direct, IAM-authorized pilot traffic is never selected from an HTTP body.
   const pilot = !Object.hasOwn(event, "requestContext") && event.privateSlack;
@@ -1025,6 +1146,8 @@ async function route(event) {
     host = ctx?.domainName,
     method = ctx?.http?.method,
     route = event.rawPath;
+  if (method === "POST" && route === "/api/github/hook" && host === "app.untl.fyi")
+    return hookRoute(event);
   if (method === "POST" && /^\/api\/steps\/[0-9a-f]{64}$/.test(route || "") &&
       ["run.untl.fyi", "app.untl.fyi", "demo.untl.fyi"].includes(host)) {
     return stepRoute(event, host);
@@ -1047,9 +1170,13 @@ async function route(event) {
       (demo || !["/api/slack/pair", "/api/slack/unlink"].includes(route)))
   )
     return error(404, "Unknown route.");
-  if (event.headers?.origin && event.headers.origin !== "https://" + host)
+  // GitHub sends the person back here after an install: a top-level GET from
+  // github.com. The Rust handler checks the one-time state against the session.
+  const githubReturn = method === "GET" && route === "/api/connections/github/callback";
+  if (!githubReturn && event.headers?.origin && event.headers.origin !== "https://" + host)
     return error(403, "Use your workspace address.");
   if (
+    !githubReturn &&
     event.headers?.["sec-fetch-site"] &&
     !["none", "same-origin"].includes(event.headers["sec-fetch-site"])
   )
@@ -1276,13 +1403,15 @@ async function route(event) {
         (route === "/api/apps" || /^\/api\/apps\/[0-9a-f]{64}\/close$/.test(route)))
     )
       voiceOn = !!(await readVoiceKey());
+    const githubApp = usesGithub(route) ? await readGithubApp() : "";
+    const query = githubReturn ? String(event.rawQueryString || "").slice(0, 2000) : "";
     const response = await invoke(
       dir,
       {
         method,
         pilot: pilot || null,
         agent: product || agent,
-        path: start ? "/api/signup" : route,
+        path: start ? "/api/signup" : route + (query ? "?" + query : ""),
         host,
         cookie: valid(session) && !guest ? "untl_session=" + session : "",
         body: method === "POST" ? JSON.stringify(body) : "",
@@ -1293,10 +1422,13 @@ async function route(event) {
         hosted: !!nexusKey,
         scope,
         voice: voiceOn,
+        github: githubApp,
       },
     );
     const changed = await readFile(path.join(dir, "account.db"));
-    const out = { statusCode: response.status, headers, body: response.body };
+    const out = { statusCode: response.status,
+      headers: response.html ? { ...headers, "content-type": "text/html; charset=utf-8" } : headers,
+      body: response.body };
     if (response.status >= 400) return out;
     const lookups = response.grants.map((token) => "link:" + hash(token));
     if (
@@ -1309,6 +1441,9 @@ async function route(event) {
     if (route === "/api/slack/pair")
       lookups.push("pair:" + hash(JSON.parse(response.body).code));
     if (pilot?.op === "link") lookups.push(binding);
+    // Signed GitHub webhooks find this workspace by installation id.
+    for (const id of response.github || [])
+      if (Number.isSafeInteger(id)) lookups.push("gh:" + id);
     if (response.cookie) {
       const token = response.cookie.split(";")[0].split("=")[1];
       if (valid(token)) lookups.push("sid:" + hash(token));
@@ -1376,6 +1511,8 @@ exports.handler = async (event, context) => {
     event.task === "untl.retire.v1"
   )
     return sweep(context);
+  if (!Object.hasOwn(event, "requestContext") && event.task === "untl.hands.v1")
+    return handsTask(event, context);
   const tries = workspaceRetry(event) ? 3 : 1;
   for (let attempt = 0; ; attempt++) {
     try {

@@ -724,6 +724,9 @@ pub async fn stdin_mode() -> Result<(), Box<dyn std::error::Error>> {
         input: Value,
         #[serde(default)]
         kind: Option<String>,
+        /// A hosted tool step: the record and the owner's tool settings from the runtime.
+        #[serde(default)]
+        tools: Option<Value>,
     }
     let request: Input = serde_json::from_reader(std::io::stdin().lock())?;
     let all = request.kind.as_deref() == Some("all");
@@ -743,7 +746,27 @@ pub async fn stdin_mode() -> Result<(), Box<dyn std::error::Error>> {
     if key.trim().is_empty() {
         return Err("AI steps are not available on this server.".into());
     }
-    let result = match run_model(step, &request.input, all, &key).await {
+    let mut head = None;
+    let ran = if step.uses.is_empty() || all {
+        run_model(step, &request.input, all, &key).await
+    } else {
+        let Some(tools) = &request.tools else {
+            println!("{}", json!({"ok": false, "failed": false, "error": "This step needs its tools."}));
+            return Ok(());
+        };
+        let ctx = crate::hands::ctx_from_hosted(&tools["hands"]);
+        match crate::hands::gather(&ctx, step, &tools["record"]["fields"], &tools["record"]["ai"]).await {
+            Ok((text, reviewed)) => {
+                head = reviewed;
+                run_model_tools(step, &request.input, &text, &key).await
+            }
+            Err(message) => {
+                println!("{}", json!({"ok": false, "failed": false, "error": message}));
+                return Ok(());
+            }
+        }
+    };
+    let result = match ran {
         Ok(result) => json!({
             "ok": true,
             "output": result.output,
@@ -751,6 +774,7 @@ pub async fn stdin_mode() -> Result<(), Box<dyn std::error::Error>> {
             "tokens": result.tokens,
             "ms": result.ms,
             "cost": result.cost,
+            "head": head,
         }),
         Err(StepError::Invalid { model, tokens, ms, cost }) => json!({
             "ok": false,

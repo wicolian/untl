@@ -294,6 +294,17 @@ function parseKnown(raw) {
   return known;
 }
 
+// A step result. A tool step that read a pull request keeps the head commit it
+// reviewed, so an action can refuse to post once the pull request moved.
+function stepEntry(op, ok, tokens) {
+  const entry = ok
+    ? { status: 'done', output: op.output, model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV }
+    : { status: 'failed', error: op.error || 'The AI reply did not match the required fields.',
+        model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV };
+  if (ok && typeof op.head === 'string' && /^[0-9a-f]{40}$/.test(op.head)) entry.head = op.head;
+  return entry;
+}
+
 function emptyHead() {
   return { seq: 0, count: 0, rev: 0, pageRevs: {}, bytes: 0, used: 0, calls: 0, tokens: 0, cost: 0, failed: 0, reports: {}, claims: {} };
 }
@@ -485,6 +496,6 @@ function assistInput(records, steps, state, data, links) {
 module.exports = {
   LIMITS, fail, fieldName, isObject, validateFields, fieldBytes, validateSteps,
   TOOLS, verdictWord, validateUses, validateFeeds, validateActions,
-  stepsSummary, stepInput, allInput, parseKnown, emptyHead, pageOf, recordId, seqOf,
+  stepsSummary, stepInput, allInput, parseKnown, emptyHead, stepEntry, pageOf, recordId, seqOf,
   ASSIST, validateAssistant, validateEmbed, assistantPublic, validateTurns, validateQuestion, assistInput,
 };

@@ -197,6 +197,7 @@ export function previewHands(file: AppFile, onConnected?: () => void): FrameHand
 export function liveHands(appId: string, owner: boolean, onConnected?: () => void): FrameHands {
   if (!owner) return {};
   return {
+    sync: async () => (await api<{ run?: string[] }>(`/api/apps/${appId}/feeds/sync`, {})).run ?? [],
     connect: () => void openConnect(appId).then(onConnected, () => {}),
     act: async (action, record) => {
       const d = await api<Described>(`/api/apps/${appId}/act`, { action, id: record.id, dry: true });

@@ -444,6 +444,9 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     if saved.is_err() && remote {
         crate::cloud::discard(&ident).await;
     }
+    if saved.is_ok() && remote && crate::hands::push(db, &ident).await.is_err() {
+        eprintln!("App tool settings will be sent on the next change.");
+    }
     saved
 }
 fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {

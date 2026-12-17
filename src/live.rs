@@ -335,17 +335,6 @@ pub(crate) fn records_of(conn: &Connection, app: &str) -> Outcome<Vec<Value>> {
     all_records(conn, app)
 }
 
-/// The record a feed wrote for one key value, with its fields.
-pub(crate) fn find_record(conn: &Connection, app: &str, feed: &str, key: &str, value: &Value) -> Outcome<Option<(String, Value)>> {
-    for record in all_records(conn, app)? {
-        let f = &record["fields"];
-        if f["_feed"].as_str() == Some(feed) && f.get(key) == Some(value) {
-            return Ok(Some((record["id"].as_str().unwrap_or("").to_string(), f.clone())));
-        }
-    }
-    Ok(None)
-}
-
 /// Fields, ai and the whole record.
 pub(crate) fn record_parts(conn: &Connection, app: &str, id: &str) -> Outcome<Option<(Value, Value, Value)>> {
     Ok(get_record(conn, app, id)?.map(|(_, r)| (r["fields"].clone(), r["ai"].clone(), r)))

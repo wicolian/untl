@@ -19,6 +19,8 @@ export type FrameHands = {
   connections?: Record<string, { status: string; label: string }>;
   /** Preview only: real feed rows for the draft, nothing stored. */
   load?: () => Promise<LiveRecord[]>;
+  /** Live owner only: pull the feeds now. Resolves to the records whose automatic steps the page runs. */
+  sync?: () => Promise<string[]>;
 };
 
 export type RecordDone = {
@@ -178,6 +180,14 @@ export class RecordsController {
     // Apps with steps fetch at once. An app with no steps fetches only if it
     // touches untl.records, so old apps make no extra requests.
     if (this.steps.length > 0) void this.refresh();
+    const sync = this.cfg.sync;
+    if (sync)
+      void sync().then(async (ids) => {
+        if (this.closed || !ids.length) return;
+        await this.refresh();
+        // A new record, or one whose pull request moved: review it again.
+        for (const id of ids) this.startAuto(id, true, true);
+      }, () => {});
   }
 
   markUsed() {
@@ -400,14 +410,15 @@ export class RecordsController {
   }
 
   // Automatic steps start in order after an add, unless the page already ran them.
-  private startAuto(rid: string, auto?: boolean) {
+  private startAuto(rid: string, auto?: boolean, again = false) {
     if (auto === false || !rid) return;
     const steps = this.steps.filter((step) => step.auto && step.kind === "record");
     if (!steps.length) return;
     window.setTimeout(async () => {
       for (const step of steps) {
         if (this.closed) return;
-        if (this.map.get(rid)?.ai?.[step.name]) continue;
+        const entry = this.map.get(rid)?.ai?.[step.name];
+        if (entry && (!again || entry.status === "running")) continue;
         try {
           await this.once(step.name, rid);
         } catch {

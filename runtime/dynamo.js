@@ -2,7 +2,7 @@
 
 const {
   DynamoDBClient, GetItemCommand, TransactWriteItemsCommand, UpdateItemCommand,
-  DeleteItemCommand,
+  DeleteItemCommand, PutItemCommand,
 } = require('@aws-sdk/client-dynamodb');
 const { randomBytes } = require('node:crypto');
 const live = require('./live');
@@ -322,6 +322,55 @@ function dynamo(TableName) {
       throw live.fail(409, 'The app changed. Try again.');
     },
 
+    // Hands: the owner's private settings for an app's tools, never served to a guest.
+    async handsGet(appId) {
+      return (await get('hands:' + appId))?.text?.S || null;
+    },
+    async handsSet(appId, text) {
+      await client.send(new PutItemCommand({ TableName,
+        Item: marshall({ id: 'hands:' + appId, text, purgeAt: Math.ceil(Date.now() / 1000) + 400 * 86400 }) }));
+    },
+    // The write key is taken before the post, so a second call cannot post twice.
+    async handsClaim(appId, writeKey, now) {
+      try {
+        await client.send(new PutItemCommand({ TableName,
+          Item: marshall({ id: 'hw:' + appId + ':' + writeKey, status: 'running', at: now,
+            purgeAt: Math.ceil(now / 1000) + 90 * 86400 }),
+          ConditionExpression: 'attribute_not_exists(id) OR #s = :failed',
+          ExpressionAttributeNames: { '#s': 'status' },
+          ExpressionAttributeValues: marshall({ ':failed': 'failed' }) }));
+        return null;
+      } catch (error) {
+        if (!conditional(error)) throw error;
+        return (await get('hw:' + appId + ':' + writeKey))?.status?.S || 'running';
+      }
+    },
+    async liveDone(app, id, action, entry, status, writeKey, now) {
+      const seq = live.seqOf(id);
+      if (!seq) throw live.fail(404, 'Record not found.');
+      const page = live.pageOf(seq);
+      const data = await this.livePage(app.id, page);
+      const record = data?.records?.[id];
+      if (!record) throw live.fail(404, 'Record not found.');
+      const done = { ...(record.done || {}), [action]: entry };
+      await transact([
+        { Update: { TableName, Key: key('hw:' + app.id + ':' + writeKey),
+          UpdateExpression: 'SET #s = :status, #at = :now',
+          ExpressionAttributeNames: { '#s': 'status', '#at': 'at' },
+          ExpressionAttributeValues: marshall({ ':status': status, ':now': now }) } },
+        { Update: { TableName, Key: key('recs:' + app.id + ':' + page),
+          ConditionExpression: 'attribute_exists(#records.#rid)',
+          UpdateExpression: 'SET #records.#rid.#done = :done',
+          ExpressionAttributeNames: { '#records': 'records', '#rid': id, '#done': 'done' },
+          ExpressionAttributeValues: marshall({ ':done': done }) } },
+        { Update: { TableName, Key: key('recs:' + app.id),
+          UpdateExpression: 'SET #rev = if_not_exists(#rev, :zero) + :one, #pageRevs.#p = if_not_exists(#pageRevs.#p, :zero) + :one',
+          ExpressionAttributeNames: { '#rev': 'rev', '#pageRevs': 'pageRevs', '#p': String(page) },
+          ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1 }) } },
+      ]);
+      return { ...record, done };
+    },
+
     async liveStepBegin(app, stepName, recordId, now, mark) {
       const steps = live.validateSteps(app.steps || []);
       const step = steps.find(s => s.name === stepName);
@@ -405,10 +454,7 @@ function dynamo(TableName) {
       const failed = ok ? 0 : 1;
       const usedDelta = ok ? 0 : -1;
       const record = op.kind === 'record';
-      const entry = ok
-        ? { status: 'done', output: op.output, model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV }
-        : { status: 'failed', error: op.error || 'The AI reply did not match the required fields.',
-            model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV };
+      const entry = live.stepEntry(op, ok, tokens);
       const names = {
         '#used': 'used', '#tokens': 'tokens', '#calls': 'calls', '#cost': 'cost', '#failed': 'failed',
         '#rev': 'rev',

@@ -128,7 +128,18 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
         .get(header::SET_COOKIE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let html = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
     let body = String::from_utf8(to_bytes(res.into_body(), 4_000_000).await?.to_vec())?;
+    // A GitHub link lets the operator route signed webhooks to this workspace.
+    let github = if status < 300 && input.path.starts_with("/api/connections/github/") {
+        db.transact(|conn, _| crate::hands::installations(conn)).await.map_err(|_| "Could not index GitHub link")?
+    } else {
+        vec![]
+    };
     let grants = if status < 300 && input.method == "POST" && input.path.starts_with("/api/runs") {
         db.transact(|conn, _| {
             let mut q = conn.prepare("SELECT token FROM grants")?;
@@ -177,7 +188,7 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!(
         "{}",
-        json!({"archive":archive,"status":status,"cookie":cookie,"body":body,"grants":grants,"retirement":retirement})
+        json!({"archive":archive,"status":status,"cookie":cookie,"body":body,"grants":grants,"retirement":retirement,"html":html,"github":github})
     );
     Ok(())
 }

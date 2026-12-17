@@ -142,7 +142,8 @@ fn save_binding(conn: &Connection, owner: i64, scope: &str, b: &Binding) -> Outc
 /// At launch an app takes the draft's binding, so the preview's repository stays.
 pub fn launch(conn: &Connection, owner: i64, app: &str, feeds: &Value, actions: &Value) -> Outcome<()> {
     let has = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
-    if !has(feeds) && !has(actions) {
+    let uses = crate::live::app_steps(conn, app)?.iter().any(|s| !s.uses.is_empty());
+    if !has(feeds) && !has(actions) && !uses {
         return Ok(());
     }
     conn.execute(
@@ -341,6 +342,96 @@ pub fn ctx_for_draft(conn: &Connection, owner: i64, step: &Step) -> Outcome<Ctx>
     load_ctx(conn, owner, DRAFT, &list_names(step))
 }
 
+// ---------- hosted apps ----------
+// A launched hosted app keeps its records in the guest runtime. The runtime
+// also keeps a copy of the owner's tool settings, so a step started from any
+// page can read GitHub and the notes. The copy holds the installation id and
+// the repository, never a token, and the runtime never serves it to a guest.
+
+fn hosted(conn: &Connection, app: &str) -> Outcome<bool> {
+    Ok(crate::cloud::origin().is_some() && crate::cloud::deployment(conn, app)?.is_some_and(|d| !d.2))
+}
+
+fn hosted_value(conn: &Connection, owner: i64, app: &str, steps: &[Step]) -> Outcome<Value> {
+    let lists: Vec<String> = steps.iter().flat_map(list_names).collect();
+    let ctx = load_ctx(conn, owner, app, &lists)?;
+    Ok(json!({
+        "github": {"mode": ctx.binding.github_mode, "repo": ctx.binding.repo},
+        "installation": ctx.installation,
+        "notes": ctx.notes,
+        "lists": ctx.lists,
+    }))
+}
+
+/// The context a hosted step gets from the runtime.
+pub fn ctx_from_hosted(v: &Value) -> Ctx {
+    let lists = v["lists"].as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    Ctx {
+        binding: Binding {
+            github_mode: v["github"]["mode"].as_str().unwrap_or("").to_string(),
+            repo: v["github"]["repo"].as_str().unwrap_or("").to_string(),
+            ..Binding::default()
+        },
+        installation: v["installation"].as_i64(),
+        notes: v["notes"].as_str().unwrap_or("").to_string(),
+        lists,
+    }
+}
+
+/// Send a hosted app's tool settings to the runtime after a launch or a change.
+pub async fn push(db: &Database, app: &str) -> Outcome<()> {
+    let id = app.to_string();
+    let value = db
+        .transact(move |conn, now| {
+            let has: bool = conn.query_row("SELECT 1 FROM hand_tools WHERE app=?1", [&id], |_| Ok(true)).optional()?.unwrap_or(false);
+            if !has || !hosted(conn, &id)? || crate::live::active_app_id(conn, &id, now).is_err() {
+                return Ok(None);
+            }
+            let Some(owner) = app_owner(conn, &id)? else { return Ok(None) };
+            let steps = crate::live::app_steps(conn, &id)?;
+            hosted_value(conn, owner, &id, &steps).map(Some)
+        })
+        .await?;
+    if let Some(hands) = value {
+        crate::cloud::call(json!({"op": "hands-set", "id": app, "hands": hands})).await?;
+    }
+    Ok(())
+}
+
+/// After the link or the notes change, every hosted app of the owner gets the new copy.
+async fn push_owner(db: &Database, owner: i64) -> Outcome<()> {
+    let apps = db
+        .transact(move |conn, _| {
+            let mut stmt = conn.prepare("SELECT t.app FROM hand_tools t JOIN custom_apps c ON c.id=t.app WHERE c.owner=?1 AND c.closed IS NULL")?;
+            let rows = stmt.query_map([owner], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .await?;
+    for app in apps {
+        push(db, &app).await?;
+    }
+    Ok(())
+}
+
+/// The records of an app, from the runtime when it is hosted.
+async fn records_now(db: &Database, app: &str, remote: bool) -> Outcome<Vec<Value>> {
+    if remote {
+        let reply = crate::cloud::call(json!({"op": "records", "id": app})).await?;
+        return Ok(reply["records"].as_array().cloned().unwrap_or_default());
+    }
+    let id = app.to_string();
+    db.transact(move |conn, _| crate::live::records_of(conn, &id)).await
+}
+
+async fn record_now(db: &Database, app: &str, rid: &str, remote: bool) -> Outcome<(Value, Value, Value)> {
+    if !remote {
+        let (id, r) = (app.to_string(), rid.to_string());
+        return db.transact(move |conn, _| crate::live::record_parts(conn, &id, &r)?.ok_or_else(Error::not_found)).await;
+    }
+    let found = records_now(db, app, true).await?.into_iter().find(|r| r["id"].as_str() == Some(rid)).ok_or_else(Error::not_found)?;
+    Ok((found["fields"].clone(), found["ai"].clone(), found))
+}
+
 // ---------- feeds ----------
 
 static SYNCING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -411,7 +502,7 @@ pub async fn sync_app(db: &Database, app: &str, force: bool) -> Outcome<Synced> 
 
 async fn sync_inner(db: &Database, app: &str, force: bool, result: &mut Synced) -> Outcome<()> {
     let app_id = app.to_string();
-    type Plan = (Ctx, Vec<Feed>, HashMap<(String, i64), (String, Value)>);
+    type Plan = (Ctx, Vec<Feed>, bool);
     let plan: Option<Plan> = db
         .transact(move |conn, now| {
             let Ok(app) = crate::live::active_app_id(conn, &app_id, now) else {
@@ -436,17 +527,18 @@ async fn sync_inner(db: &Database, app: &str, force: bool, result: &mut Synced) 
             if due.is_empty() {
                 return Ok(None);
             }
-            let mut known = HashMap::new();
-            for record in crate::live::records_of(conn, &app)? {
-                let f = &record["fields"];
-                if let (Some(feed), Some(n)) = (f["_feed"].as_str(), f["number"].as_i64()) {
-                    known.insert((feed.to_string(), n), (f["updated_at"].as_str().unwrap_or("").to_string(), f.clone()));
-                }
-            }
-            Ok(Some((load_ctx(conn, owner, &app, &[])?, due, known)))
+            Ok(Some((load_ctx(conn, owner, &app, &[])?, due, hosted(conn, &app)?)))
         })
         .await?;
-    let Some((ctx, feeds, known)) = plan else { return Ok(()) };
+    let Some((ctx, feeds, remote)) = plan else { return Ok(()) };
+    let before = records_now(db, app, remote).await?;
+    let mut known = HashMap::new();
+    for record in &before {
+        let f = &record["fields"];
+        if let (Some(feed), Some(n)) = (f["_feed"].as_str(), f["number"].as_i64()) {
+            known.insert((feed.to_string(), n), (f["updated_at"].as_str().unwrap_or("").to_string(), f.clone()));
+        }
+    }
     let mut fetched = Vec::new();
     for feed in feeds {
         let mine: HashMap<i64, (String, Value)> = known
@@ -461,65 +553,50 @@ async fn sync_inner(db: &Database, app: &str, force: bool, result: &mut Synced) 
     }
     let app_id = app.to_string();
     let errors = result.errors.clone();
+    db.transact(move |conn, _| {
+        for e in &errors {
+            conn.execute("UPDATE hand_syncs SET error=?1 WHERE app=?2", params![e, app_id])?;
+        }
+        Ok(())
+    })
+    .await?;
+    if remote {
+        let changes = plan_changes(&before, &fetched);
+        result.changed = changes.add.len() + changes.update.len();
+        if result.changed == 0 {
+            return Ok(());
+        }
+        let reply = crate::cloud::call(json!({
+            "op": "hands-apply", "id": app,
+            "add": changes.add.iter().take(100).collect::<Vec<_>>(),
+            "update": changes.update.iter().map(|(id, f, _)| json!({"id": id, "fields": f})).collect::<Vec<_>>(),
+        }))
+        .await?;
+        result.run = changes.update.iter().filter(|u| u.2).map(|u| u.0.clone()).collect();
+        result.run.extend(reply["added"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)));
+        return Ok(());
+    }
+    let app_id = app.to_string();
     let (run, changed) = db
         .transact(move |conn, now| {
+            let records = crate::live::records_of(conn, &app_id)?;
+            let changes = plan_changes(&records, &fetched);
             let mut run = Vec::new();
             let mut changed = 0;
-            for e in &errors {
-                conn.execute("UPDATE hand_syncs SET error=?1 WHERE app=?2", params![e, app_id])?;
-            }
-            for (feed, rows) in fetched {
-                let key = feed.key.clone();
-                let mut seen = HashSet::new();
-                for row in rows {
-                    let mut fields = row.as_object().cloned().unwrap_or_default();
-                    fields.insert("_feed".into(), json!(feed.name));
-                    fields.insert("open".into(), json!(true));
-                    let fields = Value::Object(fields);
-                    let key_value = key.as_ref().map(|k| fields[k].clone());
-                    if let Some(k) = &key_value {
-                        seen.insert(k.to_string());
-                    }
-                    let existing = match &key_value {
-                        Some(k) => crate::live::find_record(conn, &app_id, &feed.name, key.as_deref().unwrap_or(""), k)?,
-                        None => None,
-                    };
-                    match existing {
-                        Some((id, old)) => {
-                            if old == fields {
-                                continue;
-                            }
-                            let moved = old["head_sha"] != fields["head_sha"];
-                            crate::live::replace_fields(conn, &app_id, &id, &fields, now)?;
-                            changed += 1;
-                            if moved {
-                                run.push(id);
-                            }
-                        }
-                        None => match crate::live::insert_record(conn, &app_id, &fields, now) {
-                            Ok(id) => {
-                                changed += 1;
-                                run.push(id);
-                            }
-                            Err(_) => break,
-                        },
-                    }
+            for (id, fields, moved) in &changes.update {
+                crate::live::replace_fields(conn, &app_id, id, fields, now)?;
+                changed += 1;
+                if *moved {
+                    run.push(id.clone());
                 }
-                // A pull request that left the open list stays, marked closed.
-                if let Some(k) = &key {
-                    for record in crate::live::records_of(conn, &app_id)? {
-                        let f = &record["fields"];
-                        if f["_feed"].as_str() == Some(feed.name.as_str())
-                            && f["open"] != json!(false)
-                            && !seen.contains(&f[k].to_string())
-                        {
-                            let mut closed = f.clone();
-                            closed["open"] = json!(false);
-                            let id = record["id"].as_str().unwrap_or("").to_string();
-                            crate::live::replace_fields(conn, &app_id, &id, &closed, now)?;
-                            changed += 1;
-                        }
+            }
+            for fields in &changes.add {
+                match crate::live::insert_record(conn, &app_id, fields, now) {
+                    Ok(id) => {
+                        changed += 1;
+                        run.push(id);
                     }
+                    Err(_) => break,
                 }
             }
             Ok((run, changed))
@@ -528,6 +605,58 @@ async fn sync_inner(db: &Database, app: &str, force: bool, result: &mut Synced) 
     result.run = run;
     result.changed = changed;
     Ok(())
+}
+
+struct Changes {
+    add: Vec<Value>,
+    /// Record id, new fields, and whether the pull request head moved.
+    update: Vec<(String, Value, bool)>,
+}
+
+/// What a sync changes: new rows are added, changed rows replace their record,
+/// and a row that left the open list stays, marked closed.
+fn plan_changes(records: &[Value], fetched: &[(Feed, Vec<Value>)]) -> Changes {
+    let mut out = Changes { add: Vec::new(), update: Vec::new() };
+    for (feed, rows) in fetched {
+        let key = feed.key.clone();
+        let mut seen = HashSet::new();
+        for row in rows {
+            let mut fields = row.as_object().cloned().unwrap_or_default();
+            fields.insert("_feed".into(), json!(feed.name));
+            fields.insert("open".into(), json!(true));
+            let fields = Value::Object(fields);
+            let key_value = key.as_ref().map(|k| fields[k].clone());
+            if let Some(k) = &key_value {
+                seen.insert(k.to_string());
+            }
+            let existing = key_value.as_ref().and_then(|value| {
+                let k = key.as_deref().unwrap_or("");
+                records.iter().find(|r| r["fields"]["_feed"].as_str() == Some(feed.name.as_str()) && r["fields"].get(k) == Some(value))
+            });
+            match existing {
+                Some(record) => {
+                    let old = &record["fields"];
+                    if *old == fields {
+                        continue;
+                    }
+                    let moved = old["head_sha"] != fields["head_sha"];
+                    out.update.push((record["id"].as_str().unwrap_or("").to_string(), fields, moved));
+                }
+                None => out.add.push(fields),
+            }
+        }
+        if let Some(k) = &key {
+            for record in records {
+                let f = &record["fields"];
+                if f["_feed"].as_str() == Some(feed.name.as_str()) && f["open"] != json!(false) && !seen.contains(&f[k].to_string()) {
+                    let mut closed = f.clone();
+                    closed["open"] = json!(false);
+                    out.update.push((record["id"].as_str().unwrap_or("").to_string(), closed, false));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Sync, then run auto steps and auto actions on what changed. Runs in the background.
@@ -542,22 +671,7 @@ pub async fn run_auto(db: &Database, app: &str, records: &[String]) {
         return;
     }
     let app_id = app.to_string();
-    let Ok((auto_steps, auto_actions)) = db
-        .transact(move |conn, _| {
-            let steps = crate::live::app_steps(conn, &app_id)?;
-            let tools = app_tools(conn, &app_id, &steps)?;
-            let allowed = match app_owner(conn, &app_id)? {
-                Some(owner) => load_binding(conn, owner, &app_id)?.auto,
-                None => Vec::new(),
-            };
-            Ok((
-                steps.iter().filter(|s| s.auto && s.kind == "record").map(|s| s.name.clone()).collect::<Vec<_>>(),
-                // An action runs by itself only when the file asks and the owner allowed it.
-                tools.actions.iter().filter(|a| a.auto && allowed.contains(&a.name)).map(|a| a.name.clone()).collect::<Vec<_>>(),
-            ))
-        })
-        .await
-    else {
+    let Ok((auto_steps, auto_actions)) = db.transact(move |conn, _| auto_lists(conn, &app_id)).await else {
         return;
     };
     for id in records {
@@ -568,6 +682,64 @@ pub async fn run_auto(db: &Database, app: &str, records: &[String]) {
             let _ = act(db, app, action, id, None).await;
         }
     }
+}
+
+/// The automatic steps of an app, and the actions its owner lets run by themselves.
+fn auto_lists(conn: &Connection, app: &str) -> Outcome<(Vec<String>, Vec<String>)> {
+    let steps = crate::live::app_steps(conn, app)?;
+    let tools = app_tools(conn, app, &steps)?;
+    let allowed = match app_owner(conn, app)? {
+        Some(owner) => load_binding(conn, owner, app)?.auto,
+        None => Vec::new(),
+    };
+    Ok((
+        steps.iter().filter(|s| s.auto && s.kind == "record").map(|s| s.name.clone()).collect(),
+        // An action runs by itself only when the file asks and the owner allowed it.
+        tools.actions.iter().filter(|a| a.auto && allowed.contains(&a.name)).map(|a| a.name.clone()).collect(),
+    ))
+}
+
+/// `--hands`: the hosted webhook task, run by the operator after a signed
+/// GitHub event. No HTTP route reaches this mode. With `installation` and
+/// `repo` it syncs the apps that watch the repository and says which steps to
+/// run on which records; with `act` it runs the owner's automatic actions.
+pub async fn task() -> Result<(), Box<dyn std::error::Error>> {
+    let input: Value = serde_json::from_reader(std::io::stdin().lock())?;
+    let file = std::path::PathBuf::from(std::env::var_os("UNTL_DB").ok_or("Database required")?);
+    let db = Database::open(file)?;
+    if let Some(list) = input["act"].as_array() {
+        let mut done = Vec::new();
+        for item in list.iter().take(60) {
+            let (Some(app), Some(action), Some(record)) = (item["app"].as_str(), item["action"].as_str(), item["record"].as_str()) else {
+                continue;
+            };
+            let outcome = act(&db, app, action, record, None).await;
+            done.push(json!({"app": app, "action": action, "record": record, "ok": outcome.is_ok()}));
+        }
+        println!("{}", json!({"done": done}));
+        return Ok(());
+    }
+    let installation = input["installation"].as_i64().ok_or("Invalid task")?;
+    let repo = input["repo"].as_str().filter(|r| github::valid_repo(r)).ok_or("Invalid task")?.to_string();
+    let apps = db.transact(move |conn, _| apps_for(conn, installation, &repo)).await.map_err(|_| "Invalid task")?;
+    let mut out = Vec::new();
+    for app in apps {
+        let Ok(synced) = sync_app(&db, &app, true).await else { continue };
+        let id = app.clone();
+        let Ok((token, steps, actions)) = db
+            .transact(move |conn, _| {
+                let token: String = conn.query_row("SELECT access FROM custom_apps WHERE id=?1", [&id], |r| r.get(0))?;
+                let (steps, actions) = auto_lists(conn, &id)?;
+                Ok((token, steps, actions))
+            })
+            .await
+        else {
+            continue;
+        };
+        out.push(json!({"app": app, "token": token, "run": synced.run, "steps": steps, "actions": actions}));
+    }
+    println!("{}", json!({"apps": out}));
+    Ok(())
 }
 
 /// Called on every records poll: start a sync in the background when one is due.
@@ -613,11 +785,18 @@ async fn sync_route(State(db): State<Database>, h: HeaderMap, Path(id): Path<Str
     let started = std::time::Instant::now();
     let synced = sync_app(&db, &id, true).await?;
     let ms = started.elapsed().as_millis() as u64;
+    let ident = id.clone();
+    let remote = db.transact(move |conn, _| hosted(conn, &ident)).await?;
+    if remote {
+        // A hosted request ends with its reply: the owner's page runs the
+        // automatic steps on these records through the step route.
+        return Ok(Json(json!({"changed": synced.changed, "run": synced.run, "errors": synced.errors, "ms": ms})));
+    }
     let run = synced.run.clone();
     let db2 = db.clone();
     let app = id.clone();
     tokio::spawn(async move { run_auto(&db2, &app, &run).await });
-    Ok(Json(json!({"changed": synced.changed, "running": synced.run.len(), "errors": synced.errors, "ms": ms})))
+    Ok(Json(json!({"changed": synced.changed, "run": [], "running": synced.run.len(), "errors": synced.errors, "ms": ms})))
 }
 
 // ---------- write actions ----------
@@ -699,8 +878,7 @@ async fn perform(ctx: &Ctx, r: &Resolved) -> Result<String, GhError> {
 pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Option<i64>) -> Outcome<Value> {
     let app_id = app.to_string();
     let name_ = name.to_string();
-    let rid = record.to_string();
-    let prepared = db
+    let (action, ctx, remote) = db
         .transact(move |conn, now| {
             let app = crate::live::active_app_id(conn, &app_id, now)?;
             let owner_id = app_owner(conn, &app)?.ok_or_else(Error::missing)?;
@@ -719,47 +897,58 @@ pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Optio
             if user.is_none() && !(action.auto && load_binding(conn, owner_id, &app)?.auto.contains(&action.name)) {
                 return Err(Error::bad("Only the owner can run this action."));
             }
-            let (fields, ai, _) = crate::live::record_parts(conn, &app, &rid)?.ok_or_else(Error::not_found)?;
-            let resolved = resolve(&action, &fields, &ai).map_err(Error::bad_text)?;
-            let key_head = if resolved.head.is_empty() { "-".to_string() } else { resolved.head.clone() };
-            let existing: Option<(String, String)> = conn
+            Ok((action, load_ctx(conn, owner_id, &app, &[])?, hosted(conn, &app)?))
+        })
+        .await?;
+    let (fields, ai, _) = record_now(db, app, record, remote).await?;
+    let resolved = resolve(&action, &fields, &ai).map_err(Error::bad_text)?;
+    let key_head = if resolved.head.is_empty() { "-".to_string() } else { resolved.head.clone() };
+    let write_key = format!("{name}:{record}:{key_head}");
+    // The key is stored before the call, so a second click cannot post twice.
+    if remote {
+        let held = crate::cloud::call(json!({"op": "hands-claim", "id": app, "key": write_key})).await?;
+        refuse_held(held["held"].as_str())?;
+        crate::cloud::call(json!({"op": "hands-done", "id": app, "rid": record, "action": name, "key": write_key,
+            "status": "running", "entry": {"status": "running", "at": crate::model::now()}}))
+        .await?;
+    } else {
+        let (app_id, name_, rid, key_head) = (app.to_string(), name.to_string(), record.to_string(), key_head.clone());
+        db.transact(move |conn, now| {
+            let existing: Option<String> = conn
                 .query_row(
-                    "SELECT status,url FROM hand_writes WHERE app=?1 AND action=?2 AND record=?3 AND head=?4",
-                    params![app, name_, rid, key_head],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    "SELECT status FROM hand_writes WHERE app=?1 AND action=?2 AND record=?3 AND head=?4",
+                    params![app_id, name_, rid, key_head],
+                    |r| r.get(0),
                 )
                 .optional()?;
-            match existing.as_ref().map(|e| e.0.as_str()) {
-                Some("done") => return Err(Error::conflict("This was already posted for this version of the pull request.")),
-                Some("running") | Some("unknown") => {
-                    return Err(Error::conflict("This is already being posted, or GitHub did not confirm it. Check GitHub before trying again."));
-                }
-                _ => {}
-            }
-            // The key is stored before the call, so a second click cannot post twice.
+            refuse_held(existing.as_deref().filter(|s| *s != "failed"))?;
             conn.execute(
                 "INSERT INTO hand_writes(app,action,record,head,status,at) VALUES(?1,?2,?3,?4,'running',?5)
                  ON CONFLICT(app,action,record,head) DO UPDATE SET status='running', at=excluded.at",
-                params![app, name_, rid, key_head, now],
+                params![app_id, name_, rid, key_head, now],
             )?;
-            crate::live::set_done(conn, &app, &rid, &name_, json!({"status": "running", "at": now}), now)?;
-            Ok((load_ctx(conn, owner_id, &app, &[])?, resolved, key_head))
+            crate::live::set_done(conn, &app_id, &rid, &name_, json!({"status": "running", "at": now}), now)
         })
         .await?;
-    let (ctx, resolved, key_head) = prepared;
+    }
     let outcome = perform(&ctx, &resolved).await;
-    let app_id = app.to_string();
-    let name_ = name.to_string();
-    let rid = record.to_string();
+    let now = crate::model::now();
+    let (status, entry) = match &outcome {
+        Ok(url) => ("done", json!({"status": "done", "at": now, "url": url})),
+        Err(GhError::Refused(m)) => ("failed", json!({"status": "failed", "at": now, "error": m})),
+        Err(GhError::Unreachable) => (
+            "unknown",
+            json!({"status": "failed", "at": now, "error": "GitHub did not answer. Check the pull request before trying again."}),
+        ),
+    };
+    if remote {
+        let reply = crate::cloud::call(json!({"op": "hands-done", "id": app, "rid": record, "action": name, "key": write_key,
+            "status": status, "entry": entry}))
+        .await?;
+        return Ok(json!({"record": reply["record"]}));
+    }
+    let (app_id, name_, rid) = (app.to_string(), name.to_string(), record.to_string());
     db.transact(move |conn, now| {
-        let (status, entry) = match &outcome {
-            Ok(url) => ("done", json!({"status": "done", "at": now, "url": url})),
-            Err(GhError::Refused(m)) => ("failed", json!({"status": "failed", "at": now, "error": m})),
-            Err(GhError::Unreachable) => (
-                "unknown",
-                json!({"status": "failed", "at": now, "error": "GitHub did not answer. Check the pull request before trying again."}),
-            ),
-        };
         let url = entry["url"].as_str().unwrap_or("").to_string();
         conn.execute(
             "UPDATE hand_writes SET status=?1, url=?2, at=?3 WHERE app=?4 AND action=?5 AND record=?6 AND head=?7",
@@ -770,6 +959,14 @@ pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Optio
         Ok(json!({"record": record}))
     })
     .await
+}
+
+fn refuse_held(held: Option<&str>) -> Outcome<()> {
+    match held {
+        Some("done") => Err(Error::conflict("This was already posted for this version of the pull request.")),
+        Some(_) => Err(Error::conflict("This is already being posted, or GitHub did not confirm it. Check GitHub before trying again.")),
+        None => Ok(()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -785,10 +982,10 @@ struct ActBody {
 async fn act_route(State(db): State<Database>, h: HeaderMap, Path(app): Path<String>, Json(body): Json<ActBody>) -> Outcome<Json<Value>> {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     if body.dry {
-        let (action, id) = (body.action.clone(), body.id.clone());
-        return db
+        let (action, ident) = (body.action.clone(), app.clone());
+        let (found, binding, remote) = db
             .transact(move |conn, now| {
-                let app = crate::live::active_app_id(conn, &app, now)?;
+                let app = crate::live::active_app_id(conn, &ident, now)?;
                 if app_owner(conn, &app)? != Some(user) {
                     return Err(Error::missing());
                 }
@@ -798,10 +995,11 @@ async fn act_route(State(db): State<Database>, h: HeaderMap, Path(app): Path<Str
                     .into_iter()
                     .find(|a| a.name == action)
                     .ok_or_else(|| Error::bad("This action is not in the app."))?;
-                let (fields, ai, _) = crate::live::record_parts(conn, &app, &id)?.ok_or_else(Error::not_found)?;
-                Ok(Json(describe(&found, &fields, &ai, &load_binding(conn, user, &app)?)))
+                Ok((found, load_binding(conn, user, &app)?, hosted(conn, &app)?))
             })
-            .await;
+            .await?;
+        let (fields, ai, _) = record_now(&db, &app, &body.id, remote).await?;
+        return Ok(Json(describe(&found, &fields, &ai, &binding)));
     }
     act(&db, &app, &body.action, &body.id, Some(user)).await.map(Json)
 }
@@ -932,15 +1130,21 @@ async fn connections(State(db): State<Database>, h: HeaderMap, Query(q): Query<H
 async fn put_binding(State(db): State<Database>, h: HeaderMap, Query(q): Query<HashMap<String, String>>, Json(body): Json<Value>) -> Outcome<Json<Value>> {
     let scope = q.get("scope").cloned().unwrap_or_else(|| DRAFT.to_string());
     let binding = parse_binding(&body)?;
+    let (scope_, binding_) = (scope.clone(), binding.clone());
     db.transact(move |conn, _| {
+        let (scope, binding) = (scope_, binding_);
         let user = owner(conn, &h)?;
         if scope != DRAFT && app_owner(conn, &scope)? != Some(user) {
             return Err(Error::missing());
         }
         save_binding(conn, user, &scope, &binding)?;
-        Ok(Json(json!({"binding": binding_value(&binding)})))
+        Ok(())
     })
-    .await
+    .await?;
+    if scope != DRAFT {
+        push(&db, &scope).await?;
+    }
+    Ok(Json(json!({"binding": binding_value(&binding)})))
 }
 
 async fn get_notes(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
@@ -961,15 +1165,18 @@ async fn put_notes(State(db): State<Database>, h: HeaderMap, Json(body): Json<Va
     if notes.chars().count() > MAX_NOTES {
         return Err(Error::bad("Company notes can be at most 20,000 characters."));
     }
-    db.transact(move |conn, _| {
-        let user = owner(conn, &h)?;
-        conn.execute(
-            "INSERT INTO hand_notes(owner,notes) VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET notes=excluded.notes",
-            params![user, notes],
-        )?;
-        Ok(Json(json!({"ok": true})))
-    })
-    .await
+    let user = db
+        .transact(move |conn, _| {
+            let user = owner(conn, &h)?;
+            conn.execute(
+                "INSERT INTO hand_notes(owner,notes) VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET notes=excluded.notes",
+                params![user, notes],
+            )?;
+            Ok(user)
+        })
+        .await?;
+    push_owner(&db, user).await?;
+    Ok(Json(json!({"ok": true})))
 }
 
 fn not_set_up() -> Error {
@@ -1064,7 +1271,8 @@ pub async fn link_with_user_token(db: &Database, user: i64, installation: i64, t
         Ok(())
     })
     .await
-    .map_err(|_| "failed")
+    .map_err(|_| "failed")?;
+    push_owner(db, user).await.map_err(|_| "failed")
 }
 
 /// Local development only: UNTL_GITHUB_TOKEN stands in for the person. The
@@ -1078,15 +1286,18 @@ async fn dev_link(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Valu
     let installation = github::installation_for_account(&login)
         .await
         .map_err(|e| Error::bad_text(format!("The GitHub app is not installed on this account. {}", e.message())))?;
+    let shown = login.clone();
     db.transact(move |conn, now| {
         conn.execute(
             "INSERT INTO hand_links(owner,installation,login,account,at) VALUES(?1,?2,?3,?3,?4)
              ON CONFLICT(owner) DO UPDATE SET installation=excluded.installation, login=excluded.login, account=excluded.account, at=excluded.at",
             params![user, installation, login, now],
         )?;
-        Ok(Json(json!({"ok": true, "login": login})))
+        Ok(())
     })
-    .await
+    .await?;
+    push_owner(&db, user).await?;
+    Ok(Json(json!({"ok": true, "login": shown})))
 }
 
 async fn repos(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
@@ -1102,12 +1313,15 @@ async fn repos(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>>
 }
 
 async fn disconnect(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
-    db.transact(move |conn, _| {
-        let user = owner(conn, &h)?;
-        conn.execute("DELETE FROM hand_links WHERE owner=?1", [user])?;
-        Ok(Json(json!({"ok": true})))
-    })
-    .await
+    let user = db
+        .transact(move |conn, _| {
+            let user = owner(conn, &h)?;
+            conn.execute("DELETE FROM hand_links WHERE owner=?1", [user])?;
+            Ok(user)
+        })
+        .await?;
+    push_owner(&db, user).await?;
+    Ok(Json(json!({"ok": true})))
 }
 
 /// What the page may know: statuses and labels, never tokens or ids.
@@ -1123,6 +1337,13 @@ pub fn page_connections(conn: &Connection, app: &str) -> Outcome<Value> {
         "slack": {"status": "missing", "label": ""},
         "notes": {"status": if notes_of(conn, owner)?.trim().is_empty() { "missing" } else { "connected" }, "label": "Company notes"},
     }))
+}
+
+/// Every GitHub installation linked in this workspace.
+pub fn installations(conn: &Connection) -> Outcome<Vec<i64>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT installation FROM hand_links")?;
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// Apps that watch this repository through this installation.
