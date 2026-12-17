@@ -1,6 +1,8 @@
 // An owner has one active stand-in per slot. A restart creates an independent
 // revision, including its own idempotency keys and score.
 mod inbox;
+mod recovery;
+mod webhook;
 pub(crate) use inbox::journal::sheet_verified;
 
 use crate::{
@@ -17,6 +19,7 @@ use axum::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 pub fn init(conn: &Connection) -> Outcome<()> {
     conn.execute_batch(
@@ -38,7 +41,18 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             created INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(standin,event_id));
          CREATE INDEX IF NOT EXISTS standin_history ON standin_events(standin,created);",
     )?;
-    inbox::init(conn)
+    // Deployed databases gain the handback receipt column in place.
+    let mut columns = conn.prepare("PRAGMA table_info(standins)")?;
+    let names = columns
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !names.iter().any(|name| name == "handback") {
+        conn.execute_batch("ALTER TABLE standins ADD COLUMN handback TEXT;")?;
+    }
+    inbox::init(conn)?;
+    recovery::init(conn)?;
+    webhook::init(conn)?;
+    Ok(())
 }
 
 pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
@@ -52,6 +66,8 @@ pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
 pub fn routes() -> Router<Database> {
     Router::new()
         .merge(inbox::routes())
+        .merge(recovery::routes())
+        .merge(webhook::routes())
         .route("/api/standins", get(list).post(create))
         .route("/api/standins/{id}/retire", post(retire))
         .route("/api/standins/{id}/restart", post(restart))
@@ -106,6 +122,8 @@ struct Standin {
     reason: Option<String>,
     revision: i64,
     score: Score,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handback: Option<Value>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -131,6 +149,7 @@ struct SavedEvent {
 
 fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Standin> {
     let closed_at: Option<i64> = row.get("closed")?;
+    let handback: Option<String> = row.get("handback")?;
     Ok(Standin {
         id: row.get("id")?,
         spec: Launch {
@@ -157,6 +176,9 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Standin> {
             input_tokens: row.get("input_tokens")?,
             output_tokens: row.get("output_tokens")?,
         },
+        handback: handback
+            .as_deref()
+            .and_then(|text| serde_json::from_str(text).ok()),
     })
 }
 
@@ -168,6 +190,13 @@ fn find(conn: &Connection, user: i64, id: &str) -> Outcome<Standin> {
     )
     .optional()?
     .ok_or_else(Error::missing)
+}
+
+// A webhook knows a stand-in id and its own secret, never the owner.
+fn locate(conn: &Connection, id: &str) -> Outcome<Standin> {
+    conn.query_row("SELECT * FROM standins WHERE id=?", [id], read)
+        .optional()?
+        .ok_or_else(Error::missing)
 }
 
 fn valid_text(s: &str, max: usize) -> bool {
@@ -235,10 +264,46 @@ fn resume(conn: &Connection, user: i64, id: &str, now: i64, deadline: i64) -> Ou
 }
 
 fn stop(conn: &Connection, user: i64, id: &str, now: i64) -> Outcome<Standin> {
-    conn.execute(
+    let updated = conn.execute(
         "UPDATE standins SET closed=?,reason='manual' WHERE owner=? AND id=? AND closed IS NULL",
         params![now, user, id],
     )?;
+    if updated > 0 {
+        // The handback receipt: what was still pending, what was fenced, and
+        // what had completed when ownership of the slot moved on.
+        let queued: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM standin_inbox i WHERE i.standin=?1 AND NOT EXISTS
+               (SELECT 1 FROM standin_events e WHERE e.standin=i.standin AND e.event_id=i.event_id)",
+            [id],
+            |r| r.get(0),
+        )?;
+        let fenced: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM standin_attempts WHERE standin=? AND expires>?",
+            params![id, now],
+            |r| r.get(0),
+        )?;
+        let runs: i64 = conn.query_row(
+            "SELECT runs FROM standins WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )?;
+        let revision: i64 = conn.query_row(
+            "SELECT revision FROM standins WHERE id=?",
+            [id],
+            |r| r.get(0),
+        )?;
+        let receipt = json!({
+            "createdAt": now,
+            "revision": revision,
+            "queuedCancelled": queued,
+            "claimsFenced": fenced,
+            "completedRuns": runs
+        });
+        conn.execute(
+            "UPDATE standins SET handback=? WHERE id=? AND handback IS NULL",
+            params![receipt.to_string(), id],
+        )?;
+    }
     find(conn, user, id)
 }
 
@@ -466,5 +531,38 @@ mod tests {
         );
         assert_eq!(history(&conn, 1, id).unwrap().items.len(), 3);
         assert!(append(&conn, 1, id, 105, event("d", None)).is_err());
+    }
+
+    #[test]
+    fn manual_handback_drains_pending_work_and_leaves_one_receipt() {
+        let conn = setup();
+        let run = launch(&conn, 1, 100, spec("github:acme/web:review", 0)).unwrap();
+        let id = &run.id;
+        append(&conn, 1, id, 101, event("done", None)).unwrap();
+        inbox::enqueue(
+            &conn,
+            &run,
+            102,
+            inbox::Offer {
+                event_id: "waiting".into(),
+                instruction: "Read the change".into(),
+                kind: Some("check".into()),
+            },
+        )
+        .unwrap();
+        let handed = stop(&conn, 1, id, 103).unwrap();
+        assert_eq!(handed.reason.as_deref(), Some("manual"));
+        let receipt = handed.handback.unwrap();
+        assert_eq!(receipt["queuedCancelled"], 1);
+        assert_eq!(receipt["completedRuns"], 1);
+        assert_eq!(receipt["revision"], 1);
+        assert_eq!(receipt["createdAt"], 103);
+        let again = stop(&conn, 1, id, 104).unwrap();
+        assert_eq!(again.handback.unwrap(), receipt, "handback happens once");
+        let next = resume(&conn, 1, id, 105, 300).unwrap();
+        assert_eq!(next.revision, 2);
+        assert!(next.handback.is_none());
+        assert_eq!(find(&conn, 1, id).unwrap().handback.unwrap(), receipt);
+        assert!(append(&conn, 1, id, 106, event("late", None)).is_err());
     }
 }

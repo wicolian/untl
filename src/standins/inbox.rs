@@ -19,6 +19,13 @@ pub(super) fn init(conn: &Connection) -> Outcome<()> {
       FOREIGN KEY(standin,event_id) REFERENCES standin_inbox(standin,event_id));
     CREATE INDEX IF NOT EXISTS active_attempts ON standin_attempts(standin,expires);",
     )?;
+    let mut columns = conn.prepare("PRAGMA table_info(standin_inbox)")?;
+    let names = columns
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !names.iter().any(|name| name == "kind") {
+        conn.execute_batch("ALTER TABLE standin_inbox ADD COLUMN kind TEXT;")?;
+    }
     journal::init(conn)
 }
 pub(super) fn routes() -> Router<Database> {
@@ -31,9 +38,11 @@ pub(super) fn routes() -> Router<Database> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Offer {
-    event_id: String,
-    instruction: String,
+pub(super) struct Offer {
+    pub(super) event_id: String,
+    pub(super) instruction: String,
+    #[serde(default)]
+    pub(super) kind: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -49,12 +58,14 @@ struct Completion {
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Work {
-    id: String,
-    event_id: String,
+pub(super) struct Work {
+    pub(super) id: String,
+    pub(super) event_id: String,
     instruction: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
     created_at: i64,
-    status: &'static str,
+    pub(super) status: &'static str,
     attempts: i64,
     worker: Option<String>,
     expires_at: Option<i64>,
@@ -69,7 +80,7 @@ struct Lease {
 }
 
 fn entries(conn: &Connection, s: &Standin, now: i64, event: Option<&str>) -> Outcome<Vec<Work>> {
-    let mut stmt=conn.prepare("SELECT i.event_id,i.instruction,i.created,a.attempt,a.worker,a.expires,e.created,
+    let mut stmt=conn.prepare("SELECT i.event_id,i.instruction,i.kind,i.created,a.attempt,a.worker,a.expires,e.created,
        (SELECT kind FROM standin_facts f WHERE f.standin=i.standin AND f.event_id=i.event_id ORDER BY seq DESC LIMIT 1)
        FROM standin_inbox i
        LEFT JOIN standin_attempts a ON a.standin=i.standin AND a.event_id=i.event_id
@@ -77,13 +88,13 @@ fn entries(conn: &Connection, s: &Standin, now: i64, event: Option<&str>) -> Out
        LEFT JOIN standin_events e ON e.standin=i.standin AND e.event_id=i.event_id
        WHERE i.standin=?1 AND (?2 IS NULL OR i.event_id=?2) ORDER BY i.created,i.rowid")?;
     let rows = stmt.query_map(params![s.id, event], |r| {
-        let expires_at: Option<i64> = r.get(5)?;
-        let completed_at: Option<i64> = r.get(6)?;
+        let expires_at: Option<i64> = r.get(6)?;
+        let completed_at: Option<i64> = r.get(7)?;
         let status = if completed_at.is_some() {
             "completed"
         } else if s.closed_at.is_some() || s.spec.deadline <= now {
             "cancelled"
-        } else if r.get::<_, Option<String>>(7)?.as_deref() == Some("awaiting_sheet") {
+        } else if r.get::<_, Option<String>>(8)?.as_deref() == Some("awaiting_sheet") {
             "waiting"
         } else if expires_at.is_some_and(|t| t > now) {
             "claimed"
@@ -94,9 +105,10 @@ fn entries(conn: &Connection, s: &Standin, now: i64, event: Option<&str>) -> Out
             id: s.id.clone(),
             event_id: r.get(0)?,
             instruction: r.get(1)?,
-            created_at: r.get(2)?,
-            attempts: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
-            worker: r.get(4)?,
+            kind: r.get(2)?,
+            created_at: r.get(3)?,
+            attempts: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+            worker: r.get(5)?,
             expires_at,
             completed_at,
             status,
@@ -129,7 +141,7 @@ fn reserve(conn: &Connection, s: &Standin, now: i64, event: Option<&str>) -> Out
     }
     Ok(())
 }
-fn enqueue(conn: &Connection, s: &Standin, now: i64, input: Offer) -> Outcome<Work> {
+pub(super) fn enqueue(conn: &Connection, s: &Standin, now: i64, input: Offer) -> Outcome<Work> {
     let event = input.event_id.trim();
     let instruction = input.instruction.trim();
     label(event)?;
@@ -137,6 +149,14 @@ fn enqueue(conn: &Connection, s: &Standin, now: i64, input: Offer) -> Outcome<Wo
         return Err(Error::bad(
             "Give the worker an instruction up to 2,000 bytes.",
         ));
+    }
+    let kind = input
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    if let Some(k) = kind {
+        label(k)?;
     }
     if let Some(existing) = entries(conn, s, now, Some(event))?.pop() {
         if existing.instruction != instruction {
@@ -158,8 +178,8 @@ fn enqueue(conn: &Connection, s: &Standin, now: i64, input: Offer) -> Outcome<Wo
         return Err(Error::conflict("This event already has a recorded result."));
     }
     conn.execute(
-        "INSERT INTO standin_inbox(standin,event_id,instruction,created) VALUES(?,?,?,?)",
-        params![s.id, event, instruction, now],
+        "INSERT INTO standin_inbox(standin,event_id,instruction,kind,created) VALUES(?,?,?,?,?)",
+        params![s.id, event, instruction, kind, now],
     )?;
     item(conn, s, now, event)
 }
@@ -325,6 +345,7 @@ mod tests {
         Offer {
             event_id: id.into(),
             instruction: "Read the change".into(),
+            kind: None,
         }
     }
     fn claim(id: &str) -> Claim {
