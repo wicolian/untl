@@ -26,6 +26,7 @@ import { plural } from "./plural";
 import { clipUnits } from "./text";
 import { postBuild, type BuildStage } from "./build";
 import {
+  buildUsedNexus,
   decideCheck,
   fixedLine,
   pickBetter,
@@ -635,6 +636,7 @@ type AutoCheck =
       first: Sketch;
       firstVersionId: string;
       seq: number;
+      viaNexus: boolean;
     }
   | {
       phase: "fixing";
@@ -1168,6 +1170,12 @@ export function Studio({
           first: sketch,
           firstVersionId: versionId,
           seq: autoSeq.current,
+          viaNexus: buildUsedNexus({
+            receiptSource: response.receipt?.source,
+            enabled: context.enabled,
+            provider: config.provider,
+            nexusRequest: !!request?.nexus,
+          }),
         });
       }
       edit((current) =>
@@ -1221,11 +1229,13 @@ export function Studio({
     a: Extract<AutoCheck, { phase: "checking" }>,
     failure: CheckFailure,
   ) {
-    const viaNexus = context.enabled;
-    if (!viaNexus && needsKey) {
+    // Only a build that used Nexus Auto gets an automatic Nexus repair. A
+    // build made with the person's own key shows the existing Fix choice.
+    if (!a.viaNexus) {
       finalFailure(a.versionId, failure, a.seq);
       return;
     }
+    const viaNexus = true;
     const controller = new AbortController();
     const startedAt = Date.now();
     applyAuto({
@@ -1251,7 +1261,9 @@ export function Studio({
           selection,
           repair: true,
           autoFix: a.token,
-          ...(viaNexus ? { provider: "nexus", model: "", key: "" } : config),
+          provider: "nexus",
+          model: "",
+          key: "",
         },
         controller,
         () => {},
@@ -1296,7 +1308,12 @@ export function Studio({
     if (a.phase === "idle" || a.phase === "failed") return;
     const decision = decideCheck(
       a.phase === "checking"
-        ? { phase: "checking", token: a.token, versionId: a.versionId }
+        ? {
+            phase: "checking",
+            token: a.token,
+            versionId: a.versionId,
+            viaNexus: a.viaNexus,
+          }
         : { phase: "fixing", versionId: a.versionId },
       latestIdRef.current,
       result,

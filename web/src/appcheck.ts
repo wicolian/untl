@@ -155,11 +155,46 @@ export function isFrameReady(
 
 export type AutoPhase =
   | { phase: "idle" }
-  | { phase: "checking"; token: string; versionId: string }
+  | {
+      phase: "checking";
+      token: string;
+      versionId: string;
+      viaNexus: boolean;
+    }
   | { phase: "fixing"; versionId: string };
 
-// One failure starts the repair only while the first check is open and the
-// server gave a token. After that, a failure is final: never loop.
+// Errors made by Untl's own bridge in the frame (preview refusal, timeouts,
+// busy or size refusals) are not faults of the app.
+export const UNTL_ERROR_FLAG = "untlBridge";
+export function isUntlError(reason: unknown) {
+  return (
+    !!reason &&
+    typeof reason === "object" &&
+    (reason as Record<string, unknown>)[UNTL_ERROR_FLAG] === true
+  );
+}
+export function shouldReportRejection(check: boolean, reason: unknown) {
+  return check && !isUntlError(reason);
+}
+
+// A build used Nexus Auto only when its receipt says so, or when Nexus was the
+// provider the request actually sent to.
+export function buildUsedNexus(input: {
+  receiptSource?: string;
+  enabled: boolean;
+  provider: string;
+  nexusRequest?: boolean;
+}) {
+  if (input.receiptSource) return input.receiptSource === "nexus";
+  return (
+    input.enabled &&
+    (input.nexusRequest === true || input.provider === "nexus")
+  );
+}
+
+// One failure starts the repair only while the first check is open, the
+// server gave a token, and the build itself used Nexus Auto. After that, a
+// failure is final: never loop, and never send a keyed build to Nexus.
 export function decideCheck(
   state: AutoPhase,
   versionId: string,
@@ -168,7 +203,8 @@ export function decideCheck(
   if (state.phase === "idle" || state.versionId !== versionId)
     return "ignore";
   if (result.ok) return "pass";
-  if (state.phase === "checking" && state.token) return "repair";
+  if (state.phase === "checking" && state.token && state.viaNexus)
+    return "repair";
   return "still-fails";
 }
 

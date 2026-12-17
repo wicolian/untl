@@ -11,6 +11,7 @@ import {
   checkTimeoutFailure,
   isFrameReady,
   readCheckResult,
+  UNTL_ERROR_FLAG,
   type CheckResult,
 } from "./appcheck";
 import "./check.css";
@@ -42,23 +43,24 @@ function documentFor(
  const channel=new MessageChannel(), port=channel.port1, pending=new Map();
  const portPost=MessagePort.prototype.postMessage.bind(port);
  const post=m=>{try{portPost(m)}catch{}};
+ const untlError=m=>{const e=new Error(m); try{e.${UNTL_ERROR_FLAG}=true}catch{} return e};
  let seq=0;
  port.onmessage=({data:m})=>{const req=pending.get(m&&m.id); if(!req)return;pending.delete(m.id);
- if(typeof m.error==='string'){req.reject(new Error(m.error));return}
- if(req.run){let r;try{r=JSON.parse(m.bytes)}catch{req.reject(new Error('The server sent an unreadable reply.'));return}
+ if(typeof m.error==='string'){req.reject(untlError(m.error));return}
+ if(req.run){let r;try{r=JSON.parse(m.bytes)}catch{req.reject(untlError('The server sent an unreadable reply.'));return}
  current=r.state;req.resolve(r.output);return}
  current=req.next;req.resolve(current)};
  const send=(kind,bytes,req)=>{const id=++seq;pending.set(id,req);post({id,kind,bytes});
- later(()=>{if(pending.delete(id))req.reject(new Error(kind==='run'?'The server did not answer. Try again.':'Save timed out. Reload before editing.'))},20000)};
+ later(()=>{if(pending.delete(id))req.reject(untlError(kind==='run'?'The server did not answer. Try again.':'Save timed out. Reload before editing.'))},20000)};
  const save=next=>new Promise((resolve,reject)=>{
- if(server)throw Error('This app saves through its server action. Call await untl.run(input).');
+ if(server)throw untlError('This app saves through its server action. Call await untl.run(input).');
  const bytes=JSON.stringify(next);
- if(!next||typeof next!=='object'||Array.isArray(next)||!bytes||new TextEncoder().encode(bytes).length>${MAX_STATE})throw Error('Keep saved state under 256 KB.');
+ if(!next||typeof next!=='object'||Array.isArray(next)||!bytes||new TextEncoder().encode(bytes).length>${MAX_STATE})throw untlError('Keep saved state under 256 KB.');
  send('save',bytes,{resolve,reject,next:JSON.parse(bytes)});
  });
  const run=input=>new Promise((resolve,reject)=>{
- let bytes;try{bytes=JSON.stringify(input)}catch{throw Error('untl.run takes plain JSON.')}
- if(!input||typeof input!=='object'||Array.isArray(input)||!bytes||new TextEncoder().encode(bytes).length>${MAX_INPUT})throw Error('untl.run takes a plain object under 32 KB.');
+ let bytes;try{bytes=JSON.stringify(input)}catch{throw untlError('untl.run takes plain JSON.')}
+ if(!input||typeof input!=='object'||Array.isArray(input)||!bytes||new TextEncoder().encode(bytes).length>${MAX_INPUT})throw untlError('untl.run takes a plain object under 32 KB.');
  send('run',bytes,{resolve,reject,run:true});
  });
  Object.defineProperty(window,'untl',{value:Object.freeze({data:freeze(data),links:freeze(links),get state(){return current},server,save,run})});
@@ -73,7 +75,8 @@ function documentFor(
  note('error',message,{kind:kind,line:line});
  });
  window.addEventListener('unhandledrejection',e=>{
- let reason; try{const r=e&&e.reason; reason=r&&typeof r==='object'&&'message' in r?r.message:r}catch{}
+ if(!check||sent)return;
+ let reason; try{const r=e&&e.reason; if(r&&typeof r==='object'&&r.${UNTL_ERROR_FLAG}===true)return; reason=r&&typeof r==='object'&&'message' in r?r.message:r}catch{}
  const message=clip(reason,180)||'A promise failed with no handler.';
  post({error:message,line:0,kind:'Unhandled rejection',rejection:true});
  note('rejection',message,{});
@@ -294,7 +297,8 @@ function DocumentFrame({
               ? "The app sent data that is not JSON."
               : (err as Error).message;
           reply(message);
-          report(message);
+          // Untl bridge refusals during the first-seconds check are not app faults.
+          if (!checking.current) report(message);
         } finally {
           busy = false;
         }
