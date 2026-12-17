@@ -293,7 +293,7 @@ export function AssistantPanel({
       <div className="as-head">
         <div>
           <strong>{title}</strong>
-          <small>Answers from this app's records</small>
+          <small>Answers from this app's data</small>
         </div>
         {onClose && (
           <button
@@ -310,7 +310,7 @@ export function AssistantPanel({
         {messages.length === 0 && (
           <p className="as-empty">
             Ask about what is in this app. It answers only from this app's
-            records.
+            data.
           </p>
         )}
         {messages.map((message) =>
