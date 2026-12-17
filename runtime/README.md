@@ -43,3 +43,9 @@ Use direct IAM invocation for both operations below. The operator verifies the s
 Owner `read`, `access` and `close` return the global version and combined state with `assignments` and `history`. The 64,000-byte state limit applies to the entire archive, including metadata and history. Slot writes condition on the global version and can merge across unrelated writes without rerunning a reducer. Closing the app removes all projections and keeps the owner archive subject to the existing TTL.
 
 The operator can issue the private `purge` operation for a closed recovery copy. The runtime requires the original deadline and final revision, then clears the state with a conditional write. The remaining item metadata and lookup digest expire under the original TTL. A missing item is already clear. Guest HTTP routes cannot authorize this operation.
+
+## Stock count completion
+
+An assigned stock view must use the exact registered action. Deployment maps four approved columns into isolated inventory rows and checks whether the expected completed ledger fits the state limits. The participant response omits the expected column. QuickJS accepts one initial quantity and, only after a difference, one recount per row. The owner receives the full reconciliation table, including unresolved differences.
+
+The runtime derives one child ID from its parent. Its entries reference only the mismatched rows and their assignment IDs. A successful conditional write commits the final count, completion timestamp and closure together, removing the grant and projection snapshot. Concurrent saves for different assignments merge by re-evaluating completion against the latest state. Reassignment starts a fresh slot and preserves earlier submissions in the owner's history. Expiry and manual closure keep incomplete results without a completion timestamp.

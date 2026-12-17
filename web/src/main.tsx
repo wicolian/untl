@@ -208,6 +208,7 @@ function Workspace({
     seed?: string;
     reuse?: AppRun;
     sales?: boolean;
+    followUp?: boolean;
   }>({ key: 0 });
   const [fetchError, showError] = useState("");
   const reloadContext = useCallback(async () => {
@@ -222,9 +223,20 @@ function Workspace({
   useEffect(() => {
     void reloadContext().catch(() => {});
   }, [reloadContext, page]);
-  function studio(seed?: string, reuse?: AppRun, sales = false) {
+  function studio(
+    seed?: string,
+    reuse?: AppRun,
+    sales = false,
+    followUp = false,
+  ) {
     if (!seed) preserve("");
-    changeSession((prev) => ({ key: prev.key + 1, seed, reuse, sales }));
+    changeSession((prev) => ({
+      key: prev.key + 1,
+      seed,
+      reuse,
+      sales,
+      followUp,
+    }));
     go("create");
   }
   const custom = page.startsWith("app/") ? page.slice(4) : "";
@@ -714,6 +726,7 @@ function Workspace({
                 key={session.key}
                 context={extra}
                 seed={session.seed}
+                followUp={session.followUp}
                 sales={session.sales}
                 reuse={session.reuse}
                 config={config}
@@ -747,7 +760,7 @@ function Workspace({
               back={() => go("apps")}
               refresh={reloadContext}
               reuse={(app) => studio(undefined, app)}
-              onUse={(id) => studio(id)}
+              onUse={(id, again) => studio(id, undefined, false, again)}
             />
           ) : room ? (
             <Room

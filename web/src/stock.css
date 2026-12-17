@@ -1,0 +1,313 @@
+.stock-map {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.stock-setup select {
+  display: block;
+  font: inherit;
+  font-weight: 450;
+  margin-top: 6px;
+  width: 100%;
+  max-width: 100%;
+  background: var(--paper);
+  padding: 11px;
+  border-radius: 9px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.stock-setup .stock-map label {
+  margin: 0;
+  min-width: 0;
+}
+.stock-setup [role="alert"],
+.stock-counter [role="alert"] {
+  color: var(--danger);
+}
+.stock-counter {
+  background: var(--paper);
+  padding: clamp(12px, 3vw, 36px);
+  container-type: inline-size;
+  overflow: auto;
+  min-height: 420px;
+  color: var(--ink);
+}
+.stock-inner {
+  max-width: 460px;
+  margin: 0 auto;
+}
+.stock-heading,
+.stock-heading span,
+.stock-heading button,
+.stock-progress,
+.stock-counter small,
+.stock-step,
+.stock-step button,
+.stock-counter [data-slot="card-footer"] button,
+.stock-child,
+.stock-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stock-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: -0.015em;
+}
+.stock-heading button,
+.stock-filter button {
+  padding: 9px 13px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 40px;
+}
+.stock-heading button:hover,
+.stock-filter button:hover,
+.stock-step button:hover {
+  background: var(--well);
+}
+.stock-heading svg,
+.stock-counter small svg {
+  color: var(--accent);
+}
+.stock-progress {
+  margin: 14px 0 18px;
+  font-size: 12px;
+  color: var(--body);
+}
+.stock-progress progress {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  block-size: 5px;
+  overflow: hidden;
+  border-radius: 5px;
+  border: 0;
+  color: var(--accent);
+  background: var(--line);
+}
+.stock-progress progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.stock-progress progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.stock-progress progress::-moz-progress-bar {
+  background: var(--accent);
+}
+.stock-counter [data-slot="card"] {
+  background: var(--panel);
+  padding: 24px;
+  border: 1px solid var(--line);
+  box-shadow: var(--soft);
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+.stock-counter small,
+.stock-counter p,
+.stock-report p {
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.stock-counter [data-slot="card-title"] {
+  font-size: clamp(24px, 7cqw, 32px);
+  letter-spacing: -0.04em;
+  font-weight: 590;
+  line-height: 1.2;
+  margin: 10px 0 22px;
+}
+.stock-counter h3 {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+.stock-counter p {
+  margin: 8px 0;
+}
+.stock-step {
+  margin: 16px 0 20px;
+  gap: 10px;
+}
+.stock-step input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  height: 68px;
+  text-align: center;
+  font-size: clamp(21px, 7cqw, 32px);
+  line-height: 1.25;
+  color: var(--ink);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}
+.stock-step button {
+  width: 50px;
+  height: 52px;
+  justify-content: center;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  flex: none;
+}
+.stock-counter button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.stock-counter [data-slot="card-footer"] button {
+  width: 100%;
+  justify-content: center;
+  background: var(--btn);
+  color: var(--on);
+  min-height: 50px;
+  font-size: 15px;
+  border-radius: 11px;
+  padding: 10px;
+  font-weight: 540;
+}
+.stock-inner > small {
+  justify-content: center;
+  margin: 14px 0 0;
+  color: var(--quiet);
+}
+.stock-done {
+  text-align: center;
+  padding: 34px 0;
+}
+.stock-done svg {
+  color: var(--green);
+}
+.stock-done h2 {
+  margin: 12px 0 6px;
+  font-size: 22px;
+}
+.stock-report {
+  background: var(--panel);
+  border-radius: 14px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  margin: 18px 0;
+  min-width: 0;
+}
+.stock-report h2 {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: -0.035em;
+}
+.stock-report p {
+  margin: 7px 0;
+}
+.stock-report .stock-child {
+  color: var(--accent);
+}
+.stock-filter {
+  margin: 16px 0 12px;
+}
+.stock-filter button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: transparent;
+}
+.stock-report [data-slot="table-container"] {
+  overflow: auto;
+}
+.stock-report table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.stock-report th,
+.stock-report td {
+  text-align: right;
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.stock-report th {
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.stock-report :is(th, td):nth-child(-n + 2) {
+  text-align: left;
+}
+.stock-report td small {
+  display: block;
+  color: var(--quiet);
+  margin-top: 3px;
+}
+@container (max-width:390px) {
+  .stock-counter [data-slot="card"] {
+    padding: 17px;
+  }
+  .stock-step button {
+    width: 44px;
+  }
+  .stock-heading button {
+    min-height: 44px;
+  }
+}
+@media (max-width: 540px) {
+  .stock-report {
+    padding: 14px;
+  }
+  .stock-setup select {
+    font-size: 16px;
+  }
+  .stock-map {
+    grid-template-columns: 1fr;
+  }
+}
+.stock-next {
+  padding: 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  max-width: 610px;
+  margin: 14px 0;
+}
+.stock-next h3 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  font-weight: 540;
+}
+.stock-next .stock-filter {
+  flex-wrap: wrap;
+}
+.stock-next label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.stock-next input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 12px;
+}
+.stock-next p[role="alert"] {
+  color: var(--danger);
+}
+.stock-report .stock-heading {
+  justify-content: flex-start;
+}
+.stock-report .stock-heading h2 {
+  margin-right: auto;
+}

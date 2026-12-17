@@ -78,13 +78,16 @@ function dynamo(TableName) {
       }));
     },
 
-    async save(app, state, now) {
+    async save(app, state, now, finish=false) {
       try {
         await client.send(new UpdateItemCommand({
           TableName, Key: key(app.id),
           ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed) AND #v = :v',
-          UpdateExpression: 'SET #state = :state, #v = :next',
+          UpdateExpression: finish
+            ? 'SET #state = :state, #v = :next, #closed = :now REMOVE #grant, #snapshot'
+            : 'SET #state = :state, #v = :next',
           ExpressionAttributeNames: {
+            ...(finish ? {'#snapshot':'snapshot'} : {}),
             '#state': 'state', '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt', '#v': 'version',
           },
           ExpressionAttributeValues: marshall({

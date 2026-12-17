@@ -1,3 +1,12 @@
+import {
+  StockSetup,
+  StockReport,
+  stockHtml,
+  stockSpec,
+  stockServer,
+  stockRows,
+  stockFields,
+} from "./Stock";
 import { ArchiveControls, period } from "./Retention";
 import { siteOrigin } from "./CustomDomain";
 import { LayoutBinder, ExportLayout } from "./LayoutTransfer";
@@ -27,6 +36,7 @@ import {
   ArrowRight,
   ArrowLeft,
   Braces,
+  PackageCheck,
   Check,
   ChevronDown,
   ChevronRight,
@@ -478,6 +488,7 @@ type Props = {
   legacy: () => void;
   seed?: string;
   sales?: boolean;
+  followUp?: boolean;
   reuse?: AppRun;
   launch: (app: AppRun) => void;
 };
@@ -491,6 +502,7 @@ export function Studio({
   legacy,
   seed,
   sales,
+  followUp,
   reuse,
   launch,
 }: Props) {
@@ -543,8 +555,8 @@ export function Studio({
   );
   const [pending, pick] = useState(selection);
   const [modal, open] = useState<
-    "scope" | "publish" | "source" | "layout" | null
-  >(seed ? "scope" : null);
+    "scope" | "publish" | "source" | "layout" | "stock" | null
+  >(followUp ? "stock" : seed ? "scope" : null);
   const [error, fail] = useState(""),
     [busy, work] = useState("");
   const [deadline, until] = useState(local(Date.now() + 86400000));
@@ -701,7 +713,25 @@ export function Studio({
     }
   }, [draft]);
   // Only the data required by this version travels to the hosted app.
+  const stock = useMemo(() => {
+    try {
+      return draft && stockSpec(draft.html);
+    } catch {
+      return null;
+    }
+  }, [draft]);
   const launchSelection = useMemo(() => {
+    if (stock)
+      return selection
+        .filter((s) =>
+          context.datasets.some(
+            (d) => d.id === s.id && d.name === stock.source,
+          ),
+        )
+        .map((s) => ({
+          id: s.id,
+          fields: s.fields.filter((f) => stockFields(stock).includes(f)),
+        }));
     if (!layout) return selection;
     const source = context.datasets.find((d) => d.name === layout.source);
     return selection
@@ -710,7 +740,7 @@ export function Studio({
         id: s.id,
         fields: s.fields.filter((f) => layout.fields.includes(f)),
       }));
-  }, [selection, layout, context.datasets]);
+  }, [selection, layout, stock, context.datasets]);
   const hasData = context.runtime === "aws" && launchSelection.length > 0;
   const customDomain = hasData && !!access.plan && site;
   const address = site ? siteOrigin(embedHost) : hostOrigin(embedHost);
@@ -719,7 +749,7 @@ export function Studio({
     (access.valid &&
       (access.plan !== null
         ? (!site && !embedHost) || !!address
-        : allowPublic));
+        : !stock && allowPublic));
   const [trial, test] = useState<Candidate>();
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
@@ -920,6 +950,11 @@ export function Studio({
             <span className="studio-note">Reuse without generation</span>
           </div>
           <div className="starters">
+            <button disabled={!!busy} onClick={() => open("stock")}>
+              <PackageCheck size={20} />
+              <strong>Stock count</strong>
+              <span>Recount only the differences</span>
+            </button>
             {skills.map((s) => (
               <button
                 key={s.title}
@@ -1076,6 +1111,17 @@ export function Studio({
               onClick={() => {
                 fail("");
                 try {
+                  if (stock) {
+                    if (context.runtime !== "aws")
+                      throw Error(
+                        "Connect the cloud runtime before launching a count.",
+                      );
+                    if (draft.server?.trim() !== stockServer)
+                      throw Error(
+                        "Open Stock count again to restore its server action.",
+                      );
+                    stockRows(stock, snapshot);
+                  }
                   const spec = unpackSpec(draft.html);
                   if (spec) {
                     bindSpec(spec, snapshot);
@@ -1153,8 +1199,14 @@ export function Studio({
                   Undo change
                 </button>
               )}
-              {scopeBtn}
-              {providerBtn}
+              {stock ? (
+                <button className="studio-tool" onClick={() => open("stock")}>
+                  Map inventory
+                </button>
+              ) : (
+                scopeBtn
+              )}
+              {!stock && providerBtn}
               {layout && (
                 <label className="rg-theme">
                   Theme
@@ -1182,31 +1234,41 @@ export function Studio({
               )}
               <SaveSkill app={draft} refresh={refresh} />
             </div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void build();
-              }}
-            >
-              <input
-                aria-label="Request changes"
-                placeholder="Ask for a change…"
-                maxLength={4000}
-                value={revision}
-                onChange={(e) => edit(e.target.value)}
-                disabled={!!busy}
-              />
-              <button
-                className="u-primary"
-                disabled={!revision.trim() || !!busy}
-              >
-                {busy || "Revise"}
-              </button>
-            </form>
-            <small>
-              Revisions send the current code, schema and your change request to
-              the selected provider.
-            </small>
+            {stock ? (
+              <small>
+                This count uses the built-in rules. Reviewers see only assigned
+                items. Use Map inventory to change the data.
+              </small>
+            ) : (
+              <>
+                {" "}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void build();
+                  }}
+                >
+                  <input
+                    aria-label="Request changes"
+                    placeholder="Ask for a change…"
+                    maxLength={4000}
+                    value={revision}
+                    onChange={(e) => edit(e.target.value)}
+                    disabled={!!busy}
+                  />
+                  <button
+                    className="u-primary"
+                    disabled={!revision.trim() || !!busy}
+                  >
+                    {busy || "Revise"}
+                  </button>
+                </form>
+                <small>
+                  Revisions send the current code, schema and your change
+                  request to the selected provider.
+                </small>
+              </>
+            )}
           </div>
         </>
       )}
@@ -1263,7 +1325,7 @@ export function Studio({
           original={trial}
           config={config}
           provider={active}
-          canRepair={!layout && !needsKey}
+          canRepair={!layout && !stock && !needsKey}
           onBack={() => test(undefined)}
           launch={launch}
         />
@@ -1273,6 +1335,7 @@ export function Studio({
           <strong>{draft.title}</strong>
           {hasData && (
             <AccessEditor
+              stock={stock?.expected}
               context={context}
               selection={launchSelection}
               deadline={+new Date(deadline)}
@@ -1339,7 +1402,12 @@ export function Studio({
               )}
             </>
           )}
-          {hasData && access.plan ? (
+          {stock ? (
+            <p>
+              Each mismatch opens one recount. The last required entry closes
+              the app. At the deadline, unfinished items stay pending.
+            </p>
+          ) : hasData && access.plan ? (
             <p className="studio-note">
               Everyone gets the same app code. Keep private values in assigned
               fields and out of the code and title.
@@ -1451,6 +1519,29 @@ export function Studio({
                     : "Launch app")}
             </button>
           </div>
+        </Modal>
+      )}
+      {modal === "stock" && (
+        <Modal title="Stock count" close={() => open(null)}>
+          <StockSetup
+            datasets={context.datasets}
+            initial={selection[0]?.id}
+            connect={() => connect(prompt)}
+            use={(spec, id) => {
+              const scope = [{ id, fields: stockFields(spec) }];
+              acceptSnapshot(preview(context, scope), scope);
+              select(scope);
+              pick(scope);
+              setOutdated(false);
+              start({
+                title: "Stock count",
+                html: stockHtml(spec),
+                server: stockServer,
+                model: "Stock count",
+                tokens: 0,
+              });
+            }}
+          />
         </Modal>
       )}
       {modal === "layout" && (
@@ -1573,12 +1664,15 @@ export function Studio({
                   )
                     throw Error("Use a complete HTML document under 160 KB.");
                   // A skill file brings its own server action unless you typed one.
+                  const stockInput = stockSpec(input.html);
                   const spec = unpackSpec(input.html);
-                  const server = spec
-                    ? reviewAction(spec)
-                    : checkServer(
-                        serverCode.trim() ? serverCode : input.server,
-                      );
+                  const server = stockInput
+                    ? stockServer
+                    : spec
+                      ? reviewAction(spec)
+                      : checkServer(
+                          serverCode.trim() ? serverCode : input.server,
+                        );
                   acceptSnapshot(preview(context, selection), selection);
                   start({
                     title: input.title.slice(0, 100),
@@ -1646,7 +1740,7 @@ type RunProps = {
   back?: () => void;
   refresh?: () => Promise<void>;
   reuse?: (app: AppRun) => void;
-  onUse?: (id: string) => void;
+  onUse?: (id: string, again?: boolean) => void;
 };
 export function CustomApp({
   id,
@@ -1953,6 +2047,27 @@ export function CustomApp({
           </button>
         </p>
       )}
+      {!guest && app.accessPlan && Array.isArray(app.state.inventory) && (
+        <StockReport
+          app={app}
+          again={
+            onUse && refresh
+              ? async (id) => {
+                  await refresh();
+                  onUse(id, true);
+                }
+              : undefined
+          }
+          reuse={
+            tables.some((t) => t.name === "inventory")
+              ? () => {
+                  rename((app.title + " results").slice(0, 100));
+                  choose(tables.findIndex((t) => t.name === "inventory"));
+                }
+              : undefined
+          }
+        />
+      )}
       {!guest && app.accessPlan && <AccessManager app={app} reload={load} />}
       {!finished && !app.accessPlan && (
         <Frame
@@ -2163,7 +2278,7 @@ export function CustomApp({
                     description: "Saved results from " + app.title,
                     provider: "result",
                     origin: app.title,
-                    key: "",
+                    key: app.accessPlan && t.name === "inventory" ? "id" : "",
                     fields: Object.keys(t.rows[0]),
                     rows: t.rows,
                   });

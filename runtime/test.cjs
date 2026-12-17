@@ -509,3 +509,55 @@ test('only closed, version-matched archive cleanup clears a recovery copy', asyn
   assert.deepEqual((await run(read)).result.state,{});
   assert.equal((await run(http(share))).statusCode,410);
 });
+
+test('an assigned inventory job closes exactly once with one scoped recount and keeps partial results on timeout', async()=>{
+  const server=readFileSync(process.env.RUNTIME_TEST_ROOT+'/stock-action.js','utf8').trim();
+  const map={source:'Units',key:'sku',site:'warehouse',item:'product',expected:'units'};
+  const html='<!doctype html><html><body><script type="application/json" id="untl-stock-v1">'+JSON.stringify(map)+'</script></body></html>';
+  const plan={...assigned,html,server,assignments:[
+    {...east,data:{Units:[{sku:'P',warehouse:'Madurai',product:'Pen',units:12}]}},
+    {...west,data:{Units:[{sku:'B',warehouse:'Pune',product:'Book',units:'0'}]}}
+  ]};
+  const store=memoryStore();
+  const run=createHandler(store,()=>start);
+  const submit=(member,id,quantity,round=1,version=0)=>participant(member,'action',{input:{id,quantity,round},version});
+  assert.equal((await run({op:'deploy',app:{...plan,server:'function handle(){}'}})).status,400);
+  assert.equal((await run({op:'deploy',app:{...app,html,server}})).status,400);
+  const preview={op:'rehearse',app:plan,index:0,inputs:[{id:'P',quantity:10,round:1},{id:'P',quantity:11,round:2}]};
+  const first=await run(preview);
+  assert.equal(first.result.output.remaining,0);
+  assert.deepEqual(await run({...preview,expected:first.result.steps}),first);
+  assert.equal((await run({op:'deploy',app:plan})).ok,true);
+  const view=(await run(participant(alice))).result;
+  assert.deepEqual(view.data,{Inventory:[{id:'P',site:'Madurai',item:'Pen'}]});
+  for(const bad of [submit(alice,'B',0),submit(alice,'P',12,2),submit(alice,'P',-1)]){
+    assert.equal((await run(bad)).result.output.ok,false);
+  }
+  assert.equal((await run(read)).result.version,0);
+  const miss=await run(submit(alice,'P',10));
+  assert.equal(miss.result.output.recountNeeded,true);
+  const child=(await run(read)).result.state.recount;
+  assert.equal(child.parentId,id);
+  assert.deepEqual(child.items,[{id:'P',assignment:east.id,done:false}]);
+  assert.equal((await run(submit(alice,'P',10))).status,409);
+  const end=await Promise.all([run(submit(bob,'B',0)),run(submit(alice,'P',11,2,1))]);
+  assert.equal(end.filter(r=>r.result?.completed).length,1);
+  const saved=(await run(read)).result;
+  assert.equal(saved.closedAt,start);
+  assert.equal(saved.version,3);
+  assert.equal(saved.state.recount.id,child.id);
+  assert.equal(saved.state.recount.closedAt,start);
+  assert.deepEqual(saved.state.inventory.map(r=>[r.status,r.final,r.variance]),[['variance',11,-1],['matched',0,0]]);
+  assert.equal((await run(participant(alice))).status,410);
+  assert.deepEqual((await run(close)).result,saved);
+  assert.equal((await store.read(id)).snapshot,undefined);
+  let time=start;
+  const pending=createHandler(memoryStore(),()=>time);
+  await pending({op:'deploy',app:plan});
+  await pending(submit(bob,'B',0));
+  time=deadline;
+  assert.equal((await pending(submit(alice,'P',12))).status,410);
+  const partial=(await pending(close)).result;
+  assert.equal(partial.state.completedAt,undefined);
+  assert.deepEqual(partial.state.inventory.map(r=>r.status),['pending','matched']);
+});
