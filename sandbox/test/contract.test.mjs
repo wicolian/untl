@@ -85,6 +85,23 @@ test("refuses a bad command, extra fields, too many files and too many bytes", a
   }
 });
 
+test("a build cannot read files outside the project or run code from CSS", async () => {
+  const app = 'import "./x.css";\nexport default function App() {\n  return <p className="a">x</p>;\n}\n';
+  const env = await sandbox({
+    files: { "src/App.tsx": 'import env from "/proc/self/environ?raw";\nexport default function App() {\n  return <p>{env}</p>;\n}\n' },
+    command: "build",
+  });
+  assert.equal(env.exitCode, 1);
+  assert.equal(env.html, undefined);
+  assert.match(env.diagnostics[0].message, /Only files under src\/ and the installed packages/);
+  for (const css of ['@import "/etc/hostname";', '@import url(/etc/hostname);', '@plugin "./evil.ts";', '@config "../tailwind.js";']) {
+    const r = await sandbox({ files: { "src/x.css": css + "\n", "src/App.tsx": app }, command: "build" });
+    shape(r);
+    assert.equal(r.exitCode, 2, css);
+    assert.deepEqual([r.diagnostics[0].file, r.diagnostics[0].line], ["src/x.css", 1]);
+  }
+});
+
 test("a type error comes back with its file, line and column", async () => {
   const files = fixture("six-file");
   files["src/components/Summary.tsx"] = files["src/components/Summary.tsx"].replace(

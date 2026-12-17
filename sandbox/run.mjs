@@ -46,6 +46,36 @@ export function pathProblem(path) {
   return null;
 }
 
+// CSS can name other files and even load JavaScript at build time (@plugin, @config). The
+// agent's CSS may only import its own files under src/ and installed packages.
+const CSS_LOADS_CODE = /@(?:plugin|config)\b/i;
+const CSS_PATH = /@(import|reference|source)\s+(?:url\(\s*)?(?:(["'])([^"']*)\2|([^\s"');]+))/gi;
+
+/** Line and reason for the first refused CSS directive, or null. */
+export function cssProblem(path, text) {
+  const lineOf = (index) => text.slice(0, index).split("\n").length;
+  const code = CSS_LOADS_CODE.exec(text);
+  if (code) return { line: lineOf(code.index), message: "@plugin and @config are not allowed: they would run code during the build." };
+  for (const m of text.matchAll(CSS_PATH)) {
+    const target = m[3] ?? m[4];
+    let ok;
+    if (target.includes("\\")) ok = false;
+    else if (/^(?:not|inline)\b/.test(target) && m[4] !== undefined) ok = true;
+    else if (target.startsWith(".")) {
+      const parts = path.split("/").slice(0, -1);
+      for (const part of target.split("/")) {
+        if (part === "..") parts.pop();
+        else if (part !== "." && part !== "") parts.push(part);
+      }
+      ok = parts[0] === "src" && parts.length > 1;
+    } else {
+      ok = /^[@a-z0-9][\w@./-]*$/i.test(target) && !target.split("/").includes("..") && !/^[a-z]+:/i.test(target);
+    }
+    if (!ok) return { line: lineOf(m.index), message: `@${m[1]} may name only files under src/ or an installed package, not "${target}".` };
+  }
+  return null;
+}
+
 /** Checks a request. Returns { command, files, problems } with problems as diagnostics. */
 export function checkRequest(request) {
   const problems = [];
@@ -81,6 +111,10 @@ export function checkRequest(request) {
       continue;
     }
     total += Buffer.byteLength(files[path], "utf8");
+    if (path.endsWith(".css")) {
+      const css = cssProblem(path, files[path]);
+      if (css) problems.push({ file: path, line: css.line, col: 1, message: css.message });
+    }
   }
   if (total > LIMITS.totalBytes) fail("", `Send at most 2 MB of files in all; this request has ${total} bytes.`);
   return { command, files, problems };
@@ -156,11 +190,12 @@ function nativeTsc(templateDir) {
   return { file: process.execPath, args: [join(templateDir, "node_modules", "typescript", "bin", "tsc")] };
 }
 
-function run(file, args, { cwd, env, timeoutMs }) {
-  return new Promise((done) => {
+function start(file, args, { cwd, env, timeoutMs }) {
+  let child;
+  const done = new Promise((finish) => {
     let output = "";
     let timedOut = false;
-    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const keep = (chunk) => {
       output += chunk.toString("utf8");
       if (output.length > 400_000) output = output.slice(-200_000);
@@ -173,13 +208,14 @@ function run(file, args, { cwd, env, timeoutMs }) {
     }, Math.max(1, timeoutMs));
     child.on("error", (error) => {
       clearTimeout(timer);
-      done({ code: -1, output: output + String(error), timedOut });
+      finish({ code: -1, output: output + String(error), timedOut });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      done({ code: code ?? -1, output, timedOut });
+      finish({ code: code ?? -1, output, timedOut });
     });
   });
+  return { done, kill: () => child.kill("SIGKILL") };
 }
 
 function relativeTo(work, text, templateDir) {
@@ -262,10 +298,21 @@ export async function runSandbox(request, options = {}) {
     };
     const remaining = () => deadline - Date.now();
 
+    // A build runs the type check and the bundler side by side and keeps the bundle only when
+    // the type check passes, so its answer is the same as running them one after the other.
     const tsc = nativeTsc(templateDir);
-    const checked = await run(tsc.file, [...tsc.args, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"], { cwd: work, env, timeoutMs: remaining() });
+    const checking = start(tsc.file, [...tsc.args, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"], { cwd: work, env, timeoutMs: remaining() });
+    const bundling =
+      command === "build"
+        ? start(process.execPath, [join(templateDir, "node_modules", "vite", "bin", "vite.js"), "build", "--configLoader", "runner"], { cwd: work, env, timeoutMs: remaining() })
+        : null;
+    const checked = await checking.done;
     const tscOut = relativeTo(work, checked.output, templateDir);
     log += "$ tsc --noEmit\n" + (tscOut || "No type errors.\n");
+    if (checked.timedOut || checked.code !== 0) {
+      bundling?.kill();
+      await bundling?.done;
+    }
     if (checked.timedOut) return reply({ exitCode: 3, log: tail(log), error: "The type check ran out of time." });
     if (checked.code !== 0) {
       const diagnostics = parseTsc(tscOut);
@@ -274,9 +321,9 @@ export async function runSandbox(request, options = {}) {
         log: tail(log),
       });
     }
-    if (command === "typecheck") return reply({ ok: true, exitCode: 0, log: tail(log) });
+    if (!bundling) return reply({ ok: true, exitCode: 0, log: tail(log) });
 
-    const built = await run(process.execPath, [join(templateDir, "node_modules", "vite", "bin", "vite.js"), "build", "--configLoader", "runner"], { cwd: work, env, timeoutMs: remaining() });
+    const built = await bundling.done;
     const viteOut = relativeTo(work, built.output, templateDir);
     log += "\n$ vite build\n" + (viteOut || "Built.\n");
     if (built.timedOut) return reply({ exitCode: 3, log: tail(log), error: "The build ran out of time." });

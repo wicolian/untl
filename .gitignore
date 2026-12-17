@@ -26,3 +26,4 @@
 
 *.license
 __pycache__/
+/sandbox/template/dist/
