@@ -5,12 +5,24 @@ use std::{
     error::Error,
     fs::File,
     io::Read,
+    sync::atomic::{AtomicBool, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 const ISSUER: &[u8] = include_bytes!("../licensing/issuer.der");
 const MAX_FILE: u64 = 4096;
 const INVALID: &str = "Invalid Untl license. Install the original signed license file.";
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// True once the signed license file passed verification at startup.
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub(crate) fn mark_active_for_test() {
+    ACTIVE.store(true, Ordering::Relaxed);
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +47,7 @@ pub fn verify() -> Result<(), Box<dyn Error>> {
         .map_err(|_| INVALID)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     check(&text, ISSUER, now)?;
+    ACTIVE.store(true, Ordering::Relaxed);
     Ok(())
 }
 

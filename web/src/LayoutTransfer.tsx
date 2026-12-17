@@ -13,6 +13,7 @@ import {
   Table2,
   Columns2,
 } from "lucide-react";
+import { api } from "./api";
 import type { Dataset } from "./v2types";
 import type { Spec } from "./ui/manifest";
 import { parseLayout, bindLayout, type Layout } from "./ui/portable";
@@ -115,21 +116,41 @@ export function LayoutBinder({
   const [title, name] = useState("");
   const [fields, assign] = useState<string[]>([]);
   const [error, fail] = useState("");
+  const [checked, pass] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const [reading, wait] = useState(false);
   const source = datasets.find((d) => d.id === id);
   const review = layout?.blocks.includes("review");
-  function read(raw: string) {
+  async function admit(view: Layout) {
+    wait(true);
     try {
-      const view = parseLayout(JSON.parse(raw));
-      load(view);
+      const result = await api<{ layout: Layout; importAllowed: boolean }>(
+        "/api/templates/import",
+        { layout: view },
+      );
+      if (!result.importAllowed)
+        throw Error("This workspace cannot import templates.");
+      load(parseLayout(result.layout));
+      pass(true);
       fail("");
       paste("");
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  async function read(raw: string) {
+    let view: Layout;
+    try {
+      view = parseLayout(JSON.parse(raw));
     } catch {
       fail(
         "Choose an Untl layout JSON file. For an HTML skill, use the source editor instead.",
       );
+      return;
     }
+    await admit(view);
   }
   function apply() {
     if (!layout || !source) return;
@@ -163,11 +184,9 @@ export function LayoutBinder({
             }
             wait(true);
             try {
-              read(await selected.text());
+              await read(await selected.text());
             } catch {
               fail("The file could not be read. Choose it again.");
-            } finally {
-              wait(false);
             }
           }}
         />
@@ -195,9 +214,9 @@ export function LayoutBinder({
           <button
             className="studio-tool"
             disabled={reading || !text.trim()}
-            onClick={() => read(text)}
+            onClick={() => void read(text)}
           >
-            Read layout
+            {reading ? "Checking…" : "Read layout"}
           </button>
         </details>
         {alert}
@@ -208,7 +227,7 @@ export function LayoutBinder({
             disabled={reading}
             onClick={() => {
               fail("");
-              load(sample);
+              void admit(sample);
             }}
           >
             Try a review layout
@@ -232,6 +251,13 @@ export function LayoutBinder({
   return (
     <div className="lt-transfer">
       <Overview layout={layout} />
+      {checked && (
+        <p className="lt-checked">
+          Checked on the server: this template has no data or credentials, your
+          workspace can import it and the license is active. Public listings
+          stay off.
+        </p>
+      )}
       {choices ? (
         <>
           <label>
