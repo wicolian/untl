@@ -1761,6 +1761,9 @@ textarea::placeholder {
     gap: 0;
     padding-right: 0;
   }
+  .app-open {
+    flex: 1 1 100%;
+  }
   .app-actions {
     gap: 12px;
     padding: 0 8px 10px;
