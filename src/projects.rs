@@ -313,10 +313,6 @@ fn starter(title: &str) -> String {
     })
 }
 
-fn valid_project_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Create {
@@ -1197,9 +1193,4 @@ async fn bundle(
         bytes,
     )
         .into_response())
-}
-
-#[allow(dead_code)]
-fn _valid(id: &str) -> bool {
-    valid_project_id(id)
 }

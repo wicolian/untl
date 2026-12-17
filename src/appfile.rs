@@ -47,7 +47,7 @@ pub struct Parts {
 }
 
 fn bad(message: String) -> Error {
-    Error::bad(Box::leak(message.into_boxed_str()))
+    Error::bad_text(message)
 }
 
 fn colour(value: &Value, key: &str) -> Outcome<String> {
