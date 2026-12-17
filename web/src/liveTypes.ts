@@ -1,5 +1,5 @@
 import { parseAppFile } from "./appFile";
-export type StepOutputType = "text" | "number" | "yesno" | string[];
+export type StepOutputType = "text" | "long" | "number" | "yesno" | string[];
 
 export type StepDef = {
   name: string;
@@ -9,6 +9,8 @@ export type StepDef = {
   instruction: string;
   input: string[];
   output: Record<string, StepOutputType>;
+  /** Read tools the server runs just before the model call. */
+  use?: { tool: string; with: Record<string, string> }[];
 };
 
 export type RecordAi = {
@@ -19,6 +21,8 @@ export type RecordAi = {
   tokens?: number;
   ms?: number;
   forV?: string | number;
+  /** The commit a tool step read; an action posts only for it. */
+  head?: string;
 };
 
 export type LiveRecord = {
@@ -28,6 +32,8 @@ export type LiveRecord = {
   v: number;
   fields: Record<string, unknown>;
   ai?: Record<string, RecordAi>;
+  /** Results of write actions, by action name. */
+  done?: Record<string, { status: "running" | "done" | "failed"; at?: number; url?: string; error?: string }>;
 };
 
 export type RecordsAi = { used: number; limit: number; available: boolean };
@@ -49,6 +55,7 @@ export type RecordsReply = {
   steps?: StepDef[];
   ai?: { used?: number; limit?: number; available?: boolean };
   reports?: Record<string, StepReport>;
+  connections?: Record<string, { status: string; label: string }>;
 };
 
 export const MAX_RECORD_FIELDS = 40;
@@ -82,6 +89,7 @@ export function cleanSteps(value: unknown): StepDef[] {
     )) {
       if (
         type === "text" ||
+        type === "long" ||
         type === "number" ||
         type === "yesno" ||
         (Array.isArray(type) && type.every((v) => typeof v === "string"))
@@ -101,6 +109,9 @@ export function cleanSteps(value: unknown): StepDef[] {
       instruction: typeof item.instruction === "string" ? item.instruction : "",
       input: item.input as string[],
       output,
+      ...(Array.isArray(item.use) && item.use.length
+        ? { use: item.use as StepDef["use"] }
+        : {}),
     });
   }
   return out;
@@ -131,6 +142,7 @@ export const usesRecords = (html = "", steps: unknown[] = []) =>
 
 export function outputLabel(type: StepOutputType): string {
   if (type === "text") return "text";
+  if (type === "long") return "long text";
   if (type === "number") return "number";
   if (type === "yesno") return "yes or no";
   return "one of: " + type.join(", ");

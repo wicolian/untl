@@ -42,6 +42,8 @@ resource "aws_iam_role_policy" "studio" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:${local.operator}" },
+      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/github-app" },
       { Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Effect = "Allow", Resource = aws_dynamodb_table.studio.arn },
       { Action = ["dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"], Effect = "Allow", Resource = aws_dynamodb_table.retirements.arn },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.studio.arn}:*" },

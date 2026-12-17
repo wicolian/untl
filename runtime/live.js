@@ -7,7 +7,8 @@ const LIMITS = {
   records: 2000, recordBytes: 4096, appBytes: 3000000, page: 25,
   maxPages: 12, fields: 40, recordRate: 300, stepRate: 30, claimMs: 40000,
   aiDefault: 200, aiLimits: [50, 200, 1000], stepText: 600, allText: 3000,
-  stepBytes: 2048, allBytes: 6144,
+  stepBytes: 2048, allBytes: 6144, longText: 6000,
+  feeds: 3, uses: 3, actions: 4, everyMin: 60, everyMax: 3600, everyDefault: 300,
 };
 
 function fail(status, message, code) {
@@ -59,7 +60,7 @@ function validateFields(fields) {
 }
 
 function specFrom(value) {
-  if (value === 'text' || value === 'number' || value === 'yesno') return value;
+  if (value === 'text' || value === 'number' || value === 'yesno' || value === 'long') return value;
   if (!Array.isArray(value) || value.length === 0 || value.length > 12) return null;
   const out = [];
   for (const item of value) {
@@ -80,7 +81,7 @@ function validateSteps(value) {
     if (!isObject(item)) throw fail(400, 'Each AI step must be an object.');
     const keys = Object.keys(item);
     const allowed = ['name', 'label', 'kind', 'auto', 'instruction', 'input', 'output'];
-    if (keys.some(k => !allowed.includes(k))) throw fail(400, 'An AI step has an unknown field.');
+    if (keys.some(k => !allowed.includes(k) && k !== 'use')) throw fail(400, 'An AI step has an unknown field.');
     if (allowed.some(k => !Object.hasOwn(item, k))) throw fail(400, 'An AI step is missing a required field.');
     const { name, label, kind, auto, instruction, input, output } = item;
     if (!ident(name, 24)) throw fail(400, 'A step name must be lowercase letters, digits or underscores, starting with a letter.');
@@ -115,12 +116,136 @@ function validateSteps(value) {
     for (const key of outputKeys) {
       if (!ident(key, 24)) throw fail(400, 'Output field names must be lowercase letters, digits or underscores.');
       const spec = specFrom(output[key]);
-      if (!spec) throw fail(400, 'An output type must be text, number, yesno or a list of options.');
+      if (!spec) throw fail(400, 'An output type must be text, long, number, yesno or a list of options.');
       specs[key] = spec;
     }
-    steps.push({ name, label: label.trim(), kind, auto, instruction: instruction.trim(), input: inputs, output: specs });
+    const uses = validateUses(item.use, steps);
+    if (uses.length && kind !== 'record') throw fail(400, 'Only a record step can use tools.');
+    const step = { name, label: label.trim(), kind, auto, instruction: instruction.trim(), input: inputs, output: specs };
+    if (uses.length) step.use = uses;
+    steps.push(step);
   }
   return steps;
+}
+
+// Tools an app may use. Same table and rules as src/tools.rs.
+const TOOLS = {
+  'github.pulls': { kind: 'feed', params: [], gives: ['number', 'title', 'author', 'url', 'branch', 'draft', 'updated_at',
+    'head_sha', 'additions', 'deletions', 'changed_files', 'labels'] },
+  'github.issues': { kind: 'feed', params: [], gives: ['number', 'title', 'author', 'url', 'body', 'labels', 'updated_at'] },
+  'github.pull': { kind: 'read', params: ['number'] },
+  'notes.read': { kind: 'read', params: [] },
+  'list.rows': { kind: 'read', params: ['list'] },
+  'slack.messages': { kind: 'read', params: ['query'] },
+  'github.review': { kind: 'write', params: ['number', 'verdict', 'body'] },
+  'github.comment': { kind: 'write', params: ['number', 'body'] },
+  'slack.post': { kind: 'write', params: ['text'] },
+};
+
+function verdictWord(text) {
+  const t = String(text).trim().toLowerCase().replace(/[ -]/g, '_');
+  if (['approve', 'approved', 'lgtm'].includes(t)) return 'APPROVE';
+  if (['request_changes', 'changes_requested', 'changes'].includes(t)) return 'REQUEST_CHANGES';
+  if (t === 'comment') return 'COMMENT';
+  return null;
+}
+
+function validateWith(value, tool, steps) {
+  if (value === undefined || value === null) value = {};
+  if (!isObject(value)) throw fail(400, "A tool's with must be an object.");
+  const spec = TOOLS[tool];
+  const out = {};
+  for (const [param, text] of Object.entries(value)) {
+    if (!spec.params.includes(param)) throw fail(400, "A tool's with names a parameter the tool does not take.");
+    if (typeof text !== 'string') throw fail(400, 'A tool parameter must be a field name, step.output or =text.');
+    if (text.startsWith('=')) {
+      if ([...text].length > 201 || /[\u0000-\u001f\u007f]/.test(text)) throw fail(400, 'A fixed tool value must be at most 200 plain characters.');
+    } else if (text.includes('.')) {
+      const i = text.indexOf('.');
+      const earlier = steps.find(s => s.name === text.slice(0, i));
+      if (!earlier || !Object.hasOwn(earlier.output, text.slice(i + 1))) throw fail(400, 'A tool parameter reads a step output that does not exist.');
+    } else if (!fieldName(text)) {
+      throw fail(400, 'A tool parameter must be a field name, step.output or =text.');
+    }
+    out[param] = text;
+  }
+  if (spec.params.some(p => !Object.hasOwn(out, p))) throw fail(400, 'A tool is missing a parameter in with.');
+  if (out.number !== undefined && (out.number.startsWith('=') || out.number.includes('.')))
+    throw fail(400, 'A pull request number must come from a record field.');
+  if (out.verdict !== undefined) {
+    const v = out.verdict;
+    let ok = false;
+    if (v.startsWith('=')) ok = !!verdictWord(v.slice(1));
+    else if (v.includes('.')) {
+      const i = v.indexOf('.');
+      const o = steps.find(s => s.name === v.slice(0, i))?.output?.[v.slice(i + 1)];
+      ok = Array.isArray(o) && o.every(x => verdictWord(x));
+    }
+    if (!ok) throw fail(400, "A review verdict must be approve, request_changes or comment, fixed or from a step's list of options.");
+  }
+  return out;
+}
+
+function validateUses(value, steps) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw fail(400, "A step's use must be a list of at most 3 tools.");
+  if (value.length > LIMITS.uses) throw fail(400, 'A step can use at most 3 tools.');
+  const out = [];
+  for (const item of value) {
+    if (!isObject(item)) throw fail(400, 'Each tool a step uses must be an object.');
+    if (Object.keys(item).some(k => !['tool', 'with'].includes(k))) throw fail(400, 'A tool a step uses has an unknown field.');
+    if (TOOLS[item.tool]?.kind !== 'read') throw fail(400, 'A step can only use read tools: github.pull, notes.read, list.rows, slack.messages.');
+    const use = { tool: item.tool, with: validateWith(item.with, item.tool, steps) };
+    if (out.some(u => u.tool === use.tool && JSON.stringify(u.with) === JSON.stringify(use.with))) throw fail(400, 'A step uses the same tool twice.');
+    out.push(use);
+  }
+  return out;
+}
+
+function validateFeeds(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw fail(400, 'feeds must be a list of at most 3 feeds.');
+  if (value.length > LIMITS.feeds) throw fail(400, 'An app can have at most 3 feeds.');
+  const out = [];
+  for (const item of value) {
+    if (!isObject(item)) throw fail(400, 'Each feed must be an object.');
+    if (Object.keys(item).some(k => !['name', 'label', 'tool', 'with', 'key', 'every'].includes(k))) throw fail(400, 'A feed has an unknown field.');
+    if (!ident(item.name, 24)) throw fail(400, 'A feed name must be lowercase letters, digits or underscores.');
+    if (out.some(f => f.name === item.name)) throw fail(400, 'Feed names must be unique.');
+    if (typeof item.label !== 'string' || !item.label.trim() || [...item.label.trim()].length > 40) throw fail(400, 'A feed label must be 1 to 40 characters.');
+    const tool = TOOLS[item.tool];
+    if (tool?.kind !== 'feed') throw fail(400, 'A feed tool must be github.pulls or github.issues.');
+    validateWith(item.with, item.tool, []);
+    if (item.key !== undefined && item.key !== null && !tool.gives.includes(item.key)) throw fail(400, 'A feed key must be a field the feed gives, such as number.');
+    let every = LIMITS.everyDefault;
+    if (item.every !== undefined && item.every !== null) {
+      if (!Number.isInteger(item.every) || item.every < LIMITS.everyMin || item.every > LIMITS.everyMax) throw fail(400, "A feed's every must be 60 to 3600 seconds.");
+      every = item.every;
+    }
+    const feed = { name: item.name, label: item.label.trim(), tool: item.tool, with: {}, every };
+    if (item.key !== undefined && item.key !== null) feed.key = item.key;
+    out.push(feed);
+  }
+  return out;
+}
+
+function validateActions(value, steps) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw fail(400, 'actions must be a list of at most 4 actions.');
+  if (value.length > LIMITS.actions) throw fail(400, 'An app can have at most 4 actions.');
+  const out = [];
+  for (const item of value) {
+    if (!isObject(item)) throw fail(400, 'Each action must be an object.');
+    if (Object.keys(item).some(k => !['name', 'label', 'tool', 'with', 'mode'].includes(k))) throw fail(400, 'An action has an unknown field.');
+    if (!ident(item.name, 24)) throw fail(400, 'An action name must be lowercase letters, digits or underscores.');
+    if (out.some(a => a.name === item.name)) throw fail(400, 'Action names must be unique.');
+    if (typeof item.label !== 'string' || !item.label.trim() || [...item.label.trim()].length > 40) throw fail(400, 'An action label must be 1 to 40 characters.');
+    if (TOOLS[item.tool]?.kind !== 'write') throw fail(400, 'An action tool must be github.review, github.comment or slack.post.');
+    if (item.mode !== undefined && item.mode !== 'ask' && item.mode !== 'auto') throw fail(400, 'An action mode must be ask or auto.');
+    out.push({ name: item.name, label: item.label.trim(), tool: item.tool,
+      with: validateWith(item.with, item.tool, steps), mode: item.mode || 'ask' });
+  }
+  return out;
 }
 
 function stepsSummary(steps) {
@@ -167,6 +292,17 @@ function parseKnown(raw) {
     if (Number.isInteger(page) && page >= 0 && Number.isInteger(rev)) known[page] = rev;
   }
   return known;
+}
+
+// A step result. A tool step that read a pull request keeps the head commit it
+// reviewed, so an action can refuse to post once the pull request moved.
+function stepEntry(op, ok, tokens) {
+  const entry = ok
+    ? { status: 'done', output: op.output, model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV }
+    : { status: 'failed', error: op.error || 'The AI reply did not match the required fields.',
+        model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV };
+  if (ok && typeof op.head === 'string' && /^[0-9a-f]{40}$/.test(op.head)) entry.head = op.head;
+  return entry;
 }
 
 function emptyHead() {
@@ -359,6 +495,7 @@ function assistInput(records, steps, state, data, links) {
 
 module.exports = {
   LIMITS, fail, fieldName, isObject, validateFields, fieldBytes, validateSteps,
-  stepsSummary, stepInput, allInput, parseKnown, emptyHead, pageOf, recordId, seqOf,
+  TOOLS, verdictWord, validateUses, validateFeeds, validateActions,
+  stepsSummary, stepInput, allInput, parseKnown, emptyHead, stepEntry, pageOf, recordId, seqOf,
   ASSIST, validateAssistant, validateEmbed, assistantPublic, validateTurns, validateQuestion, assistInput,
 };

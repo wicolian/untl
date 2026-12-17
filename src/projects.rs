@@ -398,6 +398,7 @@ fn starter(title: &str) -> String {
         theme: None,
         assistant: None,
         embed: None,
+        ..Default::default()
     })
 }
 
@@ -833,6 +834,7 @@ async fn app_project(
             theme,
             assistant,
             embed,
+            ..Default::default()
         };
         let file = appfile::write(&parts);
         let (project_id, version) =
@@ -973,6 +975,7 @@ async fn release_app(
                     ));
                 }
             }
+            crate::hands::retool(conn, &ident, &parts.feeds, &parts.actions, &steps)?;
             let title = parts.title.clone();
             let html = guest;
             let new_snapshot = snap.to_string();
@@ -1014,6 +1017,9 @@ async fn release_app(
             }
         }
         crate::cloud::call_release(body).await?;
+        if crate::hands::push(&db, &target).await.is_err() {
+            eprintln!("App tool settings will be sent on the next change.");
+        }
         let version = input.version;
         let mark_project = project_id.clone();
         let mark_app = target.clone();

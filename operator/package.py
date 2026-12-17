@@ -10,6 +10,7 @@ with ZipFile(out/'operator.zip','w',compression=ZIP_DEFLATED) as bundle:
     bundle.write(root/'billing.js','billing.js')
     bundle.write(root/'builds.js','builds.js')
     bundle.write(root/'voice.js','voice.js')
+    bundle.write(root/'github.js','github.js')
     binary = root.parent/'target/aarch64-unknown-linux-musl/debug/untl'
     entry = ZipInfo('untl')
     entry.external_attr = 0o100755 << 16

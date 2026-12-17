@@ -1370,6 +1370,7 @@ mod tests {
             instruction: "Sort".into(),
             input: vec!["title".into(), "notes".into()],
             output: BTreeMap::new(),
+            uses: Vec::new(),
         }
     }
 

@@ -35,7 +35,7 @@ impl Default for Theme {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Parts {
     pub title: String,
     pub html: String,
@@ -45,6 +45,10 @@ pub struct Parts {
     pub theme: Option<Theme>,
     pub assistant: Option<crate::assist::Assistant>,
     pub embed: Option<Vec<String>>,
+    /// Feeds the host fills by itself. Null or an empty list means none.
+    pub feeds: Value,
+    /// Write actions. Null or an empty list means none.
+    pub actions: Value,
 }
 
 fn bad(message: String) -> Error {
@@ -224,6 +228,7 @@ pub fn parse(text: &str) -> Outcome<Parts> {
             theme: None,
             assistant: None,
             embed: None,
+            ..Parts::default()
         });
     };
     html = rest;
@@ -233,7 +238,7 @@ pub fn parse(text: &str) -> Outcome<Parts> {
             "The untl-app block must be a JSON object with untl and title.".into(),
         ));
     };
-    const ALLOWED: &str = "untl, title, theme, steps, aiLimit, assistant, embed";
+    const ALLOWED: &str = "untl, title, theme, steps, aiLimit, assistant, embed, feeds, actions";
     for key in map.keys() {
         if !ALLOWED.split(", ").any(|item| item == key) {
             return Err(bad(format!(
@@ -285,6 +290,7 @@ pub fn parse(text: &str) -> Outcome<Parts> {
     let assistant = crate::assist::parse_assistant(map.get("assistant"))?;
     let hosted = crate::cloud::origin().is_some();
     let embed = crate::assist::parse_embed(map.get("embed"), hosted)?;
+    let (feeds, actions) = crate::tools::canonical(map.get("feeds"), map.get("actions"), &steps)?;
     Ok(Parts {
         title,
         html,
@@ -294,6 +300,8 @@ pub fn parse(text: &str) -> Outcome<Parts> {
         theme,
         assistant,
         embed,
+        feeds,
+        actions,
     })
 }
 
@@ -369,6 +377,12 @@ pub fn write(parts: &Parts) -> String {
     }
     if let Some(origins) = &parts.embed {
         settings.insert("embed".into(), json!({"origins": origins}));
+    }
+    // Old files stay byte for byte: the new keys appear only when used.
+    for (key, value) in [("feeds", &parts.feeds), ("actions", &parts.actions)] {
+        if value.as_array().is_some_and(|items| !items.is_empty()) {
+            settings.insert(key.into(), value.clone());
+        }
     }
     let pretty = serde_json::to_string_pretty(&Value::Object(settings))
         .unwrap_or_else(|_| "{}".into())

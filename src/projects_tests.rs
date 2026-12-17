@@ -121,6 +121,7 @@ fn sample_file(title: &str, body: &str) -> String {
         }),
         assistant: None,
         embed: None,
+        ..Default::default()
     })
 }
 
@@ -356,6 +357,7 @@ async fn release_keeps_records_and_refuses_a_changed_server_action() {
         theme: None,
         assistant: None,
         embed: None,
+        ..Default::default()
     });
     let added = ok(
         &f.app,
@@ -417,6 +419,7 @@ async fn guests_never_receive_private_settings_on_launch_or_release() {
                 actions: false,
             }),
             embed: Some(vec![embed.into()]),
+            ..Default::default()
         })
     }
     let step_secret = "SECRET_STEP_INSTRUCTION";
