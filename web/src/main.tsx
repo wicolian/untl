@@ -55,6 +55,7 @@ import Standins from "./Standins";
 import AgentAccess from "./AgentAccess";
 import Slack from "./Slack";
 import { Studio, CustomList, CustomApp, Providers } from "./Studio";
+import ResultsReport from "./ResultsReport";
 import Nexus, { receiptLine } from "./Nexus";
 import type { WorkspaceData, ProviderConfig, AppRun, Receipt } from "./v2types";
 
@@ -242,6 +243,7 @@ function Workspace({
     go("create");
   }
   const custom = page.startsWith("app/") ? page.slice(4) : "";
+  const report = page.startsWith("report/") ? page.slice(7) : "";
   const recent = [
     ...runs.map((r) => ({
       id: r.id,
@@ -523,7 +525,9 @@ function Workspace({
           ? "Nexus"
           : page === "new"
           ? "Guided workflows"
-          : custom
+          : report
+            ? "Results report"
+            : custom
             ? "App details"
             : page === "sources"
               ? "Sources"
@@ -562,7 +566,7 @@ function Workspace({
         </button>
         <nav>
           <button
-            className={page === "apps" || custom || room ? "active" : ""}
+            className={page === "apps" || custom || report || room ? "active" : ""}
             onClick={() => go("apps")}
           >
             <LayoutGrid />
@@ -792,6 +796,14 @@ function Workspace({
             ) : (
               <p>Opening connections…</p>
             )
+          ) : report ? (
+            <ResultsReport
+              key={report}
+              id={report}
+              back={() => go("app/" + report)}
+              nexusEnabled={!!extra?.enabled}
+              onAddKey={() => showSettings(true)}
+            />
           ) : custom ? (
             <CustomApp
               key={custom}
