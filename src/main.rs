@@ -5,6 +5,7 @@ mod appfile;
 mod apps;
 mod assist;
 mod autofix;
+mod builder;
 mod assignments;
 mod checks;
 mod cloud;
@@ -51,7 +52,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--assist") {
         return assist::stdin_mode().await;
     }
+    if std::env::args().nth(1).as_deref() == Some("--build") {
+        return builder::hosted::build().await;
+    }
     license::verify()?;
+    if std::env::args().nth(1).as_deref() == Some("--build-save") {
+        return builder::hosted::save().await;
+    }
     if std::env::args().nth(1).as_deref() == Some("--retire") {
         return hosted::retire().await;
     }

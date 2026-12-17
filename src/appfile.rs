@@ -346,6 +346,15 @@ fn insert_before_body_end(html: &str, block: &str) -> String {
     format!("{html}{block}")
 }
 
+/// A page with the given settings block, not yet checked. `parse` checks it.
+pub fn with_settings(html: &str, settings: &Value) -> String {
+    let pretty = serde_json::to_string_pretty(settings)
+        .unwrap_or_else(|_| "{}".into())
+        .replace("</script", "<\\/script")
+        .replace("</SCRIPT", "<\\/SCRIPT");
+    insert_after_head(html, &format!("{APP_OPEN}\n{pretty}\n</script>"))
+}
+
 pub fn write(parts: &Parts) -> String {
     let mut settings = Map::new();
     settings.insert("untl".into(), json!(1));

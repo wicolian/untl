@@ -457,7 +457,7 @@ fn document_problem(doc: &str, server: &str, returned_server: bool) -> Option<St
     None
 }
 
-fn aggregate_receipt(
+pub(crate) fn aggregate_receipt(
     source: &str,
     provider: &str,
     kind: &str,
@@ -705,7 +705,7 @@ fn chat_body(
     body
 }
 
-fn status_message(status: u16) -> &'static str {
+pub(crate) fn status_message(status: u16) -> &'static str {
     match status {
         401 | 403 => "The provider denied access. Check the key and model permissions.",
         402 => "The provider needs billing credit. Check its balance or switch models.",

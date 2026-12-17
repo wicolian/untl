@@ -39,6 +39,8 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     add_column(conn, "custom_apps", "release", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(conn, "custom_apps", "project", "TEXT")?;
     add_column(conn, "projects", "live", "INTEGER NOT NULL DEFAULT 0")?;
+    // The React project behind a built page. Missing for one-page apps.
+    add_column(conn, "project_versions", "source", "TEXT")?;
     Ok(())
 }
 
@@ -182,11 +184,76 @@ pub(crate) fn insert_version(
     author: &str,
     now: i64,
 ) -> Outcome<Value> {
+    insert_built(conn, project, file, None, message, author, now)
+}
+
+/// The latest source, as long as the page was not edited by hand since.
+fn carried_source(conn: &Connection, project: &str, file: &str) -> Outcome<Option<String>> {
+    let last: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT file,source FROM project_versions WHERE project=?1 ORDER BY n DESC LIMIT 1",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((old, Some(source))) = last else {
+        return Ok(None);
+    };
+    if old.is_empty() {
+        return Ok(None);
+    }
+    let (old, new) = (appfile::parse(&old)?, appfile::parse(file)?);
+    if crate::builder::page(&old.html) != crate::builder::page(&new.html) {
+        return Ok(None);
+    }
+    Ok(crate::builder::with_new_settings(&source, &new))
+}
+
+/// Keep the sources of an old version and drop its built page. It is built
+/// again when somebody opens or restores it.
+fn thin(conn: &Connection, project: Option<&str>, owner: i64) -> Outcome<Option<i64>> {
+    let row: Option<(String, i64, i64, i64)> = conn
+        .query_row(
+            "SELECT v.project,v.n,v.size,LENGTH(CAST(v.source AS BLOB)) FROM project_versions v JOIN projects p ON p.id=v.project
+             WHERE p.owner=?1 AND (?2 IS NULL OR v.project=?2) AND v.released=0 AND v.source IS NOT NULL AND v.file<>''
+               AND v.n < (SELECT MAX(n) FROM project_versions WHERE project=v.project)
+             ORDER BY v.at ASC, v.rowid ASC LIMIT 1",
+            params![owner, project],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((id, n, size, kept)) = row else {
+        return Ok(None);
+    };
+    conn.execute(
+        "UPDATE project_versions SET file='',size=?1 WHERE project=?2 AND n=?3",
+        params![kept, id, n],
+    )?;
+    conn.execute(
+        "UPDATE projects SET bytes=MAX(0,bytes-?1) WHERE id=?2",
+        params![size - kept, id],
+    )?;
+    Ok(Some(size - kept))
+}
+
+pub(crate) fn insert_built(
+    conn: &Connection,
+    project: &str,
+    file: &str,
+    source: Option<&str>,
+    message: &str,
+    author: &str,
+    now: i64,
+) -> Outcome<Value> {
     let parts = appfile::parse(file)?;
     let normalized = appfile::write(&parts);
     if normalized.len() > appfile::MAX_FILE_BYTES {
         return Err(Error::bad("The app file is over 345 KB."));
     }
+    let source = match source {
+        Some(source) => Some(source.to_owned()),
+        None => carried_source(conn, project, &normalized)?,
+    };
     let last: Option<(i64, String)> = conn
         .query_row(
             "SELECT n,id FROM project_versions WHERE project=?1 ORDER BY n DESC LIMIT 1",
@@ -199,7 +266,7 @@ pub(crate) fn insert_version(
         None => (1, String::new()),
     };
     let id = hash_version(&parent, &normalized);
-    let size = normalized.len() as i64;
+    let size = (normalized.len() + source.as_deref().map_or(0, str::len)) as i64;
     let owner: i64 = conn.query_row(
         "SELECT owner FROM projects WHERE id=?1",
         [project],
@@ -213,6 +280,10 @@ pub(crate) fn insert_version(
         |r| r.get(0),
     )?;
     while total + size > MAX_OWNER_BYTES {
+        if let Some(saved) = thin(conn, None, owner)? {
+            total -= saved;
+            continue;
+        }
         let oldest: Option<(String, i64, i64)> = conn
             .query_row(
                 "SELECT v.project,v.n,v.size FROM project_versions v JOIN projects p ON p.id=v.project
@@ -239,9 +310,9 @@ pub(crate) fn insert_version(
         total -= old_size;
     }
     conn.execute(
-        "INSERT INTO project_versions(project,n,id,parent,message,author,at,size,released,file)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9)",
-        params![project, n, id, parent, message, author, now, size, normalized],
+        "INSERT INTO project_versions(project,n,id,parent,message,author,at,size,released,file,source)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?10)",
+        params![project, n, id, parent, message, author, now, size, normalized, source],
     )?;
     let mut bytes: i64 = conn.query_row(
         "SELECT COALESCE(SUM(size),0) FROM project_versions WHERE project=?1",
@@ -254,6 +325,12 @@ pub(crate) fn insert_version(
         |r| r.get(0),
     )?;
     while count > MAX_VERSIONS || bytes > MAX_PROJECT_BYTES {
+        if count <= MAX_VERSIONS
+            && let Some(saved) = thin(conn, Some(project), owner)?
+        {
+            bytes -= saved;
+            continue;
+        }
         let oldest: Option<(i64, i64)> = conn
             .query_row(
                 "SELECT n,size FROM project_versions WHERE project=?1 AND released=0 AND n<?2 ORDER BY n ASC LIMIT 1",
@@ -372,6 +449,20 @@ pub(crate) fn new_project(
     author: &str,
     now: i64,
 ) -> Outcome<(String, Value)> {
+    new_built(conn, user, title, file, None, message, author, now)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn new_built(
+    conn: &Connection,
+    user: i64,
+    title: &str,
+    file: &str,
+    source: Option<&str>,
+    message: &str,
+    author: &str,
+    now: i64,
+) -> Outcome<(String, Value)> {
     // Validate before creating the row so a bad file never leaves an empty project.
     appfile::parse(file)?;
     // Keep at most 10 projects that never became an app; drop the oldest.
@@ -400,7 +491,7 @@ pub(crate) fn new_project(
         "INSERT INTO projects(id,owner,title,created,updated) VALUES(?1,?2,?3,?4,?4)",
         params![id, user, title, now],
     )?;
-    let version = insert_version(conn, &id, file, message, author, now)?;
+    let version = insert_built(conn, &id, file, source, message, author, now)?;
     Ok((id, version))
 }
 
@@ -499,12 +590,13 @@ async fn version_file(
     h: HeaderMap,
     Path((id, n)): Path<(String, i64)>,
 ) -> Outcome<Json<Value>> {
+    fill(&db, &h, &id, n).await?;
     db.transact(move |conn, _| {
         let user = owner(conn, &h)?;
         project_row(conn, user, &id)?;
         let row = conn
             .query_row(
-                "SELECT n,id,parent,message,author,at,size,released,file FROM project_versions WHERE project=?1 AND n=?2",
+                "SELECT n,id,parent,message,author,at,size,released,file,source FROM project_versions WHERE project=?1 AND n=?2",
                 params![id, n],
                 |r| {
                     Ok(json!({
@@ -517,6 +609,8 @@ async fn version_file(
                         "size": r.get::<_, i64>(6)?,
                         "released": r.get::<_, i64>(7)? != 0,
                         "file": r.get::<_, String>(8)?,
+                        "source": r.get::<_, Option<String>>(9)?
+                            .and_then(|s| serde_json::from_str::<Value>(&s).ok()),
                     }))
                 },
             )
@@ -541,21 +635,58 @@ async fn restore(
     Path(id): Path<String>,
     Json(input): Json<Restore>,
 ) -> Outcome<Json<Value>> {
+    fill(&db, &h, &id, input.n).await?;
     db.transact(move |conn, now| {
         let user = owner(conn, &h)?;
         project_row(conn, user, &id)?;
-        let file: String = conn
+        let (file, source): (String, Option<String>) = conn
             .query_row(
-                "SELECT file FROM project_versions WHERE project=?1 AND n=?2",
+                "SELECT file,source FROM project_versions WHERE project=?1 AND n=?2",
                 params![id, input.n],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
             .ok_or_else(Error::missing)?;
         let fallback = format!("Restored version {}", input.n);
         let message = clean_message(input.message.as_deref().unwrap_or(""), &fallback)?;
-        let version = insert_version(conn, &id, &file, &message, "You", now)?;
+        let version = insert_built(conn, &id, &file, source.as_deref(), &message, "You", now)?;
         Ok(Json(json!({"project": project_row(conn, user, &id)?, "version": version})))
+    })
+    .await
+}
+
+/// Build the page of an old version again when only its sources were kept.
+async fn fill(db: &Database, h: &HeaderMap, id: &str, n: i64) -> Outcome<()> {
+    let (h, project) = (h.clone(), id.to_owned());
+    let source: Option<String> = db
+        .transact(move |conn, _| {
+            let user = owner(conn, &h)?;
+            project_row(conn, user, &project)?;
+            Ok(conn
+                .query_row(
+                    "SELECT source FROM project_versions WHERE project=?1 AND n=?2 AND file=''",
+                    params![project, n],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten())
+        })
+        .await?;
+    let Some(source) = source else {
+        return Ok(());
+    };
+    let file = crate::builder::rebuild(&source).await?;
+    let project = id.to_owned();
+    db.transact(move |conn, _| {
+        let grown = file.len() as i64;
+        if conn.execute(
+            "UPDATE project_versions SET file=?1,size=size+?2 WHERE project=?3 AND n=?4 AND file=''",
+            params![file, grown, project, n],
+        )? == 1
+        {
+            conn.execute("UPDATE projects SET bytes=bytes+?1 WHERE id=?2", params![grown, project])?;
+        }
+        Ok(())
     })
     .await
 }
@@ -738,6 +869,7 @@ async fn release_app(
         let h = h.clone();
         move |conn, _| owner(conn, &h)
     }).await?;
+    fill(&db, &h, &input.project, input.version).await?;
     crate::cloud::sync(&db, user, &id, false).await?;
     let ident = id.clone();
     let target = id.clone();
@@ -1145,7 +1277,9 @@ async fn bundle(
             let user = owner(conn, &h)?;
             let project = project_row(conn, user, &id)?;
             let mut stmt = conn.prepare(
-                "SELECT n,id,message,author,at,file FROM project_versions WHERE project=?1 ORDER BY n ASC",
+                "SELECT n,id,message,author,at,
+                    CASE WHEN file='' THEN '<!-- Only the sources of this version are kept. Restore it in Untl to build the page again. -->' ELSE file END
+                 FROM project_versions WHERE project=?1 ORDER BY n ASC",
             )?;
             let rows = stmt
                 .query_map([&id], |r| {
