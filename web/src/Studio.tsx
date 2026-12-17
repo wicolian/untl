@@ -100,6 +100,7 @@ import type {
 } from "./v2types";
 import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
+import { readyMade } from "./skills/readyMade";
 import cleanup from "./starters/cleanup.html?raw";
 import cleanupServer from "./starters/cleanup-server.js?raw";
 import booking from "./starters/booking.html?raw";
@@ -1588,6 +1589,52 @@ export function Studio({
               <span>Review, check-in and awards</span>
             </button>
           </div>
+          <section className="studio-saved">
+            <h3>Ready-made apps</h3>
+            <div className="u-row">
+              <span className="studio-note">
+                Eight ready-made jobs with fictional sample data. Open one with
+                no model call.
+              </span>
+            </div>
+            <div className="starters">
+              {readyMade.map((s) => (
+                <button
+                  key={s.title}
+                  disabled={!!busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    work("Opening ready-made app…");
+                    fail("");
+                    try {
+                      const html = await s.load();
+                      acceptSnapshot(preview(context, selection), selection);
+                      start(
+                        {
+                          title: s.title,
+                          html,
+                          model: "Ready-made skill",
+                          tokens: 0,
+                        },
+                        "Ready-made skill",
+                      );
+                    } catch (e) {
+                      fail(
+                        (e as Error)?.message ||
+                          "Could not open this ready-made app. Try again.",
+                      );
+                    } finally {
+                      work("");
+                    }
+                  }}
+                >
+                  <s.icon size={20} />
+                  <strong>{s.title}</strong>
+                  <span>{s.detail}</span>
+                </button>
+              ))}
+            </div>
+          </section>
           {context.skills.length > 0 && (
             <section className="studio-saved">
               <h3>My skills</h3>
