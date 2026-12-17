@@ -1,7 +1,8 @@
 "use strict";
 // Hosted plan tiers, monthly compute quotas and spend controls. Off unless
 // UNTL_BILLING=1 is set on the operator. Checkout runs in Stripe TEST mode
-// only: live keys and livemode responses are refused.
+// only: live keys and livemode responses are refused. Example tiers for the
+// test flow, not published prices.
 
 const PLANS = Object.freeze({
   free: Object.freeze({
