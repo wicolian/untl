@@ -173,6 +173,7 @@ Object.assign(definitions, {
     },
   ],
 });
+const journalTools = new Set(Object.keys(definitions).map((k) => 'untl_' + k));
 const selection = {
   type: 'array',
   maxItems: 8,
@@ -510,7 +511,7 @@ export async function serve(
   { inbox = false, journal = false, studio = false } = {},
 ) {
   const registered = journal
-    ? tools
+    ? tools.filter((t) => journalTools.has(t.name))
     : tools.filter(
         (t) =>
           originalTools.has(t.name) ||

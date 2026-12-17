@@ -527,6 +527,11 @@ async function route(event) {
     !/^\/api\/(?:standins|agent\/apps|agent\/drafts)(?:\/|$)/.test(route)
   )
     return error(403, "Stand-in or agent draft access only.");
+  if (
+    !agent &&
+    /^\/api\/agent\/(?:apps|drafts)(?:\/|$)/.test(route)
+  )
+    return error(401, "Agent token required.");
   const product = event.headers?.authorization?.match(
     /^Bearer (untlview_[a-f0-9]{64})$/,
   )?.[1];

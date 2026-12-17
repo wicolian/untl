@@ -276,4 +276,8 @@ test('studio mode adds app drafting tools without launch or admin tools', async 
   assert.equal(JSON.stringify(replies).includes('fixture-draft-token'), false);
   const plain = await exchange([{ id: 1, method: 'tools/list' }]);
   assert.equal(plain[0].result.tools.length, 6);
+  const journal = await exchange([{ id: 1, method: 'tools/list' }], { journal: true });
+  const journalNames = journal[0].result.tools.map((tool) => tool.name);
+  assert.ok(!journalNames.includes('untl_draft'));
+  assert.ok(journalNames.includes('untl_checkpoint'));
 });

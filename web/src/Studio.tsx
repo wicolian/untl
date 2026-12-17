@@ -608,6 +608,7 @@ export function Studio({
   const [code, setCode] = useState("");
   const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
+  const [removingDraft, setRemovingDraft] = useState("");
   const [outdated, setOutdated] = useState(false);
   const [translating, translateMenu] = useState(false);
   const translateRef = useRef<HTMLDivElement>(null);
@@ -705,8 +706,8 @@ export function Studio({
       fail((e as Error).message);
     }
   }
-  function start(s: Sketch) {
-    remember(draft);
+  function start(s: Sketch, keepPrevious = true) {
+    remember(keepPrevious ? draft : null);
     clearFault();
     update(s);
     reset((x) => x + 1);
@@ -735,17 +736,22 @@ export function Studio({
           s.fields.every((f) => source.fields.includes(f))
         );
       });
-      acceptSnapshot(preview(context, wanted), wanted);
+      const snap = preview(context, wanted);
+      const server = checkServer(saved.server);
+      acceptSnapshot(snap, wanted);
       select(wanted);
-      start({
-        title: saved.title,
-        html: saved.html,
-        server: checkServer(saved.server),
-        model: "Drafted by an agent",
-        tokens: 0,
-        receipt: saved.receipt,
-        agentDraftId: saved.id,
-      });
+      start(
+        {
+          title: saved.title,
+          html: saved.html,
+          server,
+          model: "Drafted by an agent",
+          tokens: 0,
+          receipt: saved.receipt,
+          agentDraftId: saved.id,
+        },
+        false,
+      );
       edit("");
     } catch (e) {
       fail((e as Error).message);
@@ -802,6 +808,9 @@ export function Studio({
       acceptSnapshot(snap, selection);
       start({
         ...response,
+        ...(draft?.agentDraftId
+          ? { agentDraftId: draft.agentDraftId }
+          : {}),
         server: checkServer(response.server ?? draft?.server ?? ""),
       });
       edit("");
@@ -1111,6 +1120,39 @@ export function Studio({
                     <span>{d.title}</span>
                     <ArrowRight size={15} />
                   </button>
+                  {removingDraft === d.id ? (
+                    <>
+                      <button
+                        className="u-link"
+                        onClick={async () => {
+                          try {
+                            await api(
+                              "/api/agent-drafts/" + d.id + "/remove",
+                              {},
+                            );
+                            setRemovingDraft("");
+                            await refresh();
+                          } catch (e) {
+                            fail((e as Error).message);
+                          }
+                        }}
+                      >
+                        Remove draft
+                      </button>
+                      <button onClick={() => setRemovingDraft("")}>
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="u-icon"
+                      title="Remove draft"
+                      aria-label={"Remove draft " + d.title}
+                      onClick={() => setRemovingDraft(d.id)}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                 </div>
               ))}
             </section>
@@ -1922,6 +1964,9 @@ export function Studio({
                     title: input.title.slice(0, 100),
                     html: input.html.trim(),
                     server,
+                    ...(draft?.agentDraftId
+                      ? { agentDraftId: draft.agentDraftId }
+                      : {}),
                     model: "Local skill",
                     tokens: 0,
                   });

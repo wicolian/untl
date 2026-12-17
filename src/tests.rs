@@ -1102,4 +1102,57 @@ async fn agent_drafts_need_the_separate_permission_and_never_reach_launch() {
         .0,
         404
     );
+    // The owner can remove a waiting draft; another owner and the agent token cannot.
+    let spare = "e".repeat(64);
+    let spare_id = spare.clone();
+    fx.db.transact(move |conn, now| {
+        conn.execute(
+            "INSERT INTO agent_drafts(id,owner,title,html,server,selection,receipt,created)
+             VALUES(?1,?2,?3,?4,'','[]',NULL,?5)",
+            rusqlite::params![spare_id, owner_id, "Spare", html, now],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        call(
+            app,
+            &other,
+            &format!("/api/agent-drafts/{spare}/remove"),
+            json!({})
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        bearer(
+            app,
+            token,
+            &format!("/api/agent-drafts/{spare}/remove"),
+            json!({})
+        )
+        .await
+        .0,
+        401
+    );
+    ok(
+        app,
+        &owner,
+        &format!("/api/agent-drafts/{spare}/remove"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        call(
+            app,
+            &owner,
+            &format!("/api/agent-drafts/{spare}"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
 }

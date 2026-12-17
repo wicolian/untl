@@ -14,7 +14,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::HeaderMap,
-    routing::get,
+    routing::{get, post},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -44,6 +44,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/agent/drafts/{id}", get(read_draft))
         .route("/api/agent/apps/{id}/results", get(app_results))
         .route("/api/agent-drafts/{id}", get(owner_draft))
+        .route("/api/agent-drafts/{id}/remove", post(remove_draft))
 }
 
 #[derive(Deserialize)]
@@ -157,6 +158,16 @@ async fn draft(
     let id = token();
     let saved = db
         .transact(move |conn, now| {
+            let count: i64 = conn.query_row(
+                "SELECT count(*) FROM agent_drafts WHERE owner=?",
+                [user],
+                |r| r.get(0),
+            )?;
+            if count >= MAX_DRAFTS {
+                return Err(Error::conflict(
+                    "Delete an older agent draft in Studio before drafting another.",
+                ));
+            }
             conn.execute(
                 "INSERT INTO agent_drafts(id, owner, title, html, server, selection, receipt, created)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -170,11 +181,6 @@ async fn draft(
                     receipt_text,
                     now
                 ],
-            )?;
-            conn.execute(
-                "DELETE FROM agent_drafts WHERE owner=?1 AND id NOT IN
-                 (SELECT id FROM agent_drafts WHERE owner=?1 ORDER BY created DESC, rowid DESC LIMIT ?2)",
-                params![user, MAX_DRAFTS],
             )?;
             find_draft(conn, user, &id)
         })
@@ -208,6 +214,25 @@ async fn owner_draft(
     db.transact(move |conn, _| {
         let user = owner(conn, &h)?;
         find_draft(conn, user, &id).map(Json)
+    })
+    .await
+}
+
+async fn remove_draft(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, _| {
+        let user = owner(conn, &h)?;
+        if conn.execute(
+            "DELETE FROM agent_drafts WHERE owner=? AND id=?",
+            params![user, id],
+        )? != 1
+        {
+            return Err(Error::missing());
+        }
+        Ok(Json(json!({})))
     })
     .await
 }
@@ -258,8 +283,10 @@ async fn app_results(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| draft_owner(conn, &h)).await?;
+    let target = id.clone();
+    crate::cloud::sync(&db, user, &target, false).await?;
     db.transact(move |conn, _| {
-        let user = draft_owner(conn, &h)?;
         let row = conn
             .query_row(
                 "SELECT id, title, created, deadline, closed, version, state, snapshot
