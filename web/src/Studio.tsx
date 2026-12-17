@@ -1707,7 +1707,9 @@ export function Studio({
     setAskOn(!!(draft.assistant || draft.steps?.length));
     setAskName(
       draft.assistant?.name ||
-        ("Ask " + (draft.title.trim() || "this app")).slice(0, 60),
+        Array.from("Ask " + (draft.title.trim() || "this app"))
+          .slice(0, 60)
+          .join(""),
     );
     setAskInstruction(draft.assistant?.instruction || "");
     const origins = embedOriginsOfDraft(draft);
@@ -1767,9 +1769,11 @@ export function Studio({
   const launchSites = embedChoiceOf(sites, context.runtime === "aws");
   const askChoice: Assistant | null = askOn
     ? {
-        name: (
-          askName.trim() || "Ask " + (draft?.title.trim() || "this app")
-        ).slice(0, 60),
+        name: Array.from(
+          askName.trim() || "Ask " + (draft?.title.trim() || "this app"),
+        )
+          .slice(0, 60)
+          .join(""),
         instruction: askInstruction.trim(),
         ...(draft?.assistant?.suggestions?.length
           ? { suggestions: draft.assistant.suggestions }
@@ -1842,14 +1846,11 @@ export function Studio({
           ? chosenAiLimit
           : undefined,
         {
-          ...(extrasShown ? { assistant: askChoice } : {}),
-          ...(extrasShown
-            ? {
-                embed: launchSites.origins.length
-                  ? { origins: launchSites.origins }
-                  : null,
-              }
-            : {}),
+          assistant: extrasShown ? askChoice : null,
+          embed:
+            extrasShown && launchSites.origins.length
+              ? { origins: launchSites.origins }
+              : null,
         },
       );
       const project = await ensureProject(file);
@@ -1883,13 +1884,7 @@ export function Studio({
                 : { aiLimit: chosenAiLimit }),
             }
           : {}),
-        ...(extrasShown
-          ? askChoice
-            ? { assistant: askChoice }
-            : {}
-          : draft.assistant
-            ? { assistant: draft.assistant }
-            : {}),
+        ...(extrasShown && askChoice ? { assistant: askChoice } : {}),
         ...(extrasShown && launchSites.origins.length
           ? { embed: { origins: launchSites.origins } }
           : {}),

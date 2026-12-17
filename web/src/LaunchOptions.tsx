@@ -107,8 +107,17 @@ export function LaunchSites({
     const next = rows.filter((_, i) => i !== index);
     onChange(next.length ? next : [""]);
   };
+  const hasBad = rows.some(
+    (value) => value.trim() !== "" && !originFromAddress(value, hosted),
+  );
   return (
-    <details className="lo-sites">
+    <details
+      className="lo-sites"
+      onToggle={(e) => {
+        // Keep the plain error in view while an address needs fixing.
+        if (!e.currentTarget.open && hasBad) e.currentTarget.open = true;
+      }}
+    >
       <summary>Show it inside another site</summary>
       {rows.map((value, index) => {
         const bad = value.trim() !== "" && !originFromAddress(value, hosted);
