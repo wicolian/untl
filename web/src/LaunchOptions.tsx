@@ -110,16 +110,11 @@ export function LaunchSites({
     const next = rows.filter((_, i) => i !== index);
     onChange(next.length ? next : [""]);
   };
-  const Box = bare ? "div" : "details";
-  return (
-    <Box className="lo-sites">
-      {bare ? (
-        <p className="studio-note">
-          Sites that may show this app inside their pages.
-        </p>
-      ) : (
-        <summary>Show it inside another site</summary>
-      )}
+  const hasBad = rows.some(
+    (value) => value.trim() !== "" && !originFromAddress(value, hosted),
+  );
+  const body = (
+    <>
       {rows.map((value, index) => {
         const bad = value.trim() !== "" && !originFromAddress(value, hosted);
         return (
@@ -160,6 +155,27 @@ export function LaunchSites({
           Add a site
         </button>
       )}
-    </Box>
+    </>
+  );
+  if (bare)
+    return (
+      <div className="lo-sites">
+        <p className="studio-note">
+          Sites that may show this app inside their pages.
+        </p>
+        {body}
+      </div>
+    );
+  return (
+    <details
+      className="lo-sites"
+      onToggle={(e) => {
+        // Keep the plain error in view while an address needs fixing.
+        if (!e.currentTarget.open && hasBad) e.currentTarget.open = true;
+      }}
+    >
+      <summary>Show it inside another site</summary>
+      {body}
+    </details>
   );
 }

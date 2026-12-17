@@ -511,10 +511,9 @@ pub fn with_partial_note(answer: String, truncated: bool) -> String {
     if !truncated || answer.to_lowercase().contains("only part") {
         return answer;
     }
-    format!("{PARTIAL_NOTE} {answer}")
-        .chars()
-        .take(MAX_ANSWER)
-        .collect()
+    let room = MAX_ANSWER.saturating_sub(PARTIAL_NOTE.chars().count() + 1);
+    let kept: String = answer.chars().take(room).collect();
+    format!("{PARTIAL_NOTE} {kept}")
 }
 
 pub fn system_prompt(
@@ -957,7 +956,21 @@ pub async fn stdin_mode() -> Result<(), Box<dyn std::error::Error>> {
             tables,
             links,
         },
-        _ => prompt_context(&records, &answers.clone().unwrap_or_else(|| json!({})), &json!({}), &links),
+        _ => {
+            let data: serde_json::Map<String, Value> = tables
+                .iter()
+                .filter_map(|table| {
+                    let name = table.get("name")?.as_str()?.to_string();
+                    Some((name, table.get("rows")?.clone()))
+                })
+                .collect();
+            prompt_context(
+                &records,
+                &answers.clone().unwrap_or_else(|| json!({})),
+                &Value::Object(data),
+                &links,
+            )
+        }
     };
     let ids = record_ids_of(&records);
     let source_names = source_names_of(&ids, prompt.answers.as_ref(), &prompt.tables);
