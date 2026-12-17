@@ -150,15 +150,20 @@ async function stopOperator(child) {
   }
   child.logFd.close().catch(() => {});
 }
-async function waitHealth(port, timeoutMs = 15000) {
+// Wait until the operator answers. The current build answers GET /api/health
+// with {"ok":true}; a previous build without that route is up when GET /
+// serves the web app, so the rollback check can wait for either.
+async function waitUp(port, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       const r = await fetch(`http://127.0.0.1:${port}/api/health`);
       if (r.status === 200) {
         const body = await r.json();
-        if (body.ok === true) return true;
+        if (body.ok === true) return "health";
       }
+      const page = await fetch(`http://127.0.0.1:${port}/`);
+      if (page.status === 200 && /<html/i.test(await page.text())) return "page";
     } catch {}
     await delay(50);
   }
@@ -207,14 +212,14 @@ const licenseText = (await readFile(licenseFile, "utf8")).trim();
   if (code === "timeout") await stopOperator(child);
   expect(code !== 0 && code !== "timeout", "a tampered license must stop startup");
   expect(!existsSync(badDb), "a refused license must not open or create the database");
-  const up = await waitHealth(port, 500);
+  const up = await waitUp(port, 500);
   expect(!up, "a tampered license must not start a listener");
   check("signed start", "tampered license exits with " + code + ", no database, no listener");
 }
 
 // Valid license starts the server and answers health checks.
 let operator = await spawnOperator(currentBin, db, port, licenseFile);
-expect(await waitHealth(port), "operator did not start with a valid license");
+expect((await waitUp(port)) === "health", "operator did not start with a valid license");
 {
   const health = await fetch(`http://127.0.0.1:${port}/api/health`);
   const body = await health.json();
@@ -279,7 +284,7 @@ const guest = client(port);
   }
   expect(down, "operator must be unreachable while down");
   operator = await spawnOperator(currentBin, db, port, licenseFile);
-  expect(await waitHealth(port), "operator did not restart");
+  expect((await waitUp(port)) === "health", "operator did not restart");
   expect((await guest(`/api/share/${appA.token}`)).status === 410, "revoked link came back after downtime");
   const kept = await owner(`/api/apps/${appA.id}`);
   expect(kept.status === 200 && kept.body.state?.seats === 5, "saved state lost across downtime");
@@ -296,7 +301,7 @@ const guest = client(port);
   await rm(db);
   await copyFile(backup, db);
   operator = await spawnOperator(currentBin, db, port, licenseFile);
-  expect(await waitHealth(port), "operator did not start from the restored database");
+  expect((await waitUp(port)) === "health", "operator did not start from the restored database");
   const a = await owner(`/api/apps/${appA.id}`);
   expect(a.status === 200 && a.body.state?.seats === 5, "restored database lost app A state");
   expect((await guest(`/api/share/${appA.token}`)).status === 410, "restored database reopened a revoked link");
@@ -445,7 +450,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 {
   await stopOperator(operator);
   operator = await spawnOperator(prevBin, db, port, licenseFile);
-  expect(await waitHealth(port), "previous build did not start on the same database");
+  expect(await waitUp(port), "previous build did not start on the same database");
   const a = await owner(`/api/apps/${appA.id}`);
   expect(a.status === 200 && a.body.state?.seats === 5, "previous build lost app A state");
   expect((await guest(`/api/share/${appA.token}`)).status === 410, "previous build reopened a revoked link");
@@ -453,7 +458,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   expect(b.status === 200 && b.body.data.work[0].area === "Design", "previous build lost open app B");
   await stopOperator(operator);
   operator = await spawnOperator(currentBin, db, port, licenseFile);
-  expect(await waitHealth(port), "current build did not start after rollback");
+  expect((await waitUp(port)) === "health", "current build did not start after rollback");
   const back = await owner(`/api/apps/${appA.id}`);
   expect(back.status === 200 && back.body.state?.seats === 5, "current build lost app A state after rollback");
   check("rollback", `build ${prevSha.slice(0, 7)} served the same database, then ${headSha.slice(0, 7)} took over again`);
