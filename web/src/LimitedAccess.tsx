@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Run } from "./types";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { Copy, Trash2 } from "lucide-react";
 import "./limited.css";
 
@@ -41,6 +41,7 @@ export function LimitedAccess({ run }: { run: Run }) {
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [hidden, setHidden] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -49,6 +50,10 @@ export function LimitedAccess({ run }: { run: Run }) {
       );
       setItems(data.items);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        setHidden(true);
+        return;
+      }
       setError(e instanceof Error ? e.message : "Could not load access links.");
     }
   }, [run.id]);
@@ -56,6 +61,8 @@ export function LimitedAccess({ run }: { run: Run }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  if (hidden) return null;
 
   const toggle = (field: string) =>
     setFields((prev) =>
@@ -124,7 +131,8 @@ export function LimitedAccess({ run }: { run: Run }) {
         <p>
           Share chosen fields with a named supplier or auditor until an end
           date. The link opens a read-only page. Deleting it removes the record
-          and the link at once. The record stays in this workspace's database.
+          and the link at once. A link also stops working when the run closes.
+          The record stays in this workspace's database.
         </p>
       </div>
       <form className="lim-form" onSubmit={create}>

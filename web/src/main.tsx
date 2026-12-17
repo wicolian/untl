@@ -90,6 +90,7 @@ const ResultsReport = lazy(() => import("./ResultsReport"));
 const ResultsSearch = lazy(() => import("./ResultsSearch"));
 const Recurring = lazy(() => import("./Recurring"));
 const Nexus = lazy(() => import("./Nexus"));
+const Evidence = lazy(() => import("./Evidence"));
 const Loading = ({ label = "Opening…" }: { label?: string }) => (
   <p className="studio-note" role="status">
     {label}
@@ -332,6 +333,7 @@ function Workspace({
     go("create");
   }
   const custom = page.startsWith("app/") ? page.slice(4) : "";
+  const evidenceFor = page.startsWith("evidence/") ? page.slice(9) : "";
   const report = page.startsWith("report/") ? page.slice(7) : "";
   const recent = [
     ...runs.map((r) => ({
@@ -615,6 +617,8 @@ function Workspace({
         ? "Connections"
         : page === "nexus"
           ? "Nexus"
+          : evidenceFor && extra?.runtime !== "aws"
+            ? "Evidence and charges"
           : page === "new"
           ? "Guided workflows"
           : report
@@ -913,6 +917,7 @@ function Workspace({
               back={() => go("apps")}
               refresh={reloadContext}
               nexusEnabled={!!extra?.enabled}
+              evidence={extra && extra.runtime !== "aws" ? () => go("evidence/" + custom) : undefined}
               reuse={(app) => studio(undefined, app)}
               again={(app) => studio(undefined, undefined, false, false, app)}
               onUse={(id, again) => studio(id, undefined, false, again)}
@@ -1162,6 +1167,8 @@ function Workspace({
                 <ArrowRight size={16} />
               </button>
             </section>
+          ) : evidenceFor && extra && extra.runtime !== "aws" ? (
+            <Evidence appId={evidenceFor} back={() => go("app/" + evidenceFor)} />
           ) : page === "nexus" ? (
             <Nexus />
           ) : (

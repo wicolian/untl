@@ -410,4 +410,78 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   assert.equal(calls.length, raceCalls + 1);
   assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
   assert.ok(!logs.join("\n").includes(key), "logs must never carry the key");
+  // Fair admission: a workspace can hold only five Nexus builds at once, so
+  // one busy workspace cannot block other workspaces. The sixth concurrent
+  // build of the same workspace gets a clear busy message without running
+  // Rust, the other workspace is not blocked, and a released slot serves the
+  // next build.
+  await db.send(new DeleteItemCommand({ TableName: table, Key: dayKey }));
+  const demoF = await account("demo.untl.fyi");
+  assert.equal((await demoF("demo", {})).status, 200);
+  const demoG = await account("demo.untl.fyi");
+  assert.equal((await demoG("demo", {})).status, 200);
+  // The operator captures execFile when its module loads, so the hold gate is
+  // installed first and a fresh cold start binds the operator to it.
+  const { Writable } = require("node:stream");
+  const prior = childProcess.execFile;
+  const held = [];
+  let holding = true;
+  childProcess.execFile = function (file, args, options, callback) {
+    if (holding) {
+      const chunks = [];
+      const stdin = new Writable({
+        write(chunk, encoding, done) {
+          chunks.push(chunk);
+          done();
+        },
+      });
+      held.push([this, file, args, options, callback, () => Buffer.concat(chunks)]);
+      return { stdin, on() {}, kill() {} };
+    }
+    return prior.call(this, file, args, options, callback);
+  };
+  handler = coldStart();
+  const beforeHold = calls.length;
+  const shot = (send) =>
+    attempt(send).then(
+      (r) => r,
+      (r) => r,
+    );
+  const shots = [
+    shot(demoF),
+    shot(demoF),
+    shot(demoF),
+    shot(demoF),
+    shot(demoF),
+    shot(demoF),
+    shot(demoG),
+  ];
+  const settled = [];
+  shots.forEach((p, i) => p.then((r) => (settled[i] = r)));
+  await new Promise((r) => setTimeout(r, 600));
+  // While the first five builds of the crowded workspace hold its slots, only
+  // its own extra build is refused. The other workspace keeps building.
+  const rejected = settled.filter(Boolean);
+  assert.equal(rejected.length, 1, "only the crowded workspace's extra build is refused");
+  assert.equal(rejected[0].status, 429);
+  assert.equal(rejected[0].body.code, "nexus_limit_workspace_busy");
+  assert.match(rejected[0].body.error, /already has 5 builds running/);
+  assert.equal(calls.length, beforeHold, "a refused build must not run");
+  holding = false;
+  for (const [self, file, args, options, callback, payload] of held) {
+    const child = prior.call(self, file, args, options, callback);
+    child.stdin.on("error", () => {});
+    child.stdin.end(payload());
+  }
+  const done = await Promise.all(shots);
+  assert.deepEqual(
+    done.map((r) => r.status).sort(),
+    [400, 400, 400, 400, 400, 400, 429],
+  );
+  assert.equal(await counters(), 6, "only accepted builds are counted");
+  // A released slot serves the next build of the other workspace.
+  assert.equal((await attempt(demoG)).status, 400);
+  assert.equal(await counters(), 7);
+  childProcess.execFile = prior;
+  assert.ok(!logs.join("\n").includes(key), "logs must never carry the key");
 });
