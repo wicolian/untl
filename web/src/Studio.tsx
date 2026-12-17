@@ -48,6 +48,9 @@ import {
   ExternalLink,
   FileCode2,
   Layers3,
+  ClipboardCheck,
+  Timer,
+  Vote,
   Mail,
   MessageSquareText,
   Plus,
@@ -490,12 +493,42 @@ type Props = {
   initialPrompt: string;
   connect: (text: string) => void;
   legacy: () => void;
+  fresh?: boolean;
+  applyConfig: (c: ProviderConfig) => void;
   seed?: string;
   sales?: boolean;
   followUp?: boolean;
   reuse?: AppRun;
   launch: (app: AppRun) => void;
 };
+const starterPrompts: {
+  label: string;
+  detail: string;
+  prompt: string;
+  icon: typeof Timer;
+}[] = [
+  {
+    label: "Writing timer",
+    detail: "Timed sessions that save each finish",
+    prompt:
+      "Build a writing timer that runs a 15 minute session and saves each finished session.",
+    icon: Timer,
+  },
+  {
+    label: "Team lunch poll",
+    detail: "Everyone votes, the winner shows",
+    prompt:
+      "Build a team lunch poll where everyone votes on a place and the winner shows when voting closes.",
+    icon: Vote,
+  },
+  {
+    label: "Event check-in list",
+    detail: "Guests check in, the team sees who arrived",
+    prompt:
+      "Build an event check-in list where guests check in and the team sees who has arrived.",
+    icon: ClipboardCheck,
+  },
+];
 export function Studio({
   refresh,
   context,
@@ -504,6 +537,8 @@ export function Studio({
   initialPrompt,
   connect,
   legacy,
+  fresh,
+  applyConfig,
   seed,
   sales,
   followUp,
@@ -990,6 +1025,33 @@ export function Studio({
                   ? `${config.model} uses your ${active} key. Rows stay in Untl.`
                   : "Only your request and approved schema go to the model. Rows stay here.")}
           </div>
+          {fresh && (
+            <div className="starter-prompts">
+              <h3>Or start with one of these</h3>
+              <div className="starter-grid">
+                {starterPrompts.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => {
+                      write(p.prompt);
+                      advise(null);
+                      if (context.enabled)
+                        applyConfig({ provider: "nexus", model: "", key: "" });
+                      input.current?.focus();
+                    }}
+                  >
+                    <p.icon size={16} />
+                    <span>
+                      <strong>{p.label}</strong>
+                      <small>{p.detail}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="u-row" id="studio-skills">
             <h3>Start from a skill</h3>
             <span className="studio-note">Reuse without generation</span>

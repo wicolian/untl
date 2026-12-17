@@ -773,6 +773,8 @@ function Workspace({
                   go("data");
                 }}
                 legacy={() => go("new")}
+                fresh={!recent.length}
+                applyConfig={configure}
                 launch={(a) => go("app/" + a.id)}
               />
             ) : (
