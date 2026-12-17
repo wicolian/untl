@@ -127,8 +127,9 @@ async fn draft(
     h: HeaderMap,
     Json(input): Json<DraftInput>,
 ) -> Outcome<Json<Value>> {
+    let headers = h.clone();
     let user = db
-        .transact(move |conn, _| draft_owner(conn, &h))
+        .transact(move |conn, _| draft_owner(conn, &headers))
         .await?;
     let prompt = input.prompt.trim().to_string();
     if prompt.is_empty() || prompt.chars().count() > 4000 {
@@ -142,6 +143,9 @@ async fn draft(
         })
         .await?;
     let result = generator::make(generator::Generate::draft(prompt, selection.clone()), meta).await?;
+    // Revoking the token while the model ran must not save a draft.
+    let headers = h.clone();
+    db.transact(move |conn, _| draft_owner(conn, &headers)).await?;
     crate::receipts::record_json(&db, user, result.get("receipt")).await?;
     let title = result["title"]
         .as_str()
