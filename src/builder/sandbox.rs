@@ -27,8 +27,6 @@ pub struct Reply {
     #[serde(default)]
     pub exit_code: i64,
     #[serde(default)]
-    pub duration_ms: u64,
-    #[serde(default)]
     pub diagnostics: Vec<Diagnostic>,
     #[serde(default)]
     pub log: String,
@@ -64,7 +62,7 @@ impl Sandbox {
         let reply: Value = match self {
             #[cfg(test)]
             Self::Fake(run) => return run(files),
-            Self::Lambda(name) => crate::cloud::call(name, request, WAIT)
+            Self::Lambda(name) => crate::cloud::call_function(name, request, WAIT)
                 .await
                 .map_err(|e| e.message().to_owned())?,
             Self::Local(cli) => local(cli, &request).await?,

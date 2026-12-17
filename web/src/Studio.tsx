@@ -3009,9 +3009,9 @@ export function Studio({
                     typeof input.title !== "string" ||
                     !/^\s*<(?:!doctype html|html)/i.test(input.html) ||
                     !/<\/html>\s*$/i.test(input.html) ||
-                    new Blob([input.html]).size > 160000
+                    new Blob([input.html]).size > 300000
                   )
-                    throw Error("Use a complete HTML document under 160 KB.");
+                    throw Error("Use a complete HTML document under 300 KB.");
                   // A skill file brings its own server action unless you typed one.
                   const stockInput = stockSpec(input.html);
                   const spec = unpackSpec(input.html);

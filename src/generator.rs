@@ -132,17 +132,22 @@ impl Generate {
     }
 }
 
+/// Largest page that can be launched or kept as a skill. A React project packs to
+/// about 160 to 230 KB. The rest of the 345 KB app record is for data and actions.
+/// A one-page model reply keeps its own smaller limit in `html_error`.
+pub(crate) const MAX_PAGE: usize = 300_000;
+
 fn valid_html(doc: &str) -> bool {
     let lower = doc.trim().to_ascii_lowercase();
     !doc.is_empty()
-        && doc.len() <= 160_000
+        && doc.len() <= MAX_PAGE
         && (lower.starts_with("<!doctype html") || lower.starts_with("<html"))
         && lower.ends_with("</html>")
 }
 pub fn check(doc: &str) -> Outcome<()> {
     if !valid_html(doc) {
         return Err(Error::bad(
-            "Use a complete HTML document under 160 KB, ending in </html>.",
+            "Use a complete HTML document under 300 KB, ending in </html>.",
         ));
     }
     Ok(())

@@ -7,7 +7,7 @@ use super::{
     prompt::{self, Past},
     sandbox::{self, Sandbox},
 };
-use crate::appfile;
+use crate::{appfile, generator};
 use serde_json::{Map, Value, json};
 use std::{
     sync::{
@@ -22,8 +22,8 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(150);
 /// Time kept back for a last build after the model stops.
 const RESERVE: Duration = Duration::from_secs(12);
 const MAX_READ: usize = 24_000;
-/// Room for settings and a later launch under the app file limit.
-const MAX_HTML: usize = appfile::MAX_FILE_BYTES - 15_000;
+/// Anything that builds can also be launched.
+const MAX_HTML: usize = generator::MAX_PAGE;
 
 pub struct Job {
     pub prompt: String,
@@ -55,8 +55,6 @@ pub struct Done {
 
 pub struct Failed {
     pub message: String,
-    /// The builder itself is down, so the one-page builder may still help.
-    pub down: bool,
     pub calls: Vec<Value>,
 }
 
@@ -133,7 +131,7 @@ pub async fn run(
     let mut stop = String::new();
     for number in 1..=max_calls {
         if cancel.load(Ordering::Relaxed) {
-            return Err(Failed { message: "Stopped.".into(), down: false, calls });
+            return Err(Failed { message: "Stopped.".into(), calls });
         }
         if Instant::now() + RESERVE >= deadline {
             stop = "The build ran out of time.".into();
@@ -165,7 +163,7 @@ pub async fn run(
                     stop = message;
                     break;
                 }
-                return Err(Failed { message, down: true, calls });
+                return Err(Failed { message, calls });
             }
         };
         calls.push(receipt(&reply));
@@ -184,7 +182,7 @@ pub async fn run(
         let total = reply.calls.len();
         for (at, call) in reply.calls.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
-                return Err(Failed { message: "Stopped.".into(), down: false, calls });
+                return Err(Failed { message: "Stopped.".into(), calls });
             }
             let step = shown.get(at).copied().flatten();
             let cut = reply.finish == "length" && at + 1 == total;
@@ -197,7 +195,7 @@ pub async fn run(
                     "Call build first.".into()
                 }
                 Ran::Down(message) => {
-                    return Err(Failed { message, down: true, calls });
+                    return Err(Failed { message, calls });
                 }
             };
             if at + 1 == total && number + 4 == max_calls {
@@ -228,7 +226,6 @@ pub async fn run(
         }
         None => Err(Failed {
             message: format!("{stop} The project does not build yet. Try again, or ask for a smaller first version."),
-            down: false,
             calls,
         }),
     }
@@ -549,6 +546,9 @@ fn failure_line(reply: &sandbox::Reply) -> String {
     }
 }
 
+/// Marks a page built from a React project, so Studio knows how to change it.
+const MARK: &str = "<meta name=\"untl-project\" content=\"react\">";
+
 /// The app file: the built page plus the settings the agent wrote.
 pub fn assemble(html: &str, settings: Option<&str>) -> Result<(appfile::Parts, String), String> {
     let settings: Map<String, Value> = match settings {
@@ -562,6 +562,10 @@ pub fn assemble(html: &str, settings: Option<&str>) -> Result<(appfile::Parts, S
     }
     let title = block["title"].as_str().unwrap_or_default().trim().to_owned();
     let page = retitle(&appfile::strip_blocks(html), &title);
+    let page = match page.find("</head>") {
+        Some(at) if !page.contains(MARK) => format!("{}{MARK}{}", &page[..at], &page[at..]),
+        _ => page,
+    };
     let text = appfile::with_settings(&page, &Value::Object(block));
     let parts = appfile::parse(&text).map_err(|e| e.message().to_owned())?;
     let file = appfile::write(&parts);

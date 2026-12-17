@@ -306,7 +306,7 @@ async fn work_at(
         ..Ending::default()
     };
     if fresh && !cancelled {
-        let mut say = |state: &str, text: &str| {
+        let say = |state: &str, text: &str| {
             if let Ok(mut sink) = sink.lock() {
                 sink(json!({"id": 1000, "kind": "fallback", "state": state, "text": text, "ms": ms(started)}));
             }

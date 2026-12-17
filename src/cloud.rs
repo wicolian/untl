@@ -93,9 +93,9 @@ pub(crate) async fn call_release(body: Value) -> Outcome<Value> {
     unpack(reply)
 }
 pub async fn invoke(function: &'static str, body: Value) -> Outcome<Value> {
-    call(function, body, Duration::from_secs(23)).await
+    call_function(function, body, Duration::from_secs(23)).await
 }
-pub async fn call(function: &str, body: Value, wait: Duration) -> Outcome<Value> {
+pub async fn call_function(function: &str, body: Value, wait: Duration) -> Outcome<Value> {
     let client = CLIENT
         .get_or_init(|| async {
             let settings = aws_config::defaults(aws_config::BehaviorVersion::latest())
