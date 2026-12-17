@@ -11,7 +11,7 @@ export const MAX_INPUT = 32000;
 // Only pass an explicit data projection into the frame. No cookies, links, keys or host requests.
 export function documentFor(
   html: string,
-  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; assist?: boolean },
+  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; assist?: boolean; grow?: boolean },
   check: boolean,
 ) {
   const encoded = JSON.stringify(JSON.stringify({ ...initial, check })).replaceAll(
@@ -22,7 +22,7 @@ export function documentFor(
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
- const {data,links,state,server,check,records:recordsOn,assist:assistOn}=JSON.parse(${encoded});
+ const {data,links,state,server,check,records:recordsOn,assist:assistOn,grow}=JSON.parse(${encoded});
  const from=Array.from, string=String, later=setTimeout;
  function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v)}return v}
  let current=state;
@@ -30,13 +30,11 @@ export function documentFor(
  const channel=new MessageChannel(), port=channel.port1, pending=new Map();
  const portPost=MessagePort.prototype.postMessage.bind(port);
  const post=m=>{try{portPost(m)}catch{}};
- let lastHeight=0;
- const sendHeight=()=>{try{const h=Math.ceil(document.documentElement?document.documentElement.scrollHeight:0); if(h>0&&h!==lastHeight){lastHeight=h; post({kind:'height',height:h})}}catch{}};
- window.addEventListener('resize',sendHeight);
- window.addEventListener('load',sendHeight);
- later(sendHeight,200);
- const heightLoop=()=>{sendHeight();later(heightLoop,800)};
- later(heightLoop,800);
+ // Embedded pages follow the content height. A layout such as min-height:100vh
+ // with padding grows with its own frame, so stop when only the frame changed.
+ let lastHeight=0,lastExtra=0,lastText=-1,repeats=0;
+ const sendHeight=()=>{try{const root=document.documentElement,h=root?Math.ceil(root.scrollHeight):0; if(!h||h===lastHeight)return; const extra=h-window.innerHeight,text=document.body?document.body.textContent.length:0; repeats=extra>0&&extra===lastExtra&&text===lastText?repeats+1:0; if(repeats>1)return; lastExtra=extra; lastText=text; lastHeight=h; post({kind:'height',height:h})}catch{}};
+ if(grow){window.addEventListener('resize',sendHeight);window.addEventListener('load',sendHeight);const heightLoop=()=>{sendHeight();later(heightLoop,800)};later(heightLoop,200)}
  const bridgeErrors=new WeakSet();
  const untlError=m=>{const e=new Error(m); try{bridgeErrors.add(e)}catch{} return e};
  let seq=0;

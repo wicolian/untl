@@ -109,14 +109,6 @@ function deployment(app, now) {
   let steps = [], aiLimit = live.LIMITS.aiDefault, workspace, demo;
   if (app.steps !== undefined) {
     steps = live.validateSteps(app.steps);
-    if (steps.length) {
-      const raw = app.aiLimit === undefined ? live.LIMITS.aiDefault : app.aiLimit;
-      check(live.LIMITS.aiLimits.includes(raw), 400, 'Choose an AI step limit of 50, 200 or 1000.');
-      aiLimit = app.demo === true ? Math.min(raw, 60) : raw;
-      if (app.workspace !== undefined) check(hex(app.workspace), 400);
-      workspace = app.workspace;
-      demo = app.demo === true;
-    }
   }
   let assistant = null, embed = null;
   if (app.assistant !== undefined) assistant = live.validateAssistant(app.assistant);
@@ -124,11 +116,21 @@ function deployment(app, now) {
   if ((assistant || embed) && assigned) {
     throw new Failure(400, 'The assistant and embed sites are only available for link apps.');
   }
+  // Steps and the assistant share one allowance, so either one needs the limits.
+  const usesAi = steps.length > 0 || !!assistant;
+  if (usesAi) {
+    const raw = app.aiLimit === undefined ? live.LIMITS.aiDefault : app.aiLimit;
+    check(live.LIMITS.aiLimits.includes(raw), 400, 'Choose an AI step limit of 50, 200 or 1000.');
+    aiLimit = app.demo === true ? Math.min(raw, 60) : raw;
+    if (app.workspace !== undefined) check(hex(app.workspace), 400);
+    workspace = app.workspace;
+    demo = app.demo === true;
+  }
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
     state: encodeState(assigned ? assigned.state : app.state, snapshot), closedAt: null, version: 0,
-    ...(steps.length ? { steps, aiLimit, workspace, demo } : {}),
+    ...(usesAi ? { steps, aiLimit, workspace, demo } : {}),
     ...(assistant ? { assistant } : {}), ...(embed ? { embed } : {}) };
 }
 

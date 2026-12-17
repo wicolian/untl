@@ -115,6 +115,7 @@ function DocumentFrame({
         server,
         records: !!recordsCfg.current,
         assist: !!assistOn.current,
+        grow: !!onHeightRef.current,
       },
       check,
     ),

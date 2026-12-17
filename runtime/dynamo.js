@@ -52,7 +52,7 @@ function dynamo(TableName) {
       const item = marshall({
         id: app.id, grant: app.grant, deadline: app.deadline, version: 0,
         state: app.state, snapshot: app.snapshot, purgeAt,
-        ...(app.steps?.length ? { steps: app.steps, aiLimit: app.aiLimit || 200,
+        ...(app.steps?.length || app.assistant ? { steps: app.steps || [], aiLimit: app.aiLimit || 200,
           ...(app.workspace ? { workspace: app.workspace } : {}),
           ...(app.demo !== undefined ? { demo: app.demo } : {}) } : {}),
         ...(app.assistant ? { assistant: app.assistant } : {}),

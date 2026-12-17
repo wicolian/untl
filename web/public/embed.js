@@ -1,13 +1,16 @@
 /* Untl embed: puts an Untl app or its assistant inside another page.
    <script src="https://run.untl.fyi/embed.js" data-app="TOKEN" data-mode="inline|bubble" async></script> */
 (function () {
-  if (window.__untlEmbed) return;
-  window.__untlEmbed = true;
   var script = document.currentScript;
   if (!script) return;
   var token = script.getAttribute("data-app") || "";
   var mode = script.getAttribute("data-mode") || "inline";
   if (!/^[0-9a-f]{64}$/i.test(token)) return;
+  // A page may hold several apps. The same tag twice, or a second bubble, is ignored.
+  var seen = (window.__untlEmbed = window.__untlEmbed || {});
+  var slot = mode === "bubble" ? "bubble" : token;
+  if (seen[slot]) return;
+  seen[slot] = true;
   var base = script.src.replace(/\/embed\.js(?:\?.*)?$/, "");
   var src = base + "/a/" + token;
   function frame(url, title, cls) {

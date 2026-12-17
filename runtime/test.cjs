@@ -826,6 +826,12 @@ test('assistant and embed: framing only for listed origins, embed script, assist
   assert.equal((await run({ op: 'deploy', app: { ...app, id: other, token: otherToken } })).ok, true);
   const plain = await run(http('/a/' + otherToken));
   assert.ok(plain.headers['content-security-policy'].includes("frame-ancestors 'none'"));
+  const demoToken = 'c'.repeat(64);
+  assert.equal((await run({ op: 'deploy', app: { ...app, id: 'd'.repeat(64), token: demoToken,
+    assistant: { name: 'Ask' }, workspace: 'e'.repeat(64), demo: true } })).ok, true);
+  const counted = await run({ op: 'assist-begin', token: demoToken, question: 'Who?', turns: [] });
+  assert.deepEqual([counted.result.workspace, counted.result.demo], ['e'.repeat(64), true]);
+  assert.equal(body(await run(http('/api/share/' + demoToken + '/records'))).ai.limit, 60);
   const refused = await run({ op: 'assist-begin', token: otherToken, question: 'hi', turns: [] });
   assert.equal(refused.ok, false);
   const bad = await run({ op: 'deploy', app: { ...app, id: '7'.repeat(64), token: '8'.repeat(64), assistant: { name: 'Ask', extra: 1 } } });
