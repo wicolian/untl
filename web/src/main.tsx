@@ -1617,6 +1617,30 @@ if (referral) {
     location.pathname + (rest ? "?" + rest : "") + location.hash,
   );
 }
+// GitHub sends the person back here after an install, with ?github=<result>.
+const githubResult = query.get("github");
+if (githubResult) {
+  const words: Record<string, string> = {
+    connected: "GitHub is connected. Your apps can now use it.",
+    signin: "GitHub was installed. Sign in here, then open Connections and click Connect GitHub to finish.",
+    expired: "That GitHub link expired. Open Connections and click Connect GitHub again.",
+    forbidden: "Your GitHub account cannot see that install. Choose the account that installed the app.",
+  };
+  const note = document.createElement("div");
+  note.className = "github-return" + (githubResult === "connected" ? " ok" : "");
+  note.setAttribute("role", "status");
+  const text = document.createElement("span");
+  text.textContent = words[githubResult] || "GitHub did not finish connecting. Open Connections and click Connect GitHub again.";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Dismiss";
+  close.addEventListener("click", () => note.remove());
+  note.append(text, close);
+  document.body.append(note);
+  query.delete("github");
+  const rest = query.toString();
+  history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
+}
 const embedded = location.pathname.match(/^\/embed\/([a-f0-9]{64})$/)?.[1];
 document.documentElement.dataset.mode = embedded
   ? "light"
