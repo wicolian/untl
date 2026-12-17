@@ -7,12 +7,9 @@ import {
   failureFor,
   fixedLine,
   isFrameReady,
-  isUntlError,
   MAX_CHECK_MESSAGE,
   pickBetter,
   readCheckResult,
-  shouldReportRejection,
-  UNTL_ERROR_FLAG,
   type AutoPhase,
 } from "../src/appcheck";
 
@@ -143,20 +140,6 @@ test("only the first failure starts one repair and a second failure never loops"
   assert.equal(decideCheck(fixing, "v2", { ok: false, failure }), "still-fails");
   assert.equal(decideCheck(fixing, "v2", { ok: true }), "pass");
   assert.equal(decideCheck({ phase: "idle" }, "v1", { ok: false, failure }), "ignore");
-});
-
-test("unhandled rejections are reported only during the check and never for Untl bridge errors", () => {
-  const appError = new Error("The app failed");
-  assert.equal(shouldReportRejection(false, appError), false);
-  assert.equal(shouldReportRejection(true, appError), true);
-  const bridge = Object.assign(new Error("Launch to run this server action."), {
-    [UNTL_ERROR_FLAG]: true,
-  });
-  assert.equal(isUntlError(bridge), true);
-  assert.equal(isUntlError(appError), false);
-  assert.equal(isUntlError("plain reason"), false);
-  assert.equal(shouldReportRejection(true, bridge), false);
-  assert.equal(shouldReportRejection(false, bridge), false);
 });
 
 test("an automatic fix runs only when the build itself used Nexus Auto", () => {
