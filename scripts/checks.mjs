@@ -80,6 +80,10 @@ async function benchmark(origin) {
       const before = Date.now();
       const { out } = await post(origin, '/api/checks', { ...draft, mode, escalate: true }, cookie);
       const wall = Date.now() - before;
+      if (out.escalationError || out.totals.modelCalls !== 1)
+        throw Error(
+          `App ${index + 1} ${mode} did not complete one model call: ${out.escalationError || 'modelCalls=' + out.totals.modelCalls}`,
+        );
       calls += out.totals.modelCalls;
       if (calls > 10) throw Error('Reached the 10-call benchmark limit.');
       return { wall, ...out.totals };
@@ -100,14 +104,26 @@ async function benchmark(origin) {
 }
 
 async function main(args) {
-  if (args[0] === '--benchmark') return benchmark(args[1] || 'http://127.0.0.1:4424');
-  const file = args.find((a) => !a.startsWith('--'));
+  if (args.includes('--benchmark')) {
+    const at = args.indexOf('--benchmark');
+    return benchmark(args[at + 1] && !args[at + 1].startsWith('--') ? args[at + 1] : 'http://127.0.0.1:4424');
+  }
+  let mode = 'parallel';
+  const rest = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--mode') {
+      mode = args[++i];
+      if (!['parallel', 'single'].includes(mode)) throw Error('Use --mode parallel or --mode single.');
+    } else if (args[i] === '--escalate') continue;
+    else if (args[i].startsWith('--')) throw Error('Unknown option: ' + args[i]);
+    else rest.push(args[i]);
+  }
+  const file = rest[0];
   if (!file) throw Error('Pass a draft JSON file or --benchmark <loopback origin>.');
   const origin = loopback(process.env.UNTL_OPERATOR_URL || 'http://127.0.0.1:4424');
   const cookie = process.env.UNTL_COOKIE;
   if (!cookie) throw Error('Set UNTL_COOKIE to a signed-in workspace session cookie.');
   const draft = JSON.parse(await readFile(file, 'utf8'));
-  const mode = args.includes('--mode') ? args[args.indexOf('--mode') + 1] : 'parallel';
   const { out } = await post(origin, '/api/checks', { ...draft, mode, escalate: args.includes('--escalate') }, cookie);
   console.log(JSON.stringify(out, null, 2));
 }

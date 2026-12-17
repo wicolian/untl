@@ -55,9 +55,6 @@ struct Finding {
     issues: Vec<String>,
     unresolved: Vec<String>,
     ms: u64,
-    model_calls: u32,
-    tokens: u64,
-    cost_usd: Option<f64>,
 }
 
 impl Finding {
@@ -70,9 +67,6 @@ impl Finding {
             "issues": self.issues,
             "unresolved": self.unresolved,
             "ms": self.ms,
-            "modelCalls": self.model_calls,
-            "tokens": self.tokens,
-            "costUsd": self.cost_usd,
         })
     }
 }
@@ -142,6 +136,10 @@ fn reference(input: &Input) -> String {
     h.update(input.server.as_bytes());
     h.update(b"\0");
     h.update(input.fields.join(",").as_bytes());
+    h.update(b"\0");
+    h.update(Value::Array(input.rows.clone()).to_string().as_bytes());
+    h.update(b"\0");
+    h.update(input.state.to_string().as_bytes());
     format!("{:x}", h.finalize())
 }
 
@@ -149,6 +147,25 @@ fn push(list: &mut Vec<String>, cap: usize, message: String) {
     if list.len() < cap {
         list.push(clip(&message));
     }
+}
+
+fn contains_word(text: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    while let Some(at) = text[start..].find(word) {
+        let i = start + at;
+        let j = i + word.len();
+        let before = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'-');
+        let after = j >= bytes.len() || !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-');
+        if before && after {
+            return true;
+        }
+        start = i + 1;
+    }
+    false
 }
 
 fn data_map(input: &Input) -> Finding {
@@ -200,13 +217,13 @@ fn data_map(input: &Input) -> Finding {
             format!("{blank} sample rows are empty."),
         );
     }
-    let source = input.html.to_ascii_lowercase();
+    let source = format!("{}\n{}", input.html, input.server).to_ascii_lowercase();
     for f in &input.fields {
-        if !source.contains(&f.to_ascii_lowercase()) {
+        if !contains_word(&source, &f.to_ascii_lowercase()) {
             push(
                 &mut unresolved,
                 MAX_UNRESOLVED,
-                format!("Field {f} is approved but not named in the app source."),
+                format!("Field {f} is approved but not named in the app source or action."),
             );
         }
     }
@@ -217,9 +234,6 @@ fn data_map(input: &Input) -> Finding {
         issues,
         unresolved,
         ms: started.elapsed().as_millis() as u64,
-        model_calls: 0,
-        tokens: 0,
-        cost_usd: None,
     }
 }
 
@@ -243,8 +257,19 @@ fn tool_contract(input: &Input) -> Finding {
                 "The server action needs a handle function.".into(),
             );
         }
-        for banned in ["fetch(", "XMLHttpRequest", "require(", "import ", "setTimeout"] {
-            if server.contains(banned) {
+        let lower = server.to_ascii_lowercase();
+        for banned in [
+            "fetch(",
+            "fetch (",
+            "globalthis.fetch",
+            "xmlhttprequest",
+            "require(",
+            "require (",
+            "import ",
+            "settimeout",
+            "eval(",
+        ] {
+            if lower.contains(banned) {
                 push(
                     &mut issues,
                     MAX_ISSUES,
@@ -253,7 +278,7 @@ fn tool_contract(input: &Input) -> Finding {
             }
         }
     }
-    let saves = input.html.contains("untl.save");
+    let saves = input.html.to_ascii_lowercase().contains("untl.save");
     let control = ["<button", "<form", "onclick", "onsubmit", "addEventListener"]
         .iter()
         .any(|c| input.html.to_ascii_lowercase().contains(c));
@@ -264,7 +289,7 @@ fn tool_contract(input: &Input) -> Finding {
             "The app saves without a visible user control.".into(),
         );
     }
-    if !server.is_empty() && !input.html.contains("untl.action") {
+    if !server.is_empty() && !input.html.to_ascii_lowercase().contains("untl.action") {
         push(
             &mut unresolved,
             MAX_UNRESOLVED,
@@ -278,9 +303,6 @@ fn tool_contract(input: &Input) -> Finding {
         issues,
         unresolved,
         ms: started.elapsed().as_millis() as u64,
-        model_calls: 0,
-        tokens: 0,
-        cost_usd: None,
     }
 }
 
@@ -330,9 +352,6 @@ fn saved_data(input: &Input) -> Finding {
         issues,
         unresolved,
         ms: started.elapsed().as_millis() as u64,
-        model_calls: 0,
-        tokens: 0,
-        cost_usd: None,
     }
 }
 
@@ -397,7 +416,13 @@ async fn escalate(
             return Err(engine::BUSY.to_string());
         }
     };
-    let payload = response.json::<Value>().await.map_err(|_| "Invalid model reply.".to_string())?;
+    let payload = match response.json::<Value>().await {
+        Ok(payload) => payload,
+        Err(_) => {
+            engine::refund();
+            return Err("Invalid model reply.".to_string());
+        }
+    };
     let ms = started.elapsed().as_millis() as u64;
     let receipt = receipts::make("nexus", "nexus", "check", "auto", &payload, ms);
     let decisions = payload
@@ -429,7 +454,22 @@ async fn run(
     let started = Instant::now();
     let reference = reference(&input);
     let single = input.mode == "single";
-    let mut findings = vec![data_map(&input), tool_contract(&input), saved_data(&input)];
+    // Parallel mode runs the three read-only investigators side by side.
+    // Single mode runs one combined check pass.
+    let mut findings = if single {
+        vec![data_map(&input), tool_contract(&input), saved_data(&input)]
+    } else {
+        std::thread::scope(|scope| {
+            let map = scope.spawn(|| data_map(&input));
+            let tool = scope.spawn(|| tool_contract(&input));
+            let saved = scope.spawn(|| saved_data(&input));
+            vec![
+                map.join().unwrap_or_else(|_| data_map(&input)),
+                tool.join().unwrap_or_else(|_| tool_contract(&input)),
+                saved.join().unwrap_or_else(|_| saved_data(&input)),
+            ]
+        })
+    };
     let unresolved = findings.iter().any(|f| !f.unresolved.is_empty());
     let mut decisions = vec![];
     let mut escalation_error = None;
@@ -451,12 +491,29 @@ async fn run(
             Err(message) => escalation_error = Some(message),
         }
     }
-    if model_calls == 1
-        && let Some(first) = findings.first_mut()
-    {
-        first.model_calls = model_calls;
-        first.tokens = model_tokens;
-        first.cost_usd = model_cost;
+    // Apply model decisions to unresolved items only. Nothing is changed in
+    // the app; any remaining item stays a proposal awaiting owner approval.
+    for finding in findings.iter_mut() {
+        if let Some(decision) = decisions
+            .iter()
+            .find(|d| d["check"].as_str() == Some(finding.id))
+        {
+            match decision["decision"].as_str().unwrap_or("") {
+                "keep" => finding.unresolved.clear(),
+                "fix" | "drop" => {
+                    let verb = decision["decision"].as_str().unwrap_or("");
+                    let reason = decision["reason"].as_str().unwrap_or("");
+                    for item in finding.unresolved.drain(..) {
+                        push(
+                            &mut finding.issues,
+                            MAX_ISSUES,
+                            format!("{item} Model suggests {verb}: {reason}"),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
     }
     let proposals: Vec<Value> = findings
         .iter()
@@ -480,13 +537,13 @@ async fn run(
         "All three read-only checks passed. No change proposed.".to_string()
     } else {
         format!(
-            "{} proposed change(s) wait for owner approval. Nothing was applied.",
+            "{} item(s) wait for owner approval. Nothing was applied.",
             proposals.len()
         )
     };
     let total_ms = started.elapsed().as_millis() as u64;
-    let total_tokens = findings.iter().map(|f| f.tokens).sum::<u64>();
-    let total_cost: Option<f64> = findings.iter().filter_map(|f| f.cost_usd).reduce(|a, b| a + b);
+    let total_tokens = model_tokens;
+    let total_cost = model_cost;
     Ok(Json(json!({
         "mode": if single { "single" } else { "parallel" },
         "reference": reference,
