@@ -193,6 +193,10 @@ export default function CodeView({
   );
 
   useEffect(() => {
+    if (projectId && projectId !== project) setProject(projectId);
+  }, [projectId, project]);
+
+  useEffect(() => {
     void loadVersions(project);
   }, [project, loadVersions]);
 

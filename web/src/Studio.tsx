@@ -3784,13 +3784,17 @@ export function CustomApp({
           projectId={appProject ?? app.project ?? null}
           appId={app.id}
           appRelease={app.release}
-          initialFile={fileFromParts({
-            title: app.title,
-            html: app.html,
-            server: app.server,
-            steps: app.steps?.length ? app.steps : extractSteps(app.html),
-            aiLimit: app.aiLimit,
-          })}
+          initialFile={
+            app.html.includes('id="untl-app"')
+              ? app.html
+              : fileFromParts({
+                  title: app.title,
+                  html: app.html,
+                  server: app.server,
+                  steps: app.steps?.length ? app.steps : extractSteps(app.html),
+                  aiLimit: app.aiLimit,
+                })
+          }
           preview={(parsed) => (
             <Frame
               key={parsed.title + parsed.html.length + JSON.stringify(parsed.steps).length}

@@ -520,7 +520,14 @@ async fn release_app(
                 return Err(refusal());
             }
             let parts = appfile::parse(&file)?;
-            let old_server = snap["server"].as_str().unwrap_or("").to_owned();
+            let deployed_server = crate::cloud::deployment(conn, &ident)?
+                .map(|(_, server, _)| server)
+                .unwrap_or_default();
+            let old_server = snap["server"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&deployed_server)
+                .to_owned();
             if old_server != parts.server && (!old_server.is_empty() || !parts.server.is_empty()) {
                 return Err(refusal());
             }
@@ -559,8 +566,8 @@ async fn release_app(
             let html = canonical;
             if !hosted {
                 conn.execute(
-                    "UPDATE custom_apps SET title=?1,html=?2,snapshot=?3,release=?4 WHERE id=?5",
-                    params![title, html, snap.to_string(), release, ident],
+                    "UPDATE custom_apps SET title=?1,html=?2,snapshot=?3,release=?4,project=?5 WHERE id=?6",
+                    params![title, html, snap.to_string(), release, input.project, ident],
                 )?;
                 crate::live::save_steps(conn, &ident, &steps, ai_limit)?;
                 conn.execute(
@@ -588,6 +595,7 @@ async fn release_app(
         let version = input.version;
         let mark_project = project_id.clone();
         let mark_app = target.clone();
+        let mark_ident = target.clone();
         db.transact(move |conn, now| {
             conn.execute(
                 "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
@@ -596,6 +604,10 @@ async fn release_app(
             conn.execute(
                 "UPDATE projects SET app=?1,release=?2,updated=?3 WHERE id=?4",
                 params![mark_app, release, now, mark_project],
+            )?;
+            conn.execute(
+                "UPDATE custom_apps SET release=?1,project=?2 WHERE id=?3",
+                params![release, mark_project, mark_ident],
             )?;
             Ok(())
         })
