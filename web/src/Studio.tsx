@@ -42,6 +42,7 @@ import {
   newVersionId,
   saveStoredDraft,
   type DraftVersion,
+  type DraftReturn,
 } from "./versions";
 import {
   useMemo,
@@ -586,6 +587,8 @@ function SaveSkill({
   );
 }
 type Props = {
+  draftReturn: { current?: DraftReturn };
+  restoreStored: boolean;
   refresh: () => Promise<void>;
   context: WorkspaceData;
   config: ProviderConfig;
@@ -666,6 +669,8 @@ type FixNote = {
   viaNexus: boolean;
 };
 export function Studio({
+  draftReturn,
+  restoreStored,
   refresh,
   context,
   config,
@@ -902,17 +907,29 @@ export function Studio({
   const revisionRef = useRef<HTMLInputElement>(null);
   const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    const saved = claimStoredDraft(ownerKey);
-    if (!saved || reuse || seed || followUp || again) return;
-    const list = saved.versions.slice(-MAX_VERSIONS);
-    setDraftVersions(
-      list.map((version, index) =>
-        index === list.length - 1
-          ? { ...version, sketch: saved.draft }
-          : version,
-      ),
-    );
-    update(saved.draft);
+    const returning = draftReturn.current;
+    if (reuse || seed || followUp || again) return;
+    const saved = returning
+      ? returning.saved
+      : restoreStored ? claimStoredDraft(ownerKey) : null;
+    if (returning) {
+      compose(returning.components);
+      write(returning.prompt);
+      edit(returning.revision);
+      markFault(returning.fault);
+      markAppError(returning.appError);
+    }
+    if (!saved) return;
+    const draft = saved.draft;
+    if (draft) {
+      const list = saved.versions.slice(-MAX_VERSIONS);
+      setDraftVersions(
+        list.map((version, index) =>
+          index === list.length - 1 ? { ...version, sketch: draft } : version,
+        ),
+      );
+      update(draft);
+    }
     if (saved.selection.length) {
       select(saved.selection);
       pick(saved.selection);
@@ -925,7 +942,7 @@ export function Studio({
     if (Object.keys(saved.productVersions).length)
       setVersions(saved.productVersions);
     reset((x) => x + 1);
-    // Each owner restores at most once per page load.
+    // Restore once on entry. Subsequent context refreshes must not reset edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
@@ -953,6 +970,20 @@ export function Studio({
     );
     saveStoredDraft(ownerKey, list, draft, selection, versions);
   }, [draftVersions, draft, ownerKey, selection, versions]);
+  useEffect(() => {
+    if (reuse || seed || followUp || again) return;
+    draftReturn.current = {
+      components,
+      prompt,
+      revision,
+      fault: auto.phase === "fixing" ? auto.failure.info : fault,
+      appError: auto.phase === "fixing" ? auto.failure.message : appError,
+      saved: { draft, versions: draftVersions, selection, productVersions: versions },
+    };
+  }, [
+    draftReturn, reuse, seed, followUp, again, prompt, revision, fault, appError,
+    draft, draftVersions, selection, versions, auto, components,
+  ]);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
   const needsKey =
@@ -1468,6 +1499,7 @@ export function Studio({
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
   function clearSavedDraft() {
+    draftReturn.current = undefined;
     stopAuto();
     update(null);
     setDraftVersions([]);
@@ -1623,6 +1655,7 @@ export function Studio({
           <div className="compose">
             <textarea
               ref={input}
+              className="studio-request"
               autoFocus
               maxLength={4000}
               aria-label="Describe your app"
