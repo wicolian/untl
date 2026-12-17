@@ -14,6 +14,8 @@ export function publishCohorts(
     (c) =>
       Number.isInteger(c.companies) &&
       c.companies >= minGroupSize &&
+      Number.isFinite(c.largestShare) &&
+      c.largestShare >= 0 &&
       c.largestShare <= maxShare,
   );
   return { published, suppressed: cohorts.length - published.length };
