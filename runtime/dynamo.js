@@ -15,6 +15,12 @@ function record(item) {
   return item ? { closedAt: null, ...unmarshall(item) } : null;
 }
 const cancelled = error => error.name === 'TransactionCanceledException';
+const BUSY = new Set(['TransactionConflictException', 'TransactionConflict', 'ThrottlingException',
+  'ThrottlingError', 'ProvisionedThroughputExceededException', 'ProvisionedThroughputExceeded']);
+// The page code has its own item. Every guest write checks the app item and pays
+// for its full size, so that item must stay small. A page item never changes: a
+// release writes a new one and removes the old one in the same transaction.
+const pageKey = app => 'page:' + app.id + ':' + (Number(app.release) || 0);
 function reason(error, index) {
   return error?.CancellationReasons?.[index]?.Code === 'ConditionalCheckFailed';
 }
@@ -22,18 +28,19 @@ function reason(error, index) {
 function dynamo(TableName) {
   // Do not replay a write with an old deadline check after SDK backoff.
   const db = new DynamoDBClient({ maxAttempts: 1 });
-  // DynamoDB refuses a write while another transaction holds the same item and
-  // applies nothing. When many guests write at once that is normal, so wait a
-  // few milliseconds, at most half a second in total, and send it again.
+  // DynamoDB refuses a write while another transaction holds the same item, or
+  // while one item takes more writes than it may, and applies nothing. When many
+  // guests write at once that is normal, so wait a few milliseconds, at most
+  // half a second in total, and send it again.
   const client = {
     async send(command) {
       for (let i = 1; ; i++) {
         try {
           return await db.send(command);
         } catch (error) {
-          const busy = error.name === 'TransactionConflictException' ||
-            (cancelled(error) && (error.CancellationReasons || []).some(r => r?.Code === 'TransactionConflict') &&
-              !(error.CancellationReasons || []).some(r => r?.Code === 'ConditionalCheckFailed'));
+          const codes = (error.CancellationReasons || []).map(r => r?.Code);
+          const busy = BUSY.has(error.name) ||
+            (cancelled(error) && codes.some(code => BUSY.has(code)) && !codes.includes('ConditionalCheckFailed'));
           if (!busy || i === 8) throw error;
           await new Promise(done => setTimeout(done, 5 + Math.random() * 15 * i));
         }
@@ -45,6 +52,18 @@ function dynamo(TableName) {
     return result.Item;
   }
   const transact = items => client.send(new TransactWriteItemsCommand({ TransactItems: items }));
+  const dropPage = app => ({ Delete: { TableName, Key: key(pageKey(app)) } });
+  const pages = new Map();
+  async function pageOf(app) {
+    const name = pageKey(app);
+    if (!pages.has(name)) {
+      const code = (await get(name))?.code?.S;
+      if (code === undefined) return undefined;
+      if (pages.size >= 8) pages.delete(pages.keys().next().value);
+      pages.set(name, code);
+    }
+    return pages.get(name);
+  }
 
   return {
     async create(app) {
@@ -54,7 +73,7 @@ function dynamo(TableName) {
       const purgeAt = expiry + 30 * 86400;
       const item = marshall({
         id: app.id, grant: app.grant, deadline: app.deadline, version: 0,
-        state: app.state, snapshot: app.snapshot, purgeAt,
+        state: app.state, purgeAt,
         ...(app.steps?.length || app.assistant ? { steps: app.steps || [], aiLimit: app.aiLimit || 200 } : {}),
         ...(app.workspace ? { workspace: app.workspace } : {}),
         ...(app.demo !== undefined ? { demo: app.demo } : {}),
@@ -62,7 +81,8 @@ function dynamo(TableName) {
         ...(app.embed ? { embed: app.embed } : {}),
         ...(app.voice ? { voice: true } : {}),
       });
-      const writes = [lookup, item].map(Item => ({
+      const code = marshall({ id: pageKey(app), code: app.snapshot, purgeAt });
+      const writes = [lookup, item, code].map(Item => ({
         Put: { TableName, Item, ConditionExpression: 'attribute_not_exists(id)' },
       }));
       writes.push({ Put: { TableName, ConditionExpression: 'attribute_not_exists(id)',
@@ -83,18 +103,36 @@ function dynamo(TableName) {
     },
 
     async read(id) {
-      return record(await get(id));
+      for (let attempt = 1; ; attempt++) {
+        const app = record(await get(id));
+        // Apps from before this split still hold the code. A closed app has none.
+        if (!app || app.snapshot !== undefined || app.closedAt !== null) return app;
+        const snapshot = await pageOf(app);
+        if (snapshot !== undefined) return { ...app, snapshot };
+        // A release or a close moved it between the two reads.
+        if (attempt === 3) return app;
+      }
     },
 
     async close(id, at) {
-      // A single update picks up any concurrent save that committed first.
-      const result = await client.send(new UpdateItemCommand({
-        TableName, Key: key(id), ConditionExpression: 'attribute_exists(id)',
-        UpdateExpression: 'SET #closed = if_not_exists(#closed, :at) REMOVE #snapshot, #grant',
-        ExpressionAttributeNames: { '#closed': 'closedAt', '#snapshot': 'snapshot', '#grant': 'grant' },
-        ExpressionAttributeValues: marshall({ ':at': at }), ReturnValues: 'ALL_NEW',
-      }));
-      return record(result.Attributes);
+      // This touches neither state nor version, so a save that committed first stays.
+      for (let attempt = 1; ; attempt++) {
+        const app = record(await get(id));
+        try {
+          await transact([
+            { Update: { TableName, Key: key(id),
+              ConditionExpression: 'attribute_exists(id) AND (attribute_not_exists(#r) OR #r = :release)',
+              UpdateExpression: 'SET #closed = if_not_exists(#closed, :at) REMOVE #snapshot, #grant',
+              ExpressionAttributeNames: { '#closed': 'closedAt', '#snapshot': 'snapshot', '#grant': 'grant', '#r': 'release' },
+              ExpressionAttributeValues: marshall({ ':at': at, ':release': Number(app?.release) || 0 }) } },
+            dropPage({ id, release: app?.release }),
+          ]);
+          return record(await get(id));
+        } catch (error) {
+          // A release won the race. Close that version.
+          if (!cancelled(error) || !reason(error, 0) || !app || attempt === 4) throw error;
+        }
+      }
     },
 
     async purge(app) {
@@ -117,25 +155,29 @@ function dynamo(TableName) {
     async save(app, state, now, finish=false, track=true) {
       const times = track ? ', #first = if_not_exists(#first, :now), #last = :now' : '';
       try {
-        await client.send(new UpdateItemCommand({
+        const update = {
           TableName, Key: key(app.id),
-          ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed) AND #v = :v',
+          ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed) AND #v = :v' +
+            (finish ? ' AND (attribute_not_exists(#r) OR #r = :release)' : ''),
           UpdateExpression: finish
             ? `SET #state = :state, #v = :next${times}, #closed = :now REMOVE #grant, #snapshot`
             : `SET #state = :state, #v = :next${times}`,
           ExpressionAttributeNames: {
-            ...(finish ? {'#snapshot':'snapshot'} : {}),
+            ...(finish ? {'#snapshot':'snapshot', '#r': 'release'} : {}),
             ...(track ? {'#first': 'firstSave', '#last': 'lastSave'} : {}),
             '#state': 'state', '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt', '#v': 'version',
           },
           ExpressionAttributeValues: marshall({
             ':grant': app.grant, ':now': now, ':v': app.version,
             ':next': app.version + 1, ':state': state,
+            ...(finish ? { ':release': Number(app.release) || 0 } : {}),
           }),
-        }));
+        };
+        if (finish) await transact([{ Update: update }, dropPage(app)]);
+        else await client.send(new UpdateItemCommand(update));
         return true;
       } catch (error) {
-        if (conditional(error)) return false;
+        if (conditional(error) || (cancelled(error) && reason(error, 0))) return false;
         throw error;
       }
     },
@@ -530,12 +572,12 @@ function dynamo(TableName) {
     },
 
     async release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks) {
-      const sets = ['#snapshot = :snapshot', '#r = :release', 'steps = :steps', 'aiLimit = :aiLimit'];
-      const removes = [];
+      const sets = ['#r = :release', 'steps = :steps', 'aiLimit = :aiLimit'];
+      const removes = ['#snapshot'];
       const names = { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' };
       const values = {
         ':now': now, ':old': Number(app.release) || 0,
-        ':snapshot': snapshot, ':release': release, ':steps': steps, ':aiLimit': aiLimit,
+        ':release': release, ':steps': steps, ':aiLimit': aiLimit,
       };
       if (marks) {
         if (marks.workspace !== undefined) {
@@ -551,19 +593,20 @@ function dynamo(TableName) {
       else removes.push('assistant');
       if (embed) { sets.push('embed = :embed'); values[':embed'] = embed; }
       else removes.push('embed');
-      let expression = 'SET ' + sets.join(', ');
-      if (removes.length) expression += ' REMOVE ' + removes.join(', ');
+      const expression = 'SET ' + sets.join(', ') + ' REMOVE ' + removes.join(', ');
       try {
-        await client.send(new UpdateItemCommand({
+        await transact([{ Update: {
           TableName, Key: key(app.id),
           ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now AND (attribute_not_exists(#r) OR #r = :old)',
           UpdateExpression: expression,
           ExpressionAttributeNames: names,
           ExpressionAttributeValues: marshall(values),
-        }));
+        } }, dropPage(app), { Put: { TableName,
+          Item: marshall({ id: pageKey({ id: app.id, release }), code: snapshot,
+            purgeAt: app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400 }) } }]);
         return true;
       } catch (error) {
-        if (conditional(error)) return false;
+        if (cancelled(error) && reason(error, 0)) return false;
         throw error;
       }
     },

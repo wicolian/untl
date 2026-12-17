@@ -3,196 +3,199 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Northwind back office example | Untl</title>
+    <title>Northwind back office, a made-up example | Untl</title>
     <meta
       name="description"
-      content="A made-up product page that shows one Untl app and its chat bubble inside another site."
+      content="A made-up product page with one live Untl app and its chat bubble inside."
     />
-    <meta name="theme-color" content="#fafbfc" />
+    <meta name="theme-color" content="#173f35" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%232b55fb' fill-rule='evenodd' d='M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="./site.css?v=2" />
     <style>
-      .ex-main {
-        padding-block: 48px 88px;
+      /* Looks like someone else's product on purpose: own colours, own type. */
+      :root {
+        color-scheme: light;
+        --pine: #173f35;
+        --ink: #17211d;
+        --body: #51605a;
+        --line: #dfe5e1;
+        --paper: #f4f6f3;
+        font: 15px/1.5 "Avenir Next", "Segoe UI", system-ui, sans-serif;
       }
-      .ex-top {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        padding-bottom: 18px;
-        border-bottom: 1px solid var(--line);
+      * {
+        box-sizing: border-box;
+        margin: 0;
       }
-      .ex-top strong {
-        font-size: 20px;
-        font-weight: 550;
-      }
-      .ex-tabs {
-        display: flex;
-        gap: 18px;
-        color: var(--body);
-        font-size: 14px;
-      }
-      .ex-tabs .is-on {
+      body {
+        background: var(--paper);
         color: var(--ink);
-        font-weight: 550;
       }
-      .ex-head {
-        margin-top: 34px;
-        max-width: 62ch;
+      a {
+        color: inherit;
       }
-      .ex-head h1 {
-        font-size: clamp(30px, 4vw, 42px);
-        line-height: 1.12;
-        margin: 12px 0 10px;
+      .bar {
+        background: var(--pine);
+        color: #fff;
       }
-      .ex-head p {
-        color: var(--body);
+      .bar > div,
+      main,
+      footer {
+        max-width: 1280px;
+        margin-inline: auto;
+        padding-inline: 28px;
       }
-      .ex-badge {
-        display: inline-block;
-        padding: 3px 10px;
-        border: 1px solid var(--line);
-        border-radius: 999px;
-        background: var(--panel);
-        color: var(--quiet);
-        font-size: 12px;
+      .bar > div {
+        display: flex;
+        align-items: center;
+        gap: 32px;
+        min-height: 56px;
       }
-      .ex-grid {
-        display: grid;
-        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      .bar strong {
+        font-size: 16px;
+      }
+      .bar ul {
+        display: flex;
         gap: 22px;
-        margin-top: 32px;
+        padding: 0;
+        list-style: none;
+        color: #b9cec6;
+      }
+      .bar .on {
+        color: #fff;
+        box-shadow: 0 2px 0 #e8b04a;
+      }
+      main {
+        padding-block: 28px 48px;
+        display: grid;
+        grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+        gap: 24px;
         align-items: start;
       }
-      .ex-card {
+      h1 {
+        grid-column: 1 / -1;
+        font-size: 26px;
+        line-height: 1.2;
+        letter-spacing: -0.01em;
+      }
+      h2 {
+        font-size: 15px;
+        margin-bottom: 10px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        background: #fff;
         border: 1px solid var(--line);
-        border-radius: 14px;
-        background: var(--panel);
-        padding: 20px;
       }
-      .ex-card h2 {
-        font-size: 17px;
-        margin-bottom: 6px;
+      td {
+        padding: 10px 14px;
+        border-top: 1px solid var(--line);
       }
-      .ex-card p {
+      tr:first-child td {
+        border-top: 0;
+      }
+      td + td {
+        text-align: right;
         color: var(--body);
-        font-size: 14px;
+        font-variant-numeric: tabular-nums;
       }
-      .ex-slot {
-        margin-top: 16px;
+      .low {
+        color: #a3401f;
+      }
+      #untl-app-slot {
         min-height: 160px;
-        border: 1px dashed var(--line);
-        border-radius: 12px;
-        background: var(--paper);
-        padding: 14px;
       }
-      .ex-slot p {
-        margin: 0 0 6px;
-      }
-      .ex-list {
-        list-style: none;
-        margin: 14px 0 0;
-        padding: 0;
-        display: grid;
-        gap: 10px;
-      }
-      .ex-list li {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 10px 12px;
+      #untl-help {
+        padding: 18px;
+        max-width: 60ch;
         border: 1px solid var(--line);
-        border-radius: 10px;
-        font-size: 14px;
+        background: #fff;
+        color: var(--body);
       }
-      .ex-list span {
-        color: var(--quiet);
+      footer {
+        padding-block: 0 96px;
+        color: var(--body);
+        font-size: 13px;
       }
       @media (max-width: 860px) {
-        .ex-grid {
-          grid-template-columns: 1fr;
+        main {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .bar > div,
+        main,
+        footer {
+          padding-inline: 16px;
+        }
+        .bar > div {
+          gap: 20px;
+        }
+        section {
+          order: -1;
+        }
+        h1 {
+          order: -2;
         }
       }
     </style>
   </head>
   <body>
-    <header class="wrap row" id="top">
-      <a href="https://untl.fyi/" class="brand"
-        ><svg aria-hidden="true" viewBox="0 0 36 36" style="fill: currentColor; stroke: none">
-          <path
-            fill="currentColor"
-            fill-rule="evenodd"
-            d="M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z"
-          /></svg
-        >Untl</a
-      >
-      <nav aria-label="Main">
-        <a href="https://untl.fyi/">Home</a>
-        <a href="https://untl.fyi/guides.md">Guides</a>
-      </nav>
+    <header class="bar">
+      <div>
+        <strong>Northwind</strong>
+        <ul>
+          <li class="on">Today</li>
+          <li>Orders</li>
+          <li>Team</li>
+        </ul>
+      </div>
     </header>
-    <main class="wrap ex-main">
-      <div class="ex-top">
-        <strong>Northwind back office</strong>
-        <div class="ex-tabs" aria-label="Sections">
-          <span class="is-on">Stock</span>
-          <span>Orders</span>
-          <span>Team</span>
+    <main>
+      <h1>Good morning, store 14</h1>
+      <aside aria-labelledby="stock">
+        <h2 id="stock">Stock to watch</h2>
+        <table>
+          <tbody>
+            <tr>
+              <td>Oat milk</td>
+              <td class="low">4 short</td>
+            </tr>
+            <tr>
+              <td>Paper cups</td>
+              <td class="low">1 short</td>
+            </tr>
+            <tr>
+              <td>House blend</td>
+              <td>12 bags</td>
+            </tr>
+            <tr>
+              <td>Rye loaves</td>
+              <td>20</td>
+            </tr>
+          </tbody>
+        </table>
+      </aside>
+      <section aria-labelledby="inside">
+        <h2 id="inside">For the team</h2>
+        <div id="untl-app-slot">
+          <p id="untl-help">
+            Your Untl app goes here. In Untl, open a live app, choose Embed, add
+            https://untl.fyi as a site, then use the example page link shown
+            there.
+          </p>
         </div>
-      </div>
-      <div class="ex-head">
-        <span class="ex-badge">Made-up example</span>
-        <h1>Northwind back office</h1>
-        <p>
-          A fictional product page. Northwind is not a real company and the
-          numbers below are made up. One Untl app is placed inside this page
-          and a chat bubble opens its assistant from the corner.
-        </p>
-      </div>
-      <div class="ex-grid">
-        <section class="ex-card" aria-labelledby="app-title">
-          <h2 id="app-title">Stock count</h2>
-          <p>Live in this page with the embed tag, not a screenshot.</p>
-          <div class="ex-slot" id="untl-app-slot">
-            <p id="untl-help">
-              Open a running app in Studio and choose Embed. Add
-              https://untl.fyi as a site there, then open the link under Try it
-              on an example page.
-            </p>
-          </div>
-        </section>
-        <aside class="ex-card" aria-labelledby="aside-title">
-          <h2 id="aside-title">This week</h2>
-          <p>A made-up summary for the example page.</p>
-          <ul class="ex-list">
-            <li>Oat milk <span>short by 4</span></li>
-            <li>Paper cups <span>short by 1</span></li>
-            <li>House blend <span>enough</span></li>
-          </ul>
-        </aside>
-      </div>
+      </section>
     </main>
-    <footer class="wrap row">
-      <a href="https://untl.fyi/" class="brand"
-        ><svg aria-hidden="true" viewBox="0 0 36 36" style="fill: currentColor; stroke: none">
-          <path
-            fill="currentColor"
-            fill-rule="evenodd"
-            d="M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z"
-          /></svg
-        >Untl</a
-      >
-      <a href="https://untl.fyi/">untl.fyi</a>
+    <footer>
+      Northwind is made up. The app and the chat on this page are live, made with
+      <a href="https://untl.fyi/">Untl</a>.
     </footer>
     <script>
       (function () {
         var token = /^[0-9a-f]{64}$/i;
-        var query = new URLSearchParams(location.search);
+        // After the #, so the app keys never reach a server log.
+        var query = new URLSearchParams(location.hash.slice(1));
         var app = query.get("app") || "";
         var chat = query.get("chat") || "";
         function tag(id, mode) {

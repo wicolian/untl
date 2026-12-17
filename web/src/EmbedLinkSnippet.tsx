@@ -16,7 +16,7 @@ export function EmbedLinkSnippet({ app }: { app: AppRun }) {
   const bubble =
     `<script src="${runner}/embed.js" data-app="${token}" data-mode="bubble" async></script>`;
   const exampleUrl =
-    "https://untl.fyi/inside.html?app=" +
+    "https://untl.fyi/inside.html#app=" +
     encodeURIComponent(token) +
     (app.assistant ? "&chat=" + encodeURIComponent(token) : "");
   async function copy(name: string, text: string) {
