@@ -5,6 +5,7 @@ import {
   FileCode2,
   GitBranch,
   History,
+  MoreHorizontal,
   Palette,
   Upload,
   X,
@@ -14,7 +15,6 @@ import {
   AppFileError,
   MAX_MESSAGE,
   parseAppFile,
-  themeCss,
   writeAppFile,
   type AppFile,
   type Theme,
@@ -30,6 +30,7 @@ export type ProjectVersion = {
   at: number;
   size: number;
   released: boolean;
+  live?: boolean;
 };
 
 type Props = {
@@ -137,6 +138,7 @@ export default function CodeView({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [panel, setPanel] = useState<"history" | "theme" | null>(null);
+  const [more, setMore] = useState(false);
   const [diff, setDiff] = useState<{
     title: string;
     lines: DiffLine[];
@@ -145,9 +147,22 @@ export default function CodeView({
   const fileInput = useRef<HTMLInputElement>(null);
   const gutter = useRef<HTMLPreElement>(null);
 
+  const [previewValue, setPreviewValue] = useState<AppFile | null>(() => {
+    try {
+      return parseAppFile(initialFile);
+    } catch {
+      return null;
+    }
+  });
+
   useEffect(() => {
     setText(initialFile);
     setSaved(initialFile);
+    try {
+      setPreviewValue(parseAppFile(initialFile));
+    } catch {
+      setPreviewValue(null);
+    }
   }, [initialFile]);
 
   const parsed = useMemo(() => {
@@ -161,14 +176,12 @@ export default function CodeView({
     }
   }, [text]);
 
-  const previewFile = useMemo(() => {
-    if (parsed.ok) return parsed.value;
-    try {
-      return parseAppFile(saved);
-    } catch {
-      return null;
-    }
-  }, [parsed, saved]);
+  // Redraw the preview after 300 ms without typing, for any change to the file.
+  useEffect(() => {
+    if (!parsed.ok) return;
+    const timer = window.setTimeout(() => setPreviewValue(parsed.value), 300);
+    return () => window.clearTimeout(timer);
+  }, [text, parsed.ok]);
 
   useEffect(() => {
     if (parsed.ok) setTheme(parsed.value.theme ?? DEFAULT_THEME);
@@ -415,10 +428,28 @@ export default function CodeView({
     }
   }
 
+  function close() {
+    if (dirty && !window.confirm("Close with unsaved changes?")) return;
+    onClose();
+  }
+
+  function saveKey(event: {
+    metaKey: boolean;
+    ctrlKey: boolean;
+    key: string;
+    preventDefault: () => void;
+  }) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      if (!busy) void saveVersion(text, message || "Code edit");
+    }
+  }
+
   const lines = text.split("\n").length;
-  const title = previewFile?.title || "App";
+  const title = previewValue?.title || "App";
   const dirty = text !== saved;
-  const previewNode = previewFile ? preview(previewFile) : null;
+  const previewNode = previewValue ? preview(previewValue) : null;
+  const latest = versions[versions.length - 1];
 
   return (
     <section className="code-view" aria-label="App code">
@@ -449,21 +480,72 @@ export default function CodeView({
           >
             <History size={15} /> History
           </button>
-          <button className="studio-tool" onClick={() => fileInput.current?.click()}>
+          <button
+            className="studio-tool code-wide"
+            onClick={() => fileInput.current?.click()}
+          >
             <Upload size={15} /> Open a file
           </button>
           <button
-            className="studio-tool"
+            className="studio-tool code-wide"
             onClick={() =>
               download(slug(title) + ".untl.html", text, "text/html")
             }
           >
-            <Download size={15} /> File
+            <Download size={15} /> Download file
           </button>
-          <button className="studio-tool" onClick={() => void downloadBundle()}>
-            <GitBranch size={15} /> Git repository
+          <button
+            className="studio-tool code-wide"
+            onClick={() => void downloadBundle()}
+          >
+            <GitBranch size={15} /> Download git repository
           </button>
-          <button className="studio-tool" onClick={onClose} aria-label="Close code view">
+          <div className="code-more">
+            <button
+              className="studio-tool"
+              aria-haspopup="menu"
+              aria-expanded={more}
+              onClick={() => setMore(!more)}
+            >
+              <MoreHorizontal size={15} /> More
+            </button>
+            {more && (
+              <div className="code-more-menu" role="menu">
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMore(false);
+                    fileInput.current?.click();
+                  }}
+                >
+                  <Upload size={14} /> Open a file
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMore(false);
+                    download(slug(title) + ".untl.html", text, "text/html");
+                  }}
+                >
+                  <Download size={14} /> Download file
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMore(false);
+                    void downloadBundle();
+                  }}
+                >
+                  <GitBranch size={14} /> Download git repository
+                </button>
+              </div>
+            )}
+          </div>
+          <button
+            className="studio-tool"
+            onClick={close}
+            aria-label="Close code view"
+          >
             <X size={15} /> Close
           </button>
         </div>
@@ -507,30 +589,36 @@ export default function CodeView({
                 ["text", "Text"],
               ] as const
             ).map(([key, label]) => (
-              <label key={key}>
+              <label key={key} className="code-theme-field">
                 <span>{label}</span>
-                <input
-                  type="color"
-                  value={theme[key]}
-                  onChange={(e) => editTheme({ ...theme, [key]: e.target.value })}
-                />
-                <code>{theme[key]}</code>
+                <div className="code-theme-control">
+                  <input
+                    type="color"
+                    value={theme[key]}
+                    onChange={(e) =>
+                      editTheme({ ...theme, [key]: e.target.value })
+                    }
+                  />
+                  <code>{theme[key]}</code>
+                </div>
               </label>
             ))}
-            <label>
+            <label className="code-theme-field">
               <span>Corner radius</span>
-              <input
-                type="range"
-                min={0}
-                max={24}
-                value={theme.radius}
-                onChange={(e) =>
-                  editTheme({ ...theme, radius: Number(e.target.value) })
-                }
-              />
-              <code>{theme.radius}px</code>
+              <div className="code-theme-control">
+                <input
+                  type="range"
+                  min={0}
+                  max={24}
+                  value={theme.radius}
+                  onChange={(e) =>
+                    editTheme({ ...theme, radius: Number(e.target.value) })
+                  }
+                />
+                <code>{theme.radius}px</code>
+              </div>
             </label>
-            <label>
+            <label className="code-theme-field">
               <span>Font</span>
               <select
                 value={theme.font}
@@ -565,14 +653,13 @@ export default function CodeView({
             >
               Card
             </span>
-            <small>{themeCss(theme)}</small>
           </div>
           <button
             className="u-primary"
             disabled={!!busy || !parsed.ok}
             onClick={() => void saveVersion(text, "Theme edit")}
           >
-            Save theme as version
+            Save theme
           </button>
         </div>
       )}
@@ -595,10 +682,12 @@ export default function CodeView({
                   <li key={version.n}>
                     <div className="code-version-main">
                       <strong>v{version.n}</strong>
+                      {version.live && (
+                        <span className="code-live-tag">Live</span>
+                      )}
                       <span>{version.message}</span>
                       <small>
                         {version.author} · {when(version.at)}
-                        {version.released ? " · released" : ""}
                       </small>
                     </div>
                     <div className="code-version-actions">
@@ -615,7 +704,7 @@ export default function CodeView({
                       >
                         Restore
                       </button>
-                      {mode === "app" && appId && (
+                      {mode === "app" && appId && !version.live && (
                         <button
                           className="u-link"
                           disabled={!!busy}
@@ -650,6 +739,19 @@ export default function CodeView({
         </div>
       )}
 
+      {mode === "app" && project && appId && latest && !latest.live && (
+        <div className="code-banner" role="status">
+          <span>Version {latest.n} is not live yet.</span>
+          <button
+            className="u-primary"
+            disabled={!!busy}
+            onClick={() => void release(latest.n)}
+          >
+            Release to guests
+          </button>
+        </div>
+      )}
+
       <div className="code-split">
         <div className="code-editor">
           <div className="code-editor-head">
@@ -669,6 +771,7 @@ export default function CodeView({
                 maxLength={MAX_MESSAGE}
                 placeholder="What changed (optional)"
                 aria-label="Version message"
+                onKeyDown={saveKey}
                 onChange={(event) => setMessage(event.target.value)}
               />
               <button className="u-primary" type="submit" disabled={!!busy}>
@@ -689,6 +792,7 @@ export default function CodeView({
               value={text}
               spellCheck={false}
               aria-label="App file"
+              onKeyDown={saveKey}
               onChange={(event) => setText(event.target.value)}
               onScroll={(event) => {
                 if (gutter.current)
@@ -699,7 +803,11 @@ export default function CodeView({
         </div>
         <div className="code-preview">
           <div className="code-editor-head">
-            <span>Live preview</span>
+            <span>
+              {mode === "app"
+                ? "Preview. Guests do not see this yet."
+                : "Live preview"}
+            </span>
           </div>
           {previewNode}
         </div>
