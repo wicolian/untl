@@ -124,6 +124,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::projects::routes())
         .merge(crate::assist::routes())
         .merge(crate::voice::routes())
+        .merge(crate::hands::routes())
         .merge(crate::templates::routes())
         .merge(crate::checks::routes())
         .merge(crate::limited::routes())
@@ -196,7 +197,11 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
             None,
         )
         .into_response()
-    } else if api && !same_origin(req.headers()) {
+    } else if api
+        // GitHub sends the person back here by a top-level link; the route checks its own state.
+        && !(path == "/api/connections/github/callback" && req.method() == axum::http::Method::GET)
+        && !same_origin(req.headers())
+    {
         Error::new(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
     } else {
         next.run(req).await

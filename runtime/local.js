@@ -5,6 +5,7 @@ const live = require('./live');
 function memoryStore() {
   const apps = new Map(), grants = new Map(), rates = new Map();
   const liveHeads = new Map(), livePages = new Map(), liveRates = new Map();
+  const hands = new Map(), handWrites = new Map();
   function activeApp(appId, grant, now) {
     const current = apps.get(appId);
     if (!current || (grant !== undefined && current.grant !== grant) ||
@@ -157,10 +158,7 @@ function memoryStore() {
       const ok = op.ok === true;
       const tokens = Number(op.tokens) || 0;
       const cost = Number(op.cost) || 0;
-      const entry = ok
-        ? { status: 'done', output: op.output, model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV }
-        : { status: 'failed', error: op.error || 'The AI reply did not match the required fields.',
-            model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV };
+      const entry = live.stepEntry(op, ok, tokens);
       let record = null;
       if (op.kind === 'record') {
         const seq = live.seqOf(op.recordId);
@@ -268,6 +266,30 @@ function memoryStore() {
     livePurge(app) {
       liveHeads.delete(app.id);
       livePages.delete(app.id);
+    },
+    // Hands: the owner's private settings for an app's tools, never served to a guest.
+    handsGet(appId) { return hands.get(appId) || null; },
+    handsSet(appId, text) { hands.set(appId, text); },
+    // The write key is taken before the post, so a second call cannot post twice.
+    handsClaim(appId, writeKey, now) {
+      const name = appId + ':' + writeKey;
+      const current = handWrites.get(name);
+      if (current && current.status !== 'failed') return current.status;
+      handWrites.set(name, { status: 'running', at: now });
+      return null;
+    },
+    liveDone(app, id, action, entry, status, writeKey, now) {
+      activeApp(app.id, app.grant, now);
+      handWrites.set(app.id + ':' + writeKey, { status, at: now });
+      const seq = live.seqOf(id);
+      const page = seq && live.pageOf(seq);
+      const record = seq && pagesFor(app.id).get(page)?.records?.[id];
+      if (!record) throw live.fail(404, 'Record not found.');
+      record.done = { ...(record.done || {}), [action]: entry };
+      const head = headFor(app.id);
+      head.rev += 1;
+      head.pageRevs[page] = (head.pageRevs[page] || 0) + 1;
+      return { ...record };
     },
   };
   return store;

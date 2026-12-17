@@ -333,7 +333,57 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const app = id && await store.read(id);
       active(app, grant, clock());
       const mark = randomBytes(16).toString('hex');
-      return store.liveStepBegin(app, event.step, event.id ?? null, clock(), mark);
+      const begun = await store.liveStepBegin(app, event.step, event.id ?? null, clock(), mark);
+      // A step with read tools gets the record and the owner's private settings.
+      // They go to the operator only, never to a guest.
+      if (begun.kind === 'record' && Array.isArray(begun.step.use) && begun.step.use.length) {
+        const page = await store.livePage(app.id, live.pageOf(live.seqOf(begun.recordId)));
+        const record = page?.records?.[begun.recordId];
+        let hands = {};
+        try { hands = JSON.parse(await store.handsGet(app.id) || '{}'); } catch { hands = {}; }
+        return { ...begun, record: { fields: record?.fields || {}, ai: record?.ai || {} }, hands };
+      }
+      return begun;
+    }
+    if (event.op === 'hands-set') {
+      check(hex(event.id) && object(event.hands), 400, 'Invalid request.');
+      const text = JSON.stringify(event.hands);
+      check(text.length <= 300000, 413, 'The app settings are too large.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      await store.handsSet(app.id, text);
+      return { saved: true };
+    }
+    if (event.op === 'hands-apply') {
+      // Feed rows from GitHub, written as records. Called by the operator only.
+      check(hex(event.id) && Array.isArray(event.add) && Array.isArray(event.update) &&
+        event.add.length + event.update.length <= 120, 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      active(app, app?.grant, clock());
+      for (const change of event.update) {
+        check(object(change) && typeof change.id === 'string' && object(change.fields), 400, 'Invalid request.');
+        await store.liveUpdate(app, change.id, live.validateFields(change.fields), clock());
+      }
+      const added = [];
+      for (const fields of event.add) {
+        const valid = live.validateFields(fields);
+        added.push((await store.liveAdd(app, valid, live.fieldBytes(valid), clock())).id);
+      }
+      return { added };
+    }
+    if (event.op === 'hands-claim') {
+      check(hex(event.id) && typeof event.key === 'string' && event.key.length <= 200, 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      active(app, app?.grant, clock());
+      return { held: await store.handsClaim(app.id, event.key, clock()) };
+    }
+    if (event.op === 'hands-done') {
+      check(hex(event.id) && typeof event.rid === 'string' && typeof event.action === 'string' &&
+        typeof event.key === 'string' && event.key.length <= 200 && object(event.entry) &&
+        ['running', 'done', 'failed', 'unknown'].includes(event.status), 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      active(app, app?.grant, clock());
+      return { record: await store.liveDone(app, event.rid, event.action, event.entry, event.status, event.key, clock()) };
     }
     if (event.op === 'step-end') {
       check(hex(event.appId) && typeof event.step === 'string', 400, 'Invalid step result.');

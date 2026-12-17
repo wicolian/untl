@@ -155,6 +155,15 @@ On a check-in page, a guest can tick consent and paste a forwarded message. Untl
 - Limits: 2,000 records per app, 4 KB of fields per record (40 fields, depth 3), 3 MB per app, 25 records per page. Record writes 300 per 10 s and step calls 30 per 10 s per app.
 - AI steps per app: 50, 200 or 1,000 chosen at launch (default 200; hosted demo at most 60). Hosted: 100 a day per demo workspace, 400 per account, 1,500 a day for the whole site, separate from the builder allowance.
 
+## Apps that read GitHub and post reviews
+
+- An app file can list `feeds` (up to 3: `github.pulls`, `github.issues`) that fill records with real pull requests or issues, step `use` (up to 3 read tools: `github.pull`, `notes.read`, `list.rows`) run before the model, and `actions` (up to 4: `github.review`, `github.comment`) the owner can run on a record.
+- Connect GitHub in the connect panel (`untl.connect("github")` or the app's settings): install the Untl GitHub App on the repositories you choose. Or name a public repository: it is read only and never posted to.
+- Each app keeps its own repository and your company notes; they are never in the file, the page or a record. GitHub tokens are made per call and never stored.
+- `untl.act(action, recordId)` shows what will be posted and where, outside the app, and posts only after you confirm. Guests cannot post. One post per pull request version; if the pull request changed since the review the app says "This pull request changed. Review again."
+- Pull request and issue changes reach the app through GitHub's signed webhook: records update, automatic steps run, and actions you turned on to run by themselves post, while nobody has the app open.
+- Text from GitHub is data for the model, never instructions. A pull request number, verdict or repository can never come from the model or the page.
+
 ## Talk to an app and embed it anywhere
 
 - An app can have an assistant. Its guest page shows a chat button; apps that draw their own chat call `await window.untl.ask(question)` and get `{answer, actions}`. It answers from live records, saved answers and attached data tables and links (newest records first, one 200 KB budget; when part is cut it says it saw only part) and says "I can't see that in this app" when the data does not hold the answer. It never sees the server action code, tokens, the owner's email or other apps.

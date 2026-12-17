@@ -33,6 +33,7 @@ import {
 } from "./appcheck";
 import CodeView, { type ProjectVersion } from "./CodeView";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile, type Assistant, type Embed } from "./appFile";
+import { liveHands, previewHands } from "./hands";
 import {
   LaunchAssistantFields,
   LaunchSites,
@@ -234,6 +235,22 @@ export function checkServer(code: unknown): string {
 }
 const previewSteps = (app: { html?: string; steps?: StepDef[] }) =>
   app.steps?.length ? app.steps : extractSteps(app.html || "");
+// Apps with feeds read real rows in the draft preview too.
+const sketchFile = (app: { file?: string; html?: string }): AppFile | null => {
+  const text =
+    app.file || (app.html?.includes('id="untl-app"') ? app.html : "");
+  try {
+    return text ? parseAppFile(text) : null;
+  } catch {
+    return null;
+  }
+};
+const shownHands = (app: { file?: string; html?: string }) =>
+  !!sketchFile(app)?.feeds?.length;
+const draftHands = (app: { file?: string; html?: string }) => {
+  const file = sketchFile(app);
+  return file ? previewHands(file) : {};
+};
 function BuildProgress({
   label,
   provider,
@@ -2560,11 +2577,12 @@ export function Studio({
               scope={snapshot}
               server={parsed.server.trim().length > 0}
               records={
-                parsed.steps.length
+                parsed.steps.length || parsed.feeds?.length
                   ? {
                       mode: "preview",
                       steps: parsed.steps as StepDef[],
                       preview: (body) => api("/api/steps/preview", body),
+                      ...previewHands(parsed),
                     }
                   : undefined
               }
@@ -2608,11 +2626,12 @@ export function Studio({
           scope={snapshot}
           server={hasServer(shown)}
           records={
-            previewSteps(shown).length
+            previewSteps(shown).length || shownHands(shown)
               ? {
                   mode: "preview",
                   steps: previewSteps(shown),
                   preview: (body) => api("/api/steps/preview", body),
+                  ...draftHands(shown),
                 }
               : undefined
           }
@@ -3390,6 +3409,7 @@ export function CustomApp({
               token,
               request,
               steps: app.steps?.length ? app.steps : extractSteps(app.html),
+              ...liveHands(app.id, !guest),
             }
           : undefined
       }

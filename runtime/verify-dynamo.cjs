@@ -117,3 +117,42 @@ test('guest writes do not pay for the page code, and closing removes it', async 
   assert.equal((await run({ op: 'close', id })).ok, true);
   assert.doesNotMatch(await table(), /page-code/);
 });
+
+test('feed rows, a tool step, one write key and an action result on DynamoDB', async () => {
+  const { run, id } = await openApp();
+  const token = '2'.repeat(64);
+  const review = { name: 'review', label: 'Review', kind: 'record', auto: true, instruction: 'Review it.',
+    input: ['number'], output: { verdict: ['approve', 'request_changes'] },
+    use: [{ tool: 'github.pull', with: { number: 'number' } }, { tool: 'notes.read' }] };
+  assert.equal((await run({ op: 'release', id, release: 1, steps: [review], aiLimit: 50,
+    snapshot: { title: 'Reviewer', html: '<h1>Reviewer</h1>', data: {}, links: [] } })).ok, true);
+  assert.equal((await run({ op: 'hands-set', id, hands: { github: { repo: 'o/r' }, installation: 7, notes: 'PRIVATE' } })).ok, true);
+  const added = await run({ op: 'hands-apply', id, add: [{ _feed: 'pulls', number: 1, head_sha: 'a'.repeat(40) }], update: [] });
+  assert.deepEqual(added.result, { added: ['r1'] });
+  assert.equal((await run({ op: 'hands-apply', id, add: [],
+    update: [{ id: 'r1', fields: { _feed: 'pulls', number: 1, head_sha: 'b'.repeat(40) } }] })).ok, true);
+  const begun = (await run({ op: 'step-begin', token, step: 'review', id: 'r1' })).result;
+  assert.equal(begun.hands.notes, 'PRIVATE');
+  assert.equal(begun.record.fields.head_sha, 'b'.repeat(40));
+  const ended = await run({ op: 'step-end', appId: id, kind: 'record', step: 'review', recordId: 'r1', mark: begun.mark,
+    ok: true, output: { verdict: 'approve' }, head: 'b'.repeat(40), tokens: 1, cost: 0, ms: 1, forV: begun.forV });
+  assert.equal(ended.result.record.ai.review.head, 'b'.repeat(40));
+  const key = 'post:r1:' + 'b'.repeat(40);
+  const claims = await Promise.all([1, 2, 3].map(() => run({ op: 'hands-claim', id, key })));
+  assert.equal(claims.filter(c => c.result.held === null).length, 1);
+  const done = await run({ op: 'hands-done', id, rid: 'r1', action: 'post', key, status: 'done',
+    entry: { status: 'done', url: 'https://github.com/o/r/pull/1#pullrequestreview-1' } });
+  assert.equal(done.result.record.done.post.status, 'done');
+  assert.equal((await run({ op: 'hands-claim', id, key })).result.held, 'done');
+  const failed = 'post:r1:' + 'c'.repeat(40);
+  assert.equal((await run({ op: 'hands-claim', id, key: failed })).result.held, null);
+  assert.equal((await run({ op: 'hands-done', id, rid: 'r1', action: 'post', key: failed, status: 'failed',
+    entry: { status: 'failed', error: 'no' } })).ok, true);
+  assert.equal((await run({ op: 'hands-claim', id, key: failed })).result.held, null);
+  const poll = await run({ version: '2.0', requestContext: { http: { method: 'GET' } },
+    rawPath: '/api/share/' + token + '/records' });
+  assert.equal(poll.statusCode, 200);
+  assert.ok(!poll.body.includes('PRIVATE'));
+  // The last result for an action is the one the page shows.
+  assert.ok(poll.body.includes('"post":{"status":"failed","error":"no"}'));
+});

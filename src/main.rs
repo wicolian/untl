@@ -16,7 +16,9 @@ mod engine;
 mod evidence;
 mod forward;
 mod generator;
+mod github;
 mod guide;
+mod hands;
 mod history;
 mod hosted;
 mod license;
@@ -41,6 +43,7 @@ mod standins;
 mod steps;
 mod summary;
 mod templates;
+mod tools;
 mod voice;
 
 #[tokio::main]
@@ -54,6 +57,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     license::verify()?;
     if std::env::args().nth(1).as_deref() == Some("--retire") {
         return hosted::retire().await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--hands") {
+        return hands::task().await;
     }
     if std::env::args().nth(1).as_deref() == Some("--invoke") {
         return hosted::invoke().await;
@@ -71,6 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(database.clone().sweep());
     tokio::spawn(cloud::reclaim(database.clone()));
     tokio::spawn(apps::retention::sweep(database.clone()));
+    tokio::spawn(hands::sweep(database.clone()));
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(listener, api::router(database, "web/dist".into())).await?;
     Ok(())
@@ -78,6 +85,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod hands_tests;
 #[cfg(test)]
 mod projects_tests;
 #[cfg(test)]

@@ -27,6 +27,10 @@ export type AppFile = {
   theme: Theme | null;
   assistant: Assistant | null;
   embed: Embed | null;
+  /** Feeds the host fills by itself (github.pulls, github.issues). */
+  feeds?: unknown[];
+  /** Write actions the owner allows (github.review, github.comment, slack.post). */
+  actions?: unknown[];
 };
 
 export const MAX_FILE_BYTES = 345000;
@@ -242,6 +246,16 @@ function validateSteps(value: unknown): unknown[] {
   return value;
 }
 
+// The server checks feeds and actions fully; here only their shape and count.
+function validateList(value: unknown, key: string, max: number): unknown[] {
+  if (value === null || value === undefined) return [];
+  if (!Array.isArray(value)) fail(`${key} must be a list of at most ${max}.`);
+  if (value.length > max) fail(`${key} allows at most ${max}.`);
+  for (const item of value)
+    if (!isObject(item)) fail(`Each item in ${key} must be an object.`);
+  return value;
+}
+
 /** Older apps kept their steps in their own tag. The settings block wins. */
 function takeOldSteps(html: string): { html: string; steps: unknown[] } {
   let page = html;
@@ -308,6 +322,8 @@ export function parseAppFile(text: string): AppFile {
     "aiLimit",
     "assistant",
     "embed",
+    "feeds",
+    "actions",
   ];
   for (const key of Object.keys(value))
     if (!allowed.includes(key))
@@ -344,6 +360,8 @@ export function parseAppFile(text: string): AppFile {
     value.embed === undefined || value.embed === null
       ? null
       : parseEmbed(value.embed);
+  const feeds = validateList(value.feeds, "feeds", 3);
+  const actions = validateList(value.actions, "actions", 4);
   return {
     title: value.title.trim(),
     html,
@@ -353,6 +371,8 @@ export function parseAppFile(text: string): AppFile {
     theme,
     assistant,
     embed,
+    ...(feeds.length ? { feeds } : {}),
+    ...(actions.length ? { actions } : {}),
   };
 }
 
@@ -392,6 +412,9 @@ export function writeAppFile(parts: AppFile): string {
   settings.aiLimit = parts.aiLimit;
   if (parts.assistant) settings.assistant = parts.assistant;
   if (parts.embed) settings.embed = parts.embed;
+  // Old files stay the same: the new keys appear only when used.
+  if (parts.feeds?.length) settings.feeds = parts.feeds;
+  if (parts.actions?.length) settings.actions = parts.actions;
   const pretty = JSON.stringify(settings, null, 2)
     .replace(/<\/script/gi, "<\\/script");
   const block = `${APP_OPEN}\n${pretty}\n</script>`;
@@ -427,6 +450,8 @@ export function fileFromParts(parts: {
   theme?: Theme | null;
   assistant?: Assistant | null;
   embed?: Embed | null;
+  feeds?: unknown[];
+  actions?: unknown[];
 }): string {
   return writeAppFile({
     title: parts.title,
@@ -437,6 +462,8 @@ export function fileFromParts(parts: {
     theme: parts.theme ?? null,
     assistant: parts.assistant ?? null,
     embed: parts.embed ?? null,
+    feeds: parts.feeds ?? [],
+    actions: parts.actions ?? [],
   });
 }
 

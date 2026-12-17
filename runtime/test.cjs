@@ -1023,3 +1023,36 @@ test('assistant and embed: framing only for listed origins, embed script, assist
     assert.equal(wild.ok, false, origin);
   }
 });
+
+test('feed rows, tool steps and write keys stay with the operator; a guest sees only records', async () => {
+  const review = { name: 'review', label: 'Review', kind: 'record', auto: true, instruction: 'Review it.',
+    input: ['number'], output: { verdict: ['approve', 'request_changes'] },
+    use: [{ tool: 'github.pull', with: { number: 'number' } }, { tool: 'notes.read' }] };
+  const { run, live } = await liveSetup({ steps: [review] });
+  const share = '/api/share/' + live.token + '/records';
+  const secret = 'PRIVATE NOTE 42';
+  assert.equal((await run({ op: 'hands-set', id: live.id, hands: { repo: 'o/r', installation: 7, notes: secret } })).ok, true);
+  const applied = await run({ op: 'hands-apply', id: live.id, add: [{ _feed: 'pulls', number: 1, head_sha: 'a'.repeat(40) }], update: [] });
+  assert.deepEqual(applied.result.added, ['r1']);
+  const moved = await run({ op: 'hands-apply', id: live.id, add: [], update: [{ id: 'r1', fields: { _feed: 'pulls', number: 1, head_sha: 'b'.repeat(40) } }] });
+  assert.equal(moved.ok, true);
+  const begun = (await run({ op: 'step-begin', token: live.token, step: 'review', id: 'r1' })).result;
+  assert.equal(begun.hands.notes, secret);
+  assert.equal(begun.record.fields.head_sha, 'b'.repeat(40));
+  const ended = await run({ op: 'step-end', appId: live.id, kind: 'record', step: 'review', recordId: 'r1', mark: begun.mark,
+    ok: true, output: { verdict: 'approve' }, head: 'b'.repeat(40), tokens: 1, cost: 0, ms: 1, forV: begun.forV });
+  assert.equal(ended.result.record.ai.review.head, 'b'.repeat(40));
+  const key = 'post:r1:' + 'b'.repeat(40);
+  assert.equal((await run({ op: 'hands-claim', id: live.id, key })).result.held, null);
+  assert.equal((await run({ op: 'hands-claim', id: live.id, key })).result.held, 'running');
+  const done = await run({ op: 'hands-done', id: live.id, rid: 'r1', action: 'post', key, status: 'done',
+    entry: { status: 'done', url: 'https://github.com/o/r/pull/1#pullrequestreview-1' } });
+  assert.equal(done.result.record.done.post.status, 'done');
+  assert.equal((await run({ op: 'hands-claim', id: live.id, key })).result.held, 'done');
+  const poll = JSON.stringify(body(await run(liveHttp(share))));
+  assert.ok(poll.includes('pullrequestreview-1'));
+  assert.ok(!poll.includes(secret));
+  assert.ok(!poll.includes('installation'));
+  const guestSet = await run(liveHttp('/api/share/' + live.token + '/hands', { hands: {} }));
+  assert.notEqual(guestSet.statusCode, 200);
+});
