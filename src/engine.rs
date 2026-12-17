@@ -227,8 +227,9 @@ pub fn reserve() -> Outcome<String> {
         if v == 0 { None } else { Some(v - 1) }
     });
     if claimed.is_err() {
-        return Err(Error::bad(
-            "The planning budget for this server is exhausted.",
+        return Err(Error::limit(
+            "Nexus Auto has reached this server's limit for now. Try again later, use a saved skill or template, or add your own model key.",
+            "nexus_limit_local",
         ));
     }
     let key = match std::env::var("UNTL_FIREWORKS_KEY") {
@@ -358,5 +359,20 @@ mod tests {
         assert!(matches!(busy, Err(Failure::Busy)));
         assert_eq!(hits.load(Ordering::SeqCst), 2);
         assert_eq!(BUSY, "Nexus is busy. Try again in a moment.");
+    }
+
+    #[tokio::test]
+    async fn local_nexus_limit_sends_a_code_for_next_steps() {
+        let response = axum::response::IntoResponse::into_response(Error::limit(
+            "Nexus Auto has reached this server's limit for now.",
+            "nexus_limit_local",
+        ));
+        assert_eq!(response.status().as_u16(), 429);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["code"], "nexus_limit_local");
+        assert!(json["error"].as_str().unwrap().contains("limit"));
     }
 }

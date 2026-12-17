@@ -21,58 +21,66 @@ use std::path::{Component, PathBuf};
 pub type Outcome<T> = Result<T, Error>;
 type Reply = Outcome<Json<Value>>;
 #[derive(Debug)]
-pub struct Error(StatusCode, &'static str);
+pub struct Error(StatusCode, &'static str, Option<&'static str>);
 impl Error {
     pub fn unassigned() -> Self {
         Self(
             StatusCode::FORBIDDEN,
             "This account does not have access to this assignment.",
+            None,
         )
     }
     pub fn throttled() -> Self {
         Self(
             StatusCode::TOO_MANY_REQUESTS,
             "Please wait a moment before trying again.",
+            None,
         )
     }
     pub fn bad(message: &'static str) -> Self {
-        Self(StatusCode::BAD_REQUEST, message)
+        Self(StatusCode::BAD_REQUEST, message, None)
+    }
+    pub fn limit(message: &'static str, code: &'static str) -> Self {
+        Self(StatusCode::TOO_MANY_REQUESTS, message, Some(code))
     }
     pub fn site_unavailable() -> Self {
         Self(
             StatusCode::SERVICE_UNAVAILABLE,
             "Untl could not verify this address. Try again in a moment.",
+            None,
         )
     }
     pub fn invalid_action() -> Self {
         Self(
             StatusCode::UNPROCESSABLE_ENTITY,
             "The action failed or returned an invalid result. Check the input or repair the action.",
+            None,
         )
     }
     pub fn conflict(message: &'static str) -> Self {
-        Self(StatusCode::CONFLICT, message)
+        Self(StatusCode::CONFLICT, message, None)
     }
     pub fn gone() -> Self {
-        Self(StatusCode::GONE, "This link or run has closed.")
+        Self(StatusCode::GONE, "This link or run has closed.", None)
     }
     pub fn missing() -> Self {
-        Self(StatusCode::NOT_FOUND, "Not found.")
+        Self(StatusCode::NOT_FOUND, "Not found.", None)
     }
     pub(crate) fn forbidden(message: &'static str) -> Self {
-        Self(StatusCode::FORBIDDEN, message)
+        Self(StatusCode::FORBIDDEN, message, None)
     }
     pub fn internal() -> Self {
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Could not complete this request.",
+            None,
         )
     }
     pub(crate) fn signed_out() -> Self {
-        Self(StatusCode::UNAUTHORIZED, "Sign in to continue.")
+        Self(StatusCode::UNAUTHORIZED, "Sign in to continue.", None)
     }
     fn credentials() -> Self {
-        Self(StatusCode::UNAUTHORIZED, "Check your email and password.")
+        Self(StatusCode::UNAUTHORIZED, "Check your email and password.", None)
     }
 }
 impl From<rusqlite::Error> for Error {
@@ -87,7 +95,11 @@ impl From<serde_json::Error> for Error {
 }
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({"error":self.1}))).into_response()
+        let mut body = json!({"error": self.1});
+        if let Some(code) = self.2 {
+            body["code"] = json!(code);
+        }
+        (self.0, Json(body)).into_response()
     }
 }
 
@@ -156,16 +168,18 @@ async fn guard(req: Request, next: Next) -> Response {
         Error(
             StatusCode::FORBIDDEN,
             "Slack bridge authorization required.",
+            None,
         )
         .into_response()
     } else if denied && !bridge {
         Error(
             StatusCode::FORBIDDEN,
             "Private preview. Use the owner's tailnet.",
+            None,
         )
         .into_response()
     } else if api && !same_origin(req.headers()) {
-        Error(StatusCode::FORBIDDEN, "Use this site's own address.").into_response()
+        Error(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
     } else {
         next.run(req).await
     };
@@ -179,6 +193,7 @@ async fn guard(req: Request, next: Next) -> Response {
         response = Error(
             response.status(),
             "Invalid request. Check the fields and try again.",
+            None,
         )
         .into_response();
     }
