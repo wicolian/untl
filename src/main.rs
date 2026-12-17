@@ -17,6 +17,7 @@ mod pairing;
 mod products;
 mod receipts;
 mod scope;
+mod search;
 mod sheets;
 mod slack;
 mod standins;
