@@ -137,13 +137,43 @@ const types = {
   '.png': 'image/png', '.webp': 'image/webp',
 };
 const asset = /^\/(?:mark\.svg|assets\/[\w.-]+\.(?:js|css|svg|png|webp)|fonts\/(?:[\w-]+\.woff2?|OFL\.txt))$/;
-async function serve(root, file) {
+const compressible = new Set(['.js', '.css', '.svg', '.html', '.txt']);
+function acceptedEncoding(header) {
+  let br = 0, gzip = 0;
+  for (const part of String(header || '').toLowerCase().split(',')) {
+    const [name, ...params] = part.trim().split(';');
+    let q = 1;
+    for (const param of params) {
+      const match = /^\s*q=([\d.]+)\s*$/.exec(param);
+      if (match) q = Number(match[1]);
+    }
+    if (name.trim() === 'br') br = q;
+    else if (name.trim() === 'gzip') gzip = q;
+  }
+  if (br > 0) return 'br';
+  if (gzip > 0) return 'gzip';
+  return '';
+}
+async function serve(root, file, accept = '') {
+  const ext = path.extname(file);
+  const canCompress = compressible.has(ext);
+  let encoding = canCompress ? acceptedEncoding(accept) : '';
   let bytes;
-  try {
-    bytes = await readFile(path.join(root, file));
-  } catch (error) {
-    if (error.code === 'ENOENT') throw new Failure(404, 'File not found.');
-    throw error;
+  if (encoding) {
+    try {
+      bytes = await readFile(path.join(root, file + (encoding === 'br' ? '.br' : '.gz')));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      encoding = '';
+    }
+  }
+  if (!encoding) {
+    try {
+      bytes = await readFile(path.join(root, file));
+    } catch (error) {
+      if (error.code === 'ENOENT') throw new Failure(404, 'File not found.');
+      throw error;
+    }
   }
   const html = file === '/index.html';
   const cache = file.startsWith('/assets/')
@@ -151,10 +181,17 @@ async function serve(root, file) {
     : file.startsWith('/fonts/')
       ? 'public, max-age=86400'
       : 'no-store';
+  const responseHeaders = {
+    ...headers, 'cache-control': cache, 'content-type': types[ext],
+    ...(canCompress ? { vary: 'accept-encoding' } : {}),
+    ...(encoding ? { 'content-encoding': encoding } : {}),
+  };
+  const text = !encoding && html;
   return {
     statusCode: 200,
-    headers: { ...headers, 'cache-control': cache, 'content-type': types[path.extname(file)] },
-    isBase64Encoded: !html, body: bytes.toString(html ? 'utf8' : 'base64'),
+    headers: responseHeaders,
+    isBase64Encoded: !text,
+    body: bytes.toString(text ? 'utf8' : 'base64'),
   };
 }
 
@@ -399,9 +436,10 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(method === 'GET' && route === '/' && domain.hostname('https://' + host) === host, 404);
       return site(host);
     }
+    const accept = event.headers?.['accept-encoding'] || event.headers?.['Accept-Encoding'] || '';
     if (asset.test(route)) {
       check(method === 'GET', 405, 'Method not allowed.');
-      return serve(root, route);
+      return serve(root, route, accept);
     }
     // A missing or malformed asset is always a 404, never the app shell.
     if (route.startsWith('/assets/') || route.startsWith('/fonts/')) {
@@ -410,7 +448,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     }
     if (route === '/untl.js') {
       check(method === 'GET',405);
-      return serve(root,route);
+      return serve(root,route,accept);
     }
     const embedded = /^\/embed\/([0-9a-f]{64})(?:\/(read|status|save|action))?$/.exec(route);
     if (embedded) {
@@ -445,7 +483,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (['app.untl.fyi', 'demo.untl.fyi'].includes(event.requestContext.domainName) &&
         !(method === 'POST' && route.startsWith('/api/share/'))) {
       check(method === 'GET' && (route === '/' || route === '/index.html' || /^\/g\/[0-9a-f]{64}$/.test(route)), 404, 'Route not found.');
-      return serve(root, '/index.html');
+      return serve(root, '/index.html', accept);
     }
     if (route === '/' && method === 'GET' && event.requestContext.domainName === 'run.untl.fyi') {
       return { statusCode: 302, headers: { ...headers, location: 'https://untl.fyi/' }, body: '' };
@@ -463,7 +501,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const app = id && await store.read(id);
     active(app, grant, clock());
     if (page) {
-      const response = await serve(root, '/index.html');
+      const response = await serve(root, '/index.html', accept);
       active(app, grant, clock());
       return response;
     }
