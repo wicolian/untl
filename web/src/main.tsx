@@ -271,11 +271,18 @@ function Workspace({
   const { user, runs, sources } = state;
   const [page, show] = useState(location.hash.slice(1) || "create");
   const [extra, setExtra] = useState<WorkspaceData>();
-  const [config, configure] = useState<ProviderConfig>({
+  const [config, setConfig] = useState<ProviderConfig>({
     provider: "nexus",
     model: "",
     key: "",
   });
+  // The last provider with a key stays pickable after switching to Nexus Auto.
+  const [keyed, setKeyed] = useState<ProviderConfig | null>(null);
+  const configure = (next: ProviderConfig) => {
+    if (next.provider !== "nexus" && next.key.trim() && next.model.trim())
+      setKeyed(next);
+    setConfig(next);
+  };
   const [identity, showIdentity] = useState(false);
   const [agent, showAgent] = useState(false);
   const [folded, setFolded] = useState(
@@ -919,6 +926,7 @@ function Workspace({
                 }}
                 legacy={() => go("new")}
                 applyConfig={configure}
+                keyedConfig={keyed}
                 launch={(a) => go("app/" + a.id)}
                 owner={state.user.email}
                 recent={recent}

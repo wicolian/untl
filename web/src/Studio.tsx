@@ -74,7 +74,6 @@ import {
   Plus,
   RefreshCw,
   Server,
-  Sparkles,
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
@@ -127,6 +126,7 @@ import { HistoryView } from "./editor/HistoryView";
 import { LiveEditor } from "./editor/LiveEditor";
 import { useSkillActions } from "./editor/skill";
 import { useCodeGuard } from "./editor/codeGuard";
+import { ModelMenu } from "./editor/ModelMenu";
 import { suggestFor } from "./editor/suggest";
 import { describeChanges } from "./versions";
 import { copyText, hasServer, markPublished } from "./editor/files";
@@ -451,6 +451,8 @@ type Props = {
   onStartUsed?: () => void;
   // A need card in the chat: open where that service is connected.
   onConnect?: (name: string) => void;
+  // The provider with a saved key, kept while Nexus Auto is picked.
+  keyedConfig?: ProviderConfig | null;
 };
 const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
 type AutoCheck =
@@ -531,6 +533,7 @@ export function Studio({
   autoBuild,
   onStartUsed,
   onConnect,
+  keyedConfig,
 }: Props) {
   const reusedDraft: Sketch | null =
     (reuse ?? again)
@@ -970,7 +973,6 @@ export function Studio({
     config.provider === "nexus"
       ? !context.enabled
       : !config.key || !config.model;
-  const providerLabel = needsKey ? "Add API key" : active;
   const choose = () => {
     pick(selection);
     open("scope");
@@ -992,18 +994,18 @@ export function Studio({
       <ChevronDown size={13} />
     </button>
   );
+  // The model choice opens in place; only Manage keys goes to Settings,
+  // and it keeps the typed request.
   const providerBtn = (
-    <button
-      type="button"
-      className="studio-provider"
-      title={needsKey ? "Choose a provider and model" : config.model || active}
+    <ModelMenu
+      config={config}
+      names={providers}
+      enabled={!!context.enabled}
+      keyed={keyedConfig ?? null}
       disabled={!!busy}
-      onClick={() => configure(prompt)}
-    >
-      <Sparkles size={15} />
-      {providerLabel}
-      <ChevronDown size={13} />
-    </button>
+      onPick={applyConfig}
+      onManage={() => configure(draft ? undefined : prompt)}
+    />
   );
   function changeSelection() {
     stopAuto();
