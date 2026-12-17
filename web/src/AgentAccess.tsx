@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import "./slack.css";
 
 type Grant = { expires: number | null; drafts?: boolean; token?: string };
 export default function AgentAccess() {

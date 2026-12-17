@@ -147,11 +147,12 @@ fn secure(h: &HeaderMap) -> bool {
         })
 }
 async fn guard(req: Request, next: Next) -> Response {
-    let api = req.uri().path().starts_with("/api/");
+    let path = req.uri().path().to_owned();
+    let api = path.starts_with("/api/");
     let denied = std::env::var("UNTL_TAILNET_LOGIN").is_ok_and(|login| {
         login.is_empty() || header(req.headers(), "tailscale-user-login") != Some(login.as_str())
     });
-    let bridge = req.uri().path() == "/api/slack";
+    let bridge = path == "/api/slack";
     let mut response = if bridge && !crate::slack::authorized(req.headers()) {
         Error(
             StatusCode::FORBIDDEN,
@@ -182,8 +183,15 @@ async fn guard(req: Request, next: Next) -> Response {
         )
         .into_response();
     }
+    let cache = if !api && response.status().is_success() && path.starts_with("/assets/") {
+        "public, max-age=31536000, immutable"
+    } else if !api && response.status().is_success() && path.starts_with("/fonts/") {
+        "public, max-age=86400"
+    } else {
+        "no-store"
+    };
     let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, cache.parse().unwrap());
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         "frame-src about:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"

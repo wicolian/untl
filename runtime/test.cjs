@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const { readFileSync, readdirSync } = require('node:fs');
 const { memoryStore } = require('./local');
 const { createHandler, handler } = require(process.env.RUNTIME_TEST_ROOT + '/index.js');
 
@@ -64,6 +64,20 @@ test('the zip serves the actual guest shell and its assets only', async () => {
     const response = await handler(http(url));
     assert.equal(response.statusCode, 200);
     assert.deepEqual(Buffer.from(response.body, 'base64'), readFileSync('../web/dist' + url));
+  }
+  // Every emitted lazy chunk is served too, including names with dots.
+  for (const name of readdirSync('../web/dist/assets')) {
+    const response = await handler(http('/assets/' + name));
+    assert.equal(response.statusCode, 200, name);
+    assert.deepEqual(Buffer.from(response.body, 'base64'), readFileSync('../web/dist/assets/' + name));
+    assert.equal(response.headers['cache-control'], 'public, max-age=31536000, immutable');
+  }
+  assert.equal(page.headers['cache-control'], 'no-store');
+  for (const path of ['/assets/missing-old.js', '/assets/nope', '/fonts/missing.woff2']) {
+    const missing = await handler(http(path));
+    assert.equal(missing.statusCode, 404, path);
+    assert.equal(missing.headers['cache-control'], 'no-store', path);
+    assert.doesNotMatch(missing.body, /<html/i, path);
   }
   for (const path of ['/', '/index.html', '/assets/../index.js', '/fonts/%2e%2e/index.js', '/assets/test.js.map']) {
     body(await handler(http(path)), 404);
