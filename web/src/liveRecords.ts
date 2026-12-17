@@ -212,11 +212,13 @@ export class RecordsController {
       this.map.set(running.id, running);
       this.push();
       try {
-        const result = await cfg.preview({
-          steps: cfg.steps,
-          step: step.name,
-          fields: record.fields,
-        });
+        const result = await this.enqueue(() =>
+          cfg.preview({
+            steps: cfg.steps,
+            step: step.name,
+            fields: record.fields,
+          }),
+        );
         const latest = this.map.get(record.id) || running;
         const ai: RecordAi = {
           status: "done",
@@ -253,11 +255,13 @@ export class RecordsController {
       if (!step) throw new Error("This app has no step called " + message.step + ".");
       if (step.kind !== "all") throw new Error("Use run for a single-record step.");
       const records = this.all().map((record) => record.fields);
-      const result = await cfg.preview({
-        steps: cfg.steps,
-        step: step.name,
-        records,
-      });
+      const result = await this.enqueue(() =>
+        cfg.preview({
+          steps: cfg.steps,
+          step: step.name,
+          records,
+        }),
+      );
       const report: StepReport = {
         output: result.output || {},
         at: Date.now(),

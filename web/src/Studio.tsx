@@ -2075,6 +2075,8 @@ export function Studio({
                           title: string;
                           html: string;
                           server?: string;
+                          steps?: StepDef[];
+                          aiLimit?: number;
                         }>("/api/skills/" + s.id);
                         acceptSnapshot(preview(context, selection), selection);
                         start(
@@ -2082,6 +2084,10 @@ export function Studio({
                             title: saved.title,
                             html: saved.html,
                             server: checkServer(saved.server),
+                            ...(saved.steps?.length
+                              ? { steps: saved.steps }
+                              : {}),
+                            ...(saved.aiLimit ? { aiLimit: saved.aiLimit } : {}),
                             model: "Saved skill",
                             tokens: 0,
                           },
@@ -3070,6 +3076,12 @@ export function Studio({
                       title: clipUnits(input.title, 100),
                       html: input.html.trim(),
                       server,
+                      ...(Array.isArray(input.steps) && input.steps.length
+                        ? { steps: input.steps }
+                        : {}),
+                      ...(typeof input.aiLimit === "number"
+                        ? { aiLimit: input.aiLimit }
+                        : {}),
                       ...(draft?.agentDraftId && !code.trim().startsWith("{")
                         ? { agentDraftId: draft.agentDraftId }
                         : {}),
@@ -3189,9 +3201,7 @@ export function CustomApp({
         .then((data) => {
           if (!done) setOwnerRecords(hasRecords(data) ? data : null);
         })
-        .catch(() => {
-          if (!done && !ownerRecords) setOwnerRecords(null);
-        });
+        .catch(() => {});
     void fetchRecords();
     const timer = app.closedAt ? undefined : window.setInterval(fetchRecords, 3000);
     return () => {
