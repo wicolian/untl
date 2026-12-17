@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, RefreshCw, Search, Sparkles } from "lucide-react";
 import { api } from "./api";
-import { receiptLine } from "./Nexus";
+import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit } from "./NexusLimit";
 import { plural } from "./plural";
 import type { Receipt } from "./v2types";

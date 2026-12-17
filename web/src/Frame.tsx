@@ -2,6 +2,7 @@ import { stockSpec, StockCounter } from "./Stock";
 import ComponentView from "./ui/ComponentView";
 import { unpackSpec } from "./ui/manifest";
 import { useEffect, useRef, useState } from "react";
+import { clipUnits, utf8Size } from "./text";
 import type { SharedState, Snapshot } from "./v2types";
 
 export const RUN_IN_PREVIEW = "Launch to run this server action.";
@@ -37,24 +38,24 @@ function documentFor(
  const save=next=>new Promise((resolve,reject)=>{
  if(server)throw Error('This app saves through its server action. Call await untl.run(input).');
  const bytes=JSON.stringify(next);
- if(!next||typeof next!=='object'||Array.isArray(next)||!bytes||bytes.length>${MAX_STATE})throw Error('Keep saved state under 256 KB.');
+ if(!next||typeof next!=='object'||Array.isArray(next)||!bytes||new TextEncoder().encode(bytes).length>${MAX_STATE})throw Error('Keep saved state under 256 KB.');
  send('save',bytes,{resolve,reject,next:JSON.parse(bytes)});
  });
  const run=input=>new Promise((resolve,reject)=>{
  let bytes;try{bytes=JSON.stringify(input)}catch{throw Error('untl.run takes plain JSON.')}
- if(!input||typeof input!=='object'||Array.isArray(input)||!bytes||bytes.length>${MAX_INPUT})throw Error('untl.run takes a plain object under 32 KB.');
+ if(!input||typeof input!=='object'||Array.isArray(input)||!bytes||new TextEncoder().encode(bytes).length>${MAX_INPUT})throw Error('untl.run takes a plain object under 32 KB.');
  send('run',bytes,{resolve,reject,run:true});
  });
  Object.defineProperty(window,'untl',{value:Object.freeze({data:freeze(data),links:freeze(links),get state(){return current},server,save,run})});
  parent.postMessage('untl:ready','*',[channel.port2]);
- window.addEventListener('error',e=>port.postMessage({error:String(e.message).slice(0,180),line:e.lineno,kind:e.error?.name}));
+ window.addEventListener('error',e=>port.postMessage({error:Array.from(String(e.message)).slice(0,180).join(''),line:e.lineno,kind:e.error?.name}));
  })();
  </script>`;
   return boot + html.replace(/^\s*<!doctype html>/i, "");
 }
 
 function plainObject(bytes: string, limit: number, label: string) {
-  if (bytes.length > limit) throw Error(label + " is too large.");
+  if (utf8Size(bytes) > limit) throw Error(label + " is too large.");
   const value = JSON.parse(bytes);
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error(label + " must be a JSON object.");
@@ -132,7 +133,7 @@ function DocumentFrame({
       port = e.ports[0];
       port.onmessage = async ({ data: m }) => {
         if (typeof m?.error === "string") {
-          const message = m.error.slice(0, 180);
+          const message = clipUnits(m.error, 180);
           if (!fault.current) report("App error. " + message);
           const kind = [
             "TypeError",

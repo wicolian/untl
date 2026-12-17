@@ -655,6 +655,7 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
             return Err(Error::bad("Select a provider to use your own key."));
         }
         // One allowance slot for the whole request, including validation retries.
+        let reserved = test_key.is_none();
         let secret = match test_key {
             Some(key) => key.to_string(),
             None => crate::engine::reserve()?,
@@ -664,7 +665,12 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| Error::internal())?;
+            .map_err(|_| {
+                if reserved {
+                    crate::engine::refund();
+                }
+                Error::internal()
+            })?;
         let deadline = started + std::time::Duration::from_millis(HOSTED_GENERATION_BUDGET_MS);
         let base_instructions = instructions.clone();
         let base_user = user.clone();
@@ -687,12 +693,18 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
                     Ok(response) => response,
                     Err(crate::engine::Failure::Busy) => {
                         if attempt == 0 {
+                            if reserved {
+                                crate::engine::refund();
+                            }
                             return Err(Error::bad(crate::engine::BUSY));
                         }
                         break;
                     }
                     Err(crate::engine::Failure::Status(code)) => {
                         if attempt == 0 {
+                            if reserved {
+                                crate::engine::refund();
+                            }
                             return Err(Error::bad(status_message(code)));
                         }
                         break;
@@ -832,11 +844,18 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| Error::internal())?;
+            .map_err(|_| {
+                crate::engine::refund();
+                Error::internal()
+            })?;
         match crate::engine::send_nexus(&client, &secret, &body).await {
             Ok(response) => response,
-            Err(crate::engine::Failure::Busy) => return Err(Error::bad(crate::engine::BUSY)),
+            Err(crate::engine::Failure::Busy) => {
+                crate::engine::refund();
+                return Err(Error::bad(crate::engine::BUSY));
+            }
             Err(crate::engine::Failure::Status(code)) => {
+                crate::engine::refund();
                 return Err(Error::bad(status_message(code)));
             }
         }

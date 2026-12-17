@@ -1,4 +1,5 @@
 import type { Manifest, Source } from "./types";
+import { clipUnits } from "./text";
 
 const DAY = 86_400_000;
 const MAX_TITLE = 80;
@@ -455,7 +456,7 @@ const titleFor = (kind: Kind, source: Source): string => {
         ? `${subject} check-in`
         : `${subject} awards`;
   return title.length > MAX_TITLE
-    ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…`
+    ? `${clipUnits(title, MAX_TITLE - 1).trimEnd()}…`
     : title;
 };
 
