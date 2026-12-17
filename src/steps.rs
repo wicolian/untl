@@ -4,7 +4,7 @@ use crate::{
     api::{Error, Outcome},
     engine::{self, Failure},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
@@ -33,8 +33,7 @@ fn field_name(s: &str) -> bool {
         && !s.chars().any(|c| c.is_control())
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "kind", content = "values", rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Spec {
     Text,
     Number,
@@ -42,12 +41,11 @@ pub enum Spec {
     Enum(Vec<String>),
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub name: String,
     pub label: String,
     pub kind: String,
-    #[serde(rename = "auto")]
     pub auto: bool,
     pub instruction: String,
     pub input: Vec<String>,
@@ -59,9 +57,14 @@ impl Step {
         json!({"name":self.name,"label":self.label,"kind":self.kind,"auto":self.auto})
     }
     pub fn to_value(&self) -> Value {
+        let output: Map<String, Value> = self
+            .output
+            .iter()
+            .map(|(k, v)| (k.clone(), spec_to_value(v)))
+            .collect();
         json!({
             "name": self.name, "label": self.label, "kind": self.kind, "auto": self.auto,
-            "instruction": self.instruction, "input": self.input, "output": self.output,
+            "instruction": self.instruction, "input": self.input, "output": output,
         })
     }
 }
@@ -89,6 +92,15 @@ fn spec_from(value: &Value) -> Option<Spec> {
             Some(Spec::Enum(out))
         }
         _ => None,
+    }
+}
+
+fn spec_to_value(spec: &Spec) -> Value {
+    match spec {
+        Spec::Text => json!("text"),
+        Spec::Number => json!("number"),
+        Spec::Yesno => json!("yesno"),
+        Spec::Enum(values) => json!(values),
     }
 }
 
@@ -404,10 +416,10 @@ fn clean_content(raw: &str) -> &str {
     } else {
         text
     };
-    if let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) {
-        if start <= end {
-            return &text[start..=end];
-        }
+    if let (Some(start), Some(end)) = (text.find('{'), text.rfind('}'))
+        && start <= end
+    {
+        return &text[start..=end];
     }
     text
 }

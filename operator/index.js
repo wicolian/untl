@@ -9,7 +9,8 @@ const {
   TransactWriteItemsCommand,
   UpdateItemCommand,
 } = require("@aws-sdk/client-dynamodb");
-const { createHash, randomBytes } = require("node:crypto");
+const { createHash, createHmac, randomBytes } = require("node:crypto");
+const https = require("node:https");
 const billing = require("./billing.js");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
@@ -495,6 +496,8 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     else delete env.UNTL_FIREWORKS_KEY;
     if (nexus.hosted) env.UNTL_NEXUS_HOSTED = "1";
     else delete env.UNTL_NEXUS_HOSTED;
+    if (nexus.scope) env.UNTL_WORKSPACE_SCOPE = nexus.scope;
+    else delete env.UNTL_WORKSPACE_SCOPE;
     const child = execFile(
       path.join(__dirname, "untl"),
       [mode],
@@ -516,6 +519,177 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     child.stdin.on("error", reject);
     child.stdin.end(JSON.stringify(request));
   });
+}
+// Invoke the guest runtime Lambda for live record and step control. Uses a
+// signed HTTPS request so the operator bundle needs no extra SDK package.
+async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
+  const { defaultProvider } = require("@aws-sdk/credential-provider-node");
+  const credentials = await defaultProvider()();
+  const region = process.env.AWS_REGION || "us-east-1";
+  const host = "lambda." + region + ".amazonaws.com";
+  const path = "/2015-03-31/functions/" + functionName + "/invocations";
+  const body = Buffer.from(JSON.stringify(payload));
+  const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const date = amzDate.slice(0, 8);
+  const headers = { "content-type": "application/json", host, "x-amz-date": amzDate };
+  if (credentials.sessionToken) headers["x-amz-security-token"] = credentials.sessionToken;
+  const names = Object.keys(headers).sort();
+  const canonicalHeaders = names.map((name) => name + ":" + String(headers[name]).trim() + "\n").join("");
+  const signedHeaders = names.join(";");
+  const payloadHash = createHash("sha256").update(body).digest("hex");
+  const canonical = "POST\n" + path + "\n\n" + canonicalHeaders + "\n" + signedHeaders + "\n" + payloadHash;
+  const scope = date + "/" + region + "/lambda/aws4_request";
+  const toSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" +
+    createHash("sha256").update(canonical).digest("hex");
+  const mac = (key, data) => createHmac("sha256", key).update(data).digest();
+  const signing = mac(mac(mac(mac("AWS4" + credentials.secretAccessKey, date), region), "lambda"), "aws4_request");
+  const signature = createHmac("sha256", signing).update(toSign).digest("hex");
+  headers.authorization = "AWS4-HMAC-SHA256 Credential=" + credentials.accessKeyId + "/" + scope +
+    ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
+  return new Promise((resolve, reject) => {
+    const request = https.request({ host, path, method: "POST", headers }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        } catch {
+          reject(Error("Invalid runtime response"));
+        }
+      });
+    });
+    request.on("error", reject);
+    request.end(body);
+  });
+}
+async function reserveStep(mark, demo) {
+  const day = new Date().toISOString().slice(0, 10);
+  const midnight = Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)) + 1);
+  const items = [], labels = [];
+  if (valid(mark)) {
+    items.push({
+      Update: {
+        TableName, Key: key("stepws:" + mark + ":" + day),
+        UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+        ConditionExpression: "attribute_not_exists(attempts) OR attempts < :limit",
+        ExpressionAttributeValues: {
+          ":one": { N: "1" }, ":limit": { N: String(demo ? 100 : 400) },
+          ":ttl": { N: String(Math.floor(midnight / 1000) + 2 * 86400) },
+        },
+      },
+    });
+    labels.push("workspace");
+  }
+  items.push({
+    Update: {
+      TableName, Key: key("stepday:" + day),
+      UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+      ConditionExpression: "attribute_not_exists(attempts) OR attempts < :limit",
+      ExpressionAttributeValues: {
+        ":one": { N: "1" }, ":limit": { N: "1500" },
+        ":ttl": { N: String(Math.floor(midnight / 1000) + 2 * 86400) },
+      },
+    },
+  });
+  labels.push("day");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await db.send(new TransactWriteItemsCommand({ TransactItems: items }));
+      return null;
+    } catch (e) {
+      if (e.name === "TransactionCanceledException") {
+        const reasons = e.CancellationReasons || [];
+        const hit = labels.find((label, i) => reasons[i]?.Code === "ConditionalCheckFailed" && label);
+        if (hit) return hit;
+        if (attempt < 3 && reasons.some((r) => r?.Code === "TransactionConflict")) {
+          await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+          continue;
+        }
+      }
+      throw e;
+    }
+  }
+}
+function runStepBinary(step, kind, input) {
+  return readNexusKey().then((nexusKey) => {
+    if (!nexusKey) return { ok: false, error: "AI steps are not available right now." };
+    return new Promise((resolve) => {
+      const env = { ...process.env, UNTL_FIREWORKS_KEY: nexusKey };
+      const child = execFile(path.join(__dirname, "untl"), ["--step"], {
+        cwd: "/tmp", env, maxBuffer: 1024 * 1024, timeout: 45000,
+      }, (e, out) => {
+        if (e) return resolve({ ok: false, error: "Nexus could not run this step. Try again in a moment." });
+        try { resolve(JSON.parse(out)); }
+        catch { resolve({ ok: false, error: "Nexus could not run this step. Try again in a moment." }); }
+      });
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify({ step, kind, input }));
+    });
+  });
+}
+async function stepRoute(event, host) {
+  if (event.headers?.origin && event.headers.origin !== "https://" + host)
+    return error(403, "Use this address.");
+  if (event.headers?.["sec-fetch-site"] && !["none", "same-origin"].includes(event.headers["sec-fetch-site"]))
+    return error(403, "Use this address.");
+  if (!/^application\/json(?:;|$)/i.test(event.headers?.["content-type"] || ""))
+    return error(415, "Send JSON.");
+  const raw = event.isBase64Encoded
+    ? Buffer.from(event.body || "", "base64").toString()
+    : event.body || "";
+  if (Buffer.byteLength(raw) > 200000) return error(413, "Request is too large.");
+  let body;
+  try { body = JSON.parse(raw); } catch { return error(400, "Invalid JSON."); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some((k) => !["step", "id"].includes(k)) ||
+      typeof body.step !== "string" || !body.step ||
+      (body.id !== undefined && body.id !== null && typeof body.id !== "string"))
+    return error(400, "Invalid request.");
+  const token = event.rawPath.slice("/api/steps/".length);
+  let begin;
+  try {
+    begin = await invokeRuntime({ op: "step-begin", token, step: body.step, id: body.id ?? null });
+  } catch {
+    return error(503, "Could not start this step. Try again in a moment.");
+  }
+  if (!begin?.ok) return error(begin?.status || 400, begin?.error || "Could not start this step.");
+  const info = begin.result;
+  const endFailure = (errorMessage) => invokeRuntime({
+    op: "step-end", appId: info.appId, kind: info.kind, step: info.step.name,
+    recordId: info.recordId ?? null, mark: info.mark ?? null, ok: false, error: errorMessage,
+    model: "", tokens: 0, ms: 0, cost: 0, forV: info.forV ?? null, count: info.count || 0, report: null,
+  }).catch(() => {});
+  const blocked = await reserveStep(info.workspace, info.demo);
+  if (blocked) {
+    await endFailure("AI steps are not available right now.");
+    if (blocked === "day")
+      return error(429, "AI steps have reached today's site limit. Try again tomorrow.");
+    return error(429, info.demo
+      ? "This demo has used its AI steps for today."
+      : "You have used today's AI steps. Try again tomorrow.");
+  }
+  const reply = await runStepBinary(info.step, info.kind, info.input);
+  const ok = reply.ok === true;
+  const errorMessage = ok ? null : (reply.error || "The AI reply did not match the required fields.");
+  const report = ok ? { output: reply.output, at: Date.now(), count: info.count || 0 } : null;
+  let end;
+  try {
+    end = await invokeRuntime({
+      op: "step-end", appId: info.appId, kind: info.kind, step: info.step.name,
+      recordId: info.recordId ?? null, mark: info.mark ?? null, ok,
+      output: ok ? reply.output : null, error: errorMessage,
+      model: reply.model || "", tokens: reply.tokens || 0, ms: reply.ms || 0,
+      cost: reply.cost || 0, forV: info.forV ?? null, count: info.count || 0, report,
+    });
+  } catch {
+    return error(503, "Could not save this step result. Try again in a moment.");
+  }
+  if (!end?.ok) return error(end?.status || 500, end?.error || "Could not save this step result.");
+  if (info.kind === "all") {
+    if (!ok) return error(400, errorMessage);
+    return { statusCode: 200, headers, body: JSON.stringify({ report }) };
+  }
+  return { statusCode: 200, headers, body: JSON.stringify({ record: end.result?.record ?? null }) };
 }
 const queue = process.env.UNTL_RETIREMENTS;
 const minuteKey = (ms) => String(ms).padStart(16, "0");
@@ -670,6 +844,10 @@ async function route(event) {
     host = ctx?.domainName,
     method = ctx?.http?.method,
     route = event.rawPath;
+  if (method === "POST" && /^\/api\/steps\/[0-9a-f]{64}$/.test(route || "") &&
+      ["run.untl.fyi", "app.untl.fyi", "demo.untl.fyi"].includes(host)) {
+    return stepRoute(event, host);
+  }
   const demo = host === "demo.untl.fyi";
   if (!demo && host !== "app.untl.fyi") return error(404, "Unknown workspace.");
   if (
@@ -916,6 +1094,7 @@ async function route(event) {
       {
         key: nexusAllowed ? nexusKey : "",
         hosted: !!nexusKey,
+        scope,
       },
     );
     const changed = await readFile(path.join(dir, "account.db"));

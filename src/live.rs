@@ -98,7 +98,8 @@ pub fn import_hosted(conn: &Connection, app: &str, reply: &Value) -> Outcome<()>
     }
     let limit = reply["ai"]["limit"].as_i64().unwrap_or(steps::DEFAULT_AI_LIMIT);
     conn.execute(
-        "INSERT OR IGNORE INTO live_apps(app,ai_limit) VALUES(?1,?2)",
+        "INSERT INTO live_apps(app,ai_limit) VALUES(?1,?2)
+         ON CONFLICT(app) DO UPDATE SET ai_limit=excluded.ai_limit",
         params![app, limit],
     )?;
     conn.execute(
@@ -236,8 +237,8 @@ fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, messag
 }
 
 fn record_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
-    let fields: String = r.get(5)?;
-    let ai: String = r.get(6)?;
+    let fields: String = r.get(4)?;
+    let ai: String = r.get(5)?;
     Ok(json!({
         "id": r.get::<_, String>(0)?,
         "at": r.get::<_, i64>(1)?,
@@ -305,12 +306,11 @@ fn parse_known(raw: Option<&str>) -> HashMap<i64, i64> {
         return map;
     };
     for part in raw.split(',') {
-        if let Some((page, rev)) = part.split_once(':') {
-            if let (Ok(page), Ok(rev)) = (page.trim().parse::<i64>(), rev.trim().parse::<i64>()) {
-                if page >= 0 {
-                    map.insert(page, rev);
-                }
-            }
+        if let Some((page, rev)) = part.split_once(':')
+            && let (Ok(page), Ok(rev)) = (page.trim().parse::<i64>(), rev.trim().parse::<i64>())
+            && page >= 0
+        {
+            map.insert(page, rev);
         }
     }
     map
@@ -323,6 +323,17 @@ async fn poll(
 ) -> Outcome<Json<Value>> {
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
+    }
+    let raw_known = query.known.clone().unwrap_or_default();
+    if let Some(reply) = crate::cloud::proxy(
+        &db,
+        &token,
+        &format!("/records?known={raw_known}"),
+        None,
+    )
+    .await?
+    {
+        return Ok(Json(reply));
     }
     let known = parse_known(query.known.as_deref());
     let reply = db
@@ -375,19 +386,32 @@ async fn poll(
     Ok(reply)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FieldsBody {
-    fields: Value,
+fn fields_body(body: &Value) -> Outcome<Value> {
+    let object = body
+        .as_object()
+        .filter(|o| o.len() == 1 && o.contains_key("fields"))
+        .ok_or_else(|| Error::bad("Invalid request."))?;
+    Ok(object["fields"].clone())
 }
 
 async fn add(
     State(db): State<Database>,
     Path(token): Path<String>,
-    Json(body): Json<FieldsBody>,
+    Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
-    let fields = steps::validate_fields(&body.fields)?;
-    let size = steps::fields_bytes(&body.fields);
+    let fields_value = fields_body(&body)?;
+    let fields = steps::validate_fields(&fields_value)?;
+    let size = steps::fields_bytes(&fields_value);
+    if let Some(reply) = crate::cloud::proxy(
+        &db,
+        &token,
+        "/records",
+        Some(json!({"fields": fields_value})),
+    )
+    .await?
+    {
+        return Ok(Json(reply));
+    }
     let reply = db
         .transact(move |conn, now| {
             let app = active_app(conn, &token, now)?;
@@ -421,13 +445,26 @@ async fn add(
 async fn update(
     State(db): State<Database>,
     Path((token, id)): Path<(String, String)>,
-    Json(body): Json<FieldsBody>,
+    Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
-    let patch = body
-        .fields
+    let fields_value = fields_body(&body)?;
+    let patch = fields_value
         .as_object()
-        .ok_or_else(|| Error::bad("Fields must be a JSON object."))?;
-    let patch = patch.clone();
+        .ok_or_else(|| Error::bad("Fields must be a JSON object."))?
+        .clone();
+    if id.len() < 2 || !id.starts_with('r') || !id[1..].bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::not_found());
+    }
+    if let Some(reply) = crate::cloud::proxy(
+        &db,
+        &token,
+        &format!("/records/{id}"),
+        Some(json!({"fields": fields_value})),
+    )
+    .await?
+    {
+        return Ok(Json(reply));
+    }
     let reply = db
         .transact(move |conn, now| {
             let app = active_app(conn, &token, now)?;
@@ -483,7 +520,6 @@ async fn run_step(
     Path(token): Path<String>,
     Json(body): Json<StepBody>,
 ) -> Outcome<Json<Value>> {
-    let key = steps::host_key()?;
     let name = body.step.clone();
     let record_id = body.id.clone();
     let record_id_for_claim = record_id.clone();
@@ -491,6 +527,7 @@ async fn run_step(
         .transact(move |conn, now| {
             let record_id = record_id_for_claim;
             let app = active_app(conn, &token, now)?;
+            let _ = steps::host_key()?;
             let row = live_row(conn, &app, false)?;
             let step = row
                 .steps
@@ -556,6 +593,7 @@ async fn run_step(
             }
         })
         .await?;
+    let key = steps::host_key()?;
     let all = claimed.step.kind == "all";
     let outcome = steps::run_model(&claimed.step, &claimed.input, all, &key).await;
     let app = claimed.app.clone();

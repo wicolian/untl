@@ -131,13 +131,13 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
         )
     });
     obj.insert("server".into(), json!(server));
-    if let Ok(scope) = std::env::var("UNTL_WORKSPACE_SCOPE") {
-        if !scope.is_empty() {
-            use sha2::{Digest, Sha256};
-            let mark = format!("{:x}", Sha256::digest(scope.as_bytes()));
-            obj.insert("workspace".into(), json!(mark));
-            obj.insert("demo".into(), json!(scope.starts_with("demo:")));
-        }
+    if let Ok(scope) = std::env::var("UNTL_WORKSPACE_SCOPE")
+        && !scope.is_empty()
+    {
+        use sha2::{Digest, Sha256};
+        let mark = format!("{:x}", Sha256::digest(scope.as_bytes()));
+        obj.insert("workspace".into(), json!(mark));
+        obj.insert("demo".into(), json!(scope.starts_with("demo:")));
     }
     if app.to_string().len() > 345_000 {
         return Err(Error::bad(
