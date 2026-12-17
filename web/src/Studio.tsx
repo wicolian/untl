@@ -572,6 +572,11 @@ export function Studio({
   const [removing, remove] = useState("");
   const [outdated, setOutdated] = useState(false);
   const [fault, markFault] = useState("");
+  const [appError, markAppError] = useState("");
+  const clearFault = () => {
+    markFault("");
+    markAppError("");
+  };
   const [before, remember] = useState<Sketch | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const active = providers[config.provider];
@@ -636,7 +641,7 @@ export function Studio({
       setOutdated(false);
       acceptSnapshot(snap, valid);
       select(valid);
-      markFault("");
+      clearFault();
       reset((x) => x + 1);
       open(null);
       fail("");
@@ -646,7 +651,7 @@ export function Studio({
   }
   function start(s: Sketch) {
     remember(draft);
-    markFault("");
+    clearFault();
     update(s);
     reset((x) => x + 1);
     fail("");
@@ -654,13 +659,20 @@ export function Studio({
     open(null);
   }
   async function build(repair = false) {
+    const viaNexus = repair && context.enabled;
     const text = (repair ? fault : draft ? revision : prompt).trim();
     if (!text || busy) return;
-    if (needsKey) {
+    if (!viaNexus && needsKey) {
       configure();
       return;
     }
-    work(draft ? "Revising your app…" : "Building your app…");
+    work(
+      repair
+        ? "Fixing your app…"
+        : draft
+          ? "Revising your app…"
+          : "Building your app…",
+    );
     fail("");
     setLimit("");
     try {
@@ -676,7 +688,7 @@ export function Studio({
           previousServer: structured ? "" : draft?.server || "",
           selection,
           repair,
-          ...config,
+          ...(viaNexus ? { provider: "nexus", model: "", key: "" } : config),
         },
       );
       if (structured) {
@@ -1197,22 +1209,25 @@ export function Studio({
           </div>
           {fault && (
             <div className="studio-line studio-warning">
-              <span>
-                {needsKey
-                  ? "Choose a model to repair the app."
-                  : `Repair sends the code and error location to ${active}.`}
-              </span>
+              <span>This app hit an error: {appError}</span>
               <button
                 className="u-link"
                 disabled={!!busy}
                 onClick={() => void build(true)}
               >
-                {needsKey ? "Add API key" : `Repair with ${active}`}
+                {context.enabled
+                  ? "Fix with Nexus"
+                  : needsKey
+                    ? "Add API key"
+                    : `Repair with ${active}`}
               </button>
             </div>
           )}
           <Frame
-            onFault={markFault}
+            onFault={(info, message) => {
+              markFault(info);
+              markAppError(message || info);
+            }}
             html={draft.html}
             scope={snapshot}
             server={hasServer(draft)}
@@ -1227,7 +1242,7 @@ export function Studio({
                   onClick={() => {
                     update(before);
                     remember(null);
-                    markFault("");
+                    clearFault();
                     reset((s) => s + 1);
                   }}
                 >

@@ -87,7 +87,7 @@ function DocumentFrame({
   onRun,
   onFault,
 }: {
-  onFault?: (info: string) => void;
+  onFault?: (info: string, message: string) => void;
   html: string;
   scope: Snapshot;
   initial?: SharedState;
@@ -132,7 +132,8 @@ function DocumentFrame({
       port = e.ports[0];
       port.onmessage = async ({ data: m }) => {
         if (typeof m?.error === "string") {
-          report("App error. " + m.error.slice(0, 180));
+          const message = m.error.slice(0, 180);
+          if (!fault.current) report("App error. " + message);
           const kind = [
             "TypeError",
             "ReferenceError",
@@ -149,7 +150,10 @@ function DocumentFrame({
             kind +
               " near line " +
               line +
-              " of the document. Inspect and fix the failing script.",
+              " of the document" +
+              (message ? ": " + message : "") +
+              ". Inspect and fix the failing script.",
+            message,
           );
           return;
         }
