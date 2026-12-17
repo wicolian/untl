@@ -137,11 +137,16 @@ function Dialog({
       }
       const target = opener.current;
       window.setTimeout(() => {
-        if (target?.isConnected) target.focus();
-        else
-          document
-            .querySelector<HTMLElement>(".u-top button, main button")
-            ?.focus();
+        if (target && target !== document.body && target.isConnected)
+          target.focus();
+        else {
+          const fallback = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".u-top button, main button, main a[href]",
+            ),
+          ).find((el) => el.getClientRects().length > 0);
+          fallback?.focus();
+        }
       }, 0);
     };
   }, []);

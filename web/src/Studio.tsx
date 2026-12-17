@@ -243,13 +243,16 @@ function Modal({
       }
       const target = opener.current;
       window.setTimeout(() => {
-        if (target?.isConnected) target.focus();
-        else
-          document
-            .querySelector<HTMLElement>(
+        if (target && target !== document.body && target.isConnected)
+          target.focus();
+        else {
+          const fallback = Array.from(
+            document.querySelectorAll<HTMLElement>(
               ".studio-draft .studio-title, .studio-head .u-primary, .studio-head .u-icon, main button",
-            )
-            ?.focus();
+            ),
+          ).find((el) => el.getClientRects().length > 0);
+          fallback?.focus();
+        }
       }, 0);
     };
   }, []);
@@ -638,14 +641,17 @@ export function Studio({
   const [translating, translateMenu] = useState(false);
   const translateRef = useRef<HTMLDivElement>(null);
   const translateBtn = useRef<HTMLButtonElement>(null);
+  const translateReturn = useRef(false);
   const moveTranslate = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!translating) return;
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
     const items = Array.from(
       e.currentTarget.querySelectorAll<HTMLButtonElement>(
-        "button:not(:disabled)",
+        '[role="menuitem"]:not(:disabled)',
       ),
     );
+    if (!items.length) return;
+    e.preventDefault();
     const at = items.indexOf(document.activeElement as HTMLButtonElement);
     const next =
       e.key === "Home"
@@ -653,10 +659,19 @@ export function Studio({
         : e.key === "End"
           ? items.length - 1
           : e.key === "ArrowDown"
-            ? (at + 1) % items.length
-            : (at - 1 + items.length) % items.length;
+            ? at < 0
+              ? 0
+              : (at + 1) % items.length
+            : at <= 0
+              ? items.length - 1
+              : (at - 1 + items.length) % items.length;
     items[next]?.focus();
   };
+  useEffect(() => {
+    if (busy || !translateReturn.current) return;
+    translateReturn.current = false;
+    translateBtn.current?.focus();
+  }, [busy]);
   useEffect(() => {
     if (!translating) return;
     const away = (e: PointerEvent) => {
@@ -1557,7 +1572,11 @@ export function Studio({
                   </button>
                 </form>
                 {context.enabled && (
-                  <div className="studio-translate" ref={translateRef}>
+                  <div
+                    className="studio-translate"
+                    ref={translateRef}
+                    onKeyDown={moveTranslate}
+                  >
                     <button
                       ref={translateBtn}
                       type="button"
@@ -1565,7 +1584,18 @@ export function Studio({
                       aria-haspopup="menu"
                       aria-expanded={translating}
                       disabled={!!busy}
-                      onClick={() => translateMenu(!translating)}
+                      onClick={() => {
+                        const opening = !translating;
+                        translateMenu(opening);
+                        if (opening)
+                          window.requestAnimationFrame(() =>
+                            translateRef.current
+                              ?.querySelector<HTMLButtonElement>(
+                                '[role="menuitem"]:not(:disabled)',
+                              )
+                              ?.focus(),
+                          );
+                      }}
                     >
                       <Languages size={15} />
                       Translate
@@ -1576,7 +1606,6 @@ export function Studio({
                         className="studio-translate-menu"
                         role="menu"
                         aria-label="Translate to"
-                        onKeyDown={moveTranslate}
                       >
                         {translateLanguages.map((language) => (
                           <button
@@ -1586,7 +1615,7 @@ export function Studio({
                             disabled={!!busy}
                             onClick={() => {
                               translateMenu(false);
-                              translateBtn.current?.focus();
+                              translateReturn.current = true;
                               void build(false, {
                                 text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
                                 nexus: true,
