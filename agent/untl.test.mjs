@@ -281,3 +281,45 @@ test('studio mode adds app drafting tools without launch or admin tools', async 
   assert.ok(!journalNames.includes('untl_draft'));
   assert.ok(journalNames.includes('untl_checkpoint'));
 });
+
+test('draft calls send one request id header and keep it out of the body', async (t) => {
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    UNTL_AGENT_TOKEN: 'fixture-request-token',
+    UNTL_OPERATOR_URL: 'https://operator.example',
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    calls.push({
+      path: new URL(url).pathname,
+      body: JSON.parse(request.body),
+      requestId: request.headers['X-Untl-Request-Id'],
+    });
+    return Response.json({ id: 'd1', title: 'Timer' });
+  });
+  const replies = await exchange(
+    [
+      call(1, 'draft', { prompt: 'Build a timer' }),
+      call(2, 'draft', { prompt: 'Build a timer', requestId: 'retry-123' }),
+      call(3, 'draft', { prompt: 'Build a timer', requestId: 'bad id!' }),
+    ],
+    { studio: true },
+  );
+  assert.equal(replies[0].result.isError, undefined);
+  assert.equal(replies[1].result.isError, undefined);
+  assert.equal(replies[2].result.isError, true);
+  assert.equal(calls.length, 2);
+  assert.match(
+    calls[0].requestId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+  );
+  assert.equal(calls[1].requestId, 'retry-123');
+  for (const request of calls) {
+    assert.equal(request.path, '/api/agent/apps');
+    assert.deepEqual(request.body, { prompt: 'Build a timer' });
+  }
+});

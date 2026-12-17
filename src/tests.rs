@@ -1331,3 +1331,125 @@ async fn agent_results_keep_prompt_text_as_data_and_revoked_tokens_stop_at_once(
         401
     );
 }
+
+#[tokio::test]
+async fn agent_draft_request_id_returns_existing_draft_for_same_owner_only() {
+    let fx = Fixture::new();
+    let app = &fx.app;
+    async fn bearer(
+        app: &Router,
+        token: &str,
+        path: &str,
+        body: Value,
+        header_id: Option<&str>,
+    ) -> (u16, Value) {
+        let mut req = if body.is_null() {
+            Request::get(path)
+        } else {
+            Request::post(path)
+        };
+        req = req
+            .header("host", "test.ts.net")
+            .header("origin", "https://test.ts.net")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(id) = header_id {
+            req = req.header("x-untl-request-id", id);
+        }
+        let response = app
+            .clone()
+            .oneshot(req.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let code = response.status().as_u16();
+        let out: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1_000_000).await.unwrap())
+                .unwrap();
+        (code, out)
+    }
+    let owner = signup(app, "retry-owner").await;
+    let other = signup(app, "retry-other").await;
+    let token = ok(app, &owner, "/api/agent", json!({"drafts":true})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other_token = ok(app, &other, "/api/agent", json!({"drafts":true})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let owner_id = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row(
+                "SELECT id FROM owners WHERE email=?1",
+                ["retry-owner@example.test"],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    let draft_id = "f".repeat(64);
+    let saved_id = draft_id.clone();
+    fx.db.transact(move |conn, now| {
+        conn.execute(
+            "INSERT INTO agent_drafts(id,owner,title,html,server,selection,receipt,created,request_id)
+             VALUES(?1,?2,?3,?4,'','[]',NULL,?5,'retry-123')",
+            rusqlite::params![saved_id, owner_id, "Retry draft", "<!doctype html></html>", now],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    // Repeating the request ID returns the existing draft without a model call
+    // or a new receipt, from the body or the header the CLI sends.
+    let (code, replay) = bearer(
+        app,
+        &token,
+        "/api/agent/apps",
+        json!({"prompt":"Build a poll","requestId":"retry-123"}),
+        None,
+    )
+    .await;
+    assert_eq!(code, 200, "{replay}");
+    assert_eq!(replay["id"], draft_id);
+    assert!(replay.get("html").is_none());
+    let (code, replay) = bearer(
+        app,
+        &token,
+        "/api/agent/apps",
+        json!({"prompt":"Build a poll"}),
+        Some("retry-123"),
+    )
+    .await;
+    assert_eq!(code, 200, "{replay}");
+    assert_eq!(replay["id"], draft_id);
+    let receipts: i64 = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row("SELECT count(*) FROM receipts", [], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(receipts, 0);
+    // The same request ID for another owner never returns this draft.
+    let (code, _) = bearer(
+        app,
+        &other_token,
+        "/api/agent/apps",
+        json!({"prompt":"   ","requestId":"retry-123"}),
+        None,
+    )
+    .await;
+    assert_eq!(code, 400);
+    let (code, _) = bearer(
+        app,
+        &token,
+        "/api/agent/apps",
+        json!({"prompt":"Build a poll","requestId":"bad id!"}),
+        None,
+    )
+    .await;
+    assert_eq!(code, 400);
+}

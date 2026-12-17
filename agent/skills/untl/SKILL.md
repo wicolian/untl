@@ -58,7 +58,7 @@ The CLI runs from any folder with `node /path/to/untl/agent/untl.mjs <command> '
 | `apps` | `untl_apps` | List the owner's apps and waiting drafts. |
 | `app_results` | `untl_app_results` | Read one app's saved state, summary and questions by `id`. |
 
-After `draft`, tell the owner the draft title and id, and that it is waiting in Studio under **Drafted by an agent** for them to preview and launch. Do not say it is live.
+Each `draft` call carries a request ID. If it times out, retry with the same `requestId` so Untl returns the existing draft instead of calling Nexus Auto again. After `draft`, tell the owner the draft title and id, and that it is waiting in Studio under **Drafted by an agent** for them to preview and launch. Do not say it is live.
 
 ## Worked examples
 
