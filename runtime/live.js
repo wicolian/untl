@@ -303,8 +303,9 @@ function validateQuestion(question) {
   return question.trim();
 }
 
-// Newest first, capped at 200 KB, with every known field name.
-function assistInput(records, steps) {
+// Newest records first, then saved answers, then data rows, then links, all
+// within one shared 200 KB budget. Every known field name is kept for actions.
+function assistInput(records, steps, state, data, links) {
   const fields = new Set();
   for (const record of records) {
     for (const key of Object.keys(record.fields || {})) fields.add(key);
@@ -313,16 +314,47 @@ function assistInput(records, steps) {
     for (const name of step.input || []) if (!name.includes('.')) fields.add(name);
   }
   const rows = [];
-  let used = 0;
+  let used = 0, truncated = false;
   for (let i = records.length - 1; i >= 0; i--) {
     const record = records[i];
     const row = { id: record.id, fields: record.fields || {} };
     const size = Buffer.byteLength(JSON.stringify(row));
-    if (used + size > ASSIST.recordBudget) break;
+    if (used + size > ASSIST.recordBudget) { truncated = true; break; }
     used += size;
     rows.push(row);
   }
-  return { records: rows, total: records.length, truncated: rows.length < records.length, fields: [...fields] };
+  let answers = null;
+  if (isObject(state) && Object.keys(state).length > 0) {
+    const size = Buffer.byteLength(JSON.stringify(state));
+    if (used + size <= ASSIST.recordBudget) { answers = state; used += size; }
+    else truncated = true;
+  }
+  const tables = [];
+  if (isObject(data)) {
+    for (const [name, list] of Object.entries(data)) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const kept = [];
+      for (const row of list) {
+        const size = Buffer.byteLength(JSON.stringify(row));
+        if (used + size > ASSIST.recordBudget) { truncated = true; break; }
+        used += size;
+        kept.push(row);
+      }
+      if (kept.length > 0) tables.push({ name, rows: kept, total: list.length });
+      if (kept.length < list.length) break;
+    }
+  }
+  const keptLinks = [];
+  if (Array.isArray(links)) {
+    for (const link of links) {
+      const size = Buffer.byteLength(JSON.stringify(link));
+      if (used + size > ASSIST.recordBudget) { truncated = true; break; }
+      used += size;
+      keptLinks.push(link);
+    }
+  }
+  return { records: rows, total: records.length, truncated, fields: [...fields],
+    answers, tables, links: keptLinks };
 }
 
 module.exports = {

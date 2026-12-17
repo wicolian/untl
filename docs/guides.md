@@ -157,7 +157,10 @@ On a check-in page, a guest can tick consent and paste a forwarded message. Untl
 
 ## Talk to an app and embed it anywhere
 
-- An app can have an assistant. Its guest page shows a chat button; apps that draw their own chat call `await window.untl.ask(question)` and get `{answer, actions}`. It answers only from the app's records and says "I can't see that in this app" when the records do not hold the answer.
+- An app can have an assistant. Its guest page shows a chat button; apps that draw their own chat call `await window.untl.ask(question)` and get `{answer, actions}`. It answers from live records, saved answers and attached data tables and links (newest records first, one 200 KB budget; when part is cut it says it saw only part) and says "I can't see that in this app" when the data does not hold the answer. It never sees the server action code, tokens, the owner's email or other apps.
+- In Launch, **Let people ask this app** adds or removes the assistant for any link app: a name and one optional line on how it should answer. Ordinary apps start with it off; drafts with an assistant or AI steps start with it on.
+- Under **Show it inside another site**, add up to 5 site addresses. A pasted page address is cut to its origin: https://example.com/pricing?x=1 becomes https://example.com.
+- When https://untl.fyi is an allowed site, **Embed** on a running app links to **Try it on an example page**: https://untl.fyi/inside.html#app=TOKEN&chat=TOKEN shows a made-up page with one inline app and one chat bubble.
 - Each question uses one AI call from the app's own allowance. A proposed change (add a record, update a record, run a step) is checked against the app's fields, records and steps, then shown as a card with Apply and Skip. Nothing is applied without a click. The conversation stays in the page and clears on reload.
 - Put an app in another product with the tag below. `data-mode="inline"` shows the whole app where the tag is placed and its height follows the page; `data-mode="bubble"` adds a round button that opens only the assistant.
 - List the embedding sites in the app's `embed.origins` (up to 5 exact https addresses; http localhost only on a local server). Any other site cannot frame the app. On a running app, **Embed** shows both snippets and the allowed sites.

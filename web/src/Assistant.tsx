@@ -293,7 +293,7 @@ export function AssistantPanel({
       <div className="as-head">
         <div>
           <strong>{title}</strong>
-          <small>Answers from this app's records</small>
+          <small>Answers from this app's data</small>
         </div>
         {onClose && (
           <button
@@ -310,7 +310,7 @@ export function AssistantPanel({
         {messages.length === 0 && (
           <p className="as-empty">
             Ask about what is in this app. It answers only from this app's
-            records.
+            data.
           </p>
         )}
         {messages.map((message) =>
@@ -342,18 +342,27 @@ export function AssistantPanel({
                   <p className="as-answer">{message.text}</p>
                   {message.sources.length > 0 && (
                     <div className="as-sources">
-                      <span>From records</span>
-                      {message.sources.map((id) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className="as-source"
-                          aria-expanded={openSource === id}
-                          onClick={() => void showSource(id)}
-                        >
-                          {id}
-                        </button>
-                      ))}
+                      <span>Sources</span>
+                      {message.sources.map((id) =>
+                        /^r\d+$/.test(id) ? (
+                          <button
+                            key={id}
+                            type="button"
+                            className="as-source"
+                            aria-expanded={openSource === id}
+                            onClick={() => void showSource(id)}
+                          >
+                            {id}
+                          </button>
+                        ) : (
+                          <span
+                            key={id}
+                            className="as-source as-source-label"
+                          >
+                            {id}
+                          </span>
+                        ),
+                      )}
                     </div>
                   )}
                   {openSource &&
