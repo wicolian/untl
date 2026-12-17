@@ -136,6 +136,23 @@ pub fn erase(c: &Connection, user: i64, id: &str, version: i64, now: i64) -> Out
          WHERE app=?1 AND owner=?2",
         params![id, user],
     )?;
+    let project: Option<String> = c
+        .query_row(
+            "SELECT project FROM custom_apps WHERE owner=?1 AND id=?2",
+            params![user, id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(project) = project {
+        c.execute(
+            "DELETE FROM project_versions WHERE project=?1",
+            [&project],
+        )?;
+        c.execute(
+            "DELETE FROM projects WHERE id=?1 AND owner=?2",
+            params![project, user],
+        )?;
+    }
     c.execute("DELETE FROM deployments WHERE id=?1", params![id])?;
     c.execute("DELETE FROM app_saves WHERE app=?1", params![id])?;
     c.execute("DELETE FROM live_records WHERE app=?1", params![id])?;

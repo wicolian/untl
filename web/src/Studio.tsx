@@ -762,6 +762,13 @@ export function Studio({
   const [projectId, setProjectId] = useState<string | null>(null);
   const projectRef = useRef<string | null>(null);
   const lastProjectFile = useRef<string>("");
+  const saveTimer = useRef<number | undefined>(undefined);
+  const pendingSave = useRef<{
+    file: string;
+    message: string;
+    author: "You" | "Nexus";
+  } | null>(null);
+  const saving = useRef<Promise<void> | null>(null);
   const ownerKey = owner || "local";
   const draftFileOf = (s: Sketch) =>
     s.file ??
@@ -772,15 +779,25 @@ export function Studio({
       steps: s.steps,
       aiLimit: s.aiLimit,
     });
-  const recordVersion = async (
+  const saveProjectFile = async (
     file: string,
     message: string,
-    author: "You" | "Nexus" = "You",
+    author: "You" | "Nexus",
   ) => {
-    if (file === lastProjectFile.current) return;
-    lastProjectFile.current = file;
     try {
       let id = projectRef.current;
+      if (id) {
+        try {
+          await api("/api/projects/" + id + "/versions", {
+            file,
+            message: message || "Draft saved",
+            author,
+          });
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 404)) throw e;
+          id = null;
+        }
+      }
       if (!id) {
         const created = await api<{ project: { id: string } }>("/api/projects", {
           file,
@@ -790,15 +807,59 @@ export function Studio({
         id = created.project.id;
         projectRef.current = id;
         setProjectId(id);
-      } else {
-        await api("/api/projects/" + id + "/versions", {
-          file,
-          message: message || "Draft saved",
-          author,
-        });
       }
+      lastProjectFile.current = file;
     } catch {
       // The draft stays in this browser if the project save fails.
+    }
+  };
+  const startPendingSave = () => {
+    if (saving.current || !pendingSave.current) return;
+    const job = pendingSave.current;
+    pendingSave.current = null;
+    saving.current = saveProjectFile(job.file, job.message, job.author).finally(
+      () => {
+        saving.current = null;
+        if (pendingSave.current) startPendingSave();
+      },
+    );
+  };
+  const recordVersion = (
+    file: string,
+    message: string,
+    author: "You" | "Nexus" = "You",
+  ) => {
+    if (file === lastProjectFile.current) return;
+    pendingSave.current = { file, message, author };
+    startPendingSave();
+  };
+  const flushSaves = async () => {
+    if (saveTimer.current !== undefined) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = undefined;
+    }
+    if (pendingSave.current && !saving.current) startPendingSave();
+    if (saving.current) {
+      await Promise.race([
+        saving.current,
+        new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
+      ]);
+    }
+  };
+  const ensureProject = async (file: string): Promise<string | null> => {
+    if (projectRef.current) return projectRef.current;
+    try {
+      const created = await api<{ project: { id: string } }>("/api/projects", {
+        file,
+        message: "Created",
+        author: "You",
+      });
+      projectRef.current = created.project.id;
+      setProjectId(created.project.id);
+      lastProjectFile.current = file;
+      return created.project.id;
+    } catch {
+      return null;
     }
   };
   const reuseUntouched = useRef(!!reusedDraft);
@@ -1029,6 +1090,10 @@ export function Studio({
     }
     if (Object.keys(saved.productVersions).length)
       setVersions(saved.productVersions);
+    if (saved.project) {
+      projectRef.current = saved.project;
+      setProjectId(saved.project);
+    }
     reset((x) => x + 1);
     // Restore once on entry. Subsequent context refreshes must not reset edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1056,17 +1121,26 @@ export function Studio({
         ? { ...version, sketch: draft }
         : version,
     );
-    saveStoredDraft(ownerKey, list, draft, selection, versions);
-  }, [draftVersions, draft, ownerKey, selection, versions]);
+    saveStoredDraft(ownerKey, list, draft, selection, versions, projectId);
+  }, [draftVersions, draft, ownerKey, selection, versions, projectId]);
   useEffect(() => {
     if (reuseUntouched.current || !draft) return;
     const file = draftFileOf(draft);
     if (file === lastProjectFile.current) return;
-    const timer = window.setTimeout(() => {
+    if (saveTimer.current !== undefined)
+      window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = undefined;
       if (file === lastProjectFile.current) return;
-      void recordVersion(file, "Draft saved", "You");
+      pendingSave.current = { file, message: "Draft saved", author: "You" };
+      startPendingSave();
     }, 1500);
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (saveTimer.current !== undefined) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = undefined;
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft]);
   useEffect(() => {
@@ -1077,11 +1151,17 @@ export function Studio({
       revision,
       fault: auto.phase === "fixing" ? auto.failure.info : fault,
       appError: auto.phase === "fixing" ? auto.failure.message : appError,
-      saved: { draft, versions: draftVersions, selection, productVersions: versions },
+      saved: {
+        draft,
+        versions: draftVersions,
+        selection,
+        productVersions: versions,
+        project: projectId,
+      },
     };
   }, [
     draftReturn, reuse, seed, followUp, again, prompt, revision, fault, appError,
-    draft, draftVersions, selection, versions, auto, components,
+    draft, draftVersions, selection, versions, projectId, auto, components,
   ]);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
@@ -1247,6 +1327,11 @@ export function Studio({
           : "Building your app");
     const providerName = viaNexus ? "Nexus Auto" : active;
     if (!draft) {
+      if (saveTimer.current !== undefined) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = undefined;
+      }
+      pendingSave.current = null;
       projectRef.current = null;
       lastProjectFile.current = "";
       setProjectId(null);
@@ -1268,6 +1353,7 @@ export function Studio({
     fail("");
     setLimit("");
     try {
+      await flushSaves();
       const snap = preview(context, selection);
       const prior = draft ? unpackSpec(draft.html) : null;
       const structured = draft ? !!prior : components && selection.length > 0;
@@ -1674,6 +1760,9 @@ export function Studio({
           }
         }
       }
+      await flushSaves();
+      const file = draft.file ?? draftFileOf(draft);
+      const project = await ensureProject(file);
       const candidate = {
         retentionDays: context.retentionDays,
         selection: launchSelection,
@@ -1693,7 +1782,8 @@ export function Studio({
         accessPlan: hasData ? (access.plan ?? undefined) : undefined,
         title: draft.title.trim(),
         html: draft.html,
-        ...(draft.file ? { file: draft.file } : {}),
+        file,
+        ...(project ? { project } : {}),
         server: draft.server?.trim() || "",
         ...(draft.steps?.length
           ? {

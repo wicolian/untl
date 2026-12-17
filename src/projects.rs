@@ -19,6 +19,8 @@ use sha2::{Digest, Sha256};
 
 pub const MAX_VERSIONS: i64 = 60;
 pub const MAX_PROJECT_BYTES: i64 = 2_000_000;
+pub const MAX_OWNER_BYTES: i64 = 3_000_000;
+pub const MAX_DRAFT_PROJECTS: i64 = 10;
 pub const MAX_MESSAGE: usize = 120;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
@@ -123,9 +125,35 @@ pub(crate) fn project_row(conn: &Connection, owner_id: i64, id: &str) -> Outcome
     .ok_or_else(Error::missing)
 }
 
+fn version_row(conn: &Connection, project: &str, n: i64) -> Outcome<Value> {
+    conn.query_row(
+        "SELECT v.n,v.id,v.parent,v.message,v.author,v.at,v.size,v.released,(v.n = p.live)
+         FROM project_versions v JOIN projects p ON p.id=v.project
+         WHERE v.project=?1 AND v.n=?2",
+        params![project, n],
+        |r| {
+            Ok(json!({
+                "n": r.get::<_, i64>(0)?,
+                "id": r.get::<_, String>(1)?,
+                "parent": r.get::<_, String>(2)?,
+                "message": r.get::<_, String>(3)?,
+                "author": r.get::<_, String>(4)?,
+                "at": r.get::<_, i64>(5)?,
+                "size": r.get::<_, i64>(6)?,
+                "released": r.get::<_, i64>(7)? != 0,
+                "live": r.get::<_, bool>(8)?,
+            }))
+        },
+    )
+    .optional()?
+    .ok_or_else(Error::missing)
+}
+
 fn version_rows(conn: &Connection, id: &str) -> Outcome<Vec<Value>> {
     let mut stmt = conn.prepare(
-        "SELECT n,id,parent,message,author,at,size,released FROM project_versions WHERE project=?1 ORDER BY n ASC",
+        "SELECT v.n,v.id,v.parent,v.message,v.author,v.at,v.size,v.released,(v.n = p.live)
+         FROM project_versions v JOIN projects p ON p.id=v.project
+         WHERE v.project=?1 ORDER BY v.n ASC",
     )?;
     let rows = stmt
         .query_map([id], |r| {
@@ -138,6 +166,7 @@ fn version_rows(conn: &Connection, id: &str) -> Outcome<Vec<Value>> {
                 "at": r.get::<_, i64>(5)?,
                 "size": r.get::<_, i64>(6)?,
                 "released": r.get::<_, i64>(7)? != 0,
+                "live": r.get::<_, bool>(8)?,
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -170,6 +199,44 @@ pub(crate) fn insert_version(
     };
     let id = hash_version(&parent, &normalized);
     let size = normalized.len() as i64;
+    let owner: i64 = conn.query_row(
+        "SELECT owner FROM projects WHERE id=?1",
+        [project],
+        |r| r.get(0),
+    )?;
+    // Owner-wide 3 MB cap: drop the oldest unreleased versions first, never a
+    // released version and never the latest version of a project linked to an app.
+    let mut total: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(v.size),0) FROM project_versions v JOIN projects p ON p.id=v.project WHERE p.owner=?1",
+        [owner],
+        |r| r.get(0),
+    )?;
+    while total + size > MAX_OWNER_BYTES {
+        let oldest: Option<(String, i64, i64)> = conn
+            .query_row(
+                "SELECT v.project,v.n,v.size FROM project_versions v JOIN projects p ON p.id=v.project
+                 WHERE p.owner=?1 AND v.released=0
+                   AND NOT (p.app IS NOT NULL AND v.n = (SELECT MAX(n) FROM project_versions WHERE project=v.project))
+                 ORDER BY v.at ASC, v.rowid ASC LIMIT 1",
+                [owner],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((old_project, old_n, old_size)) = oldest else {
+            return Err(Error::bad(
+                "This workspace keeps 3 MB of project files. Release or remove an old version first.",
+            ));
+        };
+        conn.execute(
+            "DELETE FROM project_versions WHERE project=?1 AND n=?2",
+            params![old_project, old_n],
+        )?;
+        conn.execute(
+            "UPDATE projects SET bytes=MAX(0,bytes-?1) WHERE id=?2",
+            params![old_size, old_project],
+        )?;
+        total -= old_size;
+    }
     conn.execute(
         "INSERT INTO project_versions(project,n,id,parent,message,author,at,size,released,file)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9)",
@@ -211,7 +278,7 @@ pub(crate) fn insert_version(
     )?;
     Ok(json!({
         "n": n, "id": id, "parent": parent, "message": message, "author": author,
-        "at": now, "size": size, "released": false,
+        "at": now, "size": size, "released": false, "live": false,
     }))
 }
 
@@ -321,6 +388,27 @@ async fn create(
         let message = clean_message(&message, "Created")?;
         // Validate before creating the row so a bad file never leaves an empty project.
         appfile::parse(&file)?;
+        // Keep at most 10 projects that never became an app; drop the oldest.
+        while conn.query_row(
+            "SELECT COUNT(*) FROM projects WHERE owner=?1 AND app IS NULL",
+            [user],
+            |r| r.get::<_, i64>(0),
+        )? >= MAX_DRAFT_PROJECTS
+        {
+            let oldest: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM projects WHERE owner=?1 AND app IS NULL ORDER BY updated ASC, created ASC, id ASC LIMIT 1",
+                    [user],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(oldest) = oldest else { break };
+            conn.execute("DELETE FROM project_versions WHERE project=?1", [&oldest])?;
+            conn.execute(
+                "DELETE FROM projects WHERE id=?1 AND owner=?2",
+                params![oldest, user],
+            )?;
+        }
         let id = crate::model::token();
         conn.execute(
             "INSERT INTO projects(id,owner,title,created,updated) VALUES(?1,?2,?3,?4,?4)",
@@ -370,7 +458,27 @@ async fn add(
         project_row(conn, user, &id)?;
         let message = clean_message(&input.message, "Saved in Code")?;
         let author = clean_author(&input.author);
-        let version = insert_version(conn, &id, &input.file, &message, &author, now)?;
+        let parts = appfile::parse(&input.file)?;
+        let normalized = appfile::write(&parts);
+        if normalized.len() > appfile::MAX_FILE_BYTES {
+            return Err(Error::bad("The app file is over 345 KB."));
+        }
+        let latest: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT n,file FROM project_versions WHERE project=?1 ORDER BY n DESC LIMIT 1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((n, file)) = latest
+            && file == normalized
+        {
+            let version = version_row(conn, &id, n)?;
+            return Ok(Json(
+                json!({"project": project_row(conn, user, &id)?, "version": version}),
+            ));
+        }
+        let version = insert_version(conn, &id, &normalized, &message, &author, now)?;
         Ok(Json(json!({"project": project_row(conn, user, &id)?, "version": version})))
     })
     .await

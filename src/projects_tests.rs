@@ -525,6 +525,172 @@ async fn guests_never_receive_private_settings_on_launch_or_release() {
 }
 
 #[tokio::test]
+async fn projects_keep_owner_separation_and_workspace_caps() {
+    let f = Fixture::new();
+    let alice = signup(&f.app, "alice").await;
+    let bob = signup(&f.app, "bob").await;
+    // Owner separation: Bob's project is invisible to Alice.
+    let bob_project = ok(
+        &f.app,
+        &bob,
+        "/api/projects",
+        json!({"file": sample_file("Bob desk", "<h1>bob</h1>"), "message": "Bob"}),
+    )
+    .await;
+    let bob_id = bob_project["project"]["id"].as_str().unwrap().to_string();
+    let alice_list = ok(&f.app, &alice, "/api/projects", Value::Null).await;
+    assert_eq!(alice_list["projects"].as_array().unwrap().len(), 0);
+    let (code, _, _) = call(&f.app, &alice, &format!("/api/projects/{bob_id}"), Value::Null).await;
+    assert_eq!(code, 404);
+
+    // At most 10 projects that never became an app; the oldest is dropped.
+    for i in 1..=11 {
+        let created = ok(
+            &f.app,
+            &alice,
+            "/api/projects",
+            json!({
+                "file": sample_file("Desk", &format!("<h1>P{i}</h1>")),
+                "message": format!("P{i}"),
+            }),
+        )
+        .await;
+        assert_eq!(created["version"]["n"], 1);
+    }
+    let list = ok(&f.app, &alice, "/api/projects", Value::Null).await;
+    let projects = list["projects"].as_array().unwrap();
+    assert_eq!(projects.len(), 10);
+    assert!(projects.iter().all(|p| p["latest"]["message"] != "P1"));
+    assert!(projects.iter().any(|p| p["latest"]["message"] == "P11"));
+    let bob_list = ok(&f.app, &bob, "/api/projects", Value::Null).await;
+    assert_eq!(bob_list["projects"].as_array().unwrap().len(), 1);
+
+    // Saving the same file as the latest version returns that version and writes nothing.
+    let same_file = sample_file("Same", "<h1>Same</h1>");
+    let same = ok(
+        &f.app,
+        &alice,
+        "/api/projects",
+        json!({"file": same_file, "message": "Same"}),
+    )
+    .await;
+    let same_id = same["project"]["id"].as_str().unwrap().to_string();
+    let again = ok(
+        &f.app,
+        &alice,
+        &format!("/api/projects/{same_id}/versions"),
+        json!({"file": same_file, "message": "Again"}),
+    )
+    .await;
+    assert_eq!(again["version"]["n"], 1);
+    assert_eq!(again["version"]["message"], "Same");
+    let shown = ok(&f.app, &alice, &format!("/api/projects/{same_id}"), Value::Null).await;
+    assert_eq!(shown["versions"].as_array().unwrap().len(), 1);
+
+    // 3 MB per owner: the oldest unreleased versions go first, but a released
+    // version and the latest version of a project linked to an app stay.
+    let app = ok(
+        &f.app,
+        &alice,
+        "/api/apps",
+        json!({
+            "title": "Caps",
+            "html": "<!doctype html><html><head><title>Caps</title></head><body><h1>Caps</h1></body></html>",
+            "selection": [],
+            "deadline": now() + 600_000,
+            "server": ""
+        }),
+    )
+    .await;
+    let app_id = app["id"].as_str().unwrap().to_string();
+    let app_project = ok(
+        &f.app,
+        &alice,
+        "/api/projects",
+        json!({"file": sample_file("App", "<h1>App v1</h1>"), "message": "App v1"}),
+    )
+    .await;
+    let app_project_id = app_project["project"]["id"].as_str().unwrap().to_string();
+    ok(
+        &f.app,
+        &alice,
+        &format!("/api/apps/{app_id}/release"),
+        json!({"project": app_project_id, "version": 1}),
+    )
+    .await;
+    ok(
+        &f.app,
+        &alice,
+        &format!("/api/projects/{app_project_id}/versions"),
+        json!({"file": sample_file("App", "<h1>App v2</h1>"), "message": "App v2"}),
+    )
+    .await;
+    let big = |i: usize| sample_file("Big", &format!("<p>{}{i}</p>", "a".repeat(325_000)));
+    let x = ok(
+        &f.app,
+        &alice,
+        "/api/projects",
+        json!({"file": sample_file("X", "<h1>X</h1>"), "message": "X"}),
+    )
+    .await;
+    let x_id = x["project"]["id"].as_str().unwrap().to_string();
+    for i in 1..=5 {
+        ok(
+            &f.app,
+            &alice,
+            &format!("/api/projects/{x_id}/versions"),
+            json!({"file": big(i), "message": format!("X big {i}")}),
+        )
+        .await;
+    }
+    let y = ok(
+        &f.app,
+        &alice,
+        "/api/projects",
+        json!({"file": sample_file("Y", "<h1>Y</h1>"), "message": "Y"}),
+    )
+    .await;
+    let y_id = y["project"]["id"].as_str().unwrap().to_string();
+    for i in 1..=6 {
+        ok(
+            &f.app,
+            &alice,
+            &format!("/api/projects/{y_id}/versions"),
+            json!({"file": big(100 + i), "message": format!("Y big {i}")}),
+        )
+        .await;
+    }
+    let app_versions = ok(
+        &f.app,
+        &alice,
+        &format!("/api/projects/{app_project_id}"),
+        Value::Null,
+    )
+    .await;
+    let vers = app_versions["versions"].as_array().unwrap();
+    assert_eq!(vers.len(), 2);
+    assert_eq!(vers[0]["released"], true);
+    assert_eq!(vers[0]["live"], true);
+    assert_eq!(vers[1]["live"], false);
+    let x_versions = ok(&f.app, &alice, &format!("/api/projects/{x_id}"), Value::Null).await;
+    let xv = x_versions["versions"].as_array().unwrap();
+    assert_eq!(xv.first().unwrap()["n"], 4, "{xv:?}");
+    assert_eq!(xv.len(), 3);
+    let y_versions = ok(&f.app, &alice, &format!("/api/projects/{y_id}"), Value::Null).await;
+    assert_eq!(y_versions["versions"].as_array().unwrap().len(), 7);
+    let list = ok(&f.app, &alice, "/api/projects", Value::Null).await;
+    let total: i64 = list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["bytes"].as_i64().unwrap())
+        .sum();
+    assert!(total <= 3_000_000, "owner bytes {total}");
+    let bob_list = ok(&f.app, &bob, "/api/projects", Value::Null).await;
+    assert_eq!(bob_list["projects"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn git_bundle_clones_with_one_commit_per_version() {
     let f = Fixture::new();
     let owner = signup(&f.app, "bundle").await;

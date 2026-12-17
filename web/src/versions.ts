@@ -210,6 +210,7 @@ export type StoredDraft = {
   draft: Sketch;
   selection: Selection[];
   productVersions: Record<string, number>;
+  project: string | null;
 };
 
 // Only in memory. Never persist typed requests, pending edits or error text.
@@ -234,6 +235,7 @@ export function claimStoredDraft(owner: string): StoredDraft | null {
       draft?: unknown;
       selection?: unknown;
       productVersions?: unknown;
+      project?: unknown;
     };
     if (!parsed || !Array.isArray(parsed.versions)) return null;
     const versions = parsed.versions
@@ -252,7 +254,11 @@ export function claimStoredDraft(owner: string): StoredDraft | null {
         parsed.productVersions as Record<string, unknown>,
       ))
         if (typeof value === "number") productVersions[key] = value;
-    return { versions, draft, selection, productVersions };
+    const project =
+      typeof parsed.project === "string" && parsed.project
+        ? parsed.project
+        : null;
+    return { versions, draft, selection, productVersions, project };
   } catch {
     return null;
   }
@@ -264,6 +270,7 @@ export function saveStoredDraft(
   draft: Sketch,
   selection: Selection[] = [],
   productVersions: Record<string, number> = {},
+  project: string | null = null,
 ) {
   const key = STORAGE_PREFIX + owner;
   let list = versions.slice(-MAX_VERSIONS);
@@ -271,7 +278,13 @@ export function saveStoredDraft(
     try {
       localStorage.setItem(
         key,
-        JSON.stringify({ versions: list, draft, selection, productVersions }),
+        JSON.stringify({
+          versions: list,
+          draft,
+          selection,
+          productVersions,
+          project,
+        }),
       );
       return;
     } catch {

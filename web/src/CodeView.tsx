@@ -9,7 +9,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import {
   AppFileError,
   MAX_MESSAGE,
@@ -219,6 +219,17 @@ export default function CodeView({
     const msg = (label.trim() || "Code edit").slice(0, MAX_MESSAGE);
     try {
       let id = project;
+      if (id) {
+        try {
+          await api<{ version: ProjectVersion }>(
+            "/api/projects/" + id + "/versions",
+            { file: canonical, message: msg, author },
+          );
+        } catch (e) {
+          if (!(e instanceof ApiError && e.status === 404)) throw e;
+          id = null;
+        }
+      }
       if (!id) {
         const created = await api<{
           project: { id: string };
@@ -227,11 +238,6 @@ export default function CodeView({
         id = created.project.id;
         setProject(id);
         onProject(id);
-      } else {
-        await api<{ version: ProjectVersion }>(
-          "/api/projects/" + id + "/versions",
-          { file: canonical, message: msg, author },
-        );
       }
       setText(canonical);
       setSaved(canonical);
