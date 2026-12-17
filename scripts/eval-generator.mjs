@@ -48,7 +48,7 @@ export const CHECKS = {
     "At 390 px wide the app frame has no horizontal overflow (scrollWidth <= innerWidth + 1) at load and after the main action.",
 };
 
-const DATASETS = {
+export const DATASETS = {
   event_guests: {
     description: "Guests registered for the community event",
     fields: ["id", "name", "team", "dietary"],
@@ -231,7 +231,7 @@ export const PROMPTS = [
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
+export const norm = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const nowIso = () => new Date().toISOString();
 
 function parseArgs(argv) {
@@ -294,7 +294,7 @@ function loadPrompts(file) {
   return list;
 }
 
-async function api(base, path, { cookie, method = "GET", body, timeout = 15000 } = {}) {
+export async function api(base, path, { cookie, method = "GET", body, timeout = 15000 } = {}) {
   const res = await fetch(base + path, {
     method,
     signal: AbortSignal.timeout(timeout),
@@ -318,7 +318,7 @@ async function api(base, path, { cookie, method = "GET", body, timeout = 15000 }
   return { data, res };
 }
 
-async function signup(base) {
+export async function signup(base) {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const email = `eval-${stamp}@example.test`;
   const password = `eval-${stamp}-pass`;
@@ -457,7 +457,7 @@ export async function startRunner() {
 
 // --- agent-browser and CDP helpers -----------------------------------------
 
-function agent(session, args, { timeout = 60000 } = {}) {
+export function agent(session, args, { timeout = 60000 } = {}) {
   const r = spawnSync("agent-browser", ["--session", session, ...args], {
     encoding: "utf8",
     timeout,
@@ -465,13 +465,13 @@ function agent(session, args, { timeout = 60000 } = {}) {
   return { ok: r.status === 0, stdout: r.stdout || "", stderr: r.stderr || "" };
 }
 
-function agentJson(session, args) {
+export function agentJson(session, args) {
   const r = agent(session, [...args, "--json"]);
   if (!r.ok) throw new Error(`agent-browser ${args[0]} failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
   return JSON.parse(r.stdout);
 }
 
-class Cdp {
+export class Cdp {
   constructor(ws) {
     this.ws = ws;
     this.id = 0;
@@ -864,7 +864,7 @@ async function settledText(cdp, frameSession, maxMs = 4500) {
   return last;
 }
 
-async function checkApp(opts, result, app, cdpUrl) {
+export async function checkApp(opts, result, app, cdpUrl) {
   const { session, base, shots } = opts;
   const url = app.url || `${base}/a/${app.token}`;
   const checks = {};
@@ -884,9 +884,10 @@ async function checkApp(opts, result, app, cdpUrl) {
   const opened = agent(session, ["open", url]);
   if (!opened.ok) {
     failAll("could not open app: " + (opened.stderr || opened.stdout).trim().slice(0, 120));
-    return { checks, notes };
+    return { checks, notes, finalState: null, afterText: "", restoredText: "" };
   }
 
+  const extra = { finalState: null, afterText: "", restoredText: "" };
   let cdp = null;
   try {
     cdp = await Cdp.open(cdpUrl);
@@ -1053,6 +1054,8 @@ async function checkApp(opts, result, app, cdpUrl) {
     const postErrors = browserErrors(session);
     const frameErrors = await cdp.eval(frameSession, "window.__evalErrors || []");
     const overflowAfter = after.sw > after.iw + 1;
+    extra.finalState = afterState.state;
+    extra.afterText = after.text;
     if (shots) agent(session, ["screenshot", join(shots, `${result.id}-after.png`)]);
 
     // 3. State saved (measured against the state just before the primary click)
@@ -1108,6 +1111,7 @@ async function checkApp(opts, result, app, cdpUrl) {
       await waitReady(cdp, frameSession);
       await cdp.eval(frameSession, LISTEN_EXPR);
       const restoredText = await settledText(cdp, frameSession);
+      extra.restoredText = restoredText;
       const restoredInfo = await cdp.eval(frameSession, INSPECT_EXPR);
       const restoredState = await guestState(base, app.token);
       const reloadAlert = await hostAlert(session);
@@ -1177,7 +1181,7 @@ async function checkApp(opts, result, app, cdpUrl) {
   } finally {
     if (cdp) cdp.close();
   }
-  return { checks, notes };
+  return { checks, notes, ...extra };
 }
 
 // --- per-prompt pipeline ----------------------------------------------------
