@@ -1,0 +1,303 @@
+// Typed access to the Untl bridge. Locked: the agent may import this file but not change it.
+//
+// The page runs in a sandboxed frame. Before any script of the page runs, the host defines
+// window.untl (see web/src/frameBoot.ts). Nothing here talks to the network: every call goes
+// through that bridge, so saved data survives a reload and every viewer sees the same state.
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+/** One row of an attached dataset. Only the selected columns are present. */
+export type Row = Readonly<Record<string, unknown>>;
+/** A relationship between two attached datasets. */
+export type Link = Readonly<{ from: string; fromField: string; to: string; toField: string; label: string }>;
+export type Fields = Record<string, unknown>;
+
+/** The result of an AI step on one record. */
+export type AiResult = Readonly<{
+  status: "running" | "done" | "failed";
+  output?: Readonly<Record<string, unknown>>;
+  error?: string;
+}>;
+
+/** A live record. `at` and `updated` are milliseconds since 1970. */
+export type UntlRecord<F extends Fields = Fields> = Readonly<{
+  id: string;
+  at: number;
+  updated?: number;
+  v: number;
+  fields: Readonly<F>;
+  ai?: Readonly<Record<string, AiResult>>;
+}>;
+
+/** The output of an "all" step, by step name. */
+export type StepReport = Readonly<{ output: Readonly<Record<string, unknown>>; at: number; count: number }>;
+export type AiAllowance = Readonly<{ used: number; limit: number; available: boolean }>;
+
+/** A change the assistant proposes. Apply it only after the person chooses Apply. */
+export type AssistAction = Readonly<
+  | { op: "add"; fields: Readonly<Fields>; label: string }
+  | { op: "update"; id: string; fields: Readonly<Fields>; label: string }
+  | { op: "run"; step: string; id?: string; label: string }
+>;
+
+/** Apply one assistant action. Call it only from the person's Apply click. */
+export function applyAction(action: AssistAction): Promise<unknown> {
+  if (action.op === "add") return records.add({ ...action.fields });
+  if (action.op === "update") return records.update(action.id, { ...action.fields });
+  if (action.op === "run" && action.id) return records.run(action.step, action.id);
+  if (action.op === "run") return records.report(action.step);
+  return Promise.reject(new Error("Unknown action."));
+}
+
+type RecordsBridge = {
+  readonly all: readonly UntlRecord[];
+  onChange(fn: (records: readonly UntlRecord[]) => void): () => void;
+  readonly ready: Promise<readonly UntlRecord[]>;
+  add(fields: Fields, options?: { auto?: boolean }): Promise<UntlRecord>;
+  update(id: string, fields: Fields): Promise<UntlRecord>;
+  run(step: string, id: string): Promise<UntlRecord>;
+  report(step: string): Promise<StepReport>;
+  readonly reports: Readonly<Record<string, StepReport>>;
+  readonly ai: AiAllowance;
+};
+
+/** The bridge exactly as the host defines it on window.untl. */
+export type UntlBridge = {
+  readonly data: Readonly<Record<string, readonly Row[]>>;
+  readonly links: readonly Link[];
+  readonly state: Readonly<Record<string, unknown>>;
+  readonly server: boolean;
+  save(next: Record<string, unknown>): Promise<Record<string, unknown>>;
+  run(input: Record<string, unknown>): Promise<unknown>;
+  readonly records?: RecordsBridge;
+  ask?(question: string): Promise<{ answer: string; actions: AssistAction[] }>;
+  listen?(): Promise<{ text: string; language: string }>;
+};
+
+declare global {
+  interface Window {
+    readonly untl?: UntlBridge;
+  }
+}
+
+/** The bridge, or undefined when the page is opened outside Untl. */
+export function bridge(): UntlBridge | undefined {
+  return typeof window === "undefined" ? undefined : window.untl;
+}
+
+function need(): UntlBridge {
+  const b = bridge();
+  if (!b) throw new Error("Open this app in Untl to load and save data.");
+  return b;
+}
+
+// ---------------------------------------------------------------- attached data (read only)
+
+/** Rows of one attached dataset by its name. Empty when the dataset is missing. */
+export function dataset<T extends Row = Row>(name: string): readonly T[] {
+  const rows = bridge()?.data?.[name];
+  return Array.isArray(rows) ? (rows as readonly T[]) : [];
+}
+
+/** Names of the attached datasets. */
+export function datasetNames(): string[] {
+  return Object.keys(bridge()?.data ?? {});
+}
+
+/** Relationships between attached datasets. */
+export function links(): readonly Link[] {
+  return bridge()?.links ?? [];
+}
+
+// ---------------------------------------------------------------- shared state
+
+/** True when this app changes state only through its server action (use runAction). */
+export function hasServerAction(): boolean {
+  return bridge()?.server === true;
+}
+
+/** The saved shared state, the same for every viewer. Read only: save a new object instead. */
+export function readState<T extends object = Record<string, unknown>>(): Readonly<T> {
+  return (bridge()?.state ?? {}) as Readonly<T>;
+}
+
+const stateListeners = new Set<() => void>();
+function notifyState() {
+  for (const fn of [...stateListeners]) fn();
+}
+
+// One write at a time. Patches made while a save is running are merged into the next save,
+// so quick clicks are never lost and two saves never race.
+let pendingPatch: Record<string, unknown> | null = null;
+let pendingWaiters: { resolve: (s: Record<string, unknown>) => void; reject: (e: unknown) => void }[] = [];
+let writing = false;
+
+async function flush() {
+  if (writing || !pendingPatch) return;
+  writing = true;
+  const patch = pendingPatch;
+  const waiters = pendingWaiters;
+  pendingPatch = null;
+  pendingWaiters = [];
+  try {
+    const saved = await need().save({ ...readState(), ...patch });
+    notifyState();
+    for (const w of waiters) w.resolve(saved);
+  } catch (error) {
+    notifyState();
+    for (const w of waiters) w.reject(error);
+  } finally {
+    writing = false;
+    void flush();
+  }
+}
+
+/**
+ * Save some keys of the shared state and keep every other key. Call it only after the
+ * person acts (a click, a submit), never while the page loads. Resolves with the saved state.
+ */
+export function patchState(patch: Record<string, unknown>): Promise<Readonly<Record<string, unknown>>> {
+  if (hasServerAction()) {
+    return Promise.reject(new Error("This app saves through its server action. Use runAction(input)."));
+  }
+  pendingPatch = { ...(pendingPatch ?? {}), ...patch };
+  const done = new Promise<Record<string, unknown>>((resolve, reject) => pendingWaiters.push({ resolve, reject }));
+  void flush();
+  return done;
+}
+
+/** Replace the whole shared state. Prefer patchState, which keeps keys you do not name. */
+export async function saveState<T extends Record<string, unknown>>(next: T): Promise<Readonly<T>> {
+  const saved = await need().save(next);
+  notifyState();
+  return saved as T;
+}
+
+/** Call the app's server action. The host updates the shared state from its result. */
+export async function runAction<O = unknown>(input: Record<string, unknown>): Promise<O> {
+  const output = await need().run(input);
+  notifyState();
+  return output as O;
+}
+
+function subscribeState(fn: () => void) {
+  stateListeners.add(fn);
+  return () => {
+    stateListeners.delete(fn);
+  };
+}
+
+/**
+ * The shared state as React state. `patch` saves keys (see patchState); `saving` is true while a
+ * write runs; `error` holds the last failed write so the page can show a small notice.
+ */
+export function useSharedState<T extends object = Record<string, unknown>>() {
+  const state = useSyncExternalStore(subscribeState, () => readState<T>(), () => ({}) as Readonly<T>);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const live = useRef(0);
+  const track = useCallback(async <R,>(work: () => Promise<R>): Promise<R | undefined> => {
+    live.current += 1;
+    setSaving(true);
+    setError(null);
+    try {
+      return await work();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return undefined;
+    } finally {
+      live.current -= 1;
+      if (live.current === 0) setSaving(false);
+    }
+  }, []);
+  const patch = useCallback((p: Partial<T>) => track(() => patchState(p as Record<string, unknown>)), [track]);
+  const run = useCallback(<O,>(input: Record<string, unknown>) => track(() => runAction<O>(input)), [track]);
+  return { state, patch, run, saving, error } as const;
+}
+
+// ---------------------------------------------------------------- live records and AI steps
+
+/** True when this app was launched with live records (it has AI steps). */
+export function recordsAvailable(): boolean {
+  return !!bridge()?.records;
+}
+
+function recordsApi(): RecordsBridge {
+  const r = bridge()?.records;
+  // This sentence also marks the page as one that uses untl.records, which the host looks for.
+  if (!r) throw new Error("This app has no live records. Give it at least one AI step to use untl.records.");
+  return r;
+}
+
+export const records = {
+  /** All records, oldest first. */
+  all: <F extends Fields = Fields>() => (bridge()?.records?.all ?? []) as readonly UntlRecord<F>[],
+  /** Resolves once the first page of records has loaded. */
+  ready: () => recordsApi().ready,
+  /** Add a record. Record steps with auto on start by themselves after the add. */
+  add: <F extends Fields>(fields: F, options?: { auto?: boolean }) =>
+    recordsApi().add(fields, options) as Promise<UntlRecord<F>>,
+  /** Change some fields of one record. */
+  update: <F extends Fields>(id: string, fields: Partial<F>) =>
+    recordsApi().update(id, fields as Fields) as Promise<UntlRecord<F>>,
+  /** Run a record step again on one record (for a "Run again" button). */
+  run: (step: string, id: string) => recordsApi().run(step, id),
+  /** Run an "all" step and get its report (from a button only). */
+  report: (step: string) => recordsApi().report(step),
+  /** Latest report of each "all" step. */
+  reports: () => bridge()?.records?.reports ?? {},
+  /** AI allowance for this app. */
+  ai: (): AiAllowance => bridge()?.records?.ai ?? { used: 0, limit: 0, available: false },
+  /** Call fn after every change. Returns a function that stops listening. */
+  onChange: (fn: (all: readonly UntlRecord[]) => void) => recordsApi().onChange(fn),
+};
+
+/** Live records as React state, redrawn on every change. */
+export function useRecords<F extends Fields = Fields>() {
+  const [all, setAll] = useState<readonly UntlRecord<F>[]>(() => records.all<F>());
+  const [ready, setReady] = useState(false);
+  const available = recordsAvailable();
+  useEffect(() => {
+    if (!available) return;
+    const stop = records.onChange((list) => setAll(list as readonly UntlRecord<F>[]));
+    void records.ready().then(() => setReady(true));
+    return stop;
+  }, [available]);
+  return {
+    records: all,
+    ready: available ? ready : true,
+    available,
+    add: records.add<F>,
+    update: records.update<F>,
+    run: records.run,
+    report: records.report,
+    reports: records.reports(),
+    ai: records.ai(),
+  } as const;
+}
+
+// ---------------------------------------------------------------- assistant and voice
+
+/** True when the app may ask the assistant. */
+export function canAsk(): boolean {
+  return typeof bridge()?.ask === "function";
+}
+
+/** Ask the assistant about this app's records (under 500 characters). */
+export function ask(question: string): Promise<{ answer: string; actions: AssistAction[] }> {
+  const b = need();
+  if (!b.ask) return Promise.reject(new Error("The assistant is off for this app."));
+  return b.ask(question);
+}
+
+/** True when voice input is on. Hide the Speak button when it is false. */
+export function canListen(): boolean {
+  return typeof bridge()?.listen === "function";
+}
+
+/** Record speech and return the text. Rejects with "Cancelled" when the person stops. */
+export function listen(): Promise<{ text: string; language: string }> {
+  const b = need();
+  if (!b.listen) return Promise.reject(new Error("Voice input is off for this app."));
+  return b.listen();
+}

@@ -1,0 +1,183 @@
+// Contract tests for the build sandbox (docs/sandbox.md). They run the local runner, which
+// is the same runSandbox the Lambda calls. Set UNTL_SANDBOX_FUNCTION to run the same cases
+// against a deployed Lambda through client.mjs instead.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+import { sandbox } from "../client.mjs";
+import { pack } from "../pack.mjs";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+const UNTL_APP_LIMIT = 345_000; // src/appfile.rs MAX_FILE_BYTES
+
+function fixture(name) {
+  const root = join(here, "fixtures", name);
+  const files = {};
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir)) {
+      const path = join(dir, entry);
+      if (statSync(path).isDirectory()) walk(path);
+      else files[relative(root, path).split("\\").join("/")] = readFileSync(path, "utf8");
+    }
+  };
+  walk(join(root, "src"));
+  return files;
+}
+
+function shape(r) {
+  assert.equal(typeof r.ok, "boolean");
+  assert.equal(typeof r.command, "string");
+  assert.equal(typeof r.exitCode, "number");
+  assert.equal(typeof r.durationMs, "number");
+  assert.ok(Array.isArray(r.diagnostics));
+  for (const d of r.diagnostics) {
+    assert.deepEqual(Object.keys(d).sort(), ["col", "file", "line", "message"]);
+    assert.equal(typeof d.file, "string");
+    assert.equal(typeof d.line, "number");
+    assert.equal(typeof d.col, "number");
+    assert.equal(typeof d.message, "string");
+  }
+  assert.equal(typeof r.log, "string");
+  assert.ok(Buffer.byteLength(r.log) <= 20 * 1024);
+  if (r.html !== undefined) assert.equal(r.bytes, Buffer.byteLength(r.html, "utf8"));
+}
+
+test("refuses locked files, paths outside src and bad names, and runs nothing", async () => {
+  const files = {
+    "src/components/ui/button.tsx": "export const x = 1;",
+    "src/lib/untl.ts": "export {}",
+    "package.json": "{}",
+    "vite.config.ts": "export default {}",
+    "tsconfig.json": "{}",
+    "index.html": "<p>hi</p>",
+    "src/../package.json": "{}",
+    "/etc/passwd.ts": "",
+    "src\\App.tsx": "",
+    "src/run.sh": "echo",
+    "src/components/Fine.tsx": "export const fine = 1;",
+  };
+  const r = await sandbox({ files, command: "build" });
+  shape(r);
+  assert.equal(r.ok, false);
+  assert.equal(r.exitCode, 2);
+  assert.equal(r.html, undefined);
+  assert.ok(r.error);
+  const refused = r.diagnostics.map((d) => d.file).sort();
+  assert.deepEqual(refused, Object.keys(files).filter((f) => f !== "src/components/Fine.tsx").sort());
+  assert.match(r.diagnostics.find((d) => d.file === "src/components/ui/button.tsx").message, /locked/);
+});
+
+test("refuses a bad command, extra fields, too many files and too many bytes", async () => {
+  for (const request of [
+    { files: {}, command: "npm install" },
+    { files: {}, command: "build", shell: "ls" },
+    { files: Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`src/f${i}.ts`, ""])), command: "typecheck" },
+    { files: { "src/big.ts": "x".repeat(2 * 1024 * 1024 + 1) }, command: "typecheck" },
+    null,
+  ]) {
+    const r = await sandbox(request);
+    shape(r);
+    assert.equal(r.exitCode, 2, JSON.stringify(r.diagnostics));
+    assert.equal(r.ok, false);
+  }
+});
+
+test("a build cannot read files outside the project or run code from CSS", async () => {
+  const app = 'import "./x.css";\nexport default function App() {\n  return <p className="a">x</p>;\n}\n';
+  const env = await sandbox({
+    files: { "src/App.tsx": 'import env from "/proc/self/environ?raw";\nexport default function App() {\n  return <p>{env}</p>;\n}\n' },
+    command: "build",
+  });
+  assert.equal(env.exitCode, 1);
+  assert.equal(env.html, undefined);
+  assert.match(env.diagnostics[0].message, /Only files under src\/ and the installed packages/);
+  for (const css of ['@import "/etc/hostname";', '@import url(/etc/hostname);', '@plugin "./evil.ts";', '@config "../tailwind.js";']) {
+    const r = await sandbox({ files: { "src/x.css": css + "\n", "src/App.tsx": app }, command: "build" });
+    shape(r);
+    assert.equal(r.exitCode, 2, css);
+    assert.deepEqual([r.diagnostics[0].file, r.diagnostics[0].line], ["src/x.css", 1]);
+  }
+});
+
+test("a type error comes back with its file, line and column", async () => {
+  const files = fixture("six-file");
+  files["src/components/Summary.tsx"] = files["src/components/Summary.tsx"].replace(
+    "const done = byStatus.done ?? 0;",
+    'const done: number = "none";',
+  );
+  for (const command of ["typecheck", "build"]) {
+    const r = await sandbox({ files, command });
+    shape(r);
+    assert.equal(r.ok, false);
+    assert.equal(r.exitCode, 1);
+    assert.equal(r.html, undefined);
+    const d = r.diagnostics.find((x) => x.file === "src/components/Summary.tsx");
+    assert.ok(d, JSON.stringify(r.diagnostics));
+    assert.equal(d.line, 7);
+    assert.ok(d.col > 0);
+    assert.match(d.message, /^TS2322: /);
+  }
+});
+
+test("a build error that only vite sees names the file", async () => {
+  const files = { "src/App.tsx": 'import logo from "./missing.svg";\nexport default function App() {\n  return <img src={logo} alt="" />;\n}\n' };
+  const r = await sandbox({ files, command: "build" });
+  shape(r);
+  assert.equal(r.exitCode, 1);
+  assert.deepEqual([r.diagnostics[0].file, r.diagnostics[0].line], ["src/App.tsx", 1]);
+  assert.match(r.diagnostics[0].message, /missing\.svg/);
+});
+
+test("the template alone builds into one self-contained page", async () => {
+  const r = await sandbox({ files: {}, command: "build" });
+  shape(r);
+  assert.equal(r.ok, true, r.log);
+  assert.equal(r.exitCode, 0);
+  assert.ok(r.bytes < UNTL_APP_LIMIT, `${r.bytes} bytes`);
+  assert.match(r.html, /^<!doctype html>/);
+  assert.match(r.html, /<title>Untl app<\/title>/);
+  assert.match(r.html, /var\(--untl-accent,#1c5a43\)/);
+  assert.doesNotMatch(r.html, /<script[^>]+src=|<link[^>]+href=/i);
+  assert.doesNotMatch(r.html, /untl\.records/);
+});
+
+test("a six-file app builds under 250 KB, with its title and the records mark when used", async () => {
+  const files = fixture("six-file");
+  files["src/app.json"] = JSON.stringify({ title: "Repair requests" });
+  const r = await sandbox({ files, command: "build" });
+  shape(r);
+  assert.equal(r.ok, true, r.log);
+  assert.ok(r.bytes < 250_000, `${r.bytes} bytes`);
+  assert.match(r.html, /<title>Repair requests<\/title>/);
+
+  const live = await sandbox({
+    files: {
+      "src/App.tsx":
+        'import { useRecords } from "@/lib/untl";\nexport default function App() {\n  const { records } = useRecords();\n  return <p>{records.length}</p>;\n}\n',
+    },
+    command: "build",
+  });
+  assert.equal(live.ok, true, live.log);
+  assert.match(live.html, /untl\.records/);
+});
+
+test("typecheck alone returns no page", async () => {
+  const r = await sandbox({ files: fixture("six-file"), command: "typecheck" });
+  shape(r);
+  assert.equal(r.ok, true, r.log);
+  assert.equal(r.html, undefined);
+  assert.equal(r.bytes, undefined);
+});
+
+test("pack keeps the script and styles byte for byte", () => {
+  const js = 'console.log("\\x3C/script> ok");';
+  const css = ":root{--primary:var(--untl-accent,#123456)}.a{color:red}";
+  const out = pack(`<!doctype html><html lang="en"><head><title>T</title><script type="module" crossorigin>${js}</script><style rel="stylesheet" crossorigin>${css}</style></head><body><div id="root"></div></body></html>`);
+  const block = (id) => gunzipSync(Buffer.from(new RegExp(`id="${id}">([^<]*)<`).exec(out)[1], "base64")).toString();
+  assert.equal(block("untl-js"), js);
+  assert.equal(block("untl-css"), css);
+  assert.match(out, /<style>:root\{--primary:var\(--untl-accent,#123456\)\}<\/style>/);
+});

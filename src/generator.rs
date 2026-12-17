@@ -132,17 +132,23 @@ impl Generate {
     }
 }
 
+/// Largest page Untl launches, saves as a skill or drafts for an agent. A React app from the
+/// build sandbox (sandbox/, docs/sandbox.md) is about 140 to 250 KB even packed, so the page
+/// may be larger than a model writes in one reply (`html_error` keeps 160 KB for that). The
+/// app, its action and its data still share the 345 KB launch budget in `cloud.rs`.
+pub const MAX_PAGE_BYTES: usize = 300_000;
+
 fn valid_html(doc: &str) -> bool {
     let lower = doc.trim().to_ascii_lowercase();
     !doc.is_empty()
-        && doc.len() <= 160_000
+        && doc.len() <= MAX_PAGE_BYTES
         && (lower.starts_with("<!doctype html") || lower.starts_with("<html"))
         && lower.ends_with("</html>")
 }
 pub fn check(doc: &str) -> Outcome<()> {
     if !valid_html(doc) {
         return Err(Error::bad(
-            "Use a complete HTML document under 160 KB, ending in </html>.",
+            "Use a complete HTML document under 300 KB, ending in </html>.",
         ));
     }
     Ok(())
@@ -1332,6 +1338,17 @@ pub async fn from_slack(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_packed_react_page_from_the_build_sandbox_can_launch() {
+        let page = |size: usize| {
+            let head = "<!doctype html><html><head><title>App</title></head><body><script type=\"application/gzip;base64\" id=\"untl-js\">";
+            let tail = "</script></body></html>";
+            format!("{head}{}{tail}", "A".repeat(size - head.len() - tail.len()))
+        };
+        assert!(super::check(&page(194_000)).is_ok());
+        assert!(super::check(&page(super::MAX_PAGE_BYTES)).is_ok());
+        assert!(super::check(&page(super::MAX_PAGE_BYTES + 1)).is_err());
+    }
     #[test]
     fn byok_chat_requests_go_to_the_selected_provider_with_no_key_in_the_payload() {
         let key = "synthetic-provider-credential";

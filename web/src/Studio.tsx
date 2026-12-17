@@ -1,18 +1,15 @@
 import {
   StockSetup,
-  StockReport,
   stockHtml,
   stockSpec,
   stockServer,
   stockRows,
   stockFields,
 } from "./Stock";
-import { ArchiveControls, period } from "./Retention";
+import { period } from "./Retention";
 import { siteOrigin } from "./CustomDomain";
-import { LayoutBinder, ExportLayout } from "./LayoutTransfer";
-import { portable } from "./ui/portable";
+import { LayoutBinder } from "./LayoutTransfer";
 import Rehearsal, { type Candidate } from "./Rehearsal";
-import { SheetDelivery } from "./SheetDelivery";
 import "./sheets.css";
 import {
   bindSpec,
@@ -34,8 +31,7 @@ import {
   type CheckFailure,
   type CheckResult,
 } from "./appcheck";
-import { VersionPanel } from "./Versions";
-import CodeView from "./CodeView";
+import CodeView, { type ProjectVersion } from "./CodeView";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile, type Assistant, type Embed } from "./appFile";
 import { liveHands, previewHands } from "./hands";
 import {
@@ -59,55 +55,40 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
 } from "react";
 import {
-  ArrowRight,
-  ArrowLeft,
   Braces,
   Check,
   ChevronDown,
   Clock3,
-  Clipboard,
+  Code2,
+  History,
+  Palette,
+  RotateCcw,
+  Trash2,
   CalendarCheck,
   Database,
-  Download,
   ExternalLink,
-  FileCode2,
-  FileText,
   Languages,
-  Layers3,
   Mail,
   MessageSquareText,
   Plus,
   RefreshCw,
   Server,
-  Sparkles,
-  Square,
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
-import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
+import { AccessEditor, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
-import Decision from "./Decision";
-import { oversizedTables } from "./report";
-import { ResultNote } from "./ResultNote";
-import {
-  plainFieldName,
-  plainTableName,
-  readableTables,
-} from "./readable";
+import { plainTableName } from "./readable";
 import RunAgainNote from "./RunAgainNote";
 import { reusePlan, reuseSelection } from "./reuse";
 import type {
   AppRun,
-  AppSummaryNote,
-  AppQuestionNote,
   WorkspaceData,
   Selection,
   ProviderConfig,
@@ -121,17 +102,14 @@ import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
 import { readyMade } from "./skills/readyMade";
 import { aiApps } from "./skills/aiApps";
-import { cleanSteps, extractSteps, outputLabel, type StepDef } from "./liveTypes";
+import { cleanSteps, extractSteps, type StepDef } from "./liveTypes";
 import { AssistantLauncher, AssistantPanel } from "./Assistant";
 import { useListen, VoiceMic } from "./Voice";
-import { EmbedLinkSnippet } from "./EmbedLinkSnippet";
 import {
-  RecordsPanel,
   loadOwnerRecords,
   hasRecords,
   type OwnerRecordsData,
 } from "./RecordsReport";
-import { useResultDownload } from "./useResultDownload";
 import { Home, templateByKey } from "./Home";
 import cleanup from "./starters/cleanup.html?raw";
 import cleanupServer from "./starters/cleanup-server.js?raw";
@@ -140,6 +118,19 @@ import bookingServer from "./starters/booking-server.js?raw";
 import salesHTML from "./starters/product-preview.html?raw";
 import salesServer from "./starters/product-preview-server.js?raw";
 import "./studio.css";
+import { Modal } from "./editor/Modal";
+import { EditorShell, type Device, type ViewTab } from "./editor/EditorShell";
+import { Composer, Conversation, type Turn } from "./editor/Conversation";
+import { MoreMenu, type MenuItem } from "./editor/MoreMenu";
+import { PublishPanel } from "./editor/PublishPanel";
+import { HistoryView } from "./editor/HistoryView";
+import { LiveEditor } from "./editor/LiveEditor";
+import { useSkillActions } from "./editor/skill";
+import { useCodeGuard } from "./editor/codeGuard";
+import { ModelMenu } from "./editor/ModelMenu";
+import { suggestFor } from "./editor/suggest";
+import { describeChanges } from "./versions";
+import { copyText, hasServer, markPublished } from "./editor/files";
 
 const providers = {
   nexus: "Nexus Auto",
@@ -242,9 +233,9 @@ export function checkServer(code: unknown): string {
     );
   return source;
 }
-const hasServer = (app: { server?: string }) => !!app.server?.trim();
 const previewSteps = (app: { html?: string; steps?: StepDef[] }) =>
   app.steps?.length ? app.steps : extractSteps(app.html || "");
+// Apps with feeds read real rows in the draft preview too.
 const sketchFile = (app: { file?: string; html?: string }): AppFile | null => {
   const text =
     app.file || (app.html?.includes('id="untl-app"') ? app.html : "");
@@ -260,96 +251,6 @@ const draftHands = (app: { file?: string; html?: string }) => {
   const file = sketchFile(app);
   return file ? previewHands(file) : {};
 };
-function skillFile(app: {
-  title: string;
-  html: string;
-  server?: string;
-  steps?: StepDef[];
-  aiLimit?: number;
-}) {
-  return {
-    format: "untl/skill-v1",
-    title: app.title,
-    html: app.html,
-    ...(hasServer(app) ? { server: app.server } : {}),
-    ...(app.steps?.length ? { steps: app.steps } : {}),
-    ...(app.aiLimit ? { aiLimit: app.aiLimit } : {}),
-  };
-}
-function download(name: string, data: unknown) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(
-    new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
-  );
-  a.download = name + ".json";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-function Modal({
-  busy,
-  title,
-  close,
-  children,
-}: {
-  busy?: boolean;
-  title: string;
-  close: () => void;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    const d = ref.current!;
-    opener.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    d.showModal();
-    return () => {
-      try {
-        d.close();
-      } catch {
-        // The dialog may already be detached from the page.
-      }
-      const target = opener.current;
-      window.setTimeout(() => {
-        if (target && target !== document.body && target.isConnected)
-          target.focus();
-        else {
-          const fallback = Array.from(
-            document.querySelectorAll<HTMLElement>(
-              ".studio-draft .studio-title, .studio-head .u-primary, .studio-head .u-icon, main button",
-            ),
-          ).find((el) => el.getClientRects().length > 0);
-          fallback?.focus();
-        }
-      }, 0);
-    };
-  }, []);
-  return (
-    <dialog
-      className="u-dialog studio-modal"
-      ref={ref}
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      aria-label={title}
-    >
-      <button
-        type="button"
-        aria-label="Close"
-        disabled={busy}
-        className="u-icon u-close"
-        onClick={close}
-      >
-        <X size={18} />
-      </button>
-      <h2>{title}</h2>
-      {children}
-    </dialog>
-  );
-}
 function BuildProgress({
   label,
   provider,
@@ -537,105 +438,6 @@ export function Providers({
     </form>
   );
 }
-function SaveSkill({
-  app,
-  refresh,
-}: {
-  app: {
-    title: string;
-    html: string;
-    server?: string;
-    steps?: StepDef[];
-    aiLimit?: number;
-  };
-  refresh?: () => Promise<void>;
-}) {
-  const [sharing, share] = useState(false);
-  const transfer = useMemo(() => {
-    try {
-      const spec = unpackSpec(app.html);
-      return spec && reviewAction(spec) === (app.server ?? "").trim()
-        ? portable(spec)
-        : null;
-    } catch {
-      return null;
-    }
-  }, [app.html, app.server]);
-  const [last, remember] = useState("");
-  const [saving, mark] = useState(false),
-    [error, fail] = useState("");
-  const fingerprint =
-    app.title + "\u0000" + app.html + "\u0000" + (app.server ?? "");
-  const saved = last === fingerprint;
-  async function save() {
-    mark(true);
-    fail("");
-    try {
-      await api("/api/skills", {
-        title: app.title,
-        html: app.html,
-        ...(hasServer(app) ? { server: app.server } : {}),
-        ...(app.steps?.length ? { steps: app.steps } : {}),
-        ...(app.aiLimit ? { aiLimit: app.aiLimit } : {}),
-      });
-      remember(fingerprint);
-      await refresh?.();
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      mark(false);
-    }
-  }
-  return (
-    <>
-      <button
-        className="studio-tool"
-        disabled={saving || saved || !app.title.trim()}
-        onClick={save}
-      >
-        {saved ? <Check /> : <FileCode2 />}
-        {saved ? "Skill saved" : saving ? "Saving…" : "Save skill"}
-      </button>
-      {transfer && (
-        <>
-          <button
-            className="studio-tool"
-            onClick={() => share(true)}
-            title="Share without data or code"
-          >
-            <Layers3 />
-            Share template
-          </button>
-          {sharing && (
-            <Modal title="Share template" close={() => share(false)}>
-              <ExportLayout
-                layout={transfer}
-                onCancel={() => share(false)}
-                onDownload={() => {
-                  download("untl-layout", transfer);
-                  share(false);
-                }}
-              />
-            </Modal>
-          )}
-        </>
-      )}
-      <button
-        className="studio-tool"
-        title="Download skill JSON"
-        aria-label="Download skill JSON"
-        onClick={() => download("untl-skill", skillFile(app))}
-      >
-        <Download />
-      </button>
-      {error && (
-        <span className="error" role="alert">
-          {error}
-        </span>
-      )}
-    </>
-  );
-}
 type Props = {
   draftReturn: { current?: DraftReturn };
   restoreStored: boolean;
@@ -661,6 +463,13 @@ type Props = {
   startTemplate?: string;
   startModal?: "layout" | "source";
   autoBuild?: boolean;
+  // Called once the start options above were used, so a later visit to this
+  // screen restores the draft instead of opening the template or building again.
+  onStartUsed?: () => void;
+  // A need card in the chat: open where that service is connected.
+  onConnect?: (name: string) => void;
+  // The provider with a saved key, kept while Nexus Auto is picked.
+  keyedConfig?: ProviderConfig | null;
 };
 const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
 type AutoCheck =
@@ -696,6 +505,24 @@ type FixNote = {
   fixMs: number;
   viaNexus: boolean;
 };
+const versionAnswers: Record<string, string> = {
+  Built: "Built the app.",
+  Revised: "Made the change.",
+  Fixed: "Fixed an error in the app.",
+  "Code edit": "Saved your code edit.",
+  "Theme change": "Changed the theme.",
+  "Reused app": "Opened a copy of the app.",
+  "Saved skill": "Opened your saved skill.",
+  "AI app": "Opened the ready-made AI app.",
+  "Ready-made skill": "Opened the ready-made app.",
+  "Built-in skill": "Opened the skill.",
+  "Local skill": "Opened your code.",
+  "Imported layout": "Imported the template.",
+  "Drafted by an agent": "Opened the draft an agent made.",
+};
+const isEditorOpen = (draft: unknown, run: unknown) => !!draft || !!run;
+const versionAnswer = (label: string) =>
+  versionAnswers[label] ?? (label.endsWith(".") ? label : label + ".");
 export function Studio({
   draftReturn,
   restoreStored,
@@ -721,6 +548,9 @@ export function Studio({
   startTemplate,
   startModal,
   autoBuild,
+  onStartUsed,
+  onConnect,
+  keyedConfig,
 }: Props) {
   const reusedDraft: Sketch | null =
     (reuse ?? again)
@@ -762,7 +592,6 @@ export function Studio({
       : [],
   );
   const [viewing, setViewing] = useState<number | null>(null);
-  const [codeOpen, setCodeOpen] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
   const projectRef = useRef<string | null>(null);
   const lastProjectFile = useRef<string>("");
@@ -946,6 +775,8 @@ export function Studio({
     return [];
   });
   const [pending, pick] = useState(selection);
+  // Why this draft cannot be published here, shown inside the Publish panel.
+  const [publishBlock, setPublishBlock] = useState("");
   const [modal, open] = useState<
     "scope" | "publish" | "source" | "layout" | "stock" | null
   >(
@@ -982,59 +813,11 @@ export function Studio({
   const [code, setCode] = useState("");
   const [serverCode, setServerCode] = useState("");
   const [outdated, setOutdated] = useState(false);
-  const [translating, translateMenu] = useState(false);
-  const translateRef = useRef<HTMLDivElement>(null);
-  const translateBtn = useRef<HTMLButtonElement>(null);
+  // Set while a translation runs from the More menu, so focus stays put.
   const translateReturn = useRef(false);
-  const moveTranslate = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!translating) return;
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-    const items = Array.from(
-      e.currentTarget.querySelectorAll<HTMLButtonElement>(
-        '[role="menuitem"]:not(:disabled)',
-      ),
-    );
-    if (!items.length) return;
-    e.preventDefault();
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    const next =
-      e.key === "Home"
-        ? 0
-        : e.key === "End"
-          ? items.length - 1
-          : e.key === "ArrowDown"
-            ? at < 0
-              ? 0
-              : (at + 1) % items.length
-            : at <= 0
-              ? items.length - 1
-              : (at - 1 + items.length) % items.length;
-    items[next]?.focus();
-  };
   useEffect(() => {
-    if (busy || !translateReturn.current) return;
-    translateReturn.current = false;
-    translateBtn.current?.focus();
+    if (!busy) translateReturn.current = false;
   }, [busy]);
-  useEffect(() => {
-    if (!translating) return;
-    const away = (e: PointerEvent) => {
-      if (!translateRef.current?.contains(e.target as Node))
-        translateMenu(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        translateMenu(false);
-        translateBtn.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", key);
-    };
-  }, [translating]);
   const [fault, markFault] = useState("");
   const [appError, markAppError] = useState("");
   const clearFault = () => {
@@ -1063,6 +846,7 @@ export function Studio({
   const [before, remember] = useState<Sketch | null>(null);
   const [buildRun, setBuildRun] = useState<{
     label: string;
+    request: string;
     provider: string;
     step: BuildStage;
     startedAt: number;
@@ -1070,6 +854,10 @@ export function Studio({
   } | null>(null);
   const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
   const [cancelled, setCancelled] = useState("");
+  const [tab, setTab] = useState<ViewTab>("preview");
+  const [device, setDevice] = useState<Device>("desktop");
+  const [showApp, bumpApp] = useState(0);
+  const [projectVersions, setProjectVersions] = useState<ProjectVersion[]>([]);
   const [clock, setClock] = useState(() => Date.now());
   const buildController = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -1088,7 +876,7 @@ export function Studio({
   );
   const input = useRef<HTMLTextAreaElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
-  const revisionRef = useRef<HTMLInputElement>(null);
+  const revisionRef = useRef<HTMLTextAreaElement>(null);
   const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const returning = draftReturn.current;
@@ -1204,7 +992,6 @@ export function Studio({
     config.provider === "nexus"
       ? !context.enabled
       : !config.key || !config.model;
-  const providerLabel = needsKey ? "Add API key" : active;
   const choose = () => {
     pick(selection);
     open("scope");
@@ -1226,18 +1013,18 @@ export function Studio({
       <ChevronDown size={13} />
     </button>
   );
+  // The model choice opens in place; only Manage keys goes to Settings,
+  // and it keeps the typed request.
   const providerBtn = (
-    <button
-      type="button"
-      className="studio-provider"
-      title={needsKey ? "Choose a provider and model" : config.model || active}
+    <ModelMenu
+      config={config}
+      names={providers}
+      enabled={!!context.enabled}
+      keyed={keyedConfig ?? null}
       disabled={!!busy}
-      onClick={() => configure(prompt)}
-    >
-      <Sparkles size={15} />
-      {providerLabel}
-      <ChevronDown size={13} />
-    </button>
+      onPick={applyConfig}
+      onManage={() => configure(draft ? undefined : prompt)}
+    />
   );
   function changeSelection() {
     stopAuto();
@@ -1272,7 +1059,12 @@ export function Studio({
       fail((e as Error).message);
     }
   }
-  function start(s: Sketch, label = "Draft", keepPrevious = true) {
+  function start(
+    s: Sketch,
+    label = "Draft",
+    keepPrevious = true,
+    request?: string,
+  ) {
     stopAuto();
     setAiLimit(null);
     const id = newVersionId();
@@ -1281,7 +1073,10 @@ export function Studio({
     clearFault();
     update(s);
     setDraftVersions((prev) =>
-      [...prev, { id, sketch: s, label, at: Date.now() }].slice(
+      [
+        ...prev,
+        { id, sketch: s, label, at: Date.now(), ...(request ? { request } : {}) },
+      ].slice(
         -MAX_VERSIONS,
       ),
     );
@@ -1292,6 +1087,7 @@ export function Studio({
     setDone(null);
     setCancelled("");
     open(null);
+    bumpApp((n) => n + 1);
     return id;
   }
   async function openAgentDraft(d: { id: string }) {
@@ -1444,6 +1240,7 @@ export function Studio({
       void openTemplateKey(startTemplate);
     }
     if (autoBuild && prompt.trim()) void build();
+    if (startTemplate || autoBuild || startModal) onStartUsed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   async function build(
@@ -1486,6 +1283,11 @@ export function Studio({
     setCancelled("");
     setBuildRun({
       label,
+      request: request?.label
+        ? request.label.replace(/^Translating/, "Translate")
+        : repair
+          ? ""
+          : text,
       provider: providerName,
       step: "sending",
       startedAt: Date.now(),
@@ -1546,11 +1348,22 @@ export function Studio({
             ? { steps: draft.steps }
             : {}),
       };
-      const versionId = start(sketch, versionLabel);
+      // After a build the person sees the running app, whatever tab was open.
+      setTab("preview");
+      const versionId = start(
+        sketch,
+        versionLabel,
+        true,
+        repair
+          ? undefined
+          : request?.label
+            ? request.label.replace(/^Translating/, "Translate")
+            : text,
+      );
       if (!structured && !repair) {
         const message = (
-          submittedRevision ??
-          (draft ? revision : prompt) ??
+          submittedRevision ||
+          (draft ? revision : prompt) ||
           ""
         ).trim();
         const file =
@@ -1902,7 +1715,17 @@ export function Studio({
     reuseUntouched.current = false;
     clearStoredDraft(ownerKey);
   }
-  function finishLaunch(app: AppRun) {
+  async function finishLaunch(app: AppRun) {
+    // Copy the guest link while the click that published is still fresh,
+    // and open the app's Share panel with it.
+    const link =
+      app.token && !app.accessPlan
+        ? (app.guestOrigin || location.origin).replace(/\/+$/, "") +
+          "/a/" +
+          app.token
+        : "";
+    const copied = link ? await copyText(link) : false;
+    markPublished(app.id, copied);
     clearSavedDraft();
     launch(app);
   }
@@ -2037,14 +1860,796 @@ export function Studio({
       </button>
     </div>
   );
+  // The editor opens as soon as the first build starts and stays for the draft.
+  const editorOpen = isEditorOpen(draft, buildRun);
+  const skill = useSkillActions(draft, refresh);
+  const codeGuard = useCodeGuard();
+  useEffect(() => {
+    if (tab !== "history" || !projectId) return;
+    let live = true;
+    api<{ versions: ProjectVersion[] }>("/api/projects/" + projectId)
+      .then((r) => live && setProjectVersions(r.versions))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [tab, projectId, draftVersions.length]);
+  function applyFile(parsed: AppFile, label: string) {
+    if (!draft) return;
+    const canonical = writeAppFile(parsed);
+    lastProjectFile.current = canonical;
+    start(
+      {
+        ...draft,
+        title: parsed.title,
+        html: parsed.html,
+        server: parsed.server,
+        steps: parsed.steps as StepDef[],
+        aiLimit: parsed.aiLimit,
+        assistant: parsed.assistant ?? undefined,
+        embed: parsed.embed ?? undefined,
+        file: canonical,
+        model: "Code edit",
+        tokens: 0,
+      },
+      label || "Code edit",
+    );
+  }
+  async function restoreProject(n: number) {
+    if (!projectId || busy) return;
+    work("Restoring…");
+    fail("");
+    try {
+      const reply = await api<{ version: ProjectVersion }>(
+        "/api/projects/" + projectId + "/restore",
+        { n },
+      );
+      const file = await api<{ file: string }>(
+        "/api/projects/" + projectId + "/versions/" + reply.version.n,
+      );
+      applyFile(parseAppFile(file.file), "Restored version " + n);
+      setTab("preview");
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      work("");
+    }
+  }
+  function openPublish() {
+    if (modal === "publish") {
+      open(null);
+      return;
+    }
+    if (!draft) return;
+    fail("");
+    try {
+      if (againPlan && !launchSelection.length)
+        throw Error(
+          "The assigned data for this app is missing from this workspace. Attach data again before publishing.",
+        );
+      if (stock) {
+        if (context.runtime !== "aws")
+          throw Error(
+            "Stock count needs the hosted Untl server. Build a custom app instead.",
+          );
+        if (draft.server?.trim() !== stockServer)
+          throw Error("Open Stock count again to restore its server action.");
+        stockRows(stock, snapshot);
+      }
+      const spec = unpackSpec(draft.html);
+      if (spec) {
+        bindSpec(spec, snapshot);
+        if (spec.blocks.includes("review") && context.runtime !== "aws")
+          throw Error(
+            "Review layouts need the hosted Untl server. Build a custom app instead.",
+          );
+      } else if (draft.server?.trim() && context.runtime !== "aws")
+        throw Error(
+          "This app saves through a server step that only runs on hosted Untl. Ask for a version that works in the browser, or publish it from hosted Untl.",
+        );
+    } catch (e) {
+      // Open the panel anyway so the reason is seen where Publish was pressed.
+      setPublishBlock((e as Error).message);
+      open("publish");
+      return;
+    }
+    setPublishBlock("");
+    if (!again) editAccess(null, true);
+    confirmPublic(false);
+    open("publish");
+  }
+  function discardDraft() {
+    stopAuto();
+    update(null);
+    fail("");
+    setDone(null);
+    setCancelled("");
+    setDraftVersions([]);
+    setViewing(null);
+    remember(null);
+    setTab("preview");
+    if (!reuseUntouched.current) clearStoredDraft(ownerKey);
+    reuseUntouched.current = false;
+  }
+  function undoChange() {
+    stopAuto();
+    reuseUntouched.current = false;
+    if (draftVersions.length >= 2) {
+      update(draftVersions[draftVersions.length - 2].sketch);
+      setDraftVersions((list) => list.slice(0, -1));
+      setViewing(null);
+      remember(null);
+    } else if (before) {
+      update(before);
+      remember(null);
+    }
+    clearFault();
+    reset((s) => s + 1);
+    setDone(null);
+    setCancelled("");
+  }
+  const turns: Turn[] = useMemo(
+    () =>
+      draftVersions.map((v, i) => {
+        const prev = draftVersions[i - 1];
+        const s = v.sketch;
+        return {
+          id: v.id,
+          request: v.request,
+          answer: versionAnswer(v.label),
+          detail: prev ? describeChanges(prev.sketch, s)[0] : undefined,
+          version: i + 1,
+          at: v.at,
+          // Quiet line: model, tokens, seconds. Cost lives in Evidence and charges.
+          meta: s.receipt
+            ? receiptLine({ ...s.receipt, costUsd: undefined })
+            : s.tokens
+              ? `${s.model} · ${plural(s.tokens, "token")}`
+              : s.model,
+          plan: s.plan,
+          needs: s.needs,
+          cannot: s.cannot,
+        };
+      }),
+    [draftVersions],
+  );
+  const phoneTab = (id: ViewTab) => () => {
+    if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
+    setTab(id);
+    bumpApp((n) => n + 1);
+  };
+  const themes = ["forest", "ink", "cobalt"] as const;
+  const draftMore: MenuItem[] = draft
+    ? [
+        { label: "Code", icon: Code2, onSelect: phoneTab("code"), phoneOnly: true },
+        { label: "History", icon: History, onSelect: phoneTab("history"), phoneOnly: true },
+        ...(before
+          ? [
+              {
+                label: "Undo last change",
+                icon: RotateCcw,
+                disabled: !!busy,
+                onSelect: undoChange,
+              },
+            ]
+          : []),
+        ...(stock
+          ? [{ label: "Map inventory", icon: Database, onSelect: () => open("stock") }]
+          : [{ label: "Attach data", icon: Database, disabled: !!busy, onSelect: choose }]),
+        {
+          label: "Paste HTML or a skill file",
+          icon: Braces,
+          disabled: !!busy || viewingOlder,
+          onSelect: () => {
+            setCode(draft.html);
+            setServerCode(draft.server ?? "");
+            open("source");
+          },
+        },
+        ...(layout
+          ? [
+              { heading: "Theme" },
+              ...themes.map((theme) => ({
+                label:
+                  theme[0].toUpperCase() +
+                  theme.slice(1) +
+                  (layout.theme === theme ? " (current)" : ""),
+                icon: layout.theme === theme ? Check : Palette,
+                disabled: !!busy || layout.theme === theme,
+                onSelect: () => {
+                  const next = parseSpec({ ...layout, theme });
+                  start(
+                    { ...draft, html: packSpec(next), model: "Local edit", tokens: 0 },
+                    "Theme change",
+                  );
+                },
+              })),
+            ]
+          : []),
+        ...(context.enabled && !stock
+          ? [
+              { heading: "Translate" },
+              ...translateLanguages.map((language) => ({
+                label: "Translate to " + language,
+                icon: Languages,
+                disabled: !!busy,
+                onSelect: () => {
+                  translateReturn.current = true;
+                  void build(false, {
+                    text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
+                    nexus: true,
+                    label: `Translating to ${language}`,
+                  });
+                },
+              })),
+            ]
+          : []),
+        { heading: "Keep" },
+        ...skill.items,
+        {
+          label: "Discard draft",
+          icon: Trash2,
+          danger: true,
+          disabled: !!busy,
+          onSelect: discardDraft,
+        },
+      ]
+    : [];
+  const publishHint =
+    hasData && !access.plan && stock
+      ? "Choose who counts each item under Who can open it."
+      : access.plan && !access.valid
+        ? "Finish choosing people under Who can open it."
+        : extrasShown && launchSites.invalid
+          ? "Fix the website address under Allowed websites."
+          : "";
+  const fixLabel = context.enabled
+    ? "Fix with Nexus"
+    : needsKey
+      ? "Add API key"
+      : `Repair with ${active}`;
+  const draftEditor = !editorOpen ? null : (
+    <EditorShell
+      label="App editor"
+      back={() => {
+        if (tab === "code" && !codeGuard.leave()) return;
+        location.hash = "apps";
+      }}
+      backLabel="All apps"
+      title={draft ? shown.title : "New app"}
+      titleRef={titleRef}
+      onTitle={
+        draft && !viewingOlder
+          ? (value) => {
+              if (autoBusy) stopAuto();
+              update({ ...draft, title: value });
+              setDone(null);
+              setCancelled("");
+            }
+          : undefined
+      }
+      titleReadOnly={!draft || viewingOlder}
+      state={draft ? "Draft" : "Building"}
+      tone={draft ? "draft" : "busy"}
+      tabs={[{ id: "preview" }, { id: "code" }, { id: "history" }]}
+      tab={tab}
+      onTab={(t) => {
+        if (tab === "code" && t !== "code" && !codeGuard.leave()) return;
+        setTab(t);
+        if (t !== "preview") setViewing(null);
+      }}
+      device={device}
+      onDevice={setDevice}
+      initialPane={draft ? "app" : "chat"}
+      showApp={showApp}
+      more={<MoreMenu items={draftMore} disabled={!draft} />}
+      primary={
+        <div className="ed-publish">
+          <button
+            type="button"
+            className="u-primary ed-primary"
+            aria-expanded={modal === "publish"}
+            title={
+              fault
+                ? "Fix the app error first"
+                : viewingOlder
+                  ? "Restore this version or go back to the latest first"
+                  : undefined
+            }
+            onClick={openPublish}
+            disabled={
+              !draft ||
+              !draft.title.trim() ||
+              (!!busy && modal !== "publish") ||
+              !!fault ||
+              viewingOlder ||
+              autoBusy
+            }
+          >
+            Publish
+          </button>
+          {modal === "publish" && draft && (
+            <PublishPanel
+              onClose={() => open(null)}
+              hosted={context.runtime === "aws"}
+              assigned={hasData && !!access.plan}
+              deadline={deadline}
+              onDeadline={until}
+              consent={
+                context.runtime === "aws" && hasData && !access.plan && !stock
+                  ? { checked: allowPublic, onChange: confirmPublic }
+                  : undefined
+              }
+              dataLine={launchSelection
+                .map(
+                  (s) =>
+                    (context.datasets.find((d) => d.id === s.id)?.name ?? "data") +
+                    ": " +
+                    s.fields.join(", "),
+                )
+                .join("; ")}
+              note={[
+                stock
+                  ? "Each mismatch opens one recount. The last required entry closes the app."
+                  : "",
+                hasServer(draft) ? "Its server action decides what is saved." : "",
+                context.retentionDays
+                  ? `Archive deletion is scheduled for ${period(context.retentionDays)}.`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              steps={draft.steps}
+              aiLimit={chosenAiLimit}
+              onAiLimit={setAiLimit}
+              demo={location.hostname === "demo.untl.fyi"}
+              chat={
+                extrasShown ? (
+                  <LaunchAssistantFields
+                    on={askOn}
+                    name={askName}
+                    instruction={askInstruction}
+                    onToggle={setAskOn}
+                    onName={setAskName}
+                    onInstruction={setAskInstruction}
+                  />
+                ) : undefined
+              }
+              chatOn={askOn}
+              sites={
+                extrasShown ? (
+                  <LaunchSites
+                    bare
+                    hosted={context.runtime === "aws"}
+                    sites={sites}
+                    onChange={setSites}
+                  />
+                ) : undefined
+              }
+              sitesCount={launchSites.origins.length}
+              accessOpen={!!stock}
+              access={
+                hasData ? (
+                  <>
+                    <AccessEditor
+                      stock={stock?.expected}
+                      context={context}
+                      selection={launchSelection}
+                      deadline={+new Date(deadline)}
+                      initial={access.plan ?? undefined}
+                      onChange={editAccess}
+                    />
+                    {access.plan && location.hostname !== "demo.untl.fyi" && (
+                      <>
+                        <div
+                          className="site-modes"
+                          role="group"
+                          aria-label="Where people open this app"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={!site}
+                            onClick={() => {
+                              if (site) {
+                                setSite(false);
+                                setEmbedHost("");
+                              }
+                            }}
+                          >
+                            Link or embed
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={site}
+                            onClick={() => {
+                              if (!site) {
+                                setSite(true);
+                                setEmbedHost("");
+                              }
+                            }}
+                          >
+                            Custom domain
+                          </button>
+                        </div>
+                        <label>
+                          {site ? "Dedicated subdomain" : "Embed on a website (optional)"}
+                          <input
+                            type={site ? "text" : "url"}
+                            placeholder={
+                              site ? "review.example.com" : "https://workspace.example.com"
+                            }
+                            value={embedHost}
+                            onChange={(e) => setEmbedHost(e.target.value.trim())}
+                          />
+                        </label>
+                        {embedHost && !address ? (
+                          <p role="alert">
+                            {site
+                              ? "Use a dedicated subdomain without a port, path or wildcard."
+                              : "Enter an exact HTTPS origin without a path or wildcard."}
+                          </p>
+                        ) : (
+                          <p className="studio-note">
+                            {site
+                              ? "After publishing, verify a DNS record and have the operator set up HTTPS. Assigned people sign in to Untl."
+                              : "Allow this site to show the app after the person signs in and approves. Leave blank for link sharing only."}
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {access.plan && (
+                      <p className="studio-note">
+                        Everyone gets the same app code. Keep private values in
+                        assigned fields and out of the code and title.
+                      </p>
+                    )}
+                  </>
+                ) : undefined
+              }
+              warning={
+                noAccessLeft &&
+                access.plan !== null &&
+                (!access.valid || access.plan.assignments.length === 0) ? (
+                  <p className="ed-pub-error">
+                    Nobody from last time still has access. Choose people under
+                    Who can open it.
+                  </p>
+                ) : undefined
+              }
+              hint={publishHint}
+              error={
+                publishBlock ? (
+                  <p className="ed-pub-error" role="alert">
+                    {publishBlock}
+                  </p>
+                ) : (
+                  alert || undefined
+                )
+              }
+              busy={busy}
+              primaryLabel={
+                outdated ? "Review latest data" : requiresTest ? "Test, then publish" : "Publish"
+              }
+              primaryDisabled={
+                !!publishBlock ||
+                !outdated && (!canLaunch || !(+new Date(deadline) > Date.now()))
+              }
+              onPrimary={
+                outdated
+                  ? async () => {
+                      work("Refreshing…");
+                      try {
+                        await refresh();
+                        choose();
+                      } catch {
+                        fail("Could not refresh the view. Try again.");
+                      } finally {
+                        work("");
+                      }
+                    }
+                  : () => void publish()
+              }
+              onPrivate={
+                !requiresTest && context.runtime === "aws" && !outdated
+                  ? () => void publish(true)
+                  : undefined
+              }
+              privateDisabled={!canLaunch || !(+new Date(deadline) > Date.now())}
+            />
+          )}
+        </div>
+      }
+      banner={
+        viewingOlder ? (
+          <div className="ed-bar is-pending" role="status">
+            <span>
+              Viewing version {viewing! + 1}. Restore it to change, save or
+              publish it.
+            </span>
+            <span className="ed-bar-actions">
+              <button
+                className="u-link"
+                disabled={!!busy || autoBusy}
+                onClick={() => keepVersion(viewing!)}
+              >
+                Restore
+              </button>
+              <button className="u-link" onClick={() => setViewing(null)}>
+                Back to latest
+              </button>
+            </span>
+          </div>
+        ) : null
+      }
+      chat={
+        <Conversation
+          turns={turns}
+          onConnect={onConnect}
+          viewing={viewing !== null ? (draftVersions[viewing]?.id ?? null) : null}
+          latestId={latestId || null}
+          onView={(vid) => {
+            if (busy || autoBusy) return;
+            const index = draftVersions.findIndex((v) => v.id === vid);
+            setTab("preview");
+            setViewing(index < 0 || index === latestVersion ? null : index);
+            bumpApp((n) => n + 1);
+          }}
+          onRestore={(vid) => {
+            const index = draftVersions.findIndex((v) => v.id === vid);
+            if (index >= 0) keepVersion(index);
+          }}
+          restoreDisabled={!!busy || autoBusy}
+          pending={buildRun?.request || undefined}
+          progress={
+            buildRun
+              ? {
+                  label: buildRun.label,
+                  seconds: Math.max(0, Math.floor((clock - buildRun.startedAt) / 1000)),
+                  onStop: () => buildRun.controller.abort(),
+                  steps: (
+                    [
+                      ["sending", "Sending your request"],
+                      ["waiting", `${buildRun.provider} is writing the app`],
+                      ["checking", "Checking the result"],
+                    ] as const
+                  ).map(([, label], i, all) => {
+                    const at = all.findIndex(([s]) => s === buildRun.step);
+                    return {
+                      label,
+                      state: i < at ? "done" : i === at ? "now" : "next",
+                    };
+                  }),
+                }
+              : null
+          }
+          notes={
+            <>
+              {again && <RunAgainNote app={again} datasets={context.datasets} />}
+              {againPlan && !launchSelection.length && (
+                <p className="ed-note is-warn">
+                  The assigned data for this app is missing from this
+                  workspace. Attach data again before publishing.
+                </p>
+              )}
+              {autoBusy && !viewingOlder && (
+                <p className="ed-note" role="status">
+                  <RefreshCw size={13} className="spin" aria-hidden="true" />
+                  Checking the app
+                </p>
+              )}
+              {fixNote && fixNote.versionId === latestId && !autoBusy && !viewingOlder && (
+                <div className="ed-note is-done" role="status">
+                  <span>
+                    <Check size={13} aria-hidden="true" />
+                    {fixedLine(fixNote.failure, fixNote.viaNexus ? "Nexus" : active)}
+                  </span>
+                  {fixNote.first.receipt && (
+                    <small>Before fix: {receiptLine(fixNote.first.receipt)}</small>
+                  )}
+                  {fixNote.fixReceipt && (
+                    <small>Fix: {receiptLine(fixNote.fixReceipt)}</small>
+                  )}
+                </div>
+              )}
+              {done && !busy && !buildRun && !viewingOlder && !draft?.receipt && (
+                <p className="ed-note is-done" role="status">
+                  <Check size={13} aria-hidden="true" />
+                  {done.label} in {(done.ms / 1000).toFixed(1)} s
+                </p>
+              )}
+              {cancelled && !busy && !buildRun && (
+                <p className="ed-note" role="status">
+                  {cancelled}
+                </p>
+              )}
+              {fault && !viewingOlder && (
+                <div className="ed-note is-error" role="alert">
+                  <span>The app hit an error: {appError}</span>
+                  <button
+                    className="u-link"
+                    disabled={!!busy}
+                    onClick={() => void build(true)}
+                  >
+                    {fixLabel}
+                  </button>
+                </div>
+              )}
+              {modal !== "publish" && error && (
+                <div className="ed-note is-error" role="alert">
+                  <span>{error}</span>
+                  <button className="u-link" onClick={() => fail("")}>
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              {modal !== "publish" && limit && (
+                <NexusLimit
+                  message={`${limit} Your draft is still here to edit, save as a skill or publish.`}
+                  offer={["keys"]}
+                  onPath={() => configure()}
+                  close={() => setLimit("")}
+                />
+              )}
+              {skill.error && (
+                <div className="ed-note is-error" role="alert">
+                  <span>{skill.error}</span>
+                  <button className="u-link" onClick={skill.clearError}>
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </>
+          }
+          suggestions={
+            draft && !stock && !viewingOlder ? suggestFor(shown.html) : []
+          }
+          onSuggest={(text) => {
+            edit(text);
+            window.requestAnimationFrame(() => revisionRef.current?.focus());
+          }}
+          composer={
+            <Composer
+              value={revision}
+              onChange={(value) => {
+                edit(value);
+                setCancelled("");
+              }}
+              onSend={() => void build()}
+              onStop={() => buildRun?.controller.abort()}
+              busy={!!buildRun}
+              disabled={!draft || (!!busy && !buildRun) || viewingOlder || !!stock}
+              placeholder={
+                stock
+                  ? "Stock counts use built-in rules"
+                  : viewingOlder
+                    ? "Restore this version to change it"
+                    : "Ask for a change…"
+              }
+              inputRef={revisionRef}
+              tools={
+                <>
+                  {stock ? (
+                    <button
+                      type="button"
+                      className="studio-tool"
+                      onClick={() => open("stock")}
+                    >
+                      Map inventory
+                    </button>
+                  ) : (
+                    scopeBtn
+                  )}
+                  {!stock && providerBtn}
+                  {context.voice === true && !stock && (
+                    <VoiceMic
+                      endpoint="/api/voice"
+                      label="Speak a change"
+                      disabled={!!busy || !draft}
+                      onText={(text) => {
+                        edit((current) =>
+                          (current.trim() ? current.trimEnd() + " " : "") + text,
+                        );
+                        setCancelled("");
+                      }}
+                    />
+                  )}
+                </>
+              }
+              note={
+                stock
+                  ? "This count uses the built-in rules. Reviewers see only assigned items."
+                  : `Sends the app, data field names and your request to ${config.provider === "nexus" ? "Nexus Auto" : active}.`
+              }
+            />
+          }
+        />
+      }
+    >
+      {tab === "code" && draft && !viewingOlder ? (
+        <CodeView
+          mode="draft"
+          projectId={projectId}
+          initialFile={draftFileOf(shown)}
+          preview={(parsed) => (
+            <Frame
+              key={writeAppFile(parsed)}
+              html={writeAppFile(parsed)}
+              scope={snapshot}
+              server={parsed.server.trim().length > 0}
+              records={
+                parsed.steps.length || parsed.feeds?.length
+                  ? {
+                      mode: "preview",
+                      steps: parsed.steps as StepDef[],
+                      preview: (body) => api("/api/steps/preview", body),
+                      ...previewHands(parsed),
+                    }
+                  : undefined
+              }
+            />
+          )}
+          onProject={(pid) => {
+            projectRef.current = pid;
+            setProjectId(pid);
+          }}
+          onApply={applyFile}
+          onClose={() => setTab("preview")}
+          bare
+          onDirty={codeGuard.onDirty}
+        />
+      ) : tab === "history" && draft ? (
+        <HistoryView
+          project={projectId}
+          versions={projectVersions}
+          busy={!!busy}
+          onRestore={(n) => void restoreProject(n)}
+        />
+      ) : !draft ? (
+        <div className="ed-building" role="status">
+          <RefreshCw size={18} className="spin" aria-hidden="true" />
+          <strong>Building your app</strong>
+          <p>It shows here as soon as it is ready.</p>
+        </div>
+      ) : (
+        <Frame
+          onFault={(info, message) => {
+            if (viewingOlder) return;
+            const current = autoRef.current;
+            if (current.phase === "checking" || current.phase === "fixing")
+              return;
+            markFault(info);
+            markAppError(message || info);
+          }}
+          check={autoBusy && !viewingOlder}
+          onChecked={handleChecked}
+          html={shown.file ? draftFileOf({ ...shown, title: "Preview" }) : shown.html}
+          scope={snapshot}
+          server={hasServer(shown)}
+          records={
+            previewSteps(shown).length || shownHands(shown)
+              ? {
+                  mode: "preview",
+                  steps: previewSteps(shown),
+                  preview: (body) => api("/api/steps/preview", body),
+                  ...draftHands(shown),
+                }
+              : undefined
+          }
+          key={
+            frame + ":" + (viewingOlder ? draftVersions[viewing!]?.id : latestId)
+          }
+        />
+      )}
+    </EditorShell>
+  );
   return (
     <section
       ref={draftBoxRef}
       tabIndex={-1}
       className={draft ? "studio studio-draft" : "studio start home"}
     >
-      {!modal && alert}
-      {!modal && limit && (
+      {!modal && !editorOpen && alert}
+      {!modal && !editorOpen && limit && (
         <NexusLimit
           message={
             draft
@@ -2062,7 +2667,7 @@ export function Studio({
           close={() => setLimit("")}
         />
       )}
-      {!draft ? (
+      {!editorOpen ? (
         <Home
           prompt={prompt}
           write={write}
@@ -2217,487 +2822,7 @@ export function Studio({
             }}
         />
       ) : (
-        <>
-          <div className="studio-head">
-            <button
-              className="u-icon"
-              title="Back to request"
-              aria-label="Back to request"
-              onClick={() => {
-                stopAuto();
-                update(null);
-                fail("");
-                setDone(null);
-                setCancelled("");
-                setDraftVersions([]);
-                setViewing(null);
-                remember(null);
-                if (!reuseUntouched.current) clearStoredDraft(ownerKey);
-                reuseUntouched.current = false;
-              }}
-              disabled={!!busy}
-            >
-              <ArrowLeft size={18} />
-            </button>
-            <input
-              ref={titleRef}
-              className="studio-title"
-              maxLength={100}
-              aria-label="App name"
-              title={viewingOlder ? undefined : "Click to edit the app name"}
-              placeholder="App name"
-              value={shown.title}
-              readOnly={viewingOlder}
-              onChange={(e) => {
-                if (autoBusy) stopAuto();
-                if (!viewingOlder) update({ ...draft, title: e.target.value });
-                setDone(null);
-                setCancelled("");
-              }}
-            />
-            <button
-              className="u-icon"
-              title="View and edit HTML"
-              aria-label="App source"
-              disabled={!!busy || viewingOlder}
-              onClick={() => {
-                setCode(draft.html);
-                setServerCode(draft.server ?? "");
-                open("source");
-              }}
-            >
-              <Braces size={18} />
-            </button>
-            <button
-              className="u-primary"
-              onClick={() => {
-                fail("");
-                try {
-                  if (againPlan && !launchSelection.length)
-                    throw Error(
-                      "The assigned data for this app is missing from this workspace. Attach data again before launching.",
-                    );
-                  if (stock) {
-                    if (context.runtime !== "aws")
-                      throw Error(
-                        "Stock count needs the hosted Untl server. Build a custom app instead.",
-                      );
-                    if (draft.server?.trim() !== stockServer)
-                      throw Error(
-                        "Open Stock count again to restore its server action.",
-                      );
-                    stockRows(stock, snapshot);
-                  }
-                  const spec = unpackSpec(draft.html);
-                  if (spec) {
-                    bindSpec(spec, snapshot);
-                    if (
-                      spec.blocks.includes("review") &&
-                      context.runtime !== "aws"
-                    )
-                      throw Error(
-                        "Review layouts need the hosted Untl server. Build a custom app instead.",
-                      );
-                  } else if (
-                    draft.server?.trim() &&
-                    context.runtime !== "aws"
-                  )
-                    throw Error(
-                      "This app needs the hosted Untl server to run its server action. Build a browser-only app or use the hosted server.",
-                    );
-                } catch (e) {
-                  fail((e as Error).message);
-                  return;
-                }
-                if (!again) editAccess(null, true);
-                confirmPublic(false);
-                open("publish");
-              }}
-              disabled={
-                !draft.title.trim() ||
-                !!busy ||
-                !!fault ||
-                viewingOlder ||
-                autoBusy
-              }
-            >
-              Launch <ArrowRight size={16} />
-            </button>
-          </div>
-          <div className="studio-line">
-            <span>
-              Preview · changes here are temporary
-              {draft.agentDraftId && <> · Drafted by an agent</>}
-              {hasServer(shown) && (
-                <>
-                  {" "}
-                  · <Server size={13} /> Server action runs after launch
-                </>
-              )}
-            </span>
-            <span>
-              {shown.receipt
-                ? receiptLine(shown.receipt)
-                : `${shown.model} · ${plural(shown.tokens, "token")}`}
-            </span>
-          </div>
-          {again && <RunAgainNote app={again} datasets={context.datasets} />}
-          {againPlan && !launchSelection.length && (
-            <p className="studio-warning">
-              The assigned data for this app is missing from this workspace.
-              Attach data again before launching.
-            </p>
-          )}
-          {noAccessLeft &&
-            access.plan !== null &&
-            (!access.valid || access.plan.assignments.length === 0) && (
-              <p className="studio-warning">
-                Nobody from last time still has access. Choose people before
-                launching.
-              </p>
-            )}
-          {draftVersions.length > 1 ? (
-            <VersionPanel
-              versions={draftVersions}
-              draft={draft}
-              viewing={viewing}
-              disabled={!!busy || !!buildRun || autoBusy}
-              onView={(index) => {
-                if (!busy && !autoBusy) setViewing(index);
-              }}
-              onKeep={keepVersion}
-              onLatest={() => {
-                if (!busy && !autoBusy) setViewing(null);
-              }}
-            />
-          ) : null}
-          {buildRun && draft && !viewingOlder ? (
-            <BuildProgress
-              label={buildRun.label}
-              provider={buildRun.provider}
-              step={buildRun.step}
-              startedAt={buildRun.startedAt}
-              now={clock}
-              cancel={() => buildRun.controller.abort()}
-            />
-          ) : null}
-          {autoBusy && !viewingOlder ? (
-            <p className="studio-build-note" role="status">
-              <RefreshCw size={13} className="spin" aria-hidden="true" />
-              Checking the app
-            </p>
-          ) : null}
-          {fixNote && fixNote.versionId === latestId && !autoBusy && !viewingOlder ? (
-            <>
-              <p className="studio-build-note is-done" role="status">
-                <Check size={13} aria-hidden="true" />
-                {fixedLine(
-                  fixNote.failure,
-                  fixNote.viaNexus ? "Nexus" : active,
-                )}
-              </p>
-              {fixNote.first.receipt || fixNote.fixReceipt ? (
-                <div className="studio-check-receipts">
-                  {fixNote.first.receipt ? (
-                    <span>Before fix: {receiptLine(fixNote.first.receipt)}</span>
-                  ) : null}
-                  {fixNote.fixReceipt ? (
-                    <span>Fix: {receiptLine(fixNote.fixReceipt)}</span>
-                  ) : null}
-                </div>
-              ) : null}
-            </>
-          ) : null}
-          {done && !busy && !buildRun && !viewingOlder ? (
-            <p className="studio-build-note is-done" role="status">
-              <Check size={13} aria-hidden="true" />
-              {done.label} in {(done.ms / 1000).toFixed(1)} s
-            </p>
-          ) : null}
-          {cancelled && !busy && !buildRun && !viewingOlder ? (
-            <p className="studio-build-note" role="status">
-              {cancelled}
-            </p>
-          ) : null}
-          {fault && !viewingOlder && (
-            <div className="studio-line studio-warning">
-              <span>This app hit an error: {appError}</span>
-              <button
-                className="u-link"
-                disabled={!!busy}
-                onClick={() => void build(true)}
-              >
-                {context.enabled
-                  ? "Fix with Nexus"
-                  : needsKey
-                    ? "Add API key"
-                    : `Repair with ${active}`}
-              </button>
-            </div>
-          )}
-          {codeOpen && draft && !viewingOlder ? (
-            <CodeView
-              mode="draft"
-              projectId={projectId}
-              initialFile={draftFileOf(shown)}
-              preview={(parsed) => (
-                <Frame
-                  key={writeAppFile(parsed)}
-                  html={writeAppFile(parsed)}
-                  scope={snapshot}
-                  server={parsed.server.trim().length > 0}
-                  records={
-                    parsed.steps.length || parsed.feeds?.length
-                      ? {
-                          mode: "preview",
-                          steps: parsed.steps as StepDef[],
-                          preview: (body) => api("/api/steps/preview", body),
-                          ...previewHands(parsed),
-                        }
-                      : undefined
-                  }
-                />
-              )}
-              onProject={(id) => {
-                projectRef.current = id;
-                setProjectId(id);
-              }}
-              onApply={(parsed, label) => {
-                const canonical = writeAppFile(parsed);
-                lastProjectFile.current = canonical;
-                const next: Sketch = {
-                  ...draft,
-                  title: parsed.title,
-                  html: parsed.html,
-                  server: parsed.server,
-                  steps: parsed.steps as StepDef[],
-                  aiLimit: parsed.aiLimit,
-                  assistant: parsed.assistant ?? undefined,
-                  embed: parsed.embed ?? undefined,
-                  file: canonical,
-                  model: "Code edit",
-                  tokens: 0,
-                };
-                start(next, label || "Code edit");
-              }}
-              onClose={() => setCodeOpen(false)}
-            />
-          ) : (
-          <Frame
-            onFault={(info, message) => {
-              if (viewingOlder) return;
-              const current = autoRef.current;
-              if (current.phase === "checking" || current.phase === "fixing")
-                return;
-              markFault(info);
-              markAppError(message || info);
-            }}
-            check={autoBusy && !viewingOlder}
-            onChecked={handleChecked}
-            html={shown.file ? draftFileOf({ ...shown, title: "Preview" }) : shown.html}
-            scope={snapshot}
-            server={hasServer(shown)}
-            records={
-              previewSteps(shown).length || shownHands(shown)
-                ? {
-                    mode: "preview",
-                    steps: previewSteps(shown),
-                    preview: (body) => api("/api/steps/preview", body),
-                    ...draftHands(shown),
-                  }
-                : undefined
-            }
-            key={
-              frame +
-              ":" +
-              (viewingOlder ? draftVersions[viewing!]?.id : latestId)
-            }
-          />
-          )}
-          {viewingOlder ? (
-            <div className="studio-revise studio-revise-view">
-              <small>
-                Viewing version {viewing! + 1}. Keep this version to revise,
-                save or launch it.
-              </small>
-            </div>
-          ) : (
-            <div className="studio-revise">
-              <div className="studio-controls">
-                {before && (
-                  <button
-                    className="u-link"
-                    disabled={!!busy}
-                    onClick={() => {
-                      stopAuto();
-                      reuseUntouched.current = false;
-                      if (draftVersions.length >= 2) {
-                        update(draftVersions[draftVersions.length - 2].sketch);
-                        setDraftVersions((list) => list.slice(0, -1));
-                        setViewing(null);
-                        remember(null);
-                      } else if (before) {
-                        update(before);
-                        remember(null);
-                      }
-                      clearFault();
-                      reset((s) => s + 1);
-                      setDone(null);
-                      setCancelled("");
-                    }}
-                  >
-                    Undo change
-                  </button>
-                )}
-                {!viewingOlder && (
-                  <button
-                    className="studio-tool"
-                    onClick={() => setCodeOpen((v) => !v)}
-                  >
-                    <FileCode2 size={15} />
-                    Code
-                  </button>
-                )}
-                {stock ? (
-                  <button className="studio-tool" onClick={() => open("stock")}>
-                    Map inventory
-                  </button>
-                ) : (
-                  scopeBtn
-                )}
-                {!stock && providerBtn}
-                {layout && (
-                  <label className="rg-theme">
-                    Theme
-                    <select
-                      value={layout.theme}
-                      aria-label="App theme"
-                      onChange={(e) => {
-                        const next = parseSpec({
-                          ...layout,
-                          theme: e.target.value,
-                        });
-                        start(
-                          {
-                            ...draft,
-                            html: packSpec(next),
-                            model: "Local edit",
-                            tokens: 0,
-                          },
-                          "Theme change",
-                        );
-                      }}
-                    >
-                      <option value="forest">Forest</option>
-                      <option value="ink">Ink</option>
-                      <option value="cobalt">Cobalt</option>
-                    </select>
-                  </label>
-                )}
-                <SaveSkill app={draft} refresh={refresh} />
-              </div>
-              {stock ? (
-                <small>
-                  This count uses the built-in rules. Reviewers see only
-                  assigned items. Use Map inventory to change the data.
-                </small>
-              ) : (
-                <>
-                  {" "}
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void build();
-                    }}
-                  >
-                    <input
-                      ref={revisionRef}
-                      aria-label="Request changes"
-                      placeholder="Ask for a change…"
-                      maxLength={4000}
-                      value={revision}
-                      onChange={(e) => {
-                        edit(e.target.value);
-                        setCancelled("");
-                      }}
-                      disabled={!!busy && !buildRun}
-                    />
-                    <button
-                      className="u-primary"
-                      disabled={!revision.trim() || !!busy}
-                    >
-                      {busy || "Revise"}
-                    </button>
-                  </form>
-                  {context.enabled && (
-                    <div
-                      className="studio-translate"
-                      ref={translateRef}
-                      onKeyDown={moveTranslate}
-                    >
-                      <button
-                        ref={translateBtn}
-                        type="button"
-                        className="studio-tool"
-                        aria-haspopup="menu"
-                        aria-expanded={translating}
-                        disabled={!!busy}
-                        onClick={() => {
-                          const opening = !translating;
-                          translateMenu(opening);
-                          if (opening)
-                            window.requestAnimationFrame(() =>
-                              translateRef.current
-                                ?.querySelector<HTMLButtonElement>(
-                                  '[role="menuitem"]:not(:disabled)',
-                                )
-                                ?.focus(),
-                            );
-                        }}
-                      >
-                        <Languages size={15} />
-                        Translate
-                        <ChevronDown size={13} />
-                      </button>
-                      {translating && (
-                        <div
-                          className="studio-translate-menu"
-                          role="menu"
-                          aria-label="Translate to"
-                        >
-                          {translateLanguages.map((language) => (
-                            <button
-                              key={language}
-                              type="button"
-                              role="menuitem"
-                              disabled={!!busy}
-                              onClick={() => {
-                                translateMenu(false);
-                                translateReturn.current = true;
-                                void build(false, {
-                                  text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
-                                  nexus: true,
-                                  label: `Translating to ${language}`,
-                                });
-                              }}
-                            >
-                              {language}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  <small>
-                    Revisions send this app, the names and structure of any
-                    attached data, and your change request to{" "}
-                    {config.provider === "nexus" ? "Nexus Auto" : active}.
-                  </small>
-                </>
-              )}
-            </div>
-          )}
-        </>
+        draftEditor
       )}
       {modal === "scope" && (
         <Modal
@@ -2757,283 +2882,6 @@ export function Studio({
           onAddKey={configure}
           launch={finishLaunch}
         />
-      )}
-      {modal === "publish" && draft && (
-        <Modal title="Launch this app" close={() => open(null)}>
-          <strong className="launch-title">{draft.title}</strong>
-          {hasData && (
-            <AccessEditor
-              stock={stock?.expected}
-              context={context}
-              selection={launchSelection}
-              deadline={+new Date(deadline)}
-              initial={access.plan ?? undefined}
-              onChange={editAccess}
-            />
-          )}
-          {noAccessLeft &&
-            access.plan !== null &&
-            (!access.valid || access.plan.assignments.length === 0) && (
-              <p className="studio-warning">
-                Nobody from last time still has access. Choose people before
-                launching.
-              </p>
-            )}
-          {hasData && access.plan && location.hostname !== "demo.untl.fyi" && (
-            <>
-              <div
-                className="site-modes"
-                role="group"
-                aria-label="Where people open this app"
-              >
-                <button
-                  type="button"
-                  aria-pressed={!site}
-                  onClick={() => {
-                    if (site) {
-                      setSite(false);
-                      setEmbedHost("");
-                    }
-                  }}
-                >
-                  Link or embed
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={site}
-                  onClick={() => {
-                    if (!site) {
-                      setSite(true);
-                      setEmbedHost("");
-                    }
-                  }}
-                >
-                  Custom domain
-                </button>
-              </div>
-              <label>
-                {site ? "Dedicated subdomain" : "Embed on a website (optional)"}
-                <input
-                  type={site ? "text" : "url"}
-                  placeholder={
-                    site
-                      ? "review.example.com"
-                      : "https://workspace.example.com"
-                  }
-                  value={embedHost}
-                  onChange={(e) => setEmbedHost(e.target.value.trim())}
-                />
-              </label>
-              {embedHost && !address ? (
-                <p role="alert">
-                  {site
-                    ? "Use a dedicated subdomain without a port, path or wildcard."
-                    : "Enter an exact HTTPS origin without a path or wildcard."}
-                </p>
-              ) : (
-                <p>
-                  {site
-                    ? "After launch, verify a DNS record and have the operator set up HTTPS. Assigned people sign in to Untl. Their usual links still work."
-                    : "Allow this site to display the app after the participant signs in and approves. Leave blank for link sharing only."}
-                </p>
-              )}
-            </>
-          )}
-          {stock ? (
-            <p>
-              Each mismatch opens one recount. The last required entry closes
-              the app. At the deadline, unfinished items stay pending.
-            </p>
-          ) : hasData && access.plan ? (
-            <p className="studio-note">
-              Everyone gets the same app code. Keep private values in assigned
-              fields and out of the code and title.
-            </p>
-          ) : context.runtime === "aws" ? (
-            <div className="studio-warning studio-reach">
-              <strong>Public link on the internet.</strong> Anyone who gets the
-              link can open this app without signing in, see the attached data
-              and change the saved answers until access ends. Do not attach
-              personal, customer or secret data.
-              {hasData && (
-                <label className="public-consent">
-                  <input
-                    type="checkbox"
-                    checked={allowPublic}
-                    onChange={(e) => confirmPublic(e.target.checked)}
-                  />{" "}
-                  I approve sharing all attached fields with anyone who has the
-                  link.
-                </label>
-              )}
-            </div>
-          ) : (
-            <p>
-              Private link. It works for people who can reach this server. They
-              can see the data you attached and change the saved answers.
-            </p>
-          )}
-          <p>
-            Closing the app, or reaching the end time, stops the link and keeps
-            the final answers here. Data a guest already saw cannot be recalled.
-            {hasServer(draft) &&
-              " The app's server action runs on the host for every guest action and decides what is saved."}
-          </p>
-          <div className="studio-summary">
-            {launchSelection.length
-              ? launchSelection.map((s) => (
-                  <p key={s.id}>
-                    <strong>
-                      {context.datasets.find((d) => d.id === s.id)?.name}
-                    </strong>{" "}
-                    · {s.fields.join(", ")}
-                  </p>
-                ))
-              : "No data attached"}
-          </div>
-          {draft.steps?.length ? (
-            <div className="ai-steps">
-              <h3>AI steps in this app</h3>
-              <ul className="ai-steps-list">
-                {draft.steps.map((step) => (
-                  <li key={step.name}>
-                    <strong>
-                      {step.label || step.name}
-                      {step.kind === "all"
-                        ? " (all records)"
-                        : step.auto
-                          ? " (runs on each new record)"
-                          : " (one record)"}
-                    </strong>
-                    <details>
-                      <summary>What it reads and returns</summary>
-                      <p>Reads: {step.input.join(", ")}</p>
-                      <p>
-                        Returns:{" "}
-                        {Object.entries(step.output)
-                          .map(
-                            ([key, type]) =>
-                              key + " (" + outputLabel(type) + ")",
-                          )
-                          .join(", ")}
-                      </p>
-                    </details>
-                  </li>
-                ))}
-              </ul>
-              {location.hostname === "demo.untl.fyi" ? (
-                <p className="studio-note">
-                  AI limit: 60 calls on this demo workspace.
-                </p>
-              ) : (
-                <div className="ai-limit">
-                  <span>AI calls allowed in this app</span>
-                  <div
-                    className="ai-limit-options"
-                    role="group"
-                    aria-label="AI calls allowed in this app"
-                  >
-                    {[50, 200, 1000].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        aria-pressed={chosenAiLimit === n}
-                        onClick={() => setAiLimit(n)}
-                      >
-                        {n.toLocaleString()}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <p className="studio-note">
-                Guests can run these steps by name only. They cannot change
-                instructions or pick a model. Launching approves these steps.
-              </p>
-            </div>
-          ) : null}
-          {extrasShown && (
-            <>
-              <LaunchAssistantFields
-                on={askOn}
-                name={askName}
-                instruction={askInstruction}
-                onToggle={setAskOn}
-                onName={setAskName}
-                onInstruction={setAskInstruction}
-              />
-              <LaunchSites
-                hosted={context.runtime === "aws"}
-                sites={sites}
-                onChange={setSites}
-              />
-            </>
-          )}
-          <label>
-            End access at local time
-            <input
-              type="datetime-local"
-              value={deadline}
-              onChange={(e) => until(e.target.value)}
-            />
-          </label>
-          {context.retentionDays ? (
-            <p>
-              Archive deletion is scheduled for {period(context.retentionDays)}.
-            </p>
-          ) : null}
-          <p>
-            Changes made in the preview are not saved. Use only data you can
-            share and apps you trust.
-          </p>
-          {alert}
-          <div className="studio-footer">
-            <button className="u-link" onClick={() => open(null)}>
-              Keep editing
-            </button>
-            {!requiresTest && context.runtime === "aws" && !outdated && (
-              <button
-                className="studio-tool"
-                disabled={
-                  !!busy || !canLaunch || !(+new Date(deadline) > Date.now())
-                }
-                onClick={() => void publish(true)}
-              >
-                Preview privately
-              </button>
-            )}
-            <button
-              className="u-primary"
-              disabled={
-                !!busy ||
-                (!outdated &&
-                  (!canLaunch || !(+new Date(deadline) > Date.now())))
-              }
-              onClick={
-                outdated
-                  ? async () => {
-                      work("Refreshing…");
-                      try {
-                        await refresh();
-                        choose();
-                      } catch {
-                        fail("Could not refresh the view. Try again.");
-                      } finally {
-                        work("");
-                      }
-                    }
-                  : () => void publish()
-              }
-            >
-              {busy ||
-                (outdated
-                  ? "Review latest data"
-                  : requiresTest
-                    ? "Test before launch"
-                    : "Launch app")}
-            </button>
-          </div>
-        </Modal>
       )}
       {modal === "stock" && (
         <Modal title="Stock count" close={() => open(null)}>
@@ -3253,23 +3101,14 @@ export function CustomApp({
   again,
   onUse,
 }: RunProps) {
-  const [sheets, showSheets] = useState(false),
-    [sheetBusy, setSheetBusy] = useState(false);
-  const results = useResultDownload();
   const [ownerRecords, setOwnerRecords] = useState<OwnerRecordsData | null>(null);
   const [app, set] = useState<AppRun>(),
     [error, fail] = useState(""),
     [message, notice] = useState("");
-  const [copy, copied] = useState(false),
-    [close, confirm] = useState(false),
-    [saving, busy] = useState(false),
-    [frame, reset] = useState(0);
+  const [frame, reset] = useState(0);
   const [expired, blocked] = useState(false),
     [newer, stale] = useState(false),
     [updated, setUpToDate] = useState(false);
-  const [appCodeOpen, setAppCodeOpen] = useState(false);
-  const [appProject, setAppProject] = useState<string | null>(null);
-  const [appProjectFile, setAppProjectFile] = useState<string | null>(null);
   const typing = useRef(false);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -3280,19 +3119,7 @@ export function CustomApp({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
-  const [summarizing, setSummarizing] = useState(false),
-    [summaryError, setSummaryError] = useState(""),
-    [summaryLimit, setSummaryLimit] = useState(""),
-    [noKeyNote, setNoKeyNote] = useState(false);
-  const [question, setQuestion] = useState(""),
-    [asking, setAsking] = useState(false),
-    [askError, setAskError] = useState(""),
-    [askLimit, setAskLimit] = useState(""),
-    [askNoKey, setAskNoKey] = useState(false);
-  const [table, choose] = useState<number | null>(null),
-    [name, rename] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const focusedApp = useRef<string | null>(null);
   const [embedded, setEmbedded] = useState(false);
   const [appHeight, setAppHeight] = useState(0);
   useEffect(() => {
@@ -3315,12 +3142,6 @@ export function CustomApp({
       window.removeEventListener("resize", send);
     };
   }, [guest]);
-  useEffect(() => {
-    if (!app || guest || participant || focusedApp.current === app.id) return;
-    focusedApp.current = app.id;
-    if (document.activeElement === document.body)
-      window.setTimeout(() => autoFocus(null, headingRef.current), 0);
-  }, [app]);
   const path = participant
     ? "/api/participate/" + id
     : guest
@@ -3381,38 +3202,6 @@ export function CustomApp({
     };
   }, [app?.id, app?.version, app?.closedAt, app?.accessPlan, guest, request]);
   const finished = !!app?.closedAt;
-  useEffect(() => {
-    if (!appCodeOpen || guest || !app || finished || app.accessPlan) return;
-    let live = true;
-    (async () => {
-      try {
-        const reply = await request<{
-          project: { id: string };
-          file?: string | null;
-        }>("/api/apps/" + app.id + "/project", {});
-        if (!live) return;
-        setAppProject(reply.project.id);
-        setAppProjectFile(reply.file ?? null);
-      } catch {
-        if (!live) return;
-        setAppProjectFile(
-          app.html.includes('id="untl-app"')
-            ? app.html
-            : fileFromParts({
-                title: app.title,
-                html: app.html,
-                server: app.server,
-                steps: app.steps?.length ? app.steps : extractSteps(app.html),
-                aiLimit: app.aiLimit,
-              }),
-        );
-      }
-    })();
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appCodeOpen, app?.id, app?.project, guest, finished, app?.accessPlan, request]);
   useEffect(() => {
     if (!app || expired || finished) return;
     let done = false;
@@ -3486,62 +3275,6 @@ export function CustomApp({
     request,
     updated,
   ]);
-  async function summarize() {
-    if (summarizing) return;
-    setSummaryError("");
-    setSummaryLimit("");
-    if (!nexusEnabled) {
-      setNoKeyNote(true);
-      return;
-    }
-    setNoKeyNote(false);
-    setSummarizing(true);
-    try {
-      const reply = await request<{ summary: AppSummaryNote }>(
-        path + "/summary",
-        {},
-      );
-      set((current) =>
-        current ? { ...current, summary: reply.summary } : current,
-      );
-      notice("");
-    } catch (e) {
-      const limited = nexusLimit(e);
-      if (limited) setSummaryLimit(limited.message);
-      else setSummaryError((e as Error).message);
-    } finally {
-      setSummarizing(false);
-    }
-  }
-  async function askQuestion() {
-    const q = question.trim();
-    if (!q || asking) return;
-    setAskError("");
-    setAskLimit("");
-    if (!nexusEnabled) {
-      setAskNoKey(true);
-      return;
-    }
-    setAskNoKey(false);
-    setAsking(true);
-    try {
-      const reply = await request<{
-        answer: AppQuestionNote;
-        questions: AppQuestionNote[];
-      }>(path + "/question", { question: q });
-      set((current) =>
-        current ? { ...current, questions: reply.questions } : current,
-      );
-      setQuestion("");
-      notice("");
-    } catch (e) {
-      const limited = nexusLimit(e);
-      if (limited) setAskLimit(limited.message);
-      else setAskError((e as Error).message);
-    } finally {
-      setAsking(false);
-    }
-  }
   const token = guest ? id : app?.token;
   const voiceListen = useListen(
     app?.voice && token ? "/api/voice/" + token : "",
@@ -3659,10 +3392,94 @@ export function CustomApp({
       tables.map((item) => item.name),
     ),
   );
-  const origin = (app.guestOrigin || location.origin).replace(/\/+$/, "");
-  const url = origin + "/a/" + token;
-  const external = origin !== location.origin;
   const serverApp = app.serverEnabled ?? hasServer(app);
+  const liveFrame = (
+    <Frame
+      key={frame}
+      scope={app}
+      initial={app.state}
+      html={app.html}
+      server={serverApp}
+      onSave={save}
+      onRun={run}
+      records={
+        token
+          ? {
+              mode: "live",
+              token,
+              request,
+              steps: app.steps?.length ? app.steps : extractSteps(app.html),
+              ...liveHands(app.id, !guest),
+            }
+          : undefined
+      }
+      assist={!!app.assistant}
+      onListen={token && app.voice && !finished ? voiceListen.listen : undefined}
+      onHeight={embedded ? setAppHeight : undefined}
+      height={embedded && appHeight ? appHeight : undefined}
+      onAsk={
+        token && app.assistant && !finished
+          ? async (question) => {
+              const reply = await request<{
+                answer: string;
+                actions: unknown[];
+              }>("/api/assist/" + token, { question, turns: [] });
+              return {
+                answer: reply.answer,
+                actions: reply.actions || [],
+              };
+            }
+          : undefined
+      }
+    />
+  );
+  // The owner gets the full-window editor. Guests keep the page below.
+  if (!guest)
+    return (
+      <LiveEditor
+        app={app}
+        setApp={set}
+        load={load}
+        refresh={refresh}
+        back={back}
+        request={request}
+        path={path}
+        nexusEnabled={nexusEnabled}
+        evidence={participant ? undefined : evidence}
+        reuse={reuse}
+        again={again}
+        onUse={onUse}
+        ownerRecords={ownerRecords}
+        tables={tables}
+        tableNames={tableNames}
+        newer={newer}
+        updated={updated}
+        onReloadUpdated={() => {
+          setUpToDate(false);
+          void load();
+        }}
+        message={message}
+        error={error}
+        fail={fail}
+        liveFrame={
+          !finished && !app.accessPlan ? (
+            liveFrame
+          ) : (
+            <div className="ed-empty">
+              <strong>
+                {finished ? "This app is closed" : "Each person opens their own view"}
+              </strong>
+              <p>
+                {finished
+                  ? "Its results are under Records."
+                  : "See who has access under Share. Results are under Records."}
+              </p>
+            </div>
+          )
+        }
+        voiceSheet={voiceListen.sheet}
+      />
+    );
   return (
     <section
       className={
@@ -3672,65 +3489,10 @@ export function CustomApp({
       }
     >
       <div className="studio-head">
-        {!guest && (
-          <button
-            className="u-icon"
-            onClick={back}
-            title="All apps"
-            aria-label="All apps"
-          >
-            <ArrowLeft size={17} />
-          </button>
-        )}
         {guest && <img src="/mark.svg" width="22" height="22" alt="Untl" />}
         <h1 ref={headingRef} tabIndex={-1}>
           {app.title}
         </h1>
-        {!guest && !finished && (
-          <>
-            {!app.accessPlan && (
-              <>
-                <button
-                  className="studio-tool"
-                  onClick={() =>
-                    navigator.clipboard
-                      .writeText(url)
-                      .then(() => {
-                        copied(true);
-                        setTimeout(() => copied(false), 1800);
-                      })
-                      .catch(() =>
-                        fail("Use Open and copy the address from the new tab."),
-                      )
-                  }
-                >
-                  {copy ? <Check /> : <Clipboard />}
-                  {copy ? "Copied" : "Copy link"}
-                </button>
-                <a
-                  className="studio-tool"
-                  rel="noreferrer"
-                  target="_blank"
-                  href={url}
-                >
-                  Open
-                  <ExternalLink />
-                </a>
-              </>
-            )}
-            <button
-              className="studio-tool"
-              onClick={() => setAppCodeOpen((v) => !v)}
-            >
-              <FileCode2 size={15} />
-              Code
-            </button>
-            <button className="studio-tool" onClick={() => confirm(true)}>
-              <Square />
-              Close app
-            </button>
-          </>
-        )}
       </div>
       <div className="studio-line">
         <span>
@@ -3739,15 +3501,6 @@ export function CustomApp({
             ? "Closed " + date(app.closedAt!)
             : "Access ends " + date(app.deadline)}
         </span>
-        {!guest && app.verification && (
-          <span title="The owner reviewed this version before launch. Only the tested examples were checked.">
-            {app.verification.checks.length}{" "}
-            {app.verification.checks.length === 1 ? "view" : "views"} reviewed
-            {app.verification.checks.every((c) => c.compared)
-              ? " · Replay matched"
-              : ""}
-          </span>
-        )}
         <span role="status">
           {newer && !finished
             ? "New version ready"
@@ -3766,16 +3519,6 @@ export function CustomApp({
                   : app.version + (app.version === 1 ? " save" : " saves"))}
         </span>
       </div>
-      {!guest && !finished && !app.accessPlan && (
-        <p className={external ? "studio-warning studio-reach" : "studio-note"}>
-          {external
-            ? "Public link. Anyone who has it can open this app on the internet without signing in, and change the saved answers until access ends."
-            : "Private link. It works for people who can reach this server."}
-          {serverApp &&
-            " Guest actions go through the server action, which decides what is saved."}
-        </p>
-      )}
-      {!guest && !finished && !app.accessPlan && <EmbedLinkSnippet app={app} />}
       {error && (
         <div className="error" role="alert">
           {error}
@@ -3805,108 +3548,7 @@ export function CustomApp({
           </button>
         </p>
       )}
-      {!guest && app.accessPlan && Array.isArray(app.state.inventory) && (
-        <StockReport
-          app={app}
-          again={
-            onUse && refresh
-              ? async (id) => {
-                  await refresh();
-                  onUse(id, true);
-                }
-              : undefined
-          }
-          reuse={
-            tables.some((t) => t.name === "inventory")
-              ? () => {
-                  rename(clipUnits(app.title + " results", 100));
-                  choose(tables.findIndex((t) => t.name === "inventory"));
-                }
-              : undefined
-          }
-        />
-      )}
-      {!guest && app.accessPlan && <AccessManager app={app} reload={load} />}
-      {!finished && !app.accessPlan && appCodeOpen && !guest && appProjectFile !== null && (
-        <CodeView
-          mode="app"
-          projectId={appProject ?? app.project ?? null}
-          appId={app.id}
-          appRelease={app.release}
-          initialFile={appProjectFile}
-          preview={(parsed) => {
-            const steps = (parsed.steps as StepDef[]).length
-              ? (parsed.steps as StepDef[])
-              : extractSteps(writeAppFile(parsed));
-            return (
-              <Frame
-                key={writeAppFile(parsed)}
-                scope={app}
-                initial={app.state}
-                html={writeAppFile(parsed)}
-                server={parsed.server.trim().length > 0}
-                records={
-                  steps.length
-                    ? {
-                        mode: "preview",
-                        initial: (ownerRecords?.records ?? []).slice(0, 50),
-                        steps,
-                        preview: (body) => api("/api/steps/preview", body),
-                      }
-                    : undefined
-                }
-              />
-            );
-          }}
-          onProject={(id) => setAppProject(id)}
-          onReleased={load}
-          onClose={() => setAppCodeOpen(false)}
-        />
-      )}
-      {!finished && !app.accessPlan && !(appCodeOpen && !guest) && (
-        <Frame
-          key={frame}
-          scope={app}
-          initial={app.state}
-          html={app.html}
-          server={serverApp}
-          onSave={save}
-          onRun={run}
-          records={
-            token
-              ? {
-                  mode: "live",
-                  token,
-                  request,
-                  steps: app.steps?.length
-                    ? app.steps
-                    : extractSteps(app.html),
-                  ...liveHands(app.id, !guest),
-                }
-              : undefined
-          }
-          assist={!!app.assistant}
-          onListen={
-            token && app.voice && !finished ? voiceListen.listen : undefined
-          }
-          onHeight={embedded ? setAppHeight : undefined}
-          height={embedded && appHeight ? appHeight : undefined}
-          onAsk={
-            token && app.assistant && !finished
-              ? async (question) => {
-                  const reply = await request<{
-                    answer: string;
-                    actions: unknown[];
-                  }>("/api/assist/" + token, { question, turns: [] });
-                  return {
-                    answer: reply.answer,
-                    actions: reply.actions || [],
-                  };
-                }
-              : undefined
-          }
-        />
-      )}
+      {!finished && !app.accessPlan && liveFrame}
       {guest &&
         token &&
         app.assistant &&
@@ -3920,603 +3562,6 @@ export function CustomApp({
           />
         )}
       {voiceListen.sheet}
-      {!guest && !app.accessPlan && ownerRecords && (
-        <section className="studio-records">
-          <h2>Records</h2>
-          <RecordsPanel
-            data={ownerRecords}
-            aiLimit={app.aiLimit}
-            appTitle={app.title}
-          />
-        </section>
-      )}
-      {!guest && (
-        <>
-          {(tables.length > 0 || app.summary || !!app.questions?.length) && (
-            <section className="studio-summary-panel">
-              {tables.length === 0 ? (
-                <h2>Saved Nexus notes</h2>
-              ) : (
-                <div className="studio-summary-head">
-                  <div>
-                    <h2>Summarize results</h2>
-                    <p>
-                      Send the title, field names and up to 200 rows to Nexus
-                      Auto.
-                    </p>
-                  </div>
-                  <button
-                    className="studio-tool"
-                    disabled={summarizing}
-                    onClick={() => void summarize()}
-                  >
-                    <Sparkles size={15} />
-                    {summarizing ? "Summarizing…" : "Summarize results"}
-                  </button>
-                </div>
-              )}
-              {noKeyNote && (
-                <p className="studio-note studio-summary-note">
-                  Summarize results uses Nexus Auto, which is off on this
-                  server. The{" "}
-                  <a className="u-link" href={"#report/" + app.id}>
-                    Results report
-                  </a>{" "}
-                  still works for CSV, print and PDF.
-                </p>
-              )}
-              {summaryLimit && (
-                <NexusLimit
-                  message={`${withoutKeyStep(summaryLimit)} Summarize results uses Nexus Auto only. The Results report, CSV and print still work.`}
-                  offer={["report"]}
-                  onPath={() => {
-                    location.hash = "report/" + app.id;
-                  }}
-                  close={() => setSummaryLimit("")}
-                />
-              )}
-              {summaryError && (
-                <p className="error" role="alert">
-                  {summaryError}
-                </p>
-              )}
-              {app.summary && (
-                <div className="studio-summary-text">
-                  <ResultNote
-                    note={app.summary}
-                    version={app.version}
-                    newer={newer && !finished}
-                  >
-                    <p>{app.summary.text}</p>
-                    {app.summary.capped && (
-                      <small>
-                        Based on {app.summary.rows} of {app.summary.totalRows}{" "}
-                        rows.
-                      </small>
-                    )}
-                    <small className="studio-summary-receipt">
-                      {receiptLine(app.summary.receipt)}
-                    </small>
-                  </ResultNote>
-                </div>
-              )}
-              <div className="studio-ask">
-                {tables.length > 0 && (
-                  <form
-                    className="studio-ask-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void askQuestion();
-                    }}
-                  >
-                    <label htmlFor="studio-ask-question">
-                      Ask about these results
-                    </label>
-                    <div className="studio-ask-row">
-                      <input
-                        id="studio-ask-question"
-                        value={question}
-                        maxLength={300}
-                        placeholder="Who has not voted?"
-                        onChange={(event) => setQuestion(event.target.value)}
-                      />
-                      <button
-                        className="studio-tool"
-                        type="submit"
-                        disabled={asking || !question.trim()}
-                      >
-                        <Sparkles size={15} />
-                        {asking ? "Asking…" : "Ask"}
-                      </button>
-                    </div>
-                  </form>
-                )}
-                {askNoKey && (
-                  <p className="studio-note studio-summary-note">
-                    Ask about these results uses Nexus Auto, which is off on
-                    this server. Your question is still here. The{" "}
-                    <a className="u-link" href={"#report/" + app.id}>
-                      Results report
-                    </a>{" "}
-                    still works.
-                  </p>
-                )}
-                {askLimit && (
-                  <NexusLimit
-                    message={`${withoutKeyStep(askLimit)} Ask about these results uses Nexus Auto only. Your question is still here.`}
-                    offer={["report"]}
-                    onPath={() => {
-                      location.hash = "report/" + app.id;
-                    }}
-                    close={() => setAskLimit("")}
-                  />
-                )}
-                {askError && (
-                  <p className="error" role="alert">
-                    {askError}
-                  </p>
-                )}
-                {app.questions && app.questions.length > 0 && (
-                  <div className="studio-ask-answers">
-                    {app.questions.map((item, i) => (
-                      <div
-                        className="studio-summary-text"
-                        key={item.at + "-" + i}
-                      >
-                        <strong>{item.question}</strong>
-                        <ResultNote
-                          note={item}
-                          version={app.version}
-                          newer={newer && !finished}
-                        >
-                          <p>{item.answer}</p>
-                          {item.capped && (
-                            <small>
-                              Based on {item.rows} of {item.totalRows} rows.
-                            </small>
-                          )}
-                          <small className="studio-summary-receipt">
-                            {receiptLine(item.receipt)}
-                          </small>
-                        </ResultNote>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-          {finished && !app.accessPlan && (
-            <div className="studio-archive">
-              <h2>Saved results</h2>
-              <p>
-                Guest access ended. Start another app using the saved data or
-                reuse this app’s code.
-              </p>
-              {tables.map((t, i) => (
-                <div className="u-row" key={i}>
-                  <span>
-                    {tableNames[i]} · {plural(t.rows.length, "row")}
-                  </span>
-                  <button
-                    className="u-link"
-                    onClick={() => {
-                      rename(clipUnits(app.title + " " + tableNames[i], 100));
-                      choose(i);
-                    }}
-                  >
-                    Use as a source <ArrowRight size={15} />
-                  </button>
-                </div>
-              ))}
-              {app.destinations?.map((target) => (
-                <Delivery
-                  key={target.id}
-                  app={app}
-                  target={target}
-                  reload={load}
-                />
-              ))}
-              {app.version === 0 ? (
-                <p>The app closed without any saved changes.</p>
-              ) : (
-                <details>
-                  <summary>View saved JSON</summary>
-                  <pre>{JSON.stringify(app.state, null, 2)}</pre>
-                </details>
-              )}
-            </div>
-          )}
-          {finished && !guest && <Decision app={app} />}
-          {finished && sheets && (
-            <Modal
-              title="Send to Google Sheets"
-              close={() => {
-                if (!sheetBusy) showSheets(false);
-              }}
-              busy={sheetBusy}
-            >
-              <SheetDelivery
-                id={app.id}
-                assigned={!!app.accessPlan}
-                busy={sheetBusy}
-                onBusy={setSheetBusy}
-              />
-            </Modal>
-          )}
-          <div className="studio-controls">
-            {evidence && !guest && !participant && (
-              <button className="studio-tool" onClick={evidence}>
-                <FileText size={15} />
-                Evidence and charges
-              </button>
-            )}
-            {finished && app.version > 0 && (
-              <button className="studio-tool" onClick={() => showSheets(true)}>
-                <ExternalLink />
-                Send to Sheets
-              </button>
-            )}
-            {finished && (
-              <button className="studio-tool" onClick={() => again?.(app)}>
-                <RefreshCw />
-                Run again
-              </button>
-            )}
-            <button className="studio-tool" onClick={() => reuse?.(app)}>
-              <Layers3 />
-              Reuse app
-            </button>
-            {(newer || tables.length > 0 || oversizedTables(app.state) > 0) && (
-              <a
-                className="studio-tool"
-                href={"#report/" + app.id}
-                target={finished ? undefined : "_blank"}
-                rel="noopener"
-                title={finished ? undefined : "Open results in a new tab"}
-              >
-                <FileText size={15} />
-                Results report
-              </a>
-            )}
-            <SaveSkill app={app} refresh={refresh} />
-            <button
-              className="studio-tool"
-              disabled={results.pending || (!app.version && !newer)}
-              onClick={(event) =>
-                void results.downloadLatest(event.currentTarget, app, (latest) => {
-                  download("untl-results", latest.state);
-                })
-              }
-            >
-              <Download />
-              {results.pending ? "Downloading…" : "Export state"}
-            </button>
-          </div>
-          {results.error && <p className="error" role="alert">{results.error}</p>}
-          <p className="studio-note">
-            Reuse starts with fresh data. Skills contain source code and title.
-            Review them before sharing.
-          </p>
-          {finished && back && (
-            <ArchiveControls
-              app={app}
-              onDeleted={() => {
-                back();
-                void refresh?.().catch(() => {});
-              }}
-              exportFile={() => {
-                const {
-                  id,
-                  title,
-                  createdAt,
-                  deadline,
-                  closedAt,
-                  version,
-                  html,
-                  server,
-                  state,
-                  data,
-                  links,
-                  accessPlan,
-                  verification,
-                  deleteAfter,
-                } = app;
-                download("untl-archive", {
-                  format: "untl/archive-v1",
-                  id,
-                  title,
-                  createdAt,
-                  deadline,
-                  closedAt,
-                  version,
-                  html,
-                  server,
-                  state,
-                  data,
-                  links,
-                  accessPlan,
-                  verification,
-                  deleteAfter,
-                });
-              }}
-            />
-          )}
-        </>
-      )}
-      {close && (
-        <Modal title="Close this app?" close={() => confirm(false)}>
-          <p>
-            All guest links will stop working.{" "}
-            {app.retentionDays
-              ? "Untl deletes this archive " + period(app.retentionDays) + "."
-              : "Saved changes stay in this workspace."}{" "}
-            Closing cannot be undone.
-          </p>
-          <div className="studio-footer">
-            <button className="u-link" onClick={() => confirm(false)}>
-              Cancel
-            </button>
-            <button
-              className="u-primary"
-              disabled={saving}
-              onClick={async () => {
-                busy(true);
-                try {
-                  const closed = await api<AppRun>(path + "/close", {});
-                  set(closed);
-                  notice("");
-                  await refresh?.();
-                } catch (e) {
-                  fail((e as Error).message);
-                } finally {
-                  busy(false);
-                  confirm(false);
-                }
-              }}
-            >
-              Close and keep results
-            </button>
-          </div>
-        </Modal>
-      )}
-      {table !== null && (
-        <Modal title="Save results as data" close={() => choose(null)}>
-          <p>
-            Only save fields you have permission to reuse. You can select
-            individual fields before attaching this source.
-          </p>
-          <label>
-            Source name
-            <input
-              maxLength={100}
-              value={name}
-              onChange={(e) => rename(e.target.value)}
-            />
-          </label>
-          <p className="studio-note">
-            Fields:{" "}
-            {Object.keys(tables[table].rows[0]).map(plainFieldName).join(", ")}
-          </p>
-          {error && <p role="alert">{error}</p>}
-          <div className="studio-footer">
-            <button className="u-link" onClick={() => choose(null)}>
-              Cancel
-            </button>
-            <button
-              disabled={saving || !name.trim()}
-              className="u-primary"
-              onClick={async () => {
-                const t = tables[table];
-                busy(true);
-                try {
-                  const s = await api<{ id: string }>("/api/datasets", {
-                    name: name.trim(),
-                    description: "Saved results from " + app.title,
-                    provider: "result",
-                    origin: app.title,
-                    key: app.accessPlan && t.name === "inventory" ? "id" : "",
-                    fields: Object.keys(t.rows[0]),
-                    rows: t.rows,
-                  });
-                  await refresh?.();
-                  onUse?.(s.id);
-                } catch (e) {
-                  fail((e as Error).message);
-                } finally {
-                  busy(false);
-                }
-              }}
-            >
-              Save and use
-            </button>
-          </div>
-        </Modal>
-      )}
-    </section>
-  );
-}
-
-// Locate the exact array in the saved state. A display label may contain dots
-// or a suffix to distinguish two similarly named result tables.
-function resultPath(
-  state: unknown,
-  target: unknown,
-  path: string[] = [],
-): string[] | null {
-  if (state === target) return path;
-  if (
-    !state ||
-    typeof state !== "object" ||
-    Array.isArray(state) ||
-    path.length === 4
-  )
-    return null;
-  for (const [key, value] of Object.entries(state)) {
-    const hit = resultPath(value, target, [...path, key]);
-    if (hit) return hit;
-  }
-  return null;
-}
-function Delivery({
-  app,
-  target,
-  reload,
-}: {
-  app: AppRun;
-  target: NonNullable<AppRun["destinations"]>[number];
-  reload: () => Promise<void>;
-}) {
-  const [chosen, choose] = useState<number | null>(null);
-  const [fields, select] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, fail] = useState("");
-  const tables = resultTables(app.state)
-    .map((t) => ({ ...t, path: resultPath(app.state, t.rows) }))
-    .filter((t) => t.path);
-  if (!tables.length) return null;
-  const rawNames = tables.map((table) => table.name);
-  const readable = readableTables(tables);
-  const current = chosen === null ? null : tables[chosen];
-  const readableCurrent = current
-    ? readable.find((table) => table.rawName === current.name)
-    : undefined;
-  const close = () => {
-    if (!busy) choose(null);
-  };
-  async function send() {
-    if (!current || busy || !fields.length) return;
-    setBusy(true);
-    fail("");
-    try {
-      await api("/api/products/" + target.id + "/approve", {
-        appId: app.id,
-        path: current.path,
-        fields,
-      });
-      choose(null);
-      await reload();
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <section className="delivery">
-      <h3>Send results to {target.name}</h3>
-      <p>
-        Review what goes back to your product. Only approved fields go to its
-        feedback table.
-      </p>
-      {tables.map((t, i) => {
-        const status = target.deliveries.find(
-          (d) => JSON.stringify(d.path) === JSON.stringify(t.path),
-        );
-        return (
-          <div className="u-row" key={i}>
-            <span>
-              {plainTableName(t.name, rawNames)} ·{" "}
-              {plural(t.rows.length, "row")}
-            </span>
-            {status ? (
-              <span role="status">
-                {status.delivered ? (
-                  "Delivered"
-                ) : (
-                  <>
-                    Queued for sync{" "}
-                    <button className="u-link" onClick={() => void reload()}>
-                      Refresh
-                    </button>
-                  </>
-                )}
-              </span>
-            ) : (
-              <button
-                className="u-link"
-                onClick={() => {
-                  select([]);
-                  fail("");
-                  choose(i);
-                }}
-              >
-                Review feedback <ArrowRight size={15} />
-              </button>
-            )}
-          </div>
-        );
-      })}
-      {current && (
-        <Modal title={"Send to " + target.name + "?"} close={close}>
-          <p>
-            Choose the fields to send from{" "}
-            {plainTableName(current.name, rawNames)}. Your product receives the
-            selected rows, app name, app ID and approval time on the next sync.
-            This cannot be undone.
-          </p>
-          <div className="delivery-fields">
-            {Object.keys(current.rows[0]).map((k) => (
-              <label key={k}>
-                <input
-                  type="checkbox"
-                  disabled={busy}
-                  checked={fields.includes(k)}
-                  onChange={(e) =>
-                    select(
-                      e.target.checked
-                        ? [...fields, k]
-                        : fields.filter((f) => f !== k),
-                    )
-                  }
-                />
-                {plainFieldName(k)}
-              </label>
-            ))}
-          </div>
-          {fields.length > 0 && (
-            <div className="delivery-preview">
-              <table>
-                <thead>
-                  <tr>
-                    {fields.map((f) => (
-                      <th key={f}>{plainFieldName(f)}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {current.rows.map((row, i) => (
-                    <tr key={i}>
-                      {fields.map((f) => (
-                        <td key={f}>
-                          {String(
-                            readableCurrent?.rows[i]?.[f] ?? row[f] ?? "",
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {error && <p role="alert">{error}</p>}
-          <div className="studio-footer">
-            <button className="u-link" onClick={close} disabled={busy}>
-              Cancel
-            </button>
-            <button
-              className="u-primary"
-              disabled={busy || !fields.length}
-              onClick={send}
-            >
-              {busy
-                ? "Queueing…"
-                : "Approve and send " + plural(current.rows.length, "row")}
-            </button>
-          </div>
-        </Modal>
-      )}
     </section>
   );
 }
