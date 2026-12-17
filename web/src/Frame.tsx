@@ -2,7 +2,7 @@ import { stockSpec, StockCounter } from "./Stock";
 import ComponentView from "./ui/ComponentView";
 import { unpackSpec } from "./ui/manifest";
 import { useEffect, useRef, useState } from "react";
-import { utf8Size } from "./text";
+import { clipUnits, utf8Size } from "./text";
 import type { SharedState, Snapshot } from "./v2types";
 
 export const RUN_IN_PREVIEW = "Launch to run this server action.";
@@ -48,7 +48,7 @@ function documentFor(
  });
  Object.defineProperty(window,'untl',{value:Object.freeze({data:freeze(data),links:freeze(links),get state(){return current},server,save,run})});
  parent.postMessage('untl:ready','*',[channel.port2]);
- window.addEventListener('error',e=>port.postMessage({error:String(e.message).slice(0,180),line:e.lineno,kind:e.error?.name}));
+ window.addEventListener('error',e=>port.postMessage({error:Array.from(String(e.message)).slice(0,180).join(''),line:e.lineno,kind:e.error?.name}));
  })();
  </script>`;
   return boot + html.replace(/^\s*<!doctype html>/i, "");
@@ -133,7 +133,7 @@ function DocumentFrame({
       port = e.ports[0];
       port.onmessage = async ({ data: m }) => {
         if (typeof m?.error === "string") {
-          const message = m.error.slice(0, 180);
+          const message = clipUnits(m.error, 180);
           if (!fault.current) report("App error. " + message);
           const kind = [
             "TypeError",
