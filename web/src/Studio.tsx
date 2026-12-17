@@ -638,6 +638,7 @@ export function Studio({
     receipt?: Receipt;
   } | null>(null);
   async function getAdvice() {
+    setCancelled("");
     work("Reviewing your request…");
     fail("");
     advise(null);
@@ -748,12 +749,19 @@ export function Studio({
   const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
   const [cancelled, setCancelled] = useState("");
   const [clock, setClock] = useState(() => Date.now());
+  const buildController = useRef<AbortController | null>(null);
   useEffect(() => {
     if (!buildRun) return;
     setClock(Date.now());
     const timer = window.setInterval(() => setClock(Date.now()), 250);
     return () => window.clearInterval(timer);
   }, [buildRun]);
+  useEffect(
+    () => () => {
+      buildController.current?.abort();
+    },
+    [],
+  );
   const input = useRef<HTMLTextAreaElement>(null);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
@@ -903,6 +911,8 @@ export function Studio({
           : "Building your app");
     const providerName = viaNexus ? "Nexus Auto" : active;
     const controller = new AbortController();
+    const submittedRevision = !request && !repair ? revision : null;
+    buildController.current = controller;
     setDone(null);
     setCancelled("");
     setBuildRun({
@@ -952,7 +962,11 @@ export function Studio({
           : {}),
         server: checkServer(response.server ?? draft?.server ?? ""),
       });
-      edit("");
+      edit((current) =>
+        submittedRevision !== null && current === submittedRevision
+          ? ""
+          : current,
+      );
       if (typeof ms === "number") {
         const verb = repair
           ? "Fixed"
@@ -980,6 +994,8 @@ export function Studio({
         else fail((e as Error).message);
       }
     } finally {
+      if (buildController.current === controller)
+        buildController.current = null;
       setBuildRun((run) => (run?.controller === controller ? null : run));
       work("");
     }
@@ -1169,6 +1185,7 @@ export function Studio({
               onChange={(e) => {
                 write(e.target.value);
                 advise(null);
+                setCancelled("");
               }}
               disabled={!!busy && !buildRun}
               placeholder="Build a launch countdown with a checklist for the team…"
@@ -1274,7 +1291,7 @@ export function Studio({
                     : "Only your request and approved schema go to the model. Rows stay here.")}
             </div>
           )}
-          {cancelled && !draft && !buildRun ? (
+          {cancelled && !busy && !draft && !buildRun ? (
             <p className="studio-build-note" role="status">
               {cancelled}
             </p>
@@ -1510,7 +1527,11 @@ export function Studio({
               maxLength={100}
               aria-label="App name"
               value={draft.title}
-              onChange={(e) => update({ ...draft, title: e.target.value })}
+              onChange={(e) => {
+                update({ ...draft, title: e.target.value });
+                setDone(null);
+                setCancelled("");
+              }}
             />
             <button
               className="u-icon"
@@ -1592,13 +1613,13 @@ export function Studio({
               cancel={() => buildRun.controller.abort()}
             />
           ) : null}
-          {done && !buildRun ? (
+          {done && !busy && !buildRun ? (
             <p className="studio-build-note is-done" role="status">
               <Check size={13} aria-hidden="true" />
               {done.label} in {(done.ms / 1000).toFixed(1)} s
             </p>
           ) : null}
-          {cancelled && !buildRun ? (
+          {cancelled && !busy && !buildRun ? (
             <p className="studio-build-note" role="status">
               {cancelled}
             </p>
@@ -1640,6 +1661,8 @@ export function Studio({
                     remember(null);
                     clearFault();
                     reset((s) => s + 1);
+                    setDone(null);
+                    setCancelled("");
                   }}
                 >
                   Undo change
@@ -1699,7 +1722,10 @@ export function Studio({
                     placeholder="Ask for a change…"
                     maxLength={4000}
                     value={revision}
-                    onChange={(e) => edit(e.target.value)}
+                    onChange={(e) => {
+                      edit(e.target.value);
+                      setCancelled("");
+                    }}
                     disabled={!!busy && !buildRun}
                   />
                   <button
