@@ -16,7 +16,7 @@ import type { DataRow, Receipt } from "./v2types";
 import "./search.css";
 
 type Hit = {
-  kind: "title" | "summary" | "answer" | "row";
+  kind: "title" | "summary" | "answer" | "row" | "decision";
   appId: string;
   appTitle: string;
   date: number;
@@ -24,6 +24,10 @@ type Hit = {
   table?: string;
   question?: string;
   row?: DataRow;
+  actor?: string;
+  sourceVersion?: number;
+  reason?: string;
+  result?: string;
 };
 
 type SearchApp = {
@@ -50,6 +54,15 @@ function hitDisplay(
   const app = apps.find((item) => item.id === hit.appId);
   const rawNames = app?.tables?.map((table) => table.name) ?? [];
   const plainTable = hit.table ? plainTableName(hit.table, rawNames) : "";
+  if (hit.kind === "decision") {
+    const text = hit.row
+      ? Object.entries(hit.row)
+          .filter(([, value]) => cellText(value).trim() !== "")
+          .map(([key, value]) => `${plainFieldName(key)}: ${cellText(value)}`)
+          .join(" · ")
+      : "";
+    return { table: hit.table ?? "", text };
+  }
   if (hit.kind === "row" && hit.table && hit.row && app?.tables) {
     const table = readableByApp
       .get(hit.appId)
@@ -105,6 +118,7 @@ const kindLabels: Record<Hit["kind"], string> = {
   summary: "Summary",
   answer: "Answer",
   row: "Row",
+  decision: "Decision",
 };
 
 const date = (ms: number) =>
@@ -260,13 +274,42 @@ export default function ResultsSearch({
                           {kindLabels[hit.kind]}
                         </span>
                       </span>
-                      <small>
-                        Closed {date(hit.date)}
-                        {display.table ? " · " + display.table : ""}
-                      </small>
-                      <span className="search-hit-text" dir="auto">
-                        {display.text}
-                      </span>
+                      {hit.kind === "decision" ? (
+                        <>
+                          <small>
+                            Recorded {date(hit.date)} · {hit.actor} · source
+                            version {hit.sourceVersion}
+                          </small>
+                          <span className="search-hit-text">
+                            Approved: {hit.result}
+                          </span>
+                          <span className="search-hit-text">
+                            Reason: {hit.reason}
+                          </span>
+                          {display.text && (
+                            <span
+                              className="search-hit-evidence"
+                              dir="auto"
+                            >
+                              Evidence
+                              {display.table
+                                ? ` (${display.table})`
+                                : ""}
+                              : {display.text}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <small>
+                            Closed {date(hit.date)}
+                            {display.table ? " · " + display.table : ""}
+                          </small>
+                          <span className="search-hit-text" dir="auto">
+                            {display.text}
+                          </span>
+                        </>
+                      )}
                     </span>
                     <ChevronRight size={16} aria-hidden="true" />
                   </button>

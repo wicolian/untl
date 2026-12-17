@@ -52,6 +52,10 @@ struct Hit {
     table: Option<String>,
     question: Option<String>,
     row: Option<Value>,
+    actor: Option<String>,
+    source_version: Option<i64>,
+    reason: Option<String>,
+    result: Option<String>,
 }
 
 impl Hit {
@@ -71,6 +75,18 @@ impl Hit {
         }
         if let Some(row) = &self.row {
             value["row"] = row.clone();
+        }
+        if let Some(actor) = &self.actor {
+            value["actor"] = json!(actor);
+        }
+        if let Some(version) = self.source_version {
+            value["sourceVersion"] = json!(version);
+        }
+        if let Some(reason) = &self.reason {
+            value["reason"] = json!(reason);
+        }
+        if let Some(result) = &self.result {
+            value["result"] = json!(result);
         }
         value
     }
@@ -210,6 +226,10 @@ fn search_app(app: &ClosedApp, terms: &[String]) -> Vec<Hit> {
             table,
             question,
             row,
+            actor: None,
+            source_version: None,
+            reason: None,
+            result: None,
         });
     };
     if matches(&app.title, terms) {
@@ -517,6 +537,7 @@ async fn search(
     let mut rows_available = 0usize;
     let mut tables_bytes = 0usize;
     let mut apps_used: Vec<Value> = Vec::new();
+    let mut listed: Vec<String> = Vec::new();
     for app in &apps {
         let app_hits = search_app(app, &terms);
         if app_hits.is_empty() {
@@ -547,12 +568,63 @@ async fn search(
                 app_entry["tables"] = tables_value;
             }
         }
+        listed.push(app.id.clone());
         apps_used.push(app_entry);
         total += app_hits.len();
         for hit in app_hits {
             if hits.len() < MAX_HITS {
                 hits.push(hit.json());
             }
+        }
+    }
+    let decisions = db
+        .transact(move |conn, _| crate::history::closed_decisions(conn, user))
+        .await?;
+    for decision in decisions {
+        let evidence_row = decision.evidence["row"].clone();
+        let table = decision.evidence["table"]
+            .as_str()
+            .map(str::to_string);
+        let haystack = format!(
+            "{} {} {} version {} {}",
+            decision.result,
+            decision.reason,
+            decision.actor,
+            decision.source_version,
+            row_display(&evidence_row)
+        );
+        if !matches(&haystack, &terms) {
+            continue;
+        }
+        if !listed.contains(&decision.app) {
+            listed.push(decision.app.clone());
+            apps_used.push(json!({
+                "id": decision.app,
+                "title": decision.app_title,
+                "closedAt": decision.closed,
+            }));
+        }
+        total += 1;
+        if hits.len() < MAX_HITS {
+            let hit = Hit {
+                kind: "decision",
+                app_id: decision.app,
+                app_title: decision.app_title,
+                date: decision.at,
+                text: snippet(
+                    &format!("{} · {}", decision.result, decision.reason),
+                    &terms,
+                    160,
+                ),
+                table,
+                question: None,
+                row: evidence_row.is_object().then_some(evidence_row),
+                actor: Some(decision.actor),
+                source_version: Some(decision.source_version),
+                reason: Some(decision.reason),
+                result: Some(decision.result),
+            };
+            hits.push(hit.json());
         }
     }
     let truncated = total > hits.len();

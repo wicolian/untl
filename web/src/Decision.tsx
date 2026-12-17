@@ -1,0 +1,172 @@
+import { useEffect, useMemo, useState } from "react";
+import { api } from "./api";
+import { resultTables } from "./projection";
+import { cellText, plainFieldName } from "./readable";
+import type { AppRun, DataRow } from "./v2types";
+import "./decision.css";
+
+type Decision = {
+  id: string;
+  appId: string;
+  actor: string;
+  at: number;
+  sourceVersion: number;
+  result: string;
+  reason: string;
+  evidence: { table?: string; row: DataRow };
+};
+
+const date = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+
+function rowText(row: DataRow) {
+  return Object.entries(row)
+    .filter(([, value]) => value !== null && cellText(value).trim() !== "")
+    .map(([key, value]) => `${plainFieldName(key)}: ${cellText(value)}`)
+    .join(" · ");
+}
+
+export default function Decision({ app }: { app: AppRun }) {
+  const tables = useMemo(() => resultTables(app.state), [app.state]);
+  const options = useMemo(() => {
+    const list: { table: string; row: DataRow; label: string }[] = [];
+    for (const table of tables) {
+      for (const row of table.rows.slice(0, 40)) {
+        list.push({
+          table: table.name,
+          row,
+          label: `${table.name}: ${rowText(row).slice(0, 90)}`,
+        });
+      }
+    }
+    return list;
+  }, [tables]);
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  const [result, setResult] = useState(
+    (app.summary?.text || app.title).slice(0, 500),
+  );
+  const [reason, setReason] = useState("");
+  const [pick, setPick] = useState("0");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    api<{ decisions: Decision[] }>(`/api/apps/${app.id}/decisions`)
+      .then((reply) => {
+        if (alive) setDecisions(reply.decisions);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [app.id]);
+
+  async function save() {
+    if (busy) return;
+    const chosen = options[Number(pick)];
+    if (!chosen) return;
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await api<Decision>(`/api/apps/${app.id}/decisions`, {
+        result,
+        reason,
+        evidence: { table: chosen.table, row: chosen.row },
+      });
+      setDecisions((list) => [saved, ...list]);
+      setReason("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="decision-panel" aria-label="Decision history">
+      <h2>Decision history</h2>
+      <p>
+        Record what you approved, why, and the exact result row behind it.
+        Search on the Apps page finds it with the same row.
+      </p>
+      {decisions.length > 0 && (
+        <ul className="decision-list">
+          {decisions.map((item) => (
+            <li key={item.id}>
+              <strong>{item.result}</strong>
+              <small>
+                {item.actor} · {date(item.at)} · source version{" "}
+                {item.sourceVersion}
+              </small>
+              <p>Reason: {item.reason}</p>
+              <div className="decision-row">
+                Evidence{item.evidence.table ? ` (${item.evidence.table})` : ""}
+                : {rowText(item.evidence.row)}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {options.length > 0 ? (
+        <form
+          className="decision-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <label>
+            Approved result
+            <input
+              value={result}
+              maxLength={500}
+              onChange={(event) => setResult(event.target.value)}
+            />
+          </label>
+          <label>
+            Reason
+            <input
+              value={reason}
+              maxLength={500}
+              placeholder="Why you approved this result"
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+          <label>
+            Evidence row
+            <select
+              value={pick}
+              onChange={(event) => setPick(event.target.value)}
+            >
+              {options.map((option, index) => (
+                <option key={index} value={index}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <div>
+            <button
+              type="submit"
+              className="studio-tool"
+              disabled={busy || !result.trim() || !reason.trim()}
+            >
+              {busy ? "Saving…" : "Record decision"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p>This app has no result rows to cite as evidence.</p>
+      )}
+    </section>
+  );
+}
