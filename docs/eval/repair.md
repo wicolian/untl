@@ -26,7 +26,7 @@ The trial instructions strengthened the repair prompt to name the fault root cau
 
 ### Run history
 
-All runs in time order, including the bad ones. The last two are the published runs.
+All runs in time order, including the bad ones. The last three are the published runs; times are when each run ended.
 
 | Time (IST) | Instructions | Checks version | Passed | What changed from the run before |
 | --- | --- | --- | --- | --- |
@@ -36,6 +36,7 @@ All runs in time order, including the bad ones. The last two are the published r
 | 15:45 | Trial | 1 | 18 of 18 | Server restarted on port 4425. |
 | 16:11 | Old (shipped) | 2 | 11 of 12 | Old instructions on checks version 2: feature markers must be shown in page text after reload, a case passes only when baseline and broken validation pass, `--validate-only` writes to a separate file, Markdown names the cases file, repaired HTML is stored. Published run; c10 failed. |
 | 16:16 | Trial | 2 | 18 of 18 | Trial instructions again on checks version 2. Published run. |
+| 16:17 | Old (shipped) | 2 | 6 of 6 | The 6 new breaks on the shipped instructions, for a fair comparison. Published run. |
 
 ## Files
 
