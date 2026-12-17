@@ -327,3 +327,38 @@ test('draft calls send one request id in the body', async (t) => {
     assert.equal(request.headerId, undefined);
   }
 });
+test('a job exposes only its phase and exports a recipe without private data', async (t) => {
+  const token = 'untl_job_' + 'a'.repeat(64);
+  const previous = process.env;
+  process.env = { ...previous, UNTL_JOB_TOKEN: token, UNTL_OPERATOR_URL: 'http://127.0.0.1:4317' };
+  t.after(() => { process.env = previous; });
+  const state = {
+    id: 'private-id', allowResults: false, draft: '<html>private-source</html>',
+    secret: token, rows: [{ name: 'private-name' }], dataset: 'private-data',
+    link: 'https://example.test/a/personal-link',
+  };
+  t.mock.method(global, 'fetch', async (url, options) => {
+    assert.equal(url, 'http://127.0.0.1:4317/api/job');
+    assert.equal(options.headers.Authorization, 'Bearer ' + token);
+    return Response.json(state);
+  });
+  const list = { id: 1, method: 'tools/list' };
+  delete process.env.UNTL_OPERATOR_URL;
+  const [missingOrigin] = await exchange([list], {job:true});
+  assert.match(missingOrigin.error.message, /UNTL_OPERATOR_URL/);
+  assert.equal(global.fetch.mock.callCount(), 0);
+  process.env.UNTL_OPERATOR_URL = 'http://127.0.0.1:4317';
+  const [before, exported, denied] = await exchange([list, call(2, 'job_export', {}), call(3, 'job_results', {})], {job:true});
+  assert.deepEqual(before.result.tools.map(t=>t.name), ['untl_job_plan','untl_job_preview','untl_job_request_approval','untl_job_export']);
+  assert.deepEqual(JSON.parse(exported.result.content[0].text), {
+    format:'untl/job-v1',steps:['plan','preview','request_approval','owner_launch','request_stop','owner_stop'],
+  });
+  assert.equal(denied.error.code, -32602);
+  state.launch = { id: 'private-run' };
+  const [active] = await exchange([list], {job:true});
+  assert.deepEqual(active.result.tools.map(t=>t.name), ['untl_job_plan','untl_job_stop','untl_job_export']);
+  state.allowResults = true;
+  state.stop = { id: 'private-run' };
+  const [closed] = await exchange([list], {job:true});
+  assert.deepEqual(closed.result.tools.map(t=>t.name), ['untl_job_plan','untl_job_results','untl_job_export']);
+});

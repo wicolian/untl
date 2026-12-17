@@ -108,7 +108,10 @@ export function missingItems(
   }
   if (!summary) {
     items.push("No saved summary yet.");
-  } else if (summary.capped) {
+  } else if (summary.resultVersion !== version) {
+    items.push("No verified summary for these results.");
+  }
+  if (summary?.capped) {
     const left = Math.max(0, summary.totalRows - summary.rows);
     items.push(
       `The saved summary used ${summary.rows} of ${summary.totalRows} rows; ${left} ${
@@ -117,6 +120,9 @@ export function missingItems(
     );
   }
   for (const item of questions ?? []) {
+    if (item.resultVersion !== version) {
+      items.push(`The saved answer to “${item.question}” may not reflect these results.`);
+    }
     if (item.capped) {
       const left = Math.max(0, item.totalRows - item.rows);
       items.push(

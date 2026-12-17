@@ -4,6 +4,7 @@ import {
   lazy,
   Suspense,
   useState,
+  useMemo,
   useEffect,
   useRef,
   useCallback,
@@ -46,7 +47,7 @@ import { draftManifest, parseManifest } from "./manifest";
 import { importTemplate, exportTemplate } from "./template";
 import { readProposal } from "./planner";
 import "./style.css";
-import { clearStoredDraft } from "./versions";
+import { clearStoredDraft, type DraftReturn } from "./versions";
 import { receiptLine } from "./receipt";
 import ScreenBoundary, {
   recoverPreloadFailure,
@@ -277,6 +278,12 @@ function Workspace({
     sales?: boolean;
     followUp?: boolean;
   }>({ key: 0 });
+  // A sidebar visit should return to this tab's draft. New app creates a
+  // separate editing session, even when the same owner starts it.
+  const draftReturn = useMemo<{ current?: DraftReturn }>(
+    () => ({}),
+    [session.key, user.email],
+  );
   const [fetchError, showError] = useState("");
   const contextVersion = useRef(0);
   const reloadContext = useCallback(async () => {
@@ -853,8 +860,10 @@ function Workspace({
           ) : page === "create" ? (
             extra ? (
               <Studio
+                draftReturn={draftReturn}
+                restoreStored={session.key === 0}
                 refresh={reloadContext}
-                key={session.key}
+                key={user.email + ":" + session.key}
                 context={extra}
                 seed={session.seed}
                 followUp={session.followUp}

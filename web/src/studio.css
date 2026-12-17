@@ -928,3 +928,7 @@
     min-width: 40px;
   }
 }
+.compose textarea.studio-request {
+  field-sizing: content;
+  max-height: 36vh;
+}
