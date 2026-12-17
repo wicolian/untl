@@ -327,6 +327,36 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(hex(event.id), 400, 'Invalid request.');
       return store.liveRecords(event.id, event.rev);
     }
+    if (event.op === 'release') {
+      check(hex(event.id) && Number.isInteger(event.release) && event.release > 0 &&
+        object(event.snapshot) && typeof event.snapshot.title === 'string' &&
+        typeof event.snapshot.html === 'string', 400, 'Invalid release.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const snapshot = JSON.parse(app.snapshot);
+      check(!snapshot.accessPlan, 409, 'Close this app and launch the new version.');
+      const oldServer = typeof snapshot.server === 'string' ? snapshot.server : '';
+      const newServer = typeof event.snapshot.server === 'string' ? event.snapshot.server : '';
+      check(oldServer === newServer, 409, 'Close this app and launch the new version.');
+      check(event.release === (Number(app.release) || 0) + 1, 409, 'This app was updated already. Reload.');
+      let steps = [], aiLimit = live.LIMITS.aiDefault;
+      if (event.steps !== undefined) {
+        steps = live.validateSteps(event.steps);
+        if (steps.length) {
+          const raw = event.aiLimit === undefined ? live.LIMITS.aiDefault : event.aiLimit;
+          check(live.LIMITS.aiLimits.includes(raw), 400, 'Choose an AI step limit of 50, 200 or 1000.');
+          aiLimit = app.demo === true ? Math.min(raw, 60) : raw;
+        }
+      }
+      const next = { ...snapshot, title: event.snapshot.title, html: event.snapshot.html, server: newServer };
+      for (const key of ['assistant', 'embed', 'theme']) {
+        if (event.snapshot[key] !== undefined && event.snapshot[key] !== null) next[key] = event.snapshot[key];
+        else delete next[key];
+      }
+      const updated = await store.release(app, JSON.stringify(next), steps, aiLimit, event.release, clock());
+      check(updated, 409, 'This app was updated already. Reload.');
+      return { release: event.release };
+    }
     if (event.op === 'deploy') {
       const app = deployment(event.app, clock());
       if (event.app.server) {
@@ -593,13 +623,13 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       active(app, grant, clock());
       return response;
     }
-    if (subpath === 'status') return json(200, { closed: false, version: app.version });
+    if (subpath === 'status') return json(200, { closed: false, version: app.version, ...(app.release ? { release: app.release } : {}) });
 
     const { title, html, createdAt, data, links, server } = JSON.parse(app.snapshot);
     const current = JSON.parse(app.state);
     if (method === 'GET') {
       return json(200, { id, title, html, createdAt, data, links, state: current, deadline: app.deadline,
-        version: app.version, closedAt: null, serverEnabled: !!server });
+        version: app.version, ...(app.release ? { release: app.release } : {}), closedAt: null, serverEnabled: !!server });
     }
 
     check(action || !server, 403, 'Use an action to update this app.');

@@ -924,12 +924,12 @@ async function route(event) {
   )?.[1];
   if (
     agent &&
-    !/^\/api\/(?:standins|agent\/apps|agent\/drafts)(?:\/|$)/.test(route)
+    !/^\/api\/(?:standins|agent\/apps|agent\/drafts|agent\/projects)(?:\/|$)/.test(route)
   )
     return error(403, "Stand-in or agent draft access only.");
   if (
     !agent &&
-    /^\/api\/agent\/(?:apps|drafts)(?:\/|$)/.test(route)
+    /^\/api\/agent\/(?:apps|drafts|projects)(?:\/|$)/.test(route)
   )
     return error(401, "Agent token required.");
   const product = event.headers?.authorization?.match(
@@ -961,7 +961,7 @@ async function route(event) {
     if (!scope?.startsWith(prefix))
       return error(401, "Invalid or expired agent token.");
     if (
-      /^\/api\/agent\/(?:apps|drafts)(?:\/|$)/.test(route) &&
+      /^\/api\/agent\/(?:apps|drafts|projects)(?:\/|$)/.test(route) &&
       grant?.drafts?.BOOL !== true
     )
       return error(

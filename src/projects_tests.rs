@@ -1,0 +1,409 @@
+use crate::{
+    api::router,
+    appfile,
+    db::Database,
+    model::{now, token},
+};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use serde_json::{Value, json};
+use std::{path::PathBuf, process::Command};
+use tower::ServiceExt;
+
+struct Fixture {
+    path: PathBuf,
+    app: Router,
+}
+impl Fixture {
+    fn new() -> Self {
+        let path = PathBuf::from("target")
+            .join(format!("projects-test-{}", token()))
+            .join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        Self {
+            app: router(db, path.with_extension("dist")),
+            path,
+        }
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.path.parent().unwrap());
+    }
+}
+
+async fn call(app: &Router, cookie: &str, path: &str, body: Value) -> (u16, Value, String) {
+    let mut req = if body.is_null() {
+        Request::get(path)
+    } else {
+        Request::post(path)
+    };
+    req = req
+        .header("host", "test.ts.net")
+        .header("origin", "https://test.ts.net")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, cookie);
+    let response = app
+        .clone()
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let code = response.status().as_u16();
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .map(|h| h.to_str().unwrap().to_owned())
+        .unwrap_or_default();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let out: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (code, out, cookie)
+}
+
+async fn call_agent(app: &Router, token: &str, path: &str, body: Value) -> (u16, Value) {
+    let mut req = if body.is_null() {
+        Request::get(path)
+    } else {
+        Request::post(path)
+    };
+    req = req
+        .header("host", "test.ts.net")
+        .header("origin", "https://test.ts.net")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"));
+    let response = app
+        .clone()
+        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap();
+    let code = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let out: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (code, out)
+}
+
+async fn ok(app: &Router, cookie: &str, path: &str, body: Value) -> Value {
+    let (code, out, _) = call(app, cookie, path, body).await;
+    assert_eq!(code, 200, "{path} returned {out}");
+    out
+}
+
+async fn signup(app: &Router, name: &str) -> String {
+    let (code, out, cookie) = call(
+        app,
+        "",
+        "/api/signup",
+        json!({"name":name,"email":format!("{name}@example.test"),"password":"test-password"}),
+    )
+    .await;
+    assert_eq!(code, 200, "{out}");
+    cookie.split(';').next().unwrap().into()
+}
+
+fn sample_file(title: &str, body: &str) -> String {
+    appfile::write(&appfile::Parts {
+        title: title.into(),
+        html: format!(
+            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n</head>\n<body>\n{body}\n</body>\n</html>"
+        ),
+        server: String::new(),
+        steps: json!([]),
+        ai_limit: 200,
+        theme: Some(appfile::Theme {
+            accent: "#1c5a43".into(),
+            background: "#f6f5f2".into(),
+            surface: "#ffffff".into(),
+            text: "#1b1a17".into(),
+            radius: 12,
+            font: "system".into(),
+        }),
+        assistant: None,
+        embed: None,
+    })
+}
+
+#[test]
+fn app_file_parse_write_is_stable_and_names_bad_keys() {
+    let file = sample_file("Relief desk", "<h1>Relief desk</h1>");
+    let parts = appfile::parse(&file).unwrap();
+    assert_eq!(parts.title, "Relief desk");
+    assert_eq!(parts.theme.as_ref().unwrap().accent, "#1c5a43");
+    let again = appfile::write(&parts);
+    assert_eq!(file, again);
+    assert_eq!(appfile::parse(&again).unwrap(), parts);
+    let unknown = file.replace("\"aiLimit\": 200,", "\"aiLimit\": 200,\n  \"wat\": 1,");
+    let err = appfile::parse(&unknown).unwrap_err();
+    assert!(err.message().contains("wat"), "{}", err.message());
+    assert!(err.message().contains("Allowed keys"), "{}", err.message());
+    let colour = file.replace("#1c5a43", "#12345");
+    let err = appfile::parse(&colour).unwrap_err();
+    assert!(err.message().contains("theme.accent"), "{}", err.message());
+    // A plain HTML file without the block still parses and keeps its HTML.
+    let plain = "<!doctype html><html><head><title>Old</title></head><body>Hi</body></html>";
+    let parts = appfile::parse(plain).unwrap();
+    assert_eq!(parts.title, "Old");
+    assert_eq!(parts.html, plain);
+    assert_eq!(parts.server, "");
+}
+
+#[tokio::test]
+async fn projects_are_owner_only_and_agent_push_needs_draft_permission() {
+    let f = Fixture::new();
+    let a = signup(&f.app, "alice").await;
+    let b = signup(&f.app, "bob").await;
+    let created = ok(
+        &f.app,
+        &a,
+        "/api/projects",
+        json!({"file": sample_file("Desk", "<h1>One</h1>"), "message": "First build", "author": "Nexus"}),
+    )
+    .await;
+    let id = created["project"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["version"]["author"], "Nexus");
+    // Another signed-in owner cannot read, change or download the project.
+    let (code, _, _) = call(&f.app, &b, &format!("/api/projects/{id}"), Value::Null).await;
+    assert_eq!(code, 404);
+    let (code, _, _) = call(
+        &f.app,
+        &b,
+        &format!("/api/projects/{id}/versions"),
+        json!({"file": sample_file("Desk", "<h1>Hack</h1>"), "message": "mine"}),
+    )
+    .await;
+    assert_eq!(code, 404);
+    let (code, _, _) = call(
+        &f.app,
+        &b,
+        &format!("/api/projects/{id}/versions/1"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 404);
+    // An agent token without drafting permission cannot pull or push.
+    let plain = ok(&f.app, &a, "/api/agent", json!({"drafts": false})).await;
+    let (code, _) = call_agent(
+        &f.app,
+        plain["token"].as_str().unwrap(),
+        &format!("/api/agent/projects/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 403);
+    let draft = ok(&f.app, &a, "/api/agent", json!({"drafts": true})).await;
+    let agent_token = draft["token"].as_str().unwrap();
+    let (code, pulled) = call_agent(
+        &f.app,
+        agent_token,
+        &format!("/api/agent/projects/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 200, "{pulled}");
+    assert!(pulled["file"].as_str().unwrap().contains("<h1>One</h1>"));
+    let pushed_file = sample_file("Desk", "<h1>Two</h1>");
+    let (code, pushed) = call_agent(
+        &f.app,
+        agent_token,
+        &format!("/api/agent/projects/{id}/push"),
+        json!({"file": pushed_file, "message": "Add counter", "name": "Claude"}),
+    )
+    .await;
+    assert_eq!(code, 200, "{pushed}");
+    assert_eq!(pushed["version"]["n"], 2);
+    assert_eq!(pushed["version"]["author"], "Agent Claude");
+    // A push makes a version only. It never changes an app.
+    let app = ok(
+        &f.app,
+        &a,
+        "/api/apps",
+        json!({
+            "title": "Desk",
+            "html": "<!doctype html><html><head><title>Desk</title></head><body><h1>One</h1></body></html>",
+            "selection": [],
+            "deadline": now() + 600_000,
+            "server": ""
+        }),
+    )
+    .await;
+    let app_token = app["token"].as_str().unwrap().to_string();
+    let opened = ok(&f.app, "", &format!("/api/share/{app_token}"), Value::Null).await;
+    assert!(!opened["html"].as_str().unwrap().contains("<h1>Two</h1>"));
+}
+
+#[tokio::test]
+async fn release_keeps_records_and_refuses_a_changed_server_action() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    let app = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({
+            "title": "Relief desk",
+            "html": "<!doctype html><html><head><title>Relief desk</title></head><body><h1>Relief desk</h1><script>window.untl.records</script></body></html>",
+            "selection": [],
+            "deadline": now() + 600_000,
+            "server": "",
+            "steps": [{
+                "name": "triage",
+                "label": "Triage",
+                "kind": "record",
+                "auto": false,
+                "instruction": "Pick a category and write a short note.",
+                "input": ["title"],
+                "output": {"category": ["food", "other"], "note": "text"}
+            }]
+        }),
+    )
+    .await;
+    let id = app["id"].as_str().unwrap().to_string();
+    let guest_token = app["token"].as_str().unwrap().to_string();
+    ok(
+        &f.app,
+        "",
+        &format!("/api/share/{guest_token}/records"),
+        json!({"fields": {"title": "Water"}}),
+    )
+    .await;
+    let created = ok(
+        &f.app,
+        &owner,
+        "/api/projects",
+        json!({"file": sample_file("Relief desk", "<h1>Relief desk v2</h1>")}),
+    )
+    .await;
+    let project = created["project"]["id"].as_str().unwrap().to_string();
+    let released = ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{id}/release"),
+        json!({"project": project, "version": 1}),
+    )
+    .await;
+    assert_eq!(released["release"], 1);
+    // The same guest link, records and saved answers stay.
+    let opened = ok(&f.app, "", &format!("/api/share/{guest_token}"), Value::Null).await;
+    assert!(opened["html"].as_str().unwrap().contains("Relief desk v2"));
+    assert_eq!(opened["release"], 1);
+    let poll = ok(
+        &f.app,
+        "",
+        &format!("/api/share/{guest_token}/records"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(poll["count"], 1);
+    assert_eq!(poll["pages"]["0"]["records"][0]["fields"]["title"], "Water");
+    let status = ok(&f.app, "", &format!("/api/share/{guest_token}/status"), Value::Null).await;
+    assert_eq!(status["release"], 1);
+    // Rolling back is releasing an older version again.
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/projects/{project}/restore"),
+        json!({"n": 1}),
+    )
+    .await;
+    let rolled = ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{id}/release"),
+        json!({"project": project, "version": 2}),
+    )
+    .await;
+    assert_eq!(rolled["release"], 2);
+    // A changed server action cannot be released in place.
+    let with_server = appfile::write(&appfile::Parts {
+        title: "Relief desk".into(),
+        html: "<!doctype html><html><head><title>Relief desk</title></head><body><h1>v3</h1></body></html>".into(),
+        server: "function handle(input, state) { return {state: state, output: {}}; }".into(),
+        steps: json!([]),
+        ai_limit: 200,
+        theme: None,
+        assistant: None,
+        embed: None,
+    });
+    let added = ok(
+        &f.app,
+        &owner,
+        &format!("/api/projects/{project}/versions"),
+        json!({"file": with_server, "message": "Server action"}),
+    )
+    .await;
+    let n = added["version"]["n"].as_i64().unwrap();
+    let (code, out, _) = call(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{id}/release"),
+        json!({"project": project, "version": n}),
+    )
+    .await;
+    assert_eq!(code, 400, "{out}");
+    assert_eq!(out["error"], "Close this app and launch the new version.");
+}
+
+#[tokio::test]
+async fn git_bundle_clones_with_one_commit_per_version() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "bundle").await;
+    let created = ok(
+        &f.app,
+        &owner,
+        "/api/projects",
+        json!({"file": sample_file("Relief desk", "<h1>One</h1>"), "message": "First build"}),
+    )
+    .await;
+    let id = created["project"]["id"].as_str().unwrap().to_string();
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/projects/{id}/versions"),
+        json!({"file": sample_file("Relief desk", "<h1>Two</h1>"), "message": "Add second line"}),
+    )
+    .await;
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/projects/{id}/repo.bundle"))
+                .header("host", "test.ts.net")
+                .header("origin", "https://test.ts.net")
+                .header(header::COOKIE, &owner)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(bytes.starts_with(b"# v2 git bundle\n"));
+    let dir = f.path.parent().unwrap().join("clone");
+    let bundle = f.path.parent().unwrap().join("relief.bundle");
+    std::fs::write(&bundle, &bytes).unwrap();
+    let out = Command::new("git")
+        .arg("clone")
+        .arg(&bundle)
+        .arg(&dir)
+        .output();
+    let Ok(out) = out else { return };
+    assert!(
+        out.status.success(),
+        "git clone failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let log = Command::new("git")
+        .args(["-C", dir.to_str().unwrap(), "log", "--format=%s", "--reverse"])
+        .output()
+        .unwrap();
+    assert!(log.status.success(), "git log failed: {}", String::from_utf8_lossy(&log.stderr));
+    let subjects = String::from_utf8_lossy(&log.stdout);
+    let lines: Vec<&str> = subjects.trim().lines().collect();
+    assert_eq!(lines, vec!["First build", "Add second line"]);
+    let show = Command::new("git")
+        .args(["-C", dir.to_str().unwrap(), "show", "HEAD:app.untl.html"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&show.stdout).contains("<h1>Two</h1>"));
+}

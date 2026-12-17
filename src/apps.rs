@@ -55,6 +55,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
  CREATE INDEX IF NOT EXISTS app_expiry ON custom_apps(deadline) WHERE closed IS NULL;
  CREATE TABLE IF NOT EXISTS app_saves (
  app TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);")?;
+    crate::projects::init(conn)?;
     Ok(())
 }
 /// Remember the first and last time a guest saved changes for an app.
@@ -241,13 +242,27 @@ pub struct Launch {
     pub steps: Option<Value>,
     #[serde(default, rename = "aiLimit")]
     pub ai_limit: Option<i64>,
+    #[serde(default)]
+    pub file: Option<String>,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     publish(&db, user, input).await.map(Json)
 }
 
-pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> {
+pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Value> {
+    let mut canonical_file: Option<String> = None;
+    if let Some(raw) = input.file.clone()
+        && !raw.trim().is_empty()
+    {
+        let parts = crate::appfile::parse(&raw)?;
+        input.title = parts.title.clone();
+        input.html = parts.html.clone();
+        input.server = parts.server.clone();
+        input.steps = Some(parts.steps.clone());
+        input.ai_limit = Some(parts.ai_limit);
+        canonical_file = Some(crate::appfile::write(&parts));
+    }
     if input.html.starts_with(
         "<!doctype html><html><body><script type=\"application/json\" id=\"untl-stock-v1\">",
     ) && (input.checks.is_none() || input.access_plan.is_none())
@@ -297,6 +312,9 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
             ))
         })
         .await?;
+    if let Some(file) = &canonical_file {
+        launch["html"] = json!(file);
+    }
     let access_plan = input.access_plan;
     let ident = launch["id"]
         .as_str()
@@ -314,6 +332,12 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
           .map(|s| json!({"id":s.id,"fields":s.fields}))
           .collect();
       snap["reuse"] = json!({"selection":reuse_selection});
+      if let Some(file) = &canonical_file {
+          let parts = crate::appfile::parse(file)?;
+          if let Some(theme) = parts.theme { snap["theme"] = json!(theme); }
+          if let Some(assistant) = parts.assistant { snap["assistant"] = json!(assistant); }
+          if let Some(embed) = parts.embed { snap["embed"] = json!(embed); }
+      }
       if let Some(proof)=evidence{snap["verification"]=proof;}
       let mut initial=json!({});
       if let Some(plan)=access_plan {
@@ -358,7 +382,7 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         "closed IS NULL AND access=?2 AND ?1 IS NULL"
     };
     let sql = format!(
-        "SELECT id,title,created,deadline,closed,version,html,snapshot,state,access FROM custom_apps WHERE {predicate}"
+        "SELECT id,title,created,deadline,closed,version,html,snapshot,state,access,release,project FROM custom_apps WHERE {predicate}"
     );
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(params![user, key])?;
@@ -375,7 +399,12 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     value["data"] = snapshot["data"].take();
     value["links"] = snapshot["links"].take();
     value["state"] = serde_json::from_str(&r.get::<_, String>(8)?)?;
+    let release = r.get::<_, i64>(10)?;
+    if release > 0 {
+        value["release"] = json!(release);
+    }
     if user.is_some() {
+        value["project"] = json!(r.get::<_, Option<String>>(11)?);
         value["retentionDays"] = json!(retention::days(conn, key)?);
         value["deleteAfter"] = json!(retention::due(conn, key)?);
         if snapshot["verification"].is_object() {
@@ -571,9 +600,14 @@ async fn owner_status(State(db): State<Database>, h: HeaderMap, Path(id): Path<S
     db.transact(move |conn, _| {
         let result = conn
             .query_row(
-                "SELECT version,closed IS NOT NULL FROM custom_apps WHERE owner=? AND id=?",
+                "SELECT version,closed IS NOT NULL,release FROM custom_apps WHERE owner=? AND id=?",
                 params![owner(conn, &h)?, id],
-                |r| Ok(json!({"version":r.get::<_,i64>(0)?,"closed":r.get::<_,bool>(1)?})),
+                |r| {
+                    let mut value = json!({"version":r.get::<_,i64>(0)?,"closed":r.get::<_,bool>(1)?});
+                    let release: i64 = r.get(2)?;
+                    if release > 0 { value["release"] = json!(release); }
+                    Ok(value)
+                },
             )
             .optional()?
             .ok_or_else(Error::missing)?;
@@ -588,13 +622,15 @@ async fn guest_status(State(db): State<Database>, Path(key): Path<String>) -> Re
     db.transact(move |conn, _| {
         let v = conn
             .query_row(
-                "SELECT version FROM custom_apps WHERE access=? AND closed IS NULL",
+                "SELECT version,release FROM custom_apps WHERE access=? AND closed IS NULL",
                 [key],
-                |r| r.get::<_, i64>(0),
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
             )
             .optional()?
             .ok_or_else(Error::gone)?;
-        Ok(Json(json!({"version":v,"closed":false})))
+        let mut value = json!({"version":v.0,"closed":false});
+        if v.1 > 0 { value["release"] = json!(v.1); }
+        Ok(Json(value))
     })
     .await
 }

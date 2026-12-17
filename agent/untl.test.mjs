@@ -250,8 +250,8 @@ test('studio mode adds app drafting tools without launch or admin tools', async 
     { studio: true },
   );
   const names = replies[0].result.tools.map((tool) => tool.name);
-  assert.equal(names.length, 10);
-  for (const name of ['untl_draft', 'untl_draft_read', 'untl_apps', 'untl_app_results'])
+  assert.equal(names.length, 12);
+  for (const name of ['untl_draft', 'untl_draft_read', 'untl_apps', 'untl_app_results', 'untl_pull', 'untl_push'])
     assert.ok(names.includes(name));
   for (const name of ['untl_launch', 'untl_close', 'untl_delete', 'untl_share'])
     assert.ok(!names.includes(name));

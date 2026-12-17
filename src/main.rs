@@ -1,6 +1,7 @@
 mod agent;
 mod agent_apps;
 mod api;
+mod appfile;
 mod apps;
 mod autofix;
 mod assignments;
@@ -26,6 +27,7 @@ mod pairing;
 mod participant_agents;
 mod plans;
 mod products;
+mod projects;
 mod receipts;
 mod records;
 mod referral;
@@ -71,5 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod live_tests;
+#[cfg(test)]
+mod projects_tests;
 #[cfg(test)]
 mod tests;

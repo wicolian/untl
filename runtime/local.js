@@ -210,6 +210,13 @@ function memoryStore() {
         },
       };
     },
+    release(app, snapshot, steps, aiLimit, release, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      if ((Number(current.release) || 0) + 1 !== release) return false;
+      apps.set(app.id, { ...current, snapshot, release, steps, aiLimit });
+      return true;
+    },
     livePurge(app) {
       liveHeads.delete(app.id);
       livePages.delete(app.id);

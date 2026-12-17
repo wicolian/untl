@@ -769,3 +769,27 @@ test('an old deployment without records still opens and polls empty', async () =
   const view = body(await run(http('/api/share/' + app.token)));
   assert.equal(view.title, 'Poll');
 });
+
+test('release updates the running app, keeps records and refuses a changed server action', async () => {
+  const { run, live } = await liveSetup();
+  const records = '/api/share/' + live.token + '/records';
+  assert.equal((await run(liveHttp(records, { fields: { title: 'soup' } }))).statusCode, 200);
+  const first = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll v2', html: '<h1>Poll v2</h1>', server: '' },
+    steps: [], aiLimit: 200 });
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.equal(body(await run(liveHttp('/api/share/' + live.token + '/status'))).release, 1);
+  assert.equal(body(await run(liveHttp('/api/share/' + live.token))).html, '<h1>Poll v2</h1>');
+  assert.equal(body(await run(liveHttp(records))).count, 1);
+  const again = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll v2', html: '<h1>Poll v2</h1>', server: '' },
+    steps: [], aiLimit: 200 });
+  assert.equal(again.ok, false);
+  assert.equal(again.status, 409);
+  const server = await run({ op: 'release', id: live.id, release: 2,
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: 'function handle(i,s){return {state:s,output:{}}}' },
+    steps: [], aiLimit: 200 });
+  assert.equal(server.ok, false);
+  assert.equal(server.status, 409);
+  assert.equal(server.error, 'Close this app and launch the new version.');
+});

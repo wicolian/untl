@@ -35,6 +35,8 @@ import {
   type CheckResult,
 } from "./appcheck";
 import { VersionPanel } from "./Versions";
+import CodeView from "./CodeView";
+import { fileFromParts, writeAppFile } from "./appFile";
 import {
   claimStoredDraft,
   clearStoredDraft,
@@ -751,7 +753,49 @@ export function Studio({
       : [],
   );
   const [viewing, setViewing] = useState<number | null>(null);
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const projectRef = useRef<string | null>(null);
+  const lastProjectFile = useRef<string>("");
   const ownerKey = owner || "local";
+  const draftFileOf = (s: Sketch) =>
+    s.file ??
+    fileFromParts({
+      title: s.title,
+      html: s.html,
+      server: s.server,
+      steps: s.steps,
+      aiLimit: s.aiLimit,
+    });
+  const recordVersion = async (
+    file: string,
+    message: string,
+    author: "You" | "Nexus" = "You",
+  ) => {
+    if (file === lastProjectFile.current) return;
+    lastProjectFile.current = file;
+    try {
+      let id = projectRef.current;
+      if (!id) {
+        const created = await api<{ project: { id: string } }>("/api/projects", {
+          file,
+          message: message || "Generated",
+          author,
+        });
+        id = created.project.id;
+        projectRef.current = id;
+        setProjectId(id);
+      } else {
+        await api("/api/projects/" + id + "/versions", {
+          file,
+          message: message || "Draft saved",
+          author,
+        });
+      }
+    } catch {
+      // The draft stays in this browser if the project save fails.
+    }
+  };
   const reuseUntouched = useRef(!!reusedDraft);
   const [components, compose] = useState(false);
   const [snapshot, mount] = useState<Snapshot>(empty);
@@ -1010,6 +1054,17 @@ export function Studio({
     saveStoredDraft(ownerKey, list, draft, selection, versions);
   }, [draftVersions, draft, ownerKey, selection, versions]);
   useEffect(() => {
+    if (reuseUntouched.current || !draft) return;
+    const file = draftFileOf(draft);
+    if (file === lastProjectFile.current) return;
+    const timer = window.setTimeout(() => {
+      if (file === lastProjectFile.current) return;
+      void recordVersion(file, "Draft saved", "You");
+    }, 1500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
+  useEffect(() => {
     if (reuse || seed || followUp || again) return;
     draftReturn.current = {
       components,
@@ -1186,6 +1241,11 @@ export function Studio({
           ? "Revising your app"
           : "Building your app");
     const providerName = viaNexus ? "Nexus Auto" : active;
+    if (!draft) {
+      projectRef.current = null;
+      lastProjectFile.current = "";
+      setProjectId(null);
+    }
     stopAuto();
     const controller = new AbortController();
     const submittedRevision = !request && !repair ? revision : null;
@@ -1254,6 +1314,18 @@ export function Studio({
             : {}),
       };
       const versionId = start(sketch, versionLabel);
+      if (!structured && !repair) {
+        const message = (
+          submittedRevision ??
+          (draft ? revision : prompt) ??
+          ""
+        ).trim();
+        const file =
+          typeof response.file === "string" && response.file
+            ? response.file
+            : draftFileOf(sketch);
+        void recordVersion(file, message || "Generated", "Nexus");
+      }
       if (!repair && !structured && typeof autoFix === "string" && autoFix) {
         applyAuto({
           phase: "checking",
@@ -1616,6 +1688,7 @@ export function Studio({
         accessPlan: hasData ? (access.plan ?? undefined) : undefined,
         title: draft.title.trim(),
         html: draft.html,
+        ...(draft.file ? { file: draft.file } : {}),
         server: draft.server?.trim() || "",
         ...(draft.steps?.length
           ? {
@@ -2395,6 +2468,51 @@ export function Studio({
               </button>
             </div>
           )}
+          {codeOpen && draft && !viewingOlder ? (
+            <CodeView
+              mode="draft"
+              projectId={projectId}
+              initialFile={draftFileOf(shown)}
+              preview={(parsed) => (
+                <Frame
+                  key={parsed.title + parsed.html.length + JSON.stringify(parsed.steps).length}
+                  html={writeAppFile(parsed)}
+                  scope={snapshot}
+                  server={parsed.server.trim().length > 0}
+                  records={
+                    parsed.steps.length
+                      ? {
+                          mode: "preview",
+                          steps: parsed.steps as StepDef[],
+                          preview: (body) => api("/api/steps/preview", body),
+                        }
+                      : undefined
+                  }
+                />
+              )}
+              onProject={(id) => {
+                projectRef.current = id;
+                setProjectId(id);
+              }}
+              onApply={(parsed, label) => {
+                const canonical = writeAppFile(parsed);
+                lastProjectFile.current = canonical;
+                const next: Sketch = {
+                  ...draft,
+                  title: parsed.title,
+                  html: parsed.html,
+                  server: parsed.server,
+                  steps: parsed.steps as StepDef[],
+                  aiLimit: parsed.aiLimit,
+                  file: canonical,
+                  model: "Code edit",
+                  tokens: 0,
+                };
+                start(next, label || "Code edit");
+              }}
+              onClose={() => setCodeOpen(false)}
+            />
+          ) : (
           <Frame
             onFault={(info, message) => {
               if (viewingOlder) return;
@@ -2406,7 +2524,7 @@ export function Studio({
             }}
             check={autoBusy && !viewingOlder}
             onChecked={handleChecked}
-            html={shown.html}
+            html={shown.file ?? shown.html}
             scope={snapshot}
             server={hasServer(shown)}
             records={
@@ -2424,6 +2542,7 @@ export function Studio({
               (viewingOlder ? draftVersions[viewing!]?.id : latestId)
             }
           />
+          )}
           {viewingOlder ? (
             <div className="studio-revise studio-revise-view">
               <small>
@@ -2457,6 +2576,15 @@ export function Studio({
                     }}
                   >
                     Undo change
+                  </button>
+                )}
+                {!viewingOlder && (
+                  <button
+                    className="studio-tool"
+                    onClick={() => setCodeOpen((v) => !v)}
+                  >
+                    <FileCode2 size={15} />
+                    Code
                   </button>
                 )}
                 {stock ? (
@@ -3145,7 +3273,20 @@ export function CustomApp({
     [saving, busy] = useState(false),
     [frame, reset] = useState(0);
   const [expired, blocked] = useState(false),
-    [newer, stale] = useState(false);
+    [newer, stale] = useState(false),
+    [updated, setUpToDate] = useState(false);
+  const [appCodeOpen, setAppCodeOpen] = useState(false);
+  const [appProject, setAppProject] = useState<string | null>(null);
+  const typing = useRef(false);
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (data && typeof data === "object" && "untlTyping" in data)
+        typing.current = data.untlTyping === true;
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
   const [summarizing, setSummarizing] = useState(false),
     [summaryError, setSummaryError] = useState(""),
     [summaryLimit, setSummaryLimit] = useState(""),
@@ -3176,6 +3317,7 @@ export function CustomApp({
       set(latest);
       reset((f) => f + 1);
       stale(false);
+      setUpToDate(false);
       fail("");
       notice("");
     } catch (e) {
@@ -3225,6 +3367,44 @@ export function CustomApp({
   }, [app?.id, app?.version, app?.closedAt, app?.accessPlan, guest, request]);
   const finished = !!app?.closedAt;
   useEffect(() => {
+    if (!appCodeOpen || guest || !app || finished || app.accessPlan || appProject)
+      return;
+    if (app.project) {
+      setAppProject(app.project);
+      return;
+    }
+    let live = true;
+    (async () => {
+      try {
+        const list = await request<{
+          projects: { id: string; app?: string | null }[];
+        }>("/api/projects");
+        const linked = list.projects.find((p) => p.app === app.id);
+        if (linked) {
+          if (live) setAppProject(linked.id);
+          return;
+        }
+        const file = fileFromParts({
+          title: app.title,
+          html: app.html,
+          server: app.server,
+          steps: app.steps?.length ? app.steps : extractSteps(app.html),
+          aiLimit: app.aiLimit,
+        });
+        const created = await request<{ project: { id: string } }>(
+          "/api/projects",
+          { file, message: "From running app" },
+        );
+        if (live) setAppProject(created.project.id);
+      } catch {
+        // The code view still works; history starts after the first save.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [appCodeOpen, app, guest, finished, appProject, request]);
+  useEffect(() => {
     if (!app || expired || finished) return;
     let done = false;
     let polling = false;
@@ -3236,8 +3416,14 @@ export function CustomApp({
           closed: boolean;
           version: number;
           view?: string;
+          release?: number;
         }>(path + "/status");
         if (done) return;
+        if (!r.closed && Number(r.release || 0) > Number(app.release || 0)) {
+          if (typing.current) setUpToDate(true);
+          else await load();
+          return;
+        }
         if (r.closed || (participant && r.view !== app.view)) {
           if (guest) blocked(true);
           else {
@@ -3489,6 +3675,13 @@ export function CustomApp({
                 </a>
               </>
             )}
+            <button
+              className="studio-tool"
+              onClick={() => setAppCodeOpen((v) => !v)}
+            >
+              <FileCode2 size={15} />
+              Code
+            </button>
             <button className="studio-tool" onClick={() => confirm(true)}>
               <Square />
               Close app
@@ -3539,6 +3732,20 @@ export function CustomApp({
           {error}
         </div>
       )}
+      {updated && !finished && (
+        <p role="status" className="studio-warning">
+          This app was updated.{" "}
+          <button
+            className="u-link"
+            onClick={() => {
+              setUpToDate(false);
+              void load();
+            }}
+          >
+            Reload
+          </button>
+        </p>
+      )}
       {newer && !finished && (
         <p role="status" className="studio-warning">
           {guest
@@ -3571,7 +3778,46 @@ export function CustomApp({
         />
       )}
       {!guest && app.accessPlan && <AccessManager app={app} reload={load} />}
-      {!finished && !app.accessPlan && (
+      {!finished && !app.accessPlan && appCodeOpen && !guest && (
+        <CodeView
+          mode="app"
+          projectId={appProject ?? app.project ?? null}
+          appId={app.id}
+          appRelease={app.release}
+          initialFile={fileFromParts({
+            title: app.title,
+            html: app.html,
+            server: app.server,
+            steps: app.steps?.length ? app.steps : extractSteps(app.html),
+            aiLimit: app.aiLimit,
+          })}
+          preview={(parsed) => (
+            <Frame
+              key={parsed.title + parsed.html.length + JSON.stringify(parsed.steps).length}
+              scope={app}
+              initial={app.state}
+              html={writeAppFile(parsed)}
+              server={parsed.server.trim().length > 0}
+              records={
+                token
+                  ? {
+                      mode: "live",
+                      token,
+                      request,
+                      steps: (parsed.steps as StepDef[]).length
+                        ? (parsed.steps as StepDef[])
+                        : extractSteps(writeAppFile(parsed)),
+                    }
+                  : undefined
+              }
+            />
+          )}
+          onProject={(id) => setAppProject(id)}
+          onReleased={load}
+          onClose={() => setAppCodeOpen(false)}
+        />
+      )}
+      {!finished && !app.accessPlan && !(appCodeOpen && !guest) && (
         <Frame
           key={frame}
           scope={app}

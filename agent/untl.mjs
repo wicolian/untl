@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 
 const text = (description) => ({ type: 'string', minLength: 1, description });
 const count = (description, maximum = 1_000_000_000) => ({
@@ -238,12 +239,42 @@ Object.assign(definitions, {
     { id },
     '/api/agent/apps',
   ],
+  pull: [
+    'Pull the latest .untl.html file of a project. Returns the project, its versions and the file text.',
+    'GET',
+    '',
+    { id },
+    '/api/agent/projects',
+  ],
+  push: [
+    'Push a changed .untl.html file to a project as a new version. Needs an agent token with app drafting turned on. Only the owner can release it.',
+    'POST',
+    '/push',
+    {
+      id,
+      file: {
+        ...text('The complete .untl.html file text, up to 345 KB.'),
+        maxLength: 345000,
+      },
+      message: {
+        ...text('What changed, up to 120 characters.'),
+        maxLength: 120,
+      },
+      name: {
+        ...text('Agent name shown in history, up to 32 characters.'),
+        maxLength: 32,
+      },
+    },
+    '/api/agent/projects',
+  ],
 });
 const appTools = new Set([
   'untl_draft',
   'untl_draft_read',
   'untl_apps',
   'untl_app_results',
+  'untl_pull',
+  'untl_push',
 ]);
 // This mode uses a separate short-lived bearer. No owner approval tool exists.
 Object.assign(definitions, {
@@ -264,7 +295,7 @@ function jobRecipe(plan) {
       'request_stop', 'owner_stop'],
   };
 }
-const optionalFields = new Set(['matched', 'selection', 'requestId']);
+const optionalFields = new Set(['matched', 'selection', 'requestId', 'name']);
 const tools = Object.entries(definitions).map(
   ([action, [description, method, , properties]]) => ({
     name: 'untl_' + action,
@@ -748,6 +779,35 @@ async function main([action, raw, ...rest]) {
       studio: raw === '--studio',
       job: raw === '--job',
     });
+  }
+  if (action === 'pull' && raw !== undefined && !rest.length) {
+    const tool = tools.find((t) => t.name === 'untl_pull');
+    const out = JSON.parse(await execute(tool, { id: raw }));
+    process.stdout.write(out.file);
+    return;
+  }
+  if (action === 'push' && raw !== undefined) {
+    let file = '';
+    let message = '';
+    let name = process.env.UNTL_AGENT_NAME?.trim() || '';
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '-m' || rest[i] === '--message') message = rest[++i] || '';
+      else if (rest[i] === '--name') name = rest[++i] || '';
+      else if (!file) file = rest[i];
+      else throw new InputError('Use push PROJECT file.untl.html -m "message".');
+    }
+    if (!file || !message)
+      throw new InputError('Use push PROJECT file.untl.html -m "message".');
+    const tool = tools.find((t) => t.name === 'untl_push');
+    const content = readFileSync(file, 'utf8');
+    const out = await execute(tool, {
+      id: raw,
+      file: content,
+      message,
+      ...(name ? { name } : {}),
+    });
+    console.log(out);
+    return;
   }
   const waiting = action === 'wait';
   const tool = tools.find(

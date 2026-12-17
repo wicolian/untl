@@ -1,0 +1,905 @@
+//! Projects: a line of versions of one `.untl.html` file, restore, import,
+//! release to a running app, a git bundle, and agent pull and push.
+use crate::{
+    api::{Error, Outcome, owner},
+    appfile,
+    db::Database,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+pub const MAX_VERSIONS: i64 = 60;
+pub const MAX_PROJECT_BYTES: i64 = 2_000_000;
+pub const MAX_MESSAGE: usize = 120;
+
+pub fn init(conn: &Connection) -> Outcome<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS projects(
+            id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),
+            title TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+            bytes INTEGER NOT NULL DEFAULT 0, app TEXT, release INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS project_versions(
+            project TEXT NOT NULL, n INTEGER NOT NULL, id TEXT NOT NULL,
+            parent TEXT NOT NULL, message TEXT NOT NULL, author TEXT NOT NULL,
+            at INTEGER NOT NULL, size INTEGER NOT NULL, released INTEGER NOT NULL DEFAULT 0,
+            file TEXT NOT NULL, PRIMARY KEY(project,n));
+        CREATE INDEX IF NOT EXISTS project_by_owner ON projects(owner,updated);",
+    )?;
+    add_column(conn, "custom_apps", "release", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(conn, "custom_apps", "project", "TEXT")?;
+    Ok(())
+}
+
+fn add_column(conn: &Connection, table: &str, name: &str, kind: &str) -> Outcome<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !names.iter().any(|n| n == name) {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind};"))?;
+    }
+    Ok(())
+}
+
+pub fn routes() -> Router<Database> {
+    Router::new()
+        .route("/api/projects", get(list).post(create))
+        .route("/api/projects/{id}", get(show))
+        .route("/api/projects/{id}/versions", post(add))
+        .route("/api/projects/{id}/versions/{n}", get(version_file))
+        .route("/api/projects/{id}/restore", post(restore))
+        .route("/api/projects/{id}/import", post(import))
+        .route("/api/projects/{id}/repo.bundle", get(bundle))
+        .route("/api/apps/{id}/release", post(release_app))
+        .route("/api/agent/projects/{id}", get(agent_pull))
+        .route("/api/agent/projects/{id}/push", post(agent_push))
+}
+
+fn clean_message(text: &str, fallback: &str) -> Outcome<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(fallback.to_owned());
+    }
+    if text.chars().count() > MAX_MESSAGE {
+        return Err(Error::bad("Keep the version message to 120 characters."));
+    }
+    Ok(text.to_owned())
+}
+
+fn clean_author(author: &str) -> String {
+    match author.trim() {
+        "Nexus" => "Nexus".into(),
+        "You" | "" => "You".into(),
+        other => {
+            let name: String = other.chars().take(40).collect();
+            if let Some(rest) = name.strip_prefix("Agent") {
+                let rest = rest.trim();
+                if rest.is_empty() {
+                    "Agent".into()
+                } else {
+                    format!("Agent {}", rest.chars().take(32).collect::<String>())
+                }
+            } else {
+                "You".into()
+            }
+        }
+    }
+}
+
+fn hash_version(parent: &str, file: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(parent.as_bytes());
+    hasher.update(file.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn project_row(conn: &Connection, owner_id: i64, id: &str) -> Outcome<Value> {
+    conn.query_row(
+        "SELECT id,title,created,updated,bytes,app,release FROM projects WHERE id=?1 AND owner=?2",
+        params![id, owner_id],
+        |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "title": r.get::<_, String>(1)?,
+                "created": r.get::<_, i64>(2)?,
+                "updated": r.get::<_, i64>(3)?,
+                "bytes": r.get::<_, i64>(4)?,
+                "app": r.get::<_, Option<String>>(5)?,
+                "release": r.get::<_, i64>(6)?,
+            }))
+        },
+    )
+    .optional()?
+    .ok_or_else(Error::missing)
+}
+
+fn version_rows(conn: &Connection, id: &str) -> Outcome<Vec<Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT n,id,parent,message,author,at,size,released FROM project_versions WHERE project=?1 ORDER BY n ASC",
+    )?;
+    let rows = stmt
+        .query_map([id], |r| {
+            Ok(json!({
+                "n": r.get::<_, i64>(0)?,
+                "id": r.get::<_, String>(1)?,
+                "parent": r.get::<_, String>(2)?,
+                "message": r.get::<_, String>(3)?,
+                "author": r.get::<_, String>(4)?,
+                "at": r.get::<_, i64>(5)?,
+                "size": r.get::<_, i64>(6)?,
+                "released": r.get::<_, i64>(7)? != 0,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+fn insert_version(
+    conn: &Connection,
+    project: &str,
+    file: &str,
+    message: &str,
+    author: &str,
+    now: i64,
+) -> Outcome<Value> {
+    let parts = appfile::parse(file)?;
+    let normalized = appfile::write(&parts);
+    if normalized.len() > appfile::MAX_FILE_BYTES {
+        return Err(Error::bad("The app file is over 345 KB."));
+    }
+    let last: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT n,id FROM project_versions WHERE project=?1 ORDER BY n DESC LIMIT 1",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (n, parent) = match last {
+        Some((n, id)) => (n + 1, id),
+        None => (1, String::new()),
+    };
+    let id = hash_version(&parent, &normalized);
+    let size = normalized.len() as i64;
+    conn.execute(
+        "INSERT INTO project_versions(project,n,id,parent,message,author,at,size,released,file)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9)",
+        params![project, n, id, parent, message, author, now, size, normalized],
+    )?;
+    let mut bytes: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(size),0) FROM project_versions WHERE project=?1",
+        [project],
+        |r| r.get(0),
+    )?;
+    let mut count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM project_versions WHERE project=?1",
+        [project],
+        |r| r.get(0),
+    )?;
+    while count > MAX_VERSIONS || bytes > MAX_PROJECT_BYTES {
+        let oldest: Option<(i64, i64)> = conn
+            .query_row(
+                "SELECT n,size FROM project_versions WHERE project=?1 AND released=0 ORDER BY n ASC LIMIT 1",
+                [project],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((old_n, old_size)) = oldest else {
+            return Err(Error::bad(
+                "This project keeps 60 versions or 2 MB of files. Release or remove an old version first.",
+            ));
+        };
+        conn.execute(
+            "DELETE FROM project_versions WHERE project=?1 AND n=?2",
+            params![project, old_n],
+        )?;
+        bytes -= old_size;
+        count -= 1;
+    }
+    conn.execute(
+        "UPDATE projects SET title=?1,updated=?2,bytes=?3 WHERE id=?4",
+        params![parts.title, now, bytes, project],
+    )?;
+    Ok(json!({
+        "n": n, "id": id, "parent": parent, "message": message, "author": author,
+        "at": now, "size": size, "released": false,
+    }))
+}
+
+fn latest_file(conn: &Connection, project: &str) -> Outcome<(i64, String)> {
+    conn.query_row(
+        "SELECT n,file FROM project_versions WHERE project=?1 ORDER BY n DESC LIMIT 1",
+        [project],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()?
+    .ok_or_else(Error::missing)
+}
+
+fn starter(title: &str) -> String {
+    let safe: String = title
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let html = format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{safe}</title>\n</head>\n<body>\n<h1>{safe}</h1>\n</body>\n</html>"
+    );
+    appfile::write(&appfile::Parts {
+        title: title.to_owned(),
+        html,
+        server: String::new(),
+        steps: json!([]),
+        ai_limit: crate::steps::DEFAULT_AI_LIMIT,
+        theme: None,
+        assistant: None,
+        embed: None,
+    })
+}
+
+fn valid_project_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    author: String,
+}
+
+async fn list(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
+    db.transact(move |conn, _| {
+        let user = owner(conn, &h)?;
+        let mut stmt = conn.prepare(
+            "SELECT p.id,p.title,p.created,p.updated,p.bytes,p.app,p.release,
+                (SELECT COUNT(*) FROM project_versions v WHERE v.project=p.id),
+                (SELECT n FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1),
+                (SELECT message FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1),
+                (SELECT author FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1),
+                (SELECT at FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1)
+             FROM projects p WHERE p.owner=?1 ORDER BY p.updated DESC",
+        )?;
+        let projects = stmt
+            .query_map([user], |r| {
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?,
+                    "title": r.get::<_, String>(1)?,
+                    "created": r.get::<_, i64>(2)?,
+                    "updated": r.get::<_, i64>(3)?,
+                    "bytes": r.get::<_, i64>(4)?,
+                    "app": r.get::<_, Option<String>>(5)?,
+                    "release": r.get::<_, i64>(6)?,
+                    "versions": r.get::<_, i64>(7)?,
+                    "latest": {
+                        "n": r.get::<_, Option<i64>>(8)?,
+                        "message": r.get::<_, Option<String>>(9)?,
+                        "author": r.get::<_, Option<String>>(10)?,
+                        "at": r.get::<_, Option<i64>>(11)?,
+                    },
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Json(json!({"projects": projects})))
+    })
+    .await
+}
+
+async fn create(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(input): Json<Create>,
+) -> Outcome<Json<Value>> {
+    let title = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or("Untitled app")
+        .chars()
+        .take(appfile::MAX_TITLE)
+        .collect::<String>();
+    let file = input.file.unwrap_or_else(|| starter(&title));
+    let message = input.message.unwrap_or_else(|| "Created".into());
+    let author = clean_author(&input.author);
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        let message = clean_message(&message, "Created")?;
+        // Validate before creating the row so a bad file never leaves an empty project.
+        appfile::parse(&file)?;
+        let id = crate::model::token();
+        conn.execute(
+            "INSERT INTO projects(id,owner,title,created,updated) VALUES(?1,?2,?3,?4,?4)",
+            params![id, user, title, now],
+        )?;
+        let version = insert_version(conn, &id, &file, &message, &author, now)?;
+        Ok(Json(json!({
+            "project": project_row(conn, user, &id)?,
+            "version": version,
+        })))
+    })
+    .await
+}
+
+async fn show(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, _| {
+        let user = owner(conn, &h)?;
+        let project = project_row(conn, user, &id)?;
+        let versions = version_rows(conn, &id)?;
+        Ok(Json(json!({"project": project, "versions": versions})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Add {
+    file: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    author: String,
+}
+
+async fn add(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<Add>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        project_row(conn, user, &id)?;
+        let message = clean_message(&input.message, "Saved in Code")?;
+        let author = clean_author(&input.author);
+        let version = insert_version(conn, &id, &input.file, &message, &author, now)?;
+        Ok(Json(json!({"project": project_row(conn, user, &id)?, "version": version})))
+    })
+    .await
+}
+
+async fn version_file(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path((id, n)): Path<(String, i64)>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, _| {
+        let user = owner(conn, &h)?;
+        project_row(conn, user, &id)?;
+        let row = conn
+            .query_row(
+                "SELECT n,id,parent,message,author,at,size,released,file FROM project_versions WHERE project=?1 AND n=?2",
+                params![id, n],
+                |r| {
+                    Ok(json!({
+                        "n": r.get::<_, i64>(0)?,
+                        "id": r.get::<_, String>(1)?,
+                        "parent": r.get::<_, String>(2)?,
+                        "message": r.get::<_, String>(3)?,
+                        "author": r.get::<_, String>(4)?,
+                        "at": r.get::<_, i64>(5)?,
+                        "size": r.get::<_, i64>(6)?,
+                        "released": r.get::<_, i64>(7)? != 0,
+                        "file": r.get::<_, String>(8)?,
+                    }))
+                },
+            )
+            .optional()?
+            .ok_or_else(Error::missing)?;
+        Ok(Json(row))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Restore {
+    n: i64,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+async fn restore(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<Restore>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        project_row(conn, user, &id)?;
+        let file: String = conn
+            .query_row(
+                "SELECT file FROM project_versions WHERE project=?1 AND n=?2",
+                params![id, input.n],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(Error::missing)?;
+        let fallback = format!("Restored version {}", input.n);
+        let message = clean_message(input.message.as_deref().unwrap_or(""), &fallback)?;
+        let version = insert_version(conn, &id, &file, &message, "You", now)?;
+        Ok(Json(json!({"project": project_row(conn, user, &id)?, "version": version})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Import {
+    file: String,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+async fn import(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<Import>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        project_row(conn, user, &id)?;
+        let message = clean_message(input.message.as_deref().unwrap_or(""), "Imported file")?;
+        let version = insert_version(conn, &id, &input.file, &message, "You", now)?;
+        Ok(Json(json!({"project": project_row(conn, user, &id)?, "version": version})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    project: String,
+    version: i64,
+}
+
+fn refusal() -> Error {
+    Error::bad("Close this app and launch the new version.")
+}
+
+async fn release_app(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<Release>,
+) -> Outcome<Json<Value>> {
+    let user = db.transact({
+        let h = h.clone();
+        move |conn, _| owner(conn, &h)
+    }).await?;
+    crate::cloud::sync(&db, user, &id, false).await?;
+    let ident = id.clone();
+    let target = id.clone();
+    let project_id = input.project.clone();
+    let (release, hosted, snapshot_patch, steps, ai_limit) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            project_row(conn, user, &input.project)?;
+            let file: String = conn
+                .query_row(
+                    "SELECT file FROM project_versions WHERE project=?1 AND n=?2",
+                    params![input.project, input.version],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(Error::missing)?;
+            let (_html, snapshot, old_release): (String, String, i64) = conn
+                .query_row(
+                    "SELECT html,snapshot,release FROM custom_apps WHERE id=?1 AND owner=?2 AND closed IS NULL",
+                    params![ident, user],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?
+                .ok_or_else(Error::gone)?;
+            if now >= conn
+                .query_row("SELECT deadline FROM custom_apps WHERE id=?1", [&ident], |r| r.get::<_, i64>(0))?
+            {
+                return Err(Error::gone());
+            }
+            let mut snap: Value = serde_json::from_str(&snapshot)?;
+            if snap["accessPlan"].is_object() {
+                return Err(refusal());
+            }
+            let parts = appfile::parse(&file)?;
+            let old_server = snap["server"].as_str().unwrap_or("").to_owned();
+            if old_server != parts.server && (!old_server.is_empty() || !parts.server.is_empty()) {
+                return Err(refusal());
+            }
+            let steps = parts.steps.clone();
+            let ai_limit = parts.ai_limit;
+            let canonical = file.clone();
+            snap["title"] = json!(parts.title);
+            snap["html"] = json!(canonical);
+            snap["server"] = json!(parts.server);
+            if let Some(theme) = &parts.theme {
+                snap["theme"] = json!(theme);
+            } else {
+                snap.as_object_mut().map(|m| m.remove("theme"));
+            }
+            if let Some(assistant) = &parts.assistant {
+                snap["assistant"] = json!(assistant);
+            } else {
+                snap.as_object_mut().map(|m| m.remove("assistant"));
+            }
+            if let Some(embed) = &parts.embed {
+                snap["embed"] = json!(embed);
+            } else {
+                snap.as_object_mut().map(|m| m.remove("embed"));
+            }
+            let release = old_release + 1;
+            let hosted = crate::cloud::deployment(conn, &ident)?.is_some();
+            let patch = json!({
+                "title": parts.title,
+                "html": canonical,
+                "server": parts.server,
+                "assistant": parts.assistant,
+                "embed": parts.embed,
+                "theme": parts.theme,
+            });
+            let title = parts.title.clone();
+            let html = canonical;
+            if !hosted {
+                conn.execute(
+                    "UPDATE custom_apps SET title=?1,html=?2,snapshot=?3,release=?4 WHERE id=?5",
+                    params![title, html, snap.to_string(), release, ident],
+                )?;
+                crate::live::save_steps(conn, &ident, &steps, ai_limit)?;
+                conn.execute(
+                    "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
+                    params![input.project, input.version],
+                )?;
+                conn.execute(
+                    "UPDATE projects SET app=?1,release=?2,updated=?3 WHERE id=?4",
+                    params![ident, release, now, input.project],
+                )?;
+            }
+            Ok((release, hosted, patch, steps, ai_limit))
+        })
+        .await?;
+    if hosted {
+        crate::cloud::call(json!({
+            "op": "release",
+            "id": target,
+            "snapshot": snapshot_patch,
+            "steps": steps,
+            "aiLimit": ai_limit,
+            "release": release,
+        }))
+        .await?;
+        let version = input.version;
+        let mark_project = project_id.clone();
+        let mark_app = target.clone();
+        db.transact(move |conn, now| {
+            conn.execute(
+                "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
+                params![mark_project, version],
+            )?;
+            conn.execute(
+                "UPDATE projects SET app=?1,release=?2,updated=?3 WHERE id=?4",
+                params![mark_app, release, now, mark_project],
+            )?;
+            Ok(())
+        })
+        .await?;
+    }
+    let reply = db
+        .transact(move |conn, _| {
+            Ok(json!({
+                "release": release,
+                "version": input.version,
+                "project": project_row(conn, user, &project_id)?,
+            }))
+        })
+        .await?;
+    Ok(Json(reply))
+}
+
+// ---------- agent pull and push ----------
+
+fn agent_project(conn: &Connection, owner_id: i64, id: &str) -> Outcome<Value> {
+    project_row(conn, owner_id, id)
+}
+
+async fn agent_pull(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, _| {
+        let user = crate::agent::draft_owner(conn, &h)?;
+        let project = agent_project(conn, user, &id)?;
+        let versions = version_rows(conn, &id)?;
+        let (n, file) = latest_file(conn, &id)?;
+        Ok(Json(json!({
+            "id": id,
+            "project": project,
+            "versions": versions,
+            "version": n,
+            "file": file,
+        })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Push {
+    file: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    name: String,
+}
+
+async fn agent_push(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<Push>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let user = crate::agent::draft_owner(conn, &h)?;
+        project_row(conn, user, &id)?;
+        let message = clean_message(&input.message, "Agent change")?;
+        let name = input
+            .name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+            .take(32)
+            .collect::<String>();
+        let author = if name.trim().is_empty() {
+            "Agent".to_owned()
+        } else {
+            format!("Agent {}", name.trim())
+        };
+        let version = insert_version(conn, &id, &input.file, &message, &author, now)?;
+        Ok(Json(json!({
+            "id": id,
+            "project": project_row(conn, user, &id)?,
+            "version": version,
+        })))
+    })
+    .await
+}
+
+// ---------- git bundle ----------
+
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let out = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY, data);
+    let mut hash = [0u8; 20];
+    hash.copy_from_slice(out.as_ref());
+    hash
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn zlib_stored(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + data.len() / 65535 * 5 + 16);
+    out.push(0x78);
+    out.push(0x01);
+    if data.is_empty() {
+        out.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+    } else {
+        let mut at = 0;
+        while at < data.len() {
+            let end = (at + 65535).min(data.len());
+            let len = (end - at) as u16;
+            let last = end == data.len();
+            out.push(if last { 1 } else { 0 });
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(!len).to_le_bytes());
+            out.extend_from_slice(&data[at..end]);
+            at = end;
+        }
+    }
+    out.extend_from_slice(&adler32(data).to_be_bytes());
+    out
+}
+
+fn git_object(kind: &str, data: &[u8]) -> ([u8; 20], Vec<u8>) {
+    let mut full = format!("{} {}\0", kind, data.len()).into_bytes();
+    full.extend_from_slice(data);
+    (sha1(&full), full)
+}
+
+fn pack_object(out: &mut Vec<u8>, kind: u8, data: &[u8]) {
+    let header = data.iter().position(|&b| b == 0).map_or(0, |at| at + 1);
+    let mut size = data.len() - header;
+    let mut first = ((kind & 7) << 4) | (size & 0x0f) as u8;
+    size >>= 4;
+    if size > 0 {
+        first |= 0x80;
+    }
+    out.push(first);
+    while size > 0 {
+        let mut byte = (size & 0x7f) as u8;
+        size >>= 7;
+        if size > 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+    }
+    out.extend_from_slice(&zlib_stored(&data[header..]));
+}
+
+fn git_author(author: &str, at: i64) -> String {
+    let (name, email) = if let Some(agent) = author.strip_prefix("Agent") {
+        let agent = agent.trim();
+        let name = if agent.is_empty() {
+            "Agent".to_owned()
+        } else {
+            format!("Agent {agent}")
+        };
+        (name, "agent@untl.fyi".to_owned())
+    } else if author == "Nexus" {
+        ("Nexus".to_owned(), "nexus@untl.fyi".to_owned())
+    } else {
+        ("You".to_owned(), "you@untl.fyi".to_owned())
+    };
+    format!("{name} <{email}> {at} +0000")
+}
+
+fn build_bundle(versions: &[(i64, String, String, String, i64, String)]) -> Vec<u8> {
+    // (n, id, message, author, at, file), oldest first.
+    let mut objects: Vec<(u8, Vec<u8>)> = Vec::new();
+    let mut commits: Vec<[u8; 20]> = Vec::new();
+    let mut parent: Option<[u8; 20]> = None;
+    for (_n, _vid, message, author, at, file) in versions {
+        let (blob_sha, blob_full) = git_object("blob", file.as_bytes());
+        let mut tree = Vec::new();
+        tree.extend_from_slice(b"100644 app.untl.html\0");
+        tree.extend_from_slice(&blob_sha);
+        let (tree_sha, tree_full) = git_object("tree", &tree);
+        let mut commit = format!("tree {}\n", hex(&tree_sha));
+        if let Some(parent) = parent {
+            commit.push_str(&format!("parent {}\n", hex(&parent)));
+        }
+        let who = git_author(author, *at);
+        commit.push_str(&format!("author {who}\ncommitter {who}\n\n{message}\n"));
+        let (commit_sha, commit_full) = git_object("commit", commit.as_bytes());
+        objects.push((3, blob_full));
+        objects.push((2, tree_full));
+        objects.push((1, commit_full));
+        parent = Some(commit_sha);
+        commits.push(commit_sha);
+    }
+    let mut pack = Vec::new();
+    pack.extend_from_slice(b"PACK");
+    pack.extend_from_slice(&2u32.to_be_bytes());
+    pack.extend_from_slice(&(objects.len() as u32).to_be_bytes());
+    for (kind, data) in &objects {
+        pack_object(&mut pack, *kind, data);
+    }
+    let pack_hash = sha1(&pack);
+    pack.extend_from_slice(&pack_hash);
+    let mut bundle = Vec::new();
+    bundle.extend_from_slice(b"# v2 git bundle\n");
+    if let Some(head) = commits.last() {
+        let sha = hex(head);
+        bundle.extend_from_slice(format!("{sha} refs/heads/main\n{sha} HEAD\n").as_bytes());
+    }
+    bundle.push(b'\n');
+    bundle.extend_from_slice(&pack);
+    bundle
+}
+
+fn base64(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        out.push(TABLE[(b[0] >> 2) as usize] as char);
+        out.push(TABLE[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b[2] & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+async fn bundle(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Outcome<Response> {
+    let (versions, title) = db
+        .transact(move |conn, _| {
+            let user = owner(conn, &h)?;
+            let project = project_row(conn, user, &id)?;
+            let mut stmt = conn.prepare(
+                "SELECT n,id,message,author,at,file FROM project_versions WHERE project=?1 ORDER BY n ASC",
+            )?;
+            let rows = stmt
+                .query_map([&id], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, String>(5)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((rows, project["title"].as_str().unwrap_or("app").to_owned()))
+        })
+        .await?;
+    let bytes = build_bundle(&versions);
+    let slug: String = title
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let filename = format!("{}.bundle", if slug.is_empty() { "app".into() } else { slug });
+    if crate::cloud::origin().is_some() {
+        // Hosted invocations carry text only, so the bundle travels as base64 JSON.
+        return Ok(Json(json!({
+            "filename": filename,
+            "encoding": "base64",
+            "bundle": base64(&bytes),
+        }))
+        .into_response());
+    }
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/x-git-bundle".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+#[allow(dead_code)]
+fn _valid(id: &str) -> bool {
+    valid_project_id(id)
+}

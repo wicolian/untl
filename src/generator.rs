@@ -58,6 +58,8 @@ SERVER ACTIONS (only when the host explicitly asks for one; the local host never
 - Use a server action ONLY when a rule must be enforced between people: seat allocation or capacity limits, stock counts, one claim per person, quotas or unique sign-ups. Do not use one for quizzes, polls, checklists, calculators, games, trackers, reminders or simple forms that only store entries; build those with `untl.save` as above.
 - When an app has a server action, the HTML uses `await window.untl.run(inputObject)` for every state change and never calls `untl.save`. The action is a pure synchronous function `handle(input,state,data,links)` that returns `{state: nextState, output: outputObject}`; it validates the entire input and returns the unchanged state with a clear error when a rule is broken. Calls are disabled in preview, so render from saved state or empty defaults and never require a server call on load.
 
+THEME AND APP FILE: Use CSS variables with the app colours as fallbacks: var(--untl-accent, #1c5a43), var(--untl-background, #ffffff), var(--untl-surface, #ffffff), var(--untl-text, #1b1a17), var(--untl-radius, 12px), and var(--untl-font, system-ui). Never hard-code a colour that ignores these variables. After the HTML (and after UNTL_STEPS if present), add a line with only UNTL_THEME and then one JSON object with keys accent, background, surface, text (#rrggbb), radius (0 to 24) and font ("system", "serif", "mono" or "rounded").
+
 METADATA (context only — no rows, no secrets):
 "#.to_string();
     format!("{prompt}\n{meta}\n")
@@ -591,6 +593,42 @@ UNTL_STEPS
 [{"name":"sort","label":"Sort the report","kind":"record","auto":true,"instruction":"Read the report. Rate how bad it is and write one short line in English.","input":["place","report"],"output":{"severity":["high","medium","low"],"summary":"text"}},{"name":"overview","label":"Overview","kind":"all","auto":false,"instruction":"Sum up all reports and list the ones that look like repeats.","input":["place","report","sort.severity"],"output":{"overview":"text","repeats":"text"}}]
 "#;
 
+fn split_theme(text: &str) -> (&str, Option<&str>) {
+    let Some((before, rest)) = text.split_once("\nUNTL_THEME") else {
+        return (text, None);
+    };
+    (before.trim_end(), Some(rest.trim()))
+}
+
+fn parse_theme_reply(raw: Option<&str>) -> Option<crate::appfile::Theme> {
+    let text = raw?;
+    let value: Value = serde_json::from_str(text).ok()?;
+    let block = format!(
+        "<!doctype html><html><head><script type=\"application/json\" id=\"untl-app\">{}</script></head><body></body></html>",
+        json!({"untl": 1, "title": "Theme", "theme": value})
+    );
+    crate::appfile::parse(&block).ok().and_then(|p| p.theme)
+}
+
+fn app_file(
+    doc: &str,
+    server: &str,
+    title: &str,
+    steps: &Value,
+    theme: Option<crate::appfile::Theme>,
+) -> String {
+    crate::appfile::write(&crate::appfile::Parts {
+        title: title.to_owned(),
+        html: crate::appfile::strip_blocks(doc),
+        server: server.to_owned(),
+        steps: steps.clone(),
+        ai_limit: crate::steps::DEFAULT_AI_LIMIT,
+        theme,
+        assistant: None,
+        embed: None,
+    })
+}
+
 fn split_steps(text: &str) -> (&str, Option<&str>) {
     let Some((before, rest)) = text.split_once("\nUNTL_STEPS") else {
         return (text, None);
@@ -913,7 +951,9 @@ When you do include a server action: end the HTML section with </html>, then app
             } else {
                 text
             };
-            let (before_steps, steps_raw) = split_steps(doc_text);
+            let (doc_theme, theme_raw) = split_theme(doc_text);
+            let theme = parse_theme_reply(theme_raw);
+            let (before_steps, steps_raw) = split_steps(doc_theme);
             let returned_server = before_steps.contains("\nUNTL_SERVER\n");
             let (doc, server) = match before_steps.split_once("\nUNTL_SERVER\n") {
                 Some((html, source)) => (html.trim_end(), action_source(source)),
@@ -1004,8 +1044,12 @@ When you do include a server action: end the HTML section with </html>, then app
                 "attempts": responses.len()
             });
             if steps.as_array().is_some_and(|a| !a.is_empty()) {
-                result["steps"] = steps;
+                result["steps"] = steps.clone();
             }
+            if let Some(theme) = &theme {
+                result["theme"] = json!(theme);
+            }
+            result["file"] = json!(app_file(doc, server, &title, &steps, theme));
             return Ok(result);
         }
         return Err(Error::bad(
@@ -1159,10 +1203,12 @@ When you do include a server action: end the HTML section with </html>, then app
     } else {
         doc
     };
+    let (doc_with_theme, theme_raw) = split_theme(doc);
+    let theme = parse_theme_reply(theme_raw);
     let (doc_with_steps, steps_raw) = if repair {
-        (doc, None)
+        (doc_with_theme, None)
     } else {
-        split_steps(doc)
+        split_steps(doc_with_theme)
     };
     let (doc, server) = match doc_with_steps.split_once("\nUNTL_SERVER\n") {
         Some((html, source)) if !repair => (html.trim_end(), action_source(source)),
@@ -1198,8 +1244,12 @@ When you do include a server action: end the HTML section with </html>, then app
     });
     let mut result = json!({"html":doc,"server":server,"title":title,"tokens":tokens,"model":data["model"].as_str().unwrap_or(model),"receipt":receipt});
     if steps.as_array().is_some_and(|a| !a.is_empty()) {
-        result["steps"] = steps;
+        result["steps"] = steps.clone();
     }
+    if let Some(theme) = &theme {
+        result["theme"] = json!(theme);
+    }
+    result["file"] = json!(app_file(doc, server, &title, &steps, theme));
     Ok(result)
 }
 

@@ -476,6 +476,7 @@ async fn build(
             draft_id: None,
             steps,
             ai_limit: None,
+            file: None,
         },
     )
     .await

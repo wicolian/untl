@@ -447,6 +447,24 @@ function dynamo(TableName) {
       };
     },
 
+    async release(app, snapshot, steps, aiLimit, release, now) {
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND #closed = :null AND #deadline > :now AND (attribute_not_exists(#r) OR #r = :old)',
+          UpdateExpression: 'SET #snapshot = :snapshot, #r = :release, steps = :steps, aiLimit = :aiLimit',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' },
+          ExpressionAttributeValues: marshall({
+            ':null': null, ':now': now, ':old': (Number(app.release) || 0) - 1,
+            ':snapshot': snapshot, ':release': release, ':steps': steps, ':aiLimit': aiLimit,
+          }),
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
     async livePurge(app) {
       const head = await this.liveHead(app.id);
       if (head) {
