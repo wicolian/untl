@@ -1414,16 +1414,16 @@ async fn agent_draft_request_id_returns_existing_draft_for_same_owner_only() {
     assert_eq!(code, 200, "{replay}");
     assert_eq!(replay["id"], draft_id);
     assert!(replay.get("html").is_none());
-    let (code, replay) = bearer(
+    // The old header path no longer deduplicates; requestId must be in the body.
+    let (code, _) = bearer(
         app,
         &token,
         "/api/agent/apps",
-        json!({"prompt":"Build a poll"}),
+        json!({"prompt":"   "}),
         Some("retry-123"),
     )
     .await;
-    assert_eq!(code, 200, "{replay}");
-    assert_eq!(replay["id"], draft_id);
+    assert_eq!(code, 400);
     let receipts: i64 = fx
         .db
         .transact(|conn, _| {

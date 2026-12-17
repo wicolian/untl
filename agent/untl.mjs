@@ -358,12 +358,7 @@ async function execute(tool, args) {
   const [, method, suffix, , base] = definitions[action];
   const { id, ...fields } = args;
   let payload = fields;
-  let requestId;
-  if (action === 'draft') {
-    requestId = fields.requestId || randomUUID();
-    const { requestId: _ignored, ...rest } = fields;
-    payload = rest;
-  }
+  if (action === 'draft') payload = { ...fields, requestId: fields.requestId || randomUUID() };
   if (action === 'checkpoint' || action === 'usage') {
     const { claimId, eventId, sequence, ...fact } = fields;
     if (action === 'usage') fact.kind = 'usage';
@@ -389,7 +384,6 @@ async function execute(tool, args) {
       headers: {
         Authorization: 'Bearer ' + token,
         Accept: 'application/json',
-        ...(action === 'draft' ? { 'X-Untl-Request-Id': requestId } : {}),
         ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
       },
       body: method === 'POST' ? JSON.stringify(payload) : undefined,

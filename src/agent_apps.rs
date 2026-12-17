@@ -189,14 +189,7 @@ async fn draft(
     let user = db
         .transact(move |conn, _| draft_owner(conn, &headers))
         .await?;
-    let raw_request_id = if input.request_id.trim().is_empty() {
-        h.get("x-untl-request-id")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-    } else {
-        input.request_id.as_str()
-    };
-    let request_id = clean_request_id(raw_request_id)?;
+    let request_id = clean_request_id(&input.request_id)?;
     if !request_id.is_empty() {
         let rid = request_id.clone();
         let existing = db

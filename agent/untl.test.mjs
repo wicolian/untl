@@ -265,10 +265,13 @@ test('studio mode adds app drafting tools without launch or admin tools', async 
       ['GET', '/api/agent/apps/a1/results'],
     ],
   );
-  assert.deepEqual(requests[0][2], {
-    prompt: 'Build a writing timer',
-    selection: [{ id: dataset, fields: ['title'] }],
-  });
+  const firstDraft = requests[0][2];
+  assert.equal(firstDraft.prompt, 'Build a writing timer');
+  assert.deepEqual(firstDraft.selection, [{ id: dataset, fields: ['title'] }]);
+  assert.match(
+    firstDraft.requestId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+  );
   for (const [method, , body] of requests) {
     if (method === 'POST') assert.equal(body.selection.length <= 8, true);
   }
@@ -282,7 +285,7 @@ test('studio mode adds app drafting tools without launch or admin tools', async 
   assert.ok(journalNames.includes('untl_checkpoint'));
 });
 
-test('draft calls send one request id header and keep it out of the body', async (t) => {
+test('draft calls send one request id in the body', async (t) => {
   const previous = process.env;
   process.env = {
     ...previous,
@@ -297,7 +300,7 @@ test('draft calls send one request id header and keep it out of the body', async
     calls.push({
       path: new URL(url).pathname,
       body: JSON.parse(request.body),
-      requestId: request.headers['X-Untl-Request-Id'],
+      headerId: request.headers['X-Untl-Request-Id'],
     });
     return Response.json({ id: 'd1', title: 'Timer' });
   });
@@ -314,12 +317,13 @@ test('draft calls send one request id header and keep it out of the body', async
   assert.equal(replies[2].result.isError, true);
   assert.equal(calls.length, 2);
   assert.match(
-    calls[0].requestId,
+    calls[0].body.requestId,
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   );
-  assert.equal(calls[1].requestId, 'retry-123');
+  assert.equal(calls[1].body.requestId, 'retry-123');
   for (const request of calls) {
     assert.equal(request.path, '/api/agent/apps');
-    assert.deepEqual(request.body, { prompt: 'Build a timer' });
+    assert.equal(request.body.prompt, 'Build a timer');
+    assert.equal(request.headerId, undefined);
   }
 });
