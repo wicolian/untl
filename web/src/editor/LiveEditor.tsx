@@ -466,6 +466,16 @@ export function LiveEditor({
     }
   }
 
+  async function changeEnds(next: number) {
+    const updated = await request<AppRun>(path + "/deadline", {
+      deadline: next,
+    });
+    setApp(updated);
+    setClock(Date.now());
+    setDone(`Ends ${endsLine(updated.deadline)}.`);
+    void refresh?.().catch(() => {});
+  }
+
   async function publishAsNew(n: number) {
     if (!project || !reuse) return;
     try {
@@ -631,6 +641,8 @@ export function LiveEditor({
           autoCopied={published?.copied}
           linkNote={linkNote}
           ends={endsText}
+          deadline={app.deadline}
+          onSaveEnds={assigned ? undefined : changeEnds}
           embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
           access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
           onCloseApp={() => {

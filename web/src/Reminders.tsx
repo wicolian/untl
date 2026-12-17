@@ -3,6 +3,7 @@ import type { Run } from "./types";
 import { api, ApiError } from "./api";
 import { Bell, Copy } from "lucide-react";
 import "./reminders.css";
+import { copyText } from "./clipboard";
 
 type Person = {
   token: string;
@@ -125,7 +126,7 @@ export function Reminders({ run }: { run: Run }) {
   const copy = async (g: Person) => {
     const text = `${g.message} ${window.location.origin}/g/${g.token}`;
     try {
-      await navigator.clipboard.writeText(text);
+      if (!(await copyText(text))) throw new Error("copy failed");
       setCopied(g.token);
       window.setTimeout(() => setCopied(null), 1500);
     } catch {

@@ -1,5 +1,6 @@
 .studio-stage:has(.studio-draft),
-.studio-stage:has(.studio-run) {
+.studio-stage:has(.studio-run),
+.studio-stage-wide {
   width: min(1240px, 100% - 56px);
   margin: 16px auto 52px;
 }
@@ -655,7 +656,8 @@
     min-height: 56px;
   }
   .studio-stage:has(.studio-draft),
-  .studio-stage:has(.studio-run) {
+  .studio-stage:has(.studio-run),
+  .studio-stage-wide {
     width: calc(100% - 28px);
   }
   .studio-head h1 {

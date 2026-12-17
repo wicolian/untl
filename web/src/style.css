@@ -760,6 +760,15 @@ textarea::placeholder {
 .launch {
   margin: 24px 0 0 auto;
 }
+dialog.dialog-fallback[open] {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  z-index: 1000;
+  height: fit-content;
+  max-height: 90dvh;
+  overflow: auto;
+}
 .u-dialog {
   width: min(620px, 100% - 28px);
   color: var(--ink);
@@ -1203,7 +1212,8 @@ textarea::placeholder {
   color: var(--ink);
 }
 @media (min-width: 941px) {
-  .workspace:has(.sidebar.folded) {
+  .workspace:has(.sidebar.folded),
+  .workspace.folded {
     grid-template-columns: 64px minmax(0, 1fr);
   }
   .sidebar.folded {

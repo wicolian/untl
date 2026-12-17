@@ -33,14 +33,7 @@ export function download(name: string, data: unknown) {
 
 // Copy text. Browsers that need a fresh click refuse quietly; the caller then
 // shows a Copy button that works on the next click.
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
+export { copyText } from "../clipboard";
 
 // Remembers, for one page load, which app was just published so its editor
 // opens with the link ready.

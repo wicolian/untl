@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { api } from "./api";
+import { copyText } from "./clipboard";
 
 const message = (e: unknown) =>
   e instanceof Error ? e.message : "Couldn’t save. Please try again.";
@@ -20,8 +21,7 @@ function CopyLine({ value, label }: { value: string; label: string }) {
       type="button"
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(value);
-          setCopied(true);
+          setCopied(await copyText(value));
         } catch {
           setCopied(false);
         }

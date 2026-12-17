@@ -3,6 +3,7 @@ import { Check, Clipboard, ExternalLink, LockKeyhole } from "lucide-react";
 import { api, ApiError } from "./api";
 import type { AppRun } from "./v2types";
 import "./embed.css";
+import { copyText } from "./clipboard";
 
 const studio = "https://app.untl.fyi";
 const runner = "https://run.untl.fyi";
@@ -48,10 +49,9 @@ export function EmbedSnippet({ app }: { app: AppRun }) {
       <button
         className="studio-tool"
         onClick={() =>
-          navigator.clipboard
-            .writeText(snippet)
-            .then(() => set("Copied"))
-            .catch(() => set("Select the code and copy manually."))
+          copyText(snippet).then((ok) =>
+            set(ok ? "Copied" : "Select the code and copy manually."),
+          )
         }
       >
         {feedback === "Copied" ? <Check /> : <Clipboard />}

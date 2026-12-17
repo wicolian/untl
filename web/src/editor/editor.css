@@ -1032,6 +1032,23 @@
   color: var(--quiet);
   font-size: 12px;
 }
+.ed-ends-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ed-ends-edit label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ed-ends-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .ed-pub-done {
   display: flex;
   align-items: center;

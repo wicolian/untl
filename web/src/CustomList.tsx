@@ -7,8 +7,11 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { plural } from "./plural";
-import type { AppSummary } from "./v2types";
+import { resultTables } from "./projection";
+import { hasRecords, loadOwnerRecords } from "./RecordsReport";
+import type { AppRun, AppSummary } from "./v2types";
 import type { Run } from "./types";
+import { copyText } from "./clipboard";
 
 const shortDate = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, {
@@ -43,42 +46,43 @@ export default function CustomList({
   const [links, setLinks] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState("");
   const [copyError, setCopyError] = useState("");
+  const appKey = apps.map((a) => a.id).join(",");
   useEffect(() => {
     let alive = true;
     for (const a of apps) {
-      if (counts[a.id] == null)
-        api<{ count?: number; records?: unknown[] }>(
-          "/api/apps/" + encodeURIComponent(a.id) + "/records",
-        )
-          .then((r) => {
-            if (!alive) return;
-            const n = r.count ?? r.records?.length ?? 0;
-            setCounts((c) => (c[a.id] != null ? c : { ...c, [a.id]: n }));
-          })
-          .catch(() => {});
-      if (links[a.id] === undefined)
-        api<{ token?: string; guestOrigin?: string }>(
-          "/api/apps/" + encodeURIComponent(a.id),
-        )
-          .then((app) => {
-            if (!alive) return;
-            const origin = (app.guestOrigin || window.location.origin).replace(
-              /\/+$/,
-              "",
-            );
-            setLinks((l) => ({
-              ...l,
-              [a.id]: app.token ? origin + "/a/" + app.token : "",
-            }));
-          })
-          .catch(() => {
-            if (alive) setLinks((l) => ({ ...l, [a.id]: "" }));
-          });
+      Promise.all([
+        loadOwnerRecords(a.id).catch(() => null),
+        api<AppRun>("/api/apps/" + encodeURIComponent(a.id)).catch(() => null),
+      ]).then(([data, app]) => {
+        if (!alive) return;
+        if (data && hasRecords(data)) {
+          const n = data.records.length;
+          setCounts((c) => ({ ...c, [a.id]: n }));
+        } else if (app) {
+          const n = resultTables(app.state).reduce(
+            (sum, table) => sum + table.rows.length,
+            0,
+          );
+          setCounts((c) => ({ ...c, [a.id]: n }));
+        }
+        if (app) {
+          const origin = (app.guestOrigin || window.location.origin).replace(
+            /\/+$/,
+            "",
+          );
+          setLinks((l) => ({
+            ...l,
+            [a.id]: app.token ? origin + "/a/" + app.token : "",
+          }));
+        }
+      });
     }
     return () => {
       alive = false;
     };
-  }, [apps, counts, links]);
+    // Fetch once for each set of app ids; typing in search does not refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appKey]);
   const rows = useMemo<Row[]>(() => {
     const guided: Row[] = runs.map((r) => ({
       id: r.id,
@@ -114,7 +118,7 @@ export default function CustomList({
       return;
     }
     try {
-      await navigator.clipboard.writeText(url);
+      if (!(await copyText(url))) throw new Error("copy failed");
       setCopied(appId);
       setTimeout(() => setCopied((c) => (c === appId ? "" : c)), 1800);
     } catch {

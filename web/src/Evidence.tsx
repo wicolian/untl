@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import "./evidence.css";
+import { parseLocalInput } from "./time";
 
 type Scan = {
   id: string; source: string; observed: string; observedAt: number; uncertainty: number;
@@ -27,7 +28,7 @@ const STATUS: Record<string, string> = {
 };
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const localInput = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-const toMs = (value: string) => (value ? new Date(value).getTime() : 0);
+const toMs = (value: string) => (value ? parseLocalInput(value) : 0);
 const cents = (value: string) => Math.round(Number(value) * 100);
 
 function TermsFields({ value, change, note }: { value: Draft; change: (next: Draft) => void; note?: boolean }) {

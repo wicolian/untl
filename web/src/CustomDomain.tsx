@@ -4,6 +4,7 @@ import { api } from "./api";
 import { hostOrigin } from "./Embed";
 import type { AppRun } from "./v2types";
 import "./domain.css";
+import { copyText } from "./clipboard";
 
 export function siteOrigin(raw: string) {
   const value = raw.trim().toLowerCase();
@@ -35,7 +36,7 @@ function RecordLine({ label, value }: { label: string; value: string }) {
         aria-label={"Copy " + label}
         onClick={async () => {
           try {
-            await navigator.clipboard.writeText(value);
+            if (!(await copyText(value))) throw new Error("copy failed");
             show("Copied");
           } catch {
             show("Select and copy the value.");

@@ -10,6 +10,8 @@ import {
 import type { Manifest, Source } from "./types";
 import { parseManifest } from "./manifest";
 import "./workflow.css";
+import { parseLocalInput } from "./time";
+import { copyText } from "./clipboard";
 
 type View = "flow" | "blocks" | "json";
 type NodeId = "source" | "assign" | "gather" | "expiry" | "results";
@@ -30,7 +32,7 @@ function isoDate(ms: number): string {
 }
 
 function fromIso(value: string): number {
-  const t = new Date(value).getTime();
+  const t = parseLocalInput(value);
   return Number.isFinite(t) ? t : 0;
 }
 
@@ -153,7 +155,7 @@ export default function Workflow({
 
   async function copyJson() {
     try {
-      await navigator.clipboard.writeText(serialized);
+      if (!(await copyText(serialized))) throw new Error("copy failed");
       setCopyNote("Copied manifest JSON.");
     } catch {
       setCopyNote("Copy unavailable. Select the text in the JSON tab instead.");

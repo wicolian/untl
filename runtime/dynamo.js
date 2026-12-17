@@ -135,6 +135,52 @@ function dynamo(TableName) {
       }
     },
 
+    async deadline(app, at, now) {
+      const expiry = Math.ceil(at / 1000);
+      const purgeAt = expiry + 30 * 86400;
+      const writes = [{
+        Update: {
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: 'SET #deadline = :deadline, purgeAt = :purgeAt',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall({ ':now': now, ':deadline': at, ':purgeAt': purgeAt }),
+        },
+      }];
+      if (await get('recs:' + app.id)) writes.push({
+        Update: {
+          TableName, Key: key('recs:' + app.id),
+          ConditionExpression: 'attribute_exists(id)',
+          UpdateExpression: 'SET purgeAt = :purgeAt',
+          ExpressionAttributeValues: marshall({ ':purgeAt': purgeAt }),
+        },
+      });
+      const page = pageKey(app);
+      if (await get(page)) writes.push({
+        Update: {
+          TableName, Key: key(page),
+          ConditionExpression: 'attribute_exists(id)',
+          UpdateExpression: 'SET purgeAt = :purgeAt',
+          ExpressionAttributeValues: marshall({ ':purgeAt': purgeAt }),
+        },
+      });
+      if (await get(app.grant)) writes.push({
+        Update: {
+          TableName, Key: key(app.grant),
+          ConditionExpression: 'attribute_exists(id)',
+          UpdateExpression: 'SET purgeAt = :expiry',
+          ExpressionAttributeValues: marshall({ ':expiry': expiry }),
+        },
+      });
+      try {
+        await transact(writes);
+        return true;
+      } catch (error) {
+        if (conditional(error) || (cancelled(error) && reason(error, 0))) return false;
+        throw error;
+      }
+    },
+
     async purge(app) {
       await this.livePurge(app);
       // Keep only expiry and revision metadata for retry safety until TTL.

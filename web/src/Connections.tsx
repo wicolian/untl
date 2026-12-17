@@ -31,6 +31,7 @@ import { api } from "./api";
 import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
 import "./connections.css";
 import ProductViews from "./ProductViews";
+import { closeDialog, openDialog } from "./dialog";
 
 type Cell = string | number | boolean | null;
 type Source = "genie" | "snowflake" | "sheets" | "csv" | "json";
@@ -1190,9 +1191,9 @@ function Dialog({
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current;
-    if (d && !d.open) d.showModal();
+    if (d && !d.open) openDialog(d);
     return () => {
-      if (d?.open) d.close();
+      if (d?.open) closeDialog(d);
     };
   }, []);
   return (

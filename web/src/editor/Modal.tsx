@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { closeDialog, openDialog } from "../dialog";
 
 export function Modal({
   busy,
@@ -20,10 +21,10 @@ export function Modal({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    d.showModal();
+    openDialog(d);
     return () => {
       try {
-        d.close();
+        closeDialog(d);
       } catch {
         // The dialog may already be detached from the page.
       }

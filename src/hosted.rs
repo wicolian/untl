@@ -60,24 +60,24 @@ pub async fn retire() -> Result<(), Box<dyn std::error::Error>> {
             let owner = db
                 .transact(move |c, now| {
                     let row = c
-                    .query_row(
-                        "SELECT a.owner,d.retired FROM custom_apps a JOIN deployments d USING(id)
-              WHERE a.id=?1 AND a.deadline=?2 AND a.deadline<=?3",
-                        rusqlite::params![id, job.deadline, now],
-                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
-                    )
-                    .optional()?;
-                    if row.is_none() && crate::apps::retention::was_removed(c, &id, job.deadline)? {
-                        return Ok(None);
+                        .query_row(
+                            "SELECT a.owner,d.retired,a.deadline FROM custom_apps a JOIN deployments d USING(id)
+              WHERE a.id=?1",
+                            rusqlite::params![id],
+                            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, i64>(2)?)),
+                        )
+                        .optional()?;
+                    match row {
+                        Some((_, _, deadline)) if deadline != job.deadline || deadline > now => Ok(None),
+                        Some((owner, retired, _)) => Ok((!retired).then_some(owner)),
+                        None if crate::apps::retention::was_removed(c, &id, job.deadline)? => Ok(None),
+                        None => Err(crate::api::Error::missing()),
                     }
-                    row.map(Some).ok_or_else(crate::api::Error::missing)
                 })
                 .await
                 .map_err(|_| "No matching expired app")?;
-            if let Some(owner) = owner
-                && !owner.1
-            {
-                crate::cloud::sync(&db, owner.0, &job.id, true)
+            if let Some(owner) = owner {
+                crate::cloud::sync(&db, owner, &job.id, true)
                     .await
                     .map_err(|_| "Could not archive app")?;
             }
@@ -155,6 +155,12 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     // never from a client-supplied ID or a future scheduler event.
     let mut retirement = None;
     if status < 300 && input.method == "POST" {
+        let deadline_id = input
+            .path
+            .strip_prefix("/api/apps/")
+            .and_then(|rest| rest.strip_suffix("/deadline"))
+            .filter(|id| id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+            .map(str::to_owned);
         let app_id = match input.path.as_str() {
             "/api/apps" => serde_json::from_str::<serde_json::Value>(&body)?["id"]
                 .as_str()
@@ -170,7 +176,7 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
                     None
                 }
             }
-            _ => None,
+            _ => deadline_id,
         };
         if let Some(id) = app_id {
             retirement=db.transact(move|c,_|{

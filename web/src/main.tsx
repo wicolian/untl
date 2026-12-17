@@ -62,6 +62,9 @@ import ScreenBoundary, {
   trackTypedText,
 } from "./ScreenBoundary";
 import type { WorkspaceData, ProviderConfig, AppRun, Receipt } from "./v2types";
+import { parseLocalInput } from "./time";
+import { copyText } from "./clipboard";
+import { closeDialog, openDialog } from "./dialog";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
 const RetentionSettings = lazy(() =>
@@ -174,10 +177,10 @@ function Dialog({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    d.showModal();
+    openDialog(d);
     return () => {
       try {
-        d.close();
+        closeDialog(d);
       } catch {
         // The dialog may already be detached from the page.
       }
@@ -248,10 +251,9 @@ function AccountId({ close }: { close: () => void }) {
         className="u-primary"
         disabled={!value}
         onClick={() =>
-          navigator.clipboard
-            .writeText(value)
-            .then(() => done(true))
-            .catch(() => fail("Select the ID and copy it manually."))
+          copyText(value).then((ok) =>
+            ok ? done(true) : fail("Select the ID and copy it manually."),
+          )
         }
       >
         {copied ? "Copied" : "Copy Account ID"}
@@ -683,7 +685,7 @@ function Workspace({
       </main>
     );
   return (
-    <div className="workspace">
+    <div className={"workspace" + (folded ? " folded" : "")}>
       {identity && <AccountId close={() => showIdentity(false)} />}
       {menu && (
         <button
@@ -1178,7 +1180,7 @@ function Workspace({
                     onChange={(e) =>
                       setPlan({
                         ...plan,
-                        deadline: +new Date(e.target.value) || 0,
+                        deadline: parseLocalInput(e.target.value) || 0,
                       })
                     }
                   />

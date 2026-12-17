@@ -38,6 +38,13 @@ function memoryStore() {
     },
     resolve(grant) { return grants.get(grant); },
     read(id) { return apps.get(id); },
+    deadline(app, at, now) {
+      const current = apps.get(app.id);
+      if (!current || current.grant !== app.grant || current.closedAt !== null ||
+          current.deadline <= now) return false;
+      apps.set(app.id, { ...current, deadline: at });
+      return true;
+    },
     close(id, at) {
       const { grant, snapshot, ...app } = apps.get(id);
       app.closedAt ??= at;

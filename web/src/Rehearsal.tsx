@@ -20,6 +20,7 @@ import type {
 } from "./v2types";
 import type { AccessPlan } from "./Assignments";
 import "./rehearsal.css";
+import { closeDialog, openDialog } from "./dialog";
 
 export type Candidate = {
   retentionDays?: number;
@@ -145,8 +146,8 @@ export default function Rehearsal({
   };
   useEffect(() => {
     const el = dialog.current!;
-    el.showModal();
-    return () => el.close();
+    openDialog(el);
+    return () => closeDialog(el);
   }, []);
   useEffect(() => {
     let current = true;

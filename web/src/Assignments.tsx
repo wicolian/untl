@@ -24,6 +24,8 @@ import type {
   WorkspaceData,
 } from "./v2types";
 import "./assignments.css";
+import { parseLocalInput } from "./time";
+import { copyText } from "./clipboard";
 
 type Assignment = {
   member: string;
@@ -139,7 +141,8 @@ function EndTime({
   now: number;
 }) {
   const valid =
-    value === null || (+new Date(value) > now && +new Date(value) <= deadline);
+    value === null ||
+    (parseLocalInput(value) > now && parseLocalInput(value) <= deadline);
   return (
     <div>
       <div className="assign-row">
@@ -439,7 +442,7 @@ export function AccessEditor({
       assignments: people.map(({ until, label, ...rest }) => ({
         ...rest,
         label: label.trim(),
-        deadline: until === null ? deadline : +new Date(until),
+        deadline: until === null ? deadline : parseLocalInput(until),
       })),
     }),
     [people, sourceId, deadline],
@@ -761,7 +764,7 @@ function ParticipantLink({ id }: { id: string }) {
   }, [status]);
   async function copy() {
     try {
-      await navigator.clipboard.writeText(url);
+      if (!(await copyText(url))) throw new Error("copy failed");
       setStatus("Copied");
     } catch {
       setStatus("Select the link and copy it manually.");
@@ -873,7 +876,7 @@ function ChangeAccess({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
-  const deadline = until === null ? app.deadline : +new Date(until);
+  const deadline = until === null ? app.deadline : parseLocalInput(until);
   const problem = !memberId.test(member)
     ? "Use all 64 characters, with digits and lowercase a to f only."
     : reassign && member === slot.member

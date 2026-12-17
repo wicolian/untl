@@ -3,6 +3,7 @@ import { Archive, CalendarClock, Download, Trash2, X } from "lucide-react";
 import { api } from "./api";
 import type { AppRun } from "./v2types";
 import "./retention.css";
+import { openDialog } from "./dialog";
 
 export function period(days?: number) {
   return days
@@ -26,7 +27,7 @@ function Frame({
       className="u-dialog retention"
       aria-label={title}
       ref={(node) => {
-        if (node && !node.open) node.showModal();
+        if (node && !node.open) openDialog(node);
       }}
       onCancel={(event) => {
         event.preventDefault();

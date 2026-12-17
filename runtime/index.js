@@ -474,6 +474,27 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(await store.create(app), 409, 'App or grant already exists.');
       return { id: app.id, version: 0 };
     }
+    if (event.op === 'deadline') {
+      check(hex(event.id) && epoch(event.deadline), 400, 'Invalid end time.');
+      const app = await store.read(event.id);
+      check(app, 404, 'App not found.');
+      const now = clock();
+      check(app.closedAt === null && app.deadline > now, 410, 'This app has closed.');
+      check(event.deadline > now, 400, 'Choose an end time in the future.');
+      check(event.deadline <= now + 365 * 86400000, 400, 'Choose an end time within 365 days.');
+      let snapshot = {};
+      try { snapshot = JSON.parse(app.snapshot) || {}; } catch { snapshot = {}; }
+      if (snapshot.accessPlan) {
+        let archive = {};
+        try { archive = JSON.parse(app.state) || {}; } catch { archive = {}; }
+        const latest = (archive.assignments || []).reduce((end, slot) =>
+          !slot.revoked && Number.isSafeInteger(slot.deadline) ? Math.max(end, slot.deadline) : end, 0);
+        check(event.deadline >= latest, 400, "Choose an end time after every person's access ends.");
+      }
+      const updated = await store.deadline(app, event.deadline, now);
+      check(updated, 409, 'This app was updated already. Reload.');
+      return ownerResult(await store.read(app.id), event.withSaves === true);
+    }
     check(['read', 'close', 'participant', 'access', 'domain', 'purge'].includes(event.op) && hex(event.id));
     if (event.op === 'participant') {
       check(identity(event.member) && ['read', 'status', 'save', 'action', 'embed'].includes(event.method));
@@ -740,7 +761,12 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       }
       return response;
     }
-    if (subpath === 'status') return json(200, { closed: false, version: app.version, ...(app.release ? { release: app.release } : {}) });
+    if (subpath === 'status') {
+      const withDeadline = new URLSearchParams(event.rawQueryString || '').has('deadline');
+      return json(200, { closed: false, version: app.version,
+        ...(withDeadline ? { deadline: app.deadline } : {}),
+        ...(app.release ? { release: app.release } : {}) });
+    }
 
     const { title, html, createdAt, data, links, server } = JSON.parse(app.snapshot);
     const current = JSON.parse(app.state);

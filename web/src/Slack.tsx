@@ -5,6 +5,7 @@ import Scope from "./Scope";
 import type { Selection, SlackPairing, WorkspaceData } from "./v2types";
 import "./slack.css";
 import manifest from "../../slack/manifest.json?raw";
+import { copyText } from "./clipboard";
 
 const setupLink =
   "https://api.slack.com/apps?new_app=1&manifest_json=" +
@@ -155,13 +156,14 @@ export default function Slack({
             <button
               className="studio-tool"
               onClick={() =>
-                navigator.clipboard
-                  .writeText(command)
-                  .then(() => {
-                    copy(true);
-                    setTimeout(() => copy(false), 1800);
-                  })
-                  .catch(() => fail("Select the command and copy it by hand."))
+                copyText(command).then((ok) => {
+                  if (!ok) {
+                    fail("Select the command and copy it by hand.");
+                    return;
+                  }
+                  copy(true);
+                  setTimeout(() => copy(false), 1800);
+                })
               }
             >
               {copied ? <Check /> : <Clipboard />}
