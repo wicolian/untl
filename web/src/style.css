@@ -544,8 +544,8 @@ textarea::placeholder {
     box-shadow 0.2s,
     border-color 0.2s;
 }
-.compose:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+.compose:has(textarea:focus-visible) {
+  border-color: var(--focus);
   box-shadow:
     0 0 0 4px var(--tint),
     0 5px 24px -6px #2244ff16;
@@ -560,10 +560,9 @@ textarea::placeholder {
   min-height: 86px;
   padding: 4px 6px;
 }
+/* The box around it shows the focus. */
 .compose textarea:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: 8px;
+  outline: 0;
 }
 .tools .sourceBtn,
 .ai {

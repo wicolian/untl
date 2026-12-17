@@ -42,8 +42,19 @@
 .ai-steps-list strong {
   font-size: 13px;
 }
-.ai-steps-list span {
-  color: var(--muted, #65625a);
+.ai-steps-list summary {
+  width: fit-content;
+  padding: 2px 0;
+  color: var(--quiet);
+  cursor: pointer;
+}
+.ai-steps-list details p {
+  margin: 2px 0;
+  font-size: 12px;
+}
+.launch-title {
+  display: block;
+  margin-bottom: 12px;
 }
 .ai-limit {
   display: grid;

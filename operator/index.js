@@ -1041,7 +1041,7 @@ async function route(event) {
   if (!demo && host !== "app.untl.fyi") return error(404, "Unknown workspace.");
   if (
     !["POST", "GET"].includes(method) ||
-    !/^\/api\/[a-zA-Z0-9/_-]+$/.test(route) ||
+    !/^\/api\/(?:[a-zA-Z0-9/_-]+|projects\/[a-zA-Z0-9_-]+\/repo\.bundle)$/.test(route) ||
     (route.startsWith("/api/slack") &&
       !pilot &&
       (demo || !["/api/slack/pair", "/api/slack/unlink"].includes(route)))
