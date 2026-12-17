@@ -113,3 +113,15 @@ Open a closed app you own. The results page shows one closed line, **Record a de
 Open a closed app and choose **Run again**. Studio keeps the title, code, attached fields, audience and end time length from last time and shows a count such as "8 settings kept, 1 to check". Only what changed or needs a decision is listed. Each launch makes a new guest link and fresh access grants, and the app starts with empty results.
 
 After you have run the same job title twice and both runs are closed, the Apps page offers one line: "You ran Team poll 2 times, about every 7 days." with a **Plan the next one** button. Save a plan with a next date and a limit, and cancel it at any time. A plan keeps only the field and person counts from the closed app, and it is removed with the app. It never starts a run by itself: on the date it shows as ready on the Apps page, and you choose Run again.
+
+## Read-only checks after a build
+
+Run `UNTL_COOKIE=... node scripts/checks.mjs draft.json [--escalate]` against a local server. Three read-only investigators run side by side (data map, tool contract, saved data), each with only its own context and no write right. Deterministic checks run first; a low-cost Nexus Auto call is used only for unresolved items and receives field names and counts only, never rows, names, emails or member IDs. The report keeps the draft reference hash and marks every proposal awaiting owner approval; nothing is applied. It stays off the default build path because it was slower than one single check on the same five synthetic apps: parallel 5,341 ms and 1,773 tokens, single 5,218 ms and 1,967 tokens, both $0.0011 (10 Nexus Auto calls, local server).
+
+| App | Parallel ms | Single ms | Parallel tokens | Single tokens | Parallel cost USD | Single cost USD |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1009 | 1108 | 355 | 376 | 0.0002 | 0.0002 |
+| 2 | 1020 | 1190 | 374 | 408 | 0.0002 | 0.0003 |
+| 3 | 1244 | 841 | 378 | 414 | 0.0002 | 0.0003 |
+| 4 | 1001 | 1023 | 352 | 381 | 0.0002 | 0.0002 |
+| 5 | 1067 | 1056 | 314 | 388 | 0.0002 | 0.0002 |
