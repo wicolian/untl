@@ -170,10 +170,7 @@ export type JobPlan = {
   id: string;
   appId: string;
   title: string;
-  scope: {
-    selection: Selection[];
-    accessPlan?: import("./Assignments").AccessPlan;
-  };
+  scope: { fields: number; people: number };
   nextAt: number;
   intervalDays: number;
   remaining: number;

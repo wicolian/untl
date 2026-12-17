@@ -1818,8 +1818,16 @@ async fn recurring_plans_need_two_closed_runs_belong_to_owner_and_never_run_by_t
     let a = &fx.app;
     let owner = signup(a, "planner").await;
     let other = signup(a, "stranger").await;
+    let ds = ok(
+        a,
+        &owner,
+        "/api/datasets",
+        json!({"name":"stock","description":"","provider":"csv","origin":"",
+            "key":"sku","fields":["sku","qty"],"rows":[{"sku":"A","qty":1}]}),
+    )
+    .await;
     let launch = |title: &str| {
-        json!({"selection":[],"deadline":now()+60000,
+        json!({"selection":[{"id":ds["id"],"fields":["sku","qty"]}],"deadline":now()+60000,
             "html":"<!doctype html><html><body></body></html>\n","title":title})
     };
     let first = ok(a, &owner, "/api/apps", launch("Weekly stock count")).await;
@@ -1841,7 +1849,7 @@ async fn recurring_plans_need_two_closed_runs_belong_to_owner_and_never_run_by_t
             .0,
         409
     );
-    ok(a, &owner, &format!("/api/apps/{second_id}/close"), json!({})).await;
+    let closed = ok(a, &owner, &format!("/api/apps/{second_id}/close"), json!({})).await;
     // Another owner cannot plan from this app or see its plans.
     assert_eq!(
         call(a, &other, "/api/plans", json!({"appId":second_id,"nextAt":now()+86400000,"intervalDays":7,"limit":3}))
@@ -1869,7 +1877,18 @@ async fn recurring_plans_need_two_closed_runs_belong_to_owner_and_never_run_by_t
     assert_eq!(plan["status"], "planned");
     assert_eq!(plan["title"], "Weekly stock count");
     assert_eq!(plan["remaining"], 2);
-    assert_eq!(plan["scope"]["selection"], json!([]));
+    assert_eq!(plan["scope"], json!({"fields":2,"people":0}));
+    let scope_id = plan_id.clone();
+    let stored_scope: String = fx
+        .db
+        .transact(move |conn, _| {
+            conn.query_row("SELECT scope FROM job_plans WHERE id=?", [&scope_id], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert!(!stored_scope.contains("member"));
+    assert!(!stored_scope.contains("sku"));
     let context = ok(a, &owner, "/api/context", Value::Null).await;
     assert_eq!(context["plans"][0]["id"], plan_id);
     assert_eq!(context["plans"][0]["status"], "planned");
@@ -1930,6 +1949,29 @@ async fn recurring_plans_need_two_closed_runs_belong_to_owner_and_never_run_by_t
             .0,
         409
     );
+    // Deleting the app removes its plans with it.
+    ok(
+        a,
+        &owner,
+        &format!("/api/apps/{second_id}/delete"),
+        json!({"version": closed["version"], "confirm": "DELETE"}),
+    )
+    .await;
+    let context = ok(a, &owner, "/api/context", Value::Null).await;
+    assert_eq!(context["plans"], json!([]));
+    let left: i64 = fx
+        .db
+        .transact(move |conn, _| {
+            conn.query_row(
+                "SELECT count(*) FROM job_plans WHERE id=?",
+                [&plan_id],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }
 
 #[tokio::test]

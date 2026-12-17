@@ -18,11 +18,8 @@ const local = (ms: number) =>
 const key = (title: string) => title.trim().toLowerCase();
 
 function scopeText(scope: JobPlan["scope"]) {
-  const fields = (scope?.selection ?? []).reduce(
-    (total, item) => total + (item.fields?.length ?? 0),
-    0,
-  );
-  const people = scope?.accessPlan?.assignments?.length ?? 0;
+  const fields = scope?.fields ?? 0;
+  const people = scope?.people ?? 0;
   const parts = [people ? plural(people, "person", "people") : "shared link"];
   if (fields) parts.push(plural(fields, "field"));
   return parts.join(", ");
@@ -142,8 +139,9 @@ export default function Recurring({
     setBusy("run" + plan.id);
     setError("");
     try {
-      await act(plan.id, "advance");
       await again(plan.appId);
+      await api(`/api/plans/${plan.id}/advance`, {});
+      await refresh();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -211,9 +209,8 @@ export default function Recurring({
         <p className="recurring-line">
           <CalendarClock size={14} aria-hidden="true" />
           <span>
-            You ran this {suggestion.count} times, about every{" "}
-            {suggestion.days === 1 ? "day" : suggestion.days + " days"}. Plan
-            the next one?
+            You ran {suggestion.title} {suggestion.count} times, about every{" "}
+            {suggestion.days === 1 ? "day" : suggestion.days + " days"}.
           </span>
           <button
             type="button"

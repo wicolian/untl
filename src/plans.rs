@@ -22,7 +22,8 @@ pub fn init(c: &Connection) -> Outcome<()> {
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS job_plans(
             id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),
-            app TEXT NOT NULL, title TEXT NOT NULL, scope TEXT NOT NULL,
+            app TEXT NOT NULL REFERENCES custom_apps(id) ON DELETE CASCADE,
+            title TEXT NOT NULL, scope TEXT NOT NULL,
             next_at INTEGER NOT NULL, interval_days INTEGER NOT NULL,
             remaining INTEGER NOT NULL, created INTEGER NOT NULL, cancelled INTEGER);
          CREATE INDEX IF NOT EXISTS plans_by_owner ON job_plans(owner, created DESC);",
@@ -104,16 +105,21 @@ struct Create {
     limit: i64,
 }
 
+// Keep only counts. Member IDs, labels and row choices never leave the app.
 fn scope_of(snapshot: &Value) -> Value {
-    let selection = snapshot["reuse"]["selection"]
+    let fields = snapshot["reuse"]["selection"]
         .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let mut scope = json!({"selection": selection});
-    if snapshot["accessPlan"].is_object() {
-        scope["accessPlan"] = snapshot["accessPlan"].clone();
-    }
-    scope
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| item["fields"].as_array().map_or(0, Vec::len))
+                .sum::<usize>()
+        })
+        .unwrap_or(0);
+    let people = snapshot["accessPlan"]["assignments"]
+        .as_array()
+        .map_or(0, Vec::len);
+    json!({"fields": fields, "people": people})
 }
 
 async fn create(State(db): State<Database>, h: HeaderMap, Json(input): Json<Create>) -> Outcome<Json<Value>> {
