@@ -1,0 +1,16 @@
+{
+  "prompts": [
+    { "id": "r01", "group": "poll", "prompt": "Create a poll for the office book club's next book. Show four titles with live counts, a percentage bar for each, let people switch their pick, and show the leading title." },
+    { "id": "r02", "group": "sign-up", "prompt": "Make a sign-up sheet for a Saturday morning yoga class. Collect name, email and whether they need a mat. Show everyone signed up and let people remove their own entry." },
+    { "id": "r03", "group": "checklist", "prompt": "Build a move-out cleaning checklist with six rooms and tasks under each room. Tick tasks as done, show how many are left, and let people add a task." },
+    { "id": "r04", "group": "calculator", "prompt": "Create a savings goal calculator. Enter a target amount, amount already saved and monthly saving. Show months remaining and the date of reaching the goal. Save the last five calculations to compare." },
+    { "id": "r05", "group": "quiz", "prompt": "Make a five question quiz about animals with four choices per question. Show right or wrong after each answer, the running score, and a final result screen with a Play again button." },
+    { "id": "r06", "group": "booking", "prompt": "Build a meeting room booking tool. People enter their name, choose one of three rooms, a date and a start time. Reject overlapping bookings for the same room, list all bookings and allow cancelling one." },
+    { "id": "r07", "group": "tracker", "prompt": "Make a daily reading log. People add a book title and minutes read each day, see a weekly total and a streak count for days read." },
+    { "id": "r08", "group": "game", "prompt": "Create a word scramble game with five words. The player types a guess, gets a hint if wrong, and sees the number of attempts and best score saved." },
+    { "id": "r09", "group": "form with data", "dataset": "staff_shifts", "prompt": "Create a weekend shift planner from the attached staff list. Let each person choose morning, evening or off, show how many people cover each shift and list who is assigned to each." },
+    { "id": "r10", "group": "tamil", "prompt": "ஒரு வகுப்பு நிகழ்வுக்கான பதிவுப் படிவத்தை உருவாக்குங்கள். பெயர், மின்னஞ்சல் மற்றும் ஒரு நாள் அல்லது இரண்டு நாள் விருப்பத்தைச் சேகரித்து, பதிவு செய்தவர்களின் பட்டியலைக் காட்டுங்கள்." },
+    { "id": "r11", "group": "vague", "prompt": "Make a simple helper for my weekend chores." },
+    { "id": "r12", "group": "very long", "prompt": "Build a community garden plot planner. Show a grid of 12 plots, each with a plot number, a person's name and a crop. Let people claim an empty plot with their name and crop, edit the crop on a plot they claimed, and release a plot with confirmation. Show summary tiles for free plots, claimed plots and how many plots grow vegetables. Include a search box that filters plots by name or crop. Save every change in shared state so it survives a reload, show empty and error states, and keep the layout usable on a phone." }
+  ]
+}

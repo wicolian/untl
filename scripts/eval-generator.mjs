@@ -241,6 +241,7 @@ function parseArgs(argv) {
     mode: "normal",
     out: "docs/eval/generator",
     prompts: "",
+    extraPrompts: "",
     only: "",
     concurrency: 4,
     session: "untl-nx-quality",
@@ -261,6 +262,7 @@ function parseArgs(argv) {
     else if (a === "--mode") opts.mode = next();
     else if (a === "--out") opts.out = next();
     else if (a === "--prompts") opts.prompts = next();
+    else if (a === "--extra-prompts") opts.extraPrompts = next();
     else if (a === "--only") opts.only = next();
     else if (a === "--concurrency") opts.concurrency = Math.max(1, Number(next()) || 4);
     else if (a === "--session") opts.session = next();
@@ -270,7 +272,7 @@ function parseArgs(argv) {
     else if (a === "--keep-browser") opts.keepBrowser = true;
     else if (a === "--help" || a === "-h") {
       console.log(
-        "Usage: node scripts/eval-generator.mjs --base URL --out PATH [--mode normal|hosted] [--hosted-base URL] [--prompts FILE] [--only p01,p02] [--concurrency 4] [--session NAME] [--shots DIR] [--force] [--retry-failed]",
+        "Usage: node scripts/eval-generator.mjs --base URL --out PATH [--mode normal|hosted] [--hosted-base URL] [--prompts FILE] [--extra-prompts FILE] [--only p01,p02] [--concurrency 4] [--session NAME] [--shots DIR] [--force] [--retry-failed]",
       );
       process.exit(0);
     } else throw new Error(`Unknown option ${a}`);
@@ -292,6 +294,18 @@ function loadPrompts(file) {
   const list = Array.isArray(raw) ? raw : raw.prompts;
   if (!Array.isArray(list) || !list.length) throw new Error("Prompts file must hold a non-empty array");
   return list;
+}
+
+function loadPromptSets(opts) {
+  const base = loadPrompts(opts.prompts);
+  if (!opts.extraPrompts) return base;
+  const extra = loadPrompts(opts.extraPrompts);
+  const seen = new Set(base.map((p) => p.id));
+  for (const p of extra) {
+    if (seen.has(p.id)) throw new Error(`Duplicate prompt id ${p.id} in --extra-prompts`);
+    seen.add(p.id);
+  }
+  return [...base, ...extra];
 }
 
 async function api(base, path, { cookie, method = "GET", body, timeout = 15000 } = {}) {
@@ -1491,7 +1505,7 @@ async function run(opts) {
       throw new Error("Hosted mode needs a separate normal --base server; never launch on the hosted-instructions server");
     }
   }
-  const prompts = loadPrompts(opts.prompts);
+  const prompts = loadPromptSets(opts);
   const only = opts.only ? new Set(opts.only.split(",").map((s) => s.trim()).filter(Boolean)) : null;
   const selected = only ? prompts.filter((p) => only.has(p.id)) : prompts;
 
@@ -1523,6 +1537,7 @@ async function run(opts) {
         session: opts.session,
         provider: "nexus",
         promptsFile: opts.prompts || "built-in 24",
+        extraPromptsFile: opts.extraPrompts || "",
       },
       startedAt: nowIso(),
       updatedAt: nowIso(),
@@ -1540,6 +1555,7 @@ async function run(opts) {
     viewport: "390x844",
     session: opts.session,
     promptsFile: opts.prompts || "built-in 24",
+    extraPromptsFile: opts.extraPrompts || "",
   };
   doc.prompts = prompts.map((p) => ({ id: p.id, group: p.group, prompt: p.prompt }));
 
