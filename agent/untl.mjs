@@ -268,14 +268,14 @@ Object.assign(definitions, {
     '/api/agent/projects',
   ],
 });
-const appTools = new Set([
+const studioTools = new Set([
   'untl_draft',
   'untl_draft_read',
   'untl_apps',
   'untl_app_results',
-  'untl_pull',
-  'untl_push',
 ]);
+// Projects pull and push need drafting turned on too; they are their own mode.
+const codeTools = new Set(['untl_pull', 'untl_push']);
 // This mode uses a separate short-lived bearer. No owner approval tool exists.
 Object.assign(definitions, {
   job_plan: ['Read this job’s deadline, pending approval and operator receipts.', 'GET', '', {}, '/api/job'],
@@ -612,7 +612,7 @@ async function rpc(line, registered) {
 export async function serve(
   input,
   output,
-  { inbox = false, journal = false, studio = false, job = false } = {},
+  { inbox = false, journal = false, studio = false, code = false, job = false } = {},
 ) {
   const registered = job ? null : journal
     ? tools.filter((t) => journalTools.has(t.name))
@@ -620,7 +620,8 @@ export async function serve(
         (t) =>
           originalTools.has(t.name) ||
           (inbox && inboxTools.has(t.name)) ||
-          (studio && appTools.has(t.name)),
+          ((studio || code) && studioTools.has(t.name)) ||
+          (code && codeTools.has(t.name)),
       );
   for await (const line of createInterface({ input, crlfDelay: Infinity })) {
     const response = await rpc(line, registered);
@@ -770,13 +771,14 @@ async function main([action, raw, ...rest]) {
   if (action === 'mcp') {
     if (
       rest.length ||
-      (raw !== undefined && !['--inbox', '--journal', '--studio', '--job'].includes(raw))
+      (raw !== undefined && !['--inbox', '--journal', '--studio', '--code', '--job'].includes(raw))
     )
-      throw new InputError('Use mcp, mcp --inbox, mcp --journal, mcp --studio or mcp --job.');
+      throw new InputError('Use mcp, mcp --inbox, mcp --journal, mcp --studio, mcp --code or mcp --job.');
     return serve(process.stdin, process.stdout, {
       inbox: raw === '--inbox',
       journal: raw === '--journal',
       studio: raw === '--studio',
+      code: raw === '--code',
       job: raw === '--job',
     });
   }
@@ -815,7 +817,7 @@ async function main([action, raw, ...rest]) {
   );
   if (!tool || rest.length) {
     console.error(
-      'Usage: node agent/untl.mjs mcp [--inbox | --journal | --studio | --job] | watch <stand-in> -- <command> | wait | <command> [JSON or - for stdin]',
+      'Usage: node agent/untl.mjs mcp [--inbox | --journal | --studio | --code | --job] | watch <stand-in> -- <command> | wait | <command> [JSON or - for stdin]',
     );
     for (const [name, [, , , fields]] of Object.entries(definitions))
       console.error(
