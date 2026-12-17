@@ -117,6 +117,9 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::checks::routes())
         .merge(crate::limited::routes())
         .merge(crate::reminders::routes())
+        .merge(crate::forward::routes())
+        .merge(crate::records::routes())
+        .merge(crate::referral::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -583,6 +586,11 @@ async fn submit(
         let mut view = run.guest(i);
         crate::reminders::attach(db, owner, &run, i, time, &mut view)?;
         mark_own_server(&mut view);
+        if run.closed_at.is_some() && own_server() {
+            view["recordOffer"] = json!(crate::records::issue_offer(db, owner, &run.id, i, time)?);
+            view["referralToken"] =
+                json!(crate::referral::issue(db, owner, &run.id, i, time)?);
+        }
         Ok(Json(view))
     })
     .await

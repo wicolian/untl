@@ -70,6 +70,8 @@ const LoadTemplate = lazy(() => import("./LoadTemplate"));
 const Room = lazy(() => import("./Room"));
 const GuestView = lazy(() => import("./Guest"));
 const LimitedView = lazy(() => import("./LimitedView"));
+const RecordView = lazy(() => import("./RecordView"));
+const RecordOwn = lazy(() => import("./RecordOwn"));
 const Workflow = lazy(() => import("./Workflow"));
 const Connections = lazy(() => import("./Connections"));
 const Standins = lazy(() => import("./Standins"));
@@ -1547,12 +1549,40 @@ function Root() {
     </Suspense>
   );
 }
+const query = new URLSearchParams(location.search);
+const referral = query.get("ref");
+if (referral) {
+  let counted = false;
+  try {
+    counted = sessionStorage.getItem("untl-ref-" + referral) === "1";
+    sessionStorage.setItem("untl-ref-" + referral, "1");
+  } catch {
+    counted = false;
+  }
+  if (!counted) {
+    void fetch("/api/referral/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: referral }),
+      credentials: "same-origin",
+    }).catch(() => {});
+  }
+  query.delete("ref");
+  const rest = query.toString();
+  history.replaceState(
+    null,
+    "",
+    location.pathname + (rest ? "?" + rest : "") + location.hash,
+  );
+}
 const embedded = location.pathname.match(/^\/embed\/([a-f0-9]{64})$/)?.[1];
 document.documentElement.dataset.mode = embedded
   ? "light"
   : localStorage.getItem("untl-theme") || "light";
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
 const limited = location.pathname.match(/^\/l\/([a-f0-9]{64})\/?$/)?.[1];
+const record = location.pathname.match(/^\/r\/([a-f0-9]{64})\/?$/)?.[1];
+const ownRecord = location.pathname.match(/^\/record\/([a-f0-9]{64})\/?$/)?.[1];
 const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
 trackTypedText();
 window.addEventListener("vite:preloadError", () => recoverPreloadFailure());
@@ -1569,6 +1599,10 @@ createRoot(document.getElementById("root")!).render(
         <CustomApp guest id={shared} />
       ) : limited ? (
         <LimitedView token={limited} />
+      ) : ownRecord ? (
+        <RecordOwn token={ownRecord} />
+      ) : record ? (
+        <RecordView token={record} />
       ) : token ? (
         <GuestView token={token} />
       ) : (

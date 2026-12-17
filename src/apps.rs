@@ -37,6 +37,9 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::autofix::init(conn)?;
     crate::limited::init(conn)?;
     crate::reminders::init(conn)?;
+    crate::forward::init(conn)?;
+    crate::records::init(conn)?;
+    crate::referral::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS skills (
         id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),

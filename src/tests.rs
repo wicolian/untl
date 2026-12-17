@@ -2746,3 +2746,36 @@ async fn guest_view_reports_own_server_for_the_new_guest_features() {
     let submitted = ok(a, "", &ari, vote("a")).await;
     assert_eq!(submitted["ownServer"], true);
 }
+
+
+#[tokio::test]
+async fn last_finisher_gets_a_one_time_record_offer_and_referral_token() {
+    let f = Fixture::new();
+    let a = &f.app;
+    let cookie = signup(a, "owner").await;
+    let source = import(a, &cookie).await;
+    let run = ok(
+        a,
+        &cookie,
+        "/api/runs",
+        json!({"manifest":{"version":1,"title":"One check-in","kind":"checkin","sourceId":source["id"],
+            "reviewers":["Ari"],"reviewsPerItem":1,"topN":1,"rubric":[],"deadline":now()+60_000}}),
+    )
+    .await;
+    let ari = link(&run, 0);
+    let mut last = Value::Null;
+    for id in ["a", "b", "c"] {
+        last = ok(a, "", &ari, json!({"itemId":id,"scores":[]})).await;
+    }
+    assert_eq!(last["closed"], true);
+    assert_eq!(last["ownServer"], true);
+    assert_eq!(last["referralToken"].as_str().unwrap().len(), 64);
+    let offer = last["recordOffer"].as_str().unwrap().to_owned();
+    // The guest link is closed now, but the one-time offer still creates the record.
+    assert_eq!(call(a, "", &ari, Value::Null).await.0, 410);
+    let made = ok(a, "", &format!("/api/record-offer/{offer}"), json!({"optIn":true})).await;
+    assert_eq!(made["optIn"], true);
+    assert_eq!(made["recordToken"].as_str().unwrap().len(), 64);
+    // The offer works once; a second use is 404.
+    assert_eq!(call(a, "", &format!("/api/record-offer/{offer}"), json!({"optIn":true})).await.0, 404);
+}
