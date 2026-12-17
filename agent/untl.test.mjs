@@ -265,10 +265,13 @@ test('studio mode adds app drafting tools without launch or admin tools', async 
       ['GET', '/api/agent/apps/a1/results'],
     ],
   );
-  assert.deepEqual(requests[0][2], {
-    prompt: 'Build a writing timer',
-    selection: [{ id: dataset, fields: ['title'] }],
-  });
+  const firstDraft = requests[0][2];
+  assert.equal(firstDraft.prompt, 'Build a writing timer');
+  assert.deepEqual(firstDraft.selection, [{ id: dataset, fields: ['title'] }]);
+  assert.match(
+    firstDraft.requestId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+  );
   for (const [method, , body] of requests) {
     if (method === 'POST') assert.equal(body.selection.length <= 8, true);
   }
@@ -280,4 +283,47 @@ test('studio mode adds app drafting tools without launch or admin tools', async 
   const journalNames = journal[0].result.tools.map((tool) => tool.name);
   assert.ok(!journalNames.includes('untl_draft'));
   assert.ok(journalNames.includes('untl_checkpoint'));
+});
+
+test('draft calls send one request id in the body', async (t) => {
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    UNTL_AGENT_TOKEN: 'fixture-request-token',
+    UNTL_OPERATOR_URL: 'https://operator.example',
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    calls.push({
+      path: new URL(url).pathname,
+      body: JSON.parse(request.body),
+      headerId: request.headers['X-Untl-Request-Id'],
+    });
+    return Response.json({ id: 'd1', title: 'Timer' });
+  });
+  const replies = await exchange(
+    [
+      call(1, 'draft', { prompt: 'Build a timer' }),
+      call(2, 'draft', { prompt: 'Build a timer', requestId: 'retry-123' }),
+      call(3, 'draft', { prompt: 'Build a timer', requestId: 'bad id!' }),
+    ],
+    { studio: true },
+  );
+  assert.equal(replies[0].result.isError, undefined);
+  assert.equal(replies[1].result.isError, undefined);
+  assert.equal(replies[2].result.isError, true);
+  assert.equal(calls.length, 2);
+  assert.match(
+    calls[0].body.requestId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+  );
+  assert.equal(calls[1].body.requestId, 'retry-123');
+  for (const request of calls) {
+    assert.equal(request.path, '/api/agent/apps');
+    assert.equal(request.body.prompt, 'Build a timer');
+    assert.equal(request.headerId, undefined);
+  }
 });

@@ -3,6 +3,7 @@
 const {
   DynamoDBClient,
   GetItemCommand,
+  PutItemCommand,
   QueryCommand,
   DeleteItemCommand,
   TransactWriteItemsCommand,
@@ -156,6 +157,67 @@ async function reserveNexus(scope, demo, expires) {
   }
 }
 const ttl = (at) => (at ? { purgeAt: { N: String(at) } } : {});
+const draftRequestId = (method, route, body) =>
+  method === "POST" &&
+  route === "/api/agent/apps" &&
+  typeof body.requestId === "string" &&
+  /^[A-Za-z0-9_.-]{1,128}$/.test(body.requestId)
+    ? body.requestId
+    : "";
+// One conditional write claims a draft request ID before any allowance is
+// reserved. A simultaneous duplicate sees pending and stops; a later retry
+// sees done and skips the reservation so Rust can return the existing draft.
+// A pending claim older than three minutes is taken over by one retry whose
+// conditional write checks the old start time.
+async function claimDraftRequest(scope, requestId, expires) {
+  const id = "draftreq:" + hash(scope + ":" + requestId);
+  const until = expires || Math.floor(Date.now() / 1000) + 86400;
+  const now = Math.floor(Date.now() / 1000);
+  const stale = now - 180;
+  const put = (condition, values, names) =>
+    db.send(
+      new PutItemCommand({
+        TableName,
+        Item: {
+          ...key(id),
+          scope: { S: scope },
+          state: { S: "pending" },
+          started: { N: String(now) },
+          purgeAt: { N: String(until) },
+        },
+        ...(condition ? { ConditionExpression: condition } : {}),
+        ...(values ? { ExpressionAttributeValues: values } : {}),
+        ...(names ? { ExpressionAttributeNames: names } : {}),
+      }),
+    );
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await put("attribute_not_exists(id)");
+      return { id, until, owned: true, replay: false, pending: false };
+    } catch (e) {
+      if (e.name !== "ConditionalCheckFailedException") throw e;
+      const item = await get(id);
+      if (!item) continue;
+      if (item.state?.S === "done")
+        return { id, until, owned: false, replay: true, pending: false };
+      const started = Number(item.started?.N || 0);
+      if (item.state?.S === "pending" && started > 0 && started <= stale) {
+        try {
+          await put(
+            "attribute_exists(id) AND #state = :pending AND started = :old",
+            { ":pending": { S: "pending" }, ":old": { N: String(started) } },
+            { "#state": "state" },
+          );
+          return { id, until, owned: true, replay: false, pending: false };
+        } catch (err) {
+          if (err.name !== "ConditionalCheckFailedException") throw err;
+        }
+      }
+      return { id, until, owned: false, replay: false, pending: true };
+    }
+  }
+  return { id, until, owned: false, replay: false, pending: true };
+}
 async function get(id) {
   const r = await db.send(
     new GetItemCommand({ TableName, Key: key(id), ConsistentRead: true }),
@@ -212,6 +274,7 @@ async function save(
   retirement,
   archive,
   agentDrafts = false,
+  draftDone = null,
 ) {
   if (bytes.length > 32000000) return false;
   const packed = gzipSync(bytes, { level: 3 }),
@@ -262,6 +325,14 @@ async function save(
       }),
     );
   }
+  if (draftDone)
+    changes.push(
+      put(draftDone.id, {
+        scope: { S: scope },
+        state: { S: "done" },
+        purgeAt: { N: String(draftDone.until) },
+      }),
+    );
   // No successful launch can lose its cleanup job between two independent writes.
   if (retirement) {
     const job = queueItem(scope, retirement.id, retirement.deadline);
@@ -612,7 +683,17 @@ async function route(event) {
   let nexusKey = "";
   let nexusAllowed = false;
   if (demo || hostNexusForAccounts()) nexusKey = await readNexusKey();
-  if (nexusKey && usesHostNexus(method, route, body)) {
+  const requestId = draftRequestId(method, route, body);
+  let draftClaim = null;
+  if (requestId) {
+    draftClaim = await claimDraftRequest(scope, requestId, expires);
+    if (draftClaim.pending)
+      return error(
+        409,
+        "A draft with this request ID is still being created. Try again shortly.",
+      );
+  }
+  if (nexusKey && usesHostNexus(method, route, body) && !draftClaim?.replay) {
     const blocked = await reserveNexus(scope, demo, expires);
     if (blocked === "workspace")
       return error(
@@ -635,6 +716,7 @@ async function route(event) {
     nexusAllowed = true;
   }
   const dir = await mkdtemp("/tmp/untl-request-");
+  let claimSettled = !draftClaim?.owned;
   try {
     await writeFile(path.join(dir, "operator.license"), license.value.S, {
       mode: 0o600,
@@ -694,14 +776,34 @@ async function route(event) {
         route === "/api/agent" &&
           method === "POST" &&
           JSON.parse(response.body).drafts === true,
+        draftClaim?.owned
+          ? { id: draftClaim.id, until: draftClaim.until }
+          : null,
       ))
     )
       return error(
         413,
         "Workspace limit reached. Export existing results and remove unused sources.",
       );
+    if (draftClaim?.owned && bytes?.equals(changed))
+      await db.send(
+        new PutItemCommand({
+          TableName,
+          Item: {
+            ...key(draftClaim.id),
+            scope: { S: scope },
+            state: { S: "done" },
+            purgeAt: { N: String(draftClaim.until) },
+          },
+        }),
+      );
+    claimSettled = true;
     return out;
   } finally {
+    if (!claimSettled)
+      await db
+        .send(new DeleteItemCommand({ TableName, Key: key(draftClaim.id) }))
+        .catch(() => {});
     await rm(dir, { recursive: true, force: true });
   }
 }
