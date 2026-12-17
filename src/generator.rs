@@ -125,7 +125,7 @@ fn generation_request(
         (url, key.to_owned(), model)
     };
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(GENERATION_TIMEOUT_SECS))
+        .timeout(std::time::Duration::from_secs(BYOK_GENERATION_TIMEOUT_SECS))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| Error::internal())?;
@@ -157,9 +157,12 @@ fn generation_request(
     Ok(request)
 }
 
-/// A single generation call must leave room for one retry inside the hosted
-/// Lambda timeout of 125 seconds (2 x 50 s + 0.8 s wait + overhead).
-const GENERATION_TIMEOUT_SECS: u64 = 50;
+/// Bring-your-own-key calls are tried once and keep the longer limit; one
+/// attempt still fits inside the hosted Lambda timeout of 125 seconds.
+const BYOK_GENERATION_TIMEOUT_SECS: u64 = 100;
+/// Nexus Auto calls retry once, so each attempt must be shorter: two
+/// attempts of 50 s plus the 0.8 s wait stay under the 125 second Lambda timeout.
+const NEXUS_GENERATION_TIMEOUT_SECS: u64 = 50;
 
 fn chat_body(
     model: &str,
@@ -287,6 +290,9 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
     };
     let started = std::time::Instant::now();
     let res = if provider == "nexus" {
+        if !key.trim().is_empty() {
+            return Err(Error::bad("Select a provider to use your own key."));
+        }
         let secret = crate::engine::reserve()?;
         let body = chat_body(
             "auto",
@@ -296,7 +302,7 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
             true,
         );
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(GENERATION_TIMEOUT_SECS))
+            .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| Error::internal())?;
