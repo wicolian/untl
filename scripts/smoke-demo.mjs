@@ -140,7 +140,10 @@ await step("Generate with Nexus Auto", async () => {
       throw new Error("receipt costUsd is invalid");
   }
   draft = data;
-  const cost = typeof receipt.costUsd === "number" ? `, $${receipt.costUsd}` : "";
+  const cost =
+    typeof receipt.costUsd === "number"
+      ? `, ${receipt.costUsd > 0 ? "$" + receipt.costUsd.toPrecision(6) : "$0.00"}`
+      : "";
   return `${receipt.model}, ${receipt.tokens} tokens${cost}`;
 });
 
