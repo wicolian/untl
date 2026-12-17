@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import Frame from "./Frame";
+import { NexusLimit, nexusLimit } from "./NexusLimit";
 import type {
   AppRun,
   ProviderConfig,
@@ -56,6 +57,7 @@ type Props = {
   canRepair: boolean;
   provider: string;
   onBack: () => void;
+  onAddKey: () => void;
   launch: (app: AppRun) => void;
 };
 
@@ -103,6 +105,7 @@ export default function Rehearsal({
   canRepair,
   provider,
   onBack,
+  onAddKey,
   launch,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -119,6 +122,7 @@ export default function Rehearsal({
   const [used, spend] = useState(false);
   const [repaired, replace] = useState(false);
   const [fault, report] = useState("");
+  const [limit, setLimit] = useState("");
   const [reset, remount] = useState(0);
   const [approval, approve] = useState(false);
   const lock = useRef(false);
@@ -181,6 +185,7 @@ export default function Rehearsal({
   function select(i: number) {
     if (lock.current) return;
     setSession(undefined);
+    setLimit("");
     pick(i);
     propose(undefined);
   }
@@ -189,6 +194,7 @@ export default function Rehearsal({
     withhold();
     propose(undefined);
     setSession(undefined);
+    setLimit("");
     remount((n) => n + 1);
   }
   async function play(next: Input[], compare = false) {
@@ -203,6 +209,7 @@ export default function Rehearsal({
     lock.current = true;
     working(compare ? "Comparing replay…" : "Testing privately…");
     fail("");
+    setLimit("");
     remember(undefined);
     withhold();
     try {
@@ -247,7 +254,7 @@ export default function Rehearsal({
     lock.current = true;
     working("Checking one repair…");
     fail("");
-    withhold();
+    setLimit("");
     try {
       const patch = await api<{
         server: string;
@@ -274,9 +281,14 @@ export default function Rehearsal({
         throw Error(
           "The repair changed an earlier result. The previous action is still in place.",
         );
+      withhold();
       propose(patch);
     } catch (e) {
-      fail((e as Error).message + " Your current action is unchanged.");
+      const blocked = nexusLimit(e);
+      if (blocked) {
+        setLimit(blocked.message);
+        spend(false);
+      } else fail((e as Error).message + " Your current action is unchanged.");
     } finally {
       working("");
       lock.current = false;
@@ -454,6 +466,14 @@ export default function Rehearsal({
           )}
           {fault && <p role="alert">{fault}</p>}
           {problem && <p role="alert">{problem}</p>}
+          {limit && (
+            <NexusLimit
+              message={`${limit} Your current action is unchanged.`}
+              offer={["keys"]}
+              onPath={onAddKey}
+              close={() => setLimit("")}
+            />
+          )}
           {failed && canRepair && !used && !busy && (
             <div>
               <p>
