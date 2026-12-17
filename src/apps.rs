@@ -31,6 +31,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::cloud::init(conn)?;
     crate::slack::init(conn)?;
     crate::receipts::init(conn)?;
+    crate::history::init(conn)?;
     crate::plans::init(conn)?;
     crate::autofix::init(conn)?;
     conn.execute_batch(
@@ -72,6 +73,7 @@ pub fn routes() -> Router<Database> {
         .merge(crate::assignments::routes())
         .merge(crate::sheets::routes())
         .merge(crate::receipts::routes())
+        .merge(crate::history::routes())
         .merge(crate::plans::routes())
         .route("/api/context", get(workspace))
         .route("/api/connect", post(connect))

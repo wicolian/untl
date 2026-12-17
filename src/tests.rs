@@ -2238,3 +2238,184 @@ async fn participant_agent_tokens_are_scoped_expiring_and_stop_for_a_person() {
         401
     );
 }
+
+#[tokio::test]
+async fn decisions_keep_provenance_and_evidence_for_owner_only_until_the_app_is_deleted() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "approver").await;
+    let other = signup(a, "outsider").await;
+    let live = ok(
+        a,
+        &owner,
+        "/api/apps",
+        json!({"selection":[],"deadline":now()+60000,
+            "html":"<!doctype html><html><body></body></html>\n","title":"Renewal review"}),
+    )
+    .await;
+    let id = live["id"].as_str().unwrap().to_owned();
+    let access = format!("/api/share/{}", live["token"].as_str().unwrap());
+    let row = json!({"name":"Ari","choice":"Renew","note":"annual"});
+    ok(
+        a,
+        "",
+        &access,
+        json!({"version":0,"state":{"votes":[row.clone()]}}),
+    )
+    .await;
+    let decision_body = json!({
+        "result": "Renew the annual plan",
+        "reason": "Budget approved by finance",
+        "evidence": {"table": "votes", "row": row}
+    });
+    // An open app has no closed result to approve.
+    assert_eq!(
+        call(a, &owner, &format!("/api/apps/{id}/decisions"), decision_body.clone())
+            .await
+            .0,
+        409
+    );
+    let closed = ok(a, &owner, &format!("/api/apps/{id}/close"), json!({})).await;
+    // Another owner cannot record on this app or read its decisions.
+    assert_eq!(
+        call(a, &other, &format!("/api/apps/{id}/decisions"), decision_body.clone())
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(a, &other, &format!("/api/apps/{id}/decisions"), Value::Null)
+            .await
+            .0,
+        404
+    );
+    // A reason and a plain evidence row are required.
+    for bad in [
+        json!({"result":"Renew","reason":"   ","evidence":{"row":row}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"row":{}}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"row":{"nested":{"a":1}}}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"table":"votes","row":{"name":"Not","choice":"Saved"}}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"table":"missing","row":row}}),
+    ] {
+        assert_eq!(
+            call(a, &owner, &format!("/api/apps/{id}/decisions"), bad)
+                .await
+                .0,
+            400
+        );
+    }
+    let saved = ok(
+        a,
+        &owner,
+        &format!("/api/apps/{id}/decisions"),
+        decision_body,
+    )
+    .await;
+    assert_eq!(saved["actor"], "approver@example.test");
+    assert_eq!(saved["sourceVersion"], 1);
+    assert_eq!(saved["result"], "Renew the annual plan");
+    assert_eq!(saved["reason"], "Budget approved by finance");
+    assert_eq!(saved["evidence"]["row"], row);
+    assert!(saved["at"].as_i64().is_some());
+    let listed = ok(a, &owner, &format!("/api/apps/{id}/decisions"), Value::Null).await;
+    assert_eq!(listed["decisions"][0]["id"], saved["id"]);
+    // Search rechecks ownership and returns the exact evidence row.
+    let found = ok(a, &owner, "/api/search", json!({"query":"finance"})).await;
+    let decision = found["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|hit| hit["kind"] == "decision")
+        .expect("decision hit");
+    assert_eq!(decision["actor"], "approver@example.test");
+    assert_eq!(decision["sourceVersion"], 1);
+    assert_eq!(decision["reason"], "Budget approved by finance");
+    assert_eq!(decision["row"], row);
+    assert_eq!(decision["table"], "votes");
+    assert_eq!(decision["appId"], id);
+    assert!(found["rowsAvailable"].as_u64().unwrap() >= 1);
+    let other_found = ok(a, &other, "/api/search", json!({"query":"finance"})).await;
+    assert_eq!(other_found["totalHits"], 0);
+    assert_eq!(
+        call(a, "", "/api/search", json!({"query":"finance"})).await.0,
+        401
+    );
+    // Local search still matches the actor, even though Ask leaves it out.
+    let by_actor = ok(a, &owner, "/api/search", json!({"query":"approver@example.test"})).await;
+    assert!(by_actor["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|hit| hit["kind"] == "decision"));
+    // Up to 100 decisions are kept per app.
+    let cap_id = id.clone();
+    fx.db
+        .transact(move |conn, _| {
+            let owner_id: i64 = conn.query_row(
+                "SELECT owner FROM custom_apps WHERE id=?",
+                [&cap_id],
+                |r| r.get(0),
+            )?;
+            for i in 0..99 {
+                conn.execute(
+                    "INSERT INTO decisions(id,owner,app,actor,at,source_version,result,reason,evidence)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                    rusqlite::params![
+                        format!("cap-{i}"),
+                        owner_id,
+                        cap_id,
+                        "approver@example.test",
+                        1i64,
+                        1i64,
+                        "Renew",
+                        "Reason",
+                        "{\"row\":{\"name\":\"Ari\"}}"
+                    ],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let capped = call(
+        a,
+        &owner,
+        &format!("/api/apps/{id}/decisions"),
+        json!({"result":"Renew the annual plan","reason":"Budget approved by finance",
+            "evidence":{"table":"votes","row":row.clone()}}),
+    )
+    .await;
+    assert_eq!(capped.0, 400);
+    assert!(
+        capped.1["error"]
+            .as_str()
+            .unwrap()
+            .contains("100 decisions per app")
+    );
+    // Deleting the app removes its decision from search and the app list.
+    ok(
+        a,
+        &owner,
+        &format!("/api/apps/{id}/delete"),
+        json!({"version": closed["version"], "confirm": "DELETE"}),
+    )
+    .await;
+    let gone = ok(a, &owner, "/api/search", json!({"query":"finance"})).await;
+    assert_eq!(gone["totalHits"], 0);
+    assert_eq!(gone["hits"], json!([]));
+    assert_eq!(
+        call(a, &owner, &format!("/api/apps/{id}/decisions"), Value::Null)
+            .await
+            .0,
+        404
+    );
+    let left: i64 = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row("SELECT count(*) FROM decisions", [], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}

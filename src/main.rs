@@ -12,6 +12,7 @@ mod duration;
 mod engine;
 mod generator;
 mod guide;
+mod history;
 mod hosted;
 mod license;
 mod model;

@@ -92,6 +92,7 @@ import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
+import Decision from "./Decision";
 import { oversizedTables } from "./report";
 import { ResultNote } from "./ResultNote";
 import {
@@ -3579,6 +3580,7 @@ export function CustomApp({
               )}
             </div>
           )}
+          {finished && !guest && <Decision app={app} />}
           {finished && sheets && (
             <Modal
               title="Send to Google Sheets"
