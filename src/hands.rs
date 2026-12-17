@@ -157,6 +157,22 @@ pub fn launch(conn: &Connection, owner: i64, app: &str, feeds: &Value, actions: 
     Ok(())
 }
 
+/// A new release of a launched app brings its own feeds and actions. The
+/// owner's binding stays as it was.
+pub fn retool(conn: &Connection, app: &str, feeds: &Value, actions: &Value, steps: &Value) -> Outcome<()> {
+    let has = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
+    let uses = steps.as_array().is_some_and(|a| a.iter().any(|s| has(&s["use"])));
+    if !has(feeds) && !has(actions) && !uses {
+        conn.execute("DELETE FROM hand_tools WHERE app=?1", [app])?;
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO hand_tools(app,tools) VALUES(?1,?2) ON CONFLICT(app) DO UPDATE SET tools=excluded.tools",
+        params![app, json!({"feeds": feeds, "actions": actions}).to_string()],
+    )?;
+    Ok(())
+}
+
 struct AppTools {
     feeds: Vec<Feed>,
     actions: Vec<Action>,
