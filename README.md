@@ -1,6 +1,6 @@
 # Untl
 
-Untl is a tool for teams to describe a temporary web app, attach only the records it needs, try it, launch it with an end time, share one link and save the results. For operations, HR and field leads, and the people who open the link.
+Untl is a tool for teams to describe a temporary web app, attach only the records it needs, try it, launch it with an end time, share one link and save the results. For operations, HR and field leads and the people who open the link.
 
 [Studio](https://app.untl.fyi/) · [24-hour demo](https://demo.untl.fyi/) · [Product site](https://untl.fyi/) · [Guides](docs/guides.md) · [Nexus details](docs/nexus.md) · [Security and limits](docs/security.md) · [Run locally](docs/run-locally.md) · [Agents](docs/agents.md) · [Disclosure](docs/disclosure.md)
 
@@ -8,20 +8,20 @@ Untl is a tool for teams to describe a temporary web app, attach only the record
 
 ## Try it in 60 seconds
 
-Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup; the workspace expires after 24 hours.
+Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup; the random workspace expires after 24 hours.
 
 1. Under **New app**, choose **Nexus Auto** and type “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Choose **Generate app**.
 2. Watch the real stage and elapsed seconds; **Cancel** keeps the prompt. Read the receipt: `Nexus Auto → deepseek-v4p1-flash-1214-ultrafast · 5,121 tokens · 4.3 s`. **Nexus** screen lists receipts and totals.
 3. Choose **Launch**, set an end time, confirm, then **Copy link**.
 4. Open the link, save a goal or answer, and see **Saved**.
 5. Choose **Close app**, or wait for the deadline. The participant link shows **This app has closed**.
-6. Keep the result: **Save results as data**, **Save skill**, **Results report** (print, PDF or CSV), or **Run again**.
+6. Keep the result: **Use as a source**, **Save skill**, **Results report** (print, PDF or CSV), or **Run again**.
 
 Demo data is synthetic. Model calls are real and count against the allowance; at a limit, saved skills, templates and Model keys still work.
 
 ## What Nexus does in each step
 
-By default Nexus Auto picks the model. Receipts show source, model, prompt and completion tokens, wall time, Ultra-fast flag and cost when returned. **Nexus** keeps the last 50 receipts per workspace, newest first, no prompt text or rows, plus totals. **Model keys** brings your own provider key and model. Private planning uses operator Claude and OpenAI keys; Nexus Auto combines the result into an editable brief. See [Nexus details](docs/nexus.md).
+By default Nexus Auto picks the model. Receipts show source, model, prompt and completion tokens, wall time, Ultra-fast flag and cost when returned. **Nexus** keeps the last 50 receipts per workspace, newest first, no prompt text or rows, plus totals. **Model keys** brings your own key and model. Private planning uses operator Claude and OpenAI keys; Nexus Auto combines the result into an editable brief. See [Nexus details](docs/nexus.md).
 
 | Step | What is sent | What the receipt shows |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ By default Nexus Auto picks the model. Receipts show source, model, prompt and c
 | Fix with Nexus | Error and current source; reply is small exact edits. | Same fields. Kind Repair. |
 | Summarize results | Title, fields, up to 200 result rows. | Same fields. Kind Results summary, saved with app. |
 | Ask about these results | Question up to 300 characters, up to 200 rows. | Same fields. Kind Results question, saved with app. |
-| Search past results, Ask about these | Query and top matching closed-app rows, up to 200. | Same fields. Kind Search answer; names apps used. |
+| Search past results, Ask about these | Query, optional question and top matching closed-app rows, up to 200. | Same fields. Kind Search answer; names apps used. |
 
 ## How it fits together
 
@@ -39,8 +39,9 @@ flowchart LR
   B[Browser: Studio and link] --> F[Sandboxed app frame]
   B --> H[Operator: Node Lambda hosted or Rust local]
   H --> R[Rust operator]
-  R --> S[(SQLite or DynamoDB hosted)]
-  H --> G[Guest runtime: public links and QuickJS]
+  H --> D[(DynamoDB hosted)]
+  R --> S[(SQLite local)]
+  R --> G[Guest runtime Lambda: links and QuickJS]
   R --> N[Nexus Auto]
   N --> M[Fireworks models]
   K[SSM: host key, hosted only] -.-> H
@@ -56,7 +57,7 @@ export UNTL_LICENSE_FILE=/absolute/path/to/your-license
 cargo run --locked
 ```
 
-Open `http://127.0.0.1:4317` and create an account. Each local account owns one workspace; the Rust server serves the React client and stores state in SQLite, with no default user or bundled credentials. Set `UNTL_FIREWORKS_KEY` for local Nexus Auto; `UNTL_PLAN_LIMIT` defaults to 20 attempts per process. See [Run locally](docs/run-locally.md) and [Hosted Studio](operator/README.md).
+Open `http://127.0.0.1:4317` and create an account. Each local account owns one workspace; the Rust server serves the React client and stores SQLite state, with no default user or bundled credentials. Set `UNTL_FIREWORKS_KEY` for local Nexus; `UNTL_PLAN_LIMIT` defaults to 20 attempts per process. See [Run locally](docs/run-locally.md) and [Hosted Studio](operator/README.md).
 
 ## Agents quick start
 
@@ -68,7 +69,7 @@ read -rs UNTL_AGENT_TOKEN && export UNTL_AGENT_TOKEN
 node agent/untl.mjs draft '{"prompt":"Build a writing timer that saves each finished session."}'
 ```
 
-Open **New app → Drafted by an agent** to preview, edit and launch. MCP: `claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --studio`. CLI, stand-ins, inbox, Cursor and [skill](agent/skills/untl/SKILL.md): [agent/README.md](agent/README.md), [Agents](docs/agents.md).
+Open **New app → Drafted by an agent** to preview and launch. MCP: `claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --studio`. CLI, stand-ins, inbox, Cursor and [skill](agent/skills/untl/SKILL.md): [agent/README.md](agent/README.md), [Agents](docs/agents.md).
 
 ## Limits
 

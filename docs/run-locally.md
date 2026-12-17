@@ -26,4 +26,4 @@ cargo clippy --locked --all-targets -- -D warnings
 (cd slack && npm ci && npm test)
 ```
 
-The agent client checks run offline with `node --test agent/untl.test.mjs`. The generator evaluation script is documented in [docs/eval/generator-before.md](eval/generator-before.md).
+The agent client checks run offline with `node --test agent/untl.test.mjs`. The generator evaluation method and results are in [docs/eval/generator-before.md](eval/generator-before.md); rerun it against a local server with `node scripts/eval-generator.mjs --base http://127.0.0.1:4317 --out docs/eval/generator-before`.
