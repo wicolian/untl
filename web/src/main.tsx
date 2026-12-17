@@ -69,6 +69,7 @@ const ImportSource = lazy(() => import("./ImportSource"));
 const LoadTemplate = lazy(() => import("./LoadTemplate"));
 const Room = lazy(() => import("./Room"));
 const GuestView = lazy(() => import("./Guest"));
+const LimitedView = lazy(() => import("./LimitedView"));
 const Workflow = lazy(() => import("./Workflow"));
 const Connections = lazy(() => import("./Connections"));
 const Standins = lazy(() => import("./Standins"));
@@ -925,6 +926,7 @@ function Workspace({
               key={room.id}
               run={room}
               source={sources.find((s) => s.id === room.manifest.sourceId)!}
+              runtime={extra?.runtime}
               onRefresh={refresh}
               onBack={() => go("apps")}
               onReuse={() => draftFrom(room)}
@@ -1550,6 +1552,7 @@ document.documentElement.dataset.mode = embedded
   ? "light"
   : localStorage.getItem("untl-theme") || "light";
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
+const limited = location.pathname.match(/^\/l\/([a-f0-9]{64})\/?$/)?.[1];
 const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
 trackTypedText();
 window.addEventListener("vite:preloadError", () => recoverPreloadFailure());
@@ -1564,6 +1567,8 @@ createRoot(document.getElementById("root")!).render(
         </EmbedGate>
       ) : shared ? (
         <CustomApp guest id={shared} />
+      ) : limited ? (
+        <LimitedView token={limited} />
       ) : token ? (
         <GuestView token={token} />
       ) : (

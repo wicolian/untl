@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import type { Guest, Item } from "./types";
+import { GuestReminder } from "./GuestReminder";
 import "./guest.css";
 
 const TokenContext = createContext("");
@@ -1080,7 +1081,16 @@ export default function GuestView({ token }: { token: string }) {
               when you reconnect.
             </p>
           ) : null}
-          <main className="gv-main">{body}</main>
+          <main className="gv-main">
+            {load.state === "ready" && (
+              <GuestReminder
+                token={token}
+                guest={load.guest}
+                refresh={fetchGuest}
+              />
+            )}
+            {body}
+          </main>
           <footer className="gv-foot gv-noprint">
             <span>Personal link for one person. Please do not share it.</span>
           </footer>

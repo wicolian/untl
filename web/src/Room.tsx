@@ -16,6 +16,8 @@ import {
   Users,
 } from "lucide-react";
 import Papa from "papaparse";
+import { LimitedAccess } from "./LimitedAccess";
+import { Reminders } from "./Reminders";
 import "./room.css";
 
 type Tab = "guests" | "results";
@@ -47,6 +49,7 @@ function guestUrl(token: string): string {
 export default function Room({
   run,
   source,
+  runtime,
   onRefresh,
   onReuse,
   onAwards,
@@ -54,12 +57,14 @@ export default function Room({
 }: {
   run: Run;
   source: Source;
+  runtime?: "aws" | "local";
   onRefresh: () => Promise<void>;
   onReuse: () => void;
   onAwards: () => void;
   onBack: () => void;
 }) {
   const { manifest, status, guests, results } = run;
+  const ownServer = runtime !== undefined && runtime !== "aws";
   const isLive = status === "live";
   const [tab, setTab] = useState<Tab>(isLive ? "guests" : "results");
   const [busy, setBusy] = useState(false);
@@ -554,6 +559,7 @@ export default function Room({
               })}
             </ul>
           )}
+          {ownServer && <Reminders run={run} />}
         </section>
       )}
 
@@ -707,6 +713,7 @@ export default function Room({
               )}
             </>
           )}
+          {ownServer && <LimitedAccess run={run} />}
         </section>
       )}
     </div>
