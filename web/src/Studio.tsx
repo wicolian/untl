@@ -1,3 +1,5 @@
+import { LayoutBinder, ExportLayout } from "./LayoutTransfer";
+import { portable } from "./ui/portable";
 import Rehearsal, { type Candidate } from "./Rehearsal";
 import { SheetDelivery } from "./SheetDelivery";
 import "./sheets.css";
@@ -380,6 +382,17 @@ function SaveSkill({
   app: { title: string; html: string; server?: string };
   refresh?: () => Promise<void>;
 }) {
+  const [sharing, share] = useState(false);
+  const transfer = useMemo(() => {
+    try {
+      const spec = unpackSpec(app.html);
+      return spec && reviewAction(spec) === (app.server ?? "").trim()
+        ? portable(spec)
+        : null;
+    } catch {
+      return null;
+    }
+  }, [app.html, app.server]);
   const [last, remember] = useState("");
   const [saving, mark] = useState(false),
     [error, fail] = useState("");
@@ -413,6 +426,30 @@ function SaveSkill({
         {saved ? <Check /> : <FileCode2 />}
         {saved ? "Skill saved" : saving ? "Saving…" : "Save skill"}
       </button>
+      {transfer && (
+        <>
+          <button
+            className="studio-tool"
+            onClick={() => share(true)}
+            title="Share without data or code"
+          >
+            <Layers3 />
+            Share template
+          </button>
+          {sharing && (
+            <Modal title="Share template" close={() => share(false)}>
+              <ExportLayout
+                layout={transfer}
+                onCancel={() => share(false)}
+                onDownload={() => {
+                  download("untl-layout", transfer);
+                  share(false);
+                }}
+              />
+            </Modal>
+          )}
+        </>
+      )}
       <button
         className="studio-tool"
         title="Download skill JSON"
@@ -503,9 +540,9 @@ export function Studio({
     seed ? [{ id: seed, fields: [] }] : [],
   );
   const [pending, pick] = useState(selection);
-  const [modal, open] = useState<"scope" | "publish" | "source" | null>(
-    seed ? "scope" : null,
-  );
+  const [modal, open] = useState<
+    "scope" | "publish" | "source" | "layout" | null
+  >(seed ? "scope" : null);
   const [error, fail] = useState(""),
     [busy, work] = useState("");
   const [deadline, until] = useState(local(Date.now() + 86400000));
@@ -966,19 +1003,30 @@ export function Studio({
               ))}
             </section>
           )}
-          <button
-            className="studio-bring"
-            onClick={() => {
-              setCode("");
-              setServerCode("");
-              open("source");
-            }}
-            disabled={!!busy}
-          >
-            <FileCode2 size={16} />
-            Use your own HTML or skill JSON
-            <ChevronRight size={15} />
-          </button>
+          <div className="lt-actions">
+            <button
+              className="studio-bring"
+              disabled={!!busy}
+              onClick={() => open("layout")}
+            >
+              <Layers3 size={16} />
+              Import template
+              <ChevronRight size={15} />
+            </button>
+            <button
+              className="studio-bring"
+              onClick={() => {
+                setCode("");
+                setServerCode("");
+                open("source");
+              }}
+              disabled={!!busy}
+            >
+              <FileCode2 size={16} />
+              Use your own HTML or skill JSON
+              <ChevronRight size={15} />
+            </button>
+          </div>
         </>
       ) : (
         <>
@@ -1351,6 +1399,36 @@ export function Studio({
                     : "Launch app")}
             </button>
           </div>
+        </Modal>
+      )}
+      {modal === "layout" && (
+        <Modal title="Import template" close={() => open(null)}>
+          <LayoutBinder
+            datasets={context.datasets}
+            connect={() => connect(prompt)}
+            onUse={(spec, id) => {
+              const approved = [{ id, fields: spec.fields }];
+              const snap = preview(context, approved);
+              select(approved);
+              pick(approved);
+              acceptSnapshot(snap, approved);
+              editAccess(null, true);
+              confirmPublic(false);
+              until(local(Date.now() + 86400000));
+              setOutdated(false);
+              edit("");
+              write("");
+              setCode("");
+              setServerCode("");
+              start({
+                title: spec.title,
+                html: packSpec(spec),
+                server: reviewAction(spec),
+                model: "Imported layout",
+                tokens: 0,
+              });
+            }}
+          />
         </Modal>
       )}
       {modal === "source" && (
