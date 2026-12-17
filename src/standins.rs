@@ -1,5 +1,6 @@
 // An owner has one active stand-in per slot. A restart creates an independent
 // revision, including its own idempotency keys and score.
+mod compare;
 mod inbox;
 mod recovery;
 mod webhook;
@@ -50,6 +51,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
         conn.execute_batch("ALTER TABLE standins ADD COLUMN handback TEXT;")?;
     }
     inbox::init(conn)?;
+    compare::init(conn)?;
     recovery::init(conn)?;
     webhook::init(conn)?;
     Ok(())
@@ -66,6 +68,7 @@ pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
 pub fn routes() -> Router<Database> {
     Router::new()
         .merge(inbox::routes())
+        .merge(compare::routes())
         .merge(recovery::routes())
         .merge(webhook::routes())
         .route("/api/standins", get(list).post(create))
@@ -137,6 +140,9 @@ struct Event {
     output_tokens: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     matched: Option<bool>,
+    // Whether a person had to correct this run's output. Older events omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    corrected: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -482,6 +488,7 @@ mod tests {
             input_tokens: 5,
             output_tokens: 2,
             matched,
+            corrected: None,
         }
     }
     #[test]

@@ -12,6 +12,8 @@ The account can have one active stand-in per slot. The slot is a name, not permi
 
 **Handback receipt.** Handing back by hand drains queued work, fences active claims, leaves one receipt with the counts and refuses late writes. Restarting creates a new revision and keeps the receipt on the old one.
 
+**Comparison and decision.** After a recorded run, **Comparison and decision** shows coverage, misses, human corrections, time per run, model calls, cost and the runs behind each number, with Unknown where there is no baseline. Mark a run as corrected in **Record event**. Type the vendor cost per run to see savings over completed runs; savings use only costs you typed and are a decision aid, not revenue. **Keep stand-in** and **Keep the tool** record the owner's choice and never cancel or close anything.
+
 ## Draft apps from an agent
 
 Drafting is a separate permission. In Studio open **Stand-ins**, choose **Connect an agent**, tick **Let this agent draft apps**, then choose **Create 24-hour token**. The permission is off by default. Tokens created before the permission existed never gain it; revoke the old token to replace it. Keep the token out of prompts, JSON files, command arguments and version control.

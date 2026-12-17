@@ -370,6 +370,7 @@ mod tests {
             summary: "Done".into(),
             outcome: "Private result".into(),
             matched: None,
+            corrected: None,
             input_tokens: 30,
             output_tokens: 9,
             cost_micros: 12,

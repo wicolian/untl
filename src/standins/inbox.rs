@@ -363,6 +363,7 @@ mod tests {
             input_tokens: 10,
             output_tokens: 2,
             matched: None,
+            corrected: None,
         }
     }
 
