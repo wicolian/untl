@@ -371,10 +371,22 @@ export async function startRunner() {
   });
   const url = await new Promise((resolve, reject) => {
     let buf = "";
+    const fail = (error) => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        /* ignore */
+      }
+      reject(error);
+    };
     const timer = setTimeout(
-      () => reject(new Error("runner did not start: " + stderr.slice(0, 200))),
+      () => fail(new Error("runner did not start: " + stderr.slice(0, 200))),
       10000,
     );
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      fail(e);
+    });
     child.stdout.on("data", (chunk) => {
       buf += chunk;
       if (!buf.includes("\n")) return;
@@ -382,12 +394,12 @@ export async function startRunner() {
       try {
         resolve(JSON.parse(buf.split("\n")[0]).url);
       } catch (e) {
-        reject(e);
+        fail(e);
       }
     });
     child.once("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(`runner exited ${code}: ${stderr.slice(0, 200)}`));
+      fail(new Error(`runner exited ${code}: ${stderr.slice(0, 200)}`));
     });
   });
   return {
@@ -1281,6 +1293,13 @@ async function runPrompt(opts, ctx, prompt, datasets) {
   } catch (e) {
     result.error = e.message || String(e);
     result.checks = notRun("not run: " + result.error.slice(0, 120));
+    if (result.appId) {
+      try {
+        await api(opts.base, `/api/apps/${result.appId}/close`, { method: "POST", cookie: ctx.cookie, body: {} });
+      } catch {
+        /* local cleanup only */
+      }
+    }
     return result;
   }
 
@@ -1488,7 +1507,7 @@ async function run(opts) {
     !doc ||
     doc.checksVersion !== CHECKS_VERSION ||
     doc.method?.mode !== opts.mode ||
-    (opts.mode === "hosted" && doc.method?.hostedBase !== opts.hostedBase)
+    (opts.mode === "hosted" && !doc.method?.hostedBase)
   ) {
     doc = {
       script: "scripts/eval-generator.mjs",
@@ -1541,6 +1560,14 @@ async function run(opts) {
   } else {
     const cookie = await signup(opts.base);
     const hostedCookie = opts.mode === "hosted" ? await signup(opts.hostedBase) : "";
+    const checkRuntime = async (base, auth, want, label) => {
+      const { data } = await api(base, "/api/context", { cookie: auth });
+      if (data.runtime !== want) {
+        throw new Error(`${label} must be a ${want} server (got runtime ${data.runtime}); refusing to launch or generate`);
+      }
+    };
+    await checkRuntime(opts.base, cookie, "local", "--base");
+    if (opts.mode === "hosted") await checkRuntime(opts.hostedBase, hostedCookie, "aws", "--hosted-base");
     const datasets = new Map();
     // Create the datasets needed by this run once, in order, so two workers
     // never race to create the same one. In hosted mode each server has its

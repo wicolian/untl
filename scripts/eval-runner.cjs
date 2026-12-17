@@ -56,7 +56,7 @@ function runnerDocument(app, state) {
 <style>html,body{margin:0;padding:0;background:#f6f7f9}.studio-frame{margin:11px;border:1px solid #e3e6ec;border-radius:14px;overflow:hidden;background:#fff}.studio-frame iframe{display:block;width:100%;height:calc(100dvh - 80px);min-height:420px;border:none}.studio-warning{padding:10px 12px;font:14px/1.4 system-ui,sans-serif;color:#8a4b00;background:#fff6e5;border-bottom:1px solid #f0d9a8}</style></head>
 <body><div class="studio-frame"><div class="studio-warning" role="alert" style="display:none"></div><iframe title="Generated app" sandbox="allow-scripts allow-forms"></iframe></div>
 <script>
-const SRCDOC = ${JSON.stringify(srcdoc).replaceAll("</script", "<\\/script")};
+const SRCDOC = ${JSON.stringify(srcdoc).replaceAll("<", "\\u003c")};
 const APP_ID = ${JSON.stringify(app.id)};
 const iframe = document.querySelector("iframe");
 const warnEl = document.querySelector(".studio-warning");
@@ -151,7 +151,7 @@ const server = createServer(async (req, res) => {
     const pathname = new URL(req.url, "http://127.0.0.1").pathname;
     if (pathname === "/register" && req.method === "POST") {
       const app = await readBody(req);
-      const id = "r" + ++seq;
+      const id = "r" + ++seq + "_" + Math.random().toString(36).slice(2, 10);
       apps.set(id, app);
       return send(res, 200, { id });
     }

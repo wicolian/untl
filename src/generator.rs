@@ -18,13 +18,13 @@ PERSISTENCE EXAMPLE for apps WITHOUT a server action (the normal case; copy this
 let saving = false, queued = null;
 async function saveState(patch){
   const next = Object.assign({}, window.untl.state, patch);
-  if (saving) { queued = patch; return; }
+  if (saving) { queued = next; return; }
   saving = true;
   try { await window.untl.save(next); }
   catch(e){ showNotice('Could not save changes'); }
   finally {
     saving = false;
-    if (queued) { const q = queued; queued = null; saveState(q); }
+    if (queued) { const q = queued; queued = null; await saveState(q); }
   }
 }
 ```
@@ -54,7 +54,7 @@ PHONE LAYOUT RULES (360px wide, after the user adds several entries):
 - No horizontal page overflow. Avoid fixed widths above 320px. Use `max-width:100%` and `min-width:0` on flex and grid children, allow wrapping, and use `overflow-wrap:anywhere` for long text, emails and notes.
 - Tables, history lists, result rows and booking rows must wrap into stacked lines or sit inside a wrapper with `overflow-x:auto;max-width:100%`; never use long single-line rows that widen the page. Check the layout mentally after adding items to every list.
 
-SERVER ACTIONS (only when the host allows and asks for one):
+SERVER ACTIONS (only when the host explicitly asks for one; the local host never does):
 - Use a server action ONLY when a rule must be enforced between people: seat allocation or capacity limits, stock counts, one claim per person, quotas or unique sign-ups. Do not use one for quizzes, polls, checklists, calculators, games, trackers, reminders or simple forms that only store entries; build those with `untl.save` as above.
 - When an app has a server action, the HTML uses `await window.untl.run(inputObject)` for every state change and never calls `untl.save`. The action is a pure synchronous function `handle(input,state,data,links)` that returns `{state: nextState, output: outputObject}`; it validates the entire input and returns the unchanged state with a clear error when a rule is broken. Calls are disabled in preview, so render from saved state or empty defaults and never require a server call on load.
 
@@ -373,11 +373,12 @@ fn inline_scripts(doc: &str) -> Result<Vec<String>, String> {
         let content_end = content_start + end_rel;
         let has_src = attrs.split_whitespace().any(|a| a == "src" || a.starts_with("src="));
         let non_js_type = attrs.split_whitespace().any(|a| {
-            a.starts_with("type=")
-                && !matches!(
-                    a.trim_matches('"').trim_matches('\''),
-                    "type=text/javascript" | "type=application/javascript" | "type=module"
+            a.strip_prefix("type=").is_some_and(|v| {
+                !matches!(
+                    v.trim_matches('"').trim_matches('\''),
+                    "text/javascript" | "application/javascript" | "module"
                 )
+            })
         });
         if !has_src && !non_js_type {
             out.push(doc[content_start..content_end].to_string());
@@ -689,6 +690,7 @@ When you do include a server action: end the HTML section with </html>, then app
             return Err(Error::bad("Select a provider to use your own key."));
         }
         // One allowance slot for the whole request, including validation retries.
+        let reserved = test_key.is_none();
         let secret = match test_key {
             Some(key) => key.to_string(),
             None => crate::engine::reserve()?,
@@ -698,7 +700,12 @@ When you do include a server action: end the HTML section with </html>, then app
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| Error::internal())?;
+            .map_err(|_| {
+                if reserved {
+                    crate::engine::refund();
+                }
+                Error::internal()
+            })?;
         let deadline = started + std::time::Duration::from_millis(HOSTED_GENERATION_BUDGET_MS);
         let base_instructions = instructions.clone();
         let base_user = user.clone();
@@ -721,12 +728,18 @@ When you do include a server action: end the HTML section with </html>, then app
                     Ok(response) => response,
                     Err(crate::engine::Failure::Busy) => {
                         if attempt == 0 {
+                            if reserved {
+                                crate::engine::refund();
+                            }
                             return Err(Error::bad(crate::engine::BUSY));
                         }
                         break;
                     }
                     Err(crate::engine::Failure::Status(code)) => {
                         if attempt == 0 {
+                            if reserved {
+                                crate::engine::refund();
+                            }
                             return Err(Error::bad(status_message(code)));
                         }
                         break;
@@ -800,7 +813,16 @@ When you do include a server action: end the HTML section with </html>, then app
                     let plain_base = base_instructions
                         .split("\nAWS EXTENSION:")
                         .next()
-                        .unwrap_or(&base_instructions);
+                        .unwrap_or(&base_instructions)
+                        .replace(
+                            "Reply with the HTML and optional server section only",
+                            "Reply with the HTML only",
+                        )
+                        .replace(
+                            "the HTML section must end with `</html>`",
+                            "the last line must be `</html>`",
+                        )
+                        .replace("the HTML section must end with", "the last line must be exactly");
                     attempt_instructions = format!(
                         "{plain_base}\n\nIMPORTANT: Return only the single HTML document with no server action and no UNTL_SERVER section. Use untl.save for shared state, and end with </html>."
                     );
@@ -866,11 +888,18 @@ When you do include a server action: end the HTML section with </html>, then app
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| Error::internal())?;
+            .map_err(|_| {
+                crate::engine::refund();
+                Error::internal()
+            })?;
         match crate::engine::send_nexus(&client, &secret, &body).await {
             Ok(response) => response,
-            Err(crate::engine::Failure::Busy) => return Err(Error::bad(crate::engine::BUSY)),
+            Err(crate::engine::Failure::Busy) => {
+                crate::engine::refund();
+                return Err(Error::bad(crate::engine::BUSY));
+            }
             Err(crate::engine::Failure::Status(code)) => {
+                crate::engine::refund();
                 return Err(Error::bad(status_message(code)));
             }
         }
