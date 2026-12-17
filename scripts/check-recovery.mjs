@@ -8,10 +8,10 @@
 //   5. guest link revoked while the operator is down stays revoked
 //   6. database backup and restore keep sessions, apps and state
 //   7. spent allowance on the hosted operator handler against a throwaway
-//      local AWS Emulator (5 generations per demo workspace, then 429)
+//      local AWS Emulator (5 demo calls reserved and counted, then 429)
 //   8. rollback to the previous build with the same data, then forward again
 //
-// Needs: node 22, git, npm, cargo (Rust edition 2024), python3 is not needed,
+// Needs: node 22, git, npm, cargo (Rust edition 2024),
 // aws-emulator on PATH, and a signed operator license in UNTL_LICENSE_FILE.
 // Set UNTL_PREVIOUS_REF to the build to roll back to (default HEAD~1).
 // Set CARGO_TARGET_DIR to reuse one build folder between runs.
@@ -19,7 +19,6 @@
 // Usage: UNTL_LICENSE_FILE=/path/to/operator.license node scripts/check-recovery.mjs
 
 import { spawn, spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { createServer as createHttpServer } from "node:http";
 import { get as httpsGet } from "node:https";
 import { open, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -59,11 +58,20 @@ const git = (args, cwd) => run("git", args, cwd).trim();
 const seconds = (ms) => (ms / 1000).toFixed(2) + "s";
 
 const tmp = await mkdtemp(join(tmpdir(), "untl-recovery-"));
+// The operator currently running, if any, so an early exit never leaves an
+// orphan holding the database and port.
+let running = null;
 process.on("exit", () => {
+  try {
+    if (running) running.kill("SIGKILL");
+  } catch {}
   try {
     rmSync(tmp, { recursive: true, force: true });
   } catch {}
 });
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => process.exit(signal === "SIGINT" ? 130 : 143));
+}
 
 // Phase A: fresh install from a clean clone, following docs/run-locally.md.
 const app = join(tmp, "app");
@@ -134,11 +142,17 @@ function spawnOperator(bin, db, port, license) {
     });
     child.logFile = logFile;
     child.logFd = log;
+    running = child;
     return child;
   });
 }
 async function stopOperator(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child) return;
+  if (child.exitCode !== null || child.signalCode !== null) {
+    if (running === child) running = null;
+    child.logFd.close().catch(() => {});
+    return;
+  }
   child.kill("SIGTERM");
   const exited = await Promise.race([
     new Promise((ok) => child.once("exit", () => ok(true))),
@@ -146,8 +160,12 @@ async function stopOperator(child) {
   ]);
   if (!exited) {
     child.kill("SIGKILL");
-    await new Promise((ok) => child.once("exit", ok));
+    await Promise.race([
+      new Promise((ok) => child.once("exit", ok)),
+      delay(1000),
+    ]);
   }
+  if (running === child) running = null;
   child.logFd.close().catch(() => {});
 }
 // Wait until the operator answers. The current build answers GET /api/health
@@ -431,9 +449,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       throw Error("spent allowance check failed");
     }
     const out = JSON.parse(r.stdout);
-    const first = out.results.slice(0, 5).map((x) => x.status);
+    const first = out.results.slice(0, 5);
     const sixth = out.results[5];
-    expect(first.every((s) => s === 400), "first five calls must reserve and reach validation: " + first);
+    // An empty prompt stops at validation after the allowance slot was
+    // reserved, so these calls exercise the counter without any model call.
+    expect(
+      first.every(
+        (x) =>
+          x.status === 400 &&
+          /A prompt of 1 to 1200 characters is required/.test(x.body?.error || ""),
+      ),
+      "first five calls must reserve and reach validation: " + JSON.stringify(first),
+    );
     expect(sixth.status === 429 && sixth.body.code === "nexus_limit_workspace", "sixth call must be refused by the workspace allowance");
     expect(/5 Nexus Auto generations/.test(sixth.body.error), "sixth call must explain the limit");
     expect(out.counter === 5, "day counter must be exactly 5, got " + out.counter);
