@@ -52,6 +52,10 @@ struct Hit {
     table: Option<String>,
     question: Option<String>,
     row: Option<Value>,
+    actor: Option<String>,
+    source_version: Option<i64>,
+    reason: Option<String>,
+    result: Option<String>,
 }
 
 impl Hit {
@@ -71,6 +75,18 @@ impl Hit {
         }
         if let Some(row) = &self.row {
             value["row"] = row.clone();
+        }
+        if let Some(actor) = &self.actor {
+            value["actor"] = json!(actor);
+        }
+        if let Some(version) = self.source_version {
+            value["sourceVersion"] = json!(version);
+        }
+        if let Some(reason) = &self.reason {
+            value["reason"] = json!(reason);
+        }
+        if let Some(result) = &self.result {
+            value["result"] = json!(result);
         }
         value
     }
@@ -210,6 +226,10 @@ fn search_app(app: &ClosedApp, terms: &[String]) -> Vec<Hit> {
             table,
             question,
             row,
+            actor: None,
+            source_version: None,
+            reason: None,
+            result: None,
         });
     };
     if matches(&app.title, terms) {
@@ -517,6 +537,7 @@ async fn search(
     let mut rows_available = 0usize;
     let mut tables_bytes = 0usize;
     let mut apps_used: Vec<Value> = Vec::new();
+    let mut listed: Vec<String> = Vec::new();
     for app in &apps {
         let app_hits = search_app(app, &terms);
         if app_hits.is_empty() {
@@ -547,12 +568,66 @@ async fn search(
                 app_entry["tables"] = tables_value;
             }
         }
+        listed.push(app.id.clone());
         apps_used.push(app_entry);
         total += app_hits.len();
         for hit in app_hits {
             if hits.len() < MAX_HITS {
                 hits.push(hit.json());
             }
+        }
+    }
+    let decisions = db
+        .transact(move |conn, _| crate::history::closed_decisions(conn, user))
+        .await?;
+    for decision in decisions {
+        let evidence_row = decision.evidence["row"].clone();
+        let table = decision.evidence["table"]
+            .as_str()
+            .map(str::to_string);
+        let haystack = format!(
+            "{} {} {} version {} {}",
+            decision.result,
+            decision.reason,
+            decision.actor,
+            decision.source_version,
+            row_display(&evidence_row)
+        );
+        if !matches(&haystack, &terms) {
+            continue;
+        }
+        if !listed.contains(&decision.app) {
+            listed.push(decision.app.clone());
+            apps_used.push(json!({
+                "id": decision.app,
+                "title": decision.app_title,
+                "closedAt": decision.closed,
+            }));
+        }
+        total += 1;
+        if evidence_row.is_object() {
+            rows_available += 1;
+        }
+        if hits.len() < MAX_HITS {
+            let hit = Hit {
+                kind: "decision",
+                app_id: decision.app,
+                app_title: decision.app_title,
+                date: decision.at,
+                text: snippet(
+                    &format!("{} · {}", decision.result, decision.reason),
+                    &terms,
+                    160,
+                ),
+                table,
+                question: None,
+                row: evidence_row.is_object().then_some(evidence_row),
+                actor: Some(decision.actor),
+                source_version: Some(decision.source_version),
+                reason: Some(decision.reason),
+                result: Some(decision.result),
+            };
+            hits.push(hit.json());
         }
     }
     let truncated = total > hits.len();
@@ -566,6 +641,27 @@ async fn search(
     })))
 }
 
+// The model sees the approved result, the reason and the evidence row, never
+// the actor's account.
+fn decision_ask_source(decision: crate::history::DecisionRow) -> (String, ClosedApp) {
+    let text = format!("{} {}", decision.result, decision.reason);
+    let row = decision.evidence["row"].clone();
+    let mut state = serde_json::Map::new();
+    if row.is_object() {
+        state.insert("decisionEvidence".into(), json!([row]));
+    }
+    (
+        text.clone(),
+        ClosedApp {
+            id: decision.app,
+            title: decision.app_title,
+            closed: decision.closed,
+            state: Value::Object(state),
+            snapshot: json!({"summary": {"text": text}}),
+        },
+    )
+}
+
 async fn ask(
     State(db): State<Database>,
     h: HeaderMap,
@@ -576,9 +672,20 @@ async fn ask(
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     sync_closed(&db, user).await?;
     let apps = db.transact(move |conn, _| closed_apps(conn, user)).await?;
+    let decisions = db
+        .transact(move |conn, _| crate::history::closed_decisions(conn, user))
+        .await?;
     let terms = terms(&query);
+    let mut ask_apps = apps;
+    for decision in decisions {
+        let (text, app) = decision_ask_source(decision);
+        if !matches(&text, &terms) {
+            continue;
+        }
+        ask_apps.push(app);
+    }
     let (payload, rows, total_rows, capped, used) =
-        build_payload(&query, &question, &apps, &terms);
+        build_payload(&query, &question, &ask_apps, &terms);
     if rows == 0 {
         return Err(Error::bad("No matching results to ask about."));
     }
@@ -724,5 +831,33 @@ mod tests {
         assert_eq!((sent, total, capped), (1, 1, false));
         assert_eq!(payload["apps"][0]["tables"][0]["rows"][0]["choice"], "Pizza");
         assert_eq!(used[0].title, "Lunch poll");
+    }
+
+    #[test]
+    fn a_decision_ask_source_keeps_the_actor_out_of_the_model_payload() {
+        let decision = crate::history::DecisionRow {
+            app: "app1".into(),
+            app_title: "Renewal review".into(),
+            closed: 100,
+            actor: "private-owner@example.test".into(),
+            at: 110,
+            source_version: 3,
+            result: "Renew the annual plan".into(),
+            reason: "Budget approved".into(),
+            evidence: json!({"table": "votes", "row": {"name": "Ari", "choice": "Renew"}}),
+        };
+        let (text, app) = decision_ask_source(decision);
+        assert!(text.contains("Renew the annual plan"));
+        assert!(text.contains("Budget approved"));
+        assert!(!text.contains("private-owner@example.test"));
+        assert_eq!(app.state["decisionEvidence"][0]["name"], "Ari");
+        let payload = json!({
+            "text": text,
+            "id": app.id,
+            "title": app.title,
+            "state": app.state,
+            "snapshot": app.snapshot
+        });
+        assert!(!payload.to_string().contains("private-owner@example.test"));
     }
 }

@@ -42,6 +42,30 @@ The shipped instructions scored 56 of 72 in the first evaluation above and 52 an
 
 Combined normal plus hosted totals per repeat: old 52 and 53, new 60 and 53. Hosted improved in both new runs, normal did not, and run-to-run change was up to 7 apps in hosted mode. All eight per-prompt files are named `generator-round2-*.json` and `.md` in this folder. Run-to-run variation is large, so one pair of runs is not enough to prove a small change.
 
+## Third round: apps must not save on opening (17 Dec 2026)
+
+One failure in round two was an app that saved a viewer ID when it opened, so the next person took over the previous vote. We added one paragraph to the generation instructions: never save before someone acts, and never use shared state to say who is looking. We ran the same 36 prompts as round two in normal and hosted mode, twice for the version before this change and twice for the version after it. Both versions ran at the same time on one machine, two generations at a time each. The rule was written before the runs: keep the change only if its total of 144 is no more than 4 below the old total.
+
+| Instructions | Repeat 1 (of 72) | Repeat 2 (of 72) | Total (of 144) |
+| --- | --- | --- | --- |
+| Before | 52 | 51 | 103 (72%) |
+| After (shipped) | 58 | 57 | 115 (80%) |
+
+| Run | Passed of 36 | Of first 24 | Of other 12 | Median time (s) | Slowest (s) | Tokens | Cost (USD) | More than one model call |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before, normal, run 1 | 26 | 19 | 7 | 4.6 | 8.6 | 246,089 | $0.241501 | 0 |
+| Before, normal, run 2 | 26 | 18 | 8 | 5.0 | 20.2 | 251,449 | $0.258997 | 0 |
+| Before, hosted, run 1 | 26 | 19 | 7 | 4.6 | 25.6 | 291,223 | $0.276462 | 3 |
+| Before, hosted, run 2 | 25 | 17 | 8 | 4.6 | 10.0 | 266,333 | $0.243778 | 1 |
+| After, normal, run 1 | 28 | 21 | 7 | 4.6 | 11.8 | 243,672 | $0.234726 | 0 |
+| After, normal, run 2 | 29 | 20 | 9 | 4.6 | 11.4 | 252,601 | $0.243310 | 1 |
+| After, hosted, run 1 | 30 | 21 | 9 | 4.5 | 34.3 | 296,101 | $0.287471 | 2 |
+| After, hosted, run 2 | 28 | 21 | 7 | 5.1 | 33.3 | 301,518 | $0.284619 | 3 |
+
+We kept the change. Each of the four runs after it beat its matching run before it, by 2 to 4 apps. That points to an improvement, but with 144 runs each a gap of this size can still be partly chance. These prompts are no longer unseen: the change came from reading a round two failure. Three prompts failed in all or nearly all runs of both versions: the reading log (r07), the Tamil sign-up form (r10) and the garden plot planner (r12). The slowest builds, up to 34 s, needed up to three model calls.
+
+A first start was stopped after a few apps because the local test servers ran from the wrong folder and served no pages. Every app in both versions failed there, so those runs are not counted. Per-prompt results are in `generator-round3-*.json` and `.md`.
+
 ## First-seconds check and automatic fix
 
 After Generate, Studio checks the preview frame for a script error, an unhandled rejection, a blank page or sideways overflow at 390 px, and sends one failed check through the repair path once when the build used Nexus Auto. Method: 30 non-dataset prompts (22 from `scripts/eval-generator.mjs`: p01 to p16 and p19 to p24; 8 from `scripts/eval-prompts-heldout.json`: h01 to h08) on a normal local server, and the first 20 of those on a local server with `UNTL_GUEST_ORIGIN=https://run.untl.fyi`, driven through the real Studio page at 1440; all 50 passed the check and 0 needed the fix. Good apps took about 0.4 s more (normal median 0.364 s, hosted median 0.372 s). To test the repair, 10 good generations (p01 to p10) were each broken on purpose in the reply before Studio saw it, two per kind: missing function, bad selector on load, rejection on load, empty first render and a 600 px wide table. The check found 10 of 10, the automatic fix repaired 9 of 10, and the repaired apps added a median 2.0 s (range 1.9 to 2.8 s). The one failed repair was an empty page with all scripts and body content removed; the page showed Fix with Nexus. On the hosted server, 3 prompts asking for server-enforced limits produced server actions and all 3 passed the check.

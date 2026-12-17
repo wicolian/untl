@@ -328,3 +328,60 @@ export function lastRunRecap(app: AppRun): LastRunRecap {
   }
   return { changed, unfinished };
 }
+
+export type ReuseSummary = {
+  kept: string[];
+  check: string[];
+};
+
+// What the second run keeps from the last one, and what the owner still has
+// to decide. Guest links and access grants are never kept.
+export function reuseSummary(
+  app: Pick<
+    AppRun,
+    | "html"
+    | "server"
+    | "data"
+    | "accessPlan"
+    | "reuse"
+    | "state"
+    | "embedOrigin"
+    | "customDomain"
+    | "deadline"
+    | "createdAt"
+  >,
+  datasets: Dataset[],
+): ReuseSummary {
+  const kept: string[] = [];
+  const check: string[] = [];
+  if (app.html) {
+    kept.push("Title and app code");
+  }
+  if (app.server?.trim()) kept.push("Server action");
+  const selection = reuseSelection(app, datasets);
+  for (const item of selection) {
+    const dataset = datasets.find((d) => d.id === item.id);
+    if (dataset) kept.push(`Fields for ${dataset.name}`);
+  }
+  const plan = reusePlan(app);
+  if (plan) {
+    if (plan.assignments.length) {
+      for (const assignment of plan.assignments) {
+        kept.push(
+          `Access for ${assignment.label || assignment.member.slice(0, 8)}`,
+        );
+      }
+    } else {
+      check.push("Choose who still has access.");
+    }
+  } else if (selection.length) {
+    check.push("Choose who can open the app.");
+  }
+  if (app.embedOrigin) {
+    kept.push(app.customDomain ? "Custom domain" : "Embed site");
+  }
+  if (app.deadline > app.createdAt) kept.push("End time length");
+  check.push("Check the end time.");
+  for (const change of dataChanges(app, datasets)) check.push(change);
+  return { kept, check };
+}
