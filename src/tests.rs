@@ -2132,6 +2132,8 @@ async fn decisions_keep_provenance_and_evidence_for_owner_only_until_the_app_is_
         json!({"result":"Renew","reason":"   ","evidence":{"row":row}}),
         json!({"result":"Renew","reason":"ok","evidence":{"row":{}}}),
         json!({"result":"Renew","reason":"ok","evidence":{"row":{"nested":{"a":1}}}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"table":"votes","row":{"name":"Not","choice":"Saved"}}}),
+        json!({"result":"Renew","reason":"ok","evidence":{"table":"missing","row":row}}),
     ] {
         assert_eq!(
             call(a, &owner, &format!("/api/apps/{id}/decisions"), bad)
@@ -2192,4 +2194,13 @@ async fn decisions_keep_provenance_and_evidence_for_owner_only_until_the_app_is_
             .0,
         404
     );
+    let left: i64 = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row("SELECT count(*) FROM decisions", [], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
 }

@@ -155,6 +155,18 @@ fn clean_evidence(value: &Value) -> Outcome<Value> {
     Ok(clean)
 }
 
+fn evidence_in_state(state: &Value, evidence: &Value) -> bool {
+    let Some(row) = evidence["row"].as_object() else {
+        return false;
+    };
+    let row = Value::Object(row.clone());
+    let table = evidence["table"].as_str();
+    crate::summary::result_tables(state).iter().any(|item| {
+        table.is_none_or(|name| name == item.name)
+            && item.rows.iter().any(|saved| saved == &row)
+    })
+}
+
 async fn record(
     State(db): State<Database>,
     h: HeaderMap,
@@ -166,19 +178,25 @@ async fn record(
     let evidence = clean_evidence(&input.evidence)?;
     db.transact(move |conn, now| {
         let user = owner(conn, &h)?;
-        let (actor, closed, version): (String, Option<i64>, i64) = conn
+        let (actor, closed, version, state): (String, Option<i64>, i64, String) = conn
             .query_row(
-                "SELECT o.email,a.closed,a.version FROM custom_apps a
+                "SELECT o.email,a.closed,a.version,a.state FROM custom_apps a
                  JOIN owners o ON o.id=a.owner
                  WHERE a.owner=?1 AND a.id=?2",
                 params![user, &id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?
             .ok_or_else(Error::missing)?;
         if closed.is_none() {
             return Err(Error::conflict(
                 "Close the app before recording a decision.",
+            ));
+        }
+        let state: Value = serde_json::from_str(&state)?;
+        if !evidence_in_state(&state, &evidence) {
+            return Err(Error::bad(
+                "Choose an evidence row from this app's saved results.",
             ));
         }
         let decision = token();
@@ -210,7 +228,6 @@ async fn record(
 }
 
 pub struct DecisionRow {
-    pub id: String,
     pub app: String,
     pub app_title: String,
     pub closed: i64,
@@ -226,24 +243,23 @@ pub struct DecisionRow {
 /// ownership and leaves out deleted apps on every query.
 pub fn closed_decisions(conn: &Connection, user: i64) -> Outcome<Vec<DecisionRow>> {
     let mut q = conn.prepare(
-        "SELECT d.id,d.app,a.title,a.closed,d.actor,d.at,d.source_version,d.result,d.reason,d.evidence
+        "SELECT d.app,a.title,a.closed,d.actor,d.at,d.source_version,d.result,d.reason,d.evidence
          FROM decisions d JOIN custom_apps a ON a.id=d.app
          WHERE d.owner=?1 AND a.owner=?1 AND a.closed IS NOT NULL
          ORDER BY d.at DESC, d.id DESC",
     )?;
     let rows = q
         .query_map(params![user], |row| {
-            let evidence: String = row.get(9)?;
+            let evidence: String = row.get(8)?;
             Ok(DecisionRow {
-                id: row.get(0)?,
-                app: row.get(1)?,
-                app_title: row.get(2)?,
-                closed: row.get(3)?,
-                actor: row.get(4)?,
-                at: row.get(5)?,
-                source_version: row.get(6)?,
-                result: row.get(7)?,
-                reason: row.get(8)?,
+                app: row.get(0)?,
+                app_title: row.get(1)?,
+                closed: row.get(2)?,
+                actor: row.get(3)?,
+                at: row.get(4)?,
+                source_version: row.get(5)?,
+                result: row.get(6)?,
+                reason: row.get(7)?,
                 evidence: serde_json::from_str(&evidence).unwrap_or(Value::Null),
             })
         })?

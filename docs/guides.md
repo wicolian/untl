@@ -106,4 +106,4 @@ Deleting a source removes its links in the workspace. Previously launched apps h
 
 ## Record a decision on a closed app
 
-Open a closed app you own. Under **Saved results**, **Decision history** records the approved result, your account, the time, the app source version, a reason and the exact result row you choose as evidence. Each closed app keeps its own list. Search on the Apps page finds decisions by result, reason, who recorded it or the evidence row, and shows the same evidence row. Every search checks the signed-in owner again, and deleting the app removes its decisions from search.
+Open a closed app you own. **Decision history** records the approved result, your account, the time, the app source version, a reason and the exact saved result row you choose as evidence. Each closed app keeps its own list. Search on the Apps page finds decisions by result, reason, who recorded it or the evidence row, and shows the same evidence row. Every search checks the signed-in owner again, and deleting the app removes its decisions and their evidence from storage and search.

@@ -648,9 +648,34 @@ async fn ask(
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     sync_closed(&db, user).await?;
     let apps = db.transact(move |conn, _| closed_apps(conn, user)).await?;
+    let decisions = db
+        .transact(move |conn, _| crate::history::closed_decisions(conn, user))
+        .await?;
     let terms = terms(&query);
+    let mut ask_apps = apps;
+    for decision in decisions {
+        let text = format!(
+            "{} {} {}",
+            decision.result, decision.reason, decision.actor
+        );
+        if !matches(&text, &terms) {
+            continue;
+        }
+        let row = decision.evidence["row"].clone();
+        let mut state = serde_json::Map::new();
+        if row.is_object() {
+            state.insert("decisionEvidence".into(), json!([row]));
+        }
+        ask_apps.push(ClosedApp {
+            id: decision.app,
+            title: decision.app_title,
+            closed: decision.closed,
+            state: Value::Object(state),
+            snapshot: json!({"summary": {"text": text}}),
+        });
+    }
     let (payload, rows, total_rows, capped, used) =
-        build_payload(&query, &question, &apps, &terms);
+        build_payload(&query, &question, &ask_apps, &terms);
     if rows == 0 {
         return Err(Error::bad("No matching results to ask about."));
     }

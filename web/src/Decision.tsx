@@ -34,7 +34,7 @@ export default function Decision({ app }: { app: AppRun }) {
   const options = useMemo(() => {
     const list: { table: string; row: DataRow; label: string }[] = [];
     for (const table of tables) {
-      for (const row of table.rows.slice(0, 40)) {
+      for (const row of table.rows) {
         list.push({
           table: table.name,
           row,
@@ -52,6 +52,7 @@ export default function Decision({ app }: { app: AppRun }) {
   const [pick, setPick] = useState("0");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -59,7 +60,9 @@ export default function Decision({ app }: { app: AppRun }) {
       .then((reply) => {
         if (alive) setDecisions(reply.decisions);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (alive) setLoadError((e as Error).message);
+      });
     return () => {
       alive = false;
     };
@@ -93,17 +96,22 @@ export default function Decision({ app }: { app: AppRun }) {
         Record what you approved, why, and the exact result row behind it.
         Search on the Apps page finds it with the same row.
       </p>
+      {loadError && (
+        <p className="error" role="alert">
+          {loadError}
+        </p>
+      )}
       {decisions.length > 0 && (
         <ul className="decision-list">
           {decisions.map((item) => (
             <li key={item.id}>
-              <strong>{item.result}</strong>
+              <strong dir="auto">{item.result}</strong>
               <small>
                 {item.actor} · {date(item.at)} · source version{" "}
                 {item.sourceVersion}
               </small>
-              <p>Reason: {item.reason}</p>
-              <div className="decision-row">
+              <p dir="auto">Reason: {item.reason}</p>
+              <div className="decision-row" dir="auto">
                 Evidence{item.evidence.table ? ` (${item.evidence.table})` : ""}
                 : {rowText(item.evidence.row)}
               </div>

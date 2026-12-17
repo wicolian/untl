@@ -280,10 +280,10 @@ export default function ResultsSearch({
                             Recorded {date(hit.date)} · {hit.actor} · source
                             version {hit.sourceVersion}
                           </small>
-                          <span className="search-hit-text">
+                          <span className="search-hit-text" dir="auto">
                             Approved: {hit.result}
                           </span>
-                          <span className="search-hit-text">
+                          <span className="search-hit-text" dir="auto">
                             Reason: {hit.reason}
                           </span>
                           {display.text && (
