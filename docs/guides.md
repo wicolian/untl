@@ -83,6 +83,8 @@ Run the [outbound SDK](../sdk/README.md) beside your application. It periodicall
 
 **Build a sales preview** opens a reusable data explorer with search, group comparisons, details and feedback. Select the fields a prospect may see. Studio asks for another review if the view changes before launch. Once launched the shared link keeps its original data. Anyone with that link can see the selected rows and shared state, including feedback. Use public-safe examples. You can also generate a different app using the same source.
 
+**Live requests** ask your SDK to run the approved view now instead of waiting for the next sync. Declare up to 10 allowed parameter names on the view. The request binds those values, your signed-in owner account, a deadline up to 24 hours and a row budget up to 500. Only the view name and allowed values travel; raw SQL is refused. The SDK answers pending requests through its `query(name, params, { rowBudget })` function and reports run time and rows. If rows differ from the current snapshot, the owner reviews them before they replace the data. A request that returns the same rows applies without another review. Disconnecting the view removes its requests.
+
 To send feedback back, enable it when creating the view. After closing the app, open **Review feedback**, check the selected fields and approve a delivery. The SDK fetches it on its next sync and inserts it into a separate feedback table. A delivery is complete once the connector acknowledges it. A disconnected view retains a static snapshot. Disconnecting cancels pending deliveries, but cannot recall data already fetched.
 
 ### Optional private planning

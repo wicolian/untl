@@ -131,3 +131,53 @@ test('a partial batch acknowledges only the committed prefix', async (t) => {
   );
   assert.deepEqual(receipts, [[], ['delivery-1']]);
 });
+
+test('answers a live request with the allowed query, row budget and measured run time', async (t) => {
+  const bodies = [];
+  let queried = null;
+  const origin = await operator(t, (_, body, response) => {
+    bodies.push(body);
+    if (body.live?.length) {
+      response.end(JSON.stringify({ version: 2, updatedAt: 1780000000002, feedback: [] }));
+    } else {
+      response.end(
+        JSON.stringify({
+          ...result,
+          feedback: [],
+          live: [
+            {
+              id: 'req-1',
+              query: 'Sales opportunities',
+              params: { stage: 'demo' },
+              rowBudget: 1,
+              deadline: 1780000009999,
+            },
+          ],
+        }),
+      );
+    }
+  });
+  const out = await sync({
+    ...source,
+    origin,
+    writeFeedback() {},
+    query: async (name, params, opts) => {
+      queried = { name, params, opts };
+      return [
+        { id: 'deal-1', stage: 'demo', extra: 'drop' },
+        { id: 'deal-2', stage: 'demo' },
+      ];
+    },
+  });
+  assert.deepEqual(queried, {
+    name: 'Sales opportunities',
+    params: { stage: 'demo' },
+    opts: { rowBudget: 1 },
+  });
+  assert.deepEqual(
+    bodies[1].live.map((item) => ({ id: item.id, rows: item.rows })),
+    [{ id: 'req-1', rows: [{ id: 'deal-1', stage: 'demo' }] }],
+  );
+  assert.equal(typeof bodies[1].live[0].durationMs, 'number');
+  assert.equal(out.liveAnswered, 1);
+});

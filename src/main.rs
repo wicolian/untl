@@ -16,6 +16,7 @@ mod guide;
 mod history;
 mod hosted;
 mod license;
+mod live_queries;
 mod model;
 mod pairing;
 mod participant_agents;
