@@ -85,7 +85,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { receiptLine } from "./receipt";
-import { NexusLimit, nexusLimit } from "./NexusLimit";
+import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
 import Scope from "./Scope";
@@ -714,15 +714,22 @@ export function Studio({
     model: string;
     receipt?: Receipt;
   } | null>(null);
+  const [guideLimit, setGuideLimit] = useState("");
   async function getAdvice() {
     setCancelled("");
+    setGuideLimit("");
     work("Reviewing your request…");
     fail("");
     advise(null);
     try {
       advise(await api("/api/guide", { question: prompt, selection }));
     } catch (e) {
-      fail((e as Error).message);
+      const blocked = nexusLimit(e);
+      if (blocked)
+        setGuideLimit(
+          `${withoutKeyStep(blocked.message)} Your request is still here.`,
+        );
+      else fail((e as Error).message);
     } finally {
       work("");
     }
@@ -1593,6 +1600,7 @@ export function Studio({
               onChange={(e) => {
                 write(e.target.value);
                 advise(null);
+                setGuideLimit("");
                 setCancelled("");
               }}
               disabled={!!busy && !buildRun}
@@ -1670,13 +1678,33 @@ export function Studio({
                   </button>
                 </>
               ) : (
-                <button
-                  className="u-link"
-                  disabled={!!busy || !prompt.trim()}
-                  onClick={getAdvice}
-                >
-                  Review my request
-                </button>
+                <>
+                  <button
+                    className="u-link"
+                    disabled={!!busy || !prompt.trim()}
+                    onClick={getAdvice}
+                  >
+                    Review my request
+                  </button>
+                  {guideLimit && (
+                    <NexusLimit
+                      message={guideLimit}
+                      offer={["skills", "template"]}
+                      onPath={(path) => {
+                        setGuideLimit("");
+                        if (path === "skills")
+                          document
+                            .getElementById("studio-skills")
+                            ?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            });
+                        else open("layout");
+                      }}
+                      close={() => setGuideLimit("")}
+                    />
+                  )}
+                </>
               )}
             </details>
           )}
@@ -1782,6 +1810,7 @@ export function Studio({
                     onClick={() => {
                       write(p.prompt);
                       advise(null);
+                      setGuideLimit("");
                       if (context.enabled)
                         applyConfig({ provider: "nexus", model: "", key: "" });
                       input.current?.focus();
@@ -2455,6 +2484,7 @@ export function Studio({
           provider={active}
           canRepair={!layout && !stock && !needsKey}
           onBack={() => test(undefined)}
+          onAddKey={configure}
           launch={finishLaunch}
         />
       )}
@@ -2851,7 +2881,6 @@ type RunProps = {
   back?: () => void;
   refresh?: () => Promise<void>;
   nexusEnabled?: boolean;
-  onAddKey?: () => void;
   reuse?: (app: AppRun) => void;
   again?: (app: AppRun) => void;
   onUse?: (id: string, again?: boolean) => void;
@@ -2864,7 +2893,6 @@ export function CustomApp({
   back,
   refresh,
   nexusEnabled = false,
-  onAddKey,
   reuse,
   again,
   onUse,
@@ -3299,17 +3327,21 @@ export function CustomApp({
               </div>
               {noKeyNote && (
                 <p className="studio-note studio-summary-note">
-                  Add a model key to summarize results.{" "}
-                  <button className="u-link" onClick={onAddKey}>
-                    Model keys
-                  </button>
+                  Summarize results uses Nexus Auto, which is off on this
+                  server. The{" "}
+                  <a className="u-link" href={"#report/" + app.id}>
+                    Results report
+                  </a>{" "}
+                  still works for CSV, print and PDF.
                 </p>
               )}
               {summaryLimit && (
                 <NexusLimit
-                  message={summaryLimit}
-                  offer={["keys"]}
-                  onPath={() => onAddKey?.()}
+                  message={`${withoutKeyStep(summaryLimit)} Summarize results uses Nexus Auto only. The Results report, CSV and print still work.`}
+                  offer={["report"]}
+                  onPath={() => {
+                    location.hash = "report/" + app.id;
+                  }}
                   close={() => setSummaryLimit("")}
                 />
               )}
@@ -3363,17 +3395,21 @@ export function CustomApp({
                 </form>
                 {askNoKey && (
                   <p className="studio-note studio-summary-note">
-                    Add a model key to ask about results.{" "}
-                    <button className="u-link" onClick={onAddKey}>
-                      Model keys
-                    </button>
+                    Ask about these results uses Nexus Auto, which is off on
+                    this server. Your question is still here. The{" "}
+                    <a className="u-link" href={"#report/" + app.id}>
+                      Results report
+                    </a>{" "}
+                    still works.
                   </p>
                 )}
                 {askLimit && (
                   <NexusLimit
-                    message={askLimit}
-                    offer={["keys"]}
-                    onPath={() => onAddKey?.()}
+                    message={`${withoutKeyStep(askLimit)} Ask about these results uses Nexus Auto only. Your question is still here.`}
+                    offer={["report"]}
+                    onPath={() => {
+                      location.hash = "report/" + app.id;
+                    }}
                     close={() => setAskLimit("")}
                   />
                 )}

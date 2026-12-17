@@ -394,6 +394,14 @@ async function execute(tool, args) {
     );
   }
   if (!response.ok) {
+    const detail = await response
+      .json()
+      .then((body) =>
+        object(body) && typeof body.error === 'string'
+          ? body.error.replaceAll(token, '[redacted]').slice(0, 300)
+          : '',
+      )
+      .catch(() => '');
     const hint =
       {
         400: 'Check the fields and deadline.',
@@ -410,7 +418,13 @@ async function execute(tool, args) {
         429: 'The request limit was reached. Retry later.',
       }[response.status] ||
       'Check the operator and current state before retrying.';
-    throw new InputError('Untl returned HTTP ' + response.status + '. ' + hint);
+    throw new InputError(
+      'Untl returned HTTP ' +
+        response.status +
+        '. ' +
+        hint +
+        (detail && detail !== hint ? ' ' + detail : ''),
+    );
   }
   const data = await response.json().catch(() => null);
   if (
