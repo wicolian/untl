@@ -31,6 +31,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::cloud::init(conn)?;
     crate::slack::init(conn)?;
     crate::receipts::init(conn)?;
+    crate::live::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;
     crate::plans::init(conn)?;
@@ -236,6 +237,10 @@ pub struct Launch {
     pub server: String,
     #[serde(default, rename = "draftId")]
     pub draft_id: Option<String>,
+    #[serde(default)]
+    pub steps: Option<Value>,
+    #[serde(default, rename = "aiLimit")]
+    pub ai_limit: Option<i64>,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
@@ -256,6 +261,17 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
             "Review every assigned view before using a custom address.",
         ));
     }
+    let parsed_steps = crate::steps::parse_optional(input.steps.as_ref())?;
+    let ai_limit = crate::steps::parse_ai_limit(input.ai_limit)?;
+    if !parsed_steps.is_empty()
+        && (input.access_plan.is_some()
+            || input.checks.is_some()
+            || input.embed_origin.is_some()
+            || input.custom_domain)
+    {
+        return Err(Error::bad("AI steps are only available for link apps."));
+    }
+    let steps_value = crate::steps::steps_to_value(&parsed_steps);
     let remote = crate::cloud::origin().is_some();
     if !remote
         && (!input.server.is_empty() || input.checks.is_some() || input.access_plan.is_some())
@@ -320,6 +336,7 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
       )?;
       if period!=retention::policy(conn,user)? {return Err(Error::conflict("Archive settings changed. Review the retention period before launching."))}
       retention::capture(conn,user,&id)?;
+      crate::live::save_steps(conn,&id,&steps_value,ai_limit)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;
       }
@@ -398,6 +415,17 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
             value["guestOrigin"] = json!(host);
             value["serverEnabled"] = json!(!server.is_empty());
             value["server"] = json!(server);
+        }
+        if let Some((steps, limit)) = conn
+            .query_row(
+                "SELECT steps,ai_limit FROM live_apps WHERE app=?1",
+                [key],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?
+        {
+            value["steps"] = serde_json::from_str(&steps)?;
+            value["aiLimit"] = json!(limit);
         }
     }
     Ok(Json(value))
@@ -578,6 +606,8 @@ struct Skill {
     server: String,
     title: String,
     html: String,
+    #[serde(default)]
+    steps: Option<Value>,
 }
 async fn save_skill(State(db): State<Database>, h: HeaderMap, Json(input): Json<Skill>) -> Reply {
     db.transact(move |conn, now| {
@@ -585,6 +615,7 @@ async fn save_skill(State(db): State<Database>, h: HeaderMap, Json(input): Json<
         let title = input.title.trim();
         label(title)?;
         generator::check(&input.html)?;
+        let parsed_steps = crate::steps::parse_optional(input.steps.as_ref())?;
         let id = token();
         // Save only the title and code. Grants, data and results stay with the app.
         conn.execute(
@@ -600,6 +631,12 @@ async fn save_skill(State(db): State<Database>, h: HeaderMap, Json(input): Json<
                 params![id, input.server],
             )?;
         }
+        if !parsed_steps.is_empty() {
+            conn.execute(
+                "INSERT INTO skill_steps(id,steps) VALUES(?,?)",
+                params![id, crate::steps::steps_to_value(&parsed_steps).to_string()],
+            )?;
+        }
         Ok(Json(json!({"id":id,"title":title,"createdAt":now})))
     })
     .await
@@ -607,11 +644,12 @@ async fn save_skill(State(db): State<Database>, h: HeaderMap, Json(input): Json<
 async fn get_skill(State(db): State<Database>, h: HeaderMap, Path(id): Path<String>) -> Reply {
     db.transact(move |conn, _| {
         conn.query_row(
-            "SELECT title,html,server FROM skills LEFT JOIN skill_actions USING(id) WHERE owner=? AND id=?",
+            "SELECT s.title,s.html,a.server,t.steps FROM skills s LEFT JOIN skill_actions a USING(id) LEFT JOIN skill_steps t USING(id) WHERE s.owner=? AND s.id=?",
             params![owner(conn, &h)?, id],
             |row| {
                 let mut value=json!({"title":row.get::<_,String>(0)?,"html":row.get::<_,String>(1)?});
                 if let Some(server)=row.get::<_,Option<String>>(2)?{value["server"]=json!(server);}
+                if let Some(steps)=row.get::<_,Option<String>>(3)?{value["steps"]=serde_json::from_str(&steps).map_err(|_| rusqlite::Error::InvalidQuery)?;}
                 Ok(Json(value))
             },
         )
@@ -634,7 +672,8 @@ async fn remove_skill(
         if count == 0 {
             return Err(Error::missing());
         }
-        conn.execute("DELETE FROM skill_actions WHERE id=?", [id])?;
+        conn.execute("DELETE FROM skill_actions WHERE id=?", [&id])?;
+        conn.execute("DELETE FROM skill_steps WHERE id=?", [&id])?;
         Ok(Json(json!({})))
     })
     .await

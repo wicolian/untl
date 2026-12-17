@@ -471,6 +471,8 @@ async fn build(
             deadline,
             selection: selected,
             draft_id: None,
+            steps: None,
+            ai_limit: None,
         },
     )
     .await

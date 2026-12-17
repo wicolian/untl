@@ -100,6 +100,16 @@ pub(super) fn prepare(c: &Connection, user: i64, now: i64, input: &Launch) -> Ou
     if input.deadline <= now || input.deadline > now + 365 * 86_400_000 {
         return Err(Error::bad("Choose an end time within the next year."));
     }
+    let parsed_steps = crate::steps::parse_optional(input.steps.as_ref())?;
+    let ai_limit = crate::steps::parse_ai_limit(input.ai_limit)?;
+    if !parsed_steps.is_empty()
+        && (input.access_plan.is_some()
+            || input.checks.is_some()
+            || input.embed_origin.is_some()
+            || input.custom_domain)
+    {
+        return Err(Error::bad("AI steps are only available for link apps."));
+    }
     let versions = crate::products::versions(c, user, &input.selection)?;
     if let Some(expected) = &input.product_versions
         && *expected != versions.iter().cloned().collect()
@@ -109,6 +119,10 @@ pub(super) fn prepare(c: &Connection, user: i64, now: i64, input: &Launch) -> Ou
         ));
     }
     let mut app = json!({"title":input.title.trim(),"html":input.html,"server":input.server,"deadline":input.deadline,"state":{},"version":0,"data":{},"links":[]});
+    if !parsed_steps.is_empty() {
+        app["steps"] = crate::steps::steps_to_value(&parsed_steps);
+        app["aiLimit"] = json!(ai_limit);
+    }
     if let Some(plan) = &input.access_plan {
         let slots = crate::scope::project(c, user, &input.selection, plan, now, input.deadline)?;
         app["assignments"] = slots;

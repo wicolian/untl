@@ -18,6 +18,7 @@ mod guide;
 mod history;
 mod hosted;
 mod license;
+mod live;
 mod limited;
 mod live_queries;
 mod model;
@@ -34,6 +35,7 @@ mod search;
 mod sheets;
 mod slack;
 mod standins;
+mod steps;
 mod summary;
 mod templates;
 
@@ -45,6 +47,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().nth(1).as_deref() == Some("--invoke") {
         return hosted::invoke().await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--step") {
+        return steps::stdin_mode().await;
     }
     let address = std::env::var("UNTL_ADDR").unwrap_or_else(|_| "127.0.0.1:4317".into());
     let address: std::net::SocketAddr = address.parse()?;

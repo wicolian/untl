@@ -1,0 +1,812 @@
+//! Local live records and AI steps: SQLite tables and HTTP routes.
+use crate::{
+    api::{Error, Outcome, owner},
+    db::Database,
+    steps::{self, Step, StepError},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::HeaderMap,
+    routing::{get, post},
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+
+pub const MAX_RECORDS: i64 = 2000;
+pub const MAX_APP_BYTES: i64 = 3_000_000;
+pub const PAGE_SIZE: i64 = 25;
+pub const MAX_PAGES_PER_REPLY: usize = 12;
+pub const RECORD_RATE: i64 = 300;
+pub const STEP_RATE: i64 = 30;
+pub const CLAIM_MS: i64 = 40_000;
+
+pub fn init(conn: &Connection) -> Outcome<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS live_apps(
+            app TEXT PRIMARY KEY,
+            steps TEXT NOT NULL DEFAULT '[]',
+            ai_limit INTEGER NOT NULL DEFAULT 200,
+            seq INTEGER NOT NULL DEFAULT 0,
+            rev INTEGER NOT NULL DEFAULT 0,
+            bytes INTEGER NOT NULL DEFAULT 0,
+            used INTEGER NOT NULL DEFAULT 0,
+            tokens INTEGER NOT NULL DEFAULT 0,
+            calls INTEGER NOT NULL DEFAULT 0,
+            failed INTEGER NOT NULL DEFAULT 0,
+            cost REAL NOT NULL DEFAULT 0,
+            reports TEXT NOT NULL DEFAULT '{}');
+        CREATE TABLE IF NOT EXISTS live_records(
+            app TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL,
+            updated INTEGER NOT NULL, v INTEGER NOT NULL DEFAULT 1, fields TEXT NOT NULL,
+            ai TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(app,seq), UNIQUE(app,id));
+        CREATE TABLE IF NOT EXISTS live_pages(
+            app TEXT NOT NULL, page INTEGER NOT NULL, rev INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY(app,page));
+        CREATE TABLE IF NOT EXISTS live_claims(
+            app TEXT NOT NULL, step TEXT NOT NULL, record TEXT NOT NULL, until INTEGER NOT NULL,
+            PRIMARY KEY(app,step,record));
+        CREATE TABLE IF NOT EXISTS live_rates(
+            app TEXT NOT NULL, bucket TEXT NOT NULL, window INTEGER NOT NULL, count INTEGER NOT NULL,
+            PRIMARY KEY(app,bucket,window));
+        CREATE TABLE IF NOT EXISTS skill_steps(id TEXT PRIMARY KEY, steps TEXT NOT NULL);",
+    )?;
+    Ok(())
+}
+
+pub fn save_steps(conn: &Connection, app: &str, steps: &Value, ai_limit: i64) -> Outcome<()> {
+    conn.execute(
+        "INSERT INTO live_apps(app,steps,ai_limit) VALUES(?1,?2,?3)
+         ON CONFLICT(app) DO UPDATE SET steps=excluded.steps, ai_limit=excluded.ai_limit",
+        params![app, steps.to_string(), ai_limit],
+    )?;
+    Ok(())
+}
+
+/// Copy records pulled from the hosted runtime into the local workspace.
+pub fn import_hosted(conn: &Connection, app: &str, reply: &Value) -> Outcome<()> {
+    let records = reply["records"].as_array().cloned().unwrap_or_default();
+    conn.execute("DELETE FROM live_records WHERE app=?1", [app])?;
+    conn.execute("DELETE FROM live_pages WHERE app=?1", [app])?;
+    let mut bytes = 0i64;
+    for (index, record) in records.iter().enumerate() {
+        let seq = (index + 1) as i64;
+        let fields = record["fields"].to_string();
+        bytes += fields.len() as i64;
+        conn.execute(
+            "INSERT INTO live_records(app,seq,id,at,updated,v,fields,ai) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                app,
+                seq,
+                record["id"].as_str().unwrap_or(""),
+                record["at"].as_i64().unwrap_or(0),
+                record["updated"].as_i64().unwrap_or(0),
+                record["v"].as_i64().unwrap_or(1),
+                fields,
+                record["ai"].to_string(),
+            ],
+        )?;
+    }
+    let pages = (records.len() as i64 + PAGE_SIZE - 1) / PAGE_SIZE;
+    for page in 0..pages {
+        conn.execute(
+            "INSERT INTO live_pages(app,page,rev) VALUES(?1,?2,1)",
+            params![app, page],
+        )?;
+    }
+    let limit = reply["ai"]["limit"].as_i64().unwrap_or(steps::DEFAULT_AI_LIMIT);
+    conn.execute(
+        "INSERT OR IGNORE INTO live_apps(app,ai_limit) VALUES(?1,?2)",
+        params![app, limit],
+    )?;
+    conn.execute(
+        "UPDATE live_apps SET seq=?1, rev=rev+1, bytes=?2, used=?3, tokens=?4, calls=?5, failed=?6, cost=?7, reports=?8 WHERE app=?9",
+        params![
+            records.len() as i64,
+            bytes,
+            reply["ai"]["used"].as_i64().unwrap_or(0),
+            reply["ai"]["tokens"].as_i64().unwrap_or(0),
+            reply["ai"]["calls"].as_i64().unwrap_or(0),
+            reply["ai"]["failed"].as_i64().unwrap_or(0),
+            reply["ai"]["cost"].as_f64().unwrap_or(0.0),
+            reply["reports"].to_string(),
+            app,
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn routes() -> Router<Database> {
+    Router::new()
+        .route("/api/share/{token}/records", get(poll).post(add))
+        .route("/api/share/{token}/records/{id}", post(update))
+        .route("/api/steps/{token}", post(run_step))
+        .route("/api/steps/preview", post(preview))
+        .route("/api/apps/{id}/records", get(owner_records))
+}
+
+struct LiveRow {
+    steps: Vec<Step>,
+    ai_limit: i64,
+    seq: i64,
+    rev: i64,
+    bytes: i64,
+    used: i64,
+    tokens: i64,
+    calls: i64,
+    failed: i64,
+    cost: f64,
+    reports: Value,
+}
+
+fn live_row(conn: &Connection, app: &str, create: bool) -> Outcome<LiveRow> {
+    let row = conn
+        .query_row(
+            "SELECT steps,ai_limit,seq,rev,bytes,used,tokens,calls,failed,cost,reports FROM live_apps WHERE app=?1",
+            [app],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, f64>(9)?,
+                    r.get::<_, String>(10)?,
+                ))
+            },
+        )
+        .optional()?;
+    if let Some((steps_text, ai_limit, seq, rev, bytes, used, tokens, calls, failed, cost, reports)) =
+        row
+    {
+        let steps = steps::steps_from_value(&serde_json::from_str::<Value>(&steps_text)?)?;
+        let reports: Value = serde_json::from_str(&reports)?;
+        return Ok(LiveRow {
+            steps,
+            ai_limit,
+            seq,
+            rev,
+            bytes,
+            used,
+            tokens,
+            calls,
+            failed,
+            cost,
+            reports,
+        });
+    }
+    if create {
+        conn.execute("INSERT INTO live_apps(app) VALUES(?1)", [app])?;
+    }
+    Ok(LiveRow {
+        steps: Vec::new(),
+        ai_limit: steps::DEFAULT_AI_LIMIT,
+        seq: 0,
+        rev: 0,
+        bytes: 0,
+        used: 0,
+        tokens: 0,
+        calls: 0,
+        failed: 0,
+        cost: 0.0,
+        reports: json!({}),
+    })
+}
+
+fn active_app(conn: &Connection, token: &str, now: i64) -> Outcome<String> {
+    conn.query_row(
+        "SELECT id FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
+        params![token, now],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()?
+    .ok_or_else(Error::gone)
+}
+
+fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, message: &'static str) -> Outcome<()> {
+    let window = now / 10_000;
+    conn.execute(
+        "DELETE FROM live_rates WHERE app=?1 AND bucket=?2 AND window<?3",
+        params![app, bucket, window - 1],
+    )?;
+    let count: i64 = conn
+        .query_row(
+            "SELECT count FROM live_rates WHERE app=?1 AND bucket=?2 AND window=?3",
+            params![app, bucket, window],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    if count >= limit {
+        return Err(Error::limit(message, "live_rate"));
+    }
+    conn.execute(
+        "INSERT INTO live_rates(app,bucket,window,count) VALUES(?1,?2,?3,1)
+         ON CONFLICT(app,bucket,window) DO UPDATE SET count=count+1",
+        params![app, bucket, window],
+    )?;
+    Ok(())
+}
+
+fn record_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let fields: String = r.get(5)?;
+    let ai: String = r.get(6)?;
+    Ok(json!({
+        "id": r.get::<_, String>(0)?,
+        "at": r.get::<_, i64>(1)?,
+        "updated": r.get::<_, i64>(2)?,
+        "v": r.get::<_, i64>(3)?,
+        "fields": serde_json::from_str::<Value>(&fields).unwrap_or_else(|_| json!({})),
+        "ai": serde_json::from_str::<Value>(&ai).unwrap_or_else(|_| json!({})),
+    }))
+}
+
+fn all_records(conn: &Connection, app: &str) -> Outcome<Vec<Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT id,at,updated,v,fields,ai FROM live_records WHERE app=?1 ORDER BY seq ASC",
+    )?;
+    let rows = stmt
+        .query_map([app], record_from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+fn get_record(conn: &Connection, app: &str, id: &str) -> Outcome<Option<(i64, Value)>> {
+    Ok(conn
+        .query_row(
+            "SELECT seq,id,at,updated,v,fields,ai FROM live_records WHERE app=?1 AND id=?2",
+            params![app, id],
+            |r| Ok((r.get::<_, i64>(0)?, record_from_row_offset(r)?)),
+        )
+        .optional()?)
+}
+
+fn record_from_row_offset(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    let fields: String = r.get(5)?;
+    let ai: String = r.get(6)?;
+    Ok(json!({
+        "id": r.get::<_, String>(1)?,
+        "at": r.get::<_, i64>(2)?,
+        "updated": r.get::<_, i64>(3)?,
+        "v": r.get::<_, i64>(4)?,
+        "fields": serde_json::from_str::<Value>(&fields).unwrap_or_else(|_| json!({})),
+        "ai": serde_json::from_str::<Value>(&ai).unwrap_or_else(|_| json!({})),
+    }))
+}
+
+fn bump_page(conn: &Connection, app: &str, seq: i64, now: i64) -> Outcome<()> {
+    let page = (seq - 1) / PAGE_SIZE;
+    conn.execute(
+        "INSERT INTO live_pages(app,page,rev) VALUES(?1,?2,1)
+         ON CONFLICT(app,page) DO UPDATE SET rev=rev+1",
+        params![app, page],
+    )?;
+    conn.execute("UPDATE live_apps SET rev=rev+1 WHERE app=?1", [app])?;
+    let _ = now;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct KnownQuery {
+    #[serde(default)]
+    known: Option<String>,
+}
+
+fn parse_known(raw: Option<&str>) -> HashMap<i64, i64> {
+    let mut map = HashMap::new();
+    let Some(raw) = raw else {
+        return map;
+    };
+    for part in raw.split(',') {
+        if let Some((page, rev)) = part.split_once(':') {
+            if let (Ok(page), Ok(rev)) = (page.trim().parse::<i64>(), rev.trim().parse::<i64>()) {
+                if page >= 0 {
+                    map.insert(page, rev);
+                }
+            }
+        }
+    }
+    map
+}
+
+async fn poll(
+    State(db): State<Database>,
+    Path(token): Path<String>,
+    Query(query): Query<KnownQuery>,
+) -> Outcome<Json<Value>> {
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::gone());
+    }
+    let known = parse_known(query.known.as_deref());
+    let reply = db
+        .transact(move |conn, now| {
+            let app = active_app(conn, &token, now)?;
+            let row = live_row(conn, &app, false)?;
+            let count = row.seq;
+            let total_pages = (count + PAGE_SIZE - 1) / PAGE_SIZE;
+            let mut pages = Map::new();
+            let mut more = false;
+            let mut returned = 0usize;
+            for page in 0..total_pages {
+                let rev: i64 = conn
+                    .query_row(
+                        "SELECT rev FROM live_pages WHERE app=?1 AND page=?2",
+                        params![app, page],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .unwrap_or(0);
+                if known.get(&page) == Some(&rev) {
+                    continue;
+                }
+                if returned >= MAX_PAGES_PER_REPLY {
+                    more = true;
+                    break;
+                }
+                let mut stmt = conn.prepare(
+                    "SELECT id,at,updated,v,fields,ai FROM live_records WHERE app=?1 AND seq>?2 AND seq<=?3 ORDER BY seq ASC",
+                )?;
+                let records = stmt
+                    .query_map(params![app, page * PAGE_SIZE, (page + 1) * PAGE_SIZE], record_from_row)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                pages.insert(page.to_string(), json!({"rev": rev, "records": records}));
+                returned += 1;
+            }
+            let steps: Vec<Value> = row.steps.iter().map(Step::summary).collect();
+            Ok(Json(json!({
+                "rev": row.rev,
+                "count": count,
+                "limit": MAX_RECORDS,
+                "more": more,
+                "pages": Value::Object(pages),
+                "steps": steps,
+                "ai": {"used": row.used, "limit": row.ai_limit},
+                "reports": row.reports,
+            })))
+        })
+        .await?;
+    Ok(reply)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldsBody {
+    fields: Value,
+}
+
+async fn add(
+    State(db): State<Database>,
+    Path(token): Path<String>,
+    Json(body): Json<FieldsBody>,
+) -> Outcome<Json<Value>> {
+    let fields = steps::validate_fields(&body.fields)?;
+    let size = steps::fields_bytes(&body.fields);
+    let reply = db
+        .transact(move |conn, now| {
+            let app = active_app(conn, &token, now)?;
+            rate(conn, &app, "records", RECORD_RATE, now, "Too many record changes. Wait a few seconds and try again.")?;
+            let row = live_row(conn, &app, true)?;
+            if row.seq >= MAX_RECORDS {
+                return Err(Error::limit("This app has reached its 2,000 record limit.", "live_limit"));
+            }
+            if row.bytes + size as i64 > MAX_APP_BYTES {
+                return Err(Error::limit("This app has reached its 3 MB record limit.", "live_limit"));
+            }
+            let seq = row.seq + 1;
+            let id = format!("r{seq}");
+            let text = serde_json::to_string(&Value::Object(fields))?;
+            conn.execute(
+                "INSERT INTO live_records(app,seq,id,at,updated,v,fields,ai) VALUES(?1,?2,?3,?4,?4,1,?5,'{}')",
+                params![app, seq, id, now, text],
+            )?;
+            conn.execute(
+                "UPDATE live_apps SET seq=?1, bytes=bytes+?2 WHERE app=?3",
+                params![seq, size as i64, app],
+            )?;
+            bump_page(conn, &app, seq, now)?;
+            let (_, record) = get_record(conn, &app, &id)?.ok_or_else(Error::internal)?;
+            Ok(Json(json!({"record": record})))
+        })
+        .await?;
+    Ok(reply)
+}
+
+async fn update(
+    State(db): State<Database>,
+    Path((token, id)): Path<(String, String)>,
+    Json(body): Json<FieldsBody>,
+) -> Outcome<Json<Value>> {
+    let patch = body
+        .fields
+        .as_object()
+        .ok_or_else(|| Error::bad("Fields must be a JSON object."))?;
+    let patch = patch.clone();
+    let reply = db
+        .transact(move |conn, now| {
+            let app = active_app(conn, &token, now)?;
+            rate(conn, &app, "records", RECORD_RATE, now, "Too many record changes. Wait a few seconds and try again.")?;
+            let row = live_row(conn, &app, true)?;
+            let (seq, record) = get_record(conn, &app, &id)?.ok_or_else(Error::not_found)?;
+            let old_fields = record["fields"].as_object().cloned().unwrap_or_default();
+            let old_size = steps::fields_bytes(&record["fields"]);
+            let mut merged = old_fields.clone();
+            for (key, value) in &patch {
+                merged.insert(key.clone(), value.clone());
+            }
+            let merged_value = Value::Object(merged);
+            let checked = steps::validate_fields(&merged_value)?;
+            let new_value = Value::Object(checked);
+            let new_size = steps::fields_bytes(&new_value);
+            let delta = new_size as i64 - old_size as i64;
+            if row.bytes + delta > MAX_APP_BYTES {
+                return Err(Error::limit("This app has reached its 3 MB record limit.", "live_limit"));
+            }
+            let v = record["v"].as_i64().unwrap_or(1) + 1;
+            conn.execute(
+                "UPDATE live_records SET fields=?1, updated=?2, v=?3 WHERE app=?4 AND id=?5",
+                params![new_value.to_string(), now, v, app, id],
+            )?;
+            conn.execute("UPDATE live_apps SET bytes=bytes+?1 WHERE app=?2", params![delta, app])?;
+            bump_page(conn, &app, seq, now)?;
+            let (_, record) = get_record(conn, &app, &id)?.ok_or_else(Error::internal)?;
+            Ok(Json(json!({"record": record})))
+        })
+        .await?;
+    Ok(reply)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepBody {
+    step: String,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+struct Claimed {
+    app: String,
+    step: Step,
+    input: Value,
+    for_v: Value,
+    count: usize,
+}
+
+async fn run_step(
+    State(db): State<Database>,
+    Path(token): Path<String>,
+    Json(body): Json<StepBody>,
+) -> Outcome<Json<Value>> {
+    let key = steps::host_key()?;
+    let name = body.step.clone();
+    let record_id = body.id.clone();
+    let record_id_for_claim = record_id.clone();
+    let claimed = db
+        .transact(move |conn, now| {
+            let record_id = record_id_for_claim;
+            let app = active_app(conn, &token, now)?;
+            let row = live_row(conn, &app, false)?;
+            let step = row
+                .steps
+                .iter()
+                .find(|s| s.name == name)
+                .cloned()
+                .ok_or_else(|| Error::bad("This step is not in the app."))?;
+            rate(conn, &app, "steps", STEP_RATE, now, "Too many AI step calls. Wait a few seconds and try again.")?;
+            if row.used >= row.ai_limit {
+                return Err(Error::limit("This app has reached its AI step limit.", "live_ai_limit"));
+            }
+            if step.kind == "record" {
+                let id = record_id
+                    .clone()
+                    .ok_or_else(|| Error::bad("Choose a record for this step."))?;
+                let (_, record) = get_record(conn, &app, &id)?.ok_or_else(Error::not_found)?;
+                conn.execute("DELETE FROM live_claims WHERE app=?1 AND until<=?2", params![app, now])?;
+                let busy: Option<i64> = conn
+                    .query_row(
+                        "SELECT until FROM live_claims WHERE app=?1 AND step=?2 AND record=?3",
+                        params![app, name, id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if busy.is_some() {
+                    return Err(Error::conflict("This step is already running on this record."));
+                }
+                conn.execute(
+                    "INSERT INTO live_claims(app,step,record,until) VALUES(?1,?2,?3,?4)",
+                    params![app, name, id, now + CLAIM_MS],
+                )?;
+                let for_v = record["v"].clone();
+                let mut ai = record["ai"].as_object().cloned().unwrap_or_default();
+                ai.insert(name.clone(), json!({"status": "running", "forV": for_v}));
+                conn.execute(
+                    "UPDATE live_records SET ai=?1 WHERE app=?2 AND id=?3",
+                    params![Value::Object(ai).to_string(), app, id],
+                )?;
+                conn.execute("UPDATE live_apps SET used=used+1 WHERE app=?1", [&app])?;
+                let input = steps::record_input(&step, &record["fields"], &record["ai"]);
+                Ok(Claimed {
+                    app,
+                    step,
+                    input,
+                    for_v,
+                    count: 1,
+                })
+            } else {
+                let records = all_records(conn, &app)?;
+                let pairs: Vec<(Value, Value)> = records
+                    .iter()
+                    .map(|r| (r["fields"].clone(), r["ai"].clone()))
+                    .collect();
+                let (input, count, _truncated) = steps::all_input(&step, &pairs);
+                conn.execute("UPDATE live_apps SET used=used+1 WHERE app=?1", [&app])?;
+                Ok(Claimed {
+                    app,
+                    step,
+                    input,
+                    for_v: Value::Null,
+                    count,
+                })
+            }
+        })
+        .await?;
+    let all = claimed.step.kind == "all";
+    let outcome = steps::run_model(&claimed.step, &claimed.input, all, &key).await;
+    let app = claimed.app.clone();
+    let step_name = claimed.step.name.clone();
+    let record_id = record_id.clone();
+    let for_v = claimed.for_v.clone();
+    let count = claimed.count;
+    match claimed.step.kind.as_str() {
+        "record" => {
+            let id = record_id.ok_or_else(Error::internal)?;
+            let (entry, failed) = match &outcome {
+                Ok(result) => (
+                    json!({
+                        "status": "done",
+                        "output": result.output,
+                        "model": result.model,
+                        "tokens": result.tokens,
+                        "ms": result.ms,
+                        "forV": for_v,
+                    }),
+                    false,
+                ),
+                Err(StepError::Invalid { model, tokens, ms, .. }) => (
+                    json!({
+                        "status": "failed",
+                        "error": steps::INVALID_REPLY,
+                        "model": model,
+                        "tokens": tokens,
+                        "ms": ms,
+                        "forV": for_v,
+                    }),
+                    true,
+                ),
+                Err(StepError::Model { message, model, tokens, ms, .. }) => (
+                    json!({
+                        "status": "failed",
+                        "error": message,
+                        "model": model,
+                        "tokens": tokens,
+                        "ms": ms,
+                        "forV": for_v,
+                    }),
+                    true,
+                ),
+            };
+            let (tokens, cost) = match &outcome {
+                Ok(r) => (r.tokens, r.cost.unwrap_or(0.0)),
+                Err(StepError::Invalid { tokens, cost, .. }) => (*tokens, cost.unwrap_or(0.0)),
+                Err(StepError::Model { tokens, cost, .. }) => (*tokens, cost.unwrap_or(0.0)),
+            };
+            let reply = db
+                .transact(move |conn, now| {
+                    let _ = active_app_by_id(conn, &app, now)?;
+                    let (seq, record) = get_record(conn, &app, &id)?.ok_or_else(Error::gone)?;
+                    let mut ai = record["ai"].as_object().cloned().unwrap_or_default();
+                    ai.insert(step_name.clone(), entry);
+                    conn.execute(
+                        "UPDATE live_records SET ai=?1 WHERE app=?2 AND id=?3",
+                        params![Value::Object(ai).to_string(), app, id],
+                    )?;
+                    conn.execute(
+                        "DELETE FROM live_claims WHERE app=?1 AND step=?2 AND record=?3",
+                        params![app, step_name, id],
+                    )?;
+                    conn.execute(
+                        "UPDATE live_apps SET calls=calls+1, tokens=tokens+?1, cost=cost+?2, failed=failed+?3, used=MAX(0,used-?3) WHERE app=?4",
+                        params![tokens as i64, cost, if failed { 1 } else { 0 }, app],
+                    )?;
+                    bump_page(conn, &app, seq, now)?;
+                    let (_, record) = get_record(conn, &app, &id)?.ok_or_else(Error::internal)?;
+                    Ok(Json(json!({"record": record})))
+                })
+                .await?;
+            Ok(reply)
+        }
+        _ => {
+            let (report, failed, error_message, tokens, cost) = match &outcome {
+                Ok(result) => (
+                    Some(json!({
+                        "output": result.output,
+                        "at": crate::model::now(),
+                        "count": count,
+                    })),
+                    false,
+                    String::new(),
+                    result.tokens,
+                    result.cost.unwrap_or(0.0),
+                ),
+                Err(StepError::Invalid { tokens, cost, .. }) => (
+                    None,
+                    true,
+                    steps::INVALID_REPLY.to_string(),
+                    *tokens,
+                    cost.unwrap_or(0.0),
+                ),
+                Err(StepError::Model { message, tokens, cost, .. }) => (
+                    None,
+                    true,
+                    message.clone(),
+                    *tokens,
+                    cost.unwrap_or(0.0),
+                ),
+            };
+            let report_clone = report.clone();
+            let app2 = app.clone();
+            let step2 = step_name.clone();
+            db.transact(move |conn, now| {
+                let _ = active_app_by_id(conn, &app2, now)?;
+                let row = live_row(conn, &app2, true)?;
+                let mut reports = row.reports.as_object().cloned().unwrap_or_default();
+                if let Some(report) = &report_clone {
+                    reports.insert(step2.clone(), report.clone());
+                }
+                conn.execute(
+                    "UPDATE live_apps SET calls=calls+1, tokens=tokens+?1, cost=cost+?2, failed=failed+?3, used=MAX(0,used-?3), reports=?4, rev=rev+1 WHERE app=?5",
+                    params![tokens as i64, cost, if failed { 1 } else { 0 }, Value::Object(reports).to_string(), app2],
+                )?;
+                Ok(())
+            })
+            .await?;
+            match report {
+                Some(report) => Ok(Json(json!({"report": report}))),
+                None => Err(if error_message == steps::INVALID_REPLY {
+                    Error::bad(steps::INVALID_REPLY)
+                } else if error_message == crate::engine::BUSY {
+                    Error::bad(crate::engine::BUSY)
+                } else {
+                    Error::bad("Nexus could not run this step. Try again in a moment.")
+                }),
+            }
+        }
+    }
+}
+
+fn active_app_by_id(conn: &Connection, id: &str, now: i64) -> Outcome<String> {
+    conn.query_row(
+        "SELECT id FROM custom_apps WHERE id=?1 AND closed IS NULL AND deadline>?2",
+        params![id, now],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()?
+    .ok_or_else(Error::gone)
+}
+
+async fn owner_records(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    crate::cloud::sync(&db, user, &id, false).await?;
+    let ident = id.clone();
+    db.transact(move |conn, _| {
+        let exists = conn
+            .query_row(
+                "SELECT 1 FROM custom_apps WHERE owner=?1 AND id=?2",
+                params![user, ident],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !exists {
+            return Err(Error::missing());
+        }
+        let row = live_row(conn, &ident, false)?;
+        let records = all_records(conn, &ident)?;
+        Ok(Json(json!({
+            "records": records,
+            "steps": steps::steps_to_value(&row.steps),
+            "ai": {
+                "calls": row.calls,
+                "tokens": row.tokens,
+                "cost": row.cost,
+                "failed": row.failed,
+                "used": row.used,
+                "limit": row.ai_limit,
+            },
+            "reports": row.reports,
+            "count": row.seq,
+            "limit": MAX_RECORDS,
+        })))
+    })
+    .await
+}
+
+async fn preview(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(body): Json<Value>,
+) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    let object = body
+        .as_object()
+        .ok_or_else(|| Error::bad("Send the steps, the step name and sample fields or records."))?;
+    if object
+        .keys()
+        .any(|k| !matches!(k.as_str(), "steps" | "step" | "fields" | "records"))
+    {
+        return Err(Error::bad("Unknown field in preview request."));
+    }
+    let steps = steps::parse_optional(object.get("steps"))?;
+    let name = object
+        .get("step")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::bad("Choose a step to preview."))?;
+    let step = steps
+        .iter()
+        .find(|s| s.name == name)
+        .cloned()
+        .ok_or_else(|| Error::bad("This step is not in the app."))?;
+    let (input, all) = if step.kind == "record" {
+        let fields = object
+            .get("fields")
+            .ok_or_else(|| Error::bad("Send sample fields for this step."))?;
+        let checked = Value::Object(steps::validate_fields(fields)?);
+        (steps::record_input(&step, &checked, &json!({})), false)
+    } else {
+        let records = object
+            .get("records")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Error::bad("Send sample records for this step."))?;
+        if records.len() > 50 {
+            return Err(Error::bad("Send at most 50 sample records for a preview."));
+        }
+        let mut pairs = Vec::new();
+        for record in records {
+            let checked = Value::Object(steps::validate_fields(record)?);
+            pairs.push((checked, json!({})));
+        }
+        let (input, _, _) = steps::all_input(&step, &pairs);
+        (input, true)
+    };
+    let key = crate::engine::reserve()?;
+    let result = match steps::run_model(&step, &input, all, &key).await {
+        Ok(result) => result,
+        Err(StepError::Invalid { .. }) => return Err(Error::bad(steps::INVALID_REPLY)),
+        Err(StepError::Model { message, .. }) => {
+            if message == crate::engine::BUSY {
+                crate::engine::refund();
+                return Err(Error::bad(crate::engine::BUSY));
+            }
+            crate::engine::refund();
+            return Err(Error::bad("Nexus could not run this step. Try again in a moment."));
+        }
+    };
+    let mut usage = json!({"total_tokens": result.tokens});
+    if let Some(cost) = result.cost {
+        usage["cost"] = json!(cost);
+    }
+    let reply = json!({"model": result.model, "usage": usage});
+    let receipt = crate::receipts::make("nexus", "nexus", "step", "auto", &reply, result.ms);
+    crate::receipts::record(&db, user, &receipt).await?;
+    Ok(Json(json!({"output": result.output, "receipt": receipt})))
+}
