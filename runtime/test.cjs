@@ -853,6 +853,7 @@ ${body}
 <script type="text/plain" id="untl-server">
 ${server}
 </script>
+<script type="application/json" id="untl-steps">[{"name":"old","instruction":"${step}"}]</script>
 </body>
 </html>`;
   const server = 'function handle(){ return {state:{},output:{}}; }';

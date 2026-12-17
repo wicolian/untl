@@ -36,6 +36,7 @@ const FONTS = ["system", "serif", "mono", "rounded"] as const;
 const AI_LIMITS = [50, 200, 1000];
 export const APP_OPEN = '<script type="application/json" id="untl-app">';
 export const SERVER_OPEN = '<script type="text/plain" id="untl-server">';
+const STEPS_OPEN = '<script type="application/json" id="untl-steps">';
 
 export class AppFileError extends Error {}
 
@@ -208,11 +209,14 @@ function takeBlock(text: string, open: string): [string, string] | null {
   const end = text.indexOf("</script>", after);
   if (end < 0) return null;
   let before = start;
-  // The settings block sits on its own line after <head>; remove the newline
-  // that put it there so parse and write stay stable.
+  let rest = end + "</script>".length;
+  // The settings block adds exactly one newline when it is written. Remove that
+  // one, so the page comes back byte for byte: component views and stock counts
+  // are recognised by their exact text.
   if (open === APP_OPEN && text.slice(0, start).endsWith(">\n")) before = start - 1;
+  if (open === APP_OPEN && start === 0 && text[rest] === "\n") rest += 1;
   return [
-    text.slice(0, before) + text.slice(end + "</script>".length),
+    text.slice(0, before) + text.slice(rest),
     text.slice(after, end),
   ];
 }
@@ -239,6 +243,22 @@ function validateSteps(value: unknown): unknown[] {
   return value;
 }
 
+/** Older apps kept their steps in their own tag. The settings block wins. */
+function takeOldSteps(html: string): { html: string; steps: unknown[] } {
+  let page = html;
+  let steps: unknown[] = [];
+  for (;;) {
+    const found = takeBlock(page, STEPS_OPEN);
+    if (!found) return { html: page, steps };
+    page = found[0];
+    try {
+      steps = validateSteps(JSON.parse(found[1]));
+    } catch {
+      // A broken steps tag is dropped.
+    }
+  }
+}
+
 export function parseAppFile(text: string): AppFile {
   if (new TextEncoder().encode(text).length > MAX_FILE_BYTES)
     fail(
@@ -254,13 +274,15 @@ export function parseAppFile(text: string): AppFile {
       .replace(/\n$/, "")
       .replaceAll("<\\/script", "</script");
   }
+  const old = takeOldSteps(html);
+  html = old.html;
   const appBlock = takeBlock(html, APP_OPEN);
   if (!appBlock)
     return {
       title: docTitle(html),
       html,
       server,
-      steps: [],
+      steps: old.steps,
       aiLimit: 200,
       theme: null,
       assistant: null,
@@ -342,14 +364,13 @@ function insertAfterHead(html: string, block: string): string {
     const gt = lower.indexOf(">", start);
     if (gt >= 0) {
       const at = gt + 1;
-      const rest = html.slice(at);
-      return html.slice(0, at) + "\n" + block + (rest.startsWith("\n") ? "" : "\n") + rest;
+      return html.slice(0, at) + "\n" + block + html.slice(at);
     }
   }
   const doctype = lower.indexOf("<!doctype html>");
   if (doctype >= 0) {
     const at = doctype + "<!doctype html>".length;
-    return html.slice(0, at) + "<head>\n" + block + "\n</head>" + html.slice(at);
+    return html.slice(0, at) + "\n" + block + html.slice(at);
   }
   return block + "\n" + html;
 }
@@ -388,7 +409,7 @@ export function writeAppFile(parts: AppFile): string {
 
 export function stripBlocks(html: string): string {
   let text = html;
-  for (const open of [APP_OPEN, SERVER_OPEN]) {
+  for (const open of [APP_OPEN, SERVER_OPEN, STEPS_OPEN]) {
     for (;;) {
       const found = takeBlock(text, open);
       if (!found) break;
@@ -412,12 +433,36 @@ export function fileFromParts(parts: {
     title: parts.title,
     html: stripBlocks(parts.html),
     server: parts.server ?? "",
-    steps: parts.steps ?? [],
+    steps: parts.steps?.length ? parts.steps : takeOldSteps(parts.html).steps,
     aiLimit: parts.aiLimit ?? 200,
     theme: parts.theme ?? null,
     assistant: parts.assistant ?? null,
     embed: parts.embed ?? null,
   });
+}
+
+/** The colours a page shows with no theme: the fallbacks in its own CSS. */
+export function pageTheme(html: string): { theme: Theme; used: boolean } {
+  const fallback = (name: string) =>
+    new RegExp("var\\(\\s*--untl-" + name + "\\s*,\\s*([^)]+)\\)").exec(html)?.[1].trim();
+  const colour = (name: string, plain: string) => {
+    const found = fallback(name)?.toLowerCase() ?? "";
+    if (/^#[0-9a-f]{6}$/.test(found)) return found;
+    if (/^#[0-9a-f]{3}$/.test(found)) return found.replace(/[0-9a-f]/g, "$&$&");
+    return plain;
+  };
+  const radius = Number.parseInt(fallback("radius") ?? "", 10);
+  return {
+    theme: {
+      accent: colour("accent", "#1c5a43"),
+      background: colour("background", "#ffffff"),
+      surface: colour("surface", "#ffffff"),
+      text: colour("text", "#1b1a17"),
+      radius: radius >= 0 && radius <= 24 ? radius : 12,
+      font: "system",
+    },
+    used: html.includes("--untl-"),
+  };
 }
 
 export function themeCss(theme: Theme): string {

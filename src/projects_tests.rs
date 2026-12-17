@@ -882,3 +882,34 @@ async fn git_bundle_clones_with_one_commit_per_version() {
         .unwrap();
     assert!(String::from_utf8_lossy(&show.stdout).contains("<h1>Two</h1>"));
 }
+
+#[test]
+fn an_older_steps_tag_moves_into_the_settings_and_never_reaches_guests() {
+    let old = "<!doctype html><html><head><title>Desk</title></head><body><h1>Desk</h1><script type=\"application/json\" id=\"untl-steps\">[{\"name\":\"triage\",\"label\":\"Triage\",\"kind\":\"record\",\"auto\":false,\"instruction\":\"SECRET_OLD_STEP\",\"input\":[\"title\"],\"output\":{\"note\":\"text\"}}]</script></body></html>";
+    let parts = appfile::parse(old).unwrap();
+    assert_eq!(parts.steps[0]["instruction"], "SECRET_OLD_STEP");
+    assert!(!appfile::guest_html(&parts).contains("SECRET_OLD_STEP"));
+    assert!(!appfile::strip_blocks(old).contains("SECRET_OLD_STEP"));
+    let file = appfile::write(&parts);
+    assert_eq!(file.matches("SECRET_OLD_STEP").count(), 1);
+}
+
+#[test]
+fn a_page_comes_back_byte_for_byte_from_its_file() {
+    // Component views and stock counts are recognised by their exact text.
+    for html in [
+        "<!doctype html><html><body><script type=\"application/json\" id=\"untl-ui-v1\">{}</script></body></html>",
+        "<!doctype html><html><head><title>a</title></head><body>a</body></html>",
+        "<!doctype html>\n<html>\n<head>\n<title>a</title>\n</head><body>a</body></html>\n",
+        "<html><body>a</body></html>",
+        "<h1>a</h1>",
+    ] {
+        let mut parts = appfile::parse(html).unwrap();
+        parts.server = "function handle(){}".into();
+        let file = appfile::write(&parts);
+        let back = appfile::parse(&file).unwrap();
+        assert_eq!(back.html, html);
+        assert_eq!(appfile::guest_html(&back), html);
+        assert_eq!(appfile::write(&back), file);
+    }
+}

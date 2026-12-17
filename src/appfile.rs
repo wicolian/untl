@@ -10,6 +10,7 @@ pub const FONTS: [&str; 4] = ["system", "serif", "mono", "rounded"];
 
 const APP_OPEN: &str = "<script type=\"application/json\" id=\"untl-app\">";
 const SERVER_OPEN: &str = "<script type=\"text/plain\" id=\"untl-server\">";
+const STEPS_OPEN: &str = "<script type=\"application/json\" id=\"untl-steps\">";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Theme {
@@ -135,16 +136,23 @@ fn take_block(text: &str, open: &str, _id: &str) -> Option<(String, String)> {
     let after = start + open.len();
     let end_rel = text[after..].find("</script>")?;
     let body = text[after..after + end_rel].to_owned();
-    // The settings block sits on its own line after <head>; remove the newline
-    // that put it there so parse and write stay stable.
+    // The settings block adds exactly one newline when it is written. Remove that
+    // one, so the page comes back byte for byte: component views and stock counts
+    // are recognised by their exact text.
+    let end = after + end_rel + "</script>".len();
     let before = if open == APP_OPEN && text[..start].ends_with(">\n") {
         start - 1
     } else {
         start
     };
+    let end = if open == APP_OPEN && start == 0 && text[end..].starts_with('\n') {
+        end + 1
+    } else {
+        end
+    };
     let mut rest = String::with_capacity(text.len());
     rest.push_str(&text[..before]);
-    rest.push_str(&text[after + end_rel + "</script>".len()..]);
+    rest.push_str(&text[end..]);
     Some((rest, body))
 }
 
@@ -196,12 +204,22 @@ pub fn parse(text: &str) -> Outcome<Parts> {
         .strip_suffix('\n')
         .unwrap_or(server_body.strip_prefix('\n').unwrap_or(&server_body))
         .replace("<\\/script", "</script");
+    // Older apps kept their steps in their own tag. The settings block wins.
+    let mut old_steps = json!([]);
+    while let Some((rest, body)) = take_block(&html, STEPS_OPEN, "untl-steps") {
+        html = rest;
+        if let Ok(value) = serde_json::from_str::<Value>(&body)
+            && let Ok(steps) = crate::steps::parse_optional(Some(&value))
+        {
+            old_steps = crate::steps::steps_to_value(&steps);
+        }
+    }
     let Some((rest, body)) = take_block(&html, APP_OPEN, "untl-app") else {
         return Ok(Parts {
             title: doc_title(&html),
             html,
             server,
-            steps: json!([]),
+            steps: old_steps,
             ai_limit: crate::steps::DEFAULT_AI_LIMIT,
             theme: None,
             assistant: None,
@@ -300,19 +318,11 @@ fn insert_after_head(html: &str, block: &str) -> String {
         && let Some(gt) = lower[start..].find('>')
     {
         let at = start + gt + 1;
-        let mut out = String::with_capacity(html.len() + block.len() + 2);
-        out.push_str(&html[..at]);
-        out.push('\n');
-        out.push_str(block);
-        if !html[at..].starts_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(&html[at..]);
-        return out;
+        return format!("{}\n{block}{}", &html[..at], &html[at..]);
     }
     if let Some(start) = lower.find("<!doctype html>") {
         let at = start + "<!doctype html>".len();
-        return format!("{}<head>\n{block}\n</head>{}", &html[..at], &html[at..]);
+        return format!("{}\n{block}{}", &html[..at], &html[at..]);
     }
     format!("{block}\n{html}")
 }
@@ -333,7 +343,7 @@ fn insert_before_body_end(html: &str, block: &str) -> String {
         out.push_str(&html[end..]);
         return out;
     }
-    format!("{html}\n{block}")
+    format!("{html}{block}")
 }
 
 pub fn write(parts: &Parts) -> String {
@@ -389,7 +399,7 @@ pub fn guest_html(parts: &Parts) -> String {
 /// never contains two of them.
 pub fn strip_blocks(html: &str) -> String {
     let mut text = html.to_owned();
-    for (open, _) in [(APP_OPEN, "untl-app"), (SERVER_OPEN, "untl-server")] {
+    for open in [APP_OPEN, SERVER_OPEN, STEPS_OPEN] {
         while let Some((rest, _)) = take_block(&text, open, "") {
             text = rest;
         }

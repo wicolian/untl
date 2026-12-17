@@ -5,6 +5,7 @@
 // action never travel in the HTML.
 const APP_OPEN = '<script type="application/json" id="untl-app">';
 const SERVER_OPEN = '<script type="text/plain" id="untl-server">';
+const STEPS_OPEN = '<script type="application/json" id="untl-steps">';
 
 function takeBlock(text, open) {
   const start = text.indexOf(open);
@@ -12,7 +13,12 @@ function takeBlock(text, open) {
   const after = start + open.length;
   const end = text.indexOf('</script>', after);
   if (end < 0) return null;
-  return [text.slice(0, start) + text.slice(end + 9), text.slice(after, end)];
+  // The settings block is written with one newline of its own.
+  let before = start;
+  let rest = end + 9;
+  if (open === APP_OPEN && text.slice(0, start).endsWith('>\n')) before = start - 1;
+  if (open === APP_OPEN && start === 0 && text[rest] === '\n') rest += 1;
+  return [text.slice(0, before) + text.slice(rest), text.slice(after, end)];
 }
 
 function insertAfterHead(html, block) {
@@ -22,14 +28,13 @@ function insertAfterHead(html, block) {
     const gt = lower.indexOf('>', start);
     if (gt >= 0) {
       const at = gt + 1;
-      const rest = html.slice(at);
-      return html.slice(0, at) + '\n' + block + (rest.startsWith('\n') ? '' : '\n') + rest;
+      return html.slice(0, at) + '\n' + block + html.slice(at);
     }
   }
   const doctype = lower.indexOf('<!doctype html>');
   if (doctype >= 0) {
     const at = doctype + '<!doctype html>'.length;
-    return html.slice(0, at) + '<head>\n' + block + '\n</head>' + html.slice(at);
+    return html.slice(0, at) + '\n' + block + html.slice(at);
   }
   return block + '\n' + html;
 }
@@ -60,7 +65,7 @@ function guestHtml(html) {
     }
   }
   for (;;) {
-    const more = takeBlock(page, APP_OPEN) || takeBlock(page, SERVER_OPEN);
+    const more = takeBlock(page, APP_OPEN) || takeBlock(page, SERVER_OPEN) || takeBlock(page, STEPS_OPEN);
     if (!more) break;
     page = more[0];
   }
