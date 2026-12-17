@@ -419,19 +419,21 @@ function dynamo(TableName) {
       return { record: data?.records?.[op.recordId] || null };
     },
 
-    async liveRecords(appId) {
+    async liveRecords(appId, known) {
       const item = await get(appId);
       if (!item) throw live.fail(404, 'App not found.');
       const app = record(item);
       const head = await this.liveHead(appId) || live.emptyHead();
-      const records = [];
-      for (const page of Object.keys(head.pageRevs || {})) {
-        const data = await this.livePage(appId, Number(page));
-        if (!data) continue;
-        for (const value of Object.values(data.records)) records.push(value);
+      const rev = Number(head.rev) || 0;
+      if (Number.isInteger(known) && known > 0 && known === rev) return { unchanged: true, rev };
+      const records = [], numbers = Object.keys(head.pageRevs || {}).map(Number);
+      for (let i = 0; i < numbers.length; i += 16) {
+        const group = await Promise.all(numbers.slice(i, i + 16).map(page => this.livePage(appId, page)));
+        for (const data of group) if (data) records.push(...Object.values(data.records));
       }
       records.sort((a, b) => live.seqOf(a.id) - live.seqOf(b.id));
       return {
+        rev,
         records,
         reports: head.reports || {},
         ai: {

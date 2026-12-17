@@ -344,7 +344,7 @@ fn spec_words(spec: &Spec) -> String {
     match spec {
         Spec::Text => "text".into(),
         Spec::Number => "number".into(),
-        Spec::Yesno => "yes or no".into(),
+        Spec::Yesno => "true or false".into(),
         Spec::Enum(values) => format!(
             "one of {}",
             values
@@ -441,14 +441,18 @@ fn validate_output(step: &Step, reply: &Value, all: bool) -> Result<Value, &'sta
             },
             Spec::Yesno => match value {
                 Value::Bool(b) => Value::Bool(*b),
+                Value::String(s) if matches!(s.trim().to_ascii_lowercase().as_str(), "yes" | "true") => Value::Bool(true),
+                Value::String(s) if matches!(s.trim().to_ascii_lowercase().as_str(), "no" | "false") => Value::Bool(false),
                 _ => return Err("a yes or no field was not true or false"),
             },
             Spec::Enum(options) => {
                 let s = value.as_str().ok_or("an option field was not text")?;
-                if !options.iter().any(|o| o == s) {
-                    return Err("an option field did not match exactly");
-                }
-                Value::String(s.to_string())
+                // Keep the owner's spelling when only case or spaces differ.
+                let option = options
+                    .iter()
+                    .find(|o| o.trim().eq_ignore_ascii_case(s.trim()))
+                    .ok_or("an option field did not match exactly")?;
+                Value::String(option.clone())
             }
         };
         out.insert(name.clone(), checked);
@@ -565,7 +569,8 @@ pub async fn run_model_at(
             cost: None,
         })?;
     let started = std::time::Instant::now();
-    let deadline = started + std::time::Duration::from_secs(35);
+    // The public gateway stops waiting at 30 seconds, so finish before it.
+    let deadline = started + std::time::Duration::from_secs(24);
     let system = system_prompt(step);
     let base_user = user_prompt(if all { "all" } else { "record" }, input);
     let mut tokens = 0u64;

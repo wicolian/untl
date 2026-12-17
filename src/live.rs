@@ -78,6 +78,9 @@ pub fn save_steps(conn: &Connection, app: &str, steps: &Value, ai_limit: i64) ->
 
 /// Copy records pulled from the hosted runtime into the local workspace.
 pub fn import_hosted(conn: &Connection, app: &str, reply: &Value) -> Outcome<()> {
+    if reply["unchanged"] == json!(true) {
+        return Ok(());
+    }
     let records = reply["records"].as_array().cloned().unwrap_or_default();
     conn.execute("DELETE FROM live_records WHERE app=?1", [app])?;
     conn.execute("DELETE FROM live_pages WHERE app=?1", [app])?;
@@ -114,7 +117,7 @@ pub fn import_hosted(conn: &Connection, app: &str, reply: &Value) -> Outcome<()>
         params![app, limit],
     )?;
     conn.execute(
-        "UPDATE live_apps SET seq=?1, rev=rev+1, bytes=?2, used=?3, tokens=?4, calls=?5, failed=?6, cost=?7, reports=?8 WHERE app=?9",
+        "UPDATE live_apps SET seq=?1, rev=?10, bytes=?2, used=?3, tokens=?4, calls=?5, failed=?6, cost=?7, reports=?8 WHERE app=?9",
         params![
             records.len() as i64,
             bytes,
@@ -125,6 +128,7 @@ pub fn import_hosted(conn: &Connection, app: &str, reply: &Value) -> Outcome<()>
             reply["ai"]["cost"].as_f64().unwrap_or(0.0),
             reply["reports"].to_string(),
             app,
+            reply["rev"].as_i64().unwrap_or(0),
         ],
     )?;
     Ok(())

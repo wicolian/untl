@@ -559,6 +559,7 @@ async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
         }
       });
     });
+    request.setTimeout(12000, () => request.destroy(Error("Runtime timed out")));
     request.on("error", reject);
     request.end(body);
   });
@@ -593,6 +594,20 @@ async function reserveStep(mark, demo) {
     },
   });
   labels.push("day");
+  // Steps share this function with the studio. Keep most of it free.
+  const burst = Math.floor(Date.now() / 10000);
+  items.push({
+    Update: {
+      TableName, Key: key("stepburst:" + burst),
+      UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+      ConditionExpression: "attribute_not_exists(attempts) OR attempts < :limit",
+      ExpressionAttributeValues: {
+        ":one": { N: "1" }, ":limit": { N: "24" },
+        ":ttl": { N: String(burst * 10 + 60) },
+      },
+    },
+  });
+  labels.push("burst");
   for (let attempt = 0; ; attempt++) {
     try {
       await db.send(new TransactWriteItemsCommand({ TransactItems: items }));
@@ -617,7 +632,7 @@ function runStepBinary(step, steps, kind, input) {
     return new Promise((resolve) => {
       const env = { ...process.env, UNTL_FIREWORKS_KEY: nexusKey };
       const child = execFile(path.join(__dirname, "untl"), ["--step"], {
-        cwd: "/tmp", env, maxBuffer: 1024 * 1024, timeout: 38000,
+        cwd: "/tmp", env, maxBuffer: 1024 * 1024, timeout: 27000,
       }, (e, out) => {
         if (e) return resolve({ ok: false, error: "Nexus could not run this step. Try again in a moment." });
         try { resolve(JSON.parse(out)); }
@@ -668,7 +683,11 @@ async function stepRoute(event, host) {
     return error(503, "AI steps are not available right now.");
   }
   if (blocked) {
-    await endFailure("AI steps are not available right now.");
+    await endFailure(blocked === "burst"
+      ? "AI steps are busy. Try again in a few seconds."
+      : "AI steps are not available right now.");
+    if (blocked === "burst")
+      return error(429, "AI steps are busy. Try again in a few seconds.");
     if (blocked === "day")
       return error(429, "AI steps have reached today's site limit. Try again tomorrow.");
     return error(429, info.demo

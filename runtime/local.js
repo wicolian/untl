@@ -188,10 +188,11 @@ function memoryStore() {
       }
       return op.kind === 'record' ? { record: { ...record } } : { at: op.report?.at || op.now };
     },
-    liveRecords(appId) {
+    liveRecords(appId, known) {
       const app = apps.get(appId);
       if (!app) throw live.fail(404, 'App not found.');
       const head = headFor(appId);
+      if (Number.isInteger(known) && known > 0 && known === head.rev) return { unchanged: true, rev: head.rev };
       const records = [];
       for (const page of Object.keys(head.pageRevs)) {
         const data = pagesFor(appId).get(Number(page));
@@ -200,6 +201,7 @@ function memoryStore() {
       }
       records.sort((a, b) => live.seqOf(a.id) - live.seqOf(b.id));
       return {
+        rev: head.rev,
         records: records.map(r => ({ ...r })),
         reports: { ...head.reports },
         ai: {

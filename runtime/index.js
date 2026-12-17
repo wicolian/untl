@@ -325,7 +325,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     }
     if (event.op === 'records') {
       check(hex(event.id), 400, 'Invalid request.');
-      return store.liveRecords(event.id);
+      return store.liveRecords(event.id, event.rev);
     }
     if (event.op === 'deploy') {
       const app = deployment(event.app, clock());
