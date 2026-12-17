@@ -353,6 +353,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         if (event.snapshot[key] !== undefined && event.snapshot[key] !== null) next[key] = event.snapshot[key];
         else delete next[key];
       }
+      delete next.verification;
       const updated = await store.release(app, JSON.stringify(next), steps, aiLimit, event.release, clock());
       check(updated, 409, 'This app was updated already. Reload.');
       return { release: event.release };

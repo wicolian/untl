@@ -140,6 +140,20 @@ fn app_file_parse_write_is_stable_and_names_bad_keys() {
     let colour = file.replace("#1c5a43", "#12345");
     let err = appfile::parse(&colour).unwrap_err();
     assert!(err.message().contains("theme.accent"), "{}", err.message());
+    let mut with_assistant = appfile::parse(&file).unwrap();
+    with_assistant.assistant = Some(appfile::Assistant {
+        name: "Ask".into(),
+        instruction: "Never write </script> in an answer.".into(),
+        suggestions: vec![],
+        actions: false,
+    });
+    let written = appfile::write(&with_assistant);
+    let back = appfile::parse(&written).unwrap();
+    assert_eq!(
+        back.assistant.as_ref().unwrap().instruction,
+        "Never write </script> in an answer."
+    );
+    assert_eq!(appfile::write(&back), written);
     // A plain HTML file without the block still parses and keeps its HTML.
     let plain = "<!doctype html><html><head><title>Old</title></head><body>Hi</body></html>";
     let parts = appfile::parse(plain).unwrap();

@@ -3420,7 +3420,7 @@ export function CustomApp({
         }>(path + "/status");
         if (done) return;
         if (!r.closed && Number(r.release || 0) > Number(app.release || 0)) {
-          if (typing.current) setUpToDate(true);
+          if (typing.current || updated) setUpToDate(true);
           else await load();
           return;
         }
@@ -3475,6 +3475,7 @@ export function CustomApp({
     path,
     participant,
     request,
+    updated,
   ]);
   async function summarize() {
     if (summarizing) return;

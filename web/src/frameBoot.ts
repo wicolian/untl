@@ -88,7 +88,7 @@ export function documentFor(
  const note=(problem,message,extra)=>{if(check&&!failed){failed=Object.assign({ok:false,problem:problem,message:clip(message,180)},extra||{})}};
  parent.postMessage('untl:ready','*',[channel.port2]);
  let typingTimer=0;
- const markTyping=()=>{parent.postMessage({untlTyping:true},'*');later(()=>{parent.postMessage({untlTyping:false},'*')},3000);};
+ const markTyping=()=>{parent.postMessage({untlTyping:true},'*');clearTimeout(typingTimer);typingTimer=later(()=>{parent.postMessage({untlTyping:false},'*')},3000);};
  window.addEventListener('keydown',markTyping,true);
  window.addEventListener('input',markTyping,true);
  window.addEventListener('error',e=>{

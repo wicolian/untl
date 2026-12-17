@@ -449,15 +449,15 @@ fn escape_server(server: &str) -> String {
 /// Put the settings block into the head and the server action before </body>.
 fn insert_after_head(html: &str, block: &str) -> String {
     let lower = html.to_ascii_lowercase();
-    if let Some(start) = lower.find("<head") {
-        if let Some(gt) = lower[start..].find('>') {
-            let at = start + gt + 1;
-            let mut out = String::with_capacity(html.len() + block.len());
-            out.push_str(&html[..at]);
-            out.push_str(block);
-            out.push_str(&html[at..]);
-            return out;
-        }
+    if let Some(start) = lower.find("<head")
+        && let Some(gt) = lower[start..].find('>')
+    {
+        let at = start + gt + 1;
+        let mut out = String::with_capacity(html.len() + block.len());
+        out.push_str(&html[..at]);
+        out.push_str(block);
+        out.push_str(&html[at..]);
+        return out;
     }
     if let Some(start) = lower.find("<!doctype html>") {
         let at = start + "<!doctype html>".len();
@@ -501,7 +501,9 @@ pub fn write(parts: &Parts) -> String {
         settings.insert("embed".into(), json!(embed));
     }
     let pretty = serde_json::to_string_pretty(&Value::Object(settings))
-        .unwrap_or_else(|_| "{}".into());
+        .unwrap_or_else(|_| "{}".into())
+        .replace("</script", "<\\/script")
+        .replace("</SCRIPT", "<\\/SCRIPT");
     let block = format!("{APP_OPEN}\n{pretty}\n</script>");
     let mut html = insert_after_head(&parts.html, &block);
     if !parts.server.is_empty() {
@@ -512,37 +514,6 @@ pub fn write(parts: &Parts) -> String {
         html = insert_before_body_end(&html, &server);
     }
     html
-}
-
-/// Convert a stored app (html + optional server + settings) into one file.
-#[allow(dead_code)]
-pub fn from_app(
-    title: &str,
-    html: &str,
-    server: &str,
-    steps: &Value,
-    ai_limit: i64,
-    theme: Option<Theme>,
-    assistant: Option<Assistant>,
-    embed: Option<Embed>,
-) -> String {
-    let steps = crate::steps::parse_optional(Some(steps))
-        .map(|list| crate::steps::steps_to_value(&list))
-        .unwrap_or_else(|_| json!([]));
-    write(&Parts {
-        title: title.chars().take(MAX_TITLE).collect(),
-        html: strip_blocks(html),
-        server: server.to_owned(),
-        steps,
-        ai_limit: if crate::steps::AI_LIMITS.contains(&ai_limit) {
-            ai_limit
-        } else {
-            crate::steps::DEFAULT_AI_LIMIT
-        },
-        theme,
-        assistant,
-        embed,
-    })
 }
 
 /// Remove settings and server blocks from existing HTML so a rewritten file

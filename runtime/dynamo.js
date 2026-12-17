@@ -455,7 +455,7 @@ function dynamo(TableName) {
           UpdateExpression: 'SET #snapshot = :snapshot, #r = :release, steps = :steps, aiLimit = :aiLimit',
           ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' },
           ExpressionAttributeValues: marshall({
-            ':null': null, ':now': now, ':old': (Number(app.release) || 0) - 1,
+            ':null': null, ':now': now, ':old': Number(app.release) || 0,
             ':snapshot': snapshot, ':release': release, ':steps': steps, ':aiLimit': aiLimit,
           }),
         }));

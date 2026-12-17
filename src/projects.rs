@@ -187,8 +187,8 @@ fn insert_version(
     while count > MAX_VERSIONS || bytes > MAX_PROJECT_BYTES {
         let oldest: Option<(i64, i64)> = conn
             .query_row(
-                "SELECT n,size FROM project_versions WHERE project=?1 AND released=0 ORDER BY n ASC LIMIT 1",
-                [project],
+                "SELECT n,size FROM project_versions WHERE project=?1 AND released=0 AND n<?2 ORDER BY n ASC LIMIT 1",
+                params![project, n],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
@@ -490,7 +490,7 @@ async fn release_app(
     let ident = id.clone();
     let target = id.clone();
     let project_id = input.project.clone();
-    let (release, hosted, snapshot_patch, steps, ai_limit) = db
+    let (release, hosted, snapshot_patch, steps, ai_limit, new_snapshot, new_title, new_html) = db
         .transact(move |conn, now| {
             let user = owner(conn, &h)?;
             project_row(conn, user, &input.project)?;
@@ -552,6 +552,9 @@ async fn release_app(
             } else {
                 snap.as_object_mut().map(|m| m.remove("embed"));
             }
+            if let Some(map) = snap.as_object_mut() {
+                map.remove("verification");
+            }
             let release = old_release + 1;
             let hosted = crate::cloud::deployment(conn, &ident)?.is_some();
             let patch = json!({
@@ -564,10 +567,11 @@ async fn release_app(
             });
             let title = parts.title.clone();
             let html = canonical;
+            let new_snapshot = snap.to_string();
             if !hosted {
                 conn.execute(
                     "UPDATE custom_apps SET title=?1,html=?2,snapshot=?3,release=?4,project=?5 WHERE id=?6",
-                    params![title, html, snap.to_string(), release, input.project, ident],
+                    params![title, html, new_snapshot, release, input.project, ident],
                 )?;
                 crate::live::save_steps(conn, &ident, &steps, ai_limit)?;
                 conn.execute(
@@ -579,7 +583,7 @@ async fn release_app(
                     params![ident, release, now, input.project],
                 )?;
             }
-            Ok((release, hosted, patch, steps, ai_limit))
+            Ok((release, hosted, patch, steps, ai_limit, new_snapshot, title, html))
         })
         .await?;
     if hosted {
@@ -596,6 +600,7 @@ async fn release_app(
         let mark_project = project_id.clone();
         let mark_app = target.clone();
         let mark_ident = target.clone();
+        let mark_steps = steps.clone();
         db.transact(move |conn, now| {
             conn.execute(
                 "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
@@ -606,9 +611,10 @@ async fn release_app(
                 params![mark_app, release, now, mark_project],
             )?;
             conn.execute(
-                "UPDATE custom_apps SET release=?1,project=?2 WHERE id=?3",
-                params![release, mark_project, mark_ident],
+                "UPDATE custom_apps SET title=?1,html=?2,snapshot=?3,release=?4,project=?5 WHERE id=?6",
+                params![new_title, new_html, new_snapshot, release, mark_project, mark_ident],
             )?;
+            crate::live::save_steps(conn, &mark_ident, &mark_steps, ai_limit)?;
             Ok(())
         })
         .await?;
@@ -797,7 +803,7 @@ fn build_bundle(versions: &[(i64, String, String, String, i64, String)]) -> Vec<
         if let Some(parent) = parent {
             commit.push_str(&format!("parent {}\n", hex(&parent)));
         }
-        let who = git_author(author, *at);
+        let who = git_author(author, *at / 1000);
         commit.push_str(&format!("author {who}\ncommitter {who}\n\n{message}\n"));
         let (commit_sha, commit_full) = git_object("commit", commit.as_bytes());
         objects.push((3, blob_full));
@@ -828,7 +834,7 @@ fn build_bundle(versions: &[(i64, String, String, String, i64, String)]) -> Vec<
 
 fn base64(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let b = [
             chunk[0],

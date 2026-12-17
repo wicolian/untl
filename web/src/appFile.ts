@@ -367,7 +367,8 @@ export function writeAppFile(parts: AppFile): string {
   settings.aiLimit = parts.aiLimit;
   if (parts.assistant) settings.assistant = parts.assistant;
   if (parts.embed) settings.embed = parts.embed;
-  const pretty = JSON.stringify(settings, null, 2);
+  const pretty = JSON.stringify(settings, null, 2)
+    .replace(/<\/script/gi, "<\\/script");
   const block = `${APP_OPEN}\n${pretty}\n</script>`;
   let html = insertAfterHead(parts.html, block);
   if (parts.server) {

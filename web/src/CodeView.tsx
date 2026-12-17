@@ -324,7 +324,7 @@ export default function CodeView({
         "/api/projects/" + project + "/versions/" + n,
       );
       let older = "";
-      const previous = versions.find((v) => v.n < n);
+      const previous = versions.filter((v) => v.n < n).pop();
       if (previous) {
         older = (
           await api<{ file: string }>(
