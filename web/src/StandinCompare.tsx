@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 
 type Row = {
@@ -78,9 +78,11 @@ const numberOrNull = (text: string) => {
 export default function StandinCompare({
   item,
 }: {
-  item: { id: string; status: string };
+  item: { id: string; status: string; score: { runs: number } };
 }) {
   const path = "/api/standins/" + encodeURIComponent(item.id);
+  const runs = item.score.runs;
+  const filled = useRef(false);
   const [data, setData] = useState<Comparison>();
   const [error, fail] = useState("");
   const [busy, work] = useState(false);
@@ -113,7 +115,13 @@ export default function StandinCompare({
     fail("");
     api<Comparison>(path + "/comparison")
       .then((result) => {
-        if (current) fill(result);
+        if (!current) return;
+        if (filled.current) {
+          setData(result);
+        } else {
+          fill(result);
+          filled.current = true;
+        }
       })
       .catch((e) => {
         if (current) fail(message(e));
@@ -121,7 +129,7 @@ export default function StandinCompare({
     return () => {
       current = false;
     };
-  }, [path, fill]);
+  }, [path, runs, fill]);
   async function saveBaseline() {
     if (busy) return;
     const values = {
@@ -153,7 +161,8 @@ export default function StandinCompare({
     work(true);
     fail("");
     try {
-      fill(
+      // Keep any unsaved cost fields; only the decision changes.
+      setData(
         await api<Comparison>(path + "/decision", {
           keep,
           note: decisionNote.trim() || undefined,

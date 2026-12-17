@@ -25,6 +25,14 @@ pub(super) fn routes() -> Router<Database> {
 
 const MAX_USD: f64 = 1_000_000.0;
 
+fn note_ok(n: &str) -> bool {
+    !n.trim().is_empty()
+        && n.chars().count() <= 500
+        && !n
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
 fn to_micros(value: Option<f64>) -> Outcome<Option<i64>> {
     match value {
         None => Ok(None),
@@ -258,9 +266,9 @@ fn set_baseline(
     let runtime_monthly = to_micros(input.runtime_monthly_usd)?;
     let note = input.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if let Some(n) = note
-        && !valid_text(n, 500)
+        && !note_ok(n)
     {
-        return Err(Error::bad("Keep the cost note under 500 bytes."));
+        return Err(Error::bad("Keep the cost note under 500 characters."));
     }
     if vendor_per_run.is_none() && vendor_monthly.is_none() && runtime_monthly.is_none() {
         return Err(Error::bad("Enter at least one cost you can verify."));
@@ -299,9 +307,9 @@ fn set_decision(
     }
     let note = input.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
     if let Some(n) = note
-        && !valid_text(n, 500)
+        && !note_ok(n)
     {
-        return Err(Error::bad("Keep the decision note under 500 bytes."));
+        return Err(Error::bad("Keep the decision note under 500 characters."));
     }
     // A decision is a record only. Nothing is cancelled, retired or restarted.
     conn.execute(
