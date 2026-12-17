@@ -125,7 +125,7 @@ fn generation_request(
         (url, key.to_owned(), model)
     };
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(100))
+        .timeout(std::time::Duration::from_secs(BYOK_GENERATION_TIMEOUT_SECS))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| Error::internal())?;
@@ -144,20 +144,55 @@ fn generation_request(
             "max_output_tokens":maximum, "store":false
         })),
         _ => {
-            let mut body = json!({
-                "model":model,"max_tokens":maximum,
-                "messages":[
-                    {"role":"system","content":instructions},
-                    {"role":"user","content":user}
-                ]
-            });
-            if matches!(provider, "nexus" | "fireworks") && model == "auto" {
-                body["reasoning_effort"] = json!("none");
-            }
+            let body = chat_body(
+                model,
+                maximum,
+                instructions,
+                user,
+                matches!(provider, "nexus" | "fireworks") && model == "auto",
+            );
             builder.bearer_auth(secret).json(&body)
         }
     };
     Ok(request)
+}
+
+/// Bring-your-own-key calls are tried once and keep the longer limit; one
+/// attempt still fits inside the hosted Lambda timeout of 125 seconds.
+const BYOK_GENERATION_TIMEOUT_SECS: u64 = 100;
+/// Nexus Auto calls retry once, so each attempt must be shorter: two
+/// attempts of 50 s plus the 0.8 s wait stay under the 125 second Lambda timeout.
+const NEXUS_GENERATION_TIMEOUT_SECS: u64 = 50;
+
+fn chat_body(
+    model: &str,
+    maximum: u32,
+    instructions: &str,
+    user: &str,
+    reasoning_none: bool,
+) -> Value {
+    let mut body = json!({
+        "model":model,"max_tokens":maximum,
+        "messages":[
+            {"role":"system","content":instructions},
+            {"role":"user","content":user}
+        ]
+    });
+    if reasoning_none {
+        body["reasoning_effort"] = json!("none");
+    }
+    body
+}
+
+fn status_message(status: u16) -> &'static str {
+    match status {
+        401 | 403 => "The provider denied access. Check the key and model permissions.",
+        402 => "The provider needs billing credit. Check its balance or switch models.",
+        404 => "The provider could not find this model. Copy the model ID from its catalog.",
+        429 => "The provider's limit was reached. Wait or use a saved skill.",
+        500..=599 => "The provider is unavailable. Try again later or switch providers.",
+        _ => "The provider could not generate this app. Check the model ID or try a smaller request.",
+    }
 }
 
 pub async fn make(request: Generate, metadata: Value) -> Outcome<Value> {
@@ -253,30 +288,48 @@ AWS EXTENSION: If the task requires server-side enforcement (seat allocation, qu
     } else {
         model.trim()
     };
-    let request = generation_request(
-        &provider,
-        model,
-        key.trim(),
-        &instructions,
-        &user,
-        repair || repair_action,
-    )?;
     let started = std::time::Instant::now();
-    let res = request.send().await.map_err(|_| {
-        Error::bad("Could not reach the model in time. Your request is still here.")
-    })?;
-    if !res.status().is_success() {
-        return Err(Error::bad(match res.status().as_u16() {
-            401 | 403 => "The provider denied access. Check the key and model permissions.",
-            402 => "The provider needs billing credit. Check its balance or switch models.",
-            404 => "The provider could not find this model. Copy the model ID from its catalog.",
-            429 => "The provider's limit was reached. Wait or use a saved skill.",
-            500..=599 => "The provider is unavailable. Try again later or switch providers.",
-            _ => {
-                "The provider could not generate this app. Check the model ID or try a smaller request."
+    let res = if provider == "nexus" {
+        if !key.trim().is_empty() {
+            return Err(Error::bad("Select a provider to use your own key."));
+        }
+        let secret = crate::engine::reserve()?;
+        let body = chat_body(
+            "auto",
+            if repair || repair_action { 1300 } else { 8000 },
+            &instructions,
+            &user,
+            true,
+        );
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| Error::internal())?;
+        match crate::engine::send_nexus(&client, &secret, &body).await {
+            Ok(response) => response,
+            Err(crate::engine::Failure::Busy) => return Err(Error::bad(crate::engine::BUSY)),
+            Err(crate::engine::Failure::Status(code)) => {
+                return Err(Error::bad(status_message(code)));
             }
-        }));
-    }
+        }
+    } else {
+        let request = generation_request(
+            &provider,
+            model,
+            key.trim(),
+            &instructions,
+            &user,
+            repair || repair_action,
+        )?;
+        let res = request.send().await.map_err(|_| {
+            Error::bad("Could not reach the model in time. Your request is still here.")
+        })?;
+        if !res.status().is_success() {
+            return Err(Error::bad(status_message(res.status().as_u16())));
+        }
+        res
+    };
     let data = res
         .json::<Value>()
         .await
