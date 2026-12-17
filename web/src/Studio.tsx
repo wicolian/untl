@@ -578,6 +578,7 @@ type Props = {
   sales?: boolean;
   followUp?: boolean;
   reuse?: AppRun;
+  again?: boolean;
   launch: (app: AppRun) => void;
   owner?: string;
 };
@@ -624,6 +625,7 @@ export function Studio({
   sales,
   followUp,
   reuse,
+  again,
   launch,
   owner,
 }: Props) {
@@ -790,7 +792,7 @@ export function Studio({
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const saved = claimStoredDraft(ownerKey);
-    if (!saved || reuse || seed || followUp) return;
+    if (!saved || reuse || seed || followUp || again) return;
     const list = saved.versions.slice(-MAX_VERSIONS);
     setDraftVersions(
       list.map((version, index) =>
@@ -1162,6 +1164,20 @@ export function Studio({
   const [trial, test] = useState<Candidate>();
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
+  function clearSavedDraft() {
+    update(null);
+    setDraftVersions([]);
+    setViewing(null);
+    remember(null);
+    setDone(null);
+    setCancelled("");
+    reuseUntouched.current = false;
+    clearStoredDraft(ownerKey);
+  }
+  function finishLaunch(app: AppRun) {
+    clearSavedDraft();
+    launch(app);
+  }
   async function publish(preview = false) {
     if (!draft || busy || !canLaunch) return;
     work("Launching…");
@@ -1221,7 +1237,7 @@ export function Studio({
         test(candidate);
         return;
       }
-      launch(await api<AppRun>("/api/apps", candidate));
+      finishLaunch(await api<AppRun>("/api/apps", candidate));
     } catch (e) {
       if (
         e instanceof ApiError &&
@@ -2030,7 +2046,7 @@ export function Studio({
           provider={active}
           canRepair={!layout && !stock && !needsKey}
           onBack={() => test(undefined)}
-          launch={launch}
+          launch={finishLaunch}
         />
       )}
       {modal === "publish" && draft && (
