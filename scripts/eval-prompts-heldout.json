@@ -1,0 +1,16 @@
+{
+  "prompts": [
+    { "id": "h01", "group": "sign-up", "prompt": "Create an RSVP form for a dinner party. Collect name, number of guests and a choice of main dish: pasta, curry or salad. Show the guest list and total headcount." },
+    { "id": "h02", "group": "poll", "prompt": "Build a poll for the best company mascot name with four options, live counts and a highlight on the winning name." },
+    { "id": "h03", "group": "checklist", "prompt": "Make a closing checklist for a small library with six tasks, checkboxes and a count of tasks still remaining." },
+    { "id": "h04", "group": "calculator", "prompt": "Create a paint quantity calculator. Enter room length, width and height in metres, number of doors and windows, and show the litres of paint needed for two coats." },
+    { "id": "h05", "group": "quiz", "prompt": "Make a four question quiz on basic Spanish greetings with multiple choice answers, feedback after each answer and a final score." },
+    { "id": "h06", "group": "booking", "prompt": "Build a bike rental booking form with renter name, date, hours and bike size small, medium or large. Show all bookings and allow cancelling a booking." },
+    { "id": "h07", "group": "tracker", "prompt": "Make a daily water intake tracker. People log cups of water for today and see a seven day history and the average per day." },
+    { "id": "h08", "group": "game", "prompt": "Create a rock paper scissors game against the computer. Keep score across rounds and save the best streak." },
+    { "id": "h09", "group": "form with data", "dataset": "staff_shifts", "prompt": "Create a shift sign-up board using the attached staff list. Each staff member can pick a shift of morning or evening, show coverage counts per shift and a list of who is on each shift." },
+    { "id": "h10", "group": "tamil", "prompt": "ஒரு நூலகப் புத்தக விமர்சனப் படிவத்தை உருவாக்குங்கள். புத்தகப் பெயர், மதிப்பீடு மற்றும் கருத்தைச் சேமித்து பட்டியலாகக் காட்டுங்கள்." },
+    { "id": "h11", "group": "vague", "prompt": "Something handy for planning a trip with friends." },
+    { "id": "h12", "group": "very long", "prompt": "Build a recipe scaler and shopping list for a cooking club. The page should let a cook paste or pick a recipe with a name, a servings number and a list of ingredients where each ingredient has a name, an amount and a unit. Show the scaled amounts for a new servings number entered at the top, with a clear note when an amount cannot be scaled cleanly. Let the cook add a recipe, edit the servings, tick ingredients they already have, and generate a shopping list that groups ingredients by unit and hides the ones already ticked. Show summary tiles for the number of recipes, ingredients needed and ingredients already in stock. Save every change in shared state so it survives a reload, include empty and error states, and keep the layout usable on a phone." }
+  ]
+}
