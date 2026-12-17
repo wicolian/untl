@@ -4,6 +4,7 @@ mod api;
 mod apps;
 mod autofix;
 mod assignments;
+mod checks;
 mod cloud;
 mod connect;
 mod context;
@@ -18,6 +19,7 @@ mod history;
 mod hosted;
 mod license;
 mod limited;
+mod live_queries;
 mod model;
 mod pairing;
 mod participant_agents;
@@ -33,6 +35,7 @@ mod sheets;
 mod slack;
 mod standins;
 mod summary;
+mod templates;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

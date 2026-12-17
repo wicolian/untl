@@ -84,3 +84,19 @@ The check uses the packaged Rust executable, SQLite and emulated DynamoDB. A loc
 Workspace owners configure the default under **Apps → Archive settings**. Existing apps have no automatic archive deletion. On launch, the operator records any positive period in the workspace. When a hosted closure has committed the final version, the same transaction queues an archive job with a distinct due key. The worker recomputes the due time from the persisted close time and period. A retry uses the same expected time even when the dispatch time changes. Manual deletion requires the owner, a matching version, explicit confirmation and a closed deployment.
 
 Cleanup clears the closed runtime state first. A failed workspace commit can leave a readable archive for another attempt. Retry from the owner screen after reloading. The original deadline job can still arrive after early removal. A content-free deletion record with app ID, owner ID, deadline and removal time lets that job finish safely. Monitor retirement errors and queue backlog. A local operator checks expired archives while it runs.
+
+## Plan tiers and spend controls (off by default)
+
+Hosted checkout and compute quotas are behind a setting that is off on the hosted site. Leave `UNTL_BILLING` unset and every `/api/billing/*` route returns 404. Set `UNTL_BILLING=1` on the operator to try it. Checkout works in Stripe TEST mode only: set `UNTL_STRIPE_SECRET_KEY` to a test key (`sk_test_...`). Missing keys, live keys (`sk_live_...`), live checkout session IDs and any response with `livemode` not false are refused. No real charge is made. `UNTL_STRIPE_API` can point at a loopback fake for local checks; it defaults to `https://api.stripe.com`.
+
+These are example tiers for the test flow, not published prices. The plans are Free (0 USD, 50 Nexus calls a month, 100 cents spend limit), Team (29 USD, 500 calls, 2900 cents) and Scale (99 USD, 3000 calls, 9900 cents). Monthly usage is counted per workspace in the workspace table. Each reserved hosted Nexus call adds one call and an estimated `UNTL_BILLING_CALL_CENTS` (default 1 cent) against the month's quota and spend limit. A workspace can lower or raise its own spend limit up to 1,000,000 cents. When a limit is reached the operator returns 429 `billing_limit_plan` or `billing_limit_spend` with a plain message and no model call runs.
+
+Routes (signed-in workspace session only): `GET /api/billing`, `POST /api/billing/checkout` with `{"plan":"team"}`, `POST /api/billing/confirm` with `{"sessionId":"cs_test_..."}` after a test checkout completes (the session must be subscription mode, complete and paid for the same workspace), and `POST /api/billing/limits` with `{"spendLimitCents":2000}`.
+
+Not built yet: subscription renewal and cancellation events, a billing screen, and removal of billing records with a closed workspace. Add these before any paid checkout.
+
+Verify locally against an in-memory store and a loopback fake Stripe server (no key, no network, no charge):
+
+```sh
+node --test operator/verify-billing.cjs
+```

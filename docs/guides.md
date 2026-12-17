@@ -26,7 +26,7 @@ Start with an inventory file or the [fictional stock-count example](../templates
 1. In **New app → Stock count**, confirm the ID, site, item and expected quantity. The skill uses the built-in counter and server rules without a model call. Choose a keyed dataset with up to 100 rows and integer quantities from 0 through 99,999,999. Large values or long labels can hit runtime size limits earlier.
 2. Choose **Launch**. Assign each person their own rows using their verified Untl account ID. The completion rule covers assigned rows only. Rehearse each view and approve the launch. A cloud runtime is required.
 3. Open the participant link while signed in. Switch the counter between English and Tamil. The participant sees the assigned item, ID and site. The server compares the quantity privately. A first count of 22 for 24 mugs requests a recount. A second count of 23 settles the item with a difference of −1. Enter zero explicitly for empty stock.
-4. The owner can filter the reconciliation table to exceptions. The last required entry closes the app. Closing early or reaching the deadline leaves unfinished rows pending. Revoking a recipient leaves their unfinished work pending until the owner reassigns it or closes the job.
+4. The owner can filter the reconciliation table to exceptions. The last required entry closes the app. Closing early or reaching the deadline leaves unfinished rows pending. Revoking a recipient leaves their unfinished work pending until the owner reassigns it or closes the job. The same approved job shows three views with an English and Tamil switch: the site lead counter on a phone, the finance reconciliation table, and a one-question supplier view. The supplier view is a preview only and sends nothing.
 5. Choose **Use results as data** to keep the table as a source. **Start next count** creates a separate dataset from final quantities, using the previous expected value for pending items. Choose all items or just differences and pending items. The next app needs new assignments and approval.
 
 The recount is a single child task inside the original job. It uses the same signed-in link and deadline. A recorded count is a participant statement. Untl does not independently verify physical inventory or modify a warehouse.
@@ -35,7 +35,7 @@ The recount is a single child task inside the original job. It uses the same sig
 
 On a component draft or your launched app, choose **Share template → Download template**. The file contains block order, theme and field roles such as a display name and a unique ID. It omits your titles, field names, data, code, provider settings, previous decisions, permissions and deadlines. A custom HTML skill uses a separate source download and can include sensitive literals. Inspect it before sharing.
 
-In the receiving workspace, choose **Import template** on the new app page. Open the JSON file or paste it. Choose your own app name and dataset, then map each role to a different field. A review uses the unique key of your dataset. Only the selected columns enter the preview. Untl builds the action from its local component registry without calling a model. Choose an audience, end time and any embed site again. Run a new rehearsal before launching a review.
+In the receiving workspace, choose **Import template** on the new app page. Open the JSON file or paste it. The server checks that you own the workspace, the license is active and the file carries only a layout; extra fields such as data, code or keys are refused. There is no public catalog and no paid listing. Choose your own app name and dataset, then map each role to a different field. A review uses the unique key of your dataset. Only the selected columns enter the preview. Untl builds the action from its local component registry without calling a model. Choose an audience, end time and any embed site again. Run a new rehearsal before launching a review.
 
 For a first run without a file, select **Try a review layout**. Connect a dataset with a unique ID, a display field and one detail field. A review launch requires the cloud runtime.
 
@@ -83,6 +83,8 @@ Run the [outbound SDK](../sdk/README.md) beside your application. It periodicall
 
 **Build a sales preview** opens a reusable data explorer with search, group comparisons, details and feedback. Select the fields a prospect may see. Studio asks for another review if the view changes before launch. Once launched the shared link keeps its original data. Anyone with that link can see the selected rows and shared state, including feedback. Use public-safe examples. You can also generate a different app using the same source.
 
+**Live requests** ask your SDK to run the approved view now instead of waiting for the next sync. Declare up to 10 allowed parameter names on the view. The request binds those values, your signed-in owner account, a deadline up to 24 hours and a row budget up to 500. Only the view name and allowed values travel; raw SQL is refused. The SDK answers pending requests through its `query(name, params, { rowBudget })` function and reports run time and rows. If rows differ from the current snapshot, the owner reviews them before they replace the data. A request that returns the same rows applies without another review. Disconnecting the view removes its requests.
+
 To send feedback back, enable it when creating the view. After closing the app, open **Review feedback**, check the selected fields and approve a delivery. The SDK fetches it on its next sync and inserts it into a separate feedback table. A delivery is complete once the connector acknowledges it. A disconnected view retains a static snapshot. Disconnecting cancels pending deliveries, but cannot recall data already fetched.
 
 ### Optional private planning
@@ -113,6 +115,18 @@ Open a closed app you own. The results page shows one closed line, **Record a de
 Open a closed app and choose **Run again**. Studio keeps the title, code, attached fields, audience and end time length from last time and shows a count such as "8 settings kept, 1 to check". Only what changed or needs a decision is listed. Each launch makes a new guest link and fresh access grants, and the app starts with empty results.
 
 After you have run the same job title twice and both runs are closed, the Apps page offers one line: "You ran Team poll 2 times, about every 7 days." with a **Plan the next one** button. Save a plan with a next date and a limit, and cancel it at any time. A plan keeps only the field and person counts from the closed app, and it is removed with the app. It never starts a run by itself: on the date it shows as ready on the Apps page, and you choose Run again.
+
+## Read-only checks after a build
+
+Run `UNTL_COOKIE=... node scripts/checks.mjs draft.json [--escalate]` against a local server. Three read-only investigators run side by side (data map, tool contract, saved data), each with only its own context and no write right. Deterministic checks run first; a low-cost Nexus Auto call is used only for unresolved items and receives field names and counts only, never rows, names, emails or member IDs. The report keeps the draft reference hash and marks every proposal awaiting owner approval; nothing is applied. Parallel mode ran the three checks side by side then one model call for unresolved items; single mode sent one combined check to one model call. On the same five synthetic apps, parallel took 5,341 ms and 1,773 tokens in total, and single took 5,218 ms and 1,967 tokens, both $0.0011 (10 Nexus Auto calls, local server). That is 10% fewer tokens and no speed gain: the 123 ms gap is within normal model timing noise for one run of five apps. So the checks stay off the default build path. The hosted site runs the deterministic checks only and makes no model call here.
+
+| App | Parallel ms | Single ms | Parallel tokens | Single tokens | Parallel cost USD | Single cost USD |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1009 | 1108 | 355 | 376 | 0.0002 | 0.0002 |
+| 2 | 1020 | 1190 | 374 | 408 | 0.0002 | 0.0003 |
+| 3 | 1244 | 841 | 378 | 414 | 0.0002 | 0.0003 |
+| 4 | 1001 | 1023 | 352 | 381 | 0.0002 | 0.0002 |
+| 5 | 1067 | 1056 | 314 | 388 | 0.0002 | 0.0002 |
 
 ## Evidence, commitments and sample charges
 

@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 type Reply = Outcome<Json<Value>>;
 const LIFETIME: i64 = 90 * 86_400_000;
 
@@ -34,6 +35,7 @@ pub fn init(c: &Connection) -> Outcome<()> {
  app TEXT NOT NULL,path TEXT NOT NULL,body TEXT NOT NULL,approved INTEGER NOT NULL,delivered INTEGER,
  UNIQUE(product,app,path));
  CREATE INDEX IF NOT EXISTS pending_results ON outbox(product,delivered,approved);")?;
+    crate::live_queries::init(c)?;
     Ok(())
 }
 pub fn routes() -> Router<Database> {
@@ -44,6 +46,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/products/{id}/rotate", post(rotate))
         .route("/api/products/{id}/disconnect", post(disconnect))
         .route("/api/products/{id}/approve", post(queue))
+        .merge(crate::live_queries::routes())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -54,6 +57,8 @@ struct Spec {
     fields: Vec<String>,
     key: String,
     feedback: bool,
+    #[serde(default)]
+    params: Vec<String>,
 }
 pub fn list(c: &Connection, user: i64) -> Outcome<Value> {
     let mut q = c.prepare(
@@ -71,7 +76,8 @@ pub fn list(c: &Connection, user: i64) -> Outcome<Value> {
         result.push(json!({"id":id,"name":spec.name,"description":spec.description,"fields":spec.fields,
  "feedback":spec.feedback,"key":spec.key,"version":version,"datasetId":(version>0).then_some(&id),
  "updatedAt":row.get::<_,Option<i64>>(3)?,"revision":row.get::<_,String>(4)?,"expiresAt":row.get::<_,i64>(5)?,
- "pending":row.get::<_,i64>(6)?,"delivered":row.get::<_,i64>(7)?}));
+ "pending":row.get::<_,i64>(6)?,"delivered":row.get::<_,i64>(7)?,
+ "params":spec.params,"requests":crate::live_queries::list(c,user,&id,crate::model::now())?}));
     }
     Ok(Value::Array(result))
 }
@@ -95,6 +101,22 @@ fn create_view(c: &Connection, user: i64, mut spec: Spec, now: i64) -> Reply {
     spec.name = spec.name.trim().to_string();
     context::safe_name(&spec.name)?;
     spec.fields = context::field_list(spec.fields)?;
+    spec.params = spec
+        .params
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    if spec.params.len() > 10 {
+        return Err(Error::bad("Choose up to 10 allowed query parameters."));
+    }
+    let mut seen = HashSet::new();
+    for p in &spec.params {
+        context::safe_name(p)?;
+        if !seen.insert(p.clone()) {
+            return Err(Error::bad("Parameter names must be unique."));
+        }
+    }
     spec.key = spec.key.trim().to_string();
     if !spec.key.is_empty() && !spec.fields.contains(&spec.key) {
         return Err(Error::bad("Select a key from the approved fields."));
@@ -185,6 +207,8 @@ struct SyncInput {
     acknowledged: Vec<String>,
     #[serde(default, rename = "ackOnly")]
     ack_only: bool,
+    #[serde(default)]
+    live: Vec<crate::live_queries::Answer>,
 }
 async fn sync(State(db): State<Database>, h: HeaderMap, Json(input): Json<SyncInput>) -> Reply {
     let key = h
@@ -240,11 +264,13 @@ fn synchronize(c: &Connection, digest: &[u8], input: SyncInput, now: i64) -> Rep
     }
     let mut q=c.prepare("SELECT body FROM outbox WHERE product=? AND delivered IS NULL ORDER BY approved,id LIMIT 10")?;
     let mut feedback = vec![];
-    for v in q.query_map([id], |r| r.get::<_, String>(0))? {
+    for v in q.query_map([&id], |r| r.get::<_, String>(0))? {
         feedback.push(serde_json::from_str::<Value>(&v?)?)
     }
+    crate::live_queries::receive(c, user, &id, &serde_json::to_value(&spec)?, input.live, now)?;
+    let live = crate::live_queries::pending(c, &id, now)?;
     Ok(Json(
-        json!({"version":version,"updatedAt":updated,"feedback":feedback,"supportsAckOnly":true}),
+        json!({"version":version,"updatedAt":updated,"feedback":feedback,"supportsAckOnly":true,"live":live}),
     ))
 }
 

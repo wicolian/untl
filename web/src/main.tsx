@@ -928,6 +928,7 @@ function Workspace({
               key={room.id}
               run={room}
               source={sources.find((s) => s.id === room.manifest.sourceId)!}
+              runtime={extra?.runtime}
               onRefresh={refresh}
               onBack={() => go("apps")}
               onReuse={() => draftFrom(room)}
