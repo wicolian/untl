@@ -29,6 +29,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import {
@@ -226,10 +227,31 @@ function Modal({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const d = ref.current!;
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     d.showModal();
-    return () => d.close();
+    return () => {
+      try {
+        d.close();
+      } catch {
+        // The dialog may already be detached from the page.
+      }
+      const target = opener.current;
+      window.setTimeout(() => {
+        if (target?.isConnected) target.focus();
+        else
+          document
+            .querySelector<HTMLElement>(
+              ".studio-draft .studio-title, .studio-head .u-primary, .studio-head .u-icon, main button",
+            )
+            ?.focus();
+      }, 0);
+    };
   }, []);
   return (
     <dialog
@@ -242,6 +264,7 @@ function Modal({
       aria-label={title}
     >
       <button
+        type="button"
         aria-label="Close"
         disabled={busy}
         className="u-icon u-close"
@@ -614,6 +637,26 @@ export function Studio({
   const [outdated, setOutdated] = useState(false);
   const [translating, translateMenu] = useState(false);
   const translateRef = useRef<HTMLDivElement>(null);
+  const translateBtn = useRef<HTMLButtonElement>(null);
+  const moveTranslate = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const items = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>(
+        "button:not(:disabled)",
+      ),
+    );
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? items.length - 1
+          : e.key === "ArrowDown"
+            ? (at + 1) % items.length
+            : (at - 1 + items.length) % items.length;
+    items[next]?.focus();
+  };
   useEffect(() => {
     if (!translating) return;
     const away = (e: PointerEvent) => {
@@ -621,7 +664,10 @@ export function Studio({
         translateMenu(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") translateMenu(false);
+      if (e.key === "Escape") {
+        translateMenu(false);
+        translateBtn.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", key);
@@ -1513,6 +1559,7 @@ export function Studio({
                 {context.enabled && (
                   <div className="studio-translate" ref={translateRef}>
                     <button
+                      ref={translateBtn}
                       type="button"
                       className="studio-tool"
                       aria-haspopup="menu"
@@ -1529,6 +1576,7 @@ export function Studio({
                         className="studio-translate-menu"
                         role="menu"
                         aria-label="Translate to"
+                        onKeyDown={moveTranslate}
                       >
                         {translateLanguages.map((language) => (
                           <button
@@ -1538,6 +1586,7 @@ export function Studio({
                             disabled={!!busy}
                             onClick={() => {
                               translateMenu(false);
+                              translateBtn.current?.focus();
                               void build(false, {
                                 text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
                                 nexus: true,

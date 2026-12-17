@@ -791,4 +791,22 @@
   .starter-grid button {
     padding: 10px 12px;
   }
+  .studio-title,
+  .studio-bring,
+  .studio-translate-menu button,
+  .scope-field,
+  .scope-mini,
+  .scope-link-add,
+  .rg-theme select,
+  .studio-ask-row input {
+    min-height: 40px;
+  }
+  .studio-translate-menu button {
+    display: flex;
+    align-items: center;
+  }
+  .studio-controls .studio-tool[aria-label="Download skill JSON"],
+  .studio-saved .u-icon {
+    min-width: 40px;
+  }
 }
