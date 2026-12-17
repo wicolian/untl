@@ -222,12 +222,17 @@ pub(crate) async fn complete(
             {"role": "user", "content": brief}
         ]
     });
-    let reply = engine::send_nexus(&client, key, &body)
-        .await
-        .map_err(|failure| match failure {
-            engine::Failure::Busy => Error::bad(engine::BUSY),
-            engine::Failure::Status(_) => Error::bad(unavailable),
-        })?
+    let response = match engine::send_nexus(&client, key, &body).await {
+        Ok(response) => response,
+        Err(failure) => {
+            engine::refund();
+            return Err(match failure {
+                engine::Failure::Busy => Error::bad(engine::BUSY),
+                engine::Failure::Status(_) => Error::bad(unavailable),
+            });
+        }
+    };
+    let reply = response
         .json::<Value>()
         .await
         .map_err(|_| Error::bad(unavailable))?;

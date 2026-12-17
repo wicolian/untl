@@ -61,6 +61,7 @@ async fn send_nexus_at(
 }
 
 static PLAN_BUDGET: AtomicUsize = AtomicUsize::new(0);
+static PLAN_MAX: AtomicUsize = AtomicUsize::new(0);
 static LIMIT_INIT: std::sync::Once = std::sync::Once::new();
 
 #[derive(Deserialize)]
@@ -80,8 +81,24 @@ fn budget() -> usize {
 }
 
 fn limit() -> usize {
-    LIMIT_INIT.call_once(|| PLAN_BUDGET.store(budget(), Ordering::SeqCst));
+    LIMIT_INIT.call_once(|| {
+        let value = budget();
+        PLAN_MAX.store(value, Ordering::SeqCst);
+        PLAN_BUDGET.store(value, Ordering::SeqCst);
+    });
     PLAN_BUDGET.load(Ordering::SeqCst)
+}
+
+fn claim(remaining: &AtomicUsize) -> bool {
+    remaining
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
+        .is_ok()
+}
+
+fn return_slot(remaining: &AtomicUsize, max: usize) {
+    let _ = remaining.try_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
+        Some((v + 1).min(max))
+    });
 }
 
 const WEEKDAYS: [&str; 7] = [
@@ -174,20 +191,27 @@ pub fn reserve() -> Outcome<String> {
     if !enabled() {
         return Err(Error::bad("AI generation is disabled on this server."));
     }
-    let _ = limit();
-    let claimed = PLAN_BUDGET.try_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
-        if v == 0 { None } else { Some(v - 1) }
-    });
-    if claimed.is_err() {
-        return Err(Error::bad(
-            "The planning budget for this server is exhausted.",
-        ));
-    }
     let key = match std::env::var("UNTL_FIREWORKS_KEY") {
         Ok(k) if !k.trim().is_empty() => k,
         _ => return Err(Error::bad("AI generation is disabled on this server.")),
     };
+    let _ = limit();
+    if !claim(&PLAN_BUDGET) {
+        return Err(Error::bad(
+            "The planning budget for this server is exhausted.",
+        ));
+    }
     Ok(key)
+}
+/// Give back a reserved slot when Nexus sent no reply (timeout, connection
+/// error or a retried 429/5xx), so a transient outage does not use up the
+/// server's planning budget.
+pub fn refund() {
+    if !enabled() {
+        return;
+    }
+    let _ = limit();
+    return_slot(&PLAN_BUDGET, PLAN_MAX.load(Ordering::SeqCst));
 }
 pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
     validate(&input)?;
@@ -198,7 +222,10 @@ pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
         .build()
     {
         Ok(c) => c,
-        Err(_) => return Err(Error::internal()),
+        Err(_) => {
+            refund();
+            return Err(Error::internal());
+        }
     };
     let body = json!({
         "model": MODEL,
@@ -211,12 +238,18 @@ pub async fn generate(input: PlanRequest) -> Outcome<Json<Value>> {
         "max_tokens": 500
     });
     let started = std::time::Instant::now();
-    let response = send_nexus(&client, &key, &body).await.map_err(|failure| match failure {
-        Failure::Busy => Error::bad(BUSY),
-        Failure::Status(_) => Error::bad(
-            "Nexus could not prepare the plan. Check model access or use a template.",
-        ),
-    })?;
+    let response = match send_nexus(&client, &key, &body).await {
+        Ok(response) => response,
+        Err(failure) => {
+            refund();
+            return Err(match failure {
+                Failure::Busy => Error::bad(BUSY),
+                Failure::Status(_) => Error::bad(
+                    "Nexus could not prepare the plan. Check model access or use a template.",
+                ),
+            });
+        }
+    };
     let parsed = response.json::<Value>().await;
     let payload = match parsed {
         Ok(v) => v,
@@ -310,5 +343,20 @@ mod tests {
         assert!(matches!(busy, Err(Failure::Busy)));
         assert_eq!(hits.load(Ordering::SeqCst), 2);
         assert_eq!(BUSY, "Nexus is busy. Try again in a moment.");
+    }
+
+    #[test]
+    fn a_failed_nexus_call_gives_its_budget_slot_back() {
+        let remaining = AtomicUsize::new(2);
+        assert!(claim(&remaining));
+        assert!(claim(&remaining));
+        assert!(!claim(&remaining));
+        return_slot(&remaining, 2);
+        assert!(claim(&remaining));
+        assert!(!claim(&remaining));
+        // Refunds never raise the budget above its configured limit.
+        return_slot(&remaining, 2);
+        return_slot(&remaining, 2);
+        assert_eq!(remaining.load(Ordering::SeqCst), 2);
     }
 }
