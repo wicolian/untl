@@ -7,6 +7,7 @@ import type {
   AssistantPublic,
 } from "./assistTypes";
 import type { LiveRecord, RecordsReply } from "./liveTypes";
+import { VoiceMic } from "./Voice";
 import "./assistant.css";
 
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
@@ -64,6 +65,7 @@ export function AssistantPanel({
   onClose,
   fullPage = false,
   onApplied,
+  voice = false,
 }: {
   token: string;
   config: AssistantPublic | AssistantConfig;
@@ -71,6 +73,7 @@ export function AssistantPanel({
   onClose?: () => void;
   fullPage?: boolean;
   onApplied?: () => void;
+  voice?: boolean;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -493,6 +496,18 @@ export function AssistantPanel({
             }
           }}
         />
+        {voice && (
+          <VoiceMic
+            endpoint={"/api/voice/" + token}
+            label="Speak your question"
+            disabled={thinking}
+            onText={(text) => {
+              const question = Array.from(text).slice(0, 500).join("");
+              setInput(question);
+              void send(question);
+            }}
+          />
+        )}
         <button
           type="submit"
           className="as-send"
@@ -534,10 +549,12 @@ export function AssistantLauncher({
   token,
   config,
   request,
+  voice = false,
 }: {
   token: string;
   config: AssistantPublic | AssistantConfig;
   request: Request;
+  voice?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -554,6 +571,7 @@ export function AssistantLauncher({
           config={config}
           request={request}
           onClose={close}
+          voice={voice}
         />
       )}
       <button

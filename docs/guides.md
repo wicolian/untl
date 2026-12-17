@@ -172,3 +172,9 @@ On a check-in page, a guest can tick consent and paste a forwarded message. Untl
   </body>
 </html>
 ```
+
+## Speak to an app
+
+- Press the microphone in the assistant, in Studio's describe box, or the Speak button next to the request text in Relief desk and Support surge desk. Press again to stop, or wait 60 seconds; Escape cancels. The words fill the box for you to check and send.
+- Apps can call `await window.untl.listen()` for `{text, language}` when voice is on; the host page opens the recorder in a small sheet. Check `if (window.untl.listen)` so the button stays hidden when voice is off.
+- The sound goes to ElevenLabs (scribe_v3) to become text. Untl does not keep the sound or the text. Limits: 1.5 MB per clip, 20 clips a minute per app locally; hosted 60 a day per demo workspace, 200 per account, 1,000 a day and 10 per 10 seconds for the site. Voice does not use the app's AI allowance.

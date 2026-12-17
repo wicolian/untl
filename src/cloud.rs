@@ -167,6 +167,9 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
         )
     });
     obj.insert("server".into(), json!(server));
+    if std::env::var("UNTL_VOICE_AVAILABLE").as_deref() == Ok("1") {
+        obj.insert("voice".into(), json!(true));
+    }
     if let Some(Value::Object(marks)) = scope_marks() {
         for (key, value) in marks {
             obj.insert(key, value);

@@ -12,7 +12,7 @@ export const MAX_INPUT = 32000;
 // Only pass an explicit data projection into the frame. No cookies, links, keys or host requests.
 export function documentFor(
   html: string,
-  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; assist?: boolean; grow?: boolean },
+  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; assist?: boolean; listen?: boolean; grow?: boolean },
   check: boolean,
 ) {
   const encoded = JSON.stringify(JSON.stringify({ ...initial, check })).replaceAll(
@@ -25,7 +25,7 @@ export function documentFor(
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">${themeStyle}
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
- const {data,links,state,server,check,records:recordsOn,assist:assistOn,grow}=JSON.parse(${encoded});
+ const {data,links,state,server,check,records:recordsOn,assist:assistOn,listen:listenOn,grow}=JSON.parse(${encoded});
  const from=Array.from, string=String, later=setTimeout;
  function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v)}return v}
  let current=state;
@@ -61,10 +61,17 @@ export function documentFor(
   later(()=>{if(recPending.delete(id))reject(untlError('The assistant did not answer. Try again.'))},32000);
  });
  const ask=question=>askCall(question).then(m=>freeze({answer:string(m&&m.answer||''),actions:Array.isArray(m&&m.actions)?m.actions:[]}));
+ const listenCall=()=>new Promise((resolve,reject)=>{
+  const id='listen'+(++recSeq); recPending.set(id,{resolve,reject});
+  post({id:id,kind:'listen'});
+  later(()=>{if(recPending.delete(id))reject(untlError('The voice recorder did not answer. Try again.'))},180000);
+ });
+ const listen=()=>listenCall().then(m=>freeze({text:string(m&&m.text||''),language:string(m&&m.language||'')}));
  port.onmessage=({data:m})=>{
  if(m&&m.push==='records'){recUpdate(m);return}
  if(m&&m.kind==='records'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.report!==undefined?m.report:m.record));return}
  if(m&&m.kind==='assist'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(m);return}
+ if(m&&m.kind==='listen'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(m);return}
  const req=pending.get(m&&m.id); if(!req)return;pending.delete(m.id);
  if(typeof m.error==='string'){req.reject(untlError(m.error));return}
  if(req.run){let r;try{r=JSON.parse(m.bytes)}catch{req.reject(untlError('The server sent an unreadable reply.'));return}
@@ -86,7 +93,7 @@ export function documentFor(
  send('run',bytes,{resolve,reject,run:true});
  });
  const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;
- Object.defineProperty(window,'untl',{value:Object.freeze(Object.assign({data:freeze(data),links:freeze(links),get state(){return current},server,save,run},recordsApi?{get records(){touchRecords();return recordsObject}}:{},assistOn?{ask}:{}))});
+ Object.defineProperty(window,'untl',{value:Object.freeze(Object.assign({data:freeze(data),links:freeze(links),get state(){return current},server,save,run},recordsApi?{get records(){touchRecords();return recordsObject}}:{},assistOn?{ask}:{},listenOn?{listen}:{}))});
  const clip=(v,n)=>{let s='';try{s=string(v==null?'':v)}catch{s=''}return from(s).slice(0,n).join('')};
  let failed=null, sent=false, interacted=false;
  const started=Date.now();

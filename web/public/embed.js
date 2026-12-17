@@ -18,7 +18,7 @@
     el.src = url;
     el.title = title;
     el.setAttribute("loading", "lazy");
-    el.setAttribute("allow", "clipboard-write");
+    el.setAttribute("allow", "clipboard-write; microphone");
     el.style.border = "0";
     el.style.width = "100%";
     el.style.display = "block";

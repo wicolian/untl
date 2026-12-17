@@ -23,7 +23,7 @@ type Reply = Outcome<Json<Value>>;
 #[derive(Debug)]
 pub struct Error(StatusCode, std::borrow::Cow<'static, str>, Option<&'static str>);
 impl Error {
-    fn new(status: StatusCode, message: &'static str, code: Option<&'static str>) -> Self {
+    pub(crate) fn new(status: StatusCode, message: &'static str, code: Option<&'static str>) -> Self {
         Self(status, std::borrow::Cow::Borrowed(message), code)
     }
     pub fn bad_text(message: String) -> Self {
@@ -123,6 +123,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::live::routes())
         .merge(crate::projects::routes())
         .merge(crate::assist::routes())
+        .merge(crate::voice::routes())
         .merge(crate::templates::routes())
         .merge(crate::checks::routes())
         .merge(crate::limited::routes())

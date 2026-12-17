@@ -134,6 +134,7 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
         context["plans"] = Value::Array(crate::plans::list(conn, user, now)?);
         context["retentionDays"]=json!(retention::policy(conn,user)?);
         context["guidance"]=json!(crate::guide::enabled());
+        if crate::voice::available(){context["voice"]=json!(true);}
         context["enabled"] = json!(crate::engine::enabled());
         context["runtime"] = json!(if crate::cloud::origin().is_some() {
             "aws"
@@ -538,6 +539,9 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         && let Some(origins) = &embed
     {
         value["embed"] = json!({"origins": origins});
+    }
+    if crate::voice::available() {
+        value["voice"] = json!(true);
     }
     Ok(Json(value))
 }
