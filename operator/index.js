@@ -12,6 +12,7 @@ const {
 const { createHash, createHmac, randomBytes } = require("node:crypto");
 const https = require("node:https");
 const billing = require("./billing.js");
+const voice = require("./voice.js");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
 const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
@@ -63,6 +64,29 @@ function readNexusKey() {
   return nexusKey;
 }
 readNexusKey();
+// The voice key is read from SSM only when a voice route or app view needs it.
+const VOICE_PARAMETER = "/untl/voice-key";
+let voiceKey;
+function readVoiceKey() {
+  if (!voiceKey)
+    voiceKey = Promise.resolve()
+      .then(() => {
+        const { SSMClient, GetParameterCommand } = require("@aws-sdk/client-ssm");
+        return new SSMClient({ maxAttempts: 2 }).send(
+          new GetParameterCommand({
+            Name: VOICE_PARAMETER,
+            WithDecryption: true,
+          }),
+        );
+      })
+      .then((r) => (r.Parameter?.Value || "").trim())
+      .catch((e) => {
+        console.error("Voice key unavailable", e.name);
+        voiceKey = undefined;
+        return "";
+      });
+  return voiceKey;
+}
 // Signed-up hosted workspaces bring their own key unless the operator opts in.
 const hostNexusForAccounts = () => process.env.UNTL_NEXUS_ACCOUNTS === "1";
 function usesHostNexus(method, route, body) {
@@ -500,6 +524,8 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     else delete env.UNTL_NEXUS_HOSTED;
     if (nexus.scope) env.UNTL_WORKSPACE_SCOPE = nexus.scope;
     else delete env.UNTL_WORKSPACE_SCOPE;
+    if (nexus.voice) env.UNTL_VOICE_AVAILABLE = "1";
+    else delete env.UNTL_VOICE_AVAILABLE;
     const child = execFile(
       path.join(__dirname, "untl"),
       [mode],
@@ -821,6 +847,25 @@ async function assistRoute(event, host) {
     receipt: { model: reply.model || "", tokens: reply.tokens || 0, ms: reply.ms || 0 },
   }) };
 }
+async function voiceRoute(event, host) {
+  return voice.handle(event, host, {
+    readKey: readVoiceKey,
+    reserve: (mark, demo, now) =>
+      voice.reserveVoice(db, TableName, TransactWriteItemsCommand, mark, demo, now),
+    transcribe: (key, bytes, type) => voice.transcribe(key, bytes, type),
+    begin: (token) => invokeRuntime({ op: "voice-begin", token }),
+    owner: async (session) => {
+      if (!valid(session)) return null;
+      const scope = (await get("sid:" + hash(session)))?.scope.S;
+      const prefix = host === "demo.untl.fyi" ? "demo:" : "account:";
+      if (!scope?.startsWith(prefix)) return null;
+      const { meta } = await load(scope);
+      if (!meta) return null;
+      return { mark: hash(scope), demo: scope.startsWith("demo:") };
+    },
+    now: () => Date.now(),
+  });
+}
 const queue = process.env.UNTL_RETIREMENTS;
 const minuteKey = (ms) => String(ms).padStart(16, "0");
 function queueItem(scope, id, deadline, at = deadline, archive = false) {
@@ -981,6 +1026,10 @@ async function route(event) {
   if (method === "POST" && /^\/api\/assist\/[0-9a-f]{64}$/.test(route || "") &&
       ["run.untl.fyi", "app.untl.fyi", "demo.untl.fyi"].includes(host)) {
     return assistRoute(event, host);
+  }
+  if (method === "POST" && /^\/api\/voice(?:\/[0-9a-f]{64})?$/.test(route || "") &&
+      ["run.untl.fyi", "app.untl.fyi", "demo.untl.fyi"].includes(host)) {
+    return voiceRoute(event, host);
   }
   const demo = host === "demo.untl.fyi";
   if (!demo && host !== "app.untl.fyi") return error(404, "Unknown workspace.");
@@ -1213,6 +1262,14 @@ async function route(event) {
     });
     if (bytes)
       await writeFile(path.join(dir, "account.db"), bytes, { mode: 0o600 });
+    let voiceOn = false;
+    if (
+      (method === "GET" &&
+        (route === "/api/context" || /^\/api\/apps\/[0-9a-f]{64}$/.test(route))) ||
+      (method === "POST" &&
+        (route === "/api/apps" || /^\/api\/apps\/[0-9a-f]{64}\/close$/.test(route)))
+    )
+      voiceOn = !!(await readVoiceKey());
     const response = await invoke(
       dir,
       {
@@ -1229,6 +1286,7 @@ async function route(event) {
         key: nexusAllowed ? nexusKey : "",
         hosted: !!nexusKey,
         scope,
+        voice: voiceOn,
       },
     );
     const changed = await readFile(path.join(dir, "account.db"));

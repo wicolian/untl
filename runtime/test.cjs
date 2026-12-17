@@ -782,6 +782,38 @@ test('an old deployment without records still opens and polls empty', async () =
   assert.equal(view.title, 'Poll');
 });
 
+test('voice: guest view shows voice only when deployed with it, voice-begin checks the open app', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  assert.equal((await run({ op: 'deploy', app })).ok, true);
+  const plain = body(await run(http(share)));
+  assert.equal(plain.voice, undefined);
+  const plainBegin = await run({ op: 'voice-begin', token });
+  assert.equal(plainBegin.ok, true);
+  assert.equal(plainBegin.result.appId, id);
+  const voiceToken = '9'.repeat(64), voiceId = '8'.repeat(64);
+  assert.equal((await run({ op: 'deploy', app: { ...app, id: voiceId, token: voiceToken,
+    voice: true, assistant: { name: 'Ask' }, workspace: 'e'.repeat(64), demo: true } })).ok, true);
+  const view = body(await run(http('/api/share/' + voiceToken)));
+  assert.equal(view.voice, true);
+  const begin = await run({ op: 'voice-begin', token: voiceToken });
+  assert.equal(begin.ok, true);
+  assert.equal(begin.result.appId, voiceId);
+  assert.equal(begin.result.workspace, 'e'.repeat(64));
+  assert.equal(begin.result.demo, true);
+  const wrong = await run({ op: 'voice-begin', token: 'f'.repeat(64) });
+  assert.equal(wrong.ok, false);
+  assert.equal(wrong.status, 410);
+  // A closed app refuses voice-begin too.
+  await run({ op: 'close', id: voiceId });
+  const gone = await run({ op: 'voice-begin', token: voiceToken });
+  assert.equal(gone.ok, false);
+  assert.equal(gone.status, 410);
+  const bad = await run({ op: 'deploy', app: { ...app, id: '7'.repeat(64), token: '6'.repeat(64), voice: 'yes' } });
+  assert.equal(bad.ok, false);
+});
+
 test('assistant and embed: framing only for listed origins, embed script, assist counters', async () => {
   const store = memoryStore();
   let now = start;
