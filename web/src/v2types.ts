@@ -34,6 +34,22 @@ export type ProductView = {
   pending: number;
   delivered: number;
   expiresAt: number;
+  params?: string[];
+  requests?: LiveRequest[];
+};
+export type LiveRequest = {
+  id: string;
+  query: string;
+  params: Record<string, string | number | boolean | null>;
+  deadline: number;
+  rowBudget: number;
+  createdAt: number;
+  status: string;
+  completedAt: number | null;
+  durationMs: number | null;
+  rowsReturned: number | null;
+  changed: number;
+  error: string | null;
 };
 export type ContextData = {
   products?: ProductView[];

@@ -1,6 +1,6 @@
 import { api } from "./api";
 import { clipUnits } from "./text";
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import {
   ArrowRight,
   Check,
@@ -288,13 +288,18 @@ export function StockCounter({
   scope,
   initial,
   onRun,
+  language: forced,
+  hideSwitch,
 }: {
   spec: StockSpec;
   scope: Snapshot;
   initial?: SharedState;
   onRun?: Run;
+  language?: "ta" | "en";
+  hideSwitch?: boolean;
 }) {
-  const [language, setLanguage] = useState<"ta" | "en">("en");
+  const [own, setLanguage] = useState<"ta" | "en">("en");
+  const language = forced ?? own;
   const [quantity, enter] = useState("");
   const [busy, wait] = useState(false);
   const [problem, fail] = useState("");
@@ -373,9 +378,13 @@ export function StockCounter({
             <Box size={18} />
             {words.name}
           </span>
-          <button onClick={() => setLanguage(language === "ta" ? "en" : "ta")}>
-            {language === "ta" ? "English" : "தமிழ்"}
-          </button>
+          {!hideSwitch && (
+            <button
+              onClick={() => setLanguage(language === "ta" ? "en" : "ta")}
+            >
+              {language === "ta" ? "English" : "தமிழ்"}
+            </button>
+          )}
         </div>
         <div className="stock-progress">
           <progress
@@ -466,6 +475,157 @@ export function StockCounter({
   );
 }
 
+const reportCopy = {
+  en: {
+    tabs: "Views for this job",
+    lead: "Site lead",
+    finance: "Finance",
+    supplier: "Supplier",
+    complete: "Count complete",
+    partial: "Partial count",
+    reconcile: "Inventory reconciliation",
+    next: "Start next count",
+    reuse: "Use results as data",
+    settled: (s: number, t: number, p: number, d: number) =>
+      `${s} of ${t} settled · ${p} pending · ${d} with a final difference`,
+    recountDone: "Recount complete",
+    recountClosed: "Recount closed",
+    recountOpen: "Recount in progress",
+    remaining: (n: number, t: number) => `${n} remaining of ${t}`,
+    all: "All items",
+    exceptions: "Exceptions",
+    none: "No discrepancies reported.",
+    heads: [
+      "Site",
+      "Item",
+      "Expected",
+      "First count",
+      "Recount",
+      "Final",
+      "Difference",
+    ],
+    recount: "Recount due",
+    pending: "Pending",
+    supplierName: "Supplier check",
+    question: (item: string, site: string) =>
+      `How many units of ${item} can you supply to ${site}?`,
+    answer: "Units you can supply",
+    save: "Save answer",
+    preview: "Preview only. Nothing is sent to the supplier.",
+    saved: "Recorded in this preview only.",
+    noItem: "No item to ask about yet.",
+    lang: "தமிழ்",
+    snapshot: "New inventory snapshot",
+    snapshotNote:
+      "The last confirmed quantities become the new expectations. Pending items keep their original expectations. Choose new reviewers and an end time before launch.",
+    follow: (n: number) => `Differences and pending (${n})`,
+    records: (n: number) => `All records (${n})`,
+    dataset: "Dataset name",
+    cancel: "Cancel",
+    saving: "Saving…",
+    openSaved: "Open saved data",
+    saveNext: "Save and prepare count",
+    leadPreview: "Site lead counter preview",
+  },
+  ta: {
+    tabs: "இந்த பணியின் காட்சிகள்",
+    lead: "தள மேலாளர்",
+    finance: "நிதி",
+    supplier: "சப்ளையர்",
+    complete: "எண்ணிக்கை முடிந்தது",
+    partial: "பகுதி எண்ணிக்கை",
+    reconcile: "சரக்கு ஒப்பீடு",
+    next: "அடுத்த எண்ணிக்கையைத் தொடங்கு",
+    reuse: "முடிவுகளை தரவாகப் பயன்படுத்து",
+    settled: (s: number, t: number, p: number, d: number) =>
+      `${t}-இல் ${s} முடிந்தது · ${p} நிலுவையில் · ${d} இறுதி வேறுபாடு`,
+    recountDone: "மறு எண்ணிக்கை முடிந்தது",
+    recountClosed: "மறு எண்ணிக்கை மூடப்பட்டது",
+    recountOpen: "மறு எண்ணிக்கை நடக்கிறது",
+    remaining: (n: number, t: number) => `${t}-இல் ${n} மீதம்`,
+    all: "அனைத்து பொருட்கள்",
+    exceptions: "விதிவிலக்குகள்",
+    none: "வேறுபாடுகள் இல்லை.",
+    heads: [
+      "இடம்",
+      "பொருள்",
+      "எதிர்பார்த்தது",
+      "முதல் எண்ணிக்கை",
+      "மறு எண்ணிக்கை",
+      "இறுதி",
+      "வேறுபாடு",
+    ],
+    recount: "மறு எண்ணிக்கை தேவை",
+    pending: "நிலுவையில்",
+    supplierName: "சப்ளையர் சரிபார்ப்பு",
+    question: (item: string, site: string) =>
+      `${site} இடத்திற்கு ${item} எத்தனை யூனிட் வழங்க முடியும்?`,
+    answer: "வழங்கக்கூடிய அளவு",
+    save: "பதில் சேமி",
+    preview: "முன்னோட்டம் மட்டும். சப்ளையருக்கு எதுவும் அனுப்பப்படவில்லை.",
+    saved: "இந்த முன்னோட்டத்தில் மட்டும் பதிவானது.",
+    noItem: "இன்னும் கேட்க பொருள் இல்லை.",
+    lang: "English",
+    snapshot: "புதிய சரக்கு பட்டியல்",
+    snapshotNote:
+      "கடைசியாக உறுதி செய்யப்பட்ட அளவுகள் புதிய எதிர்பார்ப்புகள். நிலுவையில் உள்ள பொருட்கள் பழைய எதிர்பார்ப்பை வைத்திருக்கும். புதிய சரிபார்ப்பாளர்களையும் கடைசி நேரத்தையும் தேர்ந்தெடுத்து தொடங்குங்கள்.",
+    follow: (n: number) => `வேறுபாடுகள் மற்றும் நிலுவை (${n})`,
+    records: (n: number) => `அனைத்து பதிவுகள் (${n})`,
+    dataset: "தரவுத்தொகுப்பு பெயர்",
+    cancel: "ரத்து செய்",
+    saving: "சேமிக்கிறது…",
+    openSaved: "சேமித்த தரவை திற",
+    saveNext: "சேமித்து அடுத்த எண்ணிக்கையை தயார் செய்",
+    leadPreview: "தள மேலாளர் எண்ணிக்கை முன்னோட்டம்",
+  },
+} as const;
+
+function SupplierView({
+  row,
+  language,
+}: {
+  row: Result;
+  language: "ta" | "en";
+}) {
+  const words = reportCopy[language];
+  const [units, enter] = useState("");
+  const [saved, mark] = useState(false);
+  return (
+    <div className="stock-supplier" lang={language}>
+      <h3>{words.supplierName}</h3>
+      <p className="stock-question">{words.question(row.item, row.site)}</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (units) mark(true);
+        }}
+      >
+        <label>
+          {words.answer}
+          <input
+            inputMode="numeric"
+            autoComplete="off"
+            value={units}
+            placeholder="0"
+            maxLength={8}
+            onChange={(e) => {
+              if (/^\d{0,8}$/.test(e.target.value)) {
+                enter(e.target.value);
+                mark(false);
+              }
+            }}
+          />
+        </label>
+        <button type="submit" disabled={!units}>
+          {words.save}
+        </button>
+      </form>
+      {saved && <p role="status">{words.saved}</p>}
+      <small>{words.preview}</small>
+    </div>
+  );
+}
+
 export function StockReport({
   app,
   reuse,
@@ -475,6 +635,10 @@ export function StockReport({
   again?: (id: string) => Promise<void>;
   reuse?: () => void;
 }) {
+  const [language, setLanguage] = useState<"ta" | "en">("en");
+  const [view, setView] = useState<"lead" | "finance" | "supplier">(
+    "finance",
+  );
   const [only, filter] = useState(false);
   const [runAgain, edit] = useState(false);
   const [exceptions, restrict] = useState(true);
@@ -486,11 +650,40 @@ export function StockReport({
   const [created, remember] = useState("");
   const rows = app.state.inventory as Result[] | undefined;
   if (!rows?.length) return null;
+  const words = reportCopy[language];
+  const views = ["lead", "finance", "supplier"] as const;
+  const labels = { lead: words.lead, finance: words.finance, supplier: words.supplier };
+  function tabKey(e: KeyboardEvent<HTMLButtonElement>) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const at = views.indexOf(view);
+    const next =
+      views[
+        (at + (e.key === "ArrowRight" ? 1 : views.length - 1)) % views.length
+      ];
+    setView(next);
+    document.getElementById("stock-tab-" + next)?.focus();
+  }
   const pending = rows.filter((r) => r.final === null).length;
   const differences = rows.filter((r) => r.status === "variance").length;
   const remaining = rows.filter((r) => r.status === "recount").length;
   const follow = rows.filter((r) => r.status !== "matched");
   const subset = exceptions && follow.length ? follow : rows;
+  const spec = stockSpec(app.html);
+  const leadScope: Snapshot | null = spec
+    ? {
+        data: {
+          [spec.source]: rows.map((r) => ({
+            [spec.key]: r.id,
+            [spec.site]: r.site,
+            [spec.item]: r.item,
+            [spec.expected]: r.expected,
+          })),
+        },
+        links: [],
+      }
+    : null;
+  const target = rows.find((r) => r.status === "variance") ?? rows[0];
   async function save() {
     if (!again || busy) return;
     wait(true);
@@ -525,153 +718,219 @@ export function StockReport({
   const child = app.state.recount as
     { closedAt: number | null; items: unknown[] } | undefined;
   return (
-    <section className="stock-report" aria-label="Inventory reconciliation">
+    <section
+      className="stock-report"
+      aria-label={words.reconcile}
+      lang={language}
+    >
       <div className="stock-heading">
         <h2>
           {app.state.completedAt
-            ? "Count complete"
+            ? words.complete
             : app.closedAt
-              ? "Partial count"
-              : "Inventory reconciliation"}
+              ? words.partial
+              : words.reconcile}
         </h2>
+        <button
+          onClick={() => setLanguage(language === "ta" ? "en" : "ta")}
+          aria-label={language === "ta" ? "Switch to English" : "தமிழுக்கு மாற்று"}
+        >
+          {words.lang}
+        </button>
         {app.closedAt && again && (
-          <button onClick={() => edit(!runAgain)} aria-expanded={runAgain}>
+          <button
+            onClick={() => {
+              edit(!runAgain);
+              setView("finance");
+            }}
+            aria-expanded={runAgain}
+          >
             <RotateCcw size={14} />
-            Start next count
+            {words.next}
           </button>
         )}
         {app.closedAt && reuse && (
           <button onClick={reuse}>
-            Use results as data <ArrowRight size={15} />
+            {words.reuse} <ArrowRight size={15} />
           </button>
         )}
       </div>
-      {runAgain && (
-        <section className="stock-next">
-          <h3>New inventory snapshot</h3>
-          <p>
-            The last confirmed quantities become the new expectations. Pending
-            items keep their original expectations. Choose new reviewers and an
-            end time before launch.
-          </p>
-          <div className="stock-filter">
-            <button
-              disabled={!follow.length || !!created || busy}
-              aria-pressed={!!follow.length && exceptions}
-              onClick={() => restrict(true)}
-            >
-              Differences and pending ({follow.length})
-            </button>
-            <button
-              disabled={!!created || busy}
-              aria-pressed={!follow.length || !exceptions}
-              onClick={() => restrict(false)}
-            >
-              All records ({rows.length})
-            </button>
-          </div>
-          <label>
-            Dataset name
-            <input
-              disabled={!!created || busy}
-              value={title}
-              maxLength={100}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </label>
-          <div className="studio-footer">
-            <button
-              disabled={busy}
-              className="u-link"
-              onClick={() => edit(false)}
-            >
-              Cancel
-            </button>
-            <button
-              className="u-primary"
-              disabled={busy || !title.trim()}
-              onClick={save}
-            >
-              {busy
-                ? "Saving…"
-                : created
-                  ? "Open saved data"
-                  : "Save and prepare count"}
-            </button>
-          </div>
-          {problem && <p role="alert">{problem}</p>}
-        </section>
-      )}
-      <p>
-        {rows.length - pending} of {rows.length} settled · {pending} pending ·{" "}
-        {differences} with a final difference
-      </p>
-      {child && (
-        <p className="stock-child">
-          <RotateCcw size={15} />
-          {child.closedAt
-            ? "Recount complete"
-            : app.closedAt
-              ? "Recount closed"
-              : "Recount in progress"}{" "}
-          · {remaining} remaining of {child.items.length}
-        </p>
-      )}
-      <div className="stock-filter">
-        {["All items", "Exceptions"].map((label, i) => (
+      <div className="stock-views" role="tablist" aria-label={words.tabs}>
+        {views.map((name) => (
           <button
-            key={label}
-            aria-pressed={only === !!i}
-            onClick={() => filter(!!i)}
+            key={name}
+            id={"stock-tab-" + name}
+            role="tab"
+            aria-selected={view === name}
+            aria-controls={"stock-panel-" + name}
+            tabIndex={view === name ? 0 : -1}
+            onClick={() => setView(name)}
+            onKeyDown={tabKey}
           >
-            {label}
+            {labels[name]}
           </button>
         ))}
       </div>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            {[
-              "Site",
-              "Item",
-              "Expected",
-              "First count",
-              "Recount",
-              "Final",
-              "Difference",
-            ].map((v) => (
-              <TableHead key={v}>{v}</TableHead>
+      <div
+        role="tabpanel"
+        id="stock-panel-finance"
+        aria-labelledby="stock-tab-finance"
+        tabIndex={0}
+        hidden={view !== "finance"}
+      >
+          {runAgain && (
+            <section className="stock-next">
+              <h3>{words.snapshot}</h3>
+              <p>{words.snapshotNote}</p>
+              <div className="stock-filter">
+                <button
+                  disabled={!follow.length || !!created || busy}
+                  aria-pressed={!!follow.length && exceptions}
+                  onClick={() => restrict(true)}
+                >
+                  {words.follow(follow.length)}
+                </button>
+                <button
+                  disabled={!!created || busy}
+                  aria-pressed={!follow.length || !exceptions}
+                  onClick={() => restrict(false)}
+                >
+                  {words.records(rows.length)}
+                </button>
+              </div>
+              <label>
+                {words.dataset}
+                <input
+                  disabled={!!created || busy}
+                  value={title}
+                  maxLength={100}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </label>
+              <div className="studio-footer">
+                <button
+                  disabled={busy}
+                  className="u-link"
+                  onClick={() => edit(false)}
+                >
+                  {words.cancel}
+                </button>
+                <button
+                  className="u-primary"
+                  disabled={busy || !title.trim()}
+                  onClick={save}
+                >
+                  {busy
+                    ? words.saving
+                    : created
+                      ? words.openSaved
+                      : words.saveNext}
+                </button>
+              </div>
+              {problem && <p role="alert">{problem}</p>}
+            </section>
+          )}
+          <p>
+            {words.settled(
+              rows.length - pending,
+              rows.length,
+              pending,
+              differences,
+            )}
+          </p>
+          {child && (
+            <p className="stock-child">
+              <RotateCcw size={15} />
+              {child.closedAt
+                ? words.recountDone
+                : app.closedAt
+                  ? words.recountClosed
+                  : words.recountOpen}{" "}
+              · {words.remaining(remaining, child.items.length)}
+            </p>
+          )}
+          <div className="stock-filter">
+            {[words.all, words.exceptions].map((label, i) => (
+              <button
+                key={label}
+                aria-pressed={only === !!i}
+                onClick={() => filter(!!i)}
+              >
+                {label}
+              </button>
             ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows
-            .filter(
-              (row) =>
-                !only || row.recount !== null || row.status === "recount",
-            )
-            .map((r) => (
-              <TableRow key={r.id}>
-                <TableCell>{r.site}</TableCell>
-                <TableCell>
-                  {r.item}
-                  <small>{r.id}</small>
-                </TableCell>
-                {[r.expected, r.count, r.recount, r.final].map((n, i) => (
-                  <TableCell key={i}>{n ?? "—"}</TableCell>
+          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {words.heads.map((v) => (
+                  <TableHead key={v}>{v}</TableHead>
                 ))}
-                <TableCell>
-                  {r.status === "recount"
-                    ? "Recount due"
-                    : r.status === "pending"
-                      ? "Pending"
-                      : (r.variance! > 0 ? "+" : "") + r.variance}
-                </TableCell>
               </TableRow>
-            ))}
-        </TableBody>
-      </Table>
-      {only && !child?.items.length && <p>No discrepancies reported.</p>}
+            </TableHeader>
+            <TableBody>
+              {rows
+                .filter(
+                  (row) =>
+                    !only ||
+                    row.recount !== null ||
+                    row.status === "recount",
+                )
+                .map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell>{r.site}</TableCell>
+                    <TableCell>
+                      {r.item}
+                      <small>{r.id}</small>
+                    </TableCell>
+                    {[r.expected, r.count, r.recount, r.final].map((n, i) => (
+                      <TableCell key={i}>{n ?? "—"}</TableCell>
+                    ))}
+                    <TableCell>
+                      {r.status === "recount"
+                        ? words.recount
+                        : r.status === "pending"
+                          ? words.pending
+                          : (r.variance! > 0 ? "+" : "") + r.variance}
+                    </TableCell>
+                  </TableRow>
+                ))}
+            </TableBody>
+          </Table>
+          {only && !child?.items.length && <p>{words.none}</p>}
+      </div>
+      <div
+        role="tabpanel"
+        id="stock-panel-lead"
+        aria-labelledby="stock-tab-lead"
+        tabIndex={0}
+        aria-label={words.leadPreview}
+        hidden={view !== "lead"}
+      >
+        {spec && leadScope ? (
+          <StockCounter
+            spec={spec}
+            scope={leadScope}
+            language={language}
+            hideSwitch
+          />
+        ) : (
+          <p>{words.noItem}</p>
+        )}
+      </div>
+      <div
+        role="tabpanel"
+        id="stock-panel-supplier"
+        aria-labelledby="stock-tab-supplier"
+        tabIndex={0}
+        hidden={view !== "supplier"}
+      >
+        {target ? (
+          <SupplierView row={target} language={language} />
+        ) : (
+          <p>{words.noItem}</p>
+        )}
+      </div>
     </section>
   );
 }

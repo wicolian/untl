@@ -17,6 +17,7 @@ mod guide;
 mod history;
 mod hosted;
 mod license;
+mod live_queries;
 mod model;
 mod pairing;
 mod participant_agents;
@@ -29,6 +30,7 @@ mod sheets;
 mod slack;
 mod standins;
 mod summary;
+mod templates;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

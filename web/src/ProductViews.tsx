@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { plural } from "./plural";
-import type { Dataset, ProductView } from "./v2types";
+import type { Dataset, LiveRequest, ProductView } from "./v2types";
 import "./product-views.css";
 
 type Action =
@@ -125,6 +125,7 @@ export default function ProductViews({
                         Token expired. Rotate it to resume syncing.
                       </p>
                     )}
+                    <LivePanel product={p} refresh={refresh} />
                   </div>
                   {hasRows && (
                     <div className="pv-actions">
@@ -202,6 +203,184 @@ export default function ProductViews({
         />
       )}
     </section>
+  );
+}
+
+const liveStatus: Record<string, string> = {
+  waiting: "Waiting for the SDK",
+  applied: "Applied",
+  review: "Needs review",
+  rejected: "Discarded",
+  failed: "Failed",
+  expired: "Expired",
+};
+
+function LivePanel({
+  product,
+  refresh,
+}: {
+  product: ProductView;
+  refresh: () => Promise<void>;
+}) {
+  const allowed = product.params ?? [];
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [minutes, setMinutes] = useState("10");
+  const [budget, setBudget] = useState("100");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  async function send(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy("send");
+    setError("");
+    setNote("");
+    try {
+      const params: Record<string, string> = {};
+      for (const name of allowed) if (values[name]?.trim()) params[name] = values[name].trim();
+      const wait = Number(minutes);
+      const rows = Number(budget);
+      if (!Number.isInteger(wait) || wait < 1 || wait > 1439)
+        throw Error("Choose a deadline from 1 to 1439 minutes.");
+      if (!Number.isInteger(rows) || rows < 1 || rows > 500)
+        throw Error("Choose a row budget from 1 to 500.");
+      await api(`/api/products/${encodeURIComponent(product.id)}/requests`, {
+        params,
+        deadline: Date.now() + wait * 60000,
+        rowBudget: rows,
+      });
+      setNote("Request queued. Your SDK answers it on its next sync.");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Please try again.");
+    } finally {
+      setBusy("");
+    }
+  }
+  async function decide(request: LiveRequest, approve: boolean) {
+    if (busy) return;
+    setBusy(request.id);
+    setError("");
+    try {
+      await api(
+        `/api/products/${encodeURIComponent(product.id)}/requests/${encodeURIComponent(request.id)}/review`,
+        { approve },
+      );
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Please try again.");
+    } finally {
+      setBusy("");
+    }
+  }
+  const requests = product.requests ?? [];
+  return (
+    <div className="pv-live">
+      <details>
+        <summary>Live requests ({requests.length})</summary>
+        <p className="cx-meta">
+          Ask your SDK to run the approved view now. The request sends only the
+          view name, allowed parameter values, your signed-in account, a
+          deadline and a row budget. Raw SQL is refused.
+        </p>
+        <form className="pv-form" onSubmit={send}>
+          {allowed.map((name) => (
+            <label className="cx-field" key={name}>
+              <span className="cx-label">{name}</span>
+              <input
+                className="cx-input"
+                value={values[name] ?? ""}
+                maxLength={200}
+                autoComplete="off"
+                onChange={(e) =>
+                  setValues({ ...values, [name]: e.target.value })
+                }
+              />
+            </label>
+          ))}
+          <div className="cx-two">
+            <label className="cx-field">
+              <span className="cx-label">Deadline (minutes)</span>
+              <input
+                className="cx-input"
+                type="number"
+                min={1}
+                max={1439}
+                value={minutes}
+                onChange={(e) => setMinutes(e.target.value)}
+              />
+            </label>
+            <label className="cx-field">
+              <span className="cx-label">Row budget</span>
+              <input
+                className="cx-input"
+                type="number"
+                min={1}
+                max={500}
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+              />
+            </label>
+          </div>
+          {error && (
+            <p className="cx-error" role="alert">
+              {error}
+            </p>
+          )}
+          {note && <p className="cx-meta" role="status">{note}</p>}
+          <div className="pv-actions">
+            <button className="cx-btn" disabled={!!busy}>
+              {busy === "send" ? "Sending…" : "Request fresh rows"}
+            </button>
+            <span className="cx-quiet">
+              Approved view: {product.name} · {product.fields.length} fields
+            </span>
+          </div>
+        </form>
+        {requests.length > 0 && (
+          <ul className="pv-requests">
+            {requests.map((r) => (
+              <li key={r.id}>
+                <strong>{liveStatus[r.status] ?? r.status}</strong>{" "}
+                <span className="cx-meta">
+                  {r.query} · budget {r.rowBudget} rows · deadline{" "}
+                  {date(r.deadline).toLocaleString()}
+                  {r.durationMs != null && ` · ran in ${r.durationMs} ms`}
+                  {r.rowsReturned != null && ` · ${plural(r.rowsReturned, "row")}`}
+                  {" · actor: workspace owner"}
+                </span>
+                {Object.keys(r.params).length > 0 && (
+                  <code>{JSON.stringify(r.params)}</code>
+                )}
+                {r.error && <p className="cx-error">{r.error}</p>}
+                {r.status === "review" && (
+                  <div className="pv-actions">
+                    <span className="cx-hint-warn">
+                      Results changed in {plural(r.changed, "row")}. Review
+                      before sharing.
+                    </span>
+                    <button
+                      className="cx-btn"
+                      disabled={!!busy}
+                      onClick={() => void decide(r, true)}
+                    >
+                      {busy === r.id ? "Saving…" : "Use new results"}
+                    </button>
+                    <button
+                      className="cx-btn"
+                      disabled={!!busy}
+                      onClick={() => void decide(r, false)}
+                    >
+                      Discard
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+    </div>
   );
 }
 
@@ -452,6 +631,7 @@ function CreateView({
   setLoading: (loading: boolean) => void;
 }) {
   const [raw, setRaw] = useState("");
+  const [paramsRaw, setParamsRaw] = useState("");
   const [description, setDescription] = useState("");
   const [revision, setRevision] = useState("");
   const [sourceError, setSourceError] = useState("");
@@ -522,6 +702,14 @@ function CreateView({
       fields,
       key: String(values.get("key")),
       feedback: values.has("feedback"),
+      params: [
+        ...new Set(
+          paramsRaw
+            .split(/[,\n]/)
+            .map((v) => v.trim())
+            .filter(Boolean),
+        ),
+      ],
     });
   }
 
@@ -655,6 +843,20 @@ function CreateView({
             </select>
           </label>
         </div>
+        <label className="cx-field">
+          <span className="cx-label">Allowed query parameters (optional)</span>
+          <input
+            className="cx-input"
+            value={paramsRaw}
+            placeholder="stage, region"
+            maxLength={256}
+            onChange={(e) => setParamsRaw(e.target.value)}
+          />
+          <span className="cx-hint">
+            Up to 10 simple names. Live requests may send only these values to
+            your approved view.
+          </span>
+        </label>
         <label className="pv-feedback">
           <input type="checkbox" name="feedback" />
           Send approved app results back to my product through the SDK
