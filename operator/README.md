@@ -32,7 +32,7 @@ The 24-hour demo workspace may use the host key with a durable allowance stored 
 - at most 5 Nexus Auto generations per demo workspace;
 - at most 300 Nexus Auto calls per UTC day across all hosted workspaces.
 
-Each attempt reserves its slot with one conditional DynamoDB transaction before the model call. The counters survive cold starts and concurrent calls cannot overspend them. When a limit is reached, Studio and the planner explain it plainly and offer paths that need no model call: saved skills, templates and Model keys. Self-hosted operators are unchanged: `UNTL_FIREWORKS_KEY` and `UNTL_PLAN_LIMIT` still apply per process.
+Each attempt reserves its slot with one conditional DynamoDB transaction before the model call. The counters survive cold starts and concurrent calls cannot overspend them. When many workspaces reserve in the same second and the shared daily counter keeps conflicting, the reservation retries with jittered backoff and then returns 429 `busy` with a plain try-again message; nothing is counted for it. When a limit is reached, Studio and the planner explain it plainly and offer paths that need no model call: saved skills, templates and Model keys. Self-hosted operators are unchanged: `UNTL_FIREWORKS_KEY` and `UNTL_PLAN_LIMIT` still apply per process.
 
 Signed-up hosted workspaces keep bring-your-own-key behaviour. Set `UNTL_NEXUS_ACCOUNTS=1` in the operator environment (the Terraform studio Lambda environment sets it) to let them use the host key under a small per-account allowance: at most 20 Nexus Auto calls per account per UTC day, counted in the same conditional transaction as the shared daily ceiling under `nexus:account:<scope>:<day>` with a two-day TTL. When that limit is reached the operator returns 429 `nexus_limit_account` with a plain notice and the same no-model paths: saved skills, templates and Model keys. No other environment variable is required.
 
@@ -40,6 +40,14 @@ To verify the allowance against an isolated AWS Emulator stack (the same setup a
 
 ```sh
 node --test "$CHECKOUT/operator/verify-allowance.cjs"
+```
+
+## Builder burst check
+
+`scripts/check-builders.mjs` measures what happens when 1, 5, 10, 20 and 30 people press Generate in the same second, each in their own demo workspace. It runs the real hosted operator handler against a throwaway local AWS Emulator and a local fake model server that answers after about 4 seconds. Only the Nexus Generate call is answered by the fake server; every other route uses the built operator binary, so no real model call is made. It prints how many finished, how many got a busy reply, the slowest answer, and whether the shared daily counter matches the model calls exactly (no lost or double counts). It needs `aws-emulator` on PATH, an operator license file, `runtime/node_modules` and the built operator binary.
+
+```sh
+UNTL_LICENSE_FILE=/path/to/operator.license node scripts/check-builders.mjs
 ```
 
 ## Demo smoke test
