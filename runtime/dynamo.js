@@ -52,9 +52,11 @@ function dynamo(TableName) {
       const item = marshall({
         id: app.id, grant: app.grant, deadline: app.deadline, version: 0,
         state: app.state, snapshot: app.snapshot, purgeAt,
-        ...(app.steps?.length ? { steps: app.steps, aiLimit: app.aiLimit || 200,
+        ...(app.steps?.length || app.assistant ? { steps: app.steps || [], aiLimit: app.aiLimit || 200,
           ...(app.workspace ? { workspace: app.workspace } : {}),
           ...(app.demo !== undefined ? { demo: app.demo } : {}) } : {}),
+        ...(app.assistant ? { assistant: app.assistant } : {}),
+        ...(app.embed ? { embed: app.embed } : {}),
       });
       const writes = [lookup, item].map(Item => ({
         Put: { TableName, Item, ConditionExpression: 'attribute_not_exists(id)' },
@@ -419,6 +421,77 @@ function dynamo(TableName) {
       return { record: data?.records?.[op.recordId] || null };
     },
 
+    async liveAssistBegin(app, question, turns, now) {
+      const assistant = live.validateAssistant(app.assistant);
+      if (!assistant) throw live.fail(400, 'This app has no assistant.');
+      await this.liveRate('step', app.id, live.LIMITS.stepRate, now,
+        'Too many AI step calls. Wait a few seconds and try again.');
+      const head = await this.liveHead(app.id) || live.emptyHead();
+      const limit = app.aiLimit || live.LIMITS.aiDefault;
+      if (head.used >= limit) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
+      const steps = live.validateSteps(app.steps || []);
+      const all = await this.liveRecords(app.id);
+      const input = live.assistInput(all.records, steps);
+      try {
+        await transact([
+          { ConditionCheck: { TableName, Key: key(app.id),
+            ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
+            ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
+            ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
+          { Update: { TableName, Key: key('recs:' + app.id),
+            ConditionExpression: 'attribute_not_exists(#used) OR #used < :limit',
+            UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :one, #rev = if_not_exists(#rev, :zero) + :one',
+            ExpressionAttributeNames: { '#used': 'used', '#rev': 'rev' },
+            ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':limit': limit }) } },
+        ]);
+      } catch (error) {
+        if (!cancelled(error)) throw error;
+        if (reason(error, 0)) throw live.fail(410, 'This app has closed.');
+        if (reason(error, 1)) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
+        throw live.fail(409, 'The app changed. Try again.');
+      }
+      let title = '';
+      try { title = JSON.parse(app.snapshot).title || ''; } catch { title = ''; }
+      return { appId: app.id, title, assistant, steps, records: input.records, total: input.total,
+        truncated: input.truncated, fields: input.fields, question, turns,
+        workspace: app.workspace || null, demo: app.demo === true };
+    },
+
+    async liveAssistEnd(op) {
+      const now = op.now;
+      const ok = op.ok === true;
+      const tokens = Number(op.tokens) || 0;
+      const cost = Number(op.cost) || 0;
+      const failed = ok ? 0 : 1;
+      const usedDelta = ok ? 0 : -1;
+      const values = marshall({ ':zero': 0, ':one': 1, ':tokens': tokens, ':cost': cost, ':fail': failed });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const dec = !ok && attempt === 0;
+        const usedPart = dec ? '#used = #used - :one' : '#used = if_not_exists(#used, :zero)';
+        const condition = dec ? 'attribute_exists(id) AND #used > :zero' : 'attribute_exists(id)';
+        try {
+          await transact([
+            { ConditionCheck: { TableName, Key: key(op.appId),
+              ConditionExpression: '#deadline > :now AND attribute_not_exists(#closed)',
+              ExpressionAttributeNames: { '#deadline': 'deadline', '#closed': 'closedAt' },
+              ExpressionAttributeValues: marshall({ ':now': now }) } },
+            { Update: { TableName, Key: key('recs:' + op.appId),
+              ConditionExpression: condition,
+              UpdateExpression: 'SET ' + usedPart + ', #tokens = if_not_exists(#tokens, :zero) + :tokens, #calls = if_not_exists(#calls, :zero) + :one, #cost = if_not_exists(#cost, :zero) + :cost, #failed = if_not_exists(#failed, :zero) + :fail, #rev = if_not_exists(#rev, :zero) + :one',
+              ExpressionAttributeNames: { '#used': 'used', '#tokens': 'tokens', '#calls': 'calls', '#cost': 'cost', '#failed': 'failed', '#rev': 'rev' },
+              ExpressionAttributeValues: values } },
+          ]);
+          return { at: now };
+        } catch (error) {
+          if (!cancelled(error)) throw error;
+          if (reason(error, 0)) throw live.fail(410, 'This app has closed.');
+          if (dec && reason(error, 1)) continue;
+          throw live.fail(409, 'Could not save this answer. Try again.');
+        }
+      }
+      throw live.fail(409, 'Could not save this answer. Try again.');
+    },
+
     async liveRecords(appId, known) {
       const item = await get(appId);
       if (!item) throw live.fail(404, 'App not found.');
@@ -447,17 +520,27 @@ function dynamo(TableName) {
       };
     },
 
-    async release(app, snapshot, steps, aiLimit, release, now) {
+    async release(app, snapshot, steps, aiLimit, assistant, embed, release, now) {
+      const sets = ['#snapshot = :snapshot', '#r = :release', 'steps = :steps', 'aiLimit = :aiLimit'];
+      const removes = [];
+      const names = { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' };
+      const values = {
+        ':null': null, ':now': now, ':old': Number(app.release) || 0,
+        ':snapshot': snapshot, ':release': release, ':steps': steps, ':aiLimit': aiLimit,
+      };
+      if (assistant) { sets.push('assistant = :assistant'); values[':assistant'] = assistant; }
+      else removes.push('assistant');
+      if (embed) { sets.push('embed = :embed'); values[':embed'] = embed; }
+      else removes.push('embed');
+      let expression = 'SET ' + sets.join(', ');
+      if (removes.length) expression += ' REMOVE ' + removes.join(', ');
       try {
         await client.send(new UpdateItemCommand({
           TableName, Key: key(app.id),
           ConditionExpression: 'attribute_exists(id) AND #closed = :null AND #deadline > :now AND (attribute_not_exists(#r) OR #r = :old)',
-          UpdateExpression: 'SET #snapshot = :snapshot, #r = :release, steps = :steps, aiLimit = :aiLimit',
-          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' },
-          ExpressionAttributeValues: marshall({
-            ':null': null, ':now': now, ':old': Number(app.release) || 0,
-            ':snapshot': snapshot, ':release': release, ':steps': steps, ':aiLimit': aiLimit,
-          }),
+          UpdateExpression: expression,
+          ExpressionAttributeNames: names,
+          ExpressionAttributeValues: marshall(values),
         }));
         return true;
       } catch (error) {

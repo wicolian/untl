@@ -32,6 +32,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::slack::init(conn)?;
     crate::receipts::init(conn)?;
     crate::live::init(conn)?;
+    crate::assist::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;
     crate::plans::init(conn)?;
@@ -244,6 +245,9 @@ pub struct Launch {
     pub ai_limit: Option<i64>,
     #[serde(default)]
     pub file: Option<String>,
+    pub assistant: Option<Value>,
+    #[serde(default)]
+    pub embed: Option<Value>,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
@@ -261,6 +265,8 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
         input.server = parts.server.clone();
         input.steps = Some(parts.steps.clone());
         input.ai_limit = Some(parts.ai_limit);
+        input.assistant = parts.assistant.as_ref().map(|a| a.to_value());
+        input.embed = parts.embed.as_ref().map(|origins| json!({"origins": origins}));
         canonical_file = Some(crate::appfile::write(&parts));
     }
     if input.html.starts_with(
@@ -288,6 +294,18 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     }
     let steps_value = crate::steps::steps_to_value(&parsed_steps);
     let remote = crate::cloud::origin().is_some();
+    let parsed_assistant = crate::assist::parse_assistant(input.assistant.as_ref())?;
+    let parsed_embed = crate::assist::parse_embed(input.embed.as_ref(), remote)?;
+    if (parsed_assistant.is_some() || parsed_embed.is_some())
+        && (input.access_plan.is_some()
+            || input.checks.is_some()
+            || input.embed_origin.is_some()
+            || input.custom_domain)
+    {
+        return Err(Error::bad(
+            "The assistant and embed sites are only available for link apps.",
+        ));
+    }
     if !remote
         && (!input.server.is_empty() || input.checks.is_some() || input.access_plan.is_some())
     {
@@ -335,8 +353,6 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
       if let Some(file) = &canonical_file {
           let parts = crate::appfile::parse(file)?;
           if let Some(theme) = parts.theme { snap["theme"] = json!(theme); }
-          if let Some(assistant) = parts.assistant { snap["assistant"] = json!(assistant); }
-          if let Some(embed) = parts.embed { snap["embed"] = json!(embed); }
       }
       if let Some(proof)=evidence{snap["verification"]=proof;}
       let mut initial=json!({});
@@ -361,6 +377,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
       if period!=retention::policy(conn,user)? {return Err(Error::conflict("Archive settings changed. Review the retention period before launching."))}
       retention::capture(conn,user,&id)?;
       crate::live::save_steps(conn,&id,&steps_value,ai_limit)?;
+      crate::assist::save(conn,&id,&parsed_assistant,&parsed_embed)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;
       }
@@ -456,6 +473,20 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
             value["steps"] = serde_json::from_str(&steps)?;
             value["aiLimit"] = json!(limit);
         }
+    }
+    let app_id = value["id"].as_str().unwrap_or(key).to_owned();
+    let (assistant, embed) = crate::assist::load(conn, &app_id)?;
+    if let Some(assistant) = &assistant {
+        value["assistant"] = if user.is_some() {
+            assistant.to_value()
+        } else {
+            assistant.public_value()
+        };
+    }
+    if user.is_some()
+        && let Some(origins) = &embed
+    {
+        value["embed"] = json!({"origins": origins});
     }
     Ok(Json(value))
 }

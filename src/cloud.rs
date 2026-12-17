@@ -128,6 +128,8 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
                 | "version"
                 | "steps"
                 | "aiLimit"
+                | "assistant"
+                | "embed"
         )
     });
     obj.insert("server".into(), json!(server));

@@ -477,6 +477,8 @@ async fn build(
             steps,
             ai_limit: None,
             file: None,
+            assistant: None,
+            embed: None,
         },
     )
     .await

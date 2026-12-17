@@ -141,7 +141,7 @@ fn app_file_parse_write_is_stable_and_names_bad_keys() {
     let err = appfile::parse(&colour).unwrap_err();
     assert!(err.message().contains("theme.accent"), "{}", err.message());
     let mut with_assistant = appfile::parse(&file).unwrap();
-    with_assistant.assistant = Some(appfile::Assistant {
+    with_assistant.assistant = Some(crate::assist::Assistant {
         name: "Ask".into(),
         instruction: "Never write </script> in an answer.".into(),
         suggestions: vec![],

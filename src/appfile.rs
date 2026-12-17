@@ -6,11 +6,6 @@ use serde_json::{Map, Value, json};
 
 pub const MAX_FILE_BYTES: usize = 345_000;
 pub const MAX_TITLE: usize = 120;
-pub const MAX_ASSISTANT_INSTRUCTION: usize = 1200;
-pub const MAX_ASSISTANT_NAME: usize = 80;
-pub const MAX_SUGGESTIONS: usize = 4;
-pub const MAX_SUGGESTION: usize = 80;
-pub const MAX_ORIGINS: usize = 5;
 pub const FONTS: [&str; 4] = ["system", "serif", "mono", "rounded"];
 
 const APP_OPEN: &str = "<script type=\"application/json\" id=\"untl-app\">";
@@ -39,22 +34,7 @@ impl Default for Theme {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Assistant {
-    pub name: String,
-    pub instruction: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub suggestions: Vec<String>,
-    #[serde(default)]
-    pub actions: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Embed {
-    pub origins: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Parts {
     pub title: String,
     pub html: String,
@@ -62,8 +42,8 @@ pub struct Parts {
     pub steps: Value,
     pub ai_limit: i64,
     pub theme: Option<Theme>,
-    pub assistant: Option<Assistant>,
-    pub embed: Option<Embed>,
+    pub assistant: Option<crate::assist::Assistant>,
+    pub embed: Option<Vec<String>>,
 }
 
 fn bad(message: String) -> Error {
@@ -147,141 +127,6 @@ fn parse_theme(value: &Value) -> Outcome<Theme> {
         theme.font = text.to_owned();
     }
     Ok(theme)
-}
-
-fn parse_assistant(value: &Value) -> Outcome<Assistant> {
-    let map = object(value, "assistant", "name, instruction, suggestions, actions")?;
-    let name = match map.get("name") {
-        Some(Value::String(text)) if !text.trim().is_empty() && text.chars().count() <= MAX_ASSISTANT_NAME => {
-            text.trim().to_owned()
-        }
-        _ => {
-            return Err(bad(format!(
-                "assistant.name must be 1 to {MAX_ASSISTANT_NAME} characters of plain text."
-            )));
-        }
-    };
-    let instruction = match map.get("instruction") {
-        Some(Value::String(text)) if !text.trim().is_empty() && text.chars().count() <= MAX_ASSISTANT_INSTRUCTION => {
-            text.trim().to_owned()
-        }
-        _ => {
-            return Err(bad(format!(
-                "assistant.instruction must be 1 to {MAX_ASSISTANT_INSTRUCTION} characters."
-            )));
-        }
-    };
-    let mut suggestions = Vec::new();
-    if let Some(v) = map.get("suggestions") {
-        let Some(list) = v.as_array() else {
-            return Err(bad(format!(
-                "assistant.suggestions must be a list of up to {MAX_SUGGESTIONS} questions."
-            )));
-        };
-        if list.len() > MAX_SUGGESTIONS {
-            return Err(bad(format!(
-                "assistant.suggestions allows at most {MAX_SUGGESTIONS} questions."
-            )));
-        }
-        for item in list {
-            match item {
-                Value::String(text)
-                    if !text.trim().is_empty() && text.chars().count() <= MAX_SUGGESTION =>
-                {
-                    suggestions.push(text.trim().to_owned());
-                }
-                _ => {
-                    return Err(bad(format!(
-                        "assistant.suggestions items must be 1 to {MAX_SUGGESTION} characters."
-                    )));
-                }
-            }
-        }
-    }
-    let actions = match map.get("actions") {
-        None => false,
-        Some(Value::Bool(v)) => *v,
-        Some(_) => return Err(bad("assistant.actions must be true or false.".into())),
-    };
-    Ok(Assistant {
-        name,
-        instruction,
-        suggestions,
-        actions,
-    })
-}
-
-fn local_origin(text: &str) -> bool {
-    let Some(rest) = text
-        .strip_prefix("http://localhost:")
-        .or_else(|| text.strip_prefix("http://127.0.0.1:"))
-    else {
-        return false;
-    };
-    !rest.is_empty()
-        && rest.len() <= 5
-        && rest.bytes().all(|b| b.is_ascii_digit())
-        && rest.parse::<u16>().is_ok_and(|p| p > 0)
-}
-
-fn valid_origin(text: &str) -> bool {
-    if local_origin(text) {
-        return true;
-    }
-    let Some(rest) = text.strip_prefix("https://") else {
-        return false;
-    };
-    if rest.is_empty() || rest.len() > 200 || rest.ends_with('/') {
-        return false;
-    }
-    if rest.contains('/') || rest.contains('?') || rest.contains('#') || rest.contains('@') {
-        return false;
-    }
-    let host = rest;
-    if host.starts_with('-')
-        || host.ends_with('-')
-        || host.contains("..")
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
-    {
-        return false;
-    }
-    let name = host.split(':').next().unwrap_or("");
-    name.contains('.') && !name.starts_with('.') && !name.ends_with('.')
-}
-
-fn parse_embed(value: &Value) -> Outcome<Embed> {
-    let map = object(value, "embed", "origins")?;
-    let Some(list) = map.get("origins").and_then(Value::as_array) else {
-        return Err(bad(
-            "embed.origins must be a list of up to 5 https origins.".into(),
-        ));
-    };
-    if list.len() > MAX_ORIGINS {
-        return Err(bad(format!(
-            "embed.origins allows at most {MAX_ORIGINS} origins."
-        )));
-    }
-    let mut origins = Vec::new();
-    for item in list {
-        let Some(text) = item.as_str() else {
-            return Err(bad(
-                "embed.origins items must be exact https origins, for example \"https://example.com\"."
-                    .into(),
-            ));
-        };
-        if !valid_origin(text) {
-            return Err(bad(format!(
-                "embed.origins item \"{}\" must be an exact https origin, for example \"https://example.com\". Local http origins need a port.",
-                text.chars().take(80).collect::<String>()
-            )));
-        }
-        if !origins.iter().any(|o: &String| o == text) {
-            origins.push(text.to_owned());
-        }
-    }
-    Ok(Embed { origins })
 }
 
 /// Remove the first `<script ... id="untl-app">...</script>` block and return its body.
@@ -412,14 +257,9 @@ pub fn parse(text: &str) -> Outcome<Parts> {
             n
         }
     };
-    let assistant = match map.get("assistant") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(parse_assistant(v)?),
-    };
-    let embed = match map.get("embed") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(parse_embed(v)?),
-    };
+    let assistant = crate::assist::parse_assistant(map.get("assistant"))?;
+    let hosted = crate::cloud::origin().is_some();
+    let embed = crate::assist::parse_embed(map.get("embed"), hosted)?;
     Ok(Parts {
         title,
         html,
@@ -495,10 +335,10 @@ pub fn write(parts: &Parts) -> String {
     settings.insert("steps".into(), parts.steps.clone());
     settings.insert("aiLimit".into(), json!(parts.ai_limit));
     if let Some(assistant) = &parts.assistant {
-        settings.insert("assistant".into(), json!(assistant));
+        settings.insert("assistant".into(), assistant.to_value());
     }
-    if let Some(embed) = &parts.embed {
-        settings.insert("embed".into(), json!(embed));
+    if let Some(origins) = &parts.embed {
+        settings.insert("embed".into(), json!({"origins": origins}));
     }
     let pretty = serde_json::to_string_pretty(&Value::Object(settings))
         .unwrap_or_else(|_| "{}".into())

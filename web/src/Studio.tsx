@@ -122,6 +122,8 @@ import lifecycle from "./skills/lifecycle.html?raw";
 import { readyMade } from "./skills/readyMade";
 import { aiApps } from "./skills/aiApps";
 import { cleanSteps, extractSteps, outputLabel, type StepDef } from "./liveTypes";
+import { AssistantLauncher, AssistantPanel } from "./Assistant";
+import { EmbedLinkSnippet } from "./EmbedLinkSnippet";
 import {
   RecordsPanel,
   loadOwnerRecords,
@@ -734,6 +736,9 @@ export function Studio({
                   ? { aiLimit: (reuse ?? again)!.aiLimit }
                   : {}),
               }
+            : {}),
+          ...((reuse ?? again)!.assistant
+            ? { assistant: (reuse ?? again)!.assistant }
             : {}),
         }
       : null;
@@ -1698,6 +1703,7 @@ export function Studio({
                 : { aiLimit: chosenAiLimit }),
             }
           : {}),
+        ...(draft.assistant ? { assistant: draft.assistant } : {}),
         deadline: +new Date(deadline),
         ...(draft.agentDraftId ? { draftId: draft.agentDraftId } : {}),
       };
@@ -2040,6 +2046,7 @@ export function Studio({
                       title: s.title,
                       html: s.html,
                       steps: s.steps,
+                      assistant: s.assistant,
                       model: "Ready-made skill",
                       tokens: 0,
                     },
@@ -2977,6 +2984,11 @@ export function Studio({
               </p>
             </div>
           ) : null}
+          {draft.assistant ? (
+            <p className="studio-note">
+              Assistant: answers from this app's records
+            </p>
+          ) : null}
           <label>
             End access at local time
             <input
@@ -3300,6 +3312,28 @@ export function CustomApp({
     [name, rename] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusedApp = useRef<string | null>(null);
+  const [embedded, setEmbedded] = useState(false);
+  const [appHeight, setAppHeight] = useState(0);
+  useEffect(() => {
+    setEmbedded(!!guest && window.parent !== window);
+  }, [guest]);
+  useEffect(() => {
+    if (!guest || window.parent === window) return;
+    let last = 0;
+    const send = () => {
+      const height = Math.ceil(document.documentElement.scrollHeight);
+      if (height === last || height < 120) return;
+      last = height;
+      window.parent.postMessage({ untl: 1, type: "height", height }, "*");
+    };
+    send();
+    const timer = window.setInterval(send, 800);
+    window.addEventListener("resize", send);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("resize", send);
+    };
+  }, [guest]);
   useEffect(() => {
     if (!app || guest || participant || focusedApp.current === app.id) return;
     focusedApp.current = app.id;
@@ -3616,6 +3650,29 @@ export function CustomApp({
         )}
       </div>
     );
+  if (
+    guest &&
+    app.assistant &&
+    !app.accessPlan &&
+    new URLSearchParams(location.search).get("view") === "assistant"
+  )
+    return (
+      <AssistantPanel
+        fullPage
+        token={id}
+        config={app.assistant}
+        request={request}
+        onClose={
+          window.parent === window
+            ? () => {
+                const url = new URL(location.href);
+                url.searchParams.delete("view");
+                location.replace(url.toString());
+              }
+            : undefined
+        }
+      />
+    );
   const tables = resultTables(app.state);
   const tableNames = tables.map((table) =>
     plainTableName(
@@ -3628,7 +3685,13 @@ export function CustomApp({
   const external = origin !== location.origin;
   const serverApp = app.serverEnabled ?? hasServer(app);
   return (
-    <section className={guest ? "studio studio-shared" : "studio studio-run"}>
+    <section
+      className={
+        guest
+          ? "studio studio-shared" + (embedded ? " is-embedded" : "")
+          : "studio studio-run"
+      }
+    >
       <div className="studio-head">
         {!guest && (
           <button
@@ -3728,6 +3791,7 @@ export function CustomApp({
             " Guest actions go through the server action, which decides what is saved."}
         </p>
       )}
+      {!guest && !finished && !app.accessPlan && <EmbedLinkSnippet app={app} />}
       {error && (
         <div className="error" role="alert">
           {error}
@@ -3843,8 +3907,36 @@ export function CustomApp({
                 }
               : undefined
           }
+          assist={!!app.assistant}
+          onHeight={embedded ? setAppHeight : undefined}
+          height={embedded && appHeight ? appHeight : undefined}
+          onAsk={
+            token && app.assistant && !finished
+              ? async (question) => {
+                  const reply = await request<{
+                    answer: string;
+                    actions: unknown[];
+                  }>("/api/assist/" + token, { question, turns: [] });
+                  return {
+                    answer: reply.answer,
+                    actions: reply.actions || [],
+                  };
+                }
+              : undefined
+          }
         />
       )}
+      {guest &&
+        token &&
+        app.assistant &&
+        !finished &&
+        !app.accessPlan && (
+          <AssistantLauncher
+            token={token}
+            config={app.assistant}
+            request={request}
+          />
+        )}
       {!guest && !app.accessPlan && ownerRecords && (
         <section className="studio-records">
           <h2>Records</h2>

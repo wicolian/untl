@@ -108,6 +108,7 @@ export type Sketch = {
   aiLimit?: number;
   // The canonical `.untl.html` file when the draft came from a file or Code view.
   file?: string;
+  assistant?: import("./assistTypes").AssistantConfig;
 };
 export type AppSummary = {
   deleteAfter?: number | null;
@@ -176,6 +177,8 @@ export type AppRun = AppSummary &
     guestOrigin?: string;
     steps?: import("./liveTypes").StepDef[];
     aiLimit?: number;
+    assistant?: import("./assistTypes").AssistantConfig;
+    embed?: import("./assistTypes").EmbedConfig;
   };
 export type ActionResult = {
   version: number;

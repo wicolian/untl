@@ -154,3 +154,21 @@ On a check-in page, a guest can tick consent and paste a forwarded message. Untl
 - Steps are part of the app, approved at launch, and cannot change after launch. An app with steps or records does not use a server action or `untl.save` for the same data. Closing an app keeps its records for the owner.
 - Limits: 2,000 records per app, 4 KB of fields per record (40 fields, depth 3), 3 MB per app, 25 records per page. Record writes 300 per 10 s and step calls 30 per 10 s per app.
 - AI steps per app: 50, 200 or 1,000 chosen at launch (default 200; hosted demo at most 60). Hosted: 100 a day per demo workspace, 400 per account, 1,500 a day for the whole site, separate from the builder allowance.
+
+## Talk to an app and embed it anywhere
+
+- An app can have an assistant. Its guest page shows a chat button; apps that draw their own chat call `await window.untl.ask(question)` and get `{answer, actions}`. It answers only from the app's records and says "I can't see that in this app" when the records do not hold the answer.
+- Each question uses one AI call from the app's own allowance. A proposed change (add a record, update a record, run a step) is checked against the app's fields, records and steps, then shown as a card with Apply and Skip. Nothing is applied without a click. The conversation stays in the page and clears on reload.
+- Put an app in another product with the tag below. `data-mode="inline"` shows the whole app where the tag is placed and its height follows the page; `data-mode="bubble"` adds a round button that opens only the assistant.
+- List the embedding sites in the app's `embed.origins` (up to 5 exact https addresses; http localhost only on a local server). Any other site cannot frame the app. On a running app, **Embed** shows both snippets and the allowed sites.
+
+```html
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Our page</title></head>
+  <body>
+    <h1>Ask our relief desk</h1>
+    <script src="https://run.untl.fyi/embed.js" data-app="APP_TOKEN" data-mode="inline" async></script>
+  </body>
+</html>
+```

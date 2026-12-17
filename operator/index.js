@@ -70,6 +70,7 @@ function usesHostNexus(method, route, body) {
   if (route === "/api/plan" || route === "/api/guide") return true;
   if (/^\/api\/apps\/[0-9a-f]{64}\/(summary|question)$/.test(route)) return true;
   if (route === "/api/steps/preview") return true;
+  if (route === "/api/assist/preview") return true;
   if (route === "/api/search/ask") return true;
   if (route === "/api/agent/apps") return true;
   if (route === "/api/generate")
@@ -722,6 +723,104 @@ async function stepRoute(event, host) {
   }
   return { statusCode: 200, headers, body: JSON.stringify({ record: end.result?.record ?? null }) };
 }
+function runAssistBinary(info) {
+  return readNexusKey().then((nexusKey) => {
+    if (!nexusKey) return { ok: false, error: "The assistant is not available right now." };
+    return new Promise((resolve) => {
+      const env = { ...process.env, UNTL_FIREWORKS_KEY: nexusKey };
+      const child = execFile(path.join(__dirname, "untl"), ["--assist"], {
+        cwd: "/tmp", env, maxBuffer: 1024 * 1024, timeout: 27000,
+      }, (e, out) => {
+        if (e) return resolve({ ok: false, error: "The assistant could not answer. Try again in a moment." });
+        try { resolve(JSON.parse(out)); }
+        catch { resolve({ ok: false, error: "The assistant could not answer. Try again in a moment." }); }
+      });
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify({
+        title: info.title || "", assistant: info.assistant, steps: info.steps || [],
+        records: info.records || [], fields: info.fields || [], total: info.total || 0,
+        truncated: info.truncated === true, question: info.question, turns: info.turns || [],
+      }));
+    });
+  });
+}
+async function assistRoute(event, host) {
+  if (event.headers?.origin && event.headers.origin !== "https://" + host)
+    return error(403, "Use this address.");
+  if (event.headers?.["sec-fetch-site"] && !["none", "same-origin"].includes(event.headers["sec-fetch-site"]))
+    return error(403, "Use this address.");
+  if (!/^application\/json(?:;|$)/i.test(event.headers?.["content-type"] || ""))
+    return error(415, "Send JSON.");
+  const raw = event.isBase64Encoded
+    ? Buffer.from(event.body || "", "base64").toString()
+    : event.body || "";
+  if (Buffer.byteLength(raw) > 200000) return error(413, "Request is too large.");
+  let body;
+  try { body = JSON.parse(raw); } catch { return error(400, "Invalid JSON."); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some((k) => !["question", "turns"].includes(k)) ||
+      typeof body.question !== "string" || !body.question.trim() ||
+      [...body.question.trim()].length > 500)
+    return error(400, "Ask a question of 1 to 500 characters.");
+  const turns = body.turns === undefined ? [] : body.turns;
+  if (!Array.isArray(turns) || turns.length > 6 ||
+      turns.some((t) => !t || typeof t !== "object" || Array.isArray(t) ||
+        Object.keys(t).some((k) => !["role", "text"].includes(k)) ||
+        !["person", "assistant"].includes(t.role) ||
+        typeof t.text !== "string" || [...t.text].length > 600))
+    return error(400, "Turns must be up to 6 earlier messages with a role and text.");
+  const token = event.rawPath.slice("/api/assist/".length);
+  let begin;
+  try {
+    if (!(await stepBurst()))
+      return error(429, "The assistant is busy. Try again in a few seconds.", "live_rate");
+    begin = await invokeRuntime({ op: "assist-begin", token, question: body.question, turns });
+  } catch {
+    return error(503, "Could not start the assistant. Try again in a moment.");
+  }
+  if (!begin?.ok) return error(begin?.status || 400, begin?.error || "Could not start the assistant.");
+  const info = begin.result;
+  const endFailure = (errorMessage) => invokeRuntime({
+    op: "assist-end", appId: info.appId, ok: false, error: errorMessage,
+    model: "", tokens: 0, ms: 0, cost: 0,
+  }).catch(() => {});
+  let blocked;
+  try {
+    blocked = await reserveStep(info.workspace, info.demo);
+  } catch {
+    await endFailure("The assistant is not available right now.");
+    return error(503, "The assistant is not available right now.");
+  }
+  if (blocked) {
+    await endFailure("The assistant is not available right now.");
+    if (blocked === "day")
+      return error(429, "The assistant has reached today's site limit. Try again tomorrow.");
+    return error(429, info.demo
+      ? "This demo has used its AI steps for today."
+      : "You have used today's AI steps. Try again tomorrow.");
+  }
+  const reply = await runAssistBinary(info);
+  const ok = reply.ok === true;
+  const errorMessage = ok ? null : (reply.error || "The assistant could not answer. Try again in a moment.");
+  let end;
+  try {
+    end = await invokeRuntime({
+      op: "assist-end", appId: info.appId, ok,
+      answer: ok ? reply.answer : null, sources: ok ? reply.sources || [] : [],
+      actions: ok ? reply.actions || [] : [], error: errorMessage,
+      model: reply.model || "", tokens: reply.tokens || 0, ms: reply.ms || 0, cost: reply.cost || 0,
+    });
+  } catch {
+    await endFailure("The assistant is not available right now.");
+    return error(503, "Could not save this answer. Try again in a moment.");
+  }
+  if (!end?.ok) return error(end?.status || 500, end?.error || "Could not save this answer.");
+  if (!ok) return error(400, errorMessage);
+  return { statusCode: 200, headers, body: JSON.stringify({
+    answer: reply.answer, sources: reply.sources || [], actions: reply.actions || [],
+    receipt: { model: reply.model || "", tokens: reply.tokens || 0, ms: reply.ms || 0 },
+  }) };
+}
 const queue = process.env.UNTL_RETIREMENTS;
 const minuteKey = (ms) => String(ms).padStart(16, "0");
 function queueItem(scope, id, deadline, at = deadline, archive = false) {
@@ -878,6 +977,10 @@ async function route(event) {
   if (method === "POST" && /^\/api\/steps\/[0-9a-f]{64}$/.test(route || "") &&
       ["run.untl.fyi", "app.untl.fyi", "demo.untl.fyi"].includes(host)) {
     return stepRoute(event, host);
+  }
+  if (method === "POST" && /^\/api\/assist\/[0-9a-f]{64}$/.test(route || "") &&
+      ["run.untl.fyi", "app.untl.fyi", "demo.untl.fyi"].includes(host)) {
+    return assistRoute(event, host);
   }
   const demo = host === "demo.untl.fyi";
   if (!demo && host !== "app.untl.fyi") return error(404, "Unknown workspace.");

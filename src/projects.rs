@@ -490,7 +490,7 @@ async fn release_app(
     let ident = id.clone();
     let target = id.clone();
     let project_id = input.project.clone();
-    let (release, hosted, snapshot_patch, steps, ai_limit, new_snapshot, new_title, new_html) = db
+    let (release, hosted, snapshot_patch, steps, ai_limit, assistant_value, embed_value, new_snapshot, new_title, new_html) = db
         .transact(move |conn, now| {
             let user = owner(conn, &h)?;
             project_row(conn, user, &input.project)?;
@@ -542,18 +542,10 @@ async fn release_app(
             } else {
                 snap.as_object_mut().map(|m| m.remove("theme"));
             }
-            if let Some(assistant) = &parts.assistant {
-                snap["assistant"] = json!(assistant);
-            } else {
-                snap.as_object_mut().map(|m| m.remove("assistant"));
-            }
-            if let Some(embed) = &parts.embed {
-                snap["embed"] = json!(embed);
-            } else {
-                snap.as_object_mut().map(|m| m.remove("embed"));
-            }
             if let Some(map) = snap.as_object_mut() {
                 map.remove("verification");
+                map.remove("assistant");
+                map.remove("embed");
             }
             let release = old_release + 1;
             let hosted = crate::cloud::deployment(conn, &ident)?.is_some();
@@ -561,10 +553,13 @@ async fn release_app(
                 "title": parts.title,
                 "html": canonical,
                 "server": parts.server,
-                "assistant": parts.assistant,
-                "embed": parts.embed,
                 "theme": parts.theme,
             });
+            let assistant_value = crate::assist::assistant_to_value(&parts.assistant);
+            let embed_value = match &parts.embed {
+                Some(origins) => json!({"origins": origins}),
+                None => Value::Null,
+            };
             let title = parts.title.clone();
             let html = canonical;
             let new_snapshot = snap.to_string();
@@ -574,6 +569,9 @@ async fn release_app(
                     params![title, html, new_snapshot, release, input.project, ident],
                 )?;
                 crate::live::save_steps(conn, &ident, &steps, ai_limit)?;
+                let stored_assistant = crate::assist::parse_assistant(Some(&assistant_value))?;
+                let stored_embed = crate::assist::parse_embed(Some(&embed_value), false)?;
+                crate::assist::save(conn, &ident, &stored_assistant, &stored_embed)?;
                 conn.execute(
                     "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
                     params![input.project, input.version],
@@ -583,7 +581,7 @@ async fn release_app(
                     params![ident, release, now, input.project],
                 )?;
             }
-            Ok((release, hosted, patch, steps, ai_limit, new_snapshot, title, html))
+            Ok((release, hosted, patch, steps, ai_limit, assistant_value, embed_value, new_snapshot, title, html))
         })
         .await?;
     if hosted {
@@ -593,6 +591,8 @@ async fn release_app(
             "snapshot": snapshot_patch,
             "steps": steps,
             "aiLimit": ai_limit,
+            "assistant": assistant_value,
+            "embed": embed_value,
             "release": release,
         }))
         .await?;
@@ -601,6 +601,8 @@ async fn release_app(
         let mark_app = target.clone();
         let mark_ident = target.clone();
         let mark_steps = steps.clone();
+        let mark_assistant = crate::assist::parse_assistant(Some(&assistant_value))?;
+        let mark_embed = crate::assist::parse_embed(Some(&embed_value), true)?;
         db.transact(move |conn, now| {
             conn.execute(
                 "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
@@ -615,6 +617,7 @@ async fn release_app(
                 params![new_title, new_html, new_snapshot, release, mark_project, mark_ident],
             )?;
             crate::live::save_steps(conn, &mark_ident, &mark_steps, ai_limit)?;
+            crate::assist::save(conn, &mark_ident, &mark_assistant, &mark_embed)?;
             Ok(())
         })
         .await?;

@@ -12,7 +12,7 @@ export const MAX_INPUT = 32000;
 // Only pass an explicit data projection into the frame. No cookies, links, keys or host requests.
 export function documentFor(
   html: string,
-  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean },
+  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; assist?: boolean; grow?: boolean },
   check: boolean,
 ) {
   const encoded = JSON.stringify(JSON.stringify({ ...initial, check })).replaceAll(
@@ -25,7 +25,7 @@ export function documentFor(
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">${themeStyle}
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
- const {data,links,state,server,check,records:recordsOn}=JSON.parse(${encoded});
+ const {data,links,state,server,check,records:recordsOn,assist:assistOn,grow}=JSON.parse(${encoded});
  const from=Array.from, string=String, later=setTimeout;
  function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v)}return v}
  let current=state;
@@ -33,6 +33,11 @@ export function documentFor(
  const channel=new MessageChannel(), port=channel.port1, pending=new Map();
  const portPost=MessagePort.prototype.postMessage.bind(port);
  const post=m=>{try{portPost(m)}catch{}};
+ // Embedded pages follow the content height. A layout such as min-height:100vh
+ // with padding grows with its own frame, so stop when only the frame changed.
+ let lastHeight=0,lastExtra=0,lastText=-1,repeats=0;
+ const sendHeight=()=>{try{const root=document.documentElement,h=root?Math.ceil(root.scrollHeight):0; if(!h||h===lastHeight)return; const extra=h-window.innerHeight,text=document.body?document.body.textContent.length:0; repeats=extra>0&&extra===lastExtra&&text===lastText?repeats+1:0; if(repeats>1)return; lastExtra=extra; lastText=text; lastHeight=h; post({kind:'height',height:h})}catch{}};
+ if(grow){window.addEventListener('resize',sendHeight);window.addEventListener('load',sendHeight);const heightLoop=()=>{sendHeight();later(heightLoop,800)};later(heightLoop,200)}
  const bridgeErrors=new WeakSet();
  const untlError=m=>{const e=new Error(m); try{bridgeErrors.add(e)}catch{} return e};
  let seq=0;
@@ -48,9 +53,18 @@ export function documentFor(
  let recTouched=false;
  const touchRecords=()=>{if(recordsOn&&!recTouched){recTouched=true;post({kind:'records',op:'use'})}};
  const recordsApi=recordsOn?{get all(){touchRecords();return recAll},onChange(fn){if(typeof fn!=='function')throw untlError('onChange needs a function.');recListeners.push(fn);if(recLoaded)later(()=>{try{fn(recAll)}catch(e){later(()=>{throw e},0)}},0);return()=>{const i=recListeners.indexOf(fn);if(i>=0)recListeners.splice(i,1)}},ready:recReady,add(fields,options){if(!fields||typeof fields!=='object'||Array.isArray(fields))return Promise.reject(untlError('Add takes the record fields as a plain object.'));return recCall({op:'add',fields:fields,auto:!(options&&options.auto===false)})},update(id,fields){if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record to update.'));if(!fields||typeof fields!=='object'||Array.isArray(fields))return Promise.reject(untlError('Update takes the changed fields as a plain object.'));return recCall({op:'update',rid:id,fields:fields})},run(step,id){if(typeof step!=='string'||!step)return Promise.reject(untlError('Name the step to run.'));if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record to run this step on.'));return recCall({op:'run',step:step,rid:id})},report(step){if(typeof step!=='string'||!step)return Promise.reject(untlError('Name the step to run.'));return recCall({op:'report',step:step})},get reports(){return recReports},get ai(){return recAi}}:undefined;
+ const askCall=question=>new Promise((resolve,reject)=>{
+  if(typeof question!=='string'||!question.trim()){reject(untlError('Ask a question first.'));return}
+  if(question.trim().length>500){reject(untlError('Keep the question under 500 characters.'));return}
+  const id='ask'+(++recSeq); recPending.set(id,{resolve,reject});
+  post({id:id,kind:'assist',question:question.trim()});
+  later(()=>{if(recPending.delete(id))reject(untlError('The assistant did not answer. Try again.'))},32000);
+ });
+ const ask=question=>askCall(question).then(m=>freeze({answer:string(m&&m.answer||''),actions:Array.isArray(m&&m.actions)?m.actions:[]}));
  port.onmessage=({data:m})=>{
  if(m&&m.push==='records'){recUpdate(m);return}
  if(m&&m.kind==='records'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.report!==undefined?m.report:m.record));return}
+ if(m&&m.kind==='assist'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(m);return}
  const req=pending.get(m&&m.id); if(!req)return;pending.delete(m.id);
  if(typeof m.error==='string'){req.reject(untlError(m.error));return}
  if(req.run){let r;try{r=JSON.parse(m.bytes)}catch{req.reject(untlError('The server sent an unreadable reply.'));return}
@@ -72,7 +86,7 @@ export function documentFor(
  send('run',bytes,{resolve,reject,run:true});
  });
  const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;
- Object.defineProperty(window,'untl',{value:Object.freeze(Object.assign({data:freeze(data),links:freeze(links),get state(){return current},server,save,run},recordsApi?{get records(){touchRecords();return recordsObject}}:{}))});
+ Object.defineProperty(window,'untl',{value:Object.freeze(Object.assign({data:freeze(data),links:freeze(links),get state(){return current},server,save,run},recordsApi?{get records(){touchRecords();return recordsObject}}:{},assistOn?{ask}:{}))});
  const clip=(v,n)=>{let s='';try{s=string(v==null?'':v)}catch{s=''}return from(s).slice(0,n).join('')};
  let failed=null, sent=false, interacted=false;
  const started=Date.now();

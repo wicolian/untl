@@ -188,6 +188,42 @@ function memoryStore() {
       }
       return op.kind === 'record' ? { record: { ...record } } : { at: op.report?.at || op.now };
     },
+    liveAssistBegin(app, question, turns, now) {
+      const current = activeApp(app.id, app.grant, now);
+      const assistant = live.validateAssistant(current.assistant);
+      if (!assistant) throw live.fail(400, 'This app has no assistant.');
+      liveRate('step', app.id, live.LIMITS.stepRate, now,
+        'Too many AI step calls. Wait a few seconds and try again.');
+      const head = headFor(app.id);
+      const limit = current.aiLimit || live.LIMITS.aiDefault;
+      if (head.used >= limit) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
+      const steps = live.validateSteps(current.steps || []);
+      const records = store.liveRecords(app.id).records;
+      const input = live.assistInput(records, steps);
+      head.used += 1;
+      head.rev += 1;
+      let title = '';
+      try { title = JSON.parse(current.snapshot).title || ''; } catch { title = ''; }
+      return { appId: app.id, title, assistant, steps, records: input.records, total: input.total,
+        truncated: input.truncated, fields: input.fields, question, turns,
+        workspace: current.workspace || null, demo: current.demo === true };
+    },
+    liveAssistEnd(op) {
+      activeApp(op.appId, undefined, op.now);
+      const head = headFor(op.appId);
+      const ok = op.ok === true;
+      const tokens = Number(op.tokens) || 0;
+      const cost = Number(op.cost) || 0;
+      head.calls += 1;
+      head.tokens += tokens;
+      head.cost += cost;
+      head.rev += 1;
+      if (!ok) {
+        head.failed += 1;
+        head.used = Math.max(0, head.used - 1);
+      }
+      return { at: op.now };
+    },
     liveRecords(appId, known) {
       const app = apps.get(appId);
       if (!app) throw live.fail(404, 'App not found.');
@@ -210,11 +246,14 @@ function memoryStore() {
         },
       };
     },
-    release(app, snapshot, steps, aiLimit, release, now) {
+    release(app, snapshot, steps, aiLimit, assistant, embed, release, now) {
       const current = apps.get(app.id);
       if (!current || current.closedAt !== null || current.deadline <= now) return false;
       if ((Number(current.release) || 0) + 1 !== release) return false;
-      apps.set(app.id, { ...current, snapshot, release, steps, aiLimit });
+      const next = { ...current, snapshot, release, steps, aiLimit };
+      if (assistant) next.assistant = assistant; else delete next.assistant;
+      if (embed) next.embed = embed; else delete next.embed;
+      apps.set(app.id, next);
       return true;
     },
     livePurge(app) {
