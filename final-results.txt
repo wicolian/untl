@@ -1,0 +1,15 @@
+Starter apps browser test on local Untl with host Nexus key, 1440 and 390 wide.
+For each app: open from My skills (Ready-made skill, 0 tokens), launch, use as two people in separate guest tabs, reload, check 390 guest view, close app, read saved results, summarize with Nexus Auto, reload at 390.
+Each app also generated once with Nexus Auto (receipts in PR body).
+
+PASS event-checkin 28959ms 9a9bab1d
+PASS team-poll 29382ms 84b32119
+PASS stock-followup 26903ms 42abfa19
+PASS shift-swap 28939ms a7105215
+PASS customer-feedback 30001ms b6a52eb9
+PASS equipment-loan 30999ms e1bf7553
+FAIL training-signup first combined run: blank page screenshot after person A reload (browser timing, not app data)
+PASS training-signup 26947ms b4d24cbf (rerun alone)
+PASS incident-log 32119ms a22cb799
+
+Screenshots: <app>-preview-1440.png, <app>-guest-390.png, <app>-results-1440.png, <app>-summary-1440.png, <app>-summary-390.png.
