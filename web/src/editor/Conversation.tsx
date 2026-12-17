@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { ArrowUp, Check, LoaderCircle, Square } from "lucide-react";
+import { ArrowUp, Check, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
 
 export type Turn = {
   id: string;
@@ -14,7 +14,29 @@ export type Turn = {
   meta?: string;
   tag?: string;
   tagLive?: boolean;
+  // What the builder said about this version, all optional.
+  plan?: string[];
+  needs?: { name: string; why: string }[];
+  cannot?: string[];
 };
+
+const serviceNames: Record<string, string> = {
+  github: "GitHub",
+  slack: "Slack",
+  notes: "Company notes",
+  sheets: "Google Sheets",
+};
+
+// "github" reads as "GitHub"; an unknown name keeps its own words.
+export function serviceName(name: string) {
+  const key = name.trim().toLowerCase();
+  return serviceNames[key] ?? name.trim().replace(/^./, (c) => c.toUpperCase());
+}
+
+const lines = (list: unknown, max: number) =>
+  Array.isArray(list)
+    ? list.filter((l): l is string => typeof l === "string" && !!l.trim()).slice(0, max)
+    : [];
 
 export type Progress = {
   label: string;
@@ -43,6 +65,7 @@ export function Conversation({
   onSuggest,
   composer,
   empty,
+  onConnect,
 }: {
   turns: Turn[];
   viewing: string | null;
@@ -58,6 +81,8 @@ export function Conversation({
   onSuggest: (text: string) => void;
   composer: ReactNode;
   empty?: ReactNode;
+  // A need card's button. Without it the card still says what is missing.
+  onConnect?: (name: string) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const count = turns.length + (pending ? 1 : 0) + (progress ? 1 : 0);
@@ -72,6 +97,15 @@ export function Conversation({
         {turns.map((turn) => {
           const isViewed =
             viewing === turn.id || (viewing === null && turn.id === latestId);
+          const plan = lines(turn.plan, 5);
+          const cannot = lines(turn.cannot, 3);
+          // Needs matter for the version in use, not for old ones.
+          const needs =
+            turn.id === latestId && Array.isArray(turn.needs)
+              ? turn.needs
+                  .filter((n) => n && typeof n.name === "string" && n.name.trim())
+                  .slice(0, 4)
+              : [];
           return (
             <div className="ed-turn" key={turn.id}>
               {turn.request && <p className="ed-ask">{turn.request}</p>}
@@ -87,8 +121,16 @@ export function Conversation({
                   title={isViewed ? "In the preview" : "Preview this version"}
                 >
                   <span className="ed-answer-text">{turn.answer}</span>
-                  {turn.detail && (
-                    <span className="ed-answer-detail">{turn.detail}</span>
+                  {plan.length > 0 ? (
+                    <span className="ed-plan">
+                      {plan.map((line, i) => (
+                        <span key={i}>{line}</span>
+                      ))}
+                    </span>
+                  ) : (
+                    turn.detail && (
+                      <span className="ed-answer-detail">{turn.detail}</span>
+                    )
                   )}
                   <span className="ed-answer-head">
                     <strong>Version {turn.version}</strong>
@@ -112,6 +154,39 @@ export function Conversation({
                   </button>
                 )}
               </div>
+              {cannot.length > 0 && (
+                <div className="ed-cannot">
+                  <CircleSlash size={14} aria-hidden="true" />
+                  <div>
+                    {cannot.map((line, i) => (
+                      <p key={i}>{line}</p>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {needs.map((need) => {
+                const name = serviceName(need.name);
+                return (
+                  <div className="ed-need" key={need.name}>
+                    <Plug size={15} aria-hidden="true" />
+                    <div>
+                      <strong>{name}</strong>
+                      {typeof need.why === "string" && need.why.trim() && (
+                        <p>{need.why}</p>
+                      )}
+                    </div>
+                    {onConnect && (
+                      <button
+                        type="button"
+                        className="studio-tool"
+                        onClick={() => onConnect(need.name)}
+                      >
+                        Connect {name}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           );
         })}

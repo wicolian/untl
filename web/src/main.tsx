@@ -928,6 +928,7 @@ function Workspace({
                 startTemplate={session.startTemplate}
                 startModal={session.startModal}
                 autoBuild={session.autoBuild}
+                onConnect={() => go("data")}
                 onStartUsed={() =>
                   // Same key: the screen stays, only the one-time options go.
                   changeSession(

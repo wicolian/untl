@@ -449,6 +449,8 @@ type Props = {
   // Called once the start options above were used, so a later visit to this
   // screen restores the draft instead of opening the template or building again.
   onStartUsed?: () => void;
+  // A need card in the chat: open where that service is connected.
+  onConnect?: (name: string) => void;
 };
 const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
 type AutoCheck =
@@ -528,6 +530,7 @@ export function Studio({
   startModal,
   autoBuild,
   onStartUsed,
+  onConnect,
 }: Props) {
   const reusedDraft: Sketch | null =
     (reuse ?? again)
@@ -1324,6 +1327,8 @@ export function Studio({
             ? { steps: draft.steps }
             : {}),
       };
+      // After a build the person sees the running app, whatever tab was open.
+      setTab("preview");
       const versionId = start(
         sketch,
         versionLabel,
@@ -1976,6 +1981,9 @@ export function Studio({
             : s.tokens
               ? `${s.model} · ${plural(s.tokens, "token")}`
               : s.model,
+          plan: s.plan,
+          needs: s.needs,
+          cannot: s.cannot,
         };
       }),
     [draftVersions],
@@ -2342,6 +2350,7 @@ export function Studio({
       chat={
         <Conversation
           turns={turns}
+          onConnect={onConnect}
           viewing={viewing !== null ? (draftVersions[viewing]?.id ?? null) : null}
           latestId={latestId || null}
           onView={(vid) => {
