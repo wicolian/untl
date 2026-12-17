@@ -39,7 +39,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { clipUnits, firstGlyph } from "./text";
-import { NexusLimit, nexusLimit } from "./NexusLimit";
+import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import type { Manifest, Run, State, Source } from "./types";
 import { Account, Brand, Theme, isDemo } from "./Account";
 import { draftManifest, parseManifest } from "./manifest";
@@ -803,16 +803,14 @@ function Workspace({
           )}
           {limit && (
             <NexusLimit
-              message={limit}
-              offer={["template", "keys"]}
+              message={`${withoutKeyStep(limit)} Plans use Nexus Auto only. Use a template to build this workflow without a model call.`}
+              offer={["template"]}
               onPath={(path) => {
                 if (path === "template") {
                   setLimit("");
                   chooseManual(true);
                   loadAfterSelection.current = !source;
                   setDialog(source ? "load" : "source");
-                } else {
-                  showSettings(true);
                 }
               }}
               close={() => setLimit("")}
@@ -881,7 +879,6 @@ function Workspace({
               id={report}
               back={() => go("app/" + report)}
               nexusEnabled={!!extra?.enabled}
-              onAddKey={() => showSettings(true)}
             />
           ) : custom ? (
             <CustomApp
@@ -890,7 +887,6 @@ function Workspace({
               back={() => go("apps")}
               refresh={reloadContext}
               nexusEnabled={!!extra?.enabled}
-              onAddKey={() => showSettings(true)}
               reuse={(app) => studio(undefined, app)}
               again={(app) => studio(undefined, undefined, false, false, app)}
               onUse={(id, again) => studio(id, undefined, false, again)}
@@ -962,7 +958,6 @@ function Workspace({
                 <ResultsSearch
                   open={(id) => go("app/" + id)}
                   nexusEnabled={!!extra.enabled}
-                  onAddKey={() => showSettings(true)}
                 />
               )}
               {extra && (

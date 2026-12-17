@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { receiptLine } from "./receipt";
-import { NexusLimit, nexusLimit } from "./NexusLimit";
+import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { plural } from "./plural";
 import { resultTables } from "./projection";
 import { cellText, atAGlance, formatNumber, readableTables } from "./readable";
@@ -32,18 +32,17 @@ export default function ResultsReport({
   id,
   back,
   nexusEnabled = false,
-  onAddKey,
 }: {
   id: string;
   back: () => void;
   nexusEnabled?: boolean;
-  onAddKey?: () => void;
 }) {
   const [app, setApp] = useState<AppRun>();
   const [error, fail] = useState("");
   const [summarizing, setSummarizing] = useState(false);
   const [summaryError, setSummaryError] = useState("");
   const [summaryLimit, setSummaryLimit] = useState("");
+  const [noKeyNote, setNoKeyNote] = useState(false);
   const [raw, setRaw] = useState(false);
   const load = useCallback(async () => {
     try {
@@ -83,9 +82,10 @@ export default function ResultsReport({
     setSummaryError("");
     setSummaryLimit("");
     if (!nexusEnabled) {
-      onAddKey?.();
+      setNoKeyNote(true);
       return;
     }
+    setNoKeyNote(false);
     setSummarizing(true);
     try {
       const reply = await api<{ summary: AppSummaryNote }>(
@@ -275,11 +275,17 @@ export default function ResultsReport({
         ) : (
           <div className="report-missing-summary">
             <p>No saved summary yet.</p>
+            {noKeyNote && (
+              <p className="report-note">
+                Summarize results uses Nexus Auto, which is off on this server.
+                Download CSV or print this report instead.
+              </p>
+            )}
             {summaryLimit && (
               <NexusLimit
-                message={summaryLimit}
-                offer={["keys"]}
-                onPath={() => onAddKey?.()}
+                message={`${withoutKeyStep(summaryLimit)} Summarize results uses Nexus Auto only. Download CSV or print this report instead.`}
+                offer={[]}
+                onPath={() => {}}
                 close={() => setSummaryLimit("")}
               />
             )}
@@ -298,11 +304,7 @@ export default function ResultsReport({
               ) : (
                 <Sparkles size={15} />
               )}
-              {summarizing
-                ? "Summarizing…"
-                : nexusEnabled
-                  ? "Summarize results"
-                  : "Add a model key to summarize"}
+              {summarizing ? "Summarizing…" : "Summarize results"}
             </button>
           </div>
         )}
