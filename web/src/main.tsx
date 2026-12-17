@@ -795,6 +795,8 @@ function Workspace({
               id={custom}
               back={() => go("apps")}
               refresh={reloadContext}
+              nexusEnabled={!!extra?.enabled}
+              onAddKey={() => showSettings(true)}
               reuse={(app) => studio(undefined, app)}
               onUse={(id, again) => studio(id, undefined, false, again)}
             />

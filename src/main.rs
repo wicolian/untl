@@ -20,6 +20,7 @@ mod scope;
 mod sheets;
 mod slack;
 mod standins;
+mod summary;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

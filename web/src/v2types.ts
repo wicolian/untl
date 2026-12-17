@@ -96,8 +96,17 @@ export type AppSummary = {
   closedAt: number | null;
   version: number;
 };
+export type AppSummaryNote = {
+  text: string;
+  receipt: Receipt;
+  at: number;
+  rows: number;
+  totalRows: number;
+  capped: boolean;
+};
 export type AppRun = AppSummary &
   Snapshot & {
+    summary?: AppSummaryNote;
     html: string;
     state: SharedState;
     token?: string;

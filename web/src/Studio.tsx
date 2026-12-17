@@ -68,6 +68,7 @@ import { preview, resultTables } from "./projection";
 import type {
   AppRun,
   AppSummary,
+  AppSummaryNote,
   WorkspaceData,
   Selection,
   ProviderConfig,
@@ -1773,6 +1774,8 @@ type RunProps = {
   request?: EmbedRequest;
   back?: () => void;
   refresh?: () => Promise<void>;
+  nexusEnabled?: boolean;
+  onAddKey?: () => void;
   reuse?: (app: AppRun) => void;
   onUse?: (id: string, again?: boolean) => void;
 };
@@ -1783,6 +1786,8 @@ export function CustomApp({
   request = api,
   back,
   refresh,
+  nexusEnabled = false,
+  onAddKey,
   reuse,
   onUse,
 }: RunProps) {
@@ -1797,6 +1802,10 @@ export function CustomApp({
     [frame, reset] = useState(0);
   const [expired, blocked] = useState(false),
     [newer, stale] = useState(false);
+  const [summarizing, setSummarizing] = useState(false),
+    [summaryError, setSummaryError] = useState(""),
+    [summaryLimit, setSummaryLimit] = useState(""),
+    [noKeyNote, setNoKeyNote] = useState(false);
   const [table, choose] = useState<number | null>(null),
     [name, rename] = useState("");
   const path = participant
@@ -1894,6 +1903,32 @@ export function CustomApp({
     participant,
     request,
   ]);
+  async function summarize() {
+    setSummaryError("");
+    setSummaryLimit("");
+    if (!nexusEnabled) {
+      setNoKeyNote(true);
+      return;
+    }
+    setNoKeyNote(false);
+    setSummarizing(true);
+    try {
+      const reply = await request<{ summary: AppSummaryNote }>(
+        path + "/summary",
+        {},
+      );
+      set((current) =>
+        current ? { ...current, summary: reply.summary } : current,
+      );
+      notice("");
+    } catch (e) {
+      const limited = nexusLimit(e);
+      if (limited) setSummaryLimit(limited.message);
+      else setSummaryError((e as Error).message);
+    } finally {
+      setSummarizing(false);
+    }
+  }
   const token = guest ? id : app?.token;
   const writePath = participant ? path : "/api/share/" + token;
   const save = async (state: SharedState) => {
@@ -2116,6 +2151,62 @@ export function CustomApp({
       )}
       {!guest && (
         <>
+          {tables.length > 0 && (
+            <section className="studio-summary-panel">
+              <div className="studio-summary-head">
+                <div>
+                  <h2>Summarize results</h2>
+                  <p>
+                    Send the title, field names and up to 200 rows to Nexus
+                    Auto.
+                  </p>
+                </div>
+                <button
+                  className="studio-tool"
+                  disabled={summarizing}
+                  onClick={() => void summarize()}
+                >
+                  <Sparkles size={15} />
+                  {summarizing ? "Summarizing…" : "Summarize results"}
+                </button>
+              </div>
+              {noKeyNote && (
+                <p className="studio-note studio-summary-note">
+                  Add a model key to summarize results.{" "}
+                  <button className="u-link" onClick={onAddKey}>
+                    Model keys
+                  </button>
+                </p>
+              )}
+              {summaryLimit && (
+                <NexusLimit
+                  message={summaryLimit}
+                  offer={["keys"]}
+                  onPath={() => onAddKey?.()}
+                  close={() => setSummaryLimit("")}
+                />
+              )}
+              {summaryError && (
+                <p className="error" role="alert">
+                  {summaryError}
+                </p>
+              )}
+              {app.summary && (
+                <div className="studio-summary-text">
+                  <p>{app.summary.text}</p>
+                  {app.summary.capped && (
+                    <small>
+                      Based on {app.summary.rows} of {app.summary.totalRows}{" "}
+                      rows.
+                    </small>
+                  )}
+                  <small className="studio-summary-receipt">
+                    {receiptLine(app.summary.receipt)}
+                  </small>
+                </div>
+              )}
+            </section>
+          )}
           {finished && !app.accessPlan && (
             <div className="studio-archive">
               <h2>Saved results</h2>
