@@ -52,6 +52,10 @@ button:disabled{opacity:.55;cursor:default}
 .empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--muted);background:#fff}
 details summary{cursor:pointer;font-size:12px;color:var(--accent-ink);font-weight:500;padding:2px 0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);min-width:0}
+.speak-row{display:flex;gap:8px;align-items:flex-start}
+.speak-row textarea{flex:1;min-width:0}
+.speak-btn{white-space:nowrap;align-self:flex-start}
 table{border-collapse:collapse;width:100%}
 th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line);font-size:13px}
 th{font-size:12px;color:var(--muted);font-weight:600;background:#faf9f6}
@@ -220,6 +224,26 @@ var stopBtn=document.getElementById('stop-btn');
 var practiceBtn=document.getElementById('practice-btn');
 var reportBtn=document.getElementById('report-btn');
 var form=document.getElementById('request-form');
+
+var speakBtn=document.getElementById('relief-speak');
+if(speakBtn&&window.untl&&typeof window.untl.listen==='function'){
+ speakBtn.hidden=false;
+ speakBtn.addEventListener('click',async function(){
+  var ta=document.getElementById('relief-message');
+  if(!ta)return;
+  speakBtn.disabled=true;speakBtn.textContent='Listening...';
+  try{
+   var heard=await window.untl.listen();
+   if(heard&&heard.text){
+    var max=ta.maxLength>0?ta.maxLength:1200;
+    var next=(ta.value.trim()?ta.value.replace(/\\s+$/,'')+' ':'')+heard.text;
+    ta.value=next.slice(0,max);
+    ta.focus();setFormMsg('Check the words, then send when ready.');
+   }
+  }catch(e){if(!(e&&e.message==='Cancelled'))setFormMsg('Voice could not record. '+(e&&e.message?e.message:'Try again.'));}
+  speakBtn.disabled=false;speakBtn.textContent='Speak';
+ });
+}
 
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function val(id){var e=document.getElementById(id);return e?e.value:''}
@@ -541,7 +565,7 @@ export const reliefHtml = page(
   <label class="field">Place<input type="text" name="hint_place" maxlength="80" placeholder="Street, area or landmark"></label>
   <label class="field">People<input type="number" name="hint_people" min="1" max="99" value="1"></label>
   <label class="field">Main need<select name="hint_need"><option value="">Choose</option>${NEEDS.map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label>
-  <label class="field span2">What is happening?<textarea name="message" required maxlength="1200" placeholder="Say what you need, where you are and how many people are with you."></textarea></label>
+  <div class="field span2"><label for="relief-message">What is happening?</label><div class="speak-row"><textarea id="relief-message" name="message" required maxlength="1200" placeholder="Say what you need, where you are and how many people are with you."></textarea><button type="button" class="speak-btn" id="relief-speak" hidden>Speak</button></div></div>
   <div class="row span2"><button class="primary" type="submit">Send request</button><span id="form-msg" class="small muted" role="status"></span></div>
  </form>
 </section>
@@ -1211,6 +1235,26 @@ var stopBtn=document.getElementById('stop-btn');
 var practiceBtn=document.getElementById('practice-btn');
 var reportBtn=document.getElementById('report-btn');
 var form=document.getElementById('ticket-form');
+var speakBtn=document.getElementById('ticket-speak');
+if(speakBtn&&window.untl&&typeof window.untl.listen==='function'){
+ speakBtn.hidden=false;
+ speakBtn.addEventListener('click',async function(){
+  var ta=document.getElementById('ticket-message');
+  if(!ta)return;
+  speakBtn.disabled=true;speakBtn.textContent='Listening...';
+  try{
+   var heard=await window.untl.listen();
+   if(heard&&heard.text){
+    var max=ta.maxLength>0?ta.maxLength:1200;
+    var next=(ta.value.trim()?ta.value.replace(/\\s+$/,'')+' ':'')+heard.text;
+    ta.value=next.slice(0,max);
+    ta.focus();setFormMsg('Check the words, then send when ready.');
+   }
+  }catch(e){if(!(e&&e.message==='Cancelled'))setFormMsg('Voice could not record. '+(e&&e.message?e.message:'Try again.'));}
+  speakBtn.disabled=false;speakBtn.textContent='Speak';
+ });
+}
+
 var workerEl=document.getElementById('worker-name');
 
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -1588,7 +1632,7 @@ export const supportHtml = page(
  <form id="ticket-form" class="grid ticket-grid">
   <label class="field">Customer name<input type="text" name="customer" maxlength="80" autocomplete="off"></label>
   <label class="field">Subject<input type="text" name="subject" required maxlength="140"></label>
-  <label class="field span2">Message<textarea name="message" required maxlength="1200" placeholder="Paste what the customer wrote."></textarea></label>
+  <div class="field span2"><label for="ticket-message">Message</label><div class="speak-row"><textarea id="ticket-message" name="message" required maxlength="1200" placeholder="Paste what the customer wrote."></textarea><button type="button" class="speak-btn" id="ticket-speak" hidden>Speak</button></div></div>
   <div class="row span2"><button class="primary" type="submit">Add ticket</button><span id="form-msg" class="small muted" role="status"></span></div>
  </form>
 </section>

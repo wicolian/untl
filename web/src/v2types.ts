@@ -173,6 +173,7 @@ export type AppRun = AppSummary &
     aiLimit?: number;
     assistant?: import("./assistTypes").AssistantConfig;
     embed?: import("./assistTypes").EmbedConfig;
+    voice?: boolean;
   };
 export type ActionResult = {
   version: number;
@@ -214,6 +215,7 @@ export type WorkspaceData = ContextData & {
   skills: { id: string; title: string; createdAt: number }[];
   runtime?: "aws" | "local";
   slack?: SlackStatus;
+  voice?: boolean;
 };
 export type ProviderConfig = {
   provider:

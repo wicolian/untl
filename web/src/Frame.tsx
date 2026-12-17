@@ -54,6 +54,7 @@ function DocumentFrame({
   onChecked,
   records,
   onAsk,
+  onListen,
   assist,
   onHeight,
   height,
@@ -77,6 +78,8 @@ function DocumentFrame({
   records?: FrameRecords;
   // The app's assistant, called from window.untl.ask inside the sandbox.
   onAsk?: (question: string) => Promise<{ answer: string; actions: unknown[] }>;
+  // Voice input, called from window.untl.listen inside the sandbox.
+  onListen?: () => Promise<{ text: string; language: string }>;
   assist?: boolean;
   // The sandbox reports its content height so an embedded host can follow it.
   onHeight?: (height: number) => void;
@@ -95,6 +98,8 @@ function DocumentFrame({
   recordsCfg.current = records;
   const askCfg = useRef(onAsk);
   askCfg.current = onAsk;
+  const listenCfg = useRef(onListen);
+  listenCfg.current = onListen;
   const assistOn = useRef(assist);
   assistOn.current = assist;
   const onHeightRef = useRef(onHeight);
@@ -115,6 +120,7 @@ function DocumentFrame({
         server,
         records: !!recordsCfg.current,
         assist: !!assistOn.current,
+        listen: !!listenCfg.current,
         grow: !!onHeightRef.current,
       },
       check,
@@ -193,6 +199,22 @@ function DocumentFrame({
               err instanceof Error && err.message
                 ? err.message
                 : "The assistant could not answer. Try again.",
+            );
+          }
+          return;
+        }
+        if (m && typeof m === "object" && m.kind === "listen") {
+          const reply = (error?: string, payload?: Record<string, unknown>) =>
+            port?.postMessage({ id: m.id, kind: "listen", error, ...payload });
+          try {
+            if (!listenCfg.current) throw Error("Voice is not on in this app.");
+            const result = await listenCfg.current();
+            reply(undefined, { text: result.text, language: result.language });
+          } catch (err) {
+            reply(
+              err instanceof Error && err.message
+                ? err.message
+                : "Voice could not record. Try again.",
             );
           }
           return;

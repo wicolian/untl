@@ -121,6 +121,7 @@ import { readyMade } from "./skills/readyMade";
 import { aiApps } from "./skills/aiApps";
 import { cleanSteps, extractSteps, outputLabel, type StepDef } from "./liveTypes";
 import { AssistantLauncher, AssistantPanel } from "./Assistant";
+import { useListen, VoiceMic } from "./Voice";
 import { EmbedLinkSnippet } from "./EmbedLinkSnippet";
 import {
   RecordsPanel,
@@ -1740,6 +1741,21 @@ export function Studio({
             <div className="tools">
               {scopeBtn}
               {providerBtn}
+              {context.voice === true && (
+                <VoiceMic
+                  endpoint="/api/voice"
+                  label="Speak your app idea"
+                  disabled={!!busy}
+                  onText={(text) => {
+                    write((current) =>
+                      (current.trim() ? current.trimEnd() + " " : "") + text,
+                    );
+                    advise(null);
+                    setGuideLimit("");
+                    setCancelled("");
+                  }}
+                />
+              )}
               <button
                 disabled={!prompt.trim() || !!busy}
                 className="u-primary send"
@@ -3381,6 +3397,9 @@ export function CustomApp({
     }
   }
   const token = guest ? id : app?.token;
+  const voiceListen = useListen(
+    app?.voice && token ? "/api/voice/" + token : "",
+  );
   const writePath = participant ? path : "/api/share/" + token;
   const save = async (state: SharedState) => {
     if (!app || finished || !token) throw Error("This app has closed.");
@@ -3475,6 +3494,7 @@ export function CustomApp({
         token={id}
         config={app.assistant}
         request={request}
+        voice={app.voice === true}
         onClose={
           window.parent === window
             ? () => {
@@ -3657,6 +3677,9 @@ export function CustomApp({
               : undefined
           }
           assist={!!app.assistant}
+          onListen={
+            token && app.voice && !finished ? voiceListen.listen : undefined
+          }
           onHeight={embedded ? setAppHeight : undefined}
           height={embedded && appHeight ? appHeight : undefined}
           onAsk={
@@ -3684,8 +3707,10 @@ export function CustomApp({
             token={token}
             config={app.assistant}
             request={request}
+            voice={app.voice === true}
           />
         )}
+      {voiceListen.sheet}
       {!guest && !app.accessPlan && ownerRecords && (
         <section className="studio-records">
           <h2>Records</h2>
