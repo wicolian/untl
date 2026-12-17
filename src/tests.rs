@@ -1100,6 +1100,102 @@ async fn search_covers_only_the_owners_closed_apps_and_never_deleted_archives() 
 }
 
 #[tokio::test]
+async fn job_grant_requires_an_exact_owner_decision_for_each_effect() {
+    async fn agent(app:&Router, token:&str, path:&str, body:Value, code:u16)->Value {
+        let request=if body.is_null(){Request::get(path)}else{Request::post(path)};
+        let response=app.clone().oneshot(request.header("host","test.ts.net")
+            .header(header::AUTHORIZATION,format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE,"application/json")
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status().as_u16(),code,"{path}");
+        serde_json::from_slice(&to_bytes(response.into_body(),1_000_000).await.unwrap()).unwrap()
+    }
+    let fx=Fixture::new();
+    let app=&fx.app;
+    let owner=signup(app,"job-owner").await;
+    let other=signup(app,"job-other").await;
+    let legacy=ok(app,&owner,"/api/agent",json!({"drafts":true})).await;
+    fx.db.transact(|c,now|{
+        for (letter,email,selection) in [("a","job-owner","[]"),("b","job-other","[]"),("c","job-owner","[{}]")] {
+            c.execute("INSERT INTO agent_drafts(id,owner,title,html,selection,created)
+              SELECT ?1,id,?2,'<html><body>Poll</body></html>',?3,?4 FROM owners WHERE email=?5",
+              rusqlite::params![letter.repeat(64),letter,selection,now,format!("{email}@example.test")])?;
+        }
+        Ok(())
+    }).await.unwrap();
+    let id="a".repeat(64);
+    let root="/api/agent-jobs";
+    let review=format!("{root}/{id}");
+    let deadline=now()+600_000;
+    let grant=json!({"draftId":id,"deadline":deadline,"allowResults":true});
+    assert_eq!(call(app,&other,root,grant.clone()).await.0,404);
+    assert_eq!(call(app,&owner,root,json!({"draftId":"c".repeat(64),"deadline":deadline})).await.0,400);
+    let created=ok(app,&owner,root,grant).await;
+    let key=created["token"].as_str().unwrap();
+    let foreign=Request::get("/api/job").header("host","different.test")
+        .header(header::AUTHORIZATION,format!("Bearer {key}")).body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(foreign).await.unwrap().status(),StatusCode::UNAUTHORIZED);
+    let second=ok(app,&other,root,json!({"draftId":"b".repeat(64),"deadline":deadline})).await;
+    let peer=second["token"].as_str().unwrap();
+    for (path,body) in [("/api/job",Value::Null),("/api/job/preview",Value::Null),("/api/job/results",Value::Null),
+        ("/api/job/propose/launch",json!({})),("/api/job/propose/stop",json!({}))] {
+        agent(app,legacy["token"].as_str().unwrap(),path,body.clone(),401).await;
+        assert_eq!(call(app,&other,path,body).await.0,401);
+    }
+    assert_eq!(agent(app,key,"/api/job/preview",Value::Null,200).await["preview"]["title"],"a");
+    assert_eq!(agent(app,peer,"/api/job/preview",Value::Null,200).await["preview"]["title"],"b");
+    agent(app,peer,"/api/job/results",Value::Null,403).await;
+    let mut last=Value::Null;
+    for action in ["launch","stop"] {
+        let path=format!("/api/job/propose/{action}");
+        let proposal=agent(app,key,&path,json!({}),200).await;
+        assert_eq!(agent(app,key,&path,json!({}),200).await,proposal);
+        assert!(agent(app,peer,"/api/job",Value::Null,200).await["pending"].is_null());
+        assert_eq!(call(app,&other,&review,Value::Null).await.0,404);
+        let intended=ok(app,&owner,&review,Value::Null).await;
+        assert_eq!(intended["proposal"]["operator"],"https://test.ts.net");
+        assert_eq!(intended["proposal"]["deadline"],deadline);
+        assert_eq!(intended["proposal"]["inputHash"],proposal["inputHash"]);
+        let decision=json!({"decision":"approve","action":action,"inputHash":proposal["inputHash"]});
+        agent(app,key,&review,decision.clone(),401).await;
+        assert_eq!(call(app,&other,&review,decision.clone()).await.0,404);
+        let wrong=json!({"decision":"approve","action":action,"inputHash":"changed"});
+        assert_eq!(call(app,&owner,&review,wrong).await.0,409);
+        if !last.is_null() {
+            assert_eq!(ok(app,&owner,&review,last.clone()).await["action"],"launch");
+            assert!(ok(app,&owner,&review,Value::Null).await["stop"].is_null());
+        }
+        if action=="launch" {
+            fx.db.transact(|c,_|{
+                c.execute_batch("CREATE TRIGGER fail_receipt BEFORE UPDATE OF launched ON agent_jobs BEGIN SELECT RAISE(ABORT,'disk failure'); END;")?;
+                Ok(())
+            }).await.unwrap();
+            assert_eq!(call(app,&owner,&review,decision.clone()).await.0,500);
+            fx.db.transact(|c,_|{
+                assert_eq!(c.query_row("SELECT count(*) FROM custom_apps",[],|r|r.get::<_,i64>(0))?,0);
+                c.execute_batch("DROP TRIGGER fail_receipt;")?;
+                Ok(())
+            }).await.unwrap();
+        }
+        let receipt=ok(app,&owner,&review,decision.clone()).await;
+        assert_eq!(receipt["action"],action);
+        assert_eq!(receipt["provider"],"untl");
+        assert!(receipt.get("token").is_none());
+        assert_eq!(ok(app,&owner,&review,decision.clone()).await,receipt);
+        assert_eq!(agent(app,key,&path,json!({}),200).await,receipt);
+        let saved=agent(app,key,"/api/job/results",Value::Null,200).await;
+        assert_eq!(saved["id"],receipt["id"]);
+        last=decision;
+    }
+    let count=fx.db.transact(|c,_|Ok(c.query_row("SELECT count(*) FROM custom_apps WHERE closed IS NOT NULL",[],|r|r.get::<_,i64>(0))?)).await.unwrap();
+    assert_eq!(count,1);
+    ok(app,&owner,&review,json!({"decision":"revoke"})).await;
+    agent(app,key,"/api/job",Value::Null,401).await;
+    fx.db.transact(|c,_|{c.execute("UPDATE agent_jobs SET deadline=1",[])?;Ok(())}).await.unwrap();
+    agent(app,peer,"/api/job/preview",Value::Null,401).await;
+}
+
+#[tokio::test]
 async fn agent_drafts_need_the_separate_permission_and_never_reach_launch() {
     use sha2::{Digest, Sha256};
     let fx = Fixture::new();
