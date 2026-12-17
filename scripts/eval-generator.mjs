@@ -14,6 +14,9 @@
 //   Hosted mode (same instructions as the hosted site):
 //   node scripts/eval-generator.mjs --mode hosted \
 //     --hosted-base http://127.0.0.1:4414 --base http://127.0.0.1:4412 --out ...
+//   Re-score saved HTML of a finished run without generating again:
+//   node scripts/eval-generator.mjs --rescore docs/eval/generator-round3-old-normal-1.json \
+//     --base http://127.0.0.1:4412 --out docs/eval/generator-round3-v5-old-normal-1 [--legacy-v4]
 //
 // --base is a normal local server (no UNTL_GUEST_ORIGIN) used to launch apps
 // and run the browser checks. In hosted mode, generation goes to --hosted-base,
@@ -34,7 +37,8 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const CHECKS_VERSION = 4;
+export const CHECKS_VERSION = 5;
+export const LEGACY_CHECKS_VERSION = 4;
 export const CHECKS = {
   jsError:
     "No uncaught JavaScript error in the app frame or host page while loading, using the main action or reloading.",
@@ -249,6 +253,8 @@ function parseArgs(argv) {
     force: false,
     retryFailed: false,
     keepBrowser: false,
+    rescore: "",
+    legacyV4: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -270,13 +276,16 @@ function parseArgs(argv) {
     else if (a === "--force") opts.force = true;
     else if (a === "--retry-failed") opts.retryFailed = true;
     else if (a === "--keep-browser") opts.keepBrowser = true;
+    else if (a === "--rescore") opts.rescore = next();
+    else if (a === "--legacy-v4") opts.legacyV4 = true;
     else if (a === "--help" || a === "-h") {
       console.log(
-        "Usage: node scripts/eval-generator.mjs --base URL --out PATH [--mode normal|hosted] [--hosted-base URL] [--prompts FILE] [--extra-prompts FILE] [--only p01,p02] [--concurrency 4] [--session NAME] [--shots DIR] [--force] [--retry-failed]",
+        "Usage: node scripts/eval-generator.mjs --base URL --out PATH [--mode normal|hosted] [--hosted-base URL] [--prompts FILE] [--extra-prompts FILE] [--only p01,p02] [--concurrency 4] [--session NAME] [--shots DIR] [--force] [--retry-failed] [--rescore FILE] [--legacy-v4]",
       );
       process.exit(0);
     } else throw new Error(`Unknown option ${a}`);
   }
+  if (opts.rescore) return opts;
   if (opts.mode !== "normal" && opts.mode !== "hosted") {
     throw new Error("--mode must be normal or hosted");
   }
@@ -596,9 +605,10 @@ const INSPECT_EXPR = `(() => {
   const de = document.documentElement;
   const body = document.body;
   const inputs = [...document.querySelectorAll("input, textarea, select")].map((el, i) => ({
-    i, tag: el.tagName.toLowerCase(), type: (el.getAttribute("type") || "").toLowerCase(),
+    i, id: el.id || "", tag: el.tagName.toLowerCase(), type: (el.getAttribute("type") || "").toLowerCase(),
     name: el.getAttribute("name") || "", label: el.getAttribute("aria-label") || "",
     value: el.value || "", checked: !!el.checked, disabled: !!el.disabled, visible: vis(el),
+    required: !!el.required, min: el.getAttribute("min") || "", max: el.getAttribute("max") || "",
   }));
   return {
     ready: document.readyState,
@@ -736,9 +746,33 @@ function parseSnapshot(snapshotText) {
   return controls;
 }
 
-function fillValueFor(control, index) {
+function fillValueFor(control, index, input, legacy = false) {
   const name = control.name || "";
-  if (control.role === "spinbutton") return "5";
+  if (legacy) {
+    if (control.role === "spinbutton") return "5";
+    if (/email/i.test(name)) return "sam@example.com";
+    if (/phone|tel\b|mobile/i.test(name)) return "5551234567";
+    if (/date|day\b/i.test(name)) return new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    if (/time|hour/i.test(name)) return "10:00";
+    if (/url|link|website/i.test(name)) return "example.com";
+    if (/number|amount|price|quantity|count|qty|pages|minutes|duration|age|guests|people|tip|rate|years|bill|guess|score|target|goal/i.test(name)) return "5";
+    return index % 2 === 0 ? "Sample entry" : "Test note";
+  }
+  // Version 5: the input type wins over the label, so a Tamil email field
+  // still gets an email address and a number stays inside its min and max.
+  const type = (input && input.type) || "";
+  if (type === "email") return "sam@example.com";
+  if (type === "tel") return "5551234567";
+  if (type === "url") return "example.com";
+  if (type === "number" || control.role === "spinbutton") {
+    const min = input && input.min !== "" ? Number(input.min) : null;
+    const max = input && input.max !== "" ? Number(input.max) : null;
+    let value = 5;
+    if (min !== null && Number.isFinite(min) && value < min) value = min;
+    if (max !== null && Number.isFinite(max) && value > max) value = max;
+    if (min !== null && max !== null && Number.isFinite(min) && Number.isFinite(max) && min > max) value = 5;
+    return String(value);
+  }
   if (/email/i.test(name)) return "sam@example.com";
   if (/phone|tel\b|mobile/i.test(name)) return "5551234567";
   if (/date|day\b/i.test(name)) return new Date(Date.now() + 86400000).toISOString().slice(0, 10);
@@ -746,6 +780,57 @@ function fillValueFor(control, index) {
   if (/url|link|website/i.test(name)) return "example.com";
   if (/number|amount|price|quantity|count|qty|pages|minutes|duration|age|guests|people|tip|rate|years|bill|guess|score|target|goal/i.test(name)) return "5";
   return index % 2 === 0 ? "Sample entry" : "Test note";
+}
+
+const FILL_TYPES = ["text", "email", "tel", "url", "number", "password"];
+function fillableInputs(inspect) {
+  return ((inspect && inspect.inputs) || []).filter(
+    (el) =>
+      el.visible &&
+      !el.disabled &&
+      ((el.tag === "textarea") || (el.tag === "input" && FILL_TYPES.includes(el.type || "text"))),
+  );
+}
+const DATE_TYPES = ["date", "time", "datetime-local", "month", "week"];
+const SEGMENTED = /^(month|day|year|hours?|minutes?|am\/pm)\s+\1$/i;
+const SEGMENTED_V4 = /^(month|day|year|hours|minutes|am\/pm)\b/i;
+
+async function fillFields(cdp, frameSession, session, inspect, { legacy = false, onlyEmpty = false, notes = [] } = {}) {
+  let touched = 0;
+  const dateFill = await cdp.eval(frameSession, dateFillExpr());
+  touched += dateFill.touched;
+  notes.push(...dateFill.notes);
+  const snap = agentJson(session, ["snapshot", "-i"]);
+  const controls = parseSnapshot(snap.data.snapshot || "");
+  const segmented = legacy ? SEGMENTED_V4 : SEGMENTED;
+  const inputs = fillableInputs(inspect);
+  let filled = 0;
+  let inputIndex = 0;
+  for (const c of controls) {
+    if (!["textbox", "searchbox", "spinbutton"].includes(c.role) || c.disabled) continue;
+    if (segmented.test(c.name)) continue;
+    if (c.role === "searchbox") continue;
+    const input = legacy ? null : inputs[inputIndex];
+    inputIndex++;
+    if (/search|filter/i.test(c.name)) continue;
+    if (filled >= 24) break;
+    // Date and time inputs are filled by dateFillExpr; never type into their
+    // segments, and leave prefilled ones alone.
+    if (!legacy && input && DATE_TYPES.includes(input.type)) continue;
+    if (!legacy && input && onlyEmpty && String(input.value || "") !== "") continue;
+    const value = fillValueFor(c, filled, input, legacy);
+    const r = agent(session, ["fill", "@" + c.ref, value]);
+    if (r.ok) {
+      touched++;
+      filled++;
+    } else {
+      notes.push(`fill failed on "${c.name || c.role}"`);
+    }
+  }
+  const prep = await cdp.eval(frameSession, PREPARE_EXPR);
+  touched += prep.touched;
+  notes.push(...prep.notes);
+  return { touched, filled };
 }
 
 const SECONDARY =
@@ -927,30 +1012,11 @@ export async function checkApp(opts, result, app, cdpUrl) {
     let controls = parseSnapshot(snap.data.snapshot || "");
 
     // Fill empty text fields with plausible values.
-    let filled = 0;
-    let touched = 0;
-    const dateFill = await cdp.eval(frameSession, dateFillExpr());
-    touched += dateFill.touched;
-    notes.push(...dateFill.notes);
-    const segmented = /^(month|day|year|hours|minutes|am\/pm)\b/i;
-    for (const c of controls) {
-      if (!["textbox", "searchbox", "spinbutton"].includes(c.role) || c.disabled) continue;
-      if (segmented.test(c.name)) continue;
-      if (filled >= 24) break;
-      if (c.role === "searchbox") continue;
-      if (/search|filter/i.test(c.name)) continue;
-      const value = fillValueFor(c, filled);
-      const r = agent(session, ["fill", "@" + c.ref, value]);
-      if (r.ok) {
-        touched++;
-        filled++;
-      } else {
-        notes.push(`fill failed on "${c.name || c.role}"`);
-      }
-    }
-    const prep = await cdp.eval(frameSession, PREPARE_EXPR);
-    touched += prep.touched;
-    notes.push(...prep.notes);
+    const initialFill = await fillFields(cdp, frameSession, session, before, {
+      legacy: !!opts.legacyV4,
+      notes,
+    });
+    let touched = initialFill.touched;
 
     // Fresh snapshot for the primary action button.
     snap = agentJson(session, ["snapshot", "-i"]);
@@ -1007,19 +1073,24 @@ export async function checkApp(opts, result, app, cdpUrl) {
     let actionState;
     let preActionText;
     let preActionSnap;
+    let actionInspect;
     if (optionClicked && !button) {
       actionState = preClickState;
       preActionText = preClickInspect.text;
       preActionSnap = prepSnap;
+      actionInspect = preClickInspect;
     } else if (button) {
       actionState = await guestState(base, app.token);
-      preActionText = (await cdp.eval(frameSession, INSPECT_EXPR)).text;
+      actionInspect = await cdp.eval(frameSession, INSPECT_EXPR);
+      preActionText = actionInspect.text;
       preActionSnap = stripRefs(agentJson(session, ["snapshot", "-i"]).data.snapshot);
     } else {
       actionState = loadState;
       preActionText = before.text;
       preActionSnap = loadSnap;
+      actionInspect = before;
     }
+    const preClickControls = controls;
     if (button) click(button);
 
     // Wait for the app to save or change its visible output. When the output
@@ -1045,9 +1116,52 @@ export async function checkApp(opts, result, app, cdpUrl) {
       }
     };
     await waitForSave(5000);
+    // Version 5: when the first primary click only opens a form with empty
+    // required fields (for example Claim plot opens a name and crop form),
+    // fill it and submit once.
+    let openedForm = false;
+    if (!isSaved() && !opts.legacyV4 && button) {
+      const freshInspect = await cdp.eval(frameSession, INSPECT_EXPR);
+      const beforeFields = fillableInputs(actionInspect);
+      const afterFields = fillableInputs(freshInspect);
+      const emptyRequired = afterFields.some((el) => el.required && String(el.value || "") === "");
+      const newEmpty =
+        afterFields.length > beforeFields.length &&
+        afterFields.some((el) => String(el.value || "") === "");
+      if (emptyRequired || newEmpty) {
+        const formFill = await fillFields(cdp, frameSession, session, freshInspect, {
+          onlyEmpty: true,
+          notes,
+        });
+        touched += formFill.touched;
+        const freshControls = parseSnapshot(agentJson(session, ["snapshot", "-i"]).data.snapshot || "");
+        const key = (c) => `${c.role}:${c.name}`;
+        const beforeCounts = new Map();
+        for (const c of preClickControls || []) beforeCounts.set(key(c), (beforeCounts.get(key(c)) || 0) + 1);
+        const seen = new Map();
+        const newButtons = [];
+        for (const c of freshControls) {
+          if (c.role !== "button" || c.disabled) continue;
+          const n = (seen.get(key(c)) || 0) + 1;
+          seen.set(key(c), n);
+          if (n > (beforeCounts.get(key(c)) || 0) && c.name.trim() && !SECONDARY.test(c.name)) newButtons.push(c);
+        }
+        const submit =
+          newButtons.find((c) => PRIMARY.test(c.name)) ||
+          newButtons[newButtons.length - 1] ||
+          null;
+        if (formFill.filled > 0 && submit) {
+          notes.push(`form: filled ${formFill.filled} field(s), clicked "${submit.name || submit.role}"`);
+          if (click(submit)) {
+            openedForm = true;
+            await waitForSave(5000);
+          }
+        }
+      }
+    }
     // Some apps compute first and save with a second button (for example
     // Calculate then Save result). Try a clear save button when nothing saved.
-    if (!isSaved()) {
+    if (!isSaved() && !openedForm) {
       const fresh = parseSnapshot(agentJson(session, ["snapshot", "-i"]).data.snapshot || "");
       const saveNext = fresh.find(
         (c) =>
@@ -1435,11 +1549,18 @@ function renderMarkdown(doc) {
     doc.method.mode === "hosted"
       ? `Hosted mode: generation used a local server started with UNTL_GUEST_ORIGIN=https://run.untl.fyi at ${doc.method.hostedBase} so the hosted instructions applied; apps were launched and checked on the normal local server (${doc.method.base}); replies with a server action ran through the repository local sandbox (runtime/sandbox.js and rehearse.js) behind the page's untl.run calls. Nothing was launched to AWS and run.untl.fyi was never called.`
       : "Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.";
+  const rescoreLine = doc.method.rescoredFrom
+    ? `Re-scored from the saved HTML of ${doc.method.rescoredFrom} without generating again, using checker version ${doc.checksVersion}${doc.method.checker === "v4" ? " (the version 4 rules kept for comparison)" : " (version 5: input type before label, prefilled dates left alone, and one form fill and submit after the first click)"}. `
+    : "";
   lines.push(
-    `Method: ${doc.prompts.length} prompts through a local Untl server with Nexus Auto, ${doc.method.concurrency} generations at a time, each launched and opened at ${doc.method.viewport} wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. ${modeLine}`,
+    `${rescoreLine}Method: ${doc.prompts.length} prompts through a local Untl server with Nexus Auto, ${doc.method.concurrency} generations at a time, each launched and opened at ${doc.method.viewport} wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. ${modeLine}`,
   );
   lines.push("");
-  lines.push(`Checks (version ${doc.checksVersion}, fixed before the first run):`);
+  lines.push(
+    doc.method.rescoredFrom
+      ? `Checks (version ${doc.checksVersion}):`
+      : `Checks (version ${doc.checksVersion}, fixed before the first run):`,
+  );
   for (const [k, v] of Object.entries(doc.checks)) lines.push(`- \`${k}\`: ${v}`);
   lines.push("");
   lines.push(
@@ -1492,13 +1613,253 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   let runner = null;
   try {
-    if (opts.mode === "hosted") runner = await startRunner();
-    opts.runner = runner;
-    await run(opts);
+    if (opts.rescore) {
+      const input = JSON.parse(readFileSync(opts.rescore, "utf8"));
+      if (input.method?.mode === "hosted") runner = await startRunner();
+      opts.runner = runner;
+      await runRescore(opts, input, runner);
+    } else {
+      if (opts.mode === "hosted") runner = await startRunner();
+      opts.runner = runner;
+      await run(opts);
+    }
   } finally {
     if (runner) runner.close();
     if (!opts.keepBrowser) agent(opts.session, ["close"]);
   }
+}
+
+async function rescoreOne(opts, result, launched, hosted) {
+  const notRun = (detail) => ({
+    jsError: { ok: false, detail },
+    mainAction: { ok: false, detail },
+    stateSaved: { ok: false, detail },
+    stateRestored: { ok: false, detail },
+    overflow: { ok: false, detail },
+  });
+  const isBrowserError = (checks) => {
+    const details = Object.values(checks || {}).map((c) => c.detail || "");
+    return (
+      details.some(Boolean) &&
+      details.every(
+        (d) =>
+          !d ||
+          /Session with given id|outcome_unknown|CDP .* timed out|CDP connection|app frame did not appear|could not open app|agent-browser get failed|Invalid response: EOF|browser check failed/.test(
+            d,
+          ),
+      )
+    );
+  };
+  let last = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      agent(opts.session, ["close"]);
+      const opened = agent(opts.session, ["open", "about:blank"]);
+      if (!opened.ok) throw new Error((opened.stderr || opened.stdout).trim().slice(0, 120));
+      const cdpUrl = agentJson(opts.session, ["get", "cdp-url"]).data?.cdpUrl;
+      if (!cdpUrl) throw new Error("could not read the agent-browser CDP address");
+      const checked = await checkApp({ ...opts, mode: hosted ? "hosted" : "normal" }, { id: result.id }, launched, cdpUrl);
+      last = checked;
+      if (!isBrowserError(checked.checks)) break;
+      checked.notes.push("browser error, retried with a fresh browser session");
+    } catch (e) {
+      last = { checks: notRun("browser check failed: " + (e.message || String(e)).slice(0, 120)), notes: [] };
+      if (attempt === 0) continue;
+      throw e;
+    } finally {
+      agent(opts.session, ["close"]);
+    }
+  }
+  return last;
+}
+
+async function runRescore(opts, input, runner) {
+  if (!Array.isArray(input.results)) throw new Error("Rescore file has no results");
+  await checkServer(opts.base);
+  const cookie = await signup(opts.base);
+  const { data: context } = await api(opts.base, "/api/context", { cookie });
+  if (context.runtime !== "local") {
+    throw new Error(`--base must be a local server (got runtime ${context.runtime}); refusing to rescore`);
+  }
+  const hosted = input.method?.mode === "hosted";
+  const version = opts.legacyV4 ? LEGACY_CHECKS_VERSION : CHECKS_VERSION;
+  const checker = opts.legacyV4 ? "v4" : "v5";
+  let doc = null;
+  if (existsSync(opts.out + ".json") && !opts.force) {
+    try {
+      doc = JSON.parse(readFileSync(opts.out + ".json", "utf8"));
+    } catch {
+      doc = null;
+    }
+  }
+  if (!doc || doc.checksVersion !== version || doc.method?.rescoredFrom !== opts.rescore || doc.method?.checker !== checker) {
+    doc = {
+      script: "scripts/eval-generator.mjs",
+      name: opts.out.split("/").pop(),
+      checksVersion: version,
+      checks: CHECKS,
+      method: {
+        ...input.method,
+        rescoredFrom: opts.rescore,
+        checker,
+        rescoredAt: nowIso(),
+      },
+      startedAt: nowIso(),
+      updatedAt: nowIso(),
+      prompts: input.prompts,
+      summary: null,
+      results: [],
+    };
+  }
+  const done = new Map(doc.results.map((r) => [r.id, r]));
+  const only = opts.only ? new Set(opts.only.split(",").map((s) => s.trim()).filter(Boolean)) : null;
+  const promptMap = new Map();
+  for (const p of PROMPTS) promptMap.set(p.id, p);
+  if (input.method?.extraPromptsFile) {
+    try {
+      for (const p of loadPrompts(input.method.extraPromptsFile)) promptMap.set(p.id, p);
+    } catch {
+      /* extra prompt file is optional for rescoring */
+    }
+  }
+  const selected = input.results.filter(
+    (r) => r.html && (!only || only.has(r.id)) && !(done.has(r.id) && !opts.force),
+  );
+  if (!selected.length) {
+    console.log(`Nothing to do: all selected results already re-scored in ${opts.out}.json (use --force to rescore again).`);
+    return;
+  }
+  const datasets = new Map();
+  const ensureDataset = async (name) => {
+    if (datasets.has(name)) return datasets.get(name);
+    const ds = DATASETS[name];
+    if (!ds) throw new Error(`Unknown dataset ${name}`);
+    const { data } = await api(opts.base, "/api/datasets", {
+      method: "POST",
+      cookie,
+      body: { name, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
+    });
+    const entry = { id: data.id, fields: ds.fields };
+    datasets.set(name, entry);
+    return entry;
+  };
+  const save = () => {
+    doc.results = input.results.map((r) => done.get(r.id)).filter(Boolean);
+    doc.summary = summarize(doc.results, input.prompts || input.results);
+    doc.updatedAt = nowIso();
+    doc.finishedAt = doc.results.length === input.results.length ? doc.finishedAt || nowIso() : null;
+    writeOutputs(opts.out, doc);
+  };
+  save();
+  let finished = 0;
+  try {
+    for (const old of selected) {
+      const prompt = promptMap.get(old.id);
+      let launched = null;
+      let next;
+      let appId = null;
+      try {
+        let selection = [];
+        if (prompt && prompt.dataset) {
+          const entry = await ensureDataset(prompt.dataset);
+          selection = [{ id: entry.id, fields: entry.fields }];
+        }
+        const launch = await api(opts.base, "/api/apps", {
+          method: "POST",
+          cookie,
+          body: {
+            title: old.title || "Untitled app",
+            html: old.html,
+            selection,
+            deadline: Date.now() + 7 * 86400000,
+            server: "",
+          },
+        });
+        appId = launch.data.id;
+        let url = `${opts.base}/a/${launch.data.token}`;
+        launched = {
+          token: launch.data.token,
+          version: launch.data.version ?? 0,
+          state: launch.data.state ?? {},
+          url,
+        };
+        if (hosted && old.server && old.server.trim()) {
+          if (!runner) throw new Error("hosted rescore needs the local runtime runner");
+          await runner.preflight(old.server);
+          url = await runner.register({
+            html: old.html,
+            server: old.server,
+            token: launch.data.token,
+            base: opts.base,
+            data: launch.data.data || {},
+            links: launch.data.links || [],
+          });
+          launched.url = url;
+        }
+        const checked = await rescoreOne(opts, old, launched, hosted);
+        const pass = ["jsError", "mainAction", "stateSaved", "stateRestored", "overflow"].every(
+          (k) => checked.checks[k]?.ok === true,
+        );
+        next = {
+          ...old,
+          checks: checked.checks,
+          notes: checked.notes,
+          pass,
+          error: null,
+          checkerVersion: version,
+          rescoredAt: nowIso(),
+        };
+      } catch (e) {
+        next = {
+          ...old,
+          checks: {
+            jsError: { ok: false, detail: "not run: " + (e.message || String(e)).slice(0, 120) },
+            mainAction: { ok: false, detail: "not run" },
+            stateSaved: { ok: false, detail: "not run" },
+            stateRestored: { ok: false, detail: "not run" },
+            overflow: { ok: false, detail: "not run" },
+          },
+          notes: [],
+          pass: false,
+          error: e.message || String(e),
+          checkerVersion: version,
+          rescoredAt: nowIso(),
+        };
+      } finally {
+        if (appId) {
+          try {
+            await api(opts.base, `/api/apps/${appId}/close`, { method: "POST", cookie, body: {} });
+          } catch {
+            /* local cleanup only */
+          }
+        }
+      }
+      done.set(old.id, next);
+      finished++;
+      save();
+      const bad = Object.entries(next.checks).filter(([, c]) => !c.ok).map(([k]) => k);
+      const was = old.pass ? "pass" : "fail";
+      console.log(
+        `[${finished}/${selected.length}] ${old.id} was ${was}, now ${next.pass ? "pass" : "FAIL " + bad.join(",")}${next.error ? " (" + next.error.slice(0, 60) + ")" : ""}`,
+      );
+    }
+  } finally {
+    for (const ds of datasets.values()) {
+      try {
+        await api(opts.base, `/api/datasets/${ds.id}/remove`, { method: "POST", cookie, body: {} });
+      } catch {
+        /* local cleanup only */
+      }
+    }
+  }
+  doc.results = input.results.map((r) => done.get(r.id)).filter(Boolean);
+  doc.summary = summarize(doc.results, input.prompts || input.results);
+  doc.updatedAt = nowIso();
+  doc.finishedAt = nowIso();
+  writeOutputs(opts.out, doc);
+  console.log(
+    `Done: ${doc.summary.completed}/${doc.summary.prompts} re-scored, ${doc.summary.passedAll} passed all checks (checker version ${version}). Wrote ${opts.out}.json and ${opts.out}.md`,
+  );
 }
 
 async function run(opts) {

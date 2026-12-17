@@ -66,6 +66,26 @@ We kept the change. Each of the four runs after it beat its matching run before 
 
 A first start was stopped after a few apps because the local test servers ran from the wrong folder and served no pages. Every app in both versions failed there, so those runs are not counted. Per-prompt results are in `generator-round3-*.json` and `.md`.
 
+### Re-scoring with checker version 5 (17 Dec 2026)
+
+The checker was corrected after we saw the round three results, so the version 5 numbers below are shown next to the published version 4 numbers, never in place of them. Three causes were confirmed on the saved HTML: the checker overwrote date segments with `5` (and skipped a real field named Minutes), it filled a Tamil email field with plain text because it trusted the label over the input type, and it stopped when the first primary click only opened a form with required fields. Version 5 uses the input type first (email, tel, url, number with min and max, date), leaves prefilled date inputs alone, and fills and submits once when the first click opens a form with empty required fields. The check definitions did not change.
+
+We added `--rescore FILE` to `scripts/eval-generator.mjs`: it launches the saved HTML from a finished run on a local server and checks it without generating again. `--legacy-v4` keeps the old version 4 behaviour for comparison. All eight round three files were re-scored both ways; the version 4 control matched the published version 4 results on all eight files.
+
+| Run | Published version 4 | Re-scored version 5 |
+| --- | --- | --- |
+| Old normal, run 1 | 26 | 29 |
+| Old normal, run 2 | 26 | 29 |
+| New normal, run 1 | 28 | 31 |
+| New normal, run 2 | 29 | 31 |
+| Old hosted, run 1 | 26 | 28 |
+| Old hosted, run 2 | 25 | 28 |
+| New hosted, run 1 | 30 | 33 |
+| New hosted, run 2 | 28 | 31 |
+| All 288 | 218 (76%) | 240 (83%) |
+
+Version 5 changed 22 apps from fail to pass and no app from pass to fail. The three hand checks from fail to pass (new normal run 1 r07 reading log, old hosted run 1 r10 Tamil sign-up, new normal run 1 r12 garden planner) and three that pass in both (old normal run 1 p01, p03, p07) saved and restored correctly when filled by hand in a browser. Per-prompt version 5 files are named `generator-round3-v5-*.json` and `.md` next to the version 4 files. The version 4 files are unchanged.
+
 ## First-seconds check and automatic fix
 
 After Generate, Studio checks the preview frame for a script error, an unhandled rejection, a blank page or sideways overflow at 390 px, and sends one failed check through the repair path once when the build used Nexus Auto. Method: 30 non-dataset prompts (22 from `scripts/eval-generator.mjs`: p01 to p16 and p19 to p24; 8 from `scripts/eval-prompts-heldout.json`: h01 to h08) on a normal local server, and the first 20 of those on a local server with `UNTL_GUEST_ORIGIN=https://run.untl.fyi`, driven through the real Studio page at 1440; all 50 passed the check and 0 needed the fix. Good apps took about 0.4 s more (normal median 0.364 s, hosted median 0.372 s). To test the repair, 10 good generations (p01 to p10) were each broken on purpose in the reply before Studio saw it, two per kind: missing function, bad selector on load, rejection on load, empty first render and a 600 px wide table. The check found 10 of 10, the automatic fix repaired 9 of 10, and the repaired apps added a median 2.0 s (range 1.9 to 2.8 s). The one failed repair was an empty page with all scripts and body content removed; the page showed Fix with Nexus. On the hosted server, 3 prompts asking for server-enforced limits produced server actions and all 3 passed the check.
