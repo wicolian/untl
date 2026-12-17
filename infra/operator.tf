@@ -43,15 +43,7 @@ resource "aws_iam_role_policy" "studio" {
       { Action = ["dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"], Effect = "Allow", Resource = aws_dynamodb_table.retirements.arn },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.studio.arn}:*" },
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = aws_lambda_function.runtime.arn },
-      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key" },
-      {
-        Action   = ["kms:Decrypt"]
-        Effect   = "Allow"
-        Resource = "arn:aws:kms:us-east-1:${var.account}:alias/aws/ssm"
-        Condition = {
-          StringEquals = { "kms:ViaService" = "ssm.us-east-1.amazonaws.com" }
-        }
-      }
+      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key" }
     ]
   })
 }

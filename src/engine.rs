@@ -118,6 +118,7 @@ fn system_prompt(req: &PlanRequest) -> String {
 
 pub fn enabled() -> bool {
     std::env::var("UNTL_FIREWORKS_KEY").is_ok_and(|k| !k.trim().is_empty())
+        || std::env::var("UNTL_NEXUS_HOSTED").is_ok_and(|v| v == "1")
 }
 pub fn reserve() -> Outcome<String> {
     if !enabled() {
@@ -134,7 +135,7 @@ pub fn reserve() -> Outcome<String> {
     }
     let key = match std::env::var("UNTL_FIREWORKS_KEY") {
         Ok(k) if !k.trim().is_empty() => k,
-        _ => return Err(Error::internal()),
+        _ => return Err(Error::bad("AI generation is disabled on this server.")),
     };
     Ok(key)
 }

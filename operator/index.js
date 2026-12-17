@@ -63,7 +63,7 @@ readNexusKey();
 const hostNexusForAccounts = () => process.env.UNTL_NEXUS_ACCOUNTS === "1";
 function usesHostNexus(method, route, body) {
   if (method !== "POST") return false;
-  if (route === "/api/plan") return true;
+  if (route === "/api/plan" || route === "/api/guide") return true;
   if (route === "/api/generate")
     return body.provider === "nexus" && !String(body.key || "").trim();
   return false;
@@ -244,7 +244,7 @@ async function save(scope, prior, bytes, expiry, lookups, retirement, archive) {
   await db.send(new TransactWriteItemsCommand({ TransactItems: changes }));
   return true;
 }
-function invoke(dir, request, mode = "--invoke", nexusKey = "") {
+function invoke(dir, request, mode = "--invoke", nexus = {}) {
   return new Promise((resolve, reject) => {
     const env = {
       ...process.env,
@@ -265,8 +265,10 @@ function invoke(dir, request, mode = "--invoke", nexusKey = "") {
       UNTL_DB: path.join(dir, "account.db"),
       UNTL_LICENSE_FILE: path.join(dir, "operator.license"),
     };
-    if (nexusKey) env.UNTL_FIREWORKS_KEY = nexusKey;
+    if (nexus.key) env.UNTL_FIREWORKS_KEY = nexus.key;
     else delete env.UNTL_FIREWORKS_KEY;
+    if (nexus.hosted) env.UNTL_NEXUS_HOSTED = "1";
+    else delete env.UNTL_NEXUS_HOSTED;
     const child = execFile(
       path.join(__dirname, "untl"),
       [mode],
@@ -555,6 +557,7 @@ async function route(event) {
   if (!license?.value)
     return error(503, "Workspace service is not configured.");
   let nexusKey = "";
+  let nexusAllowed = false;
   if (demo || hostNexusForAccounts()) nexusKey = await readNexusKey();
   if (nexusKey && usesHostNexus(method, route, body)) {
     const blocked = await reserveNexus(scope, demo, expires);
@@ -570,6 +573,7 @@ async function route(event) {
         "Nexus Auto has reached its daily limit on this server. Start from a saved skill or template, or add your own model key.",
         "nexus_limit_day",
       );
+    nexusAllowed = true;
   }
   const dir = await mkdtemp("/tmp/untl-request-");
   try {
@@ -590,7 +594,10 @@ async function route(event) {
         body: method === "POST" ? JSON.stringify(body) : "",
       },
       "--invoke",
-      nexusKey,
+      {
+        key: nexusAllowed ? nexusKey : "",
+        hosted: !!nexusKey,
+      },
     );
     const changed = await readFile(path.join(dir, "account.db"));
     const out = { statusCode: response.status, headers, body: response.body };

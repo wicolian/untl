@@ -60,6 +60,22 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
       .send(new DeleteParameterCommand({ Name: "/untl/nexus-key" }))
       .catch(() => {});
   });
+  // Watch the Rust process environment without ever storing the key value.
+  const childProcess = require("node:child_process");
+  const calls = [];
+  const originalExecFile = childProcess.execFile;
+  childProcess.execFile = function (file, args, options, callback) {
+    const env = options?.env || {};
+    calls.push({
+      hasKey: Object.hasOwn(env, "UNTL_FIREWORKS_KEY"),
+      rightKey: env.UNTL_FIREWORKS_KEY === key,
+      hosted: env.UNTL_NEXUS_HOSTED === "1",
+    });
+    return originalExecFile.call(this, file, args, options, callback);
+  };
+  t.after(() => {
+    childProcess.execFile = originalExecFile;
+  });
   let handler = fromBundle("./index.js").handler;
   const coldStart = () => {
     delete fromBundle.cache[resolve("index.js")];
@@ -111,16 +127,21 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   const demoA = await account("demo.untl.fyi");
   assert.equal((await demoA("demo", {})).status, 200);
   assert.equal((await demoA("context")).body.enabled, true);
+  // A non-model route tells the UI Nexus is available without the key.
+  assert.deepEqual(calls.at(-1), { hasKey: false, rightKey: false, hosted: true });
   for (let i = 1; i <= 5; i++) {
     const r = await attempt(demoA);
     assert.equal(r.status, 400, `generation ${i} should be attempted`);
+    assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
   }
   // A fresh cold start must still see the five used generations.
   handler = coldStart();
+  const invoked = calls.length;
   const blocked = await attempt(demoA);
   assert.equal(blocked.status, 429);
   assert.equal(blocked.body.code, "nexus_limit_workspace");
   assert.match(blocked.body.error, /5 Nexus Auto generations/);
+  assert.equal(calls.length, invoked, "a limited request must not run");
   assert.equal(
     (
       await demoA("plan", {
@@ -132,11 +153,13 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
     ).status,
     429,
   );
-  // The own-key path is not part of the Nexus allowance.
+  assert.equal(calls.length, invoked);
+  // The own-key path is not part of the Nexus allowance and gets no host key.
   assert.equal(
     (await attempt(demoA, { provider: "other", key: "own-key" })).status,
     400,
   );
+  assert.deepEqual(calls.at(-1), { hasKey: false, rightKey: false, hosted: true });
   // Another demo workspace still has its own allowance.
   const demoB = await account("demo.untl.fyi");
   assert.equal((await demoB("demo", {})).status, 200);
@@ -150,6 +173,7 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
     name: "Test",
   });
   assert.equal((await owner("context")).body.enabled, false);
+  assert.deepEqual(calls.at(-1), { hasKey: false, rightKey: false, hosted: false });
   // A valid request stops at the missing host key, before any model call.
   const disabled = await attempt(owner, { prompt: "Build a timer" });
   assert.equal(disabled.status, 400);
@@ -157,12 +181,24 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
     disabled.body.error,
     "AI generation is disabled on this server.",
   );
+  assert.deepEqual(calls.at(-1), { hasKey: false, rightKey: false, hosted: false });
   assert.equal(await counters(), 6);
   process.env.UNTL_NEXUS_ACCOUNTS = "1";
   t.after(() => delete process.env.UNTL_NEXUS_ACCOUNTS);
   assert.equal((await owner("context")).body.enabled, true);
+  assert.deepEqual(calls.at(-1), { hasKey: false, rightKey: false, hosted: true });
   assert.equal((await attempt(owner)).status, 400);
+  assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
   assert.equal(await counters(), 7);
+  // The guide is a Nexus call too: it reserves a slot and gets the key.
+  const beforeGuide = await counters();
+  const guide = await demoB("guide", {
+    question: "Plan a review",
+    selection: [],
+  });
+  assert.equal(guide.status, 404);
+  assert.equal(await counters(), beforeGuide + 1);
+  assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
   // At 149 calls, two simultaneous demo calls can only spend the last one.
   await db.send(
     new PutItemCommand({
