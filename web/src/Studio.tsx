@@ -24,6 +24,12 @@ import { clipUnits } from "./text";
 import { autoFocus } from "./focus";
 import { postBuild, type BuildStage } from "./build";
 import {
+  isProject,
+  runAgentBuild,
+  type AgentStep,
+  type VersionSource,
+} from "./agentBuild";
+import {
   buildUsedNexus,
   decideCheck,
   fixedLine,
@@ -101,7 +107,7 @@ import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
 import { readyMade } from "./skills/readyMade";
 import { aiApps } from "./skills/aiApps";
-import { cleanSteps, extractSteps, type StepDef } from "./liveTypes";
+import { cleanSteps, extractSteps, usesRecords, type StepDef } from "./liveTypes";
 import { AssistantLauncher, AssistantPanel } from "./Assistant";
 import { useListen, VoiceMic } from "./Voice";
 import {
@@ -504,6 +510,9 @@ const versionAnswers: Record<string, string> = {
   "Drafted by an agent": "Opened the draft an agent made.",
 };
 const isEditorOpen = (draft: unknown, run: unknown) => !!draft || !!run;
+// A later hand edit or theme change keeps the draft's fields, not its story.
+const byBuilder = (label: string) =>
+  /^(Built|Revised|Fixed|Translated)/.test(label);
 const versionAnswer = (label: string) =>
   versionAnswers[label] ?? (label.endsWith(".") ? label : label + ".");
 export function Studio({
@@ -834,6 +843,7 @@ export function Studio({
     step: BuildStage;
     startedAt: number;
     controller: AbortController;
+    work?: AgentStep[];
   } | null>(null);
   const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
   const [cancelled, setCancelled] = useState("");
@@ -1230,8 +1240,16 @@ export function Studio({
     repair = false,
     request?: { text: string; nexus?: boolean; label?: string },
   ) {
+    // New apps on Nexus, and every change to one, go to the project builder.
+    const viaAgent =
+      context.enabled &&
+      (draft
+        ? isProject(draft.html)
+        : config.provider === "nexus" && !(components && selection.length > 0));
     const viaNexus =
-      (repair && context.enabled) || (!!request?.nexus && context.enabled);
+      viaAgent ||
+      (repair && context.enabled) ||
+      (!!request?.nexus && context.enabled);
     const text = (
       request?.text ?? (repair ? fault : draft ? revision : prompt)
     ).trim();
@@ -1275,6 +1293,7 @@ export function Studio({
       step: "sending",
       startedAt: Date.now(),
       controller,
+      ...(viaAgent ? { work: [] } : {}),
     });
     work(label + "…");
     fail("");
@@ -1282,6 +1301,52 @@ export function Studio({
     try {
       await flushSaves();
       const snap = preview(context, selection);
+      if (viaAgent) {
+        const sketch = await buildProject(
+          repair ? "Fix the error shown when the app ran." : text,
+          controller,
+          repair ? text : undefined,
+          (steps) =>
+            setBuildRun((run) =>
+              run && run.controller === controller
+                ? { ...run, work: steps }
+                : run,
+            ),
+        );
+        acceptSnapshot(snap, selection);
+        setTab("preview");
+        const verb = repair ? "Fixed" : draft ? "Revised" : "Built";
+        const versionId = start(
+          sketch,
+          request?.label
+            ? request.label.replace(/^Translating/, "Translated")
+            : verb,
+          true,
+          repair
+            ? undefined
+            : request?.label
+              ? request.label.replace(/^Translating/, "Translate")
+              : text,
+        );
+        // The app runs once in the preview. If it fails, the builder gets the
+        // error and fixes it, one time.
+        if (!repair)
+          applyAuto({
+            phase: "checking",
+            token: "project",
+            versionId,
+            first: sketch,
+            firstVersionId: versionId,
+            seq: autoSeq.current,
+            viaNexus: true,
+          });
+        edit((current) =>
+          submittedRevision !== null && current === submittedRevision
+            ? ""
+            : current,
+        );
+        return;
+      }
       const prior = draft ? unpackSpec(draft.html) : null;
       const structured = draft ? !!prior : components && selection.length > 0;
       const response = await postBuild<
@@ -1427,6 +1492,37 @@ export function Studio({
       work("");
     }
   }
+  // One turn of the project builder. The server saves the version, so the draft
+  // only has to remember which file is already saved.
+  async function buildProject(
+    prompt: string,
+    controller: AbortController,
+    fault: string | undefined,
+    onSteps: (steps: AgentStep[]) => void,
+  ): Promise<Sketch> {
+    const file = draft ? draftFileOf(draft) : "";
+    const project = draft
+      ? (projectRef.current ?? (await ensureProject(file)))
+      : null;
+    if (draft && !project)
+      throw Error("Your app could not be saved. Check your connection and try again.");
+    const built = await runAgentBuild(
+      { prompt, selection, project, fault },
+      controller.signal,
+      onSteps,
+    );
+    projectRef.current = built.project;
+    setProjectId(built.project);
+    const sketch: Sketch = {
+      ...built.sketch,
+      ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
+      server: checkServer(built.sketch.server || draft?.server || ""),
+      ...(draft?.embed ? { embed: draft.embed } : {}),
+    };
+    if (sketch.server === (built.sketch.server ?? "") && !draft?.embed)
+      lastProjectFile.current = draftFileOf(sketch);
+    return sketch;
+  }
   function finalFailure(
     versionId: string,
     failure: CheckFailure,
@@ -1462,6 +1558,30 @@ export function Studio({
       repairMs: 0,
     });
     try {
+      if (a.token === "project") {
+        const sketch = await buildProject(
+          "Fix the error shown when the app ran.",
+          controller,
+          failure.info,
+          () => {},
+        );
+        if (autoSeq.current !== a.seq) return;
+        const repairedId = start(sketch, "Fixed");
+        applyAuto({
+          phase: "fixing",
+          token: a.token,
+          versionId: repairedId,
+          first: a.first,
+          firstVersionId: a.firstVersionId,
+          failure,
+          seq: autoSeq.current,
+          controller,
+          viaNexus,
+          repairReceipt: sketch.receipt,
+          repairMs: sketch.receipt?.ms ?? Date.now() - startedAt,
+        });
+        return;
+      }
       const response = await postBuild<Sketch & { manifest?: unknown }>(
         "/api/generate",
         {
@@ -1857,7 +1977,7 @@ export function Studio({
       live = false;
     };
   }, [tab, projectId, draftVersions.length]);
-  function applyFile(parsed: AppFile, label: string) {
+  function applyFile(parsed: AppFile, label: string, source?: VersionSource) {
     if (!draft) return;
     const canonical = writeAppFile(parsed);
     lastProjectFile.current = canonical;
@@ -1872,8 +1992,17 @@ export function Studio({
         assistant: parsed.assistant ?? undefined,
         embed: parsed.embed ?? undefined,
         file: canonical,
-        model: "Code edit",
+        model: source ? "Restored" : "Code edit",
         tokens: 0,
+        // A version of a project brings back what the builder said about it.
+        ...(source
+          ? {
+              receipt: undefined,
+              plan: source.plan,
+              needs: source.needs,
+              cannot: source.cannot,
+            }
+          : {}),
       },
       label || "Code edit",
     );
@@ -1887,10 +2016,14 @@ export function Studio({
         "/api/projects/" + projectId + "/restore",
         { n },
       );
-      const file = await api<{ file: string }>(
+      const file = await api<{ file: string; source?: VersionSource | null }>(
         "/api/projects/" + projectId + "/versions/" + reply.version.n,
       );
-      applyFile(parseAppFile(file.file), "Restored version " + n);
+      applyFile(
+        parseAppFile(file.file),
+        "Restored version " + n,
+        file.source ?? undefined,
+      );
       setTab("preview");
     } catch (e) {
       fail((e as Error).message);
@@ -1979,7 +2112,9 @@ export function Studio({
         return {
           id: v.id,
           request: v.request,
-          answer: versionAnswer(v.label),
+          answer: (byBuilder(v.label) && s.summary) || versionAnswer(v.label),
+          work: byBuilder(v.label) ? s.work : undefined,
+          workMs: s.receipt?.ms,
           detail: prev ? describeChanges(prev.sketch, s)[0] : undefined,
           version: i + 1,
           at: v.at,
@@ -2387,6 +2522,7 @@ export function Studio({
             buildRun
               ? {
                   label: buildRun.label,
+                  work: buildRun.work,
                   seconds: Math.max(0, Math.floor((clock - buildRun.startedAt) / 1000)),
                   onStop: () => buildRun.controller.abort(),
                   steps: (
@@ -2560,7 +2696,7 @@ export function Studio({
               scope={snapshot}
               server={parsed.server.trim().length > 0}
               records={
-                parsed.steps.length
+                usesRecords(parsed.html, parsed.steps)
                   ? {
                       mode: "preview",
                       steps: parsed.steps as StepDef[],
@@ -2608,7 +2744,7 @@ export function Studio({
           scope={snapshot}
           server={hasServer(shown)}
           records={
-            previewSteps(shown).length
+            usesRecords(shown.html, previewSteps(shown))
               ? {
                   mode: "preview",
                   steps: previewSteps(shown),
@@ -3153,7 +3289,7 @@ export function CustomApp({
     void load();
   }, [load]);
   useEffect(() => {
-    if (!app || guest || app.accessPlan || !previewSteps(app).length) {
+    if (!app || guest || app.accessPlan || !usesRecords(app.html, previewSteps(app))) {
       setOwnerRecords(null);
       return;
     }

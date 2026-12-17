@@ -47,7 +47,7 @@ HONESTY: the most important rule
 - Never put anything on the page that only pretends. Every button does what its words say. No invented people, numbers, reviews or results. No sample rows mixed with real ones.
 - The page has no network: no fetch, no outside images or fonts, no sign-in, no files on a server, no browser storage, no alert or confirm. An app cannot send email, texts or payments.
 - If a part of the request needs something that is not available (see CONNECTIONS), build everything else so it is useful today, say on the page in one calm sentence what is missing and what the person can do instead, and name it in finish.needs. Do not add a dead button for it. Example: GitHub is not connected, so the page has a field to paste the diff, and "Copy review" instead of "Post review".
-- What you cannot do at all goes in finish.cannot, one plain sentence each.
+- What the person asked for and you cannot do at all goes in finish.cannot, one plain sentence each. Leave out limits they did not ask about.
 
 DESIGN
 - Look like a calm, well-made product, not a demo: one clear main action, a compact header with the app name, strong hierarchy, real empty, loading and error states. Use the shadcn components. Use theme classes (bg-background, bg-card, text-foreground, text-muted-foreground, border, bg-primary) and never hard-coded white or black, so the theme works.
@@ -87,7 +87,7 @@ pub fn tools() -> Value {
                     "items": {"type": "object", "properties": {
                         "name": text("github, slack, email, sheets, calendar, payments or another short name"),
                         "why": text("One plain sentence: what it would do")}, "required": ["name", "why"]}},
-                "cannot": {"type": "array", "items": {"type": "string"}, "description": "Parts of the request this app does not do, one plain sentence each."}
+                "cannot": {"type": "array", "items": {"type": "string"}, "description": "Only parts the person asked for that this app does not do, one plain sentence each. Empty when it does everything they asked."}
             }), json!(["summary", "needs"])),
     ])
 }

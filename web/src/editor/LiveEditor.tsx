@@ -26,7 +26,8 @@ import CodeView, { type ProjectVersion } from "../CodeView";
 import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
 import Frame from "../Frame";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile } from "../appFile";
-import { extractSteps, type StepDef } from "../liveTypes";
+import { extractSteps, usesRecords, type StepDef } from "../liveTypes";
+import { isProject, runAgentBuild, type AgentStep } from "../agentBuild";
 import { NexusLimit, nexusLimit } from "../NexusLimit";
 import { plainFieldName } from "../readable";
 import { period } from "../Retention";
@@ -169,6 +170,7 @@ export function LiveEditor({
     step: BuildStage | "saving";
     startedAt: number;
     controller: AbortController;
+    work?: AgentStep[];
   } | null>(null);
   const [clock, setClock] = useState(() => Date.now());
   const [busy, setBusy] = useState("");
@@ -329,6 +331,31 @@ export function LiveEditor({
     setRun({ label, request: ask, step: "sending", startedAt, controller });
     try {
       const base = await baseFile();
+      const ready = (n: number) => {
+        setRevision((current) => (current.trim() === ask ? "" : current));
+        setDone(
+          `Version ${n} is ready (took ${Math.round((Date.now() - startedAt) / 1000)} s). Guests see it after you click Update.`,
+        );
+      };
+      if (isProject(base.parts.html)) {
+        const show = (steps: AgentStep[]) =>
+          setRun((r) =>
+            r && r.controller === controller ? { ...r, work: steps } : r,
+          );
+        show([]);
+        await runAgentBuild(
+          { prompt: ask, selection: [], project: base.project },
+          controller.signal,
+          show,
+        );
+        const now = (await ensureProject()).versions;
+        setPreviewN(null);
+        setRefused(null);
+        setTab("preview");
+        bumpApp((n) => n + 1);
+        ready(now[now.length - 1].n);
+        return;
+      }
       const response = await postBuild<Sketch>(
         "/api/generate",
         {
@@ -368,10 +395,7 @@ export function LiveEditor({
       }
       const file = fileFromParts(made);
       const version = await saveVersion(base.project, file, ask, "Nexus");
-      setRevision((current) => (current.trim() === ask ? "" : current));
-      setDone(
-        `Version ${version.n} is ready (took ${Math.round((Date.now() - startedAt) / 1000)} s). Guests see it after you click Update.`,
-      );
+      ready(version.n);
     } catch (e) {
       const aborted =
         e instanceof DOMException
@@ -470,10 +494,13 @@ export function LiveEditor({
       return {
         id: String(v.n),
         request: plain || restored ? undefined : v.message,
-        answer: plain ?? (restored ? v.message + "." : v.author === "Nexus" ? (v.n === versions[0].n ? "Built the app." : "Made the change.") : "Saved your change."),
+        answer: plain ?? (restored ? undefined : v.said?.summary) ?? (restored ? v.message + "." : v.author === "Nexus" ? (v.n === versions[0].n ? "Built the app." : "Made the change.") : "Saved your change."),
         version: v.n,
         at: v.at,
         meta: v.author === "Nexus" ? "Nexus Auto" : v.author,
+        plan: v.said?.plan,
+        needs: v.said?.needs,
+        cannot: v.said?.cannot,
         tagLive: v.live,
         tag: v.live
           ? finished
@@ -489,6 +516,7 @@ export function LiveEditor({
   const progress: Progress | null = run
     ? {
         label: run.label,
+        work: run.work,
         seconds: Math.max(0, Math.floor((clock - run.startedAt) / 1000)),
         onStop: () => run.controller.abort(),
         steps: (
@@ -766,7 +794,7 @@ export function LiveEditor({
                 html={writeAppFile(parsed)}
                 server={parsed.server.trim().length > 0}
                 records={
-                  steps.length
+                  usesRecords(parsed.html, steps)
                     ? {
                         mode: "preview",
                         initial: (ownerRecords?.records ?? []).slice(0, 50),
@@ -804,7 +832,7 @@ export function LiveEditor({
         html={writeAppFile(previewParsed)}
         server={previewParsed.server.trim().length > 0}
         records={
-          steps.length
+          usesRecords(previewParsed.html, steps)
             ? {
                 mode: "preview",
                 initial: (ownerRecords?.records ?? []).slice(0, 50),

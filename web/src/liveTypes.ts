@@ -125,6 +125,10 @@ export function extractSteps(html: string): StepDef[] {
   }
 }
 
+// True when the app keeps live records, with or without AI steps.
+export const usesRecords = (html = "", steps: unknown[] = []) =>
+  steps.length > 0 || html.includes("untl.records");
+
 export function outputLabel(type: StepOutputType): string {
   if (type === "text") return "text";
   if (type === "number") return "number";

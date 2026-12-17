@@ -154,7 +154,10 @@ fn version_row(conn: &Connection, project: &str, n: i64) -> Outcome<Value> {
 
 fn version_rows(conn: &Connection, id: &str) -> Outcome<Vec<Value>> {
     let mut stmt = conn.prepare(
-        "SELECT v.n,v.id,v.parent,v.message,v.author,v.at,v.size,v.released,(v.n = p.live)
+        "SELECT v.n,v.id,v.parent,v.message,v.author,v.at,v.size,v.released,(v.n = p.live),
+                CASE WHEN v.author='Nexus' AND v.source IS NOT NULL THEN json_object(
+                    'summary',json_extract(v.source,'$.summary'),'plan',json_extract(v.source,'$.plan'),
+                    'needs',json_extract(v.source,'$.needs'),'cannot',json_extract(v.source,'$.cannot')) END
          FROM project_versions v JOIN projects p ON p.id=v.project
          WHERE v.project=?1 ORDER BY v.n ASC",
     )?;
@@ -170,6 +173,8 @@ fn version_rows(conn: &Connection, id: &str) -> Outcome<Vec<Value>> {
                 "size": r.get::<_, i64>(6)?,
                 "released": r.get::<_, i64>(7)? != 0,
                 "live": r.get::<_, bool>(8)?,
+                "said": r.get::<_, Option<String>>(9)?
+                    .and_then(|s| serde_json::from_str::<Value>(&s).ok()),
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -187,26 +192,21 @@ pub(crate) fn insert_version(
     insert_built(conn, project, file, None, message, author, now)
 }
 
-/// The latest source, as long as the page was not edited by hand since.
-fn carried_source(conn: &Connection, project: &str, file: &str) -> Outcome<Option<String>> {
-    let last: Option<(String, Option<String>)> = conn
+/// The sources this page was built from, in this project or another one of the
+/// same owner (an app launched from a draft gets its own project). None when
+/// the page was edited by hand.
+fn carried_source(conn: &Connection, project: &str, parts: &appfile::Parts) -> Outcome<Option<String>> {
+    let source: Option<String> = conn
         .query_row(
-            "SELECT file,source FROM project_versions WHERE project=?1 ORDER BY n DESC LIMIT 1",
-            [project],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            "SELECT v.source FROM project_versions v JOIN projects p ON p.id=v.project
+             WHERE p.owner=(SELECT owner FROM projects WHERE id=?1) AND v.source IS NOT NULL
+               AND json_extract(v.source,'$.page')=?2
+             ORDER BY v.project=?1 DESC, v.at DESC, v.n DESC LIMIT 1",
+            params![project, crate::builder::page(&parts.html)],
+            |r| r.get(0),
         )
         .optional()?;
-    let Some((old, Some(source))) = last else {
-        return Ok(None);
-    };
-    if old.is_empty() {
-        return Ok(None);
-    }
-    let (old, new) = (appfile::parse(&old)?, appfile::parse(file)?);
-    if crate::builder::page(&old.html) != crate::builder::page(&new.html) {
-        return Ok(None);
-    }
-    Ok(crate::builder::with_new_settings(&source, &new))
+    Ok(source.and_then(|source| crate::builder::with_new_settings(&source, parts)))
 }
 
 /// Keep the sources of an old version and drop its built page. It is built
@@ -251,8 +251,8 @@ pub(crate) fn insert_built(
         return Err(Error::bad("The app file is over 345 KB."));
     }
     let source = match source {
-        Some(source) => Some(source.to_owned()),
-        None => carried_source(conn, project, &normalized)?,
+        Some(source) => Some(crate::builder::with_page(source, &parts.html)?),
+        None => carried_source(conn, project, &parts)?,
     };
     let last: Option<(i64, String)> = conn
         .query_row(

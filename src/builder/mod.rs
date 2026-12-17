@@ -112,6 +112,8 @@ pub struct Ending {
 struct Source {
     files: Files,
     #[serde(default)]
+    page: String,
+    #[serde(default)]
     prompt: String,
     #[serde(default)]
     summary: String,
@@ -127,13 +129,24 @@ pub fn count(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The page without its title and settings, to see whether code was edited by hand.
+/// A mark for the page without its title and settings. The same mark means the
+/// code was not edited by hand.
 pub fn page(html: &str) -> String {
-    let text = appfile::strip_blocks(html);
-    match (text.find("<title>"), text.find("</title>")) {
-        (Some(a), Some(b)) if a < b => format!("{}{}", &text[..a], &text[b..]),
-        _ => text,
+    use sha2::{Digest, Sha256};
+    let mut text = appfile::strip_blocks(html);
+    if let (Some(a), Some(b)) = (text.find("<title>"), text.find("</title>"))
+        && a < b
+    {
+        text.replace_range(a..b, "");
     }
+    format!("{:x}", Sha256::digest(text.trim().as_bytes()))
+}
+
+/// The sources with the mark of the page they were built into.
+pub fn with_page(source: &str, html: &str) -> Outcome<String> {
+    let mut source: Source = serde_json::from_str(source)?;
+    source.page = page(html);
+    Ok(serde_json::to_string(&source)?)
 }
 
 /// A theme, title or step changed in Studio goes back into src/untl.json, so
@@ -201,6 +214,11 @@ fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> 
         // A restored version repeats the turn it came from.
         past.dedup_by(|a, b| a.request == b.request && a.summary == b.summary);
         match last {
+            Some((file, false)) if files.is_empty() && file.contains(agent::MARK) => {
+                return Err(Error::bad(
+                    "This copy came without its project files, so chat cannot change it. Change the app in the workspace that built it, or describe it again to start a new one.",
+                ));
+            }
             Some((file, false)) if files.is_empty() => {
                 let page: String = appfile::strip_blocks(&file).chars().take(40_000).collect();
                 notes = format!(
@@ -319,7 +337,7 @@ async fn work_at(
                 ending.ok = true;
                 ending.one_page = true;
                 ending.file = result["file"].as_str().unwrap_or_default().to_owned();
-                ending.summary = "This is a simpler one-page version, because the project builder could not finish. Ask again later for the full version.".into();
+                ending.summary = "This is a simpler one-page version, because the project builder could not finish.".into();
                 let one = &result["receipt"];
                 ending.calls.push(json!({"model": one["model"], "ms": one["ms"], "usage": {
                     "prompt_tokens": one["promptTokens"], "completion_tokens": one["completionTokens"],
@@ -357,6 +375,7 @@ pub async fn store(
         .then(|| {
             serde_json::to_string(&Source {
                 files: ending.files,
+                page: String::new(),
                 prompt: prompt.chars().take(1000).collect(),
                 summary: ending.summary.clone(),
                 plan: ending.plan.clone(),

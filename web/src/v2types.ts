@@ -115,6 +115,9 @@ export type Sketch = {
   plan?: string[];
   needs?: { name: string; why: string }[];
   cannot?: string[];
+  summary?: string;
+  // The builder's steps, when it built a project.
+  work?: import("./agentBuild").AgentStep[];
 };
 export type AppSummary = {
   deleteAfter?: number | null;

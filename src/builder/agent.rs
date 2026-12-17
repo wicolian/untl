@@ -547,7 +547,7 @@ fn failure_line(reply: &sandbox::Reply) -> String {
 }
 
 /// Marks a page built from a React project, so Studio knows how to change it.
-const MARK: &str = "<meta name=\"untl-project\" content=\"react\">";
+pub const MARK: &str = "<meta name=\"untl-project\" content=\"react\">";
 
 /// The app file: the built page plus the settings the agent wrote.
 pub fn assemble(html: &str, settings: Option<&str>) -> Result<(appfile::Parts, String), String> {

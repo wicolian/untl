@@ -1,5 +1,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
+import { AgentSteps, WorkLog } from "../AgentSteps";
+import type { AgentStep } from "../agentBuild";
 
 export type Turn = {
   id: string;
@@ -18,6 +20,8 @@ export type Turn = {
   plan?: string[];
   needs?: { name: string; why: string }[];
   cannot?: string[];
+  work?: AgentStep[];
+  workMs?: number;
 };
 
 const serviceNames: Record<string, string> = {
@@ -41,6 +45,8 @@ const lines = (list: unknown, max: number) =>
 export type Progress = {
   label: string;
   steps: { label: string; state: "done" | "now" | "next" }[];
+  // Real steps from the project builder. They replace the fixed list.
+  work?: AgentStep[];
   seconds: number;
   onStop?: () => void;
 };
@@ -89,7 +95,7 @@ export function Conversation({
   useEffect(() => {
     const el = list.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [count, !!notes]);
+  }, [count, !!notes, progress?.work?.length]);
   return (
     <div className="ed-convo">
       <div className="ed-log" ref={list} aria-live="polite">
@@ -154,6 +160,9 @@ export function Conversation({
                   </button>
                 )}
               </div>
+              {!!turn.work?.length && (
+                <WorkLog steps={turn.work} ms={turn.workMs} />
+              )}
               {cannot.length > 0 && (
                 <div className="ed-cannot">
                   <CircleSlash size={14} aria-hidden="true" />
@@ -214,6 +223,9 @@ export function Conversation({
                 </button>
               )}
             </div>
+            {progress.work ? (
+              <AgentSteps steps={progress.work} />
+            ) : (
             <ol>
               {progress.steps.map((step) => (
                 <li key={step.label} className={"is-" + step.state}>
@@ -226,6 +238,7 @@ export function Conversation({
                 </li>
               ))}
             </ol>
+            )}
           </div>
         )}
         {notes}

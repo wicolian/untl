@@ -430,25 +430,48 @@
 .ed-stop:hover {
   background: var(--well);
 }
-.ed-progress ol {
+.ed-progress ol,
+.ed-worklog {
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
   display: grid;
   gap: 4px;
 }
-.ed-progress li {
+.ed-progress li,
+.ed-worklog li {
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--quiet);
   font-size: 12.5px;
 }
-.ed-progress li.is-now {
+.ed-progress li.is-now,
+.ed-worklog li.is-now {
   color: var(--ink);
 }
-.ed-progress li.is-done svg {
+.ed-progress li.is-done svg,
+.ed-worklog li.is-done svg {
   color: var(--green);
+}
+.ed-worklog li svg,
+.ed-worklog li .ed-dot {
+  flex: none;
+}
+.ed-steps li > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ed-work {
+  padding: 0 2px;
+  color: var(--quiet);
+  font-size: 12.5px;
+}
+.ed-work summary {
+  cursor: pointer;
+}
+.ed-work summary span {
+  margin-left: 8px;
 }
 .ed-dot {
   width: 13px;
