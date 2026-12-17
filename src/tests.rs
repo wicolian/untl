@@ -2171,6 +2171,7 @@ async fn decisions_keep_provenance_and_evidence_for_owner_only_until_the_app_is_
     assert_eq!(decision["row"], row);
     assert_eq!(decision["table"], "votes");
     assert_eq!(decision["appId"], id);
+    assert!(found["rowsAvailable"].as_u64().unwrap() >= 1);
     let other_found = ok(a, &other, "/api/search", json!({"query":"finance"})).await;
     assert_eq!(other_found["totalHits"], 0);
     assert_eq!(

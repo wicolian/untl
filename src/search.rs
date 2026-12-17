@@ -605,6 +605,9 @@ async fn search(
             }));
         }
         total += 1;
+        if evidence_row.is_object() {
+            rows_available += 1;
+        }
         if hits.len() < MAX_HITS {
             let hit = Hit {
                 kind: "decision",
