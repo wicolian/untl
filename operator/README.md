@@ -30,7 +30,7 @@ The hosted operator reads the host Nexus key once per cold start from the SSM Se
 The 24-hour demo workspace may use the host key with a durable allowance stored in the workspace table:
 
 - at most 5 Nexus Auto generations per demo workspace;
-- at most 150 Nexus Auto calls per UTC day across all hosted workspaces.
+- at most 300 Nexus Auto calls per UTC day across all hosted workspaces.
 
 Each attempt reserves its slot with one conditional DynamoDB transaction before the model call. The counters survive cold starts and concurrent calls cannot overspend them. When a limit is reached, Studio and the planner explain it plainly and offer paths that need no model call: saved skills, templates and Model keys. Self-hosted operators are unchanged: `UNTL_FIREWORKS_KEY` and `UNTL_PLAN_LIMIT` still apply per process.
 

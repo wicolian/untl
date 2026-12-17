@@ -82,7 +82,7 @@ Open **New app → Drafted by an agent** to preview and launch. MCP: `claude mcp
 
 ## Limits
 
-- **Hosted allowance:** 5 Nexus Auto calls per demo workspace; 150 Nexus Auto calls per UTC day across all hosted workspaces; 20 Nexus Auto calls per signed-up account per UTC day when enabled by the host. The host key stays in SSM, never browser, Terraform, logs or Git.
+- **Hosted allowance:** 5 Nexus Auto calls per demo workspace; 300 Nexus Auto calls per UTC day across all hosted workspaces; 20 Nexus Auto calls per signed-up account per UTC day when enabled by the host. The host key stays in SSM, never browser, Terraform, logs or Git.
 - **Local:** `UNTL_PLAN_LIMIT` defaults to 20 generation attempts per process, resets on restart, not a dollar limit. BYOK keys stay in tab memory.
 - **Data:** local state 256 KB; cloud state 64 KB. Preview up to 500 rows and 40 fields; up to 8 datasets per app. Cloud app: up to 20 assignees, 64 KB results and reassignment history.
 - **Private server:** keep the listener private. Registration lacks email verification, password recovery, organization membership and public abuse controls. Source-available; the published operator needs a signed license. See [Security and limits](docs/security.md) and [Disclosure](docs/disclosure.md).

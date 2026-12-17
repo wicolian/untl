@@ -37,7 +37,7 @@ const error = (statusCode, message, code) => ({
 // that do not need a host key.
 const NEXUS_PARAMETER = "/untl/nexus-key";
 const DEMO_GENERATIONS = 5;
-const DAILY_NEXUS_CALLS = 150;
+const DAILY_NEXUS_CALLS = 300;
 const ACCOUNT_NEXUS_CALLS = 20;
 let nexusKey;
 function readNexusKey() {
