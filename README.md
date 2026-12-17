@@ -30,13 +30,16 @@ By default Nexus Auto picks the model. Receipts show source, model, prompt and c
 | Generate app, agent draft | Prompt, approved dataset names, fields, counts, relationships. No rows. | Nexus Auto, model, tokens, wall time, cost if returned. Kind App. |
 | Revise, Translate, Component layout | App or layout request, attached data structure, change request. | Same fields. Kind Revision or Component layout. |
 | Fix with Nexus | Error and current source; reply is small exact edits. | Same fields. Kind Repair. |
+| Automatic fix after Generate | Error and generated source once; Nexus builds only. | Same fields. Kind Repair; both receipts shown when the fix succeeds. |
 | Summarize results | Title, fields, up to 200 result rows. | Same fields. Kind Results summary, saved with app. |
 | Ask about these results | Question up to 300 characters, up to 200 rows. | Same fields. Kind Results question, saved with app. |
 | Search past results, Ask about these | Query, optional question and top matching closed-app rows, up to 200. | Same fields. Kind Search answer; names apps used. |
 
+After Generate, each new app is checked for about 0.4 s before it is shown, for a script error, an unhandled rejection, a blank page or sideways scroll at 390 px, and Nexus fixes it once if a check fails. In a test with 10 apps broken on purpose, all 10 were found and 9 fixed, with a median of 2.0 s added; none of 50 normal builds needed it.
+
 If Nexus returns an app that cannot run, Untl tells it exactly what was wrong and asks once more. Both tries count as one use and the receipt adds them up.
 
-We measure this. On 72 test runs (24 prompts plus 12 unseen ones, normal and hosted), the current instructions made an app that passed every browser check 56 times, against 44 with the old ones. Median time was 3.8 to 4.9 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
+We measure this. On two evaluations of 72 test runs each (24 prompts plus 12 unseen ones, normal and hosted), the current instructions made an app that passed every browser check 52 to 56 times of 72 (72% to 78%), against 44 with the old ones. Median time was 3.8 to 4.9 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
 
 ## How it fits together
 

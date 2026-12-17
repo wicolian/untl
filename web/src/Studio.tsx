@@ -24,7 +24,16 @@ import {
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
 import { clipUnits } from "./text";
+import { autoFocus } from "./focus";
 import { postBuild, type BuildStage } from "./build";
+import {
+  buildUsedNexus,
+  decideCheck,
+  fixedLine,
+  pickBetter,
+  type CheckFailure,
+  type CheckResult,
+} from "./appcheck";
 import { VersionPanel } from "./Versions";
 import {
   claimStoredDraft,
@@ -77,7 +86,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { receiptLine } from "./receipt";
-import { NexusLimit, nexusLimit } from "./NexusLimit";
+import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
 import Scope from "./Scope";
@@ -314,6 +323,10 @@ function BuildProgress({
   cancel: () => void;
 }) {
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    autoFocus(box.current, box.current);
+  }, []);
   const stage =
     step === "sending"
       ? "Sending your request"
@@ -321,7 +334,7 @@ function BuildProgress({
         ? `Waiting for ${provider}`
         : "Checking the result";
   return (
-    <div className="studio-progress">
+    <div className="studio-progress" ref={box} tabIndex={-1}>
       <RefreshCw size={15} className="spin" aria-hidden="true" />
       <span className="studio-progress-text">
         <strong>{label}</strong>
@@ -619,6 +632,39 @@ const starterPrompts: {
   },
 ];
 const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
+type AutoCheck =
+  | { phase: "idle" }
+  | {
+      phase: "checking";
+      token: string;
+      versionId: string;
+      first: Sketch;
+      firstVersionId: string;
+      seq: number;
+      viaNexus: boolean;
+    }
+  | {
+      phase: "fixing";
+      token: string;
+      versionId: string;
+      first: Sketch;
+      firstVersionId: string;
+      failure: CheckFailure;
+      seq: number;
+      controller: AbortController;
+      viaNexus: boolean;
+      repairReceipt?: Receipt;
+      repairMs: number;
+    }
+  | { phase: "failed"; versionId: string; failure: CheckFailure; seq: number };
+type FixNote = {
+  versionId: string;
+  failure: CheckFailure;
+  first: Sketch;
+  fixReceipt?: Receipt;
+  fixMs: number;
+  viaNexus: boolean;
+};
 export function Studio({
   refresh,
   context,
@@ -673,15 +719,22 @@ export function Studio({
     model: string;
     receipt?: Receipt;
   } | null>(null);
+  const [guideLimit, setGuideLimit] = useState("");
   async function getAdvice() {
     setCancelled("");
+    setGuideLimit("");
     work("Reviewing your request…");
     fail("");
     advise(null);
     try {
       advise(await api("/api/guide", { question: prompt, selection }));
     } catch (e) {
-      fail((e as Error).message);
+      const blocked = nexusLimit(e);
+      if (blocked)
+        setGuideLimit(
+          `${withoutKeyStep(blocked.message)} Your request is still here.`,
+        );
+      else fail((e as Error).message);
     } finally {
       work("");
     }
@@ -799,6 +852,25 @@ export function Studio({
     markFault("");
     markAppError("");
   };
+  const [auto, setAuto] = useState<AutoCheck>({ phase: "idle" });
+  const autoRef = useRef<AutoCheck>({ phase: "idle" });
+  autoRef.current = auto;
+  const autoSeq = useRef(0);
+  const [fixNote, setFixNote] = useState<FixNote | null>(null);
+  const applyAuto = (next: AutoCheck) => {
+    autoRef.current = next;
+    setAuto(next);
+  };
+  function stopAuto() {
+    autoSeq.current += 1;
+    const current = autoRef.current;
+    if (current.phase === "fixing") current.controller.abort();
+    applyAuto({ phase: "idle" });
+    setFixNote(null);
+  }
+  const latestId = draftVersions[draftVersions.length - 1]?.id ?? "";
+  const latestIdRef = useRef(latestId);
+  latestIdRef.current = latestId;
   const [before, remember] = useState<Sketch | null>(null);
   const [buildRun, setBuildRun] = useState<{
     label: string;
@@ -820,10 +892,15 @@ export function Studio({
   useEffect(
     () => () => {
       buildController.current?.abort();
+      const current = autoRef.current;
+      if (current.phase === "fixing") current.controller.abort();
     },
     [],
   );
   const input = useRef<HTMLTextAreaElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const revisionRef = useRef<HTMLInputElement>(null);
+  const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const saved = claimStoredDraft(ownerKey);
     if (!saved || reuse || seed || followUp || again) return;
@@ -918,6 +995,7 @@ export function Studio({
     </button>
   );
   function changeSelection() {
+    stopAuto();
     const valid = pending.filter((s) => s.fields.length);
     try {
       const snap = preview(context, valid);
@@ -950,12 +1028,14 @@ export function Studio({
     }
   }
   function start(s: Sketch, label = "Draft", keepPrevious = true) {
+    stopAuto();
+    const id = newVersionId();
     remember(keepPrevious ? draft : null);
     reuseUntouched.current = false;
     clearFault();
     update(s);
     setDraftVersions((prev) =>
-      [...prev, { id: newVersionId(), sketch: s, label, at: Date.now() }].slice(
+      [...prev, { id, sketch: s, label, at: Date.now() }].slice(
         -MAX_VERSIONS,
       ),
     );
@@ -966,6 +1046,7 @@ export function Studio({
     setDone(null);
     setCancelled("");
     open(null);
+    return id;
   }
   async function openAgentDraft(d: { id: string }) {
     work("Opening draft…");
@@ -1034,6 +1115,7 @@ export function Studio({
           ? "Revising your app"
           : "Building your app");
     const providerName = viaNexus ? "Nexus Auto" : active;
+    stopAuto();
     const controller = new AbortController();
     const submittedRevision = !request && !repair ? revision : null;
     buildController.current = controller;
@@ -1053,7 +1135,9 @@ export function Studio({
       const snap = preview(context, selection);
       const prior = draft ? unpackSpec(draft.html) : null;
       const structured = draft ? !!prior : components && selection.length > 0;
-      const response = await postBuild<Sketch & { manifest?: unknown }>(
+      const response = await postBuild<
+        Sketch & { manifest?: unknown; autoFix?: string }
+      >(
         "/api/generate",
         {
           prompt: text,
@@ -1086,14 +1170,40 @@ export function Studio({
           : draft
             ? "Revised"
             : "Built";
-      start(
-        {
-          ...response,
-          ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
-          server: checkServer(response.server ?? draft?.server ?? ""),
-        },
-        versionLabel,
-      );
+      const { autoFix, ...generated } = response;
+      const sketch: Sketch = {
+        ...generated,
+        ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
+        server: checkServer(response.server ?? draft?.server ?? ""),
+      };
+      const versionId = start(sketch, versionLabel);
+      if (!repair && !structured && typeof autoFix === "string" && autoFix) {
+        applyAuto({
+          phase: "checking",
+          token: autoFix,
+          versionId,
+          first: sketch,
+          firstVersionId: versionId,
+          seq: autoSeq.current,
+          viaNexus: buildUsedNexus({
+            receiptSource: response.receipt?.source,
+            enabled: context.enabled,
+            provider: config.provider,
+            nexusRequest: !!request?.nexus,
+          }),
+        });
+      }
+      if (
+        !translateReturn.current &&
+        (document.activeElement === document.body ||
+          (document.activeElement as HTMLElement | null)?.classList.contains(
+            "studio-progress",
+          ))
+      )
+        window.setTimeout(
+          () => autoFocus(titleRef.current, draftBoxRef.current),
+          0,
+        );
       edit((current) =>
         submittedRevision !== null && current === submittedRevision
           ? ""
@@ -1125,12 +1235,170 @@ export function Studio({
         if (blocked) setLimit(blocked.message);
         else fail((e as Error).message);
       }
+      window.setTimeout(() => {
+        if (translateReturn.current) return;
+        const field = draft
+          ? (revisionRef.current ?? titleRef.current)
+          : input.current;
+        autoFocus(field, draftBoxRef.current);
+      }, 0);
     } finally {
       if (buildController.current === controller)
         buildController.current = null;
       setBuildRun((run) => (run?.controller === controller ? null : run));
       work("");
     }
+  }
+  function finalFailure(
+    versionId: string,
+    failure: CheckFailure,
+    seq: number,
+  ) {
+    applyAuto({ phase: "failed", versionId, failure, seq });
+    markFault(failure.info);
+    markAppError(failure.message);
+  }
+  async function repairAuto(
+    a: Extract<AutoCheck, { phase: "checking" }>,
+    failure: CheckFailure,
+  ) {
+    // Only a build that used Nexus Auto gets an automatic Nexus repair. A
+    // build made with the person's own key shows the existing Fix choice.
+    if (!a.viaNexus) {
+      finalFailure(a.versionId, failure, a.seq);
+      return;
+    }
+    const viaNexus = true;
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    applyAuto({
+      phase: "fixing",
+      token: a.token,
+      versionId: a.versionId,
+      first: a.first,
+      firstVersionId: a.firstVersionId,
+      failure,
+      seq: a.seq,
+      controller,
+      viaNexus,
+      repairMs: 0,
+    });
+    try {
+      const response = await postBuild<Sketch & { manifest?: unknown }>(
+        "/api/generate",
+        {
+          prompt: failure.info,
+          components: false,
+          previous: a.first.html,
+          previousServer: a.first.server || "",
+          selection,
+          repair: true,
+          autoFix: a.token,
+          provider: "nexus",
+          model: "",
+          key: "",
+        },
+        controller,
+        () => {},
+      );
+      if (autoSeq.current !== a.seq) return;
+      const sketch: Sketch = {
+        ...response,
+        ...(a.first.agentDraftId
+          ? { agentDraftId: a.first.agentDraftId }
+          : {}),
+        server: checkServer(response.server ?? a.first.server ?? ""),
+      };
+      const repairedId = start(sketch, "Fixed");
+      applyAuto({
+        phase: "fixing",
+        token: a.token,
+        versionId: repairedId,
+        first: a.first,
+        firstVersionId: a.firstVersionId,
+        failure,
+        seq: autoSeq.current,
+        controller,
+        viaNexus,
+        repairReceipt: response.receipt,
+        repairMs: response.receipt?.ms ?? Date.now() - startedAt,
+      });
+    } catch (e) {
+      if (autoSeq.current !== a.seq) return;
+      const aborted =
+        e instanceof DOMException
+          ? e.name === "AbortError"
+          : (e as Error)?.name === "AbortError";
+      if (!aborted) {
+        const blocked = nexusLimit(e);
+        if (blocked) setLimit(blocked.message);
+      }
+      finalFailure(a.versionId, failure, a.seq);
+    }
+  }
+  function handleChecked(result: CheckResult) {
+    const a = autoRef.current;
+    if (a.phase === "idle" || a.phase === "failed") return;
+    const decision = decideCheck(
+      a.phase === "checking"
+        ? {
+            phase: "checking",
+            token: a.token,
+            versionId: a.versionId,
+            viaNexus: a.viaNexus,
+          }
+        : { phase: "fixing", versionId: a.versionId },
+      latestIdRef.current,
+      result,
+    );
+    if (decision === "ignore") return;
+    if (decision === "pass") {
+      if (a.phase === "checking") {
+        applyAuto({ phase: "idle" });
+        return;
+      }
+      applyAuto({ phase: "idle" });
+      setFixNote({
+        versionId: a.versionId,
+        failure: a.failure,
+        first: a.first,
+        fixReceipt: a.repairReceipt,
+        fixMs: a.repairMs,
+        viaNexus: a.viaNexus,
+      });
+      clearFault();
+      return;
+    }
+    if (result.ok) return;
+    if (decision === "repair" && a.phase === "checking") {
+      void repairAuto(a, result.failure);
+      return;
+    }
+    if (a.phase === "checking") {
+      finalFailure(a.versionId, result.failure, a.seq);
+      return;
+    }
+    // The repair ran once and still failed. Keep the better version.
+    if (pickBetter(a.failure, result.failure) === "second") {
+      finalFailure(a.versionId, result.failure, a.seq);
+      return;
+    }
+    applyAuto({
+      phase: "failed",
+      versionId: a.firstVersionId,
+      failure: a.failure,
+      seq: a.seq,
+    });
+    update(a.first);
+    setDraftVersions((list) => {
+      const at = list.findIndex((v) => v.id === a.firstVersionId);
+      return at >= 0 ? list.slice(0, at + 1) : list;
+    });
+    setViewing(null);
+    remember(null);
+    markFault(a.failure.info);
+    markAppError(a.failure.message);
+    reset((x) => x + 1);
   }
   const againPlan = useMemo(() => (again ? reusePlan(again) : null), [again]);
   const noAccessLeft = !!againPlan && againPlan.assignments.length === 0;
@@ -1200,6 +1468,7 @@ export function Studio({
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
   function clearSavedDraft() {
+    stopAuto();
     update(null);
     setDraftVersions([]);
     setViewing(null);
@@ -1286,13 +1555,17 @@ export function Studio({
     }
   }
   const latestVersion = draftVersions.length - 1;
+  const autoBusy =
+    (auto.phase === "checking" || auto.phase === "fixing") &&
+    auto.versionId === latestId;
   const viewingOlder = viewing !== null && viewing < latestVersion && !!draft;
   const shown: Sketch = viewingOlder
     ? (draftVersions[viewing]?.sketch ?? draft!)
     : draft!;
   function keepVersion(index: number) {
     const chosen = draftVersions[index];
-    if (!chosen || busy) return;
+    if (!chosen || busy || autoBusy) return;
+    stopAuto();
     reuseUntouched.current = false;
     update(chosen.sketch);
     setDraftVersions(draftVersions.slice(0, index + 1));
@@ -1312,7 +1585,11 @@ export function Studio({
     </div>
   );
   return (
-    <section className={draft ? "studio studio-draft" : "studio start"}>
+    <section
+      ref={draftBoxRef}
+      tabIndex={-1}
+      className={draft ? "studio studio-draft" : "studio start"}
+    >
       {!modal && alert}
       {!modal && limit && (
         <NexusLimit
@@ -1353,6 +1630,7 @@ export function Studio({
               onChange={(e) => {
                 write(e.target.value);
                 advise(null);
+                setGuideLimit("");
                 setCancelled("");
               }}
               disabled={!!busy && !buildRun}
@@ -1430,13 +1708,33 @@ export function Studio({
                   </button>
                 </>
               ) : (
-                <button
-                  className="u-link"
-                  disabled={!!busy || !prompt.trim()}
-                  onClick={getAdvice}
-                >
-                  Review my request
-                </button>
+                <>
+                  <button
+                    className="u-link"
+                    disabled={!!busy || !prompt.trim()}
+                    onClick={getAdvice}
+                  >
+                    Review my request
+                  </button>
+                  {guideLimit && (
+                    <NexusLimit
+                      message={guideLimit}
+                      offer={["skills", "template"]}
+                      onPath={(path) => {
+                        setGuideLimit("");
+                        if (path === "skills")
+                          document
+                            .getElementById("studio-skills")
+                            ?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "start",
+                            });
+                        else open("layout");
+                      }}
+                      close={() => setGuideLimit("")}
+                    />
+                  )}
+                </>
               )}
             </details>
           )}
@@ -1542,6 +1840,7 @@ export function Studio({
                     onClick={() => {
                       write(p.prompt);
                       advise(null);
+                      setGuideLimit("");
                       if (context.enabled)
                         applyConfig({ provider: "nexus", model: "", key: "" });
                       input.current?.focus();
@@ -1755,6 +2054,7 @@ export function Studio({
               title="Back to request"
               aria-label="Back to request"
               onClick={() => {
+                stopAuto();
                 update(null);
                 fail("");
                 setDone(null);
@@ -1770,6 +2070,7 @@ export function Studio({
               <ArrowLeft size={18} />
             </button>
             <input
+              ref={titleRef}
               className="studio-title"
               maxLength={100}
               aria-label="App name"
@@ -1778,6 +2079,7 @@ export function Studio({
               value={shown.title}
               readOnly={viewingOlder}
               onChange={(e) => {
+                if (autoBusy) stopAuto();
                 if (!viewingOlder) update({ ...draft, title: e.target.value });
                 setDone(null);
                 setCancelled("");
@@ -1842,7 +2144,11 @@ export function Studio({
                 open("publish");
               }}
               disabled={
-                !draft.title.trim() || !!busy || !!fault || viewingOlder
+                !draft.title.trim() ||
+                !!busy ||
+                !!fault ||
+                viewingOlder ||
+                autoBusy
               }
             >
               Launch <ArrowRight size={16} />
@@ -1885,13 +2191,13 @@ export function Studio({
               versions={draftVersions}
               draft={draft}
               viewing={viewing}
-              disabled={!!busy || !!buildRun}
+              disabled={!!busy || !!buildRun || autoBusy}
               onView={(index) => {
-                if (!busy) setViewing(index);
+                if (!busy && !autoBusy) setViewing(index);
               }}
               onKeep={keepVersion}
               onLatest={() => {
-                if (!busy) setViewing(null);
+                if (!busy && !autoBusy) setViewing(null);
               }}
             />
           ) : null}
@@ -1904,6 +2210,33 @@ export function Studio({
               now={clock}
               cancel={() => buildRun.controller.abort()}
             />
+          ) : null}
+          {autoBusy && !viewingOlder ? (
+            <p className="studio-build-note" role="status">
+              <RefreshCw size={13} className="spin" aria-hidden="true" />
+              Checking the app
+            </p>
+          ) : null}
+          {fixNote && fixNote.versionId === latestId && !autoBusy && !viewingOlder ? (
+            <>
+              <p className="studio-build-note is-done" role="status">
+                <Check size={13} aria-hidden="true" />
+                {fixedLine(
+                  fixNote.failure,
+                  fixNote.viaNexus ? "Nexus" : active,
+                )}
+              </p>
+              {fixNote.first.receipt || fixNote.fixReceipt ? (
+                <div className="studio-check-receipts">
+                  {fixNote.first.receipt ? (
+                    <span>Before fix: {receiptLine(fixNote.first.receipt)}</span>
+                  ) : null}
+                  {fixNote.fixReceipt ? (
+                    <span>Fix: {receiptLine(fixNote.fixReceipt)}</span>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : null}
           {done && !busy && !buildRun && !viewingOlder ? (
             <p className="studio-build-note is-done" role="status">
@@ -1935,16 +2268,21 @@ export function Studio({
           <Frame
             onFault={(info, message) => {
               if (viewingOlder) return;
+              const current = autoRef.current;
+              if (current.phase === "checking" || current.phase === "fixing")
+                return;
               markFault(info);
               markAppError(message || info);
             }}
+            check={autoBusy && !viewingOlder}
+            onChecked={handleChecked}
             html={shown.html}
             scope={snapshot}
             server={hasServer(shown)}
             key={
               frame +
               ":" +
-              (viewingOlder ? draftVersions[viewing!]?.id : "latest")
+              (viewingOlder ? draftVersions[viewing!]?.id : latestId)
             }
           />
           {viewingOlder ? (
@@ -1962,6 +2300,7 @@ export function Studio({
                     className="u-link"
                     disabled={!!busy}
                     onClick={() => {
+                      stopAuto();
                       reuseUntouched.current = false;
                       if (draftVersions.length >= 2) {
                         update(draftVersions[draftVersions.length - 2].sketch);
@@ -2034,6 +2373,7 @@ export function Studio({
                     }}
                   >
                     <input
+                      ref={revisionRef}
                       aria-label="Request changes"
                       placeholder="Ask for a change…"
                       maxLength={4000}
@@ -2176,6 +2516,7 @@ export function Studio({
           provider={active}
           canRepair={!layout && !stock && !needsKey}
           onBack={() => test(undefined)}
+          onAddKey={configure}
           launch={finishLaunch}
         />
       )}
@@ -2572,7 +2913,6 @@ type RunProps = {
   back?: () => void;
   refresh?: () => Promise<void>;
   nexusEnabled?: boolean;
-  onAddKey?: () => void;
   reuse?: (app: AppRun) => void;
   again?: (app: AppRun) => void;
   onUse?: (id: string, again?: boolean) => void;
@@ -2585,7 +2925,6 @@ export function CustomApp({
   back,
   refresh,
   nexusEnabled = false,
-  onAddKey,
   reuse,
   again,
   onUse,
@@ -2612,6 +2951,14 @@ export function CustomApp({
     [askNoKey, setAskNoKey] = useState(false);
   const [table, choose] = useState<number | null>(null),
     [name, rename] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusedApp = useRef<string | null>(null);
+  useEffect(() => {
+    if (!app || guest || participant || focusedApp.current === app.id) return;
+    focusedApp.current = app.id;
+    if (document.activeElement === document.body)
+      window.setTimeout(() => autoFocus(null, headingRef.current), 0);
+  }, [app]);
   const path = participant
     ? "/api/participate/" + id
     : guest
@@ -2871,7 +3218,9 @@ export function CustomApp({
           </button>
         )}
         {guest && <img src="/mark.svg" width="22" height="22" alt="Untl" />}
-        <h1>{app.title}</h1>
+        <h1 ref={headingRef} tabIndex={-1}>
+          {app.title}
+        </h1>
         {!guest && !finished && (
           <>
             {!app.accessPlan && (
@@ -3020,17 +3369,21 @@ export function CustomApp({
               </div>
               {noKeyNote && (
                 <p className="studio-note studio-summary-note">
-                  Add a model key to summarize results.{" "}
-                  <button className="u-link" onClick={onAddKey}>
-                    Model keys
-                  </button>
+                  Summarize results uses Nexus Auto, which is off on this
+                  server. The{" "}
+                  <a className="u-link" href={"#report/" + app.id}>
+                    Results report
+                  </a>{" "}
+                  still works for CSV, print and PDF.
                 </p>
               )}
               {summaryLimit && (
                 <NexusLimit
-                  message={summaryLimit}
-                  offer={["keys"]}
-                  onPath={() => onAddKey?.()}
+                  message={`${withoutKeyStep(summaryLimit)} Summarize results uses Nexus Auto only. The Results report, CSV and print still work.`}
+                  offer={["report"]}
+                  onPath={() => {
+                    location.hash = "report/" + app.id;
+                  }}
                   close={() => setSummaryLimit("")}
                 />
               )}
@@ -3084,17 +3437,21 @@ export function CustomApp({
                 </form>
                 {askNoKey && (
                   <p className="studio-note studio-summary-note">
-                    Add a model key to ask about results.{" "}
-                    <button className="u-link" onClick={onAddKey}>
-                      Model keys
-                    </button>
+                    Ask about these results uses Nexus Auto, which is off on
+                    this server. Your question is still here. The{" "}
+                    <a className="u-link" href={"#report/" + app.id}>
+                      Results report
+                    </a>{" "}
+                    still works.
                   </p>
                 )}
                 {askLimit && (
                   <NexusLimit
-                    message={askLimit}
-                    offer={["keys"]}
-                    onPath={() => onAddKey?.()}
+                    message={`${withoutKeyStep(askLimit)} Ask about these results uses Nexus Auto only. Your question is still here.`}
+                    offer={["report"]}
+                    onPath={() => {
+                      location.hash = "report/" + app.id;
+                    }}
                     close={() => setAskLimit("")}
                   />
                 )}

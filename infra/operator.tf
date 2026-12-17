@@ -57,7 +57,7 @@ resource "aws_lambda_function" "studio" {
   runtime                        = "nodejs22.x"
   timeout                        = 125
   memory_size                    = 1024
-  reserved_concurrent_executions = 6
+  reserved_concurrent_executions = 20
   environment {
     variables = {
       UNTL_WORKSPACES     = aws_dynamodb_table.studio.name
