@@ -22,6 +22,8 @@ Coding agents were used throughout: Codex and Claude assisted with the runtime, 
 
 Round 2 features: real cost from `usage.cost` on every Nexus receipt and in the Nexus totals; **Summarize results** on the owner view, which sends the app title, field names and up to 200 result rows to Nexus Auto and saves the summary with the app; **Fix with Nexus**, which offers a one-click repair when the live preview throws a JavaScript error; three one-click starter prompts on **New app** for a new user; and `scripts/smoke-demo.mjs`, a dependency-free script that runs the judge path against a base URL and prints one timed line per step.
 
+Round 3 features: **Ask about these results** under the saved summary, which sends one question (up to 300 characters) with the same capped result rows to Nexus Auto and keeps the last three answers with the app; a **Translate** menu under **Revise** with Tamil, Hindi, Spanish and French, which sends the existing revision request through Nexus Auto and shows the receipt; and a per-account allowance on the hosted server, 20 Nexus Auto calls per signed-up account per UTC day alongside the shared 150-call daily ceiling, with the same plain notice and no-model options when it is reached.
+
 ## Model option
 
 Nexus Auto open + closed. By default, every planner, generator, repair and layout call asks Nexus Auto to choose the model; the receipt records the model it picked. **Model keys** lets a user bring their own provider key and model, labelled as the user's own key rather than Nexus. The optional private planning advisor calls Claude and OpenAI with operator keys, and Nexus Auto combines the result into an editable brief.
