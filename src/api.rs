@@ -586,6 +586,11 @@ async fn submit(
         let mut view = run.guest(i);
         crate::reminders::attach(db, owner, &run, i, time, &mut view)?;
         mark_own_server(&mut view);
+        if run.closed_at.is_some() && own_server() {
+            view["recordOffer"] = json!(crate::records::issue_offer(db, owner, &run.id, i, time)?);
+            view["referralToken"] =
+                json!(crate::referral::issue(db, owner, &run.id, i, time)?);
+        }
         Ok(Json(view))
     })
     .await

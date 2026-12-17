@@ -34,6 +34,35 @@ fn share_digest(value: &str) -> String {
     format!("{:x}", Sha256::digest(format!("untl-share-v1:{value}")))
 }
 
+fn offer_digest(value: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("untl-offer-v1:{value}")))
+}
+
+/// One-time offer for the person whose answer closed the run. Only the digest
+/// is stored; it lasts 24 hours and works once.
+pub(crate) fn issue_offer(
+    c: &Connection,
+    owner: i64,
+    run: &str,
+    guest: usize,
+    time: i64,
+) -> Outcome<String> {
+    let secret = token();
+    c.execute(
+        "INSERT INTO record_offers(digest,owner,run,guest,expires,used,created)
+         VALUES(?1,?2,?3,?4,?5,0,?6)",
+        params![
+            offer_digest(&secret),
+            owner,
+            run,
+            guest as i64,
+            time + 86_400_000,
+            time
+        ],
+    )?;
+    Ok(secret)
+}
+
 pub fn init(db: &Connection) -> Outcome<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS work_records(
@@ -52,6 +81,10 @@ pub fn init(db: &Connection) -> Outcome<()> {
         CREATE TABLE IF NOT EXISTS record_settings(
             owner INTEGER NOT NULL, run TEXT NOT NULL, allow_items INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(owner, run)
+        );
+        CREATE TABLE IF NOT EXISTS record_offers(
+            digest TEXT PRIMARY KEY, owner INTEGER NOT NULL, run TEXT NOT NULL, guest INTEGER NOT NULL,
+            expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
         );",
     )?;
     Ok(())
@@ -380,6 +413,46 @@ struct OptIn {
     opt_in: bool,
 }
 
+fn offer_opt_in(c: &Connection, secret: &str, input: OptIn, time: i64) -> Outcome<Value> {
+    if secret.len() != 64 || !secret.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::missing());
+    }
+    let digest = offer_digest(secret);
+    let row: Option<(i64, String, i64, i64, i64)> = c
+        .query_row(
+            "SELECT owner,run,guest,expires,used FROM record_offers WHERE digest=?",
+            [&digest],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let (owner, run_id, guest, expires, used) = row.ok_or_else(Error::missing)?;
+    if used != 0 {
+        return Err(Error::missing());
+    }
+    if expires <= time {
+        return Err(Error::gone());
+    }
+    if !input.opt_in {
+        return Err(Error::bad("Send optIn true to create a work record."));
+    }
+    let run = db::run(c, owner, &run_id)?;
+    let out = opt_in(c, owner, &run, guest as usize, time)?;
+    c.execute(
+        "UPDATE record_offers SET used=1 WHERE digest=?",
+        [&digest],
+    )?;
+    Ok(out)
+}
+
+async fn offer_route(
+    State(db): State<Database>,
+    Path(token): Path<String>,
+    Json(input): Json<OptIn>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |c, time| offer_opt_in(c, &token, input, time).map(Json))
+        .await
+}
+
 fn opt_in_route_body(c: &Connection, link: &str, input: OptIn, time: i64) -> Outcome<Value> {
     if !input.opt_in {
         return Err(Error::bad("Send optIn true to create a work record."));
@@ -497,6 +570,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/record-own/{token}/correct", post(private_correct))
         .route("/api/record-own/{token}/share", post(private_share))
         .route("/api/record-own/{token}/delete", post(private_delete))
+        .route("/api/record-offer/{token}", post(offer_route))
         .route("/api/record/{token}", get(shared_route))
         .route(
             "/api/runs/{id}/record-settings",
@@ -661,5 +735,22 @@ mod tests {
         assert!(guest_state(&c, &b, time).is_err());
         let rows: i64 = c.query_row("SELECT COUNT(*) FROM work_record_history", [], |r| r.get(0)).unwrap();
         assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn record_offer_works_once_and_expires() {
+        let (c, a, _b) = setup();
+        let time = 5000;
+        let secret = issue_offer(&c, 1, "run-w", 0, time).unwrap();
+        assert_ne!(secret.len(), 0);
+        let made = offer_opt_in(&c, &secret, OptIn { opt_in: true }, time + 1).unwrap();
+        assert_eq!(made["optIn"], true);
+        assert!(made["recordToken"].is_string());
+        // The offer is used up after one success.
+        assert!(offer_opt_in(&c, &secret, OptIn { opt_in: true }, time + 2).is_err());
+        // Another offer lasts 24 hours and then gives the normal closed answer.
+        let second = issue_offer(&c, 1, "run-w", 0, time + 10).unwrap();
+        assert!(offer_opt_in(&c, &second, OptIn { opt_in: true }, time + 10 + 86_400_000).is_err());
+        let _ = a;
     }
 }

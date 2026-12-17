@@ -58,7 +58,13 @@ fn link_for(c: &Connection, owner: i64, run: &str, time: i64) -> Outcome<String>
 }
 
 /// Counts one view per guest for this run and returns the run's referral token.
-fn view(c: &Connection, owner: i64, run: &str, guest: usize, time: i64) -> Outcome<Value> {
+pub(crate) fn issue(
+    c: &Connection,
+    owner: i64,
+    run: &str,
+    guest: usize,
+    time: i64,
+) -> Outcome<String> {
     let ref_token = link_for(c, owner, run, time)?;
     let inserted = c.execute(
         "INSERT OR IGNORE INTO referral_viewed(owner,run,guest,viewed_at) VALUES(?1,?2,?3,?4)",
@@ -71,7 +77,11 @@ fn view(c: &Connection, owner: i64, run: &str, guest: usize, time: i64) -> Outco
             params![owner, run],
         )?;
     }
-    Ok(json!({"ref": ref_token}))
+    Ok(ref_token)
+}
+
+fn view(c: &Connection, owner: i64, run: &str, guest: usize, time: i64) -> Outcome<Value> {
+    Ok(json!({"ref": issue(c, owner, run, guest, time)?}))
 }
 
 fn start(c: &Connection, ref_token: &str) -> Outcome<Value> {
@@ -85,7 +95,7 @@ fn start(c: &Connection, ref_token: &str) -> Outcome<Value> {
     let (owner, run) = found.ok_or_else(Error::missing)?;
     c.execute(
         "INSERT INTO referral_counts(owner,run,views,starts) VALUES(?1,?2,0,1)
-         ON CONFLICT(owner,run) DO UPDATE SET starts=starts+1",
+         ON CONFLICT(owner,run) DO UPDATE SET starts=CASE WHEN starts<10000 THEN starts+1 ELSE starts END",
         params![owner, run],
     )?;
     Ok(json!({"counted": true}))
@@ -225,5 +235,20 @@ mod tests {
         // Another owner cannot read these counts.
         assert!(counts(&c, 2, "run-r").is_err());
         assert!(counts(&c, 2, "run-other").is_err());
+    }
+
+    #[test]
+    fn referral_starts_are_capped_at_ten_thousand() {
+        let (c, a, _b) = setup();
+        let ref_token = view_for_guest(&c, &a, 1000).unwrap()["ref"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        c.execute("UPDATE referral_counts SET starts=9999 WHERE owner=1 AND run='run-r'", []).unwrap();
+        start(&c, &ref_token).unwrap();
+        assert_eq!(counts(&c, 1, "run-r").unwrap()["starts"], 10000);
+        start(&c, &ref_token).unwrap();
+        start(&c, &ref_token).unwrap();
+        assert_eq!(counts(&c, 1, "run-r").unwrap()["starts"], 10000);
     }
 }

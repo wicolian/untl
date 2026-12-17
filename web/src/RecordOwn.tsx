@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import { Copy, Download, Link2Off } from "lucide-react";
+import "./guest.css";
 import "./people2.css";
 
 type RecordData = {

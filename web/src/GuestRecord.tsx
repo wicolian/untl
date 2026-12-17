@@ -28,6 +28,8 @@ export function GuestRecord({
   guest: Guest;
 }) {
   const finished = guest.total > 0 && guest.done >= guest.total;
+  const ownServer = guest.ownServer === true;
+  const offer = guest.recordOffer;
   const [state, setState] = useState<State | null>(null);
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,22 +38,26 @@ export function GuestRecord({
   const base = `/api/guest/${encodeURIComponent(token)}/record`;
 
   useEffect(() => {
-    if (!finished) return;
+    if (!finished || !ownServer || offer) return;
     api<State>(base)
       .then(setState)
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 404) setHidden(true);
       });
-  }, [finished, base]);
+  }, [finished, ownServer, offer, base]);
 
-  if (!finished || hidden || !state) return null;
+  const current: State | null = state ?? (offer ? { optIn: false } : null);
+  if (!finished || !ownServer || hidden || !current) return null;
 
   const optIn = async () => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      const next = await api<State>(base, { optIn: true });
+      const url = offer
+        ? `/api/record-offer/${encodeURIComponent(offer)}`
+        : base;
+      const next = await api<State>(url, { optIn: true });
       setState(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create the record.");
@@ -60,7 +66,7 @@ export function GuestRecord({
     }
   };
 
-  if (!state.optIn) {
+  if (!current.optIn) {
     return (
       <section className="rec" aria-labelledby="rec-title">
         <h2 id="rec-title">Your work record</h2>
@@ -83,8 +89,8 @@ export function GuestRecord({
     );
   }
 
-  const link = state.recordToken
-    ? `${window.location.origin}/record/${state.recordToken}`
+  const link = current.recordToken
+    ? `${window.location.origin}/record/${current.recordToken}`
     : null;
   const copy = async () => {
     if (!link) return;

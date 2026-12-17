@@ -57,6 +57,8 @@ export type Guest = {
   items: Item[];
   closed: boolean;
   ownServer?: boolean;
+  recordOffer?: string;
+  referralToken?: string;
   reminders?: {
     planned: boolean;
     allowed: boolean | null;

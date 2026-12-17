@@ -154,6 +154,16 @@ fn paste(
     if text.is_empty() || text.chars().count() > 2000 || text.contains('\0') {
         return Err(Error::bad("Paste a message up to 2,000 characters."));
     }
+    let used: i64 = c.query_row(
+        "SELECT COUNT(*) FROM forward_inputs WHERE owner=? AND run=? AND guest=?",
+        params![owner, run.id, guest as i64],
+        |r| r.get(0),
+    )?;
+    if used >= 50 {
+        return Err(Error::bad(
+            "This page reached the limit of 50 forwarded messages.",
+        ));
+    }
     let items = pending_items(run, guest);
     if items.is_empty() {
         return Err(Error::bad("There is no one left to check in."));
@@ -247,6 +257,12 @@ fn confirm(
     db::save(c, owner, &run)?;
     let mut view = run.guest(guest);
     crate::reminders::attach(c, owner, &run, guest, time, &mut view)?;
+    crate::api::mark_own_server(&mut view);
+    if run.closed_at.is_some() && crate::api::own_server() {
+        view["recordOffer"] = json!(crate::records::issue_offer(c, owner, &run.id, guest, time)?);
+        view["referralToken"] =
+            json!(crate::referral::issue(c, owner, &run.id, guest, time)?);
+    }
     Ok(json!({
         "guest": view,
         "candidates": candidates(&pending_items(&run, guest)),
@@ -398,5 +414,33 @@ mod tests {
         assert!(confirm(&c, 1, fresh(), 0, input_id, Confirm { item_id: "i1".into() }, time + 2).is_err());
         assert!(confirm(&c, 1, fresh(), 0, input_id, Confirm { item_id: "i2".into() }, time + 2).is_err());
         assert_eq!(history(&c, 1, "run-c", 0).unwrap().len(), before);
+    }
+
+    #[test]
+    fn forwarded_messages_are_capped_at_fifty_per_guest() {
+        let (c, run, _a, _b) = setup();
+        for i in 0..50 {
+            paste(
+                &c,
+                1,
+                &run,
+                0,
+                Paste { consent: true, text: "Alpha Person is here".into() },
+                1000 + i,
+            )
+            .unwrap();
+        }
+        let err = paste(
+            &c,
+            1,
+            &run,
+            0,
+            Paste { consent: true, text: "Alpha Person is here".into() },
+            2000,
+        )
+        .unwrap_err();
+        assert!(format!("{err:?}").contains("limit of 50 forwarded messages"));
+        // Another guest in the same run still has their own allowance.
+        assert!(paste(&c, 1, &run, 1, Paste { consent: true, text: "Alpha Person is here".into() }, 2001).is_ok());
     }
 }

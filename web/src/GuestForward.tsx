@@ -27,9 +27,11 @@ const CONFIDENCE: Record<string, string> = {
 
 export function GuestForward({
   token,
+  guest,
   onGuest,
 }: {
   token: string;
+  guest: Guest;
   onGuest: (g: Guest) => void;
 }) {
   const [consent, setConsent] = useState(false);
@@ -44,6 +46,7 @@ export function GuestForward({
   const base = `/api/guest/${encodeURIComponent(token)}/forward`;
 
   useEffect(() => {
+    if (guest.ownServer !== true) return;
     let live = true;
     api<{ candidates: Candidate[]; history: HistoryRow[] }>(base)
       .then((data) => {
@@ -109,7 +112,7 @@ export function GuestForward({
     }
   };
 
-  if (hidden) return null;
+  if (guest.ownServer !== true || hidden) return null;
 
   return (
     <section className="fwd" aria-labelledby="fwd-title">

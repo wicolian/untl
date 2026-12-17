@@ -600,7 +600,7 @@ function Checkin({
         <Progress done={guest.done} total={guest.total} noun="checked in" />
       </Intro>
 
-      <GuestForward token={token} onGuest={onGuest} />
+      <GuestForward token={token} guest={guest} onGuest={onGuest} />
 
       <p className="gv-live" aria-live="polite">
         {last ? (
@@ -956,7 +956,7 @@ function Done({ token, guest }: { token: string; guest: Guest }) {
       {finished && (
         <>
           <GuestRecord token={token} guest={guest} />
-          <RunYourOwn token={token} />
+          <RunYourOwn token={token} guest={guest} />
         </>
       )}
     </>
