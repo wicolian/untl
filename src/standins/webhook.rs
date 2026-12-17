@@ -1,4 +1,4 @@
-// One signed webhook per stand-in. The signature covers the raw request bytes,
+// One signed webhook per stand-in. The signature covers "<timestamp>.<raw body>",
 // so a redelivery or a restarted process lands on the same inbox row.
 use super::*;
 use axum::{body::Bytes, extract::Path};
@@ -79,15 +79,33 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-fn signature_matches(secret: &str, body: &[u8], header: Option<&str>) -> bool {
+fn signature_matches(
+    secret: &str,
+    timestamp: Option<&str>,
+    body: &[u8],
+    header: Option<&str>,
+) -> bool {
+    let Some(stamp) = timestamp else {
+        return false;
+    };
     let Some(provided) = header.and_then(|h| h.trim().strip_prefix("sha256=")) else {
         return false;
     };
     let Some(provided) = unhex(provided) else {
         return false;
     };
-    let expected = hmac_sha256(secret.as_bytes(), body);
+    // Sign "<timestamp>.<raw body>" so a captured request cannot be replayed
+    // with a fresh timestamp.
+    let mut message = Vec::with_capacity(stamp.len() + 1 + body.len());
+    message.extend_from_slice(stamp.as_bytes());
+    message.push(b'.');
+    message.extend_from_slice(body);
+    let expected = hmac_sha256(secret.as_bytes(), &message);
     provided.len() == expected.len() && bool::from(provided.ct_eq(&expected))
+}
+
+fn hosted() -> bool {
+    std::env::args().nth(1).as_deref() == Some("--invoke") || crate::cloud::origin().is_some()
 }
 
 fn clean_types(types: &[String]) -> Outcome<Vec<String>> {
@@ -142,6 +160,11 @@ fn install_webhook(
     types: &[String],
 ) -> Outcome<Value> {
     let standin = find(conn, user, id)?;
+    if hosted() {
+        return Err(Error::conflict(
+            "Signed webhooks need your own Untl server.",
+        ));
+    }
     if standin.closed_at.is_some() || standin.spec.deadline <= now {
         return Err(Error::gone());
     }
@@ -163,6 +186,13 @@ fn install_webhook(
 
 fn webhook_status(conn: &Connection, user: i64, id: &str) -> Outcome<Value> {
     find(conn, user, id)?;
+    if hosted() {
+        return Ok(json!({
+            "enabled": false,
+            "available": false,
+            "reason": "Signed webhooks need your own Untl server."
+        }));
+    }
     Ok(match load(conn, id)? {
         Some(h) => json!({
             "enabled": true,
@@ -184,7 +214,10 @@ fn deliver(
 ) -> Outcome<Value> {
     let standin = locate(conn, id)?;
     let webhook = load(conn, id)?.ok_or_else(Error::missing)?;
-    if !signature_matches(&webhook.secret, body, signature) {
+    if body.len() > BODY_LIMIT {
+        return Err(Error::bad("Webhook bodies are limited to 4 KB."));
+    }
+    if !signature_matches(&webhook.secret, timestamp, body, signature) {
         return Err(Error::forbidden("This webhook signature does not match."));
     }
     let stamp = timestamp
@@ -194,9 +227,6 @@ fn deliver(
         return Err(Error::bad(
             "The webhook timestamp is outside the ten minute window.",
         ));
-    }
-    if body.len() > BODY_LIMIT {
-        return Err(Error::bad("Webhook bodies are limited to 4 KB."));
     }
     let input: Delivery = serde_json::from_slice(body)
         .map_err(|_| Error::bad("The webhook body is not a valid event."))?;
@@ -355,8 +385,9 @@ mod tests {
         let other = make(2, "github:acme/web:review");
         (db, mine, other)
     }
-    fn sign(secret: &str, body: &str) -> String {
-        let digest = hmac_sha256(secret.as_bytes(), body.as_bytes());
+    fn sign(secret: &str, stamp: &str, body: &str) -> String {
+        let message = format!("{stamp}.{body}");
+        let digest = hmac_sha256(secret.as_bytes(), message.as_bytes());
         let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         "sha256=".to_owned() + &hex
     }
@@ -392,7 +423,7 @@ mod tests {
                 &s.id,
                 101_000,
                 body.as_bytes(),
-                Some(&sign(&"0".repeat(64), body)),
+                Some(&sign(&"0".repeat(64), stamp, body)),
                 Some(stamp)
             )
             .is_err()
@@ -401,22 +432,35 @@ mod tests {
             deliver(
                 &db,
                 &s.id,
+                101_000,
+                body.as_bytes(),
+                Some(&sign(&secret, stamp, body)),
+                Some("100001")
+            )
+            .is_err(),
+            "the signature is bound to the timestamp"
+        );
+        assert!(
+            deliver(
+                &db,
+                &s.id,
                 700_000,
                 body.as_bytes(),
-                Some(&sign(&secret, body)),
+                Some(&sign(&secret, "1000", body)),
                 Some("1000")
             )
             .is_err(),
             "a stale timestamp is refused"
         );
+        let extreme = i64::MIN.to_string();
         assert!(
             deliver(
                 &db,
                 &s.id,
                 101_000,
                 body.as_bytes(),
-                Some(&sign(&secret, body)),
-                Some(&i64::MIN.to_string())
+                Some(&sign(&secret, &extreme, body)),
+                Some(&extreme)
             )
             .is_err(),
             "an extreme timestamp is refused without panicking"
@@ -427,7 +471,7 @@ mod tests {
             &s.id,
             101_000,
             unrelated.as_bytes(),
-            Some(&sign(&secret, unrelated)),
+            Some(&sign(&secret, stamp, unrelated)),
             Some(stamp),
         )
         .unwrap_err();
@@ -438,7 +482,7 @@ mod tests {
             &s.id,
             101_000,
             body.as_bytes(),
-            Some(&sign(&secret, body)),
+            Some(&sign(&secret, stamp, body)),
             Some(stamp),
         )
         .unwrap();
@@ -449,7 +493,7 @@ mod tests {
             &s.id,
             102_000,
             body.as_bytes(),
-            Some(&sign(&secret, body)),
+            Some(&sign(&secret, "101000", body)),
             Some("101000"),
         )
         .unwrap();
@@ -461,7 +505,7 @@ mod tests {
             &other.id,
             101_000,
             body.as_bytes(),
-            Some(&sign(&secret, body)),
+            Some(&sign(&secret, stamp, body)),
             Some(stamp),
         );
         assert!(cross.is_err(), "a secret only signs for its own stand-in");
@@ -506,7 +550,7 @@ mod tests {
                 &id,
                 101_000,
                 body.as_bytes(),
-                Some(&sign(&secret, body)),
+                Some(&sign(&secret, "100000", body)),
                 Some("100000"),
             )
             .unwrap();
@@ -519,7 +563,7 @@ mod tests {
             &id,
             101_000,
             body.as_bytes(),
-            Some(&sign(&secret, body)),
+            Some(&sign(&secret, "100000", body)),
             Some("100000"),
         )
         .unwrap();
@@ -530,7 +574,7 @@ mod tests {
             &id,
             101_000,
             stop.as_bytes(),
-            Some(&sign(&secret, stop)),
+            Some(&sign(&secret, "100000", stop)),
             Some("100000"),
         )
         .unwrap();
@@ -541,7 +585,7 @@ mod tests {
             &id,
             102_000,
             stop.as_bytes(),
-            Some(&sign(&secret, stop)),
+            Some(&sign(&secret, "101000", stop)),
             Some("101000"),
         )
         .unwrap();
