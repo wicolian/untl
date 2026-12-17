@@ -140,9 +140,10 @@ pub fn erase(c: &Connection, user: i64, id: &str, version: i64, now: i64) -> Out
         .query_row(
             "SELECT project FROM custom_apps WHERE owner=?1 AND id=?2",
             params![user, id],
-            |r| r.get(0),
+            |r| r.get::<_, Option<String>>(0),
         )
-        .optional()?;
+        .optional()?
+        .flatten();
     if let Some(project) = project {
         c.execute(
             "DELETE FROM project_versions WHERE project=?1",

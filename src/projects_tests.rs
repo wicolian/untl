@@ -686,6 +686,30 @@ async fn projects_keep_owner_separation_and_workspace_caps() {
         .map(|p| p["bytes"].as_i64().unwrap())
         .sum();
     assert!(total <= 3_000_000, "owner bytes {total}");
+    // Deleting the app and its archive deletes its project too.
+    let closed = ok(
+        &f.app,
+        &alice,
+        &format!("/api/apps/{app_id}/close"),
+        json!({}),
+    )
+    .await;
+    let version = closed["version"].as_i64().unwrap_or(0);
+    ok(
+        &f.app,
+        &alice,
+        &format!("/api/apps/{app_id}/delete"),
+        json!({"version": version, "confirm": "DELETE"}),
+    )
+    .await;
+    let (code, _, _) = call(
+        &f.app,
+        &alice,
+        &format!("/api/projects/{app_project_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(code, 404);
     let bob_list = ok(&f.app, &bob, "/api/projects", Value::Null).await;
     assert_eq!(bob_list["projects"].as_array().unwrap().len(), 1);
 }
