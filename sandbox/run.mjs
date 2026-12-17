@@ -190,11 +190,12 @@ function nativeTsc(templateDir) {
   return { file: process.execPath, args: [join(templateDir, "node_modules", "typescript", "bin", "tsc")] };
 }
 
-function run(file, args, { cwd, env, timeoutMs }) {
-  return new Promise((done) => {
+function start(file, args, { cwd, env, timeoutMs }) {
+  let child;
+  const done = new Promise((finish) => {
     let output = "";
     let timedOut = false;
-    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     const keep = (chunk) => {
       output += chunk.toString("utf8");
       if (output.length > 400_000) output = output.slice(-200_000);
@@ -207,13 +208,14 @@ function run(file, args, { cwd, env, timeoutMs }) {
     }, Math.max(1, timeoutMs));
     child.on("error", (error) => {
       clearTimeout(timer);
-      done({ code: -1, output: output + String(error), timedOut });
+      finish({ code: -1, output: output + String(error), timedOut });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      done({ code: code ?? -1, output, timedOut });
+      finish({ code: code ?? -1, output, timedOut });
     });
   });
+  return { done, kill: () => child.kill("SIGKILL") };
 }
 
 function relativeTo(work, text, templateDir) {
@@ -296,10 +298,21 @@ export async function runSandbox(request, options = {}) {
     };
     const remaining = () => deadline - Date.now();
 
+    // A build runs the type check and the bundler side by side and keeps the bundle only when
+    // the type check passes, so its answer is the same as running them one after the other.
     const tsc = nativeTsc(templateDir);
-    const checked = await run(tsc.file, [...tsc.args, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"], { cwd: work, env, timeoutMs: remaining() });
+    const checking = start(tsc.file, [...tsc.args, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"], { cwd: work, env, timeoutMs: remaining() });
+    const bundling =
+      command === "build"
+        ? start(process.execPath, [join(templateDir, "node_modules", "vite", "bin", "vite.js"), "build", "--configLoader", "runner"], { cwd: work, env, timeoutMs: remaining() })
+        : null;
+    const checked = await checking.done;
     const tscOut = relativeTo(work, checked.output, templateDir);
     log += "$ tsc --noEmit\n" + (tscOut || "No type errors.\n");
+    if (checked.timedOut || checked.code !== 0) {
+      bundling?.kill();
+      await bundling?.done;
+    }
     if (checked.timedOut) return reply({ exitCode: 3, log: tail(log), error: "The type check ran out of time." });
     if (checked.code !== 0) {
       const diagnostics = parseTsc(tscOut);
@@ -308,9 +321,9 @@ export async function runSandbox(request, options = {}) {
         log: tail(log),
       });
     }
-    if (command === "typecheck") return reply({ ok: true, exitCode: 0, log: tail(log) });
+    if (!bundling) return reply({ ok: true, exitCode: 0, log: tail(log) });
 
-    const built = await run(process.execPath, [join(templateDir, "node_modules", "vite", "bin", "vite.js"), "build", "--configLoader", "runner"], { cwd: work, env, timeoutMs: remaining() });
+    const built = await bundling.done;
     const viteOut = relativeTo(work, built.output, templateDir);
     log += "\n$ vite build\n" + (viteOut || "Built.\n");
     if (built.timedOut) return reply({ exitCode: 3, log: tail(log), error: "The build ran out of time." });
