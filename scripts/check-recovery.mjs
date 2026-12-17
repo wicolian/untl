@@ -457,7 +457,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       first.every(
         (x) =>
           x.status === 400 &&
-          /A prompt of 1 to 1200 characters is required/.test(x.body?.error || ""),
+          /(Use a request of up to|A prompt of 1 to 1200 characters)/.test(x.body?.error || ""),
       ),
       "first five calls must reserve and reach validation: " + JSON.stringify(first),
     );
