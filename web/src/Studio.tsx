@@ -314,6 +314,10 @@ function BuildProgress({
   cancel: () => void;
 }) {
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.focus();
+  }, []);
   const stage =
     step === "sending"
       ? "Sending your request"
@@ -321,7 +325,7 @@ function BuildProgress({
         ? `Waiting for ${provider}`
         : "Checking the result";
   return (
-    <div className="studio-progress">
+    <div className="studio-progress" ref={box} tabIndex={-1}>
       <RefreshCw size={15} className="spin" aria-hidden="true" />
       <span className="studio-progress-text">
         <strong>{label}</strong>
@@ -831,6 +835,7 @@ export function Studio({
     [],
   );
   const input = useRef<HTMLTextAreaElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const saved = claimStoredDraft(ownerKey);
     if (!saved || reuse || seed || followUp || again) return;
@@ -1101,6 +1106,8 @@ export function Studio({
         },
         versionLabel,
       );
+      if (!draft || document.activeElement === document.body)
+        window.setTimeout(() => titleRef.current?.focus(), 0);
       edit((current) =>
         submittedRevision !== null && current === submittedRevision
           ? ""
@@ -1799,6 +1806,7 @@ export function Studio({
               <ArrowLeft size={18} />
             </button>
             <input
+              ref={titleRef}
               className="studio-title"
               maxLength={100}
               aria-label="App name"
@@ -2640,6 +2648,14 @@ export function CustomApp({
     [askNoKey, setAskNoKey] = useState(false);
   const [table, choose] = useState<number | null>(null),
     [name, rename] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusedApp = useRef<string | null>(null);
+  useEffect(() => {
+    if (!app || guest || participant || focusedApp.current === app.id) return;
+    focusedApp.current = app.id;
+    if (document.activeElement === document.body)
+      window.setTimeout(() => headingRef.current?.focus(), 0);
+  }, [app]);
   const path = participant
     ? "/api/participate/" + id
     : guest
@@ -2899,7 +2915,9 @@ export function CustomApp({
           </button>
         )}
         {guest && <img src="/mark.svg" width="22" height="22" alt="Untl" />}
-        <h1>{app.title}</h1>
+        <h1 ref={headingRef} tabIndex={-1}>
+          {app.title}
+        </h1>
         {!guest && !finished && (
           <>
             {!app.accessPlan && (

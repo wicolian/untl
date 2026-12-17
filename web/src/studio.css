@@ -238,6 +238,15 @@
   margin: 0 0 14px;
   text-align: left;
 }
+.studio-progress:focus,
+.studio-title:focus,
+.studio-head h1:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.studio-progress:focus {
+  border-radius: 10px;
+}
 .studio-progress-text {
   display: flex;
   flex-direction: column;

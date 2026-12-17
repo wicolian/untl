@@ -98,6 +98,13 @@ svg {
   outline: 2px solid var(--focus);
   outline-offset: 3px;
 }
+input[type="datetime-local"]:focus,
+input[type="datetime-local"]:focus-visible,
+input[type="datetime-local"]:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
 h1,
 h2,
 h3,
