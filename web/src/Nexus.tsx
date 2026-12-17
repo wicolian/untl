@@ -28,6 +28,14 @@ const kinds: Record<string, string> = {
 export function providerLabel(provider: string) {
   return names[provider] ?? provider;
 }
+export function formatCost(cost: number) {
+  if (!(cost > 0)) return "$0.00";
+  const digits = Math.min(12, Math.max(4, Math.ceil(-Math.log10(cost)) + 2));
+  const fixed = cost.toFixed(digits);
+  const [whole, fraction] = fixed.split(".");
+  const trimmed = fraction.replace(/0+$/, "").padEnd(2, "0");
+  return `$${whole}.${trimmed}`;
+}
 export function receiptLine(r: Receipt) {
   const head =
     r.source === "nexus"
@@ -35,7 +43,8 @@ export function receiptLine(r: Receipt) {
       : r.source === "byok"
         ? `Your ${providerLabel(r.provider)} key`
         : `Operator ${providerLabel(r.provider)} key`;
-  return `${head} → ${r.model} · ${r.tokens.toLocaleString("en-US")} tokens · ${(r.ms / 1000).toFixed(1)} s`;
+  const cost = r.costUsd != null ? ` · ${formatCost(r.costUsd)}` : "";
+  return `${head} → ${r.model} · ${r.tokens.toLocaleString("en-US")} tokens · ${(r.ms / 1000).toFixed(1)} s${cost}`;
 }
 const when = (ms: number) =>
   new Date(ms).toLocaleString(undefined, {
@@ -112,6 +121,21 @@ export default function Nexus() {
                 {data.totals.completionTokens.toLocaleString("en-US")} completion
               </span>
             </div>
+            {data.receipts.some((r) => r.costUsd != null) && (
+              <div>
+                <small>Cost</small>
+                <strong>
+                  {formatCost(
+                    data.totals.costUsd ??
+                      data.receipts.reduce(
+                        (sum, r) => sum + (r.costUsd ?? 0),
+                        0,
+                      ),
+                  )}
+                </strong>
+                <span className="nx-split">as reported by providers</span>
+              </div>
+            )}
             <div>
               <small>Models used</small>
               {data.totals.models.length ? (

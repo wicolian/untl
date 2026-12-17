@@ -37,6 +37,10 @@ pub struct Receipt {
     pub tokens: u64,
     pub ms: u64,
     pub ultrafast: bool,
+    /// Cost in USD as reported by the provider (`usage.cost`). Absent when
+    /// the provider returns no cost; never estimated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
     pub at: i64,
 }
 
@@ -45,7 +49,8 @@ pub fn ultrafast(model: &str) -> bool {
 }
 
 /// Build a receipt from the provider response. Only the response's `model`
-/// field and token usage are read; content, messages and prompts are ignored.
+/// field, token usage and `usage.cost` are read; content, messages and prompts
+/// are ignored.
 pub fn make(
     source: &str,
     provider: &str,
@@ -71,6 +76,10 @@ pub fn make(
     let tokens = usage["total_tokens"]
         .as_u64()
         .unwrap_or(prompt_tokens + completion_tokens);
+    let cost_usd = usage["cost"]
+        .as_f64()
+        .or_else(|| usage["cost"].as_str()?.trim().parse::<f64>().ok())
+        .filter(|c| c.is_finite() && *c >= 0.0);
     Receipt {
         source: source.to_string(),
         provider: provider.to_string(),
@@ -82,6 +91,7 @@ pub fn make(
         completion_tokens,
         tokens,
         ms,
+        cost_usd,
         at: crate::model::now(),
     }
 }
@@ -136,7 +146,9 @@ async fn list(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> 
                 .collect::<Vec<_>>();
             let mut models: Vec<(String, String, u64)> = Vec::new();
             let (mut tokens, mut prompt_tokens, mut completion_tokens) = (0u64, 0u64, 0u64);
+            let mut cost_usd = 0.0f64;
             for r in &receipts {
+                cost_usd += r.cost_usd.unwrap_or(0.0);
                 tokens += r.tokens;
                 prompt_tokens += r.prompt_tokens;
                 completion_tokens += r.completion_tokens;
@@ -157,6 +169,7 @@ async fn list(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> 
                     "tokens": tokens,
                     "promptTokens": prompt_tokens,
                     "completionTokens": completion_tokens,
+                    "costUsd": cost_usd,
                     "models": models
                         .into_iter()
                         .map(|(model, source, calls)| json!({"model":model,"source":source,"calls":calls}))
@@ -217,6 +230,36 @@ mod tests {
     }
 
     #[test]
+    fn cost_round_trips_and_old_receipts_still_parse() {
+        let response = json!({
+            "model": "deepseek-v4p1-flash-1214-ultrafast",
+            "usage": {"prompt_tokens": 5000, "completion_tokens": 121, "total_tokens": 5121, "cost": 0.0004}
+        });
+        let receipt = make("nexus", "nexus", "app", "auto", &response, 4300);
+        assert_eq!(receipt.cost_usd, Some(0.0004));
+        let text = serde_json::to_string(&receipt).unwrap();
+        assert!(text.contains("\"costUsd\":0.0004"));
+        let back: Receipt = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, receipt);
+
+        let old = json!({
+            "source": "nexus", "provider": "nexus", "kind": "app", "requested": "auto",
+            "model": "deepseek-v4p1-flash-1214-ultrafast", "promptTokens": 5000,
+            "completionTokens": 121, "tokens": 5121, "ms": 4300, "ultrafast": true,
+            "at": 1700000000000i64
+        });
+        let parsed: Receipt = serde_json::from_value(old).unwrap();
+        assert_eq!(parsed.cost_usd, None);
+        assert!(!serde_json::to_string(&parsed).unwrap().contains("costUsd"));
+
+        let no_cost = json!({
+            "model": "some-model",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        });
+        assert_eq!(make("byok", "openai", "app", "gpt", &no_cost, 10).cost_usd, None);
+    }
+
+    #[test]
     fn receipts_stay_newest_first_and_capped() {
         let path = std::path::PathBuf::from("target")
             .join(format!("receipts-test-{}", crate::model::token()))
@@ -252,6 +295,7 @@ mod tests {
                     tokens: 15,
                     ms: 100 + i,
                     ultrafast: i % 2 == 0,
+                    cost_usd: None,
                     at: i as i64,
                 };
                 r.at = i as i64;
