@@ -76,6 +76,9 @@
   color: var(--quiet);
 }
 .recurring-form input {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--paper);

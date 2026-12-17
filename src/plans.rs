@@ -155,6 +155,18 @@ async fn create(State(db): State<Database>, h: HeaderMap, Json(input): Json<Crea
                 "Run this job at least twice before planning the next one.",
             ));
         }
+        let active: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM job_plans
+                 WHERE owner=?1 AND cancelled IS NULL AND remaining>0
+                 AND lower(trim(title))=lower(trim(?2))",
+                params![user, &title],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if active.is_some() {
+            return Err(Error::conflict("This job already has a plan."));
+        }
         let snapshot: Value = serde_json::from_str(&snapshot)?;
         let scope = scope_of(&snapshot);
         let scope_text = scope.to_string();

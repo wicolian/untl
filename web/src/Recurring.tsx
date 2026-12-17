@@ -75,7 +75,10 @@ export default function Recurring({
       for (let i = 1; i < sorted.length; i++) {
         gap += (sorted[i].closedAt ?? 0) - (sorted[i - 1].closedAt ?? 0);
       }
-      const days = Math.max(1, Math.round(gap / (sorted.length - 1) / DAY));
+      const days = Math.min(
+        365,
+        Math.max(1, Math.round(gap / (sorted.length - 1) / DAY)),
+      );
       if (!best || sorted[sorted.length - 1].closedAt! > best.latest.closedAt!) {
         best = {
           id,
@@ -134,12 +137,13 @@ export default function Recurring({
     }
   }
 
-  async function runAgain(id: string) {
+  async function runAgain(plan: JobPlan) {
     if (busy) return;
-    setBusy("run" + id);
+    setBusy("run" + plan.id);
     setError("");
     try {
-      await again(id);
+      await act(plan.id, "advance");
+      await again(plan.appId);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -163,7 +167,7 @@ export default function Recurring({
               {plan.status === "ready"
                 ? "Ready to run"
                 : "Next " + date(plan.nextAt)}{" "}
-              · Limit {plural(plan.remaining, "run")} · {scopeText(plan.scope)}
+              · {plural(plan.remaining, "run")} left · {scopeText(plan.scope)}
             </small>
           </div>
           <span
@@ -177,7 +181,7 @@ export default function Recurring({
                 type="button"
                 className="studio-tool"
                 disabled={!!busy}
-                onClick={() => void runAgain(plan.appId)}
+                onClick={() => void runAgain(plan)}
               >
                 Run again
               </button>
