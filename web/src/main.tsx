@@ -21,24 +21,32 @@ import {
   CircleCheck,
   Database,
   FileSpreadsheet,
-  Hash,
   Hourglass,
   Layers,
   KeyRound,
-  Network,
   LayoutGrid,
-  LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Paperclip,
   Plus,
   ScanLine,
+  Settings as SettingsIcon,
   Sparkles,
+  LayoutTemplate,
   Trophy,
   UsersRound,
   Workflow as Flow,
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import {
+  AppsPage,
+  SettingsPage,
+  TemplatesPage,
+  templateByKey,
+  type SettingsSection,
+} from "./Home";
 import { clipUnits, firstGlyph } from "./text";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import type { Manifest, Run, State, Source } from "./types";
@@ -77,7 +85,6 @@ const Connections = lazy(() => import("./Connections"));
 const Standins = lazy(() => import("./Standins"));
 const AgentAccess = lazy(() => import("./AgentAccess"));
 const Slack = lazy(() => import("./Slack"));
-const CustomList = lazy(() => import("./CustomList"));
 const Studio = lazy(() =>
   import("./Studio").then((m) => ({ default: m.Studio })),
 );
@@ -270,9 +277,16 @@ function Workspace({
     key: "",
   });
   const [identity, showIdentity] = useState(false);
-  const [settings, showSettings] = useState(false);
   const [agent, showAgent] = useState(false);
-  const [slack, showSlack] = useState(false);
+  const [folded, setFolded] = useState(
+    () => localStorage.getItem("untl-sidebar-folded") === "1",
+  );
+  const toggleFolded = () => {
+    setFolded((f) => {
+      localStorage.setItem("untl-sidebar-folded", f ? "0" : "1");
+      return !f;
+    });
+  };
   const [storedPrompt, preserve] = useState("");
   const [session, changeSession] = useState<{
     key: number;
@@ -281,6 +295,9 @@ function Workspace({
     again?: AppRun;
     sales?: boolean;
     followUp?: boolean;
+    startTemplate?: string;
+    startModal?: "layout" | "source";
+    autoBuild?: boolean;
   }>({ key: 0 });
   // A sidebar visit should return to this tab's draft. New app creates a
   // separate editing session, even when the same owner starts it.
@@ -333,6 +350,47 @@ function Workspace({
     }));
     go("create");
   }
+  function openTemplate(key: string) {
+    const t = templateByKey(key);
+    if (!t && !key.startsWith("draft-") && !key.startsWith("saved-")) return;
+    if (t?.kind === "prompt") {
+      preserve(t.prompt ?? "");
+      changeSession((prev) => ({ key: prev.key + 1, autoBuild: true }));
+      go("create");
+      return;
+    }
+    if (t?.kind === "guided") {
+      go("new");
+      return;
+    }
+    changeSession((prev) => ({ key: prev.key + 1, startTemplate: key }));
+    go("create");
+  }
+  function startPrompt(text: string) {
+    if (!text.trim()) return;
+    preserve(text);
+    changeSession((prev) => ({ key: prev.key + 1, autoBuild: true }));
+    go("create");
+  }
+  function openStudioModal(which: "layout" | "source") {
+    changeSession((prev) => ({ key: prev.key + 1, startModal: which }));
+    go("create");
+  }
+  const settingsSections: Record<string, SettingsSection | undefined> = {
+    data: "connections",
+    nexus: "nexus",
+    standins: "standins",
+  };
+  const inSettings =
+    page === "data" ||
+    page === "nexus" ||
+    page === "standins" ||
+    page === "settings" ||
+    page.startsWith("settings/");
+  const settingsSection: SettingsSection | undefined = settingsSections[page] ??
+    (page.startsWith("settings/")
+      ? (page.slice(9) as SettingsSection)
+      : undefined);
   const custom = page.startsWith("app/") ? page.slice(4) : "";
   const evidenceFor = page.startsWith("evidence/") ? page.slice(9) : "";
   const report = page.startsWith("report/") ? page.slice(7) : "";
@@ -611,30 +669,6 @@ function Workspace({
       ))}
     </div>
   );
-  const heading =
-    page === "standins"
-      ? "Stand-ins"
-      : page === "data"
-        ? "Connections"
-        : page === "nexus"
-          ? "Nexus"
-          : evidenceFor && extra?.runtime !== "aws"
-            ? "Evidence and charges"
-          : page === "new"
-          ? "Guided workflows"
-          : report
-            ? "Results report"
-            : custom
-            ? "App details"
-            : page === "sources"
-              ? "Sources"
-              : page === "apps"
-                ? "Apps"
-                : room
-                  ? "App details"
-                  : page === "plan" && plan
-                    ? "Review plan"
-                    : "New app";
   const participant = page.match(assignmentRoute)?.[1];
   if (participant)
     return (
@@ -657,107 +691,83 @@ function Workspace({
           onClick={() => toggle(false)}
         />
       )}
-      <aside className={"sidebar " + (menu ? "open" : "")}>
-        <Brand />
-        <button className="u-primary add" onClick={() => studio()}>
+      <aside
+        className={
+          "sidebar" + (menu ? " open" : "") + (folded ? " folded" : "")
+        }
+      >
+        <div className="side-top">
+          <Brand />
+          <button
+            className="u-icon side-fold"
+            onClick={toggleFolded}
+            aria-label={folded ? "Expand navigation" : "Fold navigation"}
+            aria-expanded={!folded}
+            title={folded ? "Expand navigation" : "Fold navigation"}
+          >
+            {folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+          </button>
+        </div>
+        <button
+          className="u-primary add"
+          onClick={() => studio()}
+          aria-label="New app"
+          title="New app"
+        >
           <Plus size={18} />
-          New app
+          <span className="side-label">New app</span>
         </button>
         <nav>
           <button
             className={page === "apps" || custom || report || room ? "active" : ""}
             onClick={() => go("apps")}
+            title="Apps"
           >
             <LayoutGrid />
-            Apps{countLive > 0 && <span>{countLive} live</span>}
+            <span className="side-label">Apps</span>
+            {countLive > 0 && (
+              <span className="side-count">{countLive} live</span>
+            )}
           </button>
           <button
-            className={page === "data" ? "active" : ""}
-            onClick={() => go("data")}
+            className={page === "templates" ? "active" : ""}
+            onClick={() => go("templates")}
+            title="Templates"
           >
-            <Network />
-            Connections
-          </button>
-          <button
-            className={page === "nexus" ? "active" : ""}
-            onClick={() => go("nexus")}
-          >
-            <Sparkles />
-            Nexus
-          </button>
-          <button
-            onClick={() => {
-              toggle(false);
-              showSettings(true);
-            }}
-          >
-            <KeyRound />
-            Model keys{config.key && <span>BYOK</span>}
-          </button>
-          <button
-            className={page === "standins" ? "active" : ""}
-            onClick={() => go("standins")}
-          >
-            <Network /> Stand-ins
-          </button>
-          {extra?.slack && (
-            <button
-              onClick={() => {
-                toggle(false);
-                showSlack(true);
-              }}
-            >
-              <Hash />
-              Slack{extra.slack.linked && <span>Linked</span>}
-            </button>
-          )}
-          <button
-            className={page === "new" || page === "sources" ? "active" : ""}
-            onClick={() => go("new")}
-          >
-            <Flow />
-            Workflows
+            <LayoutTemplate />
+            <span className="side-label">Templates</span>
           </button>
         </nav>
         {recent.length > 0 && (
           <div className="recent">
-            <small>Recent</small>
+            <small className="side-label">Recent</small>
             {recent.slice(0, 6).map((r) => (
               <button
                 className={r.id === page ? "active" : ""}
                 key={r.id}
                 title={r.title}
+                aria-label={r.title}
                 onClick={() => go(r.id)}
               >
                 <i className={r.live ? "live" : "closed"} />
-                <span>{r.title}</span>
+                <span className="side-label">{r.title}</span>
               </button>
             ))}
           </div>
         )}
         <div className="identity">
           <span>{firstGlyph(user.name).toUpperCase()}</span>
-          <div>
+          <div className="side-label">
             {user.name}
-            {extra?.runtime === "aws" && !isDemo ? (
-              <button
-                className="u-link account-id"
-                onClick={() => showIdentity(true)}
-              >
-                Account ID
-              </button>
-            ) : (
-              <small>{isDemo ? "24-hour demo" : "Personal workspace"}</small>
-            )}
+            <small>{isDemo ? "24-hour demo" : "Personal workspace"}</small>
           </div>
           <button
-            className="u-icon"
-            disabled={!!busy}
-            onClick={() => (isDemo ? setDialog("leave") : void signOut())}
-            aria-label="Sign out"
-            title="Sign out"
+            className={"u-icon" + (inSettings ? " active" : "")}
+            onClick={() => go("settings")}
+            aria-label="Settings"
+            title="Settings"
           >
-            <LogOut size={16} />
+            <SettingsIcon size={17} />
           </button>
         </div>
       </aside>
@@ -770,9 +780,9 @@ function Workspace({
           >
             <Menu size={19} />
           </button>
-          <span>{isDemo ? "Demo workspace" : "Workspace"}</span>
-          <ChevronRight size={14} />
-          {heading}
+          <span className="u-workspace">
+            {isDemo ? "Demo workspace" : "Workspace"}
+          </span>
           <Theme />
         </header>
         <main
@@ -797,36 +807,6 @@ function Workspace({
               <h2>Agent access</h2>
               <Suspense fallback={<Loading />}>
                 <AgentAccess />
-              </Suspense>
-            </Dialog>
-          )}
-          {settings && (
-            <Dialog label="Model keys" close={() => showSettings(false)}>
-              <h2>Model keys</h2>
-              <Suspense fallback={<Loading />}>
-                <Providers
-                  current={config}
-                  enabled={!!extra?.enabled}
-                  apply={(c) => {
-                    configure(c);
-                    showSettings(false);
-                  }}
-                />
-              </Suspense>
-            </Dialog>
-          )}
-          {slack && extra && (
-            <Dialog label="Slack" close={() => showSlack(false)}>
-              <h2>Slack</h2>
-              <Suspense fallback={<Loading />}>
-                <Slack
-                  context={extra}
-                  refresh={reloadContext}
-                  connect={() => {
-                    showSlack(false);
-                    go("data");
-                  }}
-                />
               </Suspense>
             </Dialog>
           )}
@@ -857,13 +837,63 @@ function Workspace({
               </button>
             </div>
           )}
-          {page === "standins" ? (
-            <>
-              <Standins />
-              <button className="studio-tool" onClick={() => showAgent(true)}>
-                <KeyRound /> Connect an agent
-              </button>
-            </>
+          {inSettings ? (
+            <SettingsPage
+              section={settingsSection}
+              user={state.user}
+              demo={isDemo}
+              runtime={extra?.runtime}
+              hasKey={!!config.key}
+              slackLinked={extra?.slack?.linked}
+              busy={busy}
+              connections={
+                extra ? (
+                  <Connections
+                    onPreview={(id) => studio(id, undefined, true)}
+                    context={extra}
+                    onUse={(id) => studio(id)}
+                    onRefresh={reloadContext}
+                  />
+                ) : (
+                  <p>Opening connections…</p>
+                )
+              }
+              nexus={<Nexus />}
+              keys={
+                extra ? (
+                  <Providers
+                    current={config}
+                    enabled={!!extra.enabled}
+                    apply={configure}
+                  />
+                ) : (
+                  <p>Opening model keys…</p>
+                )
+              }
+              slack={
+                extra ? (
+                  <Slack
+                    context={extra}
+                    refresh={reloadContext}
+                    connect={() => go("data")}
+                  />
+                ) : (
+                  <p>Opening Slack…</p>
+                )
+              }
+              standins={
+                <>
+                  <Standins />
+                  <button className="studio-tool" onClick={() => showAgent(true)}>
+                    <KeyRound /> Connect an agent
+                  </button>
+                </>
+              }
+              onWorkflows={() => go("new")}
+              onSources={() => go("sources")}
+              onAccountId={() => showIdentity(true)}
+              onSignOut={() => (isDemo ? setDialog("leave") : void signOut())}
+            />
           ) : page === "create" ? (
             extra ? (
               <Studio
@@ -878,31 +908,26 @@ function Workspace({
                 reuse={session.reuse}
                 again={session.again}
                 config={config}
-                configure={() => showSettings(true)}
+                configure={() => go("settings/keys")}
                 initialPrompt={storedPrompt}
                 connect={(text) => {
                   preserve(text);
                   go("data");
                 }}
                 legacy={() => go("new")}
-                fresh={!recent.length}
                 applyConfig={configure}
                 launch={(a) => go("app/" + a.id)}
                 owner={state.user.email}
+                recent={recent}
+                openApp={(id) => go(id)}
+                onAllApps={() => go("apps")}
+                onAllTemplates={() => go("templates")}
+                startTemplate={session.startTemplate}
+                startModal={session.startModal}
+                autoBuild={session.autoBuild}
               />
             ) : (
               <p>Opening your workspace…</p>
-            )
-          ) : page === "data" ? (
-            extra ? (
-              <Connections
-                onPreview={(id) => studio(id, undefined, true)}
-                context={extra}
-                onUse={(id) => studio(id)}
-                onRefresh={reloadContext}
-              />
-            ) : (
-              <p>Opening connections…</p>
             )
           ) : report ? (
             <ResultsReport
@@ -972,52 +997,52 @@ function Workspace({
                 </div>
               )}
             </section>
+          ) : page === "templates" ? (
+            <TemplatesPage
+              onOpen={openTemplate}
+              onImportLayout={() => openStudioModal("layout")}
+              onImportSource={() => openStudioModal("source")}
+              skills={extra?.skills ?? []}
+              drafts={extra?.agentDrafts ?? []}
+              onOpenDraft={(id) => openTemplate("draft-" + id)}
+              refresh={reloadContext}
+            />
           ) : page === "apps" ? (
-            <section className="library">
-              <div className="u-row">
-                <h1>Apps</h1>
-                <button className="u-primary" onClick={() => studio()}>
-                  <Plus size={16} />
-                  New app
-                </button>
-              </div>
-              {extra && location.hostname !== "demo.untl.fyi" && (
-                <RetentionSettings
-                  current={extra.retentionDays ?? 0}
-                  refresh={reloadContext}
-                />
-              )}
-              {extra && extra.apps.some((a) => a.closedAt) && (
-                <ResultsSearch
-                  open={(id) => go("app/" + id)}
-                  nexusEnabled={!!extra.enabled}
-                />
-              )}
-              {extra && (
-                <Recurring
-                  apps={extra.apps}
-                  plans={extra.plans ?? []}
-                  open={(id) => go("app/" + id)}
-                  again={async (id) => {
-                    const app = await api<AppRun>("/api/apps/" + id);
-                    studio(undefined, undefined, false, false, app);
-                  }}
-                  refresh={reloadContext}
-                />
-              )}
-              {extra && (
-                <CustomList apps={extra.apps} open={(id) => go("app/" + id)} />
-              )}
-              {runs.length ? (
-                list(runs)
-              ) : extra?.apps.length ? null : (
-                <div className="zero">
-                  <Layers />
-                  <h3>Ready for your first app</h3>
-                  <p>Create an app to see it here.</p>
-                </div>
-              )}
-            </section>
+            <AppsPage
+              runs={runs}
+              apps={extra?.apps ?? []}
+              onOpen={(id) => go(id)}
+              onNew={() => studio()}
+              onStartPrompt={startPrompt}
+              tools={
+                extra ? (
+                  <>
+                    {location.hostname !== "demo.untl.fyi" && (
+                      <RetentionSettings
+                        current={extra.retentionDays ?? 0}
+                        refresh={reloadContext}
+                      />
+                    )}
+                    {extra.apps.some((a) => a.closedAt) && (
+                      <ResultsSearch
+                        open={(id) => go("app/" + id)}
+                        nexusEnabled={!!extra.enabled}
+                      />
+                    )}
+                    <Recurring
+                      apps={extra.apps}
+                      plans={extra.plans ?? []}
+                      open={(id) => go("app/" + id)}
+                      again={async (id) => {
+                        const app = await api<AppRun>("/api/apps/" + id);
+                        studio(undefined, undefined, false, false, app);
+                      }}
+                      refresh={reloadContext}
+                    />
+                  </>
+                ) : undefined
+              }
+            />
           ) : page === "plan" && plan && source ? (
             <section className="plan">
               <button className="u-link" onClick={() => go("new")}>
@@ -1171,8 +1196,6 @@ function Workspace({
             </section>
           ) : evidenceFor && extra && extra.runtime !== "aws" ? (
             <Evidence appId={evidenceFor} back={() => go("app/" + evidenceFor)} />
-          ) : page === "nexus" ? (
-            <Nexus />
           ) : (
             <section className="start">
               <div className="hero">
