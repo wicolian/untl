@@ -23,6 +23,7 @@ const kinds: Record<string, string> = {
   action: "Server action repair",
   guide: "Guide",
   adviser: "Adviser",
+  summary: "Results summary",
 };
 
 export function providerLabel(provider: string) {

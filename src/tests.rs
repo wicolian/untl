@@ -731,3 +731,75 @@ async fn owner_retention_follows_close_and_queue_retries_cannot_erase_another_ap
     ok(a, &owner, &remove(&kept), confirm).await;
     assert_eq!(call(a, &owner, &path(&kept), Value::Null).await.0, 404);
 }
+
+#[tokio::test]
+async fn summary_is_saved_with_the_app_and_hidden_from_guests() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let c = signup(a, "organizer").await;
+    let body = json!({"selection":[],"deadline":now()+60000,"html":"<!doctype html><html><title>Lunch</title><body></body></html>\n","title":"Lunch poll"});
+    let live = ok(a, &c, "/api/apps", body).await;
+    let id = live["id"].as_str().unwrap().to_owned();
+    let private = format!("/api/apps/{id}");
+    let access = format!("/api/share/{}", live["token"].as_str().unwrap());
+    // Apps launched before summaries existed still load without one.
+    assert!(ok(a, &c, &private, Value::Null).await.get("summary").is_none());
+    ok(
+        a,
+        "",
+        &access,
+        json!({"version":0,"state":{"votes":[{"choice":"Tacos","name":"Ari"},{"choice":"Salad","name":"Bea"}]}}),
+    )
+    .await;
+    let state = ok(a, &c, &private, Value::Null).await["state"].clone();
+    let tables = crate::summary::result_tables(&state);
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].fields, vec!["choice", "name"]);
+    let (brief, rows, total, capped) = crate::summary::payload("Lunch poll", &tables);
+    assert_eq!((rows, total, capped), (2, 2, false));
+    assert_eq!(brief["tables"][0]["fields"], json!(["choice", "name"]));
+    assert_eq!(brief["tables"][0]["rows"].as_array().unwrap().len(), 2);
+    // More than 200 rows are capped and the payload says so.
+    let many: Vec<Value> = (0..250).map(|i| json!({"choice": i})).collect();
+    let big = vec![crate::summary::Table {
+        name: "votes".into(),
+        fields: vec!["choice".into()],
+        rows: many,
+    }];
+    let (brief, rows, total, capped) = crate::summary::payload("Lunch poll", &big);
+    assert_eq!((rows, total, capped), (200, 250, true));
+    assert_eq!(brief["rowsCapped"], true);
+    let summary = json!({
+        "text": "Totals: 2 votes.\nWhat stands out: two choices.\nStill missing: one voter.",
+        "receipt": {"source":"nexus","provider":"nexus","kind":"summary","requested":"auto","model":"auto","promptTokens":1,"completionTokens":1,"tokens":2,"ms":10,"ultrafast":false,"at":now()},
+        "at": now(), "rows": 2, "totalRows": 2, "capped": false
+    });
+    let saved = summary.clone();
+    let ident = id.clone();
+    fx.db
+        .transact(move |conn, _| {
+            let owner: i64 = conn.query_row(
+                "SELECT owner FROM custom_apps WHERE id=?1",
+                [&ident],
+                |r| r.get(0),
+            )?;
+            crate::summary::save_summary(conn, owner, &ident, &saved)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        ok(a, &c, &private, Value::Null).await["summary"],
+        summary
+    );
+    let guest = ok(a, "", &access, Value::Null).await;
+    assert!(guest.get("summary").is_none());
+    // The summary survives a reload from disk.
+    let reopened = router(
+        Database::open(fx.path.clone()).unwrap(),
+        fx.path.with_extension("dist"),
+    );
+    assert_eq!(
+        ok(&reopened, &c, &private, Value::Null).await["summary"],
+        summary
+    );
+}

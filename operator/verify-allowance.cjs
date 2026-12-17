@@ -199,6 +199,12 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   assert.equal(guide.status, 404);
   assert.equal(await counters(), beforeGuide + 1);
   assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
+  // A results summary is a Nexus call too: it reserves a slot and gets the key.
+  const beforeSummary = await counters();
+  const summary = await demoB("apps/" + "0".repeat(64) + "/summary", {});
+  assert.equal(summary.status, 404);
+  assert.equal(await counters(), beforeSummary + 1);
+  assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
   // At 149 calls, two simultaneous demo calls can only spend the last one.
   await db.send(
     new PutItemCommand({
