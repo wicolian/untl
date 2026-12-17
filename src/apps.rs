@@ -1,4 +1,5 @@
 mod rehearsal;
+pub(crate) mod retention;
 // New cloud apps execute server actions in AWS. Existing local apps retain their original grants.
 use crate::{
     api::{Error, Outcome, owner},
@@ -20,6 +21,7 @@ type Reply = Outcome<Json<Value>>;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
     rehearsal::init(conn)?;
+    retention::init(conn)?;
     crate::assignments::init(conn)?;
     crate::sheets::init(conn)?;
     crate::agent::init(conn)?;
@@ -51,6 +53,7 @@ pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
 pub fn routes() -> Router<Database> {
     Router::new()
         .merge(rehearsal::routes())
+        .merge(retention::routes())
         .merge(crate::assignments::routes())
         .merge(crate::sheets::routes())
         .route("/api/context", get(workspace))
@@ -77,11 +80,12 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
         let user = owner(conn, &h)?;
         let mut context = context::read(conn, user)?;
         let mut q = conn.prepare(
-            "SELECT id,title,created,deadline,closed,version FROM custom_apps
-         WHERE owner=?1 ORDER BY created DESC",
+            "SELECT a.id,a.title,a.created,a.deadline,a.closed,a.version,a.closed+r.days*86400000
+         FROM custom_apps a LEFT JOIN app_retention r ON a.id=r.app
+         WHERE a.owner=?1 ORDER BY a.created DESC",
         )?;
         let apps = q
-            .query_map([user], summary)?
+            .query_map([user], |r|{let mut app=summary(r)?;app["deleteAfter"]=json!(r.get::<_,Option<i64>>(6)?);Ok(app)})?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut saved = conn
             .prepare("SELECT id,title,created FROM skills WHERE owner=? ORDER BY created DESC")?;
@@ -97,6 +101,7 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
         context["products"] = crate::products::list(conn,user)?;
         context["skills"] = Value::Array(skills);
         context["apps"] = Value::Array(apps);
+        context["retentionDays"]=json!(retention::policy(conn,user)?);
         context["guidance"]=json!(crate::guide::enabled());
         context["enabled"] = json!(crate::engine::enabled());
         context["runtime"] = json!(if crate::cloud::origin().is_some() {
@@ -167,6 +172,8 @@ async fn generate(
 pub struct Launch {
     #[serde(default)]
     pub checks: Option<Vec<String>>,
+    #[serde(default, rename = "retentionDays")]
+    pub retention_days: Option<i64>,
     #[serde(default, rename = "accessPlan")]
     pub access_plan: Option<Value>,
     #[serde(default, rename = "embedOrigin")]
@@ -201,7 +208,7 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
             "Server actions, checked launches and assigned access require a configured cloud runtime.",
         ));
     }
-    let (mut launch, versions, input, evidence) = db
+    let (mut launch, versions, input, evidence, period) = db
         .transact(move |conn, now| {
             let prepared = rehearsal::prepare(conn, user, now, &input)?;
             let evidence = input
@@ -209,7 +216,13 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
                 .as_ref()
                 .map(|ids| prepared.approve(conn, user, now, ids))
                 .transpose()?;
-            Ok((prepared.app, prepared.versions, input, evidence))
+            Ok((
+                prepared.app,
+                prepared.versions,
+                input,
+                evidence,
+                retention::policy(conn, user)?,
+            ))
         })
         .await?;
     let access_plan = input.access_plan;
@@ -245,6 +258,8 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
        "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,access,state) VALUES(?,?,?,?,?,?,?,?,?)",
        params![id,user,launch["title"].as_str(),launch["html"].as_str(),snap.to_string(),launch["createdAt"].as_i64(),input.deadline,launch["token"].as_str(),initial.to_string()]
       )?;
+      if period!=retention::policy(conn,user)? {return Err(Error::conflict("Archive settings changed. Review the retention period before launching."))}
+      retention::capture(conn,user,&id)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;
       }
@@ -281,6 +296,8 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     value["links"] = snapshot["links"].take();
     value["state"] = serde_json::from_str(&r.get::<_, String>(8)?)?;
     if user.is_some() {
+        value["retentionDays"] = json!(retention::days(conn, key)?);
+        value["deleteAfter"] = json!(retention::due(conn, key)?);
         if snapshot["verification"].is_object() {
             value["verification"] = snapshot["verification"].take();
         }

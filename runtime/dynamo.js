@@ -62,6 +62,22 @@ function dynamo(TableName) {
       return record(result.Attributes);
     },
 
+    async purge(app) {
+      // Keep only expiry and revision metadata for retry safety until TTL.
+      await client.send(new UpdateItemCommand({
+        TableName, Key: key(app.id),
+        ConditionExpression: 'attribute_exists(#closed) AND #v=:version AND #deadline=:deadline',
+        UpdateExpression: 'SET #state=:empty REMOVE #snapshot, #grant',
+        ExpressionAttributeNames: {
+          '#closed':'closedAt', '#v':'version', '#deadline':'deadline',
+          '#state':'state', '#snapshot':'snapshot', '#grant':'grant',
+        },
+        ExpressionAttributeValues: marshall({
+          ':version': app.version, ':deadline':app.deadline, ':empty':'{}',
+        }),
+      }));
+    },
+
     async save(app, state, now) {
       try {
         await client.send(new UpdateItemCommand({

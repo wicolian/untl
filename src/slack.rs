@@ -457,6 +457,7 @@ async fn build(
         user,
         apps::Launch {
             checks: None,
+            retention_days: None,
             access_plan: None,
             embed_origin: None,
             custom_domain: false,

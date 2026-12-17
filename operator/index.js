@@ -78,7 +78,7 @@ async function load(scope) {
     }),
   };
 }
-async function save(scope, prior, bytes, expiry, lookups, retirement) {
+async function save(scope, prior, bytes, expiry, lookups, retirement, archive) {
   if (bytes.length > 32000000) return false;
   const packed = gzipSync(bytes, { level: 3 }),
     rev = { S: nonce() },
@@ -125,6 +125,16 @@ async function save(scope, prior, bytes, expiry, lookups, retirement) {
   // No successful launch can lose its cleanup job between two independent writes.
   if (retirement) {
     const job = queueItem(scope, retirement.id, retirement.deadline);
+    changes.push({ Put: { TableName: queue, Item: job } });
+  }
+  if (archive) {
+    const job = queueItem(
+      scope,
+      archive.id,
+      archive.deadline,
+      archive.deadline,
+      true,
+    );
     changes.push({ Put: { TableName: queue, Item: job } });
   }
   await db.send(new TransactWriteItemsCommand({ TransactItems: changes }));
@@ -174,12 +184,13 @@ function invoke(dir, request, mode = "--invoke") {
 }
 const queue = process.env.UNTL_RETIREMENTS;
 const minuteKey = (ms) => String(ms).padStart(16, "0");
-function queueItem(scope, id, deadline, at = deadline) {
+function queueItem(scope, id, deadline, at = deadline, archive = false) {
   if (!queue || !valid(id) || !Number.isSafeInteger(deadline))
     throw Error("Invalid closeout");
   return {
     bucket: { S: "pending" },
-    due: { S: minuteKey(at) + ":" + id },
+    due: { S: minuteKey(at) + ":" + id + (archive ? ":archive" : "") },
+    ...(archive ? { archive: { BOOL: true } } : {}),
     scope: { S: scope },
     app: { S: id },
     deadline: { N: String(deadline) },
@@ -205,13 +216,25 @@ async function finish(job, license) {
     });
     if (bytes)
       await writeFile(path.join(dir, "account.db"), bytes, { mode: 0o600 });
-    const closed = await invoke(dir, { id, deadline, discard }, "--retire");
+    const closed = await invoke(
+      dir,
+      { id, deadline, discard, archive: job.archive?.BOOL === true },
+      "--retire",
+    );
     if (!closed.retired) throw Error("Retirement failed");
     if (!discard) {
       const changed = await readFile(path.join(dir, "account.db"));
       if (
         !bytes.equals(changed) &&
-        !(await save(scope, meta, changed, Number(meta.purgeAt?.N || 0), []))
+        !(await save(
+          scope,
+          meta,
+          changed,
+          Number(meta.purgeAt?.N || 0),
+          [],
+          null,
+          closed.archive,
+        ))
       )
         throw Error("Archive exceeds workspace size");
     }
@@ -259,6 +282,7 @@ async function sweep(context) {
         job.app.S,
         Number(job.deadline.N),
         Date.now() + 120000,
+        job.archive?.BOOL === true,
       );
       try {
         await db.send(
@@ -464,7 +488,15 @@ async function route(event) {
     }
     if (
       !bytes?.equals(changed) &&
-      !(await save(scope, meta, changed, expires, lookups, response.retirement))
+      !(await save(
+        scope,
+        meta,
+        changed,
+        expires,
+        lookups,
+        response.retirement,
+        response.archive,
+      ))
     )
       return error(
         413,

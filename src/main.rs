@@ -41,6 +41,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     tokio::spawn(database.clone().sweep());
     tokio::spawn(cloud::reclaim(database.clone()));
+    tokio::spawn(apps::retention::sweep(database.clone()));
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(listener, api::router(database, "web/dist".into())).await?;
     Ok(())

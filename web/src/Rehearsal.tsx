@@ -21,6 +21,7 @@ import type { AccessPlan } from "./Assignments";
 import "./rehearsal.css";
 
 export type Candidate = {
+  retentionDays?: number;
   title: string;
   server: string;
   html: string;

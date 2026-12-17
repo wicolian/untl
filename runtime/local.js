@@ -18,6 +18,10 @@ function memoryStore() {
       apps.set(id, app);
       return app;
     },
+    purge(app) {
+      if (app.closedAt === null) throw Error('Live app');
+      apps.set(app.id, { ...app, state: '{}' });
+    },
     save(app, state, now) {
       const current = apps.get(app.id);
       if (!current || current.grant !== app.grant || current.closedAt !== null ||

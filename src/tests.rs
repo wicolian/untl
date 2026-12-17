@@ -626,3 +626,108 @@ async fn an_account_id_is_stable_and_only_the_signed_in_recipient_can_submit() {
     let app = router(reopened, f.path.with_extension("dist"));
     assert_eq!(ok(&app, &a, identity, Value::Null).await, first);
 }
+
+#[tokio::test]
+async fn owner_retention_follows_close_and_queue_retries_cannot_erase_another_app() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let owner = signup(a, "organizer").await;
+    let other = signup(a, "viewer").await;
+    let seed = json!({"title":"Review","html":"<!doctype html><html><body>Review</body></html>","selection":[],"deadline":now()+60000});
+    let kept = ok(a, &owner, "/api/apps", seed.clone()).await;
+    let settings = "/api/retention";
+    ok(a, &owner, settings, json!({"days":7,"previous":0})).await;
+    assert_eq!(
+        call(a, &owner, settings, json!({"days":1,"previous":0}))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(
+        ok(a, &other, "/api/context", Value::Null).await["retentionDays"],
+        0
+    );
+    let new = ok(a, &owner, "/api/apps", seed).await;
+    ok(a, &owner, settings, json!({"days":0,"previous":7})).await;
+    let path = |app: &Value| format!("/api/apps/{}", app["id"].as_str().unwrap());
+    let remove = |app: &Value| format!("{}/delete", path(app));
+    let confirm = json!({"version":0,"confirm":"DELETE"});
+    assert_eq!(call(a, &owner, &remove(&new), confirm.clone()).await.0, 409);
+    for app in [&kept, &new] {
+        let closed = ok(a, &owner, &format!("{}/close", path(app)), json!({})).await;
+        if app == &kept {
+            assert!(closed["deleteAfter"].is_null())
+        } else {
+            assert_eq!(
+                closed["deleteAfter"],
+                closed["closedAt"].as_i64().unwrap() + 7 * 86400000
+            )
+        }
+    }
+    assert_eq!(call(a, &other, &remove(&new), confirm.clone()).await.0, 404);
+    assert_eq!(
+        call(
+            a,
+            &owner,
+            &remove(&new),
+            json!({"confirm":"DELETE","version":4})
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(
+        call(
+            a,
+            &owner,
+            &remove(&new),
+            json!({"confirm":"no","version":0})
+        )
+        .await
+        .0,
+        400
+    );
+    let id = new["id"].as_str().unwrap().to_owned();
+    let job = crate::apps::retention::next(&fx.db).await.unwrap().unwrap();
+    assert_eq!(job["id"], id);
+    assert!(
+        crate::apps::retention::next(&fx.db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        crate::apps::retention::scheduled(&fx.db, id.clone(), job["deadline"].as_i64().unwrap())
+            .await
+            .is_err()
+    );
+    let changed = id.clone();
+    let at = fx
+        .db
+        .transact(move |c, now| {
+            c.execute(
+                "UPDATE custom_apps SET closed=?1 WHERE id=?2",
+                rusqlite::params![now - 7 * 86400000 - 1, changed],
+            )?;
+            Ok(now - 1)
+        })
+        .await
+        .unwrap();
+    assert!(
+        crate::apps::retention::scheduled(&fx.db, id.clone(), at - 1)
+            .await
+            .is_err()
+    );
+    for _ in 0..2 {
+        crate::apps::retention::scheduled(&fx.db, id.clone(), at)
+            .await
+            .unwrap();
+    }
+    assert_eq!(call(a, &owner, &path(&new), Value::Null).await.0, 404);
+    assert_eq!(
+        ok(a, &owner, &path(&kept), Value::Null).await["title"],
+        "Review"
+    );
+    ok(a, &owner, &remove(&kept), confirm).await;
+    assert_eq!(call(a, &owner, &path(&kept), Value::Null).await.0, 404);
+}

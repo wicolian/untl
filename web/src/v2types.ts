@@ -61,6 +61,8 @@ export type Sketch = {
   server?: string;
 };
 export type AppSummary = {
+  deleteAfter?: number | null;
+  retentionDays?: number;
   id: string;
   title: string;
   createdAt: number;
@@ -106,6 +108,7 @@ export type SlackStatus = {
 };
 export type SlackPairing = { code: string; expiresAt: number };
 export type WorkspaceData = ContextData & {
+  retentionDays?: number;
   apps: AppSummary[];
   guidance?: boolean;
   enabled: boolean;
