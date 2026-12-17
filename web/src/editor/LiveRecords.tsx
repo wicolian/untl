@@ -354,7 +354,9 @@ export function LiveRecords({
           </div>
         </section>
       )}
-      {finished && !app.accessPlan && (
+      {finished &&
+        !app.accessPlan &&
+        (tables.length > 0 || !!app.destinations?.length || app.version > 0) && (
         <div className="studio-archive">
           {tables.map((t, i) => (
             <div className="u-row" key={i}>
@@ -380,10 +382,7 @@ export function LiveRecords({
       {finished && <Decision app={app} />}
       {finished && again && (
         <p className="studio-note">
-          Run again starts a new app with the same code.{" "}
-          <button className="u-link" onClick={() => again(app)}>
-            Run again
-          </button>
+          Run again starts a new app with the same code.
         </p>
       )}
       {finished && back && (
