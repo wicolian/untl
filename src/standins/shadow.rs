@@ -227,6 +227,7 @@ fn report(conn: &Connection, user: i64, id: &str) -> Outcome<Value> {
             "reviewed": 0,
             "matched": 0,
             "misses": 0,
+            "corrected": 0,
             "unreviewed": 0,
             "outcomes": 0,
             "modelCalls": 0,

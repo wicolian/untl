@@ -115,8 +115,7 @@ export default function StandinShadow({
                   {r.rule.sample} reviewed runs, {when(r.rule.createdAt)}.
                   Model calls before: {r.rule.modelCallsBefore}; after:{" "}
                   {r.rule.modelCallsAfter} across {r.rule.eventsAfter}{" "}
-                  {r.rule.eventsAfter === 1 ? "run" : "runs"}. Replays without
-                  a model call. Outcome fingerprint{" "}
+                  {r.rule.eventsAfter === 1 ? "run" : "runs"}. A worker can replay it without a model call. Outcome fingerprint{" "}
                   <code>{r.rule.outcomeDigest.slice(0, 12)}…</code>
                 </p>
               ) : r.provable ? (
