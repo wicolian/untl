@@ -158,9 +158,11 @@ async function serve(root, file) {
   };
 }
 
-function ownerResult(app) {
+function ownerResult(app, withSaves = false) {
   const { state, version, closedAt, deadline } = app;
-  return { state: JSON.parse(state), version, closedAt, deadline };
+  return { state: JSON.parse(state), version, closedAt, deadline,
+    ...(withSaves && app.firstSave ? { firstSave: app.firstSave } : {}),
+    ...(withSaves && app.lastSave ? { lastSave: app.lastSave } : {}) };
 }
 
 function privateState(app, now) {
@@ -217,7 +219,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       for (const slot of archive.assignments) slot.epoch++;
     }
     const state = encodeState(archive, app.snapshot);
-    check(await store.save(app, state, clock()), 409, conflict);
+    check(await store.save(app, state, clock(), false, false), 409, conflict);
     return { active: archive.domain.active };
   }
 
@@ -273,7 +275,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (event.op === 'close' && app.closedAt === null) {
       app = await store.close(app.id, Math.min(clock(), app.deadline));
     }
-    return ownerResult(app);
+    return ownerResult(app, event.withSaves === true);
   }
 
   async function access(app, event) {
@@ -311,7 +313,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const state = encodeState(archive, app.snapshot);
     const commitTime = clock();
     check(slot.revoked || slot.deadline > commitTime, 410, 'This assignment has ended.');
-    if (!await store.save(app, state, commitTime)) {
+    if (!await store.save(app, state, commitTime, false, false)) {
       privateState(await store.read(app.id), clock());
       throw new Failure(409, conflict);
     }

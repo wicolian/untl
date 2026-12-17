@@ -12,6 +12,8 @@ const ENDPOINT: &str = "https://api.fireworks.ai/inference/v1/chat/completions";
 pub const NEXUS_ENDPOINT: &str = ENDPOINT;
 const PLACEHOLDER_SOURCE_ID: &str = "active";
 pub const BUSY: &str = "Nexus is busy. Try again in a moment.";
+const LOCAL_LIMIT: &str =
+    "Nexus Auto has reached this server's limit. Saved skills and templates still work without a model call.";
 const RETRY_WAIT: Duration = Duration::from_millis(800);
 
 /// Why a Nexus Auto call did not return a successful reply.
@@ -245,9 +247,7 @@ pub fn reserve() -> Outcome<String> {
     };
     let _ = limit();
     if !claim(&PLAN_BUDGET) {
-        return Err(Error::bad(
-            "The planning budget for this server is exhausted.",
-        ));
+        return Err(Error::limit(LOCAL_LIMIT, "nexus_limit_local"));
     }
     Ok(key)
 }
@@ -391,6 +391,19 @@ mod tests {
         assert!(matches!(busy, Err(Failure::Busy)));
         assert_eq!(hits.load(Ordering::SeqCst), 2);
         assert_eq!(BUSY, "Nexus is busy. Try again in a moment.");
+    }
+
+    #[tokio::test]
+    async fn local_nexus_limit_sends_a_code_for_next_steps() {
+        let response =
+            axum::response::IntoResponse::into_response(Error::limit(LOCAL_LIMIT, "nexus_limit_local"));
+        assert_eq!(response.status().as_u16(), 429);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["code"], "nexus_limit_local");
+        assert_eq!(json["error"], LOCAL_LIMIT);
     }
 
     #[test]

@@ -83,6 +83,11 @@ import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
 import { oversizedTables } from "./report";
+import {
+  plainFieldName,
+  plainTableName,
+  readableTables,
+} from "./readable";
 import RunAgainNote from "./RunAgainNote";
 import { reusePlan, reuseSelection } from "./reuse";
 import type {
@@ -100,6 +105,7 @@ import type {
 } from "./v2types";
 import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
+import { readyMade } from "./skills/readyMade";
 import cleanup from "./starters/cleanup.html?raw";
 import cleanupServer from "./starters/cleanup-server.js?raw";
 import booking from "./starters/booking.html?raw";
@@ -1588,6 +1594,52 @@ export function Studio({
               <span>Review, check-in and awards</span>
             </button>
           </div>
+          <section className="studio-saved">
+            <h3>Ready-made apps</h3>
+            <div className="u-row">
+              <span className="studio-note">
+                Eight ready-made jobs with fictional sample data. Open one with
+                no model call.
+              </span>
+            </div>
+            <div className="starters">
+              {readyMade.map((s) => (
+                <button
+                  key={s.title}
+                  disabled={!!busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    work("Opening ready-made app…");
+                    fail("");
+                    try {
+                      const html = await s.load();
+                      acceptSnapshot(preview(context, selection), selection);
+                      start(
+                        {
+                          title: s.title,
+                          html,
+                          model: "Ready-made skill",
+                          tokens: 0,
+                        },
+                        "Ready-made skill",
+                      );
+                    } catch (e) {
+                      fail(
+                        (e as Error)?.message ||
+                          "Could not open this ready-made app. Try again.",
+                      );
+                    } finally {
+                      work("");
+                    }
+                  }}
+                >
+                  <s.icon size={20} />
+                  <strong>{s.title}</strong>
+                  <span>{s.detail}</span>
+                </button>
+              ))}
+            </div>
+          </section>
           {context.skills.length > 0 && (
             <section className="studio-saved">
               <h3>My skills</h3>
@@ -2795,6 +2847,12 @@ export function CustomApp({
       </div>
     );
   const tables = resultTables(app.state);
+  const tableNames = tables.map((table) =>
+    plainTableName(
+      table.name,
+      tables.map((item) => item.name),
+    ),
+  );
   const origin = (app.guestOrigin || location.origin).replace(/\/+$/, "");
   const url = origin + "/a/" + token;
   const external = origin !== location.origin;
@@ -3079,12 +3137,12 @@ export function CustomApp({
               {tables.map((t, i) => (
                 <div className="u-row" key={i}>
                   <span>
-                    {t.name} · {plural(t.rows.length, "row")}
+                    {tableNames[i]} · {plural(t.rows.length, "row")}
                   </span>
                   <button
                     className="u-link"
                     onClick={() => {
-                      rename(clipUnits(app.title + " " + t.name, 100));
+                      rename(clipUnits(app.title + " " + tableNames[i], 100));
                       choose(i);
                     }}
                   >
@@ -3260,7 +3318,10 @@ export function CustomApp({
             />
           </label>
           <p className="studio-note">
-            Fields: {Object.keys(tables[table].rows[0]).join(", ")}
+            Fields:{" "}
+            {Object.keys(tables[table].rows[0])
+              .map(plainFieldName)
+              .join(", ")}
           </p>
           {error && <p role="alert">{error}</p>}
           <div className="studio-footer">
@@ -3339,7 +3400,12 @@ function Delivery({
     .map((t) => ({ ...t, path: resultPath(app.state, t.rows) }))
     .filter((t) => t.path);
   if (!tables.length) return null;
+  const rawNames = tables.map((table) => table.name);
+  const readable = readableTables(tables);
   const current = chosen === null ? null : tables[chosen];
+  const readableCurrent = current
+    ? readable.find((table) => table.rawName === current.name)
+    : undefined;
   const close = () => {
     if (!busy) choose(null);
   };
@@ -3375,7 +3441,8 @@ function Delivery({
         return (
           <div className="u-row" key={i}>
             <span>
-              {t.name} · {plural(t.rows.length, "row")}
+              {plainTableName(t.name, rawNames)} ·{" "}
+              {plural(t.rows.length, "row")}
             </span>
             {status ? (
               <span role="status">
@@ -3408,9 +3475,10 @@ function Delivery({
       {current && (
         <Modal title={"Send to " + target.name + "?"} close={close}>
           <p>
-            Choose the fields to send from {current.name}. Your product receives
-            the selected rows, app name, app ID and approval time on the next
-            sync. This cannot be undone.
+            Choose the fields to send from{" "}
+            {plainTableName(current.name, rawNames)}. Your product receives the
+            selected rows, app name, app ID and approval time on the next sync.
+            This cannot be undone.
           </p>
           <div className="delivery-fields">
             {Object.keys(current.rows[0]).map((k) => (
@@ -3427,7 +3495,7 @@ function Delivery({
                     )
                   }
                 />
-                {k}
+                {plainFieldName(k)}
               </label>
             ))}
           </div>
@@ -3437,7 +3505,7 @@ function Delivery({
                 <thead>
                   <tr>
                     {fields.map((f) => (
-                      <th key={f}>{f}</th>
+                      <th key={f}>{plainFieldName(f)}</th>
                     ))}
                   </tr>
                 </thead>
@@ -3445,7 +3513,11 @@ function Delivery({
                   {current.rows.map((row, i) => (
                     <tr key={i}>
                       {fields.map((f) => (
-                        <td key={f}>{String(row[f] ?? "")}</td>
+                        <td key={f}>
+                          {String(
+                            readableCurrent?.rows[i]?.[f] ?? row[f] ?? "",
+                          )}
+                        </td>
                       ))}
                     </tr>
                   ))}

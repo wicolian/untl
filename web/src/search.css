@@ -1,7 +1,7 @@
 .search-panel {
   display: grid;
   gap: 10px;
-  margin: 0 0 18px;
+  margin: 20px 0 18px;
 }
 .search-box {
   display: flex;

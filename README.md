@@ -1,6 +1,6 @@
 # Untl
 
-Untl is a tool for teams to describe a temporary web app, attach only the records it needs, try it, launch it with an end time, share one link and save the results. For operations, HR and field leads and the people who open the link.
+Untl is a tool for teams to describe a temporary web app, attach only the records it needs, try it, launch it with an end time, share one link and save the results. For operations, HR and field leads, and the people who open the link.
 
 [Studio](https://app.untl.fyi/) · [24-hour demo](https://demo.untl.fyi/) · [Product site](https://untl.fyi/) · [Guides](docs/guides.md) · [Nexus details](docs/nexus.md) · [Security and limits](docs/security.md) · [Run locally](docs/run-locally.md) · [Agents](docs/agents.md) · [Disclosure](docs/disclosure.md)
 
@@ -8,14 +8,16 @@ Untl is a tool for teams to describe a temporary web app, attach only the record
 
 ## Try it in 60 seconds
 
-Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup; the random workspace expires after 24 hours.
+Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup; the workspace expires after 24 hours.
+
+To see a finished app with no model call, open any of the eight **Ready-made apps** on the New app page, such as **Team poll** or **Equipment loan**. To watch Nexus build one:
 
 1. Under **New app**, choose **Nexus Auto** and type “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Choose **Generate app**.
 2. Watch the real stage and elapsed seconds; **Cancel** keeps the prompt. Read the receipt: `Nexus Auto → deepseek-v4p1-flash-1214-ultrafast · 5,121 tokens · 4.3 s`. **Nexus** screen lists receipts and totals.
 3. Choose **Launch**, set an end time, confirm, then **Copy link**.
 4. Open the link, save a goal or answer, and see **Saved**.
-5. Choose **Close app**, or wait for the deadline. The participant link shows **This app has closed**.
-6. Keep the result: **Use as a source**, **Save skill**, **Results report** (print, PDF or CSV), or **Run again**.
+5. Choose **Close app**, or wait for the deadline. A new visit to the link shows **This link has closed**.
+6. Keep the result: **Use as a source**, **Save skill**, **Results report** (an at-a-glance count, tables with plain names, print, PDF or CSV), or **Run again**.
 
 Demo data is synthetic. Model calls are real and count against the allowance; at a limit, saved skills, templates and Model keys still work.
 
@@ -31,6 +33,10 @@ By default Nexus Auto picks the model. Receipts show source, model, prompt and c
 | Summarize results | Title, fields, up to 200 result rows. | Same fields. Kind Results summary, saved with app. |
 | Ask about these results | Question up to 300 characters, up to 200 rows. | Same fields. Kind Results question, saved with app. |
 | Search past results, Ask about these | Query, optional question and top matching closed-app rows, up to 200. | Same fields. Kind Search answer; names apps used. |
+
+If Nexus returns an app that cannot run, Untl tells it exactly what was wrong and asks once more. Both tries count as one use and the receipt adds them up.
+
+We measure this. On 72 test runs (24 prompts plus 12 unseen ones, normal and hosted), the current instructions made an app that passed every browser check 56 times, against 44 with the old ones. Median time was 3.8 to 4.9 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
 
 ## How it fits together
 
