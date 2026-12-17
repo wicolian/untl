@@ -105,6 +105,9 @@
   color: var(--body);
   font-size: 13px;
 }
+.studio-modal > p {
+  margin: 8px 0;
+}
 .provider-config .provider-caption {
   display: flex;
   align-items: center;
@@ -306,7 +309,7 @@
   border-top: 1px solid var(--line);
   padding-top: 10px;
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .studio-summary-text p {
   font-size: 13px;
@@ -320,6 +323,7 @@
 }
 .studio-summary-receipt {
   font-variant-numeric: tabular-nums;
+  margin-top: 2px;
 }
 .studio-ask {
   border-top: 1px solid var(--line);
@@ -535,13 +539,17 @@
     min-width: 60px;
   }
   .studio-controls {
-    gap: 6px;
+    gap: 4px;
   }
   .studio-controls button,
   .studio-tool {
     padding: 7px;
     font-size: 12px;
     min-height: 40px;
+  }
+  .studio-controls button {
+    gap: 4px;
+    padding: 6px;
   }
   .studio .tools .studio-attach,
   .studio .tools .studio-provider {
@@ -556,7 +564,8 @@
   .studio .tools .send {
     margin-left: auto;
   }
-  .studio-controls button:last-child {
+  .studio-controls button:last-child,
+  .studio-controls .studio-tool:has(+ [aria-label="Download skill JSON"]) {
     margin-left: 0;
   }
   .studio-footer {
@@ -725,6 +734,9 @@
 
 .starter-prompts {
   margin: 22px 0 8px;
+}
+.starter-prompts + .u-row {
+  margin-top: 20px;
 }
 .starter-prompts h3 {
   font-size: 13px;
