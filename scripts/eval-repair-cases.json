@@ -1,0 +1,416 @@
+{
+  "description": "Twelve broken generated apps for the repair evaluation, plus six extra breaks kept unseen while the repair instructions were improved.",
+  "cases": [
+    {
+      "id": "c01",
+      "set": "first12",
+      "app": "p01",
+      "source": "docs/eval/generator-after.json",
+      "break": "script error on load",
+      "fault": "ReferenceError near line 1 of the document: missingHelper is not defined. Inspect and fix the failing script.",
+      "transforms": [
+        {
+          "find": "</body>",
+          "replace": "<script>missingHelper();</script>\n</body>"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "jsError"
+      },
+      "features": [
+        "Where should we eat lunch?",
+        "Cast vote",
+        "Reset poll"
+      ]
+    },
+    {
+      "id": "c02",
+      "set": "first12",
+      "app": "p02",
+      "source": "docs/eval/generator-after.json",
+      "break": "choice handler returns early (not saved)",
+      "fault": "Picking an option does not save my vote. The counts do not change and a reload loses it. Fix the app without removing any features.",
+      "transforms": [
+        {
+          "find": "function onPick(opt) {",
+          "replace": "function onPick(opt) { return;"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "stateSaved"
+      },
+      "features": [
+        "Weekly Team Meeting",
+        "Monday 10am",
+        "Wednesday 2pm",
+        "Friday 4pm"
+      ]
+    },
+    {
+      "id": "c03",
+      "set": "first12",
+      "app": "p03",
+      "source": "docs/eval/generator-after.json",
+      "break": "save loses a field",
+      "fault": "After I sign up, the email address is missing from the saved entry and the list. Keep the email when saving.",
+      "transforms": [
+        {
+          "find": "email: email.slice(0, 120),",
+          "replace": "email: '',"
+        }
+      ],
+      "target": {
+        "kind": "savedMatchesOriginal"
+      },
+      "features": [
+        "Beach Cleanup Volunteer Sign-Up",
+        "Add me to the list",
+        "Signed up"
+      ]
+    },
+    {
+      "id": "c04",
+      "set": "first12",
+      "app": "p07",
+      "source": "docs/eval/generator-after.json",
+      "break": "wrong total",
+      "fault": "The total is wrong: it subtracts the tip instead of adding it. Fix the calculation.",
+      "transforms": [
+        {
+          "find": "var total = bill + tip;",
+          "replace": "var total = bill - tip;"
+        }
+      ],
+      "target": {
+        "kind": "savedMatchesOriginal"
+      },
+      "features": [
+        "Tip Splitter",
+        "Save calculation",
+        "Per person",
+        "Result"
+      ]
+    },
+    {
+      "id": "c05",
+      "set": "first12",
+      "app": "p05",
+      "source": "docs/eval/generator-after.json",
+      "break": "sideways overflow at 390",
+      "fault": "On a 390 px phone the page scrolls sideways. Make the layout fit the screen width without removing any features.",
+      "transforms": [
+        {
+          "find": "</body>",
+          "replace": "<style>html,body{min-width:900px!important}</style>\n</body>"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "overflow"
+      },
+      "features": [
+        "Two-Day Camping Checklist",
+        "Add item",
+        "Reset all checks"
+      ]
+    },
+    {
+      "id": "c06",
+      "set": "first12",
+      "app": "p16",
+      "source": "docs/eval/generator-after.json",
+      "break": "missing state after reload",
+      "fault": "After I guess a number and reload, the game starts again with no attempts or history. Show the saved progress after reload.",
+      "transforms": [
+        {
+          "find": "function readState(){",
+          "replace": "function readState(){ return { secret: randSecret(), attempts: 0, best: 0, wins: 0, lo: 1, hi: 100, solved: false, history: [] };"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "stateRestored"
+      },
+      "features": [
+        "Guess the Number",
+        "Guess",
+        "New game",
+        "History"
+      ]
+    },
+    {
+      "id": "c07",
+      "set": "first12",
+      "app": "p14",
+      "source": "docs/eval/generator-after.json",
+      "break": "save never called",
+      "fault": "After I add an expense the list updates but nothing is saved, and a reload loses it. Save every change.",
+      "transforms": [
+        {
+          "find": "window.untl.save(next)",
+          "replace": "Promise.resolve(next)"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "stateSaved"
+      },
+      "features": [
+        "Expense Tracker",
+        "Add",
+        "Category"
+      ]
+    },
+    {
+      "id": "c08",
+      "set": "first12",
+      "app": "p12",
+      "source": "docs/eval/generator-after.json",
+      "break": "runtime error on main action",
+      "fault": "Clicking Reserve room shows an error: TypeError: Cannot read properties of null (reading 'focus'). Fix the failing script.",
+      "transforms": [
+        {
+          "find": "bookings.push(booking);",
+          "replace": "bookings.push(booking); null.focus();"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "jsError"
+      },
+      "features": [
+        "Meeting room reservations",
+        "Reserve room",
+        "All bookings"
+      ]
+    },
+    {
+      "id": "c09",
+      "set": "first12",
+      "app": "p13",
+      "source": "docs/eval/generator-after.json",
+      "break": "main content hidden",
+      "fault": "The page is blank. The main content is hidden and never shown.",
+      "transforms": [
+        {
+          "find": "</body>",
+          "replace": "<style>#nxRoot{display:none!important}</style>\n</body>"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "mainAction"
+      },
+      "features": [
+        "Seven Day Habit Tracker",
+        "Add habit",
+        "This week"
+      ]
+    },
+    {
+      "id": "c10",
+      "set": "first12",
+      "app": "p06",
+      "source": "docs/eval/generator-after.json",
+      "break": "checkbox change not saved",
+      "fault": "Ticking a task does not save. The ticks reset after reload. Save each tick.",
+      "transforms": [
+        {
+          "find": "saveState({ openingChecklist: done.slice() });\n      });",
+          "replace": "/* tick not saved */\n      });"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "stateSaved"
+      },
+      "features": [
+        "Cafe Opening Checklist",
+        "Reset for tomorrow"
+      ]
+    },
+    {
+      "id": "c11",
+      "set": "first12",
+      "app": "p18",
+      "source": "docs/eval/generator-after.json",
+      "break": "wrong difference sign",
+      "fault": "The stock difference is backwards: counting 5 for an item with 24 on hand should show -19, not +19. Fix the calculation.",
+      "transforms": [
+        {
+          "find": "diff: counted - item.on_hand,",
+          "replace": "diff: item.on_hand - counted,"
+        }
+      ],
+      "target": {
+        "kind": "savedMatchesOriginal"
+      },
+      "features": [
+        "Stock Count",
+        "Count Sheet",
+        "Save Count"
+      ],
+      "dataset": "stock_items"
+    },
+    {
+      "id": "c12",
+      "set": "first12",
+      "app": "p17",
+      "source": "docs/eval/generator-after.json",
+      "dataset": "event_guests",
+      "break": "attached data rows not shown (list loop never runs)",
+      "fault": "The guest list from the attached data is empty. Show all the guests from the attached list.",
+      "transforms": [
+        {
+          "find": "for (var i = 0; i < rawGuests.length; i++) {",
+          "replace": "for (var i = 0; i < 0; i++) {"
+        }
+      ],
+      "target": {
+        "kind": "textContains",
+        "value": "Asha Rao"
+      },
+      "features": [
+        "Event Check-In",
+        "Ben Li",
+        "Add walk-in guest",
+        "Add & check in"
+      ]
+    },
+    {
+      "id": "n01",
+      "set": "new6",
+      "app": "h01",
+      "source": "docs/eval/generator-heldout-after.json",
+      "break": "save loses a field",
+      "fault": "After I RSVP, the number of guests is saved as 1 instead of the number I entered. Keep the guest count when saving.",
+      "transforms": [
+        {
+          "find": "entries.push({ name: name, guests: guests, dish: dish });",
+          "replace": "entries.push({ name: name, guests: 1, dish: dish });"
+        }
+      ],
+      "target": {
+        "kind": "savedMatchesOriginal"
+      },
+      "features": [
+        "Are you coming to dinner?",
+        "Add my RSVP",
+        "Guest list"
+      ]
+    },
+    {
+      "id": "n02",
+      "set": "new6",
+      "app": "h02",
+      "source": "docs/eval/generator-heldout-after.json",
+      "break": "script error on load",
+      "fault": "ReferenceError near line 1 of the document: brokenHelper is not defined. Inspect and fix the failing script.",
+      "transforms": [
+        {
+          "find": "</body>",
+          "replace": "<script>brokenHelper();</script>\n</body>"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "jsError"
+      },
+      "features": [
+        "What should our mascot be called?"
+      ]
+    },
+    {
+      "id": "n03",
+      "set": "new6",
+      "app": "h04",
+      "source": "docs/eval/generator-heldout-after.json",
+      "break": "wrong total",
+      "fault": "The paint quantity is wrong: it ignores the second coat. Fix the calculation so two coats are counted.",
+      "transforms": [
+        {
+          "find": "var coatArea = netArea * 2;",
+          "replace": "var coatArea = netArea;"
+        }
+      ],
+      "target": {
+        "kind": "savedMatchesOriginal"
+      },
+      "features": [
+        "Paint Quantity Calculator",
+        "Calculate paint",
+        "Paint needed"
+      ]
+    },
+    {
+      "id": "n04",
+      "set": "new6",
+      "app": "h07",
+      "source": "docs/eval/generator-heldout-after.json",
+      "break": "missing state after reload",
+      "fault": "After I add cups of water and reload, my history is gone. Show the saved history after reload.",
+      "transforms": [
+        {
+          "find": "function loadFromState() {",
+          "replace": "function loadFromState() { return;"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "stateRestored"
+      },
+      "features": [
+        "Water Tracker",
+        "Last 7 days",
+        "Set goal"
+      ]
+    },
+    {
+      "id": "n05",
+      "set": "new6",
+      "app": "h08",
+      "source": "docs/eval/generator-heldout-after.json",
+      "break": "save never called",
+      "fault": "After a round the score shows but nothing is saved, and a reload loses it. Save every change.",
+      "transforms": [
+        {
+          "find": "window.untl.save(Object.assign({}, window.untl.state, patch))",
+          "replace": "Promise.resolve(Object.assign({}, window.untl.state, patch))"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "stateSaved"
+      },
+      "features": [
+        "Rock · Paper · Scissors",
+        "Reset score & history"
+      ]
+    },
+    {
+      "id": "n06",
+      "set": "new6",
+      "app": "h10",
+      "source": "docs/eval/generator-heldout-after.json",
+      "break": "sideways overflow at 390",
+      "fault": "On a 390 px phone the page scrolls sideways. Make the layout fit the screen width without removing any features.",
+      "transforms": [
+        {
+          "find": "</body>",
+          "replace": "<style>html,body{min-width:900px!important}</style>\n</body>"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "overflow"
+      },
+      "features": [
+        "நூலகப் புத்தக விமர்சனம்",
+        "விமர்சனம் எழுதுங்கள்",
+        "விமர்சனப் பட்டியல்"
+      ]
+    }
+  ]
+}

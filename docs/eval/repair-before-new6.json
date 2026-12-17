@@ -1,0 +1,640 @@
+{
+  "script": "scripts/eval-repair.mjs",
+  "name": "repair-before-new6",
+  "checksVersion": 2,
+  "checks": {
+    "working": "All five generator checks pass on the repaired app: no JS error, main action works, state saved, state restored after reload, no sideways overflow at 390 px.",
+    "keptFeatures": "Every feature marker listed for the case (visible headings, controls and labels taken from the original app before breaking it) is still shown by the repaired app after reload.",
+    "targetFixed": "The check the break was built to fail now passes: the named generator check, or the saved state matches the original app's saved state for the same input (ids and timestamps ignored), or the expected text is shown."
+  },
+  "method": {
+    "base": "http://127.0.0.1:4421",
+    "viewport": "390x844",
+    "session": "untl-nx-scores",
+    "provider": "nexus",
+    "casesFile": "scripts/eval-repair-cases.json",
+    "validateOnly": false
+  },
+  "startedAt": "2026-12-17T10:46:26.519Z",
+  "updatedAt": "2026-12-17T10:47:56.255Z",
+  "results": [
+    {
+      "id": "n01",
+      "set": "new6",
+      "app": "h01",
+      "break": "save loses a field",
+      "fault": "After I RSVP, the number of guests is saved as 1 instead of the number I entered. Keep the guest count when saving.",
+      "transforms": [
+        {
+          "find": "entries.push({ name: name, guests: guests, dish: dish });",
+          "replace": "entries.push({ name: name, guests: 1, dish: dish });"
+        }
+      ],
+      "target": {
+        "kind": "savedMatchesOriginal"
+      },
+      "features": [
+        "Are you coming to dinner?",
+        "Add my RSVP",
+        "Guest list"
+      ],
+      "dataset": "",
+      "baseline": {
+        "ok": true,
+        "failures": []
+      },
+      "broken": {
+        "failsTarget": true,
+        "targetDetail": "saved state differs from the original app for the same input",
+        "checks": {
+          "jsError": true,
+          "mainAction": true,
+          "stateSaved": true,
+          "stateRestored": true,
+          "overflow": true
+        }
+      },
+      "repaired": {
+        "working": true,
+        "workingDetail": "",
+        "keptFeatures": true,
+        "targetFixed": true,
+        "checks": {
+          "stateSaved": {
+            "ok": true,
+            "detail": "version 0 -> 1"
+          },
+          "mainAction": {
+            "ok": true,
+            "detail": "clicked \"Add my RSVP\""
+          },
+          "stateRestored": {
+            "ok": true,
+            "detail": ""
+          },
+          "jsError": {
+            "ok": true,
+            "detail": ""
+          },
+          "overflow": {
+            "ok": true,
+            "detail": ""
+          }
+        },
+        "finalState": {
+          "rsvp_entries": [
+            {
+              "dish": "pasta",
+              "guests": 5,
+              "name": "Sample entry"
+            }
+          ]
+        }
+      },
+      "repairMs": 1230,
+      "tokens": 4168,
+      "costUsd": 0.0016122,
+      "error": null,
+      "featuresMissing": [],
+      "targetDetail": "",
+      "pass": true,
+      "at": "2026-12-17T10:46:26.524Z",
+      "baselineState": {
+        "rsvp_entries": [
+          {
+            "dish": "pasta",
+            "guests": 5,
+            "name": "Sample entry"
+          }
+        ]
+      },
+      "repairHtmlLength": 12338,
+      "repairedHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Dinner Party RSVP</title>\n<style>\n  :root{\n    --bg:#f6f4ef; --card:#ffffff; --ink:#1f2328; --muted:#5d6673;\n    --line:#e3dfd6; --accent:#7a4b2a; --accent-ink:#ffffff;\n    --ok:#1e7d4f; --err:#b3261e; --radius:14px;\n  }\n  [hidden]{display:none!important;}\n  *{box-sizing:border-box;}\n  html,body{margin:0;padding:0;}\n  body{\n    background:var(--bg); color:var(--ink);\n    font:16px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;\n    -webkit-text-size-adjust:100%;\n  }\n  .rsv-wrap{max-width:960px;margin:0 auto;padding:28px 16px 64px;min-width:0;}\n  .rsv-head{margin-bottom:22px;}\n  .rsv-eyebrow{\n    font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);\n    font-weight:700;margin:0 0 6px;\n  }\n  .rsv-title{font-size:clamp(26px,5vw,38px);line-height:1.15;margin:0 0 8px;letter-spacing:-.02em;}\n  .rsv-sub{color:var(--muted);margin:0;max-width:60ch;}\n  .rsv-grid{display:grid;grid-template-columns:1fr;gap:20px;min-width:0;}\n  @media(min-width:820px){ .rsv-grid{grid-template-columns:minmax(0,380px) minmax(0,1fr);} }\n  .rsv-card{\n    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);\n    padding:20px;min-width:0;\n  }\n  .rsv-card h2{font-size:15px;letter-spacing:.02em;margin:0 0 14px;color:var(--muted);text-transform:uppercase;font-weight:700;}\n  .rsv-field{margin-bottom:16px;min-width:0;}\n  .rsv-field label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--ink);}\n  .rsv-field input[type=\"text\"],\n  .rsv-field input[type=\"number\"],\n  .rsv-field select{\n    width:100%;max-width:100%;padding:10px 12px;font-size:16px;font-family:inherit;\n    border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);\n    font:inherit;\n  }\n  .rsv-field input:focus,.rsv-field select:focus,.rsv-btn:focus,.rsv-chip input:focus-visible{\n    outline:2px solid var(--accent);outline-offset:2px;\n  }\n  .rsv-chips{display:flex;flex-wrap:wrap;gap:8px;min-width:0;}\n  .rsv-chip{\n    display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border:1px solid var(--line);\n    border-radius:999px;background:#fff;cursor:pointer;font-size:14px;font-weight:600;\n    color:var(--ink);max-width:100%;\n  }\n  .rsv-chip input{margin:0;accent-color:var(--accent);}\n  .rsv-chip:has(input:checked){border-color:var(--accent);background:#fdf6ef;}\n  .rsv-btn{\n    display:inline-flex;align-items:center;justify-content:center;gap:8px;\n    width:100%;padding:12px 16px;font-size:16px;font-weight:700;font-family:inherit;\n    border:0;border-radius:10px;background:var(--accent);color:var(--accent-ink);cursor:pointer;\n  }\n  .rsv-btn[disabled]{opacity:.55;cursor:default;}\n  .rsv-btn-ghost{\n    background:transparent;color:var(--muted);border:1px solid var(--line);\n    width:auto;padding:8px 12px;font-size:13px;font-weight:600;\n  }\n  .rsv-hint{font-size:13px;color:var(--muted);margin:10px 0 0;}\n  .rsv-msg{font-size:13px;margin:10px 0 0;min-height:18px;}\n  .rsv-msg.err{color:var(--err);font-weight:600;}\n  .rsv-msg.ok{color:var(--ok);font-weight:600;}\n  .rsv-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px;margin-bottom:18px;min-width:0;}\n  .rsv-stat{background:#fbf9f5;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0;}\n  .rsv-stat .rsv-n{font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1.1;}\n  .rsv-stat .rsv-l{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:700;margin-top:3px;}\n  .rsv-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;min-width:0;}\n  .rsv-row{\n    display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;\n    padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:#fff;min-width:0;\n  }\n  .rsv-row .rsv-nm{\n    font-weight:700;flex:1 1 140px;min-width:0;overflow-wrap:anywhere;\n  }\n  .rsv-tag{\n    font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;\n    background:#f0ece4;color:var(--muted);white-space:nowrap;\n  }\n  .rsv-tag.rsv-pasta{background:#fdf0dc;color:#8a5410;}\n  .rsv-tag.rsv-curry{background:#fbe6dc;color:#a03d15;}\n  .rsv-tag.rsv-salad{background:#e6f3e8;color:#1e7d4f;}\n  .rsv-empty{color:var(--muted);font-size:14px;padding:14px 0;}\n  .rsv-note{\n    position:fixed;left:50%;bottom:18px;transform:translateX(-50%);\n    background:#1f2328;color:#fff;padding:10px 16px;border-radius:999px;font-size:13px;font-weight:600;\n    max-width:calc(100% - 32px);z-index:50;box-shadow:0 6px 20px rgba(0,0,0,.18);\n  }\n</style>\n</head>\n<body>\n<div class=\"rsv-wrap\">\n  <header class=\"rsv-head\">\n    <p class=\"rsv-eyebrow\">Dinner Party</p>\n    <h1 class=\"rsv-title\">Are you coming to dinner?</h1>\n    <p class=\"rsv-sub\">Tell us your name, how many seats you need, and which main dish you'd like. The guest list updates for everyone.</p>\n  </header>\n\n  <div class=\"rsv-grid\">\n    <section class=\"rsv-card\" aria-labelledby=\"rsv-form-h\">\n      <h2 id=\"rsv-form-h\">Your RSVP</h2>\n      <form id=\"rsv-form\" novalidate>\n        <div class=\"rsv-field\">\n          <label for=\"rsv-name\">Name</label>\n          <input id=\"rsv-name\" type=\"text\" maxlength=\"60\" autocomplete=\"name\" placeholder=\"e.g. Alex Rivera\" required>\n        </div>\n\n        <div class=\"rsv-field\">\n          <label for=\"rsv-guests\">Number of guests</label>\n          <input id=\"rsv-guests\" type=\"number\" min=\"1\" max=\"12\" step=\"1\" value=\"1\" inputmode=\"numeric\" required>\n        </div>\n\n        <div class=\"rsv-field\">\n          <span id=\"rsv-dish-label\" style=\"display:block;font-size:13px;font-weight:600;margin-bottom:6px;\">Main dish</span>\n          <div class=\"rsv-chips\" role=\"radiogroup\" aria-labelledby=\"rsv-dish-label\">\n            <label class=\"rsv-chip\"><input type=\"radio\" name=\"rsv-dish\" value=\"pasta\" checked> Pasta</label>\n            <label class=\"rsv-chip\"><input type=\"radio\" name=\"rsv-dish\" value=\"curry\"> Curry</label>\n            <label class=\"rsv-chip\"><input type=\"radio\" name=\"rsv-dish\" value=\"salad\"> Salad</label>\n          </div>\n        </div>\n\n        <button id=\"rsv-submit\" class=\"rsv-btn\" type=\"submit\">Add my RSVP</button>\n        <p id=\"rsv-msg\" class=\"rsv-msg\" role=\"status\" aria-live=\"polite\"></p>\n      </form>\n    </section>\n\n    <section class=\"rsv-card\" aria-labelledby=\"rsv-list-h\">\n      <h2 id=\"rsv-list-h\">Guest list</h2>\n\n      <div class=\"rsv-stats\" aria-live=\"polite\">\n        <div class=\"rsv-stat\">\n          <div class=\"rsv-n\" id=\"rsv-total-heads\">0</div>\n          <div class=\"rsv-l\">Total heads</div>\n        </div>\n        <div class=\"rsv-stat\">\n          <div class=\"rsv-n\" id=\"rsv-total-rsvps\">0</div>\n          <div class=\"rsv-l\">RSVPs</div>\n        </div>\n        <div class=\"rsv-stat\">\n          <div class=\"rsv-n\" id=\"rsv-total-dishes\">0</div>\n          <div class=\"rsv-l\">Dishes</div>\n        </div>\n      </div>\n\n      <ul id=\"rsv-list\" class=\"rsv-list\" aria-live=\"polite\"></ul>\n      <p id=\"rsv-empty\" class=\"rsv-empty\">No RSVPs yet — be the first to reply.</p>\n    </section>\n  </div>\n</div>\n\n<div id=\"rsv-toast\" class=\"rsv-note\" role=\"status\" aria-live=\"polite\" hidden></div>\n\n<script>\n(function(){\n  \"use strict\";\n\n  var DISHES = [\"pasta\", \"curry\", \"salad\"];\n\n  var formEl = document.getElementById(\"rsv-form\");\n  var nameEl = document.getElementById(\"rsv-name\");\n  var guestsEl = document.getElementById(\"rsv-guests\");\n  var submitEl = document.getElementById(\"rsv-submit\");\n  var msgEl = document.getElementById(\"rsv-msg\");\n  var listEl = document.getElementById(\"rsv-list\");\n  var emptyEl = document.getElementById(\"rsv-empty\");\n  var headsEl = document.getElementById(\"rsv-total-heads\");\n  var rsvpsEl = document.getElementById(\"rsv-total-rsvps\");\n  var dishesEl = document.getElementById(\"rsv-total-dishes\");\n  var toastEl = document.getElementById(\"rsv-toast\");\n\n  var toastTimer = null;\n  function showToast(text){\n    if (!toastEl) return;\n    toastEl.textContent = text;\n    toastEl.hidden = false;\n    if (toastTimer) { clearTimeout(toastTimer); }\n    toastTimer = setTimeout(function(){ toastEl.hidden = true; }, 2600);\n  }\n\n  function showMsg(text, kind){\n    if (!msgEl) return;\n    msgEl.textContent = text;\n    msgEl.className = \"rsv-msg\" + (kind ? \" \" + kind : \"\");\n  }\n\n  /* ---- read saved state safely ---- */\n  var state = {};\n  try {\n    if (window.untl && window.untl.state && typeof window.untl.state === \"object\") {\n      state = window.untl.state;\n    }\n  } catch (e) { state = {}; }\n\n  function getRsvps(){\n    var raw = state && state.rsvp_entries;\n    if (!Array.isArray(raw)) return [];\n    return raw.filter(function(r){ return r && typeof r === \"object\"; });\n  }\n\n  /* ---- save helper with queueing ---- */\n  var saving = false;\n  var queued = null;\n\n  async function saveState(patch){\n    if (!window.untl || typeof window.untl.save !== \"function\") {\n      showToast(\"Saving isn't available here\");\n      return;\n    }\n    if (saving) { queued = Object.assign({}, queued, patch); return; }\n    saving = true;\n    submitEl.disabled = true;\n    try {\n      await window.untl.save(Object.assign({}, window.untl.state, patch));\n    } catch (e) {\n      showToast(\"Could not save changes\");\n    } finally {\n      saving = false;\n      submitEl.disabled = false;\n      if (queued) { var q = queued; queued = null; await saveState(q); }\n    }\n  }\n\n  /* ---- rendering ---- */\n  function dishLabel(d){\n    return d.charAt(0).toUpperCase() + d.slice(1);\n  }\n\n  function render(){\n    var entries = getRsvps();\n    var totalHeads = 0;\n    var dishCount = 0;\n\n    /* clear list without innerHTML */\n    while (listEl.firstChild) { listEl.removeChild(listEl.firstChild); }\n\n    entries.forEach(function(entry){\n      var name = String(entry.name == null ? \"\" : entry.name);\n      var guests = Number(entry.guests);\n      if (!Number.isFinite(guests) || guests < 1) guests = 1;\n      var dish = String(entry.dish == null ? \"\" : entry.dish).toLowerCase();\n      if (DISHES.indexOf(dish) === -1) dish = \"pasta\";\n\n      totalHeads += guests;\n      dishCount += 1;\n\n      var li = document.createElement(\"li\");\n      li.className = \"rsv-row\";\n\n      var nm = document.createElement(\"span\");\n      nm.className = \"rsv-nm\";\n      nm.textContent = name || \"Anonymous\";\n      li.appendChild(nm);\n\n      var gtag = document.createElement(\"span\");\n      gtag.className = \"rsv-tag\";\n      gtag.textContent = guests === 1 ? \"1 guest\" : guests + \" guests\";\n      li.appendChild(gtag);\n\n      var dtag = document.createElement(\"span\");\n      dtag.className = \"rsv-tag rsv-\" + dish;\n      dtag.textContent = dishLabel(dish);\n      li.appendChild(dtag);\n\n      listEl.appendChild(li);\n    });\n\n    headsEl.textContent = String(totalHeads);\n    rsvpsEl.textContent = String(entries.length);\n    dishesEl.textContent = String(dishCount);\n\n    emptyEl.hidden = entries.length > 0;\n  }\n\n  /* ---- form submit ---- */\n  async function handleSubmit(evt){\n    if (evt) evt.preventDefault();\n\n    var name = String(nameEl.value || \"\").trim();\n    var guests = Number(guestsEl.value);\n    var dish = \"pasta\";\n    var radios = formEl.querySelectorAll('input[name=\"rsv-dish\"]');\n    for (var i = 0; i < radios.length; i++) {\n      if (radios[i].checked) { dish = radios[i].value; break; }\n    }\n\n    if (!name) {\n      showMsg(\"Please enter your name.\", \"err\");\n      nameEl.focus();\n      return;\n    }\n    if (!Number.isFinite(guests) || guests < 1 || guests > 12 || Math.floor(guests) !== guests) {\n      showMsg(\"Guests must be a whole number from 1 to 12.\", \"err\");\n      guestsEl.focus();\n      return;\n    }\n    if (DISHES.indexOf(dish) === -1) {\n      showMsg(\"Please pick a main dish.\", \"err\");\n      return;\n    }\n\n    showMsg(\"\", \"\");\n\n    var entries = getRsvps().slice();\n    entries.push({ name: name, guests: guests, dish: dish });\n    state = Object.assign({}, state, { rsvp_entries: entries });\n\n    render();\n    showMsg(\"Thanks, \" + name + \"! Your RSVP is added.\", \"ok\");\n    nameEl.value = \"\";\n    guestsEl.value = \"1\";\n\n    await saveState({ rsvp_entries: entries });\n  }\n\n  if (formEl) {\n    formEl.addEventListener(\"submit\", handleSubmit);\n  }\n\n  /* initial render only, no writes */\n  render();\n})();\n</script>\n</body>\n</html>"
+    },
+    {
+      "id": "n02",
+      "set": "new6",
+      "app": "h02",
+      "break": "script error on load",
+      "fault": "ReferenceError near line 1 of the document: brokenHelper is not defined. Inspect and fix the failing script.",
+      "transforms": [
+        {
+          "find": "</body>",
+          "replace": "<script>brokenHelper();</script>\n</body>"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "jsError"
+      },
+      "features": [
+        "What should our mascot be called?"
+      ],
+      "dataset": "",
+      "baseline": {
+        "ok": true,
+        "failures": []
+      },
+      "broken": {
+        "failsTarget": true,
+        "targetDetail": "App error. Uncaught ReferenceError: brokenHelper is not defined",
+        "checks": {
+          "jsError": false,
+          "mainAction": true,
+          "stateSaved": true,
+          "stateRestored": true,
+          "overflow": true
+        }
+      },
+      "repaired": {
+        "working": true,
+        "workingDetail": "",
+        "keptFeatures": true,
+        "targetFixed": true,
+        "checks": {
+          "stateSaved": {
+            "ok": true,
+            "detail": "version 0 -> 1"
+          },
+          "mainAction": {
+            "ok": true,
+            "detail": "clicked \"Vote for Biscuit, currently 0 votes\""
+          },
+          "stateRestored": {
+            "ok": true,
+            "detail": ""
+          },
+          "jsError": {
+            "ok": true,
+            "detail": ""
+          },
+          "overflow": {
+            "ok": true,
+            "detail": ""
+          }
+        },
+        "finalState": {
+          "mascotPollChoice": "Biscuit",
+          "mascotPollV1": {
+            "Biscuit": 1,
+            "Mango": 0,
+            "Pebble": 0,
+            "Zorp": 0
+          }
+        }
+      },
+      "repairMs": 1081,
+      "tokens": 3944,
+      "costUsd": 0.00149973,
+      "error": null,
+      "featuresMissing": [],
+      "targetDetail": "",
+      "pass": true,
+      "at": "2026-12-17T10:46:41.739Z",
+      "baselineState": {
+        "mascotPollChoice": "Biscuit",
+        "mascotPollV1": {
+          "Biscuit": 1,
+          "Mango": 0,
+          "Pebble": 0,
+          "Zorp": 0
+        }
+      },
+      "repairHtmlLength": 12277,
+      "repairedHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Mascot Name Poll</title>\n<style>\n  .mp-wrap{--bg:#f7f7f5;--card:#ffffff;--ink:#17181c;--muted:#6b6f7a;--line:#e4e5ea;--accent:#2f6df6;--win:#e9f7ee;--winctl:#1c7a44;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink);margin:0;padding:0;min-height:100vh}\n  .mp-wrap *{box-sizing:border-box}\n  .mp-wrap [hidden]{display:none!important}\n  .mp-shell{max-width:680px;margin:0 auto;padding:28px 16px 64px}\n  .mp-head{margin-bottom:22px}\n  .mp-kicker{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}\n  .mp-title{font-size:clamp(24px,5vw,34px);line-height:1.15;margin:0 0 8px;font-weight:700;letter-spacing:-.02em}\n  .mp-sub{margin:0;color:var(--muted);font-size:15px;line-height:1.5;max-width:52ch}\n  .mp-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 1px 2px rgba(16,18,26,.04),0 8px 24px -18px rgba(16,18,26,.25)}\n  .mp-card + .mp-card{margin-top:14px}\n  .mp-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}\n  .mp-opt{position:relative;display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff;min-width:0}\n  .mp-opt.mp-leader{border-color:var(--winctl);background:var(--win)}\n  .mp-row{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}\n  .mp-vote{flex:0 0 auto;appearance:none;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:14px;font-weight:600;border-radius:999px;padding:7px 14px;cursor:pointer;transition:background .15s,border-color .15s,transform .08s}\n  .mp-vote:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}\n  .mp-vote:active:not(:disabled){transform:translateY(1px)}\n  .mp-vote:disabled{opacity:.5;cursor:not-allowed}\n  .mp-vote:focus-visible,.mp-reset:focus-visible{outline:2px solid var(--accent);outline-offset:2px}\n  .mp-name{font-size:16px;font-weight:650;min-width:0;overflow-wrap:anywhere}\n  .mp-badge{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--winctl);background:#fff;border:1px solid var(--winctl);border-radius:999px;padding:2px 8px;flex:0 0 auto}\n  .mp-count{margin-left:auto;font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted);white-space:nowrap}\n  .mp-bar{height:8px;border-radius:999px;background:#eef0f4;overflow:hidden}\n  .mp-fill{height:100%;border-radius:999px;background:var(--accent);width:0%;transition:width .35s ease}\n  .mp-opt.mp-leader .mp-fill{background:var(--winctl)}\n  .mp-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}\n  .mp-total{font-size:14px;color:var(--muted);margin:0}\n  .mp-total strong{color:var(--ink);font-variant-numeric:tabular-nums}\n  .mp-reset{appearance:none;border:1px solid var(--line);background:#fff;color:var(--muted);font:inherit;font-size:13px;font-weight:600;border-radius:999px;padding:6px 12px;cursor:pointer}\n  .mp-reset:hover{color:#b3261e;border-color:#b3261e}\n  .mp-note{font-size:13px;color:var(--muted);margin:12px 2px 0;min-height:18px;line-height:1.4}\n  .mp-toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#17181c;color:#fff;font-size:13px;padding:9px 14px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;max-width:90vw;overflow-wrap:anywhere;text-align:center}\n  .mp-toast.mp-show{opacity:1}\n  .mp-empty{font-size:15px;color:var(--muted);margin:0;line-height:1.5}\n  @media (max-width:420px){\n    .mp-shell{padding:20px 12px 56px}\n    .mp-card{padding:14px;border-radius:14px}\n    .mp-count{margin-left:0;width:100%;order:3}\n    .mp-row{align-items:flex-start}\n  }\n</style>\n</head>\n<body>\n<div class=\"mp-wrap\">\n  <main class=\"mp-shell\">\n    <header class=\"mp-head\">\n      <p class=\"mp-kicker\">Company poll</p>\n      <h1 class=\"mp-title\">What should our mascot be called?</h1>\n      <p class=\"mp-sub\">Pick one name. Counts update live for everyone viewing this poll, and the leading name is highlighted.</p>\n    </header>\n\n    <section class=\"mp-card\" aria-labelledby=\"mp-options-heading\">\n      <h2 id=\"mp-options-heading\" hidden>Options</h2>\n      <ul class=\"mp-list\" id=\"mp-list\"></ul>\n      <p class=\"mp-empty\" id=\"mp-empty\" hidden>This poll is unavailable right now. Please reload in a moment.</p>\n      <div class=\"mp-foot\">\n        <p class=\"mp-total\" id=\"mp-total\" aria-live=\"polite\">No votes yet</p>\n        <button type=\"button\" class=\"mp-reset\" id=\"mp-reset\" hidden>Reset my vote</button>\n      </div>\n      <p class=\"mp-note\" id=\"mp-note\" aria-live=\"polite\"></p>\n    </section>\n  </main>\n  <div class=\"mp-toast\" id=\"mp-toast\" role=\"status\" aria-live=\"polite\"></div>\n</div>\n\n<script>\n(function () {\n  'use strict';\n\n  var OPTIONS = ['Biscuit', 'Pebble', 'Mango', 'Zorp'];\n  var STATE_KEY = 'mascotPollV1';\n\n  var listEl = document.getElementById('mp-list');\n  var emptyEl = document.getElementById('mp-empty');\n  var totalEl = document.getElementById('mp-total');\n  var resetEl = document.getElementById('mp-reset');\n  var noteEl = document.getElementById('mp-note');\n  var toastEl = document.getElementById('mp-toast');\n\n  var hasUntl = !!(window.untl && typeof window.untl.save === 'function');\n  var saving = false;\n  var queued = null;\n  var toastTimer = null;\n\n  function showToast(msg) {\n    if (!toastEl) { return; }\n    toastEl.textContent = msg;\n    toastEl.classList.add('mp-show');\n    if (toastTimer) { clearTimeout(toastTimer); }\n    toastTimer = setTimeout(function () {\n      toastEl.classList.remove('mp-show');\n    }, 2200);\n  }\n\n  function readCounts() {\n    var counts = {};\n    OPTIONS.forEach(function (name) { counts[name] = 0; });\n    var state = (window.untl && window.untl.state) ? window.untl.state : null;\n    if (state && typeof state === 'object') {\n      var raw = state[STATE_KEY];\n      if (raw && typeof raw === 'object') {\n        OPTIONS.forEach(function (name) {\n          var v = raw[name];\n          var n = Number(v);\n          if (Number.isFinite(n) && n > 0) { counts[name] = Math.floor(n); }\n        });\n      }\n    }\n    return counts;\n  }\n\n  function currentChoice() {\n    var state = (window.untl && window.untl.state) ? window.untl.state : null;\n    if (!state || typeof state !== 'object') { return ''; }\n    var c = state['mascotPollChoice'];\n    if (typeof c === 'string' && OPTIONS.indexOf(c) !== -1) { return c; }\n    return '';\n  }\n\n  function saveState(patch) {\n    if (!hasUntl) { showToast('Saving unavailable'); return; }\n    if (saving) {\n      queued = Object.assign({}, queued || {}, patch);\n      return;\n    }\n    saving = true;\n    var next = Object.assign({}, window.untl.state, patch);\n    Promise.resolve()\n      .then(function () { return window.untl.save(next); })\n      .catch(function () { showToast('Could not save — your change is shown but not stored'); })\n      .then(function () {\n        saving = false;\n        if (queued) {\n          var q = queued;\n          queued = null;\n          saveState(q);\n        }\n      });\n  }\n\n  function render() {\n    if (!listEl) { return; }\n    var counts = readCounts();\n    var choice = currentChoice();\n    var total = 0;\n    var max = 0;\n    OPTIONS.forEach(function (name) {\n      total += counts[name];\n      if (counts[name] > max) { max = counts[name]; }\n    });\n\n    listEl.textContent = '';\n\n    OPTIONS.forEach(function (name) {\n      var count = counts[name];\n      var pct = total > 0 ? (count / total) * 100 : 0;\n      var isLeader = total > 0 && count === max;\n      var isMine = choice === name;\n\n      var li = document.createElement('li');\n      li.className = 'mp-opt' + (isLeader ? ' mp-leader' : '');\n\n      var row = document.createElement('div');\n      row.className = 'mp-row';\n\n      var btn = document.createElement('button');\n      btn.type = 'button';\n      btn.className = 'mp-vote';\n      btn.textContent = isMine ? 'Voted' : 'Vote';\n      btn.setAttribute('aria-pressed', isMine ? 'true' : 'false');\n      btn.setAttribute('aria-label', 'Vote for ' + name + ', currently ' + count + (count === 1 ? ' vote' : ' votes'));\n      if (isMine) { btn.disabled = true; }\n      btn.addEventListener('click', function () { vote(name); });\n\n      var label = document.createElement('span');\n      label.className = 'mp-name';\n      label.textContent = name;\n\n      row.appendChild(btn);\n      row.appendChild(label);\n\n      if (isLeader) {\n        var badge = document.createElement('span');\n        badge.className = 'mp-badge';\n        badge.textContent = 'Leading';\n        row.appendChild(badge);\n      }\n\n      var cnt = document.createElement('span');\n      cnt.className = 'mp-count';\n      cnt.textContent = count + (count === 1 ? ' vote' : ' votes') + ' \\u00b7 ' + Math.round(pct) + '%';\n      row.appendChild(cnt);\n\n      var bar = document.createElement('div');\n      bar.className = 'mp-bar';\n      bar.setAttribute('role', 'presentation');\n      var fill = document.createElement('div');\n      fill.className = 'mp-fill';\n      fill.style.width = (total > 0 ? pct : 0).toFixed(1) + '%';\n      bar.appendChild(fill);\n\n      li.appendChild(row);\n      li.appendChild(bar);\n      listEl.appendChild(li);\n    });\n\n    if (totalEl) {\n      if (total === 0) {\n        totalEl.textContent = 'No votes yet';\n      } else {\n        totalEl.textContent = '';\n        totalEl.appendChild(document.createTextNode('Total votes: '));\n        var strong = document.createElement('strong');\n        strong.textContent = String(total);\n        totalEl.appendChild(strong);\n      }\n    }\n\n    if (resetEl) {\n      if (choice) { resetEl.removeAttribute('hidden'); } else { resetEl.setAttribute('hidden', ''); }\n    }\n  }\n\n  function vote(name) {\n    if (OPTIONS.indexOf(name) === -1) { return; }\n    if (currentChoice() === name) { return; }\n    var counts = readCounts();\n    var nextCounts = {};\n    OPTIONS.forEach(function (n) { nextCounts[n] = counts[n]; });\n    nextCounts[name] = nextCounts[name] + 1;\n\n    var patch = {};\n    patch[STATE_KEY] = nextCounts;\n    patch['mascotPollChoice'] = name;\n\n    // Optimistically update shared state reference for immediate render.\n    if (window.untl && window.untl.state && typeof window.untl.state === 'object') {\n      try {\n        var s = window.untl.state;\n        if (s[STATE_KEY] && typeof s[STATE_KEY] === 'object') {\n          s[STATE_KEY][name] = nextCounts[name];\n        }\n        s['mascotPollChoice'] = name;\n      } catch (e) { /* read-only state; ignore */ }\n    }\n    render();\n    if (noteEl) { noteEl.textContent = 'You voted for ' + name + '.'; }\n    saveState(patch);\n  }\n\n  function resetVote() {\n    var choice = currentChoice();\n    if (!choice) { return; }\n    var counts = readCounts();\n    var nextCounts = {};\n    OPTIONS_SAFE(counts, nextCounts);\n    function OPTIONS_SAFE(src, dst) {\n      OPTIONS.forEach(function (n) { dst[n] = src[n]; });\n    }\n    if (nextCounts[choice] > 0) { nextCounts[choice] = nextCounts[choice] - 1; }\n\n    var patch = {};\n    patch[STATE_KEY] = nextCounts;\n    patch['mascotPollChoice'] = '';\n\n    if (window.untl && window.untl.state && typeof window.untl.state === 'object') {\n      try {\n        var s = window.untl.state;\n        if (s[STATE_KEY] && typeof s[STATE_KEY] === 'object') {\n          s[STATE_KEY][choice] = nextCounts[choice];\n        }\n        s['mascotPollChoice'] = '';\n      } catch (e) { /* ignore */ }\n    }\n    render();\n    if (noteEl) { noteEl.textContent = 'Your vote was removed.'; }\n    saveState(patch);\n  }\n\n  if (resetEl) {\n    resetEl.addEventListener('click', function () {\n      if (window.confirm('Remove your vote from this poll?')) { resetVote(); }\n    });\n  }\n\n  if (!hasUntl) {\n    if (emptyEl) { emptyEl.removeAttribute('hidden'); }\n    if (listEl) { listEl.setAttribute('hidden', ''); }\n    if (resetEl) { resetEl.setAttribute('hidden', ''); }\n    if (totalEl) { totalEl.textContent = ''; }\n    return;\n  }\n\n  render();\n})();\n</script>\n\n</body>\n</html>"
+    },
+    {
+      "id": "n03",
+      "set": "new6",
+      "app": "h04",
+      "break": "wrong total",
+      "fault": "The paint quantity is wrong: it ignores the second coat. Fix the calculation so two coats are counted.",
+      "transforms": [
+        {
+          "find": "var coatArea = netArea * 2;",
+          "replace": "var coatArea = netArea;"
+        }
+      ],
+      "target": {
+        "kind": "savedMatchesOriginal"
+      },
+      "features": [
+        "Paint Quantity Calculator",
+        "Calculate paint",
+        "Paint needed"
+      ],
+      "dataset": "",
+      "baseline": {
+        "ok": true,
+        "failures": []
+      },
+      "broken": {
+        "failsTarget": true,
+        "targetDetail": "saved state differs from the original app for the same input",
+        "checks": {
+          "jsError": true,
+          "mainAction": true,
+          "stateSaved": true,
+          "stateRestored": true,
+          "overflow": true
+        }
+      },
+      "repaired": {
+        "working": true,
+        "workingDetail": "",
+        "keptFeatures": true,
+        "targetFixed": true,
+        "checks": {
+          "stateSaved": {
+            "ok": true,
+            "detail": "version 0 -> 1"
+          },
+          "mainAction": {
+            "ok": true,
+            "detail": "clicked \"Calculate paint\""
+          },
+          "stateRestored": {
+            "ok": true,
+            "detail": ""
+          },
+          "jsError": {
+            "ok": true,
+            "detail": ""
+          },
+          "overflow": {
+            "ok": true,
+            "detail": ""
+          }
+        },
+        "finalState": {
+          "paintCalc": {
+            "form": {
+              "coverage": 14,
+              "doors": 5,
+              "height": 5,
+              "length": 5,
+              "width": 5,
+              "windows": 5
+            },
+            "result": {
+              "coatArea": 166,
+              "litres": 11.9,
+              "netArea": 83,
+              "openings": 17,
+              "wallArea": 100
+            }
+          }
+        }
+      },
+      "repairMs": 1457,
+      "tokens": 5041,
+      "costUsd": 0.00017476499999999998,
+      "error": null,
+      "featuresMissing": [],
+      "targetDetail": "",
+      "pass": true,
+      "at": "2026-12-17T10:46:54.667Z",
+      "baselineState": {
+        "paintCalc": {
+          "form": {
+            "coverage": 14,
+            "doors": 5,
+            "height": 5,
+            "length": 5,
+            "width": 5,
+            "windows": 5
+          },
+          "result": {
+            "coatArea": 166,
+            "litres": 11.9,
+            "netArea": 83,
+            "openings": 17,
+            "wallArea": 100
+          }
+        }
+      },
+      "repairHtmlLength": 15862,
+      "repairedHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Paint Quantity Calculator</title>\n<style>\n  .nx-root{--bg:#f6f7f9;--card:#ffffff;--ink:#1a1d23;--muted:#5b6472;--line:#e2e6ec;--accent:#2f6df6;--accent-ink:#ffffff;--soft:#eef3fe;--danger:#b42318;--ok:#1a7f4b;\n    box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;\n    color:var(--ink);background:var(--bg);line-height:1.45;-webkit-text-size-adjust:100%;}\n  .nx-root *,.nx-root *::before,.nx-root *::after{box-sizing:border-box;}\n  .nx-root [hidden]{display:none!important;}\n  .nx-wrap{max-width:960px;margin:0 auto;padding:24px 16px 56px;}\n  .nx-head{margin-bottom:20px;}\n  .nx-title{font-size:clamp(1.35rem,3.4vw,1.85rem);font-weight:700;letter-spacing:-.02em;margin:0 0 4px;}\n  .nx-sub{margin:0;color:var(--muted);font-size:.95rem;max-width:60ch;}\n  .nx-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:18px;align-items:start;}\n  @media (max-width:760px){.nx-grid{grid-template-columns:minmax(0,1fr);}}\n  .nx-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;min-width:0;}\n  .nx-card h2{font-size:.82rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 14px;font-weight:700;}\n  .nx-field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;min-width:0;}\n  .nx-field label{font-size:.88rem;font-weight:600;}\n  .nx-field .nx-hint{font-size:.78rem;color:var(--muted);font-weight:400;}\n  .nx-row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;}\n  .nx-input{width:100%;max-width:100%;min-width:0;font:inherit;font-size:1rem;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);}\n  .nx-input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent);}\n  .nx-select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);\n    background-position:calc(100% - 17px) 55%,calc(100% - 12px) 55%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:34px;}\n  .nx-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;}\n  .nx-btn{font:inherit;font-weight:600;font-size:.95rem;border-radius:9px;padding:11px 18px;cursor:pointer;border:1px solid transparent;min-height:44px;}\n  .nx-btn-primary{background:var(--accent);color:var(--accent-ink);}\n  .nx-btn-primary:hover{filter:brightness(.94);}\n  .nx-btn-ghost{background:#fff;border-color:var(--line);color:var(--ink);}\n  .nx-btn-ghost:hover{background:#f2f4f8;}\n  .nx-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}\n  .nx-btn[disabled]{opacity:.6;cursor:progress;}\n  .nx-result-main{background:var(--soft);border:1px solid #d5e2fd;border-radius:12px;padding:16px;text-align:center;}\n  .nx-litres{font-size:clamp(2rem,7vw,2.8rem);font-weight:800;letter-spacing:-.03em;color:#14408f;line-height:1.05;}\n  .nx-litres small{font-size:.42em;font-weight:600;color:#3560b5;margin-left:4px;}\n  .nx-result-main p{margin:6px 0 0;font-size:.85rem;color:#3a5285;}\n  .nx-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px;}\n  .nx-stat{background:#fafbfc;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0;}\n  .nx-stat .k{font-size:.74rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600;}\n  .nx-stat .v{font-size:1.02rem;font-weight:700;margin-top:2px;overflow-wrap:anywhere;}\n  .nx-cans{margin-top:14px;border-top:1px dashed var(--line);padding-top:12px;}\n  .nx-cans h3{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 8px;}\n  .nx-canlist{display:flex;flex-wrap:wrap;gap:8px;}\n  .nx-can{background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 13px;font-size:.86rem;font-weight:600;white-space:nowrap;}\n  .nx-msg{margin-top:12px;font-size:.85rem;color:var(--danger);font-weight:600;}\n  .nx-empty{color:var(--muted);font-size:.9rem;}\n  .nx-note{margin-top:10px;font-size:.78rem;color:var(--muted);}\n  .nx-toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#1a1d23;color:#fff;font-size:.84rem;font-weight:600;\n    padding:9px 16px;border-radius:999px;box-shadow:0 6px 20px rgba(0,0,0,.22);z-index:50;max-width:90vw;text-align:center;}\n  .nx-foot{margin-top:18px;font-size:.78rem;color:var(--muted);text-align:center;}\n</style>\n</head>\n<body>\n<div class=\"nx-root\">\n  <div class=\"nx-wrap\">\n    <div class=\"nx-head\">\n      <h1 class=\"nx-title\">Paint Quantity Calculator</h1>\n      <p class=\"nx-sub\">Enter your room dimensions to find how many litres of paint you need for two full coats, including door and window cut-outs.</p>\n    </div>\n\n    <div class=\"nx-grid\">\n      <section class=\"nx-card\" aria-labelledby=\"nx-form-h\">\n        <h2 id=\"nx-form-h\">Room details</h2>\n        <form id=\"nx-form\" novalidate>\n          <div class=\"nx-row2\">\n            <div class=\"nx-field\">\n              <label for=\"nx-length\">Length <span class=\"nx-hint\">(m)</span></label>\n              <input class=\"nx-input\" id=\"nx-length\" type=\"number\" inputmode=\"decimal\" min=\"0.1\" step=\"0.01\" value=\"4\" required>\n            </div>\n            <div class=\"nx-field\">\n              <label for=\"nx-width\">Width <span class=\"nx-hint\">(m)</span></label>\n              <input class=\"nx-input\" id=\"nx-width\" type=\"number\" inputmode=\"decimal\" min=\"0.1\" step=\"0.01\" value=\"3.5\" required>\n            </div>\n          </div>\n          <div class=\"nx-row2\">\n            <div class=\"nx-field\">\n              <label for=\"nx-height\">Height <span class=\"nx-hint\">(m)</span></label>\n              <input class=\"nx-input\" id=\"nx-height\" type=\"number\" inputmode=\"decimal\" min=\"0.1\" step=\"0.01\" value=\"2.5\" required>\n            </div>\n            <div class=\"nx-field\">\n              <label for=\"nx-coverage\">Coverage <span class=\"nx-hint\">(m² / litre)</span></label>\n              <select class=\"nx-input nx-select\" id=\"nx-coverage\">\n                <option value=\"12\">12 m²/L · rich / dark</option>\n                <option value=\"14\" selected>14 m²/L · standard emulsion</option>\n                <option value=\"16\">16 m²/L · primer / white</option>\n              </select>\n            </div>\n          </div>\n          <div class=\"nx-row2\">\n            <div class=\"nx-field\">\n              <label for=\"nx-doors\">Doors</label>\n              <input class=\"nx-input\" id=\"nx-doors\" type=\"number\" inputmode=\"numeric\" min=\"0\" step=\"1\" value=\"1\">\n            </div>\n            <div class=\"nx-field\">\n              <label for=\"nx-windows\">Windows</label>\n              <input class=\"nx-input\" id=\"nx-windows\" type=\"number\" inputmode=\"numeric\" min=\"0\" step=\"1\" value=\"1\">\n            </div>\n          </div>\n          <div class=\"nx-actions\">\n            <button class=\"nx-btn nx-btn-primary\" id=\"nx-calc\" type=\"submit\">Calculate paint</button>\n            <button class=\"nx-btn nx-btn-ghost\" id=\"nx-reset\" type=\"button\">Reset</button>\n          </div>\n          <p class=\"nx-msg\" id=\"nx-error\" role=\"alert\" hidden></p>\n        </form>\n      </section>\n\n      <section class=\"nx-card\" aria-labelledby=\"nx-res-h\">\n        <h2 id=\"nx-res-h\">Paint needed</h2>\n        <div id=\"nx-empty\" class=\"nx-empty\">Enter your dimensions and choose <strong>Calculate paint</strong> to see the litres required for two coats.</div>\n        <div id=\"nx-result\" hidden>\n          <div class=\"nx-result-main\">\n            <div class=\"nx-litres\" id=\"nx-litres\">0<small>L</small></div>\n            <p id=\"nx-litres-note\">for two coats</p>\n          </div>\n          <div class=\"nx-stats\">\n            <div class=\"nx-stat\"><div class=\"k\">Wall area</div><div class=\"v\" id=\"nx-area\">–</div></div>\n            <div class=\"nx-stat\"><div class=\"k\">After openings</div><div class=\"v\" id=\"nx-netarea\">–</div></div>\n            <div class=\"nx-stat\"><div class=\"k\">Two-coat area</div><div class=\"v\" id=\"nx-coatarea\">–</div></div>\n            <div class=\"nx-stat\"><div class=\"k\">Coverage used</div><div class=\"v\" id=\"nx-cov\">–</div></div>\n          </div>\n          <div class=\"nx-cans\">\n            <h3>Suggested tins</h3>\n            <div class=\"nx-canlist\" id=\"nx-canlist\"></div>\n          </div>\n          <p class=\"nx-note\">A door is counted as 1.9 m² and a window as 1.5 m². Litres are rounded up to the nearest 0.1 L.</p>\n        </div>\n      </section>\n    </div>\n\n    <p class=\"nx-foot\">No data leaves this page. Your latest calculation is saved for this shared link.</p>\n  </div>\n</div>\n<div id=\"nx-toast\" class=\"nx-toast\" role=\"status\" aria-live=\"polite\" hidden></div>\n\n<script>\n(function(){\n  'use strict';\n  var DOOR_AREA = 1.9, WINDOW_AREA = 1.5;\n\n  var el = {\n    form: document.getElementById('nx-form'),\n    length: document.getElementById('nx-length'),\n    width: document.getElementById('nx-width'),\n    height: document.getElementById('nx-height'),\n    coverage: document.getElementById('nx-coverage'),\n    doors: document.getElementById('nx-doors'),\n    windows: document.getElementById('nx-windows'),\n    reset: document.getElementById('nx-reset'),\n    error: document.getElementById('nx-error'),\n    empty: document.getElementById('nx-empty'),\n    result: document.getElementById('nx-result'),\n    litres: document.getElementById('nx-litres'),\n    litresNote: document.getElementById('nx-litres-note'),\n    area: document.getElementById('nx-area'),\n    netarea: document.getElementById('nx-netarea'),\n    coatarea: document.getElementById('nx-coatarea'),\n    cov: document.getElementById('nx-cov'),\n    canlist: document.getElementById('nx-canlist'),\n    toast: document.getElementById('nx-toast')\n  };\n\n  var toastTimer = null;\n  function showToast(text){\n    if (!el.toast) return;\n    el.toast.textContent = text;\n    el.toast.hidden = false;\n    if (toastTimer) clearTimeout(toastTimer);\n    toastTimer = setTimeout(function(){ el.toast.hidden = true; }, 2600);\n  }\n\n  function num(v, fallback){\n    var n = parseFloat(String(v == null ? '' : v).replace(',', '.'));\n    return Number.isFinite(n) ? n : fallback;\n  }\n  function clampInt(v){\n    var n = Math.floor(num(v, 0));\n    return n < 0 ? 0 : n;\n  }\n  function fmt(n, d){\n    return Number(n).toFixed(d == null ? 2 : d);\n  }\n\n  function showError(msg){\n    el.error.textContent = msg;\n    el.error.hidden = false;\n  }\n  function clearError(){\n    el.error.textContent = '';\n    el.error.hidden = true;\n  }\n\n  function readForm(){\n    return {\n      length: num(el.length.value, NaN),\n      width: num(el.width.value, NaN),\n      height: num(el.height.value, NaN),\n      coverage: num(el.coverage.value, 14),\n      doors: clampInt(el.doors.value),\n      windows: clampInt(el.windows.value)\n    };\n  }\n\n  function validate(f){\n    if (!Number.isFinite(f.length) || f.length <= 0) return 'Enter a length greater than 0.';\n    if (!Number.isFinite(f.width) || f.width <= 0) return 'Enter a width greater than 0.';\n    if (!Number.isFinite(f.height) || f.height <= 0) return 'Enter a height greater than 0.';\n    if (!Number.isFinite(f.coverage) || f.coverage <= 0) return 'Coverage must be greater than 0.';\n    return '';\n  }\n\n  function compute(f){\n    var perimeter = 2 * (f.length + f.width);\n    var wallArea = perimeter * f.height;\n    var openings = f.doors * DOOR_AREA + f.windows * WINDOW_AREA;\n    var netArea = Math.max(0, wallArea - openings);\n    var coatArea = netArea * 2;\n    var litresExact = coatArea / f.coverage;\n    var litres = Math.ceil(litresExact * 10 - 1e-9) / 10;\n    return { wallArea: wallArea, openings: openings, netArea: netArea, coatArea: coatArea, litres: litres };\n  }\n\n  function canSuggestion(total){\n    var tins = [];\n    var left = total;\n    var big = Math.floor(left / 10);\n    if (big > 0) { tins.push(big + ' × 10 L'); left -= big * 10; }\n    var mid = Math.floor(left / 5);\n    if (mid > 0) { tins.push(mid + ' × 5 L'); left -= mid * 5; }\n    var small = Math.floor(left / 2.5 + 1e-9);\n    if (small > 0) { tins.push(small + ' × 2.5 L'); left -= small * 2.5; }\n    if (left > 1e-9) { tins.push('1 × 1 L'); }\n    return tins;\n  }\n\n  function render(f, r){\n    el.empty.hidden = true;\n    el.result.hidden = false;\n    el.litres.textContent = '';\n    el.litres.appendChild(document.createTextNode(fmt(r.litres, 1)));\n    var small = document.createElement('small');\n    small.textContent = 'L';\n    el.litres.appendChild(small);\n\n    el.litresNote.textContent = r.litres > 0 ? 'for two coats' : 'no paint needed for these openings';\n    el.area.textContent = fmt(r.wallArea, 1) + ' m²';\n    el.netarea.textContent = fmt(r.netArea, 1) + ' m²';\n    el.coatarea.textContent = fmt(r.coatArea, 1) + ' m²';\n    el.cov.textContent = fmt(f.coverage, 0) + ' m²/L';\n\n    el.canlist.textContent = '';\n    if (r.litres > 0) {\n      canSuggestion(r.litres).forEach(function(txt){\n        var span = document.createElement('span');\n        span.className = 'nx-can';\n        span.textContent = txt;\n        el.canlist.appendChild(span);\n      });\n    } else {\n      var none = document.createElement('span');\n      none.className = 'nx-can';\n      none.textContent = 'No tins required';\n      el.canlist.appendChild(none);\n    }\n  }\n\n  /* ---------- persistence (save after user actions only) ---------- */\n  var saving = false, queued = null;\n  function saveState(patch){\n    if (!window.untl || typeof window.untl.save !== 'function') return;\n    if (saving) { queued = Object.assign({}, queued || {}, patch); return; }\n    saving = true;\n    var next = Object.assign({}, window.untl.state || {}, patch);\n    window.untl.save(next).catch(function(){\n      showToast('Could not save changes');\n    }).then(function(){\n      saving = false;\n      if (queued) {\n        var q = queued; queued = null;\n        saveState(q);\n      }\n    });\n  }\n\n  function fillForm(f){\n    if (!f) return;\n    if (Number.isFinite(f.length)) el.length.value = f.length;\n    if (Number.isFinite(f.width)) el.width.value = f.width;\n    if (Number.isFinite(f.height)) el.height.value = f.height;\n    if (Number.isFinite(f.coverage)) el.coverage.value = String(f.coverage);\n    if (Number.isFinite(f.doors)) el.doors.value = f.doors;\n    if (Number.isFinite(f.windows)) el.windows.value = f.windows;\n  }\n\n  /* ---------- startup ---------- */\n  function boot(){\n    if (!window.untl) {\n      el.empty.textContent = 'This calculator needs the page host to load. Reload to try again.';\n      return;\n    }\n    var state = window.untl.state || {};\n    var saved = state.paintCalc;\n    if (saved && typeof saved === 'object') {\n      if (saved.form) fillForm(saved.form);\n      if (saved.form && saved.result) {\n        var f = {\n          length: num(saved.form.length, NaN),\n          width: num(saved.form.width, NaN),\n          height: num(saved.form.height, NaN),\n          coverage: num(saved.form.coverage, 14),\n          doors: clampInt(saved.form.doors),\n          windows: clampInt(saved.form.windows)\n        };\n        if (!validate(f)) render(f, compute(f));\n      }\n    }\n  }\n\n  el.form.addEventListener('submit', function(ev){\n    ev.preventDefault();\n    clearError();\n    var f = readForm();\n    var err = validate(f);\n    if (err) { showError(err); return; }\n    var r = compute(f);\n    render(f, r);\n    saveState({ paintCalc: { form: f, result: r } });\n  });\n\n  el.reset.addEventListener('click', function(){\n    el.length.value = 4;\n    el.width.value = 3.5;\n    el.height.value = 2.5;\n    el.coverage.value = '14';\n    el.doors.value = 1;\n    el.windows.value = 1;\n    clearError();\n    el.result.hidden = true;\n    el.empty.hidden = false;\n    saveState({ paintCalc: null });\n    showToast('Reset to defaults');\n  });\n\n  boot();\n})();\n</script>\n</body>\n</html>"
+    },
+    {
+      "id": "n04",
+      "set": "new6",
+      "app": "h07",
+      "break": "missing state after reload",
+      "fault": "After I add cups of water and reload, my history is gone. Show the saved history after reload.",
+      "transforms": [
+        {
+          "find": "function loadFromState() {",
+          "replace": "function loadFromState() { return;"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "stateRestored"
+      },
+      "features": [
+        "Water Tracker",
+        "Last 7 days",
+        "Set goal"
+      ],
+      "dataset": "",
+      "baseline": {
+        "ok": true,
+        "failures": []
+      },
+      "broken": {
+        "failsTarget": true,
+        "targetDetail": "reloaded page looks like the first load",
+        "checks": {
+          "jsError": true,
+          "mainAction": true,
+          "stateSaved": true,
+          "stateRestored": false,
+          "overflow": true
+        }
+      },
+      "repaired": {
+        "working": true,
+        "workingDetail": "",
+        "keptFeatures": true,
+        "targetFixed": true,
+        "checks": {
+          "stateSaved": {
+            "ok": true,
+            "detail": "version 0 -> 1"
+          },
+          "mainAction": {
+            "ok": true,
+            "detail": "clicked \"+ Add cup\""
+          },
+          "stateRestored": {
+            "ok": true,
+            "detail": ""
+          },
+          "jsError": {
+            "ok": true,
+            "detail": ""
+          },
+          "overflow": {
+            "ok": true,
+            "detail": ""
+          }
+        },
+        "finalState": {
+          "waterTracker": {
+            "entries": [
+              {
+                "cups": 1,
+                "date": "2026-12-17"
+              }
+            ],
+            "goal": 8
+          }
+        }
+      },
+      "repairMs": 2257,
+      "tokens": 5477,
+      "costUsd": 0.007748799999999998,
+      "error": null,
+      "featuresMissing": [],
+      "targetDetail": "",
+      "pass": true,
+      "at": "2026-12-17T10:47:08.151Z",
+      "baselineState": {
+        "waterTracker": {
+          "entries": [
+            {
+              "cups": 1,
+              "date": "2026-12-17"
+            }
+          ],
+          "goal": 8
+        }
+      },
+      "repairHtmlLength": 16807,
+      "repairedHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Water Intake Tracker</title>\n<style>\n  :root { color-scheme: light; }\n  [hidden] { display: none !important; }\n  * { box-sizing: border-box; }\n  html, body { margin: 0; padding: 0; }\n  body {\n    font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif;\n    background: #eef4f9;\n    color: #10212e;\n    line-height: 1.45;\n    -webkit-font-smoothing: antialiased;\n  }\n  .wt-wrap {\n    max-width: 720px;\n    margin: 0 auto;\n    padding: 28px 16px 64px;\n    min-width: 0;\n  }\n  .wt-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 20px; }\n  .wt-title { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; margin: 0; }\n  .wt-sub { font-size: 0.85rem; color: #4a6377; margin: 0; }\n  .wt-card {\n    background: #fff;\n    border: 1px solid #d3e1ec;\n    border-radius: 16px;\n    padding: 20px;\n    margin-bottom: 16px;\n    box-shadow: 0 1px 2px rgba(16, 33, 46, 0.04);\n    min-width: 0;\n  }\n  .wt-today-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }\n  .wt-ring-wrap { position: relative; width: 118px; height: 118px; flex: 0 0 auto; }\n  .wt-ring { width: 118px; height: 118px; transform: rotate(-90deg); display: block; }\n  .wt-ring-bg { fill: none; stroke: #dceaf5; stroke-width: 12; }\n  .wt-ring-fg { fill: none; stroke: #1f8fe0; stroke-width: 12; stroke-linecap: round; transition: stroke-dashoffset 0.35s ease; }\n  .wt-ring-label {\n    position: absolute; inset: 0; display: flex; flex-direction: column;\n    align-items: center; justify-content: center; pointer-events: none;\n  }\n  .wt-ring-num { font-size: 1.6rem; font-weight: 700; line-height: 1; }\n  .wt-ring-unit { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: #5b7488; margin-top: 3px; }\n  .wt-today-info { flex: 1 1 180px; min-width: 0; }\n  .wt-goal-line { font-size: 0.9rem; color: #3d5668; margin: 0 0 12px; overflow-wrap: anywhere; }\n  .wt-goal-line strong { color: #10212e; }\n  .wt-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }\n  .wt-btn {\n    font: inherit; font-weight: 600; font-size: 0.9rem;\n    border-radius: 10px; border: 1px solid #b9d1e3; background: #f4f9fd; color: #16354c;\n    padding: 9px 14px; cursor: pointer; min-height: 42px;\n    transition: background 0.15s ease, border-color 0.15s ease;\n  }\n  .wt-btn:hover { background: #e6f2fb; border-color: #8fb9d8; }\n  .wt-btn:active { transform: translateY(1px); }\n  .wt-btn:focus-visible { outline: 3px solid #1f8fe0; outline-offset: 2px; }\n  .wt-btn:disabled { opacity: 0.5; cursor: not-allowed; }\n  .wt-btn-primary { background: #1f8fe0; border-color: #1f8fe0; color: #fff; }\n  .wt-btn-primary:hover { background: #1779c4; border-color: #1779c4; }\n  .wt-btn-ghost { background: transparent; border-color: transparent; color: #3d5668; padding: 9px 8px; }\n  .wt-btn-ghost:hover { background: #eef4f9; border-color: #d3e1ec; }\n  .wt-goal-set { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; padding-top: 14px; border-top: 1px solid #e6eef5; }\n  .wt-label { font-size: 0.85rem; color: #4a6377; }\n  .wt-input {\n    font: inherit; font-size: 0.9rem; width: 76px; min-width: 0;\n    padding: 8px 10px; border-radius: 9px; border: 1px solid #b9d1e3; background: #fff; color: #10212e;\n  }\n  .wt-input:focus-visible { outline: 3px solid #1f8fe0; outline-offset: 1px; border-color: #1f8fe0; }\n  .wt-sec-title { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.09em; color: #5b7488; font-weight: 700; margin: 0 0 14px; }\n  .wt-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 18px; }\n  .wt-stat { background: #f4f9fd; border-radius: 12px; padding: 12px; min-width: 0; }\n  .wt-stat-val { font-size: 1.25rem; font-weight: 700; line-height: 1.1; }\n  .wt-stat-lab { font-size: 0.72rem; color: #5b7488; text-transform: uppercase; letter-spacing: 0.06em; margin-top: 4px; }\n  .wt-chart { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; align-items: end; height: 168px; margin-bottom: 6px; }\n  .wt-bar-col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; gap: 6px; min-width: 0; }\n  .wt-bar {\n    width: 100%; max-width: 42px; border-radius: 7px 7px 3px 3px;\n    background: linear-gradient(180deg, #4fb2ee 0%, #1f8fe0 100%);\n    min-height: 3px; transition: height 0.3s ease;\n  }\n  .wt-bar.wt-bar-empty { background: #dceaf5; }\n  .wt-bar.wt-bar-goal { background: linear-gradient(180deg, #3ecf9a 0%, #18a97a 100%); }\n  .wt-bar-val { font-size: 0.72rem; font-weight: 600; color: #3d5668; }\n  .wt-bar-day { font-size: 0.72rem; color: #5b7488; text-align: center; overflow-wrap: anywhere; }\n  .wt-bar-day.wt-today-day { color: #10212e; font-weight: 700; }\n  .wt-list { margin-top: 16px; border-top: 1px solid #e6eef5; padding-top: 12px; }\n  .wt-list-row {\n    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;\n    padding: 8px 0; border-bottom: 1px solid #f0f5f9; font-size: 0.9rem; min-width: 0;\n  }\n  .wt-list-row:last-child { border-bottom: none; }\n  .wt-list-date { color: #3d5668; overflow-wrap: anywhere; }\n  .wt-list-cups { font-weight: 700; }\n  .wt-list-cups.wt-met { color: #14865f; }\n  .wt-empty { color: #5b7488; font-size: 0.9rem; padding: 8px 0; }\n  .wt-note {\n    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);\n    background: #10212e; color: #fff; font-size: 0.85rem; padding: 10px 16px;\n    border-radius: 10px; box-shadow: 0 6px 20px rgba(16, 33, 46, 0.25);\n    max-width: calc(100% - 32px); z-index: 50; pointer-events: none;\n  }\n  @media (max-width: 420px) {\n    .wt-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }\n    .wt-stat { padding: 9px; }\n    .wt-stat-val { font-size: 1.05rem; }\n    .wt-stat-lab { font-size: 0.62rem; }\n    .wt-ring-wrap, .wt-ring { width: 96px; height: 96px; }\n    .wt-ring-num { font-size: 1.3rem; }\n  }\n</style>\n</head>\n<body>\n<div class=\"wt-wrap\">\n  <header class=\"wt-head\">\n    <h1 class=\"wt-title\">Water Tracker</h1>\n    <p class=\"wt-sub\" id=\"wt-today-label\">Today</p>\n  </header>\n\n  <section class=\"wt-card\" aria-labelledby=\"wt-today-h\">\n    <h2 class=\"wt-sec-title\" id=\"wt-today-h\">Today</h2>\n    <div class=\"wt-today-row\">\n      <div class=\"wt-ring-wrap\">\n        <svg class=\"wt-ring\" viewBox=\"0 0 120 120\" aria-hidden=\"true\">\n          <circle class=\"wt-ring-bg\" cx=\"60\" cy=\"60\" r=\"50\"></circle>\n          <circle class=\"wt-ring-fg\" id=\"wt-ring-fg\" cx=\"60\" cy=\"60\" r=\"50\" stroke-dasharray=\"314.159\" stroke-dashoffset=\"314.159\"></circle>\n        </svg>\n        <div class=\"wt-ring-label\">\n          <span class=\"wt-ring-num\" id=\"wt-today-cups\">0</span>\n          <span class=\"wt-ring-unit\">cups</span>\n        </div>\n      </div>\n      <div class=\"wt-today-info\">\n        <p class=\"wt-goal-line\" id=\"wt-goal-line\">Goal: <strong>8</strong> cups per day</p>\n        <div class=\"wt-controls\">\n          <button type=\"button\" class=\"wt-btn wt-btn-primary\" id=\"wt-add-btn\">+ Add cup</button>\n          <button type=\"button\" class=\"wt-btn\" id=\"wt-remove-btn\">− Undo</button>\n        </div>\n        <div class=\"wt-goal-set\">\n          <label class=\"wt-label\" for=\"wt-goal-input\">Daily goal</label>\n          <input class=\"wt-input\" id=\"wt-goal-input\" type=\"number\" min=\"1\" max=\"40\" step=\"1\" value=\"8\" inputmode=\"numeric\">\n          <button type=\"button\" class=\"wt-btn wt-btn-ghost\" id=\"wt-goal-save\">Set goal</button>\n        </div>\n      </div>\n    </div>\n  </section>\n\n  <section class=\"wt-card\" aria-labelledby=\"wt-hist-h\">\n    <h2 class=\"wt-sec-title\" id=\"wt-hist-h\">Last 7 days</h2>\n    <div class=\"wt-stats\">\n      <div class=\"wt-stat\">\n        <div class=\"wt-stat-val\" id=\"wt-stat-avg\">0.0</div>\n        <div class=\"wt-stat-lab\">Avg / day</div>\n      </div>\n      <div class=\"wt-stat\">\n        <div class=\"wt-stat-val\" id=\"wt-stat-total\">0</div>\n        <div class=\"wt-stat-lab\">Total cups</div>\n      </div>\n      <div class=\"wt-stat\">\n        <div class=\"wt-stat-val\" id=\"wt-stat-goal\">0/7</div>\n        <div class=\"wt-stat-lab\">Goal days</div>\n      </div>\n    </div>\n    <div class=\"wt-chart\" id=\"wt-chart\" role=\"img\" aria-label=\"Seven day water intake chart\"></div>\n    <div class=\"wt-list\" id=\"wt-list\"></div>\n  </section>\n\n  <p class=\"wt-sub\" id=\"wt-status\" aria-live=\"polite\"></p>\n</div>\n<div class=\"wt-note\" id=\"wt-note\" role=\"status\" aria-live=\"polite\" hidden></div>\n\n<script>\n(function () {\n  var MAX_BAR = 999;\n  var RING_C = 2 * Math.PI * 50;\n\n  var els = {\n    todayLabel: document.getElementById('wt-today-label'),\n    ringFg: document.getElementById('wt-ring-fg'),\n    todayCups: document.getElementById('wt-today-cups'),\n    goalLine: document.getElementById('wt-goal-line'),\n    addBtn: document.getElementById('wt-add-btn'),\n    removeBtn: document.getElementById('wt-remove-btn'),\n    goalInput: document.getElementById('wt-goal-input'),\n    goalSave: document.getElementById('wt-goal-save'),\n    chart: document.getElementById('wt-chart'),\n    list: document.getElementById('wt-list'),\n    statAvg: document.getElementById('wt-stat-avg'),\n    statTotal: document.getElementById('wt-stat-total'),\n    statGoal: document.getElementById('wt-stat-goal'),\n    status: document.getElementById('wt-status'),\n    note: document.getElementById('wt-note')\n  };\n\n  var model = { entries: [], goal: 8 };\n  var saving = false;\n  var queued = null;\n  var noteTimer = null;\n\n  function showNote(msg) {\n    if (!els.note) return;\n    els.note.textContent = msg;\n    els.note.hidden = false;\n    if (noteTimer) { clearTimeout(noteTimer); }\n    noteTimer = setTimeout(function () { els.note.hidden = true; }, 2600);\n  }\n\n  function pad2(n) { return (n < 10 ? '0' : '') + n; }\n\n  function dateKey(d) {\n    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());\n  }\n\n  function todayKey() { return dateKey(new Date()); }\n\n  function addDays(d, n) {\n    var c = new Date(d.getFullYear(), d.getMonth(), d.getDate());\n    c.setDate(c.getDate() + n);\n    return c;\n  }\n\n  function dayLabel(d, isToday) {\n    var days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];\n    var s = days[d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate();\n    return isToday ? s + ' · Today' : s;\n  }\n\n  function loadFromState() {\n    if (!window.untl) return;\n    var st = window.untl.state || {};\n    var raw = st.waterTracker;\n    if (!raw || typeof raw !== 'object') return;\n    if (Array.isArray(raw.entries)) {\n      model.entries = raw.entries.filter(function (e) {\n        return e && typeof e === 'object' && typeof e.date === 'string';\n      }).map(function (e) {\n        var c = Number(e.cups);\n        return { date: String(e.date), cups: Number.isFinite(c) && c > 0 ? Math.floor(c) : 0 };\n      });\n    }\n    var g = Number(raw.goal);\n    if (Number.isFinite(g) && g >= 1 && g <= 40) model.goal = Math.floor(g);\n  }\n\n  function persist() {\n    var patch = { waterTracker: { entries: model.entries.map(function (e) { return { date: e.date, cups: e.cups }; }), goal: model.goal } };\n    return saveState(patch);\n  }\n\n  async function saveState(patch) {\n    if (!window.untl || typeof window.untl.save !== 'function') { showNote('Changes are kept on screen only'); return; }\n    if (saving) { queued = Object.assign({}, queued || {}, patch); return; }\n    saving = true;\n    try {\n      await window.untl.save(Object.assign({}, window.untl.state, patch));\n    } catch (err) {\n      showNote('Could not save changes');\n    } finally {\n      saving = false;\n      if (queued) {\n        var q = queued;\n        queued = null;\n        await saveState(q);\n      }\n    }\n  }\n\n  function getCupsFor(key) {\n    for (var i = 0; i < model.entries.length; i++) {\n      if (model.entries[i].date === key) return model.entries[i].cups;\n    }\n    return 0;\n  }\n\n  function setCupsFor(key, cups) {\n    var found = false;\n    for (var i = 0; i < model.entries.length; i++) {\n      if (model.entries[i].date === key) {\n        model.entries[i].cups = cups;\n        found = true;\n        break;\n      }\n    }\n    if (!found && cups > 0) model.entries.push({ date: key, cups: cups });\n    model.entries = model.entries.filter(function (e) { return e.cups > 0; });\n    model.entries.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });\n  }\n\n  function renderToday() {\n    var key = todayKey();\n    var cups = getCupsFor(key);\n    var goal = model.goal;\n    var pct = goal > 0 ? Math.min(1, cups / goal) : 0;\n    els.todayCups.textContent = String(cups);\n    els.goalLine.textContent = 'Goal: ' + goal + ' cups per day';\n    els.ringFg.setAttribute('stroke-dasharray', String(RING_C));\n    els.ringFg.setAttribute('stroke-dashoffset', String(RING_C * (1 - pct)));\n    els.removeBtn.disabled = cups <= 0;\n    var d = new Date();\n    els.todayLabel.textContent = dayLabel(d, true);\n  }\n\n  function renderHistory() {\n    var today = new Date();\n    var days = [];\n    for (var i = 6; i >= 0; i--) {\n      var d = addDays(today, -i);\n      days.push({ date: d, key: dateKey(d), isToday: i === 0, cups: getCupsFor(dateKey(d)) });\n    }\n    var goal = model.goal;\n    var maxCups = goal;\n    for (var j = 0; j < days.length; j++) { if (days[j].cups > maxCups) maxCups = days[j].cups; }\n    if (maxCups < 1) maxCups = 1;\n\n    els.chart.textContent = '';\n    var total = 0;\n    var goalDays = 0;\n    for (var k = 0; k < days.length; k++) {\n      var day = days[k];\n      total += day.cups;\n      if (day.cups >= goal) goalDays++;\n      var col = document.createElement('div');\n      col.className = 'wt-bar-col';\n      var val = document.createElement('div');\n      val.className = 'wt-bar-val';\n      val.textContent = day.cups > 0 ? String(day.cups) : '';\n      var bar = document.createElement('div');\n      bar.className = 'wt-bar' + (day.cups <= 0 ? ' wt-bar-empty' : (day.cups >= goal ? ' wt-bar-goal' : ''));\n      var h = Math.max(3, Math.round((day.cups / maxCups) * 100));\n      if (day.cups > MAX_BAR) h = 100;\n      bar.style.height = (day.cups <= 0 ? 3 : h) + '%';\n      bar.title = dayLabel(day.date, day.isToday) + ': ' + day.cups + ' cups';\n      var lab = document.createElement('div');\n      lab.className = 'wt-bar-day' + (day.isToday ? ' wt-today-day' : '');\n      lab.textContent = day.isToday ? 'Today' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day.date.getDay()];\n      col.appendChild(val);\n      col.appendChild(bar);\n      col.appendChild(lab);\n      els.chart.appendChild(col);\n    }\n\n    els.statAvg.textContent = (total / 7).toFixed(1);\n    els.statTotal.textContent = String(total);\n    els.statGoal.textContent = goalDays + '/7';\n\n    els.list.textContent = '';\n    for (var m = days.length - 1; m >= 0; m--) {\n      var dd = days[m];\n      var row = document.createElement('div');\n      row.className = 'wt-list-row';\n      var dateEl = document.createElement('span');\n      dateEl.className = 'wt-list-date';\n      dateEl.textContent = dayLabel(dd.date, dd.isToday);\n      var cupsEl = document.createElement('span');\n      cupsEl.className = 'wt-list-cups' + (dd.cups >= goal ? ' wt-met' : '');\n      cupsEl.textContent = dd.cups + ' / ' + goal + ' cups';\n      row.appendChild(dateEl);\n      row.appendChild(cupsEl);\n      els.list.appendChild(row);\n    }\n  }\n\n  function renderAll() {\n    renderToday();\n    renderHistory();\n    if (els.goalInput) els.goalInput.value = String(model.goal);\n  }\n\n  function onAdd() {\n    var key = todayKey();\n    setCupsFor(key, getCupsFor(key) + 1);\n    renderAll();\n    els.status.textContent = 'Added a cup for today.';\n    persist();\n  }\n\n  function onRemove() {\n    var key = todayKey();\n    var c = getCupsFor(key);\n    if (c <= 0) return;\n    setCupsFor(key, c - 1);\n    renderAll();\n    els.status.textContent = 'Removed a cup for today.';\n    persist();\n  }\n\n  function onSetGoal() {\n    var v = Number(els.goalInput.value);\n    if (!Number.isFinite(v) || v < 1) v = 1;\n    if (v > 40) v = 40;\n    v = Math.floor(v);\n    model.goal = v;\n    renderAll();\n    els.status.textContent = 'Daily goal set to ' + v + ' cups.';\n    persist();\n  }\n\n  if (!window.untl) {\n    els.status.textContent = 'Tracker unavailable: storage bridge not found.';\n    renderAll();\n    return;\n  }\n\n  loadFromState();\n  renderAll();\n\n  els.addBtn.addEventListener('click', onAdd);\n  els.removeBtn.addEventListener('click', onRemove);\n  els.goalSave.addEventListener('click', onSetGoal);\n  els.goalInput.addEventListener('keydown', function (ev) {\n    if (ev.key === 'Enter') { ev.preventDefault(); onSetGoal(); }\n  });\n})();\n</script>\n</body>\n</html>"
+    },
+    {
+      "id": "n05",
+      "set": "new6",
+      "app": "h08",
+      "break": "save never called",
+      "fault": "After a round the score shows but nothing is saved, and a reload loses it. Save every change.",
+      "transforms": [
+        {
+          "find": "window.untl.save(Object.assign({}, window.untl.state, patch))",
+          "replace": "Promise.resolve(Object.assign({}, window.untl.state, patch))"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "stateSaved"
+      },
+      "features": [
+        "Rock · Paper · Scissors",
+        "Reset score & history"
+      ],
+      "dataset": "",
+      "baseline": {
+        "ok": true,
+        "failures": []
+      },
+      "broken": {
+        "failsTarget": true,
+        "targetDetail": "no save reached the server",
+        "checks": {
+          "jsError": true,
+          "mainAction": true,
+          "stateSaved": false,
+          "stateRestored": false,
+          "overflow": true
+        }
+      },
+      "repaired": {
+        "working": true,
+        "workingDetail": "",
+        "keptFeatures": true,
+        "targetFixed": true,
+        "checks": {
+          "stateSaved": {
+            "ok": true,
+            "detail": "version 0 -> 1"
+          },
+          "mainAction": {
+            "ok": true,
+            "detail": "clicked \"✊ Rock\""
+          },
+          "stateRestored": {
+            "ok": true,
+            "detail": ""
+          },
+          "jsError": {
+            "ok": true,
+            "detail": ""
+          },
+          "overflow": {
+            "ok": true,
+            "detail": ""
+          }
+        },
+        "finalState": {
+          "rps": {
+            "best": 0,
+            "draws": 0,
+            "history": [
+              {
+                "cpu": "paper",
+                "result": "l",
+                "you": "rock"
+              }
+            ],
+            "losses": 1,
+            "streak": 0,
+            "wins": 0
+          }
+        }
+      },
+      "repairMs": 1407,
+      "tokens": 4324,
+      "costUsd": 0.0017292,
+      "error": null,
+      "featuresMissing": [],
+      "targetDetail": "version 0 -> 1",
+      "pass": true,
+      "at": "2026-12-17T10:47:22.774Z",
+      "baselineState": {
+        "rps": {
+          "best": 1,
+          "draws": 0,
+          "history": [
+            {
+              "cpu": "scissors",
+              "result": "w",
+              "you": "rock"
+            }
+          ],
+          "losses": 0,
+          "streak": 1,
+          "wins": 1
+        }
+      },
+      "repairHtmlLength": 12423,
+      "repairedHtml": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>Rock Paper Scissors</title>\n<style>\n  [hidden]{display:none!important}\n  *{box-sizing:border-box}\n  html,body{margin:0;padding:0}\n  body{background:#0e1116;color:#e8edf4;font-family:system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;-webkit-font-smoothing:antialiased}\n  .rps-app{max-width:640px;margin:0 auto;padding:28px 18px 48px;min-width:0}\n  .rps-title{font-size:clamp(1.5rem,5vw,2.1rem);font-weight:700;letter-spacing:-.02em;margin:0 0 4px}\n  .rps-sub{color:#8a97a8;font-size:.9rem;margin:0 0 22px}\n  .rps-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}\n  .rps-stat{background:#161b22;border:1px solid #222a35;border-radius:12px;padding:12px 10px;text-align:center;min-width:0}\n  .rps-stat-label{font-size:.68rem;text-transform:uppercase;letter-spacing:.08em;color:#8a97a8;display:block;margin-bottom:4px}\n  .rps-stat-val{font-size:1.35rem;font-weight:700;font-variant-numeric:tabular-nums}\n  .rps-win{color:#4ade80}.rps-loss{color:#f87171}.rps-draw{color:#fbbf24}\n  .rps-arena{background:#161b22;border:1px solid #222a35;border-radius:16px;padding:22px;margin-bottom:18px;text-align:center}\n  .rps-vs{display:flex;align-items:center;justify-content:center;gap:16px;min-height:96px}\n  .rps-hand{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px}\n  .rps-emoji{font-size:3rem;line-height:1;filter:drop-shadow(0 4px 12px rgba(0,0,0,.4))}\n  .rps-emoji.rps-pop{animation:rpsPop .28s ease}\n  @keyframes rpsPop{0%{transform:scale(.6);opacity:.3}100%{transform:scale(1);opacity:1}}\n  .rps-who{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:#8a97a8}\n  .rps-msg{font-size:1.05rem;font-weight:600;margin-top:14px;min-height:1.5em}\n  .rps-choices{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}\n  .rps-choice{appearance:none;background:#161b22;border:1.5px solid #2b3440;color:#e8edf4;border-radius:14px;padding:14px 8px;cursor:pointer;font-size:.85rem;font-weight:600;display:flex;flex-direction:column;align-items:center;gap:6px;transition:border-color .15s,transform .1s,background .15s;min-width:0;width:100%}\n  .rps-choice .rps-ce{font-size:1.9rem;line-height:1}\n  .rps-choice:hover{border-color:#4f9df7;background:#1b2230}\n  .rps-choice:active{transform:scale(.97)}\n  .rps-choice:focus-visible{outline:2px solid #4f9df7;outline-offset:2px}\n  .rps-choice:disabled{opacity:.5;cursor:default}\n  .rps-hist{background:#161b22;border:1px solid #222a35;border-radius:14px;padding:14px}\n  .rps-hist-h{font-size:.72rem;text-transform:uppercase;letter-spacing:.08em;color:#8a97a8;margin:0 0 10px}\n  .rps-hist-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto}\n  .rps-hist-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.85rem;padding:6px 8px;border-radius:8px;background:#0e1116;flex-wrap:wrap}\n  .rps-hist-res{font-weight:700;font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;padding:2px 8px;border-radius:20px}\n  .rps-hist-res.w{background:rgba(74,222,128,.14);color:#4ade80}\n  .rps-hist-res.l{background:rgba(248,113,113,.14);color:#f87171}\n  .rps-hist-res.d{background:rgba(251,191,36,.14);color:#fbbf24}\n  .rps-empty{color:#6b7685;font-size:.85rem;text-align:center;padding:14px 0}\n  .rps-notice{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#2b1f1f;border:1px solid #5a2b2b;color:#fca5a5;padding:9px 16px;border-radius:10px;font-size:.82rem;z-index:20;max-width:90vw}\n  .rps-foot{margin-top:18px;display:flex;justify-content:center}\n  .rps-reset{appearance:none;background:transparent;border:1px solid #2b3440;color:#8a97a8;border-radius:10px;padding:9px 16px;font-size:.82rem;cursor:pointer}\n  .rps-reset:hover{border-color:#5a2b2b;color:#fca5a5}\n  .rps-reset:focus-visible{outline:2px solid #4f9df7;outline-offset:2px}\n  @media (max-width:400px){\n    .rps-stats{grid-template-columns:repeat(2,1fr)}\n    .rps-emoji{font-size:2.4rem}\n  }\n</style>\n</head>\n<body>\n<div class=\"rps-app\">\n  <h1 class=\"rps-title\">Rock · Paper · Scissors</h1>\n  <p class=\"rps-sub\">Beat the computer. Your score and best streak are saved.</p>\n\n  <div class=\"rps-stats\" aria-live=\"polite\">\n    <div class=\"rps-stat\"><span class=\"rps-stat-label\">Wins</span><span class=\"rps-stat-val rps-win\" id=\"rps-wins\">0</span></div>\n    <div class=\"rps-stat\"><span class=\"rps-stat-label\">Losses</span><span class=\"rps-stat-val rps-loss\" id=\"rps-losses\">0</span></div>\n    <div class=\"rps-stat\"><span class=\"rps-stat-label\">Draws</span><span class=\"rps-stat-val rps-draw\" id=\"rps-draws\">0</span></div>\n    <div class=\"rps-stat\"><span class=\"rps-stat-label\">Best streak</span><span class=\"rps-stat-val\" id=\"rps-best\">0</span></div>\n  </div>\n\n  <div class=\"rps-arena\">\n    <div class=\"rps-vs\">\n      <div class=\"rps-hand\">\n        <div class=\"rps-emoji\" id=\"rps-you\">❔</div>\n        <div class=\"rps-who\">You</div>\n      </div>\n      <div class=\"rps-who\" style=\"flex:0 0 auto\">vs</div>\n      <div class=\"rps-hand\">\n        <div class=\"rps-emoji\" id=\"rps-cpu\">❔</div>\n        <div class=\"rps-who\">Computer</div>\n      </div>\n    </div>\n    <div class=\"rps-msg\" id=\"rps-msg\" aria-live=\"polite\">Pick a move to start.</div>\n  </div>\n\n  <div class=\"rps-choices\" role=\"group\" aria-label=\"Choose your move\">\n    <button class=\"rps-choice\" type=\"button\" data-move=\"rock\"><span class=\"rps-ce\">✊</span>Rock</button>\n    <button class=\"rps-choice\" type=\"button\" data-move=\"paper\"><span class=\"rps-ce\">✋</span>Paper</button>\n    <button class=\"rps-choice\" type=\"button\" data-move=\"scissors\"><span class=\"rps-ce\">✌️</span>Scissors</button>\n  </div>\n\n  <div class=\"rps-hist\">\n    <p class=\"rps-hist-h\">Recent rounds</p>\n    <ul class=\"rps-hist-list\" id=\"rps-hist-list\"></ul>\n    <div class=\"rps-empty\" id=\"rps-hist-empty\">No rounds yet.</div>\n  </div>\n\n  <div class=\"rps-foot\">\n    <button class=\"rps-reset\" type=\"button\" id=\"rps-reset\">Reset score &amp; history</button>\n  </div>\n</div>\n\n<div class=\"rps-notice\" id=\"rps-notice\" hidden role=\"status\"></div>\n\n<script>\n(function () {\n  \"use strict\";\n\n  var EMOJI = { rock: \"✊\", paper: \"✋\", scissors: \"✌️\" };\n  var LABEL = { rock: \"Rock\", paper: \"Paper\", scissors: \"Scissors\" };\n  var BEATS = { rock: \"scissors\", paper: \"rock\", scissors: \"paper\" };\n\n  var els = {\n    wins: document.getElementById(\"rps-wins\"),\n    losses: document.getElementById(\"rps-losses\"),\n    draws: document.getElementById(\"rps-draws\"),\n    best: document.getElementById(\"rps-best\"),\n    you: document.getElementById(\"rps-you\"),\n    cpu: document.getElementById(\"rps-cpu\"),\n    msg: document.getElementById(\"rps-msg\"),\n    histList: document.getElementById(\"rps-hist-list\"),\n    histEmpty: document.getElementById(\"rps-hist-empty\"),\n    reset: document.getElementById(\"rps-reset\"),\n    notice: document.getElementById(\"rps-notice\"),\n    choices: document.querySelectorAll(\".rps-choice\")\n  };\n\n  var state = {\n    wins: 0,\n    losses: 0,\n    draws: 0,\n    streak: 0,\n    best: 0,\n    history: []\n  };\n\n  var saving = false;\n  var queued = null;\n  var noticeTimer = null;\n\n  function showNotice(text) {\n    if (!els.notice) return;\n    els.notice.textContent = text;\n    els.notice.hidden = false;\n    if (noticeTimer) clearTimeout(noticeTimer);\n    noticeTimer = setTimeout(function () { els.notice.hidden = true; }, 2600);\n  }\n\n  function saveState(patch) {\n    if (!window.untl || typeof window.untl.save !== \"function\") {\n      showNotice(\"Saving unavailable\");\n      return Promise.resolve();\n    }\n    if (saving) {\n      queued = Object.assign({}, queued, patch);\n      return Promise.resolve();\n    }\n    saving = true;\n    return Promise.resolve()\n      .then(function () { return window.untl.save(Object.assign({}, window.untl.state, patch)); })\n      .catch(function () { showNotice(\"Could not save changes\"); })\n      .then(function () {\n        saving = false;\n        if (queued) {\n          var q = queued;\n          queued = null;\n          return saveState(q);\n        }\n      });\n  }\n\n  function loadState() {\n    var raw = (window.untl && window.untl.state && window.untl.state.rps) ? window.untl.state.rps : null;\n    if (raw && typeof raw === \"object\") {\n      state.wins = Number.isFinite(Number(raw.wins)) ? Number(raw.wins) : 0;\n      state.losses = Number.isFinite(Number(raw.losses)) ? Number(raw.losses) : 0;\n      state.draws = Number.isFinite(Number(raw.draws)) ? Number(raw.draws) : 0;\n      state.streak = Number.isFinite(Number(raw.streak)) ? Number(raw.streak) : 0;\n      state.best = Number.isFinite(Number(raw.best)) ? Number(raw.best) : 0;\n      state.history = Array.isArray(raw.history) ? raw.history.slice(0, 30).map(function (h) {\n        return {\n          you: String((h && h.you) || \"\"),\n          cpu: String((h && h.cpu) || \"\"),\n          result: String((h && h.result) || \"\")\n        };\n      }) : [];\n    }\n  }\n\n  function render() {\n    els.wins.textContent = String(state.wins);\n    els.losses.textContent = String(state.losses);\n    els.draws.textContent = String(state.draws);\n    els.best.textContent = String(state.best);\n\n    els.histList.textContent = \"\";\n    if (state.history.length === 0) {\n      els.histEmpty.hidden = false;\n      return;\n    }\n    els.histEmpty.hidden = true;\n    state.history.forEach(function (h) {\n      var li = document.createElement(\"li\");\n      li.className = \"rps-hist-row\";\n      var left = document.createElement(\"span\");\n      left.textContent = EMOJI[h.you] + \" \" + LABEL[h.you] + \"  vs  \" + EMOJI[h.cpu] + \" \" + LABEL[h.cpu];\n      var badge = document.createElement(\"span\");\n      badge.className = \"rps-hist-res \" + h.result;\n      badge.textContent = h.result === \"w\" ? \"Win\" : h.result === \"l\" ? \"Loss\" : \"Draw\";\n      li.appendChild(left);\n      li.appendChild(badge);\n      els.histList.appendChild(li);\n    });\n  }\n\n  function popEmoji(el) {\n    el.classList.remove(\"rps-pop\");\n    void el.offsetWidth;\n    el.classList.add(\"rps-pop\");\n  }\n\n  function play(move) {\n    var cpu = [\"rock\", \"paper\", \"scissors\"][Math.floor(Math.random() * 3)];\n    var result;\n    if (move === cpu) result = \"d\";\n    else if (BEATS[move] === cpu) result = \"w\";\n    else result = \"l\";\n\n    if (result === \"w\") {\n      state.wins += 1;\n      state.streak += 1;\n      if (state.streak > state.best) state.best = state.streak;\n    } else if (result === \"l\") {\n      state.losses += 1;\n      state.streak = 0;\n    } else {\n      state.draws += 1;\n    }\n\n    state.history.unshift({ you: move, cpu: cpu, result: result });\n    if (state.history.length > 30) state.history.length = 30;\n\n    els.you.textContent = EMOJI[move];\n    els.cpu.textContent = EMOJI[cpu];\n    popEmoji(els.you);\n    popEmoji(els.cpu);\n\n    if (result === \"w\") els.msg.textContent = \"You win! \" + LABEL[move] + \" beats \" + LABEL[cpu] + \".\";\n    else if (result === \"l\") els.msg.textContent = \"You lose. \" + LABEL[cpu] + \" beats \" + LABEL[move] + \".\";\n    else els.msg.textContent = \"Draw — both played \" + LABEL[move] + \".\";\n\n    render();\n    saveState({ rps: {\n      wins: state.wins,\n      losses: state.losses,\n      draws: state.draws,\n      streak: state.streak,\n      best: state.best,\n      history: state.history\n    } });\n  }\n\n  function reset() {\n    if (!window.confirm(\"Reset your score, best streak and round history for everyone?\")) return;\n    state.wins = 0;\n    state.losses = 0;\n    state.draws = 0;\n    state.streak = 0;\n    state.best = 0;\n    state.history = [];\n    els.you.textContent = \"❔\";\n    els.cpu.textContent = \"❔\";\n    els.msg.textContent = \"Pick a move to start.\";\n    render();\n    saveState({ rps: {\n      wins: 0,\n      losses: 0,\n      draws: 0,\n      streak: 0,\n      best: 0,\n      history: []\n    } });\n  }\n\n  function init() {\n    if (!window.untl) {\n      els.msg.textContent = \"Game data is unavailable right now.\";\n      els.choices.forEach(function (b) { b.disabled = true; });\n      if (els.reset) els.reset.disabled = true;\n      return;\n    }\n    loadState();\n    render();\n    els.choices.forEach(function (btn) {\n      btn.addEventListener(\"click\", function () {\n        var m = btn.getAttribute(\"data-move\");\n        if (m) play(m);\n      });\n    });\n    if (els.reset) els.reset.addEventListener(\"click\", reset);\n  }\n\n  init();\n})();\n</script>\n</body>\n</html>"
+    },
+    {
+      "id": "n06",
+      "set": "new6",
+      "app": "h10",
+      "break": "sideways overflow at 390",
+      "fault": "On a 390 px phone the page scrolls sideways. Make the layout fit the screen width without removing any features.",
+      "transforms": [
+        {
+          "find": "</body>",
+          "replace": "<style>html,body{min-width:900px!important}</style>\n</body>"
+        }
+      ],
+      "target": {
+        "kind": "check",
+        "name": "overflow"
+      },
+      "features": [
+        "நூலகப் புத்தக விமர்சனம்",
+        "விமர்சனம் எழுதுங்கள்",
+        "விமர்சனப் பட்டியல்"
+      ],
+      "dataset": "",
+      "baseline": {
+        "ok": true,
+        "failures": []
+      },
+      "broken": {
+        "failsTarget": true,
+        "targetDetail": "load: scrollWidth 900 > 368",
+        "checks": {
+          "jsError": true,
+          "mainAction": false,
+          "stateSaved": false,
+          "stateRestored": false,
+          "overflow": false
+        }
+      },
+      "repaired": {
+        "working": true,
+        "workingDetail": "",
+        "keptFeatures": true,
+        "targetFixed": true,
+        "checks": {
+          "stateSaved": {
+            "ok": true,
+            "detail": "version 0 -> 1"
+          },
+          "mainAction": {
+            "ok": true,
+            "detail": "clicked \"1 நட்சத்திரம், \"விமர்சனத்தைச் சேமி\"\""
+          },
+          "stateRestored": {
+            "ok": true,
+            "detail": ""
+          },
+          "jsError": {
+            "ok": true,
+            "detail": ""
+          },
+          "overflow": {
+            "ok": true,
+            "detail": ""
+          }
+        },
+        "finalState": {
+          "book_reviews": [
+            {
+              "book": "Sample entry",
+              "comment": "Test note",
+              "id": "rmxrfr4ygf870n",
+              "rating": 1,
+              "ts": 1797504474328
+            }
+          ]
+        }
+      },
+      "repairMs": 1373,
+      "tokens": 4454,
+      "costUsd": 0.0018375749999999995,
+      "error": null,
+      "featuresMissing": [],
+      "targetDetail": "",
+      "pass": true,
+      "at": "2026-12-17T10:47:37.467Z",
+      "baselineState": {
+        "book_reviews": [
+          {
+            "book": "Sample entry",
+            "comment": "Test note",
+            "id": "rmxrfqt7s68lbw",
+            "rating": 1,
+            "ts": 1797504459112
+          }
+        ]
+      },
+      "repairHtmlLength": 12828,
+      "repairedHtml": "<!doctype html>\n<html lang=\"ta\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>நூலகப் புத்தக விமர்சனம்</title>\n<style>\n[hidden]{display:none!important}\n:root{\n  --nx-bg:#f6f4ef;\n  --nx-card:#ffffff;\n  --nx-ink:#1f2421;\n  --nx-muted:#5f6b63;\n  --nx-line:#dcd6ca;\n  --nx-accent:#2f6f4e;\n  --nx-accent-soft:#e6f0e9;\n  --nx-warn:#8a3b2e;\n}\n*{box-sizing:border-box}\nhtml,body{margin:0;padding:0;max-width:100%;overflow-x:hidden}\nbody{\n  background:var(--nx-bg);\n  color:var(--nx-ink);\n  font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,\"Noto Sans Tamil\",\"Latha\",sans-serif;\n  line-height:1.55;\n  -webkit-font-smoothing:antialiased;\n}\n.nx-wrap{\n  max-width:820px;\n  width:100%;\n  margin:0 auto;\n  padding:28px 16px 64px;\n}\n.nx-head{margin-bottom:22px}\n.nx-title{\n  font-size:clamp(1.35rem,4.5vw,1.8rem);\n  margin:0 0 6px;\n  letter-spacing:-0.01em;\n}\n.nx-sub{\n  margin:0;\n  color:var(--nx-muted);\n  font-size:0.94rem;\n}\n.nx-card{\n  background:var(--nx-card);\n  border:1px solid var(--nx-line);\n  border-radius:14px;\n  padding:18px;\n  margin-bottom:22px;\n  box-shadow:0 1px 2px rgba(31,36,33,.05);\n}\n.nx-card h2{\n  font-size:1.05rem;\n  margin:0 0 14px;\n}\n.nx-field{margin-bottom:16px;min-width:0}\n.nx-label{\n  display:block;\n  font-size:0.88rem;\n  font-weight:600;\n  margin-bottom:6px;\n  color:var(--nx-ink);\n}\n.nx-input,.nx-textarea{\n  width:100%;\n  max-width:100%;\n  font:inherit;\n  color:var(--nx-ink);\n  background:#fdfcfa;\n  border:1px solid var(--nx-line);\n  border-radius:10px;\n  padding:10px 12px;\n  min-width:0;\n}\n.nx-textarea{min-height:104px;resize:vertical}\n.nx-input:focus,.nx-textarea:focus,.nx-star:focus-visible,.nx-btn:focus-visible{\n  outline:2px solid var(--nx-accent);\n  outline-offset:2px;\n}\n.nx-stars{\n  display:flex;\n  gap:6px;\n  flex-wrap:wrap;\n}\n.nx-star{\n  font-size:1.55rem;\n  line-height:1;\n  background:transparent;\n  border:1px solid var(--nx-line);\n  border-radius:10px;\n  padding:6px 9px;\n  cursor:pointer;\n  color:#c8c2b4;\n  transition:color .12s ease,border-color .12s ease,background .12s ease;\n}\n.nx-star[aria-pressed=\"true\"]{\n  color:#c98a12;\n  border-color:#e0c37e;\n  background:#fdf6e6;\n}\n.nx-rating-text{\n  margin-left:4px;\n  font-size:0.88rem;\n  color:var(--nx-muted);\n  align-self:center;\n}\n.nx-actions{\n  display:flex;\n  gap:10px;\n  flex-wrap:wrap;\n  align-items:center;\n}\n.nx-btn{\n  font:inherit;\n  font-weight:600;\n  border-radius:10px;\n  padding:10px 18px;\n  cursor:pointer;\n  border:1px solid var(--nx-accent);\n  background:var(--nx-accent);\n  color:#fff;\n}\n.nx-btn:disabled{opacity:.55;cursor:not-allowed}\n.nx-btn-ghost{\n  background:transparent;\n  color:var(--nx-accent);\n}\n.nx-notice{\n  font-size:0.86rem;\n  color:var(--nx-muted);\n  min-height:1.2em;\n  margin-top:10px;\n}\n.nx-notice.nx-err{color:var(--nx-warn)}\n.nx-listhead{\n  display:flex;\n  justify-content:space-between;\n  align-items:baseline;\n  gap:12px;\n  flex-wrap:wrap;\n  margin-bottom:12px;\n}\n.nx-count{\n  font-size:0.86rem;\n  color:var(--nx-muted);\n}\n.nx-reviews{list-style:none;margin:0;padding:0;display:grid;gap:12px}\n.nx-review{\n  border:1px solid var(--nx-line);\n  border-radius:12px;\n  padding:14px;\n  background:#fdfcfa;\n  min-width:0;\n}\n.nx-review-top{\n  display:flex;\n  justify-content:space-between;\n  align-items:flex-start;\n  gap:10px;\n  flex-wrap:wrap;\n}\n.nx-book{\n  font-size:1.02rem;\n  font-weight:700;\n  margin:0;\n  min-width:0;\n  overflow-wrap:anywhere;\n}\n.nx-score{\n  font-size:0.9rem;\n  color:#8a6212;\n  white-space:nowrap;\n  font-weight:600;\n}\n.nx-comment{\n  margin:8px 0 0;\n  color:#333b36;\n  font-size:0.94rem;\n  white-space:pre-wrap;\n  overflow-wrap:anywhere;\n  min-width:0;\n}\n.nx-meta{\n  margin-top:8px;\n  font-size:0.78rem;\n  color:var(--nx-muted);\n  overflow-wrap:anywhere;\n}\n.nx-empty{\n  border:1px dashed var(--nx-line);\n  border-radius:12px;\n  padding:24px 16px;\n  text-align:center;\n  color:var(--nx-muted);\n  font-size:0.92rem;\n}\n@media (max-width:420px){\n  .nx-wrap{padding:20px 12px 56px}\n  .nx-card{padding:14px;border-radius:12px}\n  .nx-btn{width:100%}\n  .nx-actions .nx-btn{width:100%}\n}\n</style>\n</head>\n<body>\n<div class=\"nx-wrap\" id=\"nxApp\">\n  <header class=\"nx-head\">\n    <h1 class=\"nx-title\">நூலகப் புத்தக விமர்சனம்</h1>\n    <p class=\"nx-sub\">படித்த புத்தகத்திற்கு மதிப்பீடு அளித்து உங்கள் கருத்தைப் பதிவு செய்யுங்கள்.</p>\n  </header>\n\n  <section class=\"nx-card\" aria-labelledby=\"nxFormTitle\">\n    <h2 id=\"nxFormTitle\">விமர்சனம் எழுதுங்கள்</h2>\n    <form id=\"nxForm\" novalidate>\n      <div class=\"nx-field\">\n        <label class=\"nx-label\" for=\"nxBook\">புத்தகப் பெயர்</label>\n        <input class=\"nx-input\" id=\"nxBook\" name=\"book\" type=\"text\" maxlength=\"120\" autocomplete=\"off\" placeholder=\"எ.கா. பொன்னியின் செல்வன்\">\n      </div>\n\n      <div class=\"nx-field\">\n        <span class=\"nx-label\" id=\"nxRatingLabel\">மதிப்பீடு</span>\n        <div class=\"nx-stars\" role=\"group\" aria-labelledby=\"nxRatingLabel\" id=\"nxStars\">\n          <button type=\"button\" class=\"nx-star\" data-value=\"1\" aria-pressed=\"false\" aria-label=\"1 நட்சத்திரம்\">★</button>\n          <button type=\"button\" class=\"nx-star\" data-value=\"2\" aria-pressed=\"false\" aria-label=\"2 நட்சத்திரங்கள்\">★</button>\n          <button type=\"button\" class=\"nx-star\" data-value=\"3\" aria-pressed=\"false\" aria-label=\"3 நட்சத்திரங்கள்\">★</button>\n          <button type=\"button\" class=\"nx-star\" data-value=\"4\" aria-pressed=\"false\" aria-label=\"4 நட்சத்திரங்கள்\">★</button>\n          <button type=\"button\" class=\"nx-star\" data-value=\"5\" aria-pressed=\"false\" aria-label=\"5 நட்சத்திரங்கள்\">★</button>\n          <span class=\"nx-rating-text\" id=\"nxRatingText\">மதிப்பீடு தேர்ந்தெடுக்கப்படவில்லை</span>\n        </div>\n      </div>\n\n      <div class=\"nx-field\">\n        <label class=\"nx-label\" for=\"nxComment\">கருத்து</label>\n        <textarea class=\"nx-textarea\" id=\"nxComment\" name=\"comment\" maxlength=\"600\" placeholder=\"புத்தகத்தைப் பற்றிய உங்கள் கருத்தை இங்கே எழுதுங்கள்...\"></textarea>\n      </div>\n\n      <div class=\"nx-actions\">\n        <button class=\"nx-btn\" id=\"nxSubmit\" type=\"submit\">விமர்சனத்தைச் சேமி</button>\n        <button class=\"nx-btn nx-btn-ghost\" id=\"nxClear\" type=\"reset\">படிவத்தை அழி</button>\n      </div>\n      <p class=\"nx-notice\" id=\"nxNotice\" role=\"status\" aria-live=\"polite\"></p>\n    </form>\n  </section>\n\n  <section class=\"nx-card\" aria-labelledby=\"nxListTitle\">\n    <div class=\"nx-listhead\">\n      <h2 id=\"nxListTitle\" style=\"margin:0\">விமர்சனப் பட்டியல்</h2>\n      <span class=\"nx-count\" id=\"nxCount\">0 விமர்சனங்கள்</span>\n    </div>\n    <ul class=\"nx-reviews\" id=\"nxReviews\"></ul>\n    <p class=\"nx-empty\" id=\"nxEmpty\">இன்னும் எந்த விமர்சனமும் இல்லை. மேலே உள்ள படிவத்தைப் பயன்படுத்தி முதல் விமர்சனத்தைச் சேர்க்கவும்.</p>\n  </section>\n</div>\n\n<script>\n(function () {\n  'use strict';\n\n  var STATE_KEY = 'book_reviews';\n\n  var elForm = document.getElementById('nxForm');\n  var elBook = document.getElementById('nxBook');\n  var elComment = document.getElementById('nxComment');\n  var elStars = document.getElementById('nxStars');\n  var elRatingText = document.getElementById('nxRatingText');\n  var elSubmit = document.getElementById('nxSubmit');\n  var elClear = document.getElementById('nxClear');\n  var elNotice = document.getElementById('nxNotice');\n  var elReviews = document.getElementById('nxReviews');\n  var elEmpty = document.getElementById('nxEmpty');\n  var elCount = document.getElementById('nxCount');\n\n  var selectedRating = 0;\n\n  function hasBridge() {\n    return !!(window.untl && typeof window.untl.save === 'function');\n  }\n\n  function readReviews() {\n    if (!window.untl || !window.untl.state) { return []; }\n    var raw = window.untl.state[STATE_KEY];\n    if (!Array.isArray(raw)) { return []; }\n    var out = [];\n    for (var i = 0; i < raw.length; i++) {\n      var r = raw[i];\n      if (!r || typeof r !== 'object') { continue; }\n      out.push({\n        id: String(r.id == null ? '' : r.id),\n        book: String(r.book == null ? '' : r.book),\n        rating: Math.max(1, Math.min(5, Number(r.rating) || 1)),\n        comment: String(r.comment == null ? '' : r.comment),\n        ts: Number(r.ts) || 0\n      });\n    }\n    return out;\n  }\n\n  var saving = false;\n  var queued = null;\n\n  function showNotice(msg, isErr) {\n    if (!elNotice) { return; }\n    elNotice.textContent = msg || '';\n    if (isErr) { elNotice.classList.add('nx-err'); }\n    else { elNotice.classList.remove('nx-err'); }\n  }\n\n  async function saveState(patch) {\n    if (!hasBridge()) { return; }\n    if (saving) {\n      queued = Object.assign({}, queued, patch);\n      return;\n    }\n    saving = true;\n    elSubmit.disabled = true;\n    try {\n      await window.untl.save(Object.assign({}, window.untl.state, patch));\n      showNotice('சேமிக்கப்பட்டது.', false);\n    } catch (e) {\n      showNotice('மாற்றங்களைச் சேமிக்க முடியவில்லை. மீண்டும் முயலவும்.', true);\n    } finally {\n      saving = false;\n      elSubmit.disabled = false;\n      if (queued) {\n        var q = queued;\n        queued = null;\n        await saveState(q);\n      }\n    }\n  }\n\n  function setRating(value) {\n    selectedRating = value;\n    var buttons = elStars.querySelectorAll('.nx-star');\n    for (var i = 0; i < buttons.length; i++) {\n      var b = buttons[i];\n      var v = Number(b.getAttribute('data-value'));\n      b.setAttribute('aria-pressed', v <= value ? 'true' : 'false');\n    }\n    elRatingText.textContent = value > 0 ? (value + ' / 5') : 'மதிப்பீடு தேர்ந்தெடுக்கப்படவில்லை';\n  }\n\n  function renderReviews(list) {\n    while (elReviews.firstChild) { elReviews.removeChild(elReviews.firstChild); }\n    var arr = list.slice().sort(function (a, b) { return b.ts - a.ts; });\n    elCount.textContent = arr.length + ' விமர்சனங்கள்';\n    if (arr.length === 0) {\n      elEmpty.hidden = false;\n      return;\n    }\n    elEmpty.hidden = true;\n    for (var i = 0; i < arr.length; i++) {\n      var r = arr[i];\n      var li = document.createElement('li');\n      li.className = 'nx-review';\n\n      var top = document.createElement('div');\n      top.className = 'nx-review-top';\n\n      var h = document.createElement('p');\n      h.className = 'nx-book';\n      h.textContent = r.book || '(பெயர் இல்லை)';\n      top.appendChild(h);\n\n      var score = document.createElement('span');\n      score.className = 'nx-score';\n      score.textContent = '★'.repeat(r.rating) + '☆'.repeat(5 - r.rating);\n      score.setAttribute('aria-label', r.rating + ' / 5');\n      top.appendChild(score);\n\n      li.appendChild(top);\n\n      if (r.comment) {\n        var c = document.createElement('p');\n        c.className = 'nx-comment';\n        c.textContent = r.comment;\n        li.appendChild(c);\n      }\n\n      if (r.ts > 0) {\n        var meta = document.createElement('div');\n        meta.className = 'nx-meta';\n        var d = new Date(r.ts);\n        meta.textContent = isNaN(d.getTime()) ? '' : d.toLocaleDateString('ta-IN', { year: 'numeric', month: 'short', day: 'numeric' });\n        if (meta.textContent) { li.appendChild(meta); }\n      }\n\n      elReviews.appendChild(li);\n    }\n  }\n\n  function makeId() {\n    return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);\n  }\n\n  elStars.addEventListener('click', function (ev) {\n    var target = ev.target;\n    if (!target || !target.classList || !target.classList.contains('nx-star')) { return; }\n    var v = Number(target.getAttribute('data-value'));\n    if (Number.isFinite(v)) { setRating(v); }\n  });\n\n  elForm.addEventListener('submit', async function (ev) {\n    ev.preventDefault();\n    var book = String(elBook.value || '').trim();\n    var comment = String(elComment.value || '').trim();\n    if (!book) {\n      showNotice('புத்தகப் பெயரை உள்ளிடவும்.', true);\n      elBook.focus();\n      return;\n    }\n    if (selectedRating < 1) {\n      showNotice('மதிப்பீட்டை (1–5) தேர்ந்தெடுக்கவும்.', true);\n      return;\n    }\n    var current = readReviews();\n    var entry = {\n      id: makeId(),\n      book: book.slice(0, 120),\n      rating: selectedRating,\n      comment: comment.slice(0, 600),\n      ts: Date.now()\n    };\n    current.push(entry);\n    renderReviews(current);\n    elBook.value = '';\n    elComment.value = '';\n    setRating(0);\n    if (!hasBridge()) {\n      showNotice('இந்த சூழலில் சேமிக்க முடியாது — திரையில் மட்டும் காட்டப்படுகிறது.', true);\n      return;\n    }\n    showNotice('சேமிக்கிறது...', false);\n    await saveState({ book_reviews: current });\n    elBook.focus();\n  });\n\n  elClear.addEventListener('click', function () {\n    selectedRating = 0;\n    setRating(0);\n    showNotice('', false);\n  });\n\n  function init() {\n    if (!window.untl) {\n      elEmpty.hidden = false;\n      elEmpty.textContent = 'தரவு இணைப்பு கிடைக்கவில்லை. படிவம் இயங்கும், ஆனால் விமர்சனங்கள் சேமிக்கப்படாது.';\n      setRating(0);\n      return;\n    }\n    setRating(0);\n    renderReviews(readReviews());\n  }\n\n  init();\n})();\n</script>\n\n</body>\n</html>"
+    }
+  ],
+  "summary": {
+    "cases": 6,
+    "passed": 6,
+    "working": 6,
+    "keptFeatures": 6,
+    "targetFixed": 6,
+    "baselineOk": 6,
+    "brokenOk": 6,
+    "timeMs": {
+      "median": 1390,
+      "max": 2257
+    },
+    "tokensTotal": 27408,
+    "tokensReported": 6,
+    "costUsd": 0.014602269999999997,
+    "costReported": 6
+  }
+}
