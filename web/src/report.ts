@@ -139,7 +139,8 @@ export function csvCell(value: unknown): string {
       : typeof value === "object"
         ? JSON.stringify(value)
         : String(value);
-  if (/^[=+\-@]/.test(text.trimStart())) text = "'" + text;
+  if (typeof value !== "number" && /^[=+\-@]/.test(text.trimStart()))
+    text = "'" + text;
   if (/[",\r\n]/.test(text)) text = '"' + text.replace(/"/g, '""') + '"';
   return text;
 }
