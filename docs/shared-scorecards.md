@@ -1,6 +1,6 @@
 # Shared scorecards: privacy-preserving cross-company benchmarks
 
-Status: design only. Nothing in this document is implemented or live. Legal review, consent wording and a real privacy review stay open and need a person, not an agent. This document answers UNTL-56 and UNTL-78 together.
+Status: design only. Nothing in this document is implemented or live. Legal review, consent wording and a real privacy review stay open and need a person, not an agent. This document covers the shared scorecard and privacy-preserving benchmark design together.
 
 ## What a shared scorecard is
 
@@ -23,7 +23,7 @@ An opt-in aggregate view that compares how similar companies use an app (for exa
 
 ## Minimum group size and suppression
 
-- Minimum group size: **10 distinct companies** in a published cohort (proposed; legal and privacy review must confirm the number). The pure function in `web/src/scorecards.ts` with a test in `web/tests/scorecards.test.ts` covers group size and dominance only; complementary suppression is a separate cell-level step applied before every publication.
+- Minimum group size: **10 distinct companies** in a published cohort, and no single company contributes more than **40%** of the cohort (both proposed; legal and privacy review must confirm the numbers). Complementary suppression is a separate cell-level step applied before every publication.
 - Suppress any cohort with fewer than 10 companies, and any cohort where one company contributes more than 40% of the underlying records. A company count alone does not guarantee privacy: a large dominant company or a rare pattern can still be inferred from a small group.
 - Complementary suppression: if publishing one cell would let someone subtract published totals to recover a suppressed cell, suppress the smallest matching cell too. Never publish a grand total that exposes a small cohort.
 - Round published figures to reduce differencing (for example whole percentages or one decimal), and show ranges instead of exact counts where a count could identify a company.
