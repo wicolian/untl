@@ -25,6 +25,7 @@ test("CSV cells are quoted and formula starts are neutralised", () => {
   assert.equal(csvCell(null), "");
   assert.equal(csvCell(false), "false");
   assert.equal(csvCell(0), "0");
+  assert.equal(csvCell(-2), "-2");
 });
 
 test("results CSV lists each table with its fields and rows", () => {

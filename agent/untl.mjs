@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
@@ -197,7 +198,7 @@ const selection = {
 };
 Object.assign(definitions, {
   draft: [
-    'Draft a new app with Nexus Auto. The owner previews and launches it in Studio. You cannot launch, share, change access, close or delete apps.',
+    'Draft a new app with Nexus Auto. The owner previews and launches it in Studio. You cannot launch, share, change access, close or delete apps. Pass requestId and reuse it when retrying after a timeout so Untl returns the existing draft.',
     'POST',
     '',
     {
@@ -206,6 +207,12 @@ Object.assign(definitions, {
         maxLength: 4000,
       },
       selection,
+      requestId: {
+        ...text(
+          'Stable ID for this draft call. Reuse it when retrying so the server returns the existing draft without another Nexus call.',
+        ),
+        pattern: '^[A-Za-z0-9_.-]{1,128}$',
+      },
     },
     '/api/agent/apps',
   ],
@@ -237,7 +244,7 @@ const appTools = new Set([
   'untl_apps',
   'untl_app_results',
 ]);
-const optionalFields = new Set(['matched', 'selection']);
+const optionalFields = new Set(['matched', 'selection', 'requestId']);
 const tools = Object.entries(definitions).map(
   ([action, [description, method, , properties]]) => ({
     name: 'untl_' + action,
@@ -351,6 +358,7 @@ async function execute(tool, args) {
   const [, method, suffix, , base] = definitions[action];
   const { id, ...fields } = args;
   let payload = fields;
+  if (action === 'draft') payload = { ...fields, requestId: fields.requestId || randomUUID() };
   if (action === 'checkpoint' || action === 'usage') {
     const { claimId, eventId, sequence, ...fact } = fields;
     if (action === 'usage') fact.kind = 'usage';
