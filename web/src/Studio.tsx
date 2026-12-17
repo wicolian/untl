@@ -3489,7 +3489,16 @@ export function CustomApp({
   const external = origin !== location.origin;
   const serverApp = app.serverEnabled ?? hasServer(app);
   return (
-    <section className={guest ? "studio studio-shared" : "studio studio-run"}>
+    <section
+      className={
+        guest
+          ? "studio studio-shared" +
+            (typeof window !== "undefined" && window.parent !== window
+              ? " is-embedded"
+              : "")
+          : "studio studio-run"
+      }
+    >
       <div className="studio-head">
         {!guest && (
           <button

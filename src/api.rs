@@ -221,6 +221,7 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
         "no-store"
     };
     let mut frame = "frame-ancestors 'none'".to_string();
+    let mut framed = false;
     if let Some(token) = path.strip_prefix("/a/") {
         let token = token.trim_end_matches('/').to_owned();
         if token.len() == 64
@@ -229,9 +230,13 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
             && !origins.is_empty()
         {
             frame = format!("frame-ancestors {}", origins.join(" "));
+            framed = true;
         }
     }
     let headers = response.headers_mut();
+    if framed {
+        headers.remove(header::X_FRAME_OPTIONS);
+    }
     headers.insert(header::CACHE_CONTROL, cache.parse().unwrap());
     headers.insert(
         header::CONTENT_SECURITY_POLICY,

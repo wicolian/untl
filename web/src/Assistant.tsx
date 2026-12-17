@@ -84,6 +84,7 @@ export function AssistantPanel({
   const suggestions = (config.suggestions || []).slice(0, 4);
   const canAct = config.actions === true;
   const title = config.name || "Ask this app";
+  const askLabel = /^ask\b/i.test(title) ? title : "Ask " + title;
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -445,7 +446,7 @@ export function AssistantPanel({
         }}
       >
         <label className="as-sr" htmlFor={"as-input-" + token.slice(0, 8)}>
-          Ask {title}
+          {askLabel}
         </label>
         <textarea
           id={"as-input-" + token.slice(0, 8)}
