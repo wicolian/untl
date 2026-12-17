@@ -1,6 +1,6 @@
 # Untl
 
-Untl lets teams describe a temporary web app, attach only needed records, try it, launch with an end time, share one link and save results, for operations, HR and field teams, and participants.
+Untl is a tool for teams to describe a temporary web app, attach only the records it needs, try it, launch it with an end time, share one link and save the results. For operations, HR and field leads, and the people who open the link.
 
 [Studio](https://app.untl.fyi/) · [24-hour demo](https://demo.untl.fyi/) · [Product site](https://untl.fyi/) · [Guides](docs/guides.md) · [Nexus details](docs/nexus.md) · [Security and limits](docs/security.md) · [Run locally](docs/run-locally.md) · [Agents](docs/agents.md) · [Disclosure](docs/disclosure.md)
 
@@ -8,38 +8,38 @@ Untl lets teams describe a temporary web app, attach only needed records, try it
 
 ## Try it in 60 seconds
 
-Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup; it expires after 24 hours.
+Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup; the workspace expires after 24 hours.
 
-To see an app with no model call, open any **Ready-made app** on New app, such as **Team poll**. To watch Nexus build:
+To see a finished app with no model call, open any of the eight **Ready-made apps** on the New app page, such as **Team poll** or **Equipment loan**. To watch Nexus build one:
 
-1. Under **New app**, choose **Nexus Auto** and type “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Then **Generate app**.
-2. Watch the real stage and elapsed seconds; **Cancel** keeps the prompt. The receipt reads `Nexus Auto → deepseek-v4p1-flash-1214-ultrafast · 5,121 tokens · 4.3 s`; **Nexus** lists receipts and totals.
+1. Under **New app**, choose **Nexus Auto** and type “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Choose **Generate app**.
+2. Watch the real stage and elapsed seconds; **Cancel** keeps the prompt. Read the receipt: `Nexus Auto → deepseek-v4p1-flash-1214-ultrafast · 5,121 tokens · 4.3 s`. **Nexus** screen lists receipts and totals.
 3. Choose **Launch**, set an end time, confirm, then **Copy link**.
 4. Open the link, save a goal or answer, and see **Saved**.
 5. Choose **Close app**, or wait for the deadline. A new visit to the link shows **This link has closed**.
-6. Keep it: **Use as a source**, **Save skill**, **Results report** (at-a-glance counts, plain-name tables, print, PDF or CSV), or **Run again**.
+6. Keep the result: **Use as a source**, **Save skill**, **Results report** (an at-a-glance count, tables with plain names, print, PDF or CSV), or **Run again**.
 
-Demo data is synthetic. Model calls are real and count against the allowance; at a limit, saved skills, templates and Model keys work.
+Demo data is synthetic. Model calls are real and count against the allowance; at a limit, saved skills, templates and Model keys still work.
 
 ## What Nexus does in each step
 
-By default Nexus Auto picks the model. Receipts show source, model, prompt and completion tokens, wall time, Ultra-fast flag and cost when returned. **Nexus** keeps the last 50 receipts per workspace, newest first, no prompt text or rows, with totals. **Model keys** brings your own key and model. Private planning uses operator Claude and OpenAI keys; Nexus Auto combines the result into an editable brief. See [Nexus details](docs/nexus.md).
+By default Nexus Auto picks the model. Receipts show source, model, prompt and completion tokens, wall time, Ultra-fast flag and cost when returned. **Nexus** keeps the last 50 receipts per workspace, newest first, no prompt text or rows, plus totals. **Model keys** brings your own key and model. Private planning uses operator Claude and OpenAI keys; Nexus Auto combines the result into an editable brief. See [Nexus details](docs/nexus.md).
 
 | Step | What is sent | What the receipt shows |
 | --- | --- | --- |
 | Generate app, agent draft | Prompt, approved dataset names, fields, counts, relationships. No rows. | Nexus Auto, model, tokens, wall time, cost if returned. Kind App. |
 | Revise, Translate, Component layout | App or layout request, attached data structure, change request. | Same fields. Kind Revision or Component layout. |
 | Fix with Nexus | Error and current source; reply is small exact edits. | Same fields. Kind Repair. |
-| Automatic fix after Generate | Error and generated source once, Nexus builds only. | Same fields. Kind Repair; both receipts shown when the fix succeeds. |
+| Automatic fix after Generate | Error and generated source once; Nexus builds only. | Same fields. Kind Repair; both receipts shown when the fix succeeds. |
 | Summarize results | Title, fields, up to 200 result rows. | Same fields. Kind Results summary, saved with app. |
 | Ask about these results | Question up to 300 characters, up to 200 rows. | Same fields. Kind Results question, saved with app. |
 | Search past results, Ask about these | Query, optional question and top matching closed-app rows, up to 200. | Same fields. Kind Search answer; names apps used. |
 
-If Nexus returns an app that cannot run, Untl says what was wrong and asks once more, in one use and one summed receipt.
+After Generate, each new app is checked for about 0.4 s before it is shown, for a script error, an unhandled rejection, a blank page or sideways scroll at 390 px, and Nexus fixes it once if a check fails. In a test with 10 apps broken on purpose, all 10 were found and 9 fixed, with a median of 2.0 s added; none of 50 normal builds needed it.
 
-After Generate, the preview checks the new app and fixes one fault once if it fails. When we broke 10 of 10 good apps on purpose, Untl found all 10, fixed 9 and added a median 2.0 s; a good app takes about 0.4 s more. 0 of 50 normal builds needed it.
+If Nexus returns an app that cannot run, Untl tells it exactly what was wrong and asks once more. Both tries count as one use and the receipt adds them up.
 
-On 72 runs (24 prompts plus 12 unseen, normal and hosted), the current instructions passed every check 56 times, against 44 before. Median time was 3.8 to 4.9 s; one app cost about $0.007. Method and runs: [docs/eval](docs/eval/README.md).
+We measure this. On 72 test runs (24 prompts plus 12 unseen ones, normal and hosted), the current instructions made an app that passed every browser check 56 times, against 44 with the old ones. Median time was 3.8 to 4.9 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
 
 ## How it fits together
 
@@ -58,7 +58,7 @@ flowchart LR
 
 ## Run it locally
 
-You need stable Rust (edition 2024), a C compiler, Node 22.23 or newer with npm, a symlink-preserving checkout and a [signed operator license](licensing/README.md). Set `UNTL_LICENSE_FILE` to its path and run
+You need stable Rust (edition 2024), a C compiler, Node 22.23 or newer with npm, a symlink-preserving checkout, and a [signed operator license](licensing/README.md) from the publisher. Set `UNTL_LICENSE_FILE` to its absolute path. From the repository root run
 
 ```sh
 export UNTL_LICENSE_FILE=/absolute/path/to/your-license
@@ -66,11 +66,11 @@ export UNTL_LICENSE_FILE=/absolute/path/to/your-license
 cargo run --locked
 ```
 
-Open `http://127.0.0.1:4317` and create an account. Each account owns one workspace; the Rust server serves the client and stores SQLite, with no default user or credentials. Set `UNTL_FIREWORKS_KEY` for Nexus; `UNTL_PLAN_LIMIT` defaults to 20 attempts per process. See [Run locally](docs/run-locally.md) and [Hosted Studio](operator/README.md).
+Open `http://127.0.0.1:4317` and create an account. Each local account owns one workspace; the Rust server serves the React client and stores SQLite state, with no default user or bundled credentials. Set `UNTL_FIREWORKS_KEY` for local Nexus; `UNTL_PLAN_LIMIT` defaults to 20 attempts per process. See [Run locally](docs/run-locally.md) and [Hosted Studio](operator/README.md).
 
 ## Agents quick start
 
-Agents can reserve stand-ins or draft apps. Drafting is off by default and an agent never launches. In Studio open **Stand-ins → Connect an agent**, tick **Let this agent draft apps**, create a 24-hour token and keep it out of prompts, files and version control.
+Agents can reserve stand-ins or draft apps. Drafting is off by default and an agent can never launch. In Studio open **Stand-ins → Connect an agent**, tick **Let this agent draft apps**, create a 24-hour token, and keep it out of prompts, files and version control.
 
 ```sh
 export UNTL_OPERATOR_URL=http://127.0.0.1:4317
@@ -82,7 +82,7 @@ Open **New app → Drafted by an agent** to preview and launch. MCP: `claude mcp
 
 ## Limits
 
-- **Hosted allowance:** 5 Nexus Auto calls per demo workspace, 150 per UTC day across hosted workspaces, 20 per signed-up account per UTC day when enabled. The host key stays in SSM, never browser, Terraform, logs or Git.
-- **Local:** `UNTL_PLAN_LIMIT` defaults to 20 attempts per process, resets on restart, not a dollar limit. BYOK keys stay in tab memory.
-- **Data:** local state 256 KB; cloud state 64 KB. Preview up to 500 rows, 40 fields and 8 datasets per app. Cloud app: up to 20 assignees, 64 KB results and reassignment history.
-- **Private server:** keep the listener private. Registration lacks email verification, password recovery, organization membership and abuse controls. Source-available; the published operator needs a signed license. See [Security](docs/security.md) and [Disclosure](docs/disclosure.md).
+- **Hosted allowance:** 5 Nexus Auto calls per demo workspace; 150 Nexus Auto calls per UTC day across all hosted workspaces; 20 Nexus Auto calls per signed-up account per UTC day when enabled by the host. The host key stays in SSM, never browser, Terraform, logs or Git.
+- **Local:** `UNTL_PLAN_LIMIT` defaults to 20 generation attempts per process, resets on restart, not a dollar limit. BYOK keys stay in tab memory.
+- **Data:** local state 256 KB; cloud state 64 KB. Preview up to 500 rows and 40 fields; up to 8 datasets per app. Cloud app: up to 20 assignees, 64 KB results and reassignment history.
+- **Private server:** keep the listener private. Registration lacks email verification, password recovery, organization membership and public abuse controls. Source-available; the published operator needs a signed license. See [Security and limits](docs/security.md) and [Disclosure](docs/disclosure.md).

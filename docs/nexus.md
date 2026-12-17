@@ -13,7 +13,7 @@ By default, every planner, generator, repair and layout call Untl makes at run t
 - What is checked: after Generate, the preview frame checks the first seconds for a script error, an unhandled rejection, a blank page and sideways overflow at 390 px.
 - Once only: one failed check sends the exact error and source through the repair path once; a second failure shows Fix with Nexus.
 - Nexus builds only: the automatic fix runs only when the build used Nexus Auto; a build made with your own key shows the existing Fix choice.
-- On the hosted site the automatic fix uses one normal Nexus call; both receipts are shown when the fix succeeds.
+- On the hosted site the automatic fix uses one normal Nexus call and counts toward the allowance; both receipts are shown when the fix succeeds.
 
 ## Search past results and ask about matches
 
