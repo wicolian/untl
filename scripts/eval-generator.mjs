@@ -20,16 +20,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-export const CHECKS_VERSION = 1;
+export const CHECKS_VERSION = 2;
 export const CHECKS = {
   jsError:
-    "No uncaught JavaScript error in the app frame or host page while loading or using the main action.",
+    "No uncaught JavaScript error in the app frame or host page while loading, using the main action or reloading.",
   mainAction:
-    "A visible primary control (after filling empty fields) changes the app output or saved state without an error.",
+    "A visible primary control clicked after filling empty fields changes the app output or saved state without an error. Apps with no primary button are judged on their field changes from page load.",
   stateSaved:
-    "After the main action the server holds a new version with a non-empty saved state object.",
+    "After the main action the server holds a new version, measured from the state just before the primary click, with a non-empty saved state object. Saves made during page load or field preparation do not count.",
   stateRestored:
-    "Reloading the page keeps the saved state and shows it on the page: at least 40% of the saved values (ids, timestamps and version counters ignored) and at least one saved non-zero number appear in the reloaded app text.",
+    "State saved must pass; reloading then keeps that state, restores checked checkboxes, and shows it on the page: at least 40% of the saved values (ids, timestamps and version counters ignored) and at least one saved non-zero number appear in the reloaded app text.",
   overflow:
     "At 390 px wide the app frame has no horizontal overflow (scrollWidth <= innerWidth + 1) at load and after the main action.",
 };
@@ -218,6 +218,7 @@ function parseArgs(argv) {
     session: "untl-nx-quality",
     shots: "",
     force: false,
+    retryFailed: false,
     keepBrowser: false,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -235,6 +236,7 @@ function parseArgs(argv) {
     else if (a === "--session") opts.session = next();
     else if (a === "--shots") opts.shots = next();
     else if (a === "--force") opts.force = true;
+    else if (a === "--retry-failed") opts.retryFailed = true;
     else if (a === "--keep-browser") opts.keepBrowser = true;
     else if (a === "--help" || a === "-h") {
       console.log(
@@ -255,9 +257,10 @@ function loadPrompts(file) {
   return list;
 }
 
-async function api(base, path, { cookie, method = "GET", body } = {}) {
+async function api(base, path, { cookie, method = "GET", body, timeout = 15000 } = {}) {
   const res = await fetch(base + path, {
     method,
+    signal: AbortSignal.timeout(timeout),
     headers: {
       ...(body !== undefined ? { "content-type": "application/json" } : {}),
       ...(cookie ? { cookie } : {}),
@@ -293,8 +296,17 @@ async function signup(base) {
 }
 
 async function checkServer(base) {
+  let url;
   try {
-    const res = await fetch(base + "/api/state");
+    url = new URL(base);
+  } catch {
+    throw new Error(`Invalid --base URL: ${base}`);
+  }
+  if (!["127.0.0.1", "localhost", "[::1]", "::1"].includes(url.hostname)) {
+    throw new Error(`--base must be a local loopback server, not ${url.hostname}`);
+  }
+  try {
+    const res = await fetch(base + "/api/state", { signal: AbortSignal.timeout(5000) });
     if (res.status !== 401) throw new Error(`expected 401 from /api/state, got ${res.status}`);
   } catch (e) {
     throw new Error(`Local server not reachable at ${base}: ${e.message}`);
@@ -322,15 +334,25 @@ class Cdp {
     this.ws = ws;
     this.id = 0;
     this.pending = new Map();
+    const failAll = (reason) => {
+      for (const p of this.pending.values()) {
+        clearTimeout(p.timer);
+        p.reject(new Error(reason));
+      }
+      this.pending.clear();
+    };
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data);
       if (msg.id && this.pending.has(msg.id)) {
         const p = this.pending.get(msg.id);
+        clearTimeout(p.timer);
         this.pending.delete(msg.id);
         if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
         else p.resolve(msg.result);
       }
     };
+    ws.onclose = () => failAll("CDP connection closed");
+    ws.onerror = () => failAll("CDP connection error");
   }
   static open(url) {
     return new Promise((resolve, reject) => {
@@ -346,13 +368,23 @@ class Cdp {
       };
     });
   }
-  send(method, params = {}, sessionId) {
+  send(method, params = {}, sessionId, timeoutMs = 15000) {
     return new Promise((resolve, reject) => {
       const id = ++this.id;
-      this.pending.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP ${method} timed out`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
       const msg = { id, method, params };
       if (sessionId) msg.sessionId = sessionId;
-      this.ws.send(JSON.stringify(msg));
+      try {
+        this.ws.send(JSON.stringify(msg));
+      } catch {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new Error("CDP connection is not open"));
+      }
     });
   }
   close() {
@@ -417,6 +449,10 @@ const INSPECT_EXPR = `(() => {
     iw: window.innerWidth,
     sw: Math.max(de ? de.scrollWidth : 0, body ? body.scrollWidth : 0),
     text: body ? body.innerText : "",
+    checked: [...document.querySelectorAll('input[type="checkbox"]:checked')]
+      .map((el) => (el.getAttribute("aria-label") || el.name || el.value || "checked") + ":" + el.checked)
+      .sort()
+      .join("|"),
     inputs,
   };
 })()`;
@@ -557,15 +593,15 @@ function fillValueFor(control, index) {
 }
 
 const SECONDARY =
-  /(reset|clear|delete|remove|close|cancel|back|undo|edit|download|export|print|share|copy|help|settings|toggle|show|hide|retry|play again|new game|start over|sign out|log out|unselect|deselect)/i;
+  /(reset|clear|delete|remove|close|cancel|back|undo|edit|download|export|print|share|copy|help|settings|toggle|show|hide|retry|play again|new game|start over|sign out|log out|unselect|deselect|நீக்கு|அழி|மீட்டமை|हटाएं|मिटाएं|रीसेट|eliminar|borrar|restablecer|supprimer|effacer|réinitialiser)/i;
 const PRIMARY =
-  /(add|save|submit|vote|cast|book|reserve|start|play|calculate|compute|check|score|answer|send|create|log|mark|complete|join|sign|register|record|verify|update|apply|confirm|enter|guess|flip|finish|count|ok\b|yes\b)/i;
+  /(add|save|submit|vote|cast|book|reserve|start|play|calculate|compute|check|score|answer|send|create|log|mark|complete|join|sign|register|record|verify|update|apply|confirm|enter|guess|flip|finish|count|ok\b|yes\b|சேர்|சேமி|அனுப்பு)/i;
 
 function choosePrimaryButton(controls) {
   const buttons = controls.filter((c) => c.role === "button" && !c.disabled);
   const preferred = buttons.find((b) => PRIMARY.test(b.name) && !SECONDARY.test(b.name));
   if (preferred) return preferred;
-  const other = buttons.find((b) => !SECONDARY.test(b.name));
+  const other = buttons.find((b) => b.name.trim() && !SECONDARY.test(b.name));
   if (other) return other;
   // Clickable choices (cards, options) when no primary button exists.
   const choices = controls.filter(
@@ -641,14 +677,14 @@ export function restoredStateMatches(savedState, restoredText) {
     if (META_KEY.test(key)) return false;
     if (typeof value === "number") {
       if (!Number.isFinite(value) || Math.abs(value) >= 1_000_000) return false;
-      if (!Number.isInteger(value) && Math.round(value * 100) !== value * 100) return false;
+      if (!Number.isInteger(value) && Math.abs(value * 100 - Math.round(value * 100)) > 1e-9) return false;
       return true;
     }
     const s = value.trim().toLowerCase();
     if (s.length < 2) return false;
     if (/^[a-z0-9_-]{12,}$/i.test(s)) return false;
     if (/^[a-z]{1,10}\d{1,6}$/i.test(s)) return false;
-    if (/^\d{4}-\d{2}-\d{2}t/.test(s)) return false;
+    if (/^\d{4}-\d{2}-\d{2}(t.*)?$/.test(s)) return false;
     return true;
   });
   if (!entries.length) return { ok: true, detail: "" };
@@ -718,6 +754,9 @@ async function checkApp(opts, result, app, cdpUrl) {
     let frameSession = await cdp.appFrame(url);
     let before = await waitReady(cdp, frameSession);
     if (!before) before = await cdp.eval(frameSession, INSPECT_EXPR);
+    // State after the page has loaded and before any interaction. Load-time
+    // saves are part of this baseline and cannot satisfy the checks.
+    const loadState = await guestState(base, app.token);
 
     const loadAlert = await hostAlert(session);
     const loadErrors = browserErrors(session);
@@ -776,19 +815,32 @@ async function checkApp(opts, result, app, cdpUrl) {
     };
     // Select an option first when the app offers choice buttons (time slots,
     // plans) that are neither the primary action nor a secondary control.
-    const option = controls.find(
-      (c) =>
-        c.role === "button" &&
-        !c.disabled &&
-        c !== button &&
-        !SECONDARY.test(c.name) &&
-        !PRIMARY.test(c.name),
-    );
+    // Require a non-empty name and a number or pressed state so plain filter
+    // tabs and icon-only buttons are left alone.
+    const option =
+      button &&
+      controls.find(
+        (c) =>
+          c.role === "button" &&
+          !c.disabled &&
+          c !== button &&
+          c.name.trim().length > 0 &&
+          !SECONDARY.test(c.name) &&
+          !PRIMARY.test(c.name) &&
+          (/\d/.test(c.name) || /pressed=/.test(c.rest)),
+      );
     if (option && click(option)) {
       snap = agentJson(session, ["snapshot", "-i"]);
       controls = parseSnapshot(snap.data.snapshot || "");
       button = choosePrimaryButton(controls);
     }
+
+    // Baseline just before the primary click: preparation changes must not
+    // count as the main action or as its saved state. Apps with no primary
+    // button are driven by field changes, so their baseline is page load.
+    const actionState = button ? await guestState(base, app.token) : loadState;
+    const preAction = await cdp.eval(frameSession, INSPECT_EXPR);
+    const preActionSnap = stripRefs(agentJson(session, ["snapshot", "-i"]).data.snapshot);
     if (button) click(button);
 
     // Wait for the app to save or change its visible output. When the output
@@ -796,14 +848,17 @@ async function checkApp(opts, result, app, cdpUrl) {
     let afterState = await guestState(base, app.token);
     let after = await cdp.eval(frameSession, INSPECT_EXPR);
     const isSaved = () =>
-      afterState.version > app.version ||
-      JSON.stringify(afterState.state) !== JSON.stringify(app.state);
+      afterState.version > actionState.version ||
+      JSON.stringify(afterState.state) !== JSON.stringify(actionState.state);
     const waitForSave = async (ms) => {
       const deadline = Date.now() + ms;
       let changedSince = 0;
       while (Date.now() < deadline) {
         if (isSaved()) break;
-        if (norm(after.text) !== norm(before.text) && !changedSince) changedSince = Date.now();
+        const changedText = clickedName
+          ? norm(after.text) !== norm(preAction.text)
+          : norm(after.text) !== norm(before.text);
+        if (changedText && !changedSince) changedSince = Date.now();
         if (changedSince && Date.now() - changedSince > 1600) break;
         await sleep(200);
         afterState = await guestState(base, app.token);
@@ -836,37 +891,9 @@ async function checkApp(opts, result, app, cdpUrl) {
     const overflowAfter = after.sw > after.iw + 1;
     if (shots) agent(session, ["screenshot", join(shots, `${result.id}-after.png`)]);
 
-    // 1. JavaScript error
-    const appError = [loadAlert, postAlert].find((t) => /App error\./.test(t)) || "";
-    const jsMessages = [
-      ...(appError ? [appError.trim()] : []),
-      ...loadErrors,
-      ...postErrors,
-      ...(Array.isArray(frameErrors) ? frameErrors : []),
-    ].filter(Boolean);
-    set(
-      "jsError",
-      jsMessages.length === 0,
-      jsMessages.length ? jsMessages[0].slice(0, 140) : "",
-    );
-    if (postAlert && !/App error\./.test(postAlert)) notes.push("host warning: " + postAlert.trim().slice(0, 120));
-
-    // 2. Main action
-    const textChanged = norm(after.text) !== norm(before.text) || afterSnap !== beforeSnap;
-    const stateChanged = JSON.stringify(afterState.state) !== JSON.stringify(app.state);
-    const actionLabel = clickedName
-      ? `clicked "${clickedName}"`
-      : touched
-        ? `changed ${touched} field(s)`
-        : "no usable control found";
-    if (!touched) set("mainAction", false, "no visible enabled control found");
-    else if (textChanged || stateChanged || afterState.version > app.version)
-      set("mainAction", true, actionLabel);
-    else set("mainAction", false, `no visible or saved change after ${actionLabel}`);
-
-    // 3. State saved
+    // 3. State saved (measured against the state just before the primary click)
     const savedOk =
-      afterState.version > app.version &&
+      afterState.version > actionState.version &&
       afterState.state &&
       typeof afterState.state === "object" &&
       !Array.isArray(afterState.state) &&
@@ -875,14 +902,39 @@ async function checkApp(opts, result, app, cdpUrl) {
       "stateSaved",
       savedOk,
       savedOk
-        ? `version ${app.version} -> ${afterState.version}`
-        : afterState.version > app.version
+        ? `version ${actionState.version} -> ${afterState.version}`
+        : afterState.version > actionState.version
           ? "saved state is empty"
           : "no save reached the server",
     );
 
+    // 2. Main action
+    const stateChanged = JSON.stringify(afterState.state) !== JSON.stringify(actionState.state);
+    const versionChanged = afterState.version > actionState.version;
+    const actionLabel = clickedName
+      ? `clicked "${clickedName}"`
+      : touched
+        ? `changed ${touched} field(s)`
+        : "no usable control found";
+    if (!touched) {
+      set("mainAction", false, "no visible enabled control found");
+    } else if (clickedName) {
+      const textChanged = norm(after.text) !== norm(preAction.text) || afterSnap !== preActionSnap;
+      if (textChanged || stateChanged || versionChanged) set("mainAction", true, actionLabel);
+      else set("mainAction", false, `no visible or saved change after ${actionLabel}`);
+    } else {
+      // Apps driven only by field changes (checkboxes, selects, typing).
+      const textChanged = norm(after.text) !== norm(before.text) || afterSnap !== beforeSnap;
+      const loadChanged =
+        JSON.stringify(afterState.state) !== JSON.stringify(loadState.state) ||
+        afterState.version > loadState.version;
+      if (textChanged || loadChanged) set("mainAction", true, actionLabel);
+      else set("mainAction", false, `no visible or saved change after ${actionLabel}`);
+    }
+
     // 4. State restored after reload
     const reloaded = agent(session, ["reload"]);
+    let reloadMessages = [];
     if (!reloaded.ok) {
       set("stateRestored", false, "reload failed");
     } else {
@@ -890,21 +942,55 @@ async function checkApp(opts, result, app, cdpUrl) {
       await sleep(400);
       frameSession = await cdp.appFrame(url);
       await waitReady(cdp, frameSession);
+      await cdp.eval(frameSession, LISTEN_EXPR);
       const restoredText = await settledText(cdp, frameSession);
+      const restoredInfo = await cdp.eval(frameSession, INSPECT_EXPR);
       const restoredState = await guestState(base, app.token);
-      const textCheck = restoredStateMatches(afterState.state, restoredText);
-      const sameState = JSON.stringify(restoredState.state) === JSON.stringify(afterState.state);
-      set(
-        "stateRestored",
-        textCheck.ok && sameState && restoredState.version === afterState.version,
-        textCheck.ok && sameState && restoredState.version === afterState.version
-          ? ""
-          : !sameState || restoredState.version !== afterState.version
-            ? "saved state changed after reload"
-            : textCheck.detail,
-      );
+      const reloadAlert = await hostAlert(session);
+      const reloadErrors = browserErrors(session);
+      const reloadFrameErrors = await cdp.eval(frameSession, "window.__evalErrors || []");
+      reloadMessages = [
+        ...(reloadAlert && /App error\./.test(reloadAlert) ? [reloadAlert.trim()] : []),
+        ...reloadErrors,
+        ...(Array.isArray(reloadFrameErrors) ? reloadFrameErrors : []),
+      ].filter(Boolean);
+      if (!savedOk) {
+        set("stateRestored", false, "no saved state to restore");
+      } else {
+        const textCheck = restoredStateMatches(afterState.state, restoredText);
+        const sameState = JSON.stringify(restoredState.state) === JSON.stringify(afterState.state);
+        const checkedSame = (restoredInfo?.checked || "") === (after.checked || "");
+        const ok = textCheck.ok && sameState && checkedSame && restoredState.version === afterState.version;
+        set(
+          "stateRestored",
+          ok,
+          ok
+            ? ""
+            : !sameState || restoredState.version !== afterState.version
+              ? "saved state changed after reload"
+              : !checkedSame
+                ? "checked fields changed after reload"
+                : textCheck.detail,
+        );
+      }
       if (shots) agent(session, ["screenshot", join(shots, `${result.id}-reload.png`)]);
     }
+
+    // 1. JavaScript error (load, action and reload)
+    const appError = [loadAlert, postAlert].find((t) => /App error\./.test(t)) || "";
+    const jsMessages = [
+      ...(appError ? [appError.trim()] : []),
+      ...loadErrors,
+      ...postErrors,
+      ...(Array.isArray(frameErrors) ? frameErrors : []),
+      ...reloadMessages,
+    ].filter(Boolean);
+    set(
+      "jsError",
+      jsMessages.length === 0,
+      jsMessages.length ? jsMessages[0].slice(0, 140) : "",
+    );
+    if (postAlert && !/App error\./.test(postAlert)) notes.push("host warning: " + postAlert.trim().slice(0, 120));
 
     // 5. Sideways overflow
     set(
@@ -978,6 +1064,7 @@ async function runPrompt(opts, ctx, prompt, datasets) {
     const { data } = await api(opts.base, "/api/generate", {
       method: "POST",
       cookie: ctx.cookie,
+      timeout: 120000,
       body: { selection, prompt: prompt.prompt, provider: "nexus", model: "", key: "" },
     });
     result.wallMs = Date.now() - started;
@@ -1012,14 +1099,29 @@ async function runPrompt(opts, ctx, prompt, datasets) {
   }
 
   try {
-    const cdpUrl = agentJson(opts.session, ["get", "cdp-url"]).data?.cdpUrl;
-    if (!cdpUrl) throw new Error("could not read the agent-browser CDP address");
-    const browser = await ctx.browserQueue(() => checkApp(opts, result, launched, cdpUrl));
+    const browser = await ctx.browserQueue(() => {
+      const cdpUrl = agentJson(opts.session, ["get", "cdp-url"]).data?.cdpUrl;
+      if (!cdpUrl) throw new Error("could not read the agent-browser CDP address");
+      return checkApp(opts, result, launched, cdpUrl);
+    });
     result.checks = browser.checks;
     result.notes = browser.notes;
   } catch (e) {
     result.checks = notRun("browser check failed: " + (e.message || String(e)).slice(0, 100));
     result.error = e.message || String(e);
+  } finally {
+    // Close the app this run created so no guest link stays open.
+    if (result.appId) {
+      try {
+        await api(opts.base, `/api/apps/${result.appId}/close`, {
+          method: "POST",
+          cookie: ctx.cookie,
+          body: {},
+        });
+      } catch {
+        /* local cleanup only */
+      }
+    }
   }
   result.pass = ["jsError", "mainAction", "stateSaved", "stateRestored", "overflow"].every(
     (k) => result.checks[k]?.ok === true,
@@ -1086,7 +1188,7 @@ function renderMarkdown(doc) {
   for (const p of prompts) {
     const r = byId.get(p.id);
     if (!r) {
-      lines.push(`| ${p.id} | ${p.group} | ${cell(short(p.prompt))} | pending | pending | pending | pending | pending | | | | |`);
+      lines.push(`| ${cell(p.id)} | ${cell(p.group)} | ${cell(short(p.prompt))} | pending | pending | pending | pending | pending | | | | |`);
       continue;
     }
     const mark = (k) => {
@@ -1099,7 +1201,7 @@ function renderMarkdown(doc) {
     if (r.notes && r.notes.length) noteParts.push(r.notes.join("; "));
     if (r.title) noteParts.push(`title: ${r.title}`);
     lines.push(
-      `| ${p.id} | ${p.group} | ${cell(short(p.prompt))} | ${mark("jsError")} | ${mark("mainAction")} | ${mark("stateSaved")} | ${mark("stateRestored")} | ${mark("overflow")} | ${fmtSec(r.wallMs)} | ${r.tokens ?? "n/a"} | ${fmtCost(r.costUsd)} | ${cell(short(noteParts.join(" | "), 120))} |`,
+      `| ${cell(p.id)} | ${cell(p.group)} | ${cell(short(p.prompt))} | ${mark("jsError")} | ${mark("mainAction")} | ${mark("stateSaved")} | ${mark("stateRestored")} | ${mark("overflow")} | ${fmtSec(r.wallMs)} | ${r.tokens ?? "n/a"} | ${fmtCost(r.costUsd)} | ${cell(short(noteParts.join(" | "), 120))} |`,
     );
   }
   lines.push("");
@@ -1120,6 +1222,14 @@ function writeOutputs(out, doc) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  try {
+    await run(opts);
+  } finally {
+    if (!opts.keepBrowser) agent(opts.session, ["close"]);
+  }
+}
+
+async function run(opts) {
   await checkServer(opts.base);
   const prompts = loadPrompts(opts.prompts);
   const only = opts.only ? new Set(opts.only.split(",").map((s) => s.trim()).filter(Boolean)) : null;
@@ -1154,7 +1264,14 @@ async function main() {
       results: [],
     };
   }
-  doc.method = { ...doc.method, base: opts.base, concurrency: opts.concurrency, viewport: "390x844", session: opts.session };
+  doc.method = {
+    ...doc.method,
+    base: opts.base,
+    concurrency: opts.concurrency,
+    viewport: "390x844",
+    session: opts.session,
+    promptsFile: opts.prompts || "built-in 24",
+  };
   doc.prompts = prompts.map((p) => ({ id: p.id, group: p.group, prompt: p.prompt }));
 
   const done = new Map(doc.results.map((r) => [r.id, r]));
@@ -1163,12 +1280,30 @@ async function main() {
     const old = done.get(p.id);
     if (old && old.prompt !== p.prompt) done.delete(p.id);
   }
-  const todo = selected.filter((p) => !done.has(p.id));
+  const isFailed = (r) => !!r.error || Object.values(r.checks || {}).some((c) => !c.ok);
+  const todo = selected.filter((p) => {
+    const old = done.get(p.id);
+    if (!old) return true;
+    return opts.retryFailed && isFailed(old);
+  });
   if (!todo.length) {
-    console.log(`Nothing to do: all ${selected.length} selected prompts already have results in ${opts.out}.json (use --force to rerun).`);
+    console.log(`Nothing to do: all ${selected.length} selected prompts already have results in ${opts.out}.json (use --force to rerun, --retry-failed for failed prompts).`);
   } else {
     const cookie = await signup(opts.base);
     const datasets = new Map();
+    // Create the datasets needed by this run once, in order, so two workers
+    // never race to create the same one.
+    for (const p of todo) {
+      if (!p.dataset || datasets.has(p.dataset)) continue;
+      const ds = DATASETS[p.dataset];
+      if (!ds) throw new Error(`Unknown dataset ${p.dataset}`);
+      const { data } = await api(opts.base, "/api/datasets", {
+        method: "POST",
+        cookie,
+        body: { name: p.dataset, provider: "csv", description: ds.description, fields: ds.fields, rows: ds.rows },
+      });
+      datasets.set(p.dataset, { id: data.id, fields: ds.fields });
+    }
     let browserChain = Promise.resolve();
     const ctx = {
       cookie,
@@ -1186,7 +1321,7 @@ async function main() {
       doc.results = prompts.map((p) => done.get(p.id)).filter(Boolean);
       doc.summary = summarize(doc.results, prompts);
       doc.updatedAt = nowIso();
-      if (!doc.finishedAt && doc.results.length === prompts.length) doc.finishedAt = nowIso();
+      doc.finishedAt = doc.results.length === prompts.length ? doc.finishedAt || nowIso() : null;
       writeOutputs(opts.out, doc);
     };
     save();
@@ -1203,15 +1338,24 @@ async function main() {
         );
       }
     };
-    await Promise.all(Array.from({ length: Math.min(opts.concurrency, ordered.length) }, worker));
+    try {
+      await Promise.all(Array.from({ length: Math.min(opts.concurrency, ordered.length) }, worker));
+    } finally {
+      for (const ds of datasets.values()) {
+        try {
+          await api(opts.base, `/api/datasets/${ds.id}/remove`, { method: "POST", cookie, body: {} });
+        } catch {
+          /* local cleanup only */
+        }
+      }
+    }
   }
 
   doc.results = prompts.map((p) => done.get(p.id)).filter(Boolean);
   doc.summary = summarize(doc.results, prompts);
   doc.updatedAt = nowIso();
-  if (doc.results.length === prompts.length && !doc.finishedAt) doc.finishedAt = nowIso();
+  doc.finishedAt = doc.results.length === prompts.length ? doc.finishedAt || nowIso() : null;
   writeOutputs(opts.out, doc);
-  if (!opts.keepBrowser) agent(opts.session, ["close"]);
   console.log(
     `Done: ${doc.summary.completed}/${doc.summary.prompts} run, ${doc.summary.passedAll} passed all checks. Wrote ${opts.out}.json and ${opts.out}.md`,
   );
