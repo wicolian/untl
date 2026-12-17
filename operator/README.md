@@ -40,3 +40,9 @@ node --test "$CHECKOUT/operator/verify-idle.cjs"
 ```
 
 The check uses the packaged Rust executable, SQLite and emulated DynamoDB. A local HTTP substitute accepts only the guest Lambda invocations. It deliberately fails the first close, checks the retry, confirms the final result survives and checks an expired demo stays expired. Verify real permissions and scheduled delivery separately.
+
+## Closed app retention
+
+Workspace owners configure the default under **Apps → Archive settings**. Existing apps have no automatic archive deletion. On launch, the operator records any positive period in the workspace. When a hosted closure has committed the final version, the same transaction queues an archive job with a distinct due key. The worker recomputes the due time from the persisted close time and period. A retry uses the same expected time even when the dispatch time changes. Manual deletion requires the owner, a matching version, explicit confirmation and a closed deployment.
+
+Cleanup clears the closed runtime state first. A failed workspace commit can leave a readable archive for another attempt. Retry from the owner screen after reloading. The original deadline job can still arrive after early removal. A content-free deletion record with app ID, owner ID, deadline and removal time lets that job finish safely. Monitor retirement errors and queue backlog. A local operator checks expired archives while it runs.

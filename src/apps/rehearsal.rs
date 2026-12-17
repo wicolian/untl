@@ -79,6 +79,13 @@ fn stale() -> Error {
     )
 }
 pub(super) fn prepare(c: &Connection, user: i64, now: i64, input: &Launch) -> Outcome<Prepared> {
+    if let Some(days) = input.retention_days
+        && days != retention::policy(c, user)?
+    {
+        return Err(Error::conflict(
+            "The workspace retention period changed. Reload and review it before launching.",
+        ));
+    }
     label(&input.title)?;
     generator::check(&input.html)?;
     if input.server.len() > 32_000 {
@@ -133,7 +140,13 @@ pub(super) fn prepare(c: &Connection, user: i64, now: i64, input: &Launch) -> Ou
         .iter()
         .map(|s| json!([s.id, s.fields]))
         .collect::<Vec<_>>();
-    let binding = hash(&json!([stable, fields, input.access_plan, versions]));
+    let binding = hash(&json!([
+        stable,
+        fields,
+        input.access_plan,
+        versions,
+        retention::policy(c, user)?
+    ]));
     app["id"] = json!(token());
     app["token"] = json!(token());
     app["createdAt"] = json!(now);

@@ -25,6 +25,8 @@ pub async fn retire() -> Result<(), Box<dyn std::error::Error>> {
         id: String,
         deadline: i64,
         discard: bool,
+        #[serde(default)]
+        archive: bool,
     }
     let job: Job = serde_json::from_reader(std::io::stdin().lock())?;
     if job.id.len() != 64
@@ -33,7 +35,10 @@ pub async fn retire() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("Invalid retirement".into());
     }
-    if job.discard {
+    let mut archive = None;
+    if job.discard && job.archive {
+        // Expired demo workspaces cannot be recreated by an archive job.
+    } else if job.discard {
         // The demo workspace itself expired. Close its grant without
         // recreating the demo or extending the workspace lifetime.
         let result = crate::cloud::invoke("untl-runtime-v1", json!({"op":"close","id":job.id}))
@@ -46,10 +51,15 @@ pub async fn retire() -> Result<(), Box<dyn std::error::Error>> {
         let file =
             std::path::PathBuf::from(std::env::var_os("UNTL_DB").ok_or("Database required")?);
         let db = crate::db::Database::open(file)?;
-        let id = job.id.clone();
-        let owner = db
-            .transact(move |c, now| {
-                let row = c
+        if job.archive {
+            crate::apps::retention::scheduled(&db, job.id, job.deadline)
+                .await
+                .map_err(|_| "Could not remove expired archive")?;
+        } else {
+            let id = job.id.clone();
+            let owner = db
+                .transact(move |c, now| {
+                    let row = c
                     .query_row(
                         "SELECT a.owner,d.retired FROM custom_apps a JOIN deployments d USING(id)
               WHERE a.id=?1 AND a.deadline=?2 AND a.deadline<=?3",
@@ -57,17 +67,26 @@ pub async fn retire() -> Result<(), Box<dyn std::error::Error>> {
                         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
                     )
                     .optional()?;
-                row.ok_or_else(crate::api::Error::missing)
-            })
-            .await
-            .map_err(|_| "No matching expired app")?;
-        if !owner.1 {
-            crate::cloud::sync(&db, owner.0, &job.id, true)
+                    if row.is_none() && crate::apps::retention::was_removed(c, &id, job.deadline)? {
+                        return Ok(None);
+                    }
+                    row.map(Some).ok_or_else(crate::api::Error::missing)
+                })
                 .await
-                .map_err(|_| "Could not archive app")?;
+                .map_err(|_| "No matching expired app")?;
+            if let Some(owner) = owner
+                && !owner.1
+            {
+                crate::cloud::sync(&db, owner.0, &job.id, true)
+                    .await
+                    .map_err(|_| "Could not archive app")?;
+            }
         }
+        archive = crate::apps::retention::next(&db)
+            .await
+            .map_err(|_| "Cannot schedule archive removal")?;
     }
-    println!("{{\"retired\":true}}");
+    println!("{}", json!({"retired":true,"archive":archive}));
     Ok(())
 }
 
@@ -149,9 +168,16 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
             }).await.map_err(|_|"Could not index deadline")?;
         }
     }
+    let archive = if status < 300 {
+        crate::apps::retention::next(&db)
+            .await
+            .map_err(|_| "Cannot schedule archive cleanup")?
+    } else {
+        None
+    };
     println!(
         "{}",
-        json!({"status":status,"cookie":cookie,"body":body,"grants":grants,"retirement":retirement})
+        json!({"archive":archive,"status":status,"cookie":cookie,"body":body,"grants":grants,"retirement":retirement})
     );
     Ok(())
 }

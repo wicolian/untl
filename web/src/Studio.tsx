@@ -1,3 +1,4 @@
+import { ArchiveControls, period } from "./Retention";
 import { siteOrigin } from "./CustomDomain";
 import { LayoutBinder, ExportLayout } from "./LayoutTransfer";
 import { portable } from "./ui/portable";
@@ -755,6 +756,7 @@ export function Studio({
         }
       }
       const candidate = {
+        retentionDays: context.retentionDays,
         selection: launchSelection,
         productVersions: layout
           ? Object.fromEntries(
@@ -1393,6 +1395,11 @@ export function Studio({
               onChange={(e) => until(e.target.value)}
             />
           </label>
+          {context.retentionDays ? (
+            <p>
+              Archive deletion is scheduled for {period(context.retentionDays)}.
+            </p>
+          ) : null}
           <p>
             Preview edits are discarded. Use only data you can share and code
             you trust.
@@ -1615,7 +1622,10 @@ export function CustomList({
               {app.closedAt
                 ? "Closed " + date(app.closedAt)
                 : "Until " + date(app.deadline)}{" "}
-              · View results
+              ·{" "}
+              {app.deleteAfter
+                ? "Deletes " + date(app.deleteAfter)
+                : "View results"}
             </small>
           </span>
           <span className={"tag " + (app.closedAt ? "closed" : "live")}>
@@ -1959,7 +1969,7 @@ export function CustomApp({
         <>
           {finished && !app.accessPlan && (
             <div className="studio-archive">
-              <h2>Results stay here</h2>
+              <h2>Saved results</h2>
               <p>
                 Guest access ended. Start another app using the saved data or
                 reuse this app’s code.
@@ -2039,13 +2049,60 @@ export function CustomApp({
             Reuse starts with fresh data. Skills contain source code and title.
             Review them before sharing.
           </p>
+          {finished && back && (
+            <ArchiveControls
+              app={app}
+              onDeleted={() => {
+                back();
+                void refresh?.().catch(() => {});
+              }}
+              exportFile={() => {
+                const {
+                  id,
+                  title,
+                  createdAt,
+                  deadline,
+                  closedAt,
+                  version,
+                  html,
+                  server,
+                  state,
+                  data,
+                  links,
+                  accessPlan,
+                  verification,
+                  deleteAfter,
+                } = app;
+                download("untl-archive", {
+                  format: "untl/archive-v1",
+                  id,
+                  title,
+                  createdAt,
+                  deadline,
+                  closedAt,
+                  version,
+                  html,
+                  server,
+                  state,
+                  data,
+                  links,
+                  accessPlan,
+                  verification,
+                  deleteAfter,
+                });
+              }}
+            />
+          )}
         </>
       )}
       {close && (
         <Modal title="Close this app?" close={() => confirm(false)}>
           <p>
-            All guest links will stop working. Saved changes stay in this
-            workspace. This cannot be undone.
+            All guest links will stop working.{" "}
+            {app.retentionDays
+              ? "Untl deletes this archive " + period(app.retentionDays) + "."
+              : "Saved changes stay in this workspace."}{" "}
+            Closing cannot be undone.
           </p>
           <div className="studio-footer">
             <button className="u-link" onClick={() => confirm(false)}>

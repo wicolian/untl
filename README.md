@@ -35,6 +35,16 @@ In **Stand-ins → Worker activity**, queue a task for a connected worker and in
 
 After attaching data, choose **Component view** to have Nexus or your own provider arrange a review queue, comparison, summary and searchable table. Untl renders a validated layout with local shadcn/ui components. Change themes and reuse a saved skill without another model call. [Try a layout without AI and see the supported bindings](web/src/ui/README.md).
 
+## Choose how long to keep results
+
+In **Apps → Archive settings**, choose manual deletion or 1, 7, 30 or 90 days after an app closes. Manual deletion is the default. The workspace setting applies to future Studio and Slack miniapps. A launch captures the current setting. Changing it later leaves existing apps alone. The demo workspace still expires after 24 hours.
+
+Closing an app ends guest access. The archive period starts when it closes, even if you stop it early. A day means 24 hours. The Apps list shows any scheduled deletion. The cleanup worker can run later during an outage or a backlog. Before deletion, open the closed app and choose **Export archive**. The private JSON includes source, results and available scope and review information. It can include assigned account IDs and sensitive literals. Keep this file private. The ordinary **Export state** option downloads only the saved state.
+
+To remove a closed archive early, choose **Delete archive**, type **DELETE** and confirm. Deletion removes the app, its local snapshot, saved results, review details, app-specific receipts, queued deliveries and runtime recovery state. It leaves minimal metadata to recognize repeated cleanup requests. A delivery already in flight may still finish.
+
+Independent datasets, copies saved as skills, separate workflow and stand-in records, downloaded files, messages, external integrations and backups have their own lifetimes. Deleting an archive cannot recall those copies. Disconnect an assigned domain and remove its DNS record separately.
+
 ## Share a layout between teams
 
 On a component draft or your launched app, choose **Share template → Download template**. The file contains block order, theme and field roles such as a display name and a unique ID. It omits your titles, field names, data, code, provider settings, previous decisions, permissions and deadlines. A custom HTML skill uses a separate source download and can include sensitive literals. Inspect it before sharing.

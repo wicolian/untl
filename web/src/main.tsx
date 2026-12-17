@@ -1,3 +1,4 @@
+import { RetentionSettings } from "./Retention";
 import { EmbedGate, AuthorizeEmbed, approvalRoute } from "./Embed";
 import { plural } from "./plural";
 import { createRoot } from "react-dom/client";
@@ -805,6 +806,12 @@ function Workspace({
                   New app
                 </button>
               </div>
+              {extra && location.hostname !== "demo.untl.fyi" && (
+                <RetentionSettings
+                  current={extra.retentionDays ?? 0}
+                  refresh={reloadContext}
+                />
+              )}
               {extra && (
                 <CustomList apps={extra.apps} open={(id) => go("app/" + id)} />
               )}

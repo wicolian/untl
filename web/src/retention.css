@@ -1,0 +1,131 @@
+.archive-setting,
+.archive-delete,
+.archive-tools,
+.archive-impact {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.archive-setting,
+.archive-delete {
+  font-size: 13px;
+  font-weight: 490;
+  color: var(--body);
+  padding: 9px 0;
+}
+.archive-setting {
+  margin: 10px 0 20px;
+}
+.archive-setting small {
+  font-size: 12px;
+  color: var(--quiet);
+  font-weight: 420;
+}
+.archive-setting:hover span,
+.archive-delete:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.archive-tools {
+  border-top: 1px solid var(--line);
+  gap: 16px;
+  padding: 20px 0;
+  flex-wrap: wrap;
+}
+.archive-tools > svg {
+  color: var(--quiet);
+}
+.archive-tools > div {
+  flex: 1;
+  min-width: 220px;
+}
+.archive-tools strong {
+  font-weight: 550;
+  font-size: 14px;
+}
+.archive-tools p {
+  font-size: 13px;
+  margin: 5px 0 0;
+  color: var(--body);
+}
+.archive-delete,
+.retention p[role="alert"] {
+  color: var(--danger);
+}
+.u-dialog.retention {
+  width: min(490px, calc(100% - 28px));
+  overflow-wrap: anywhere;
+}
+.retention p {
+  color: var(--body);
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 16px 0;
+}
+.retention p strong,
+.retention label {
+  color: var(--ink);
+  font-weight: 550;
+}
+.retention label {
+  display: grid;
+  font-size: 13px;
+  gap: 6px;
+  margin-top: 20px;
+}
+.retention input,
+.retention select {
+  background: var(--paper);
+  font: inherit;
+  font-weight: 450;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 12px;
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+}
+.archive-impact {
+  align-items: flex-start;
+  margin-top: 16px;
+  padding: 14px;
+  background: var(--well);
+  border-radius: 10px;
+}
+.archive-impact svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--body);
+}
+.retention .archive-impact p {
+  margin: 0;
+  font-size: 13px;
+}
+.retention .archive-confirm {
+  background: var(--danger);
+  color: var(--panel);
+}
+.retention .archive-confirm:disabled {
+  opacity: 0.52;
+}
+@media (max-width: 580px) {
+  .archive-tools > div {
+    min-width: calc(100% - 40px);
+  }
+  .archive-tools {
+    gap: 12px;
+  }
+  .archive-delete,
+  .archive-setting,
+  .archive-tools button,
+  .retention button:not(.u-close) {
+    min-height: 44px;
+  }
+  .retention input,
+  .retention select {
+    font-size: 16px;
+  }
+  .archive-setting {
+    flex-wrap: wrap;
+  }
+}

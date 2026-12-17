@@ -234,12 +234,19 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(await store.create(app), 409, 'App or grant already exists.');
       return { id: app.id, version: 0 };
     }
-    check(['read', 'close', 'participant', 'access', 'domain'].includes(event.op) && hex(event.id));
+    check(['read', 'close', 'participant', 'access', 'domain', 'purge'].includes(event.op) && hex(event.id));
     if (event.op === 'participant') {
       check(identity(event.member) && ['read', 'status', 'save', 'action', 'embed'].includes(event.method));
       if (event.method === 'read' || event.method === 'status') check(event.body == null);
     }
     let app = await store.read(event.id);
+    if (event.op === 'purge') {
+      check(epoch(event.deadline) && epoch(event.version));
+      if (!app) return { purged: true }; // Recovery TTL already elapsed.
+      check(app.closedAt !== null && app.deadline === event.deadline && app.version === event.version,409,conflict);
+      await store.purge(app);
+      return { purged: true };
+    }
     check(app, 404, 'App not found.');
     if (event.op === 'participant') return participate(app, event);
     if (event.op === 'domain') return configure(app, event);

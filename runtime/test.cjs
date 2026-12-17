@@ -494,3 +494,18 @@ test('DNS outages fail closed without reporting a revoked app or reusing cached 
   replies = ['ETIMEOUT','ETIMEOUT'];
   assert.equal((await run(approve)).status,410);
 });
+
+test('only closed, version-matched archive cleanup clears a recovery copy', async () => {
+  const {run} = await setup();
+  const purge = {op:'purge',id,deadline,version:1};
+  body(await run(http(share,{version:0,state:{answer:'kept'}})));
+  assert.equal((await run(purge)).status,409);
+  assert.deepEqual((await run(close)).result.state,{answer:'kept'});
+  for (const mismatch of [{version:0},{deadline:deadline+1}]) {
+    assert.equal((await run({...purge,...mismatch})).status,409);
+  }
+  assert.deepEqual((await run(read)).result.state,{answer:'kept'});
+  for (let i=0;i<2;i++) assert.equal((await run(purge)).result.purged,true);
+  assert.deepEqual((await run(read)).result.state,{});
+  assert.equal((await run(http(share))).statusCode,410);
+});

@@ -38,6 +38,7 @@ impl Database {
         let conn = Connection::open(path)?;
         conn.execute_batch("
             PRAGMA foreign_keys=ON;
+            PRAGMA secure_delete=ON;
             CREATE TABLE IF NOT EXISTS owners(
                 id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions(
