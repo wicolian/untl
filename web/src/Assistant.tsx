@@ -78,6 +78,7 @@ export function AssistantPanel({
   const [openSource, setOpenSource] = useState<string | null>(null);
   const [records, setRecords] = useState<Record<string, LiveRecord>>({});
   const [sourceError, setSourceError] = useState("");
+  const [sourceLoading, setSourceLoading] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const nextId = useRef(1);
@@ -115,19 +116,23 @@ export function AssistantPanel({
     return out.slice(-MAX_TURNS);
   }, [messages]);
 
-  async function send(question: string, retryTurns?: { role: "person" | "assistant"; text: string }[]) {
+  async function send(
+    question: string,
+    retry?: {
+      id: number;
+      turns: { role: "person" | "assistant"; text: string }[];
+    },
+  ) {
     const text = question.trim();
     if (!text || thinking) return;
     setInput("");
     setSourceError("");
-    const history = (retryTurns ?? turns).slice(-MAX_TURNS);
+    const history = (retry ? retry.turns : turns).slice(-MAX_TURNS);
     const personId = nextId.current++;
     const replyId = nextId.current++;
     setMessages((current) => {
-      const base = retryTurns
-        ? current.filter(
-            (m) => !(m.role === "assistant" && m.question === text),
-          )
+      const base = retry
+        ? current.filter((m) => !(m.role === "assistant" && m.id === retry.id))
         : [...current, { id: personId, role: "person" as const, text }];
       return [
         ...base,
@@ -188,7 +193,10 @@ export function AssistantPanel({
 
   function retry(message: AssistantMessage) {
     if (!message.question) return;
-    void send(message.question, message.turns || []);
+    void send(message.question, {
+      id: message.id,
+      turns: message.turns || [],
+    });
   }
 
   async function showSource(id: string) {
@@ -199,17 +207,33 @@ export function AssistantPanel({
     setOpenSource(id);
     setSourceError("");
     if (records[id]) return;
+    setSourceLoading(true);
     try {
-      const reply = await request<RecordsReply>(
-        `/api/share/${encodeURIComponent(token)}/records`,
-      );
+      const base = `/api/share/${encodeURIComponent(token)}/records`;
+      const known: Record<string, number> = {};
       const found: Record<string, LiveRecord> = {};
-      for (const page of Object.values(reply.pages || {})) {
-        for (const record of page.records || []) found[record.id] = record;
+      for (let round = 0; round < 20; round++) {
+        const query = Object.keys(known).length
+          ? "?known=" +
+            encodeURIComponent(
+              Object.entries(known)
+                .map(([page, rev]) => page + ":" + rev)
+                .join(","),
+            )
+          : "";
+        const reply = await request<RecordsReply>(base + query);
+        for (const [key, page] of Object.entries(reply.pages || {})) {
+          known[key] = Number(page.rev) || 0;
+          for (const record of page.records || []) found[record.id] = record;
+        }
+        if (!reply.more || found[id]) break;
       }
       setRecords((current) => ({ ...current, ...found }));
+      if (!found[id]) setSourceError("That record is no longer in the app.");
     } catch {
       setSourceError("Could not open that record. Try again.");
+    } finally {
+      setSourceLoading(false);
     }
   }
 
@@ -343,8 +367,14 @@ export function AssistantPanel({
                               ),
                             )}
                           </dl>
-                        ) : (
+                        ) : sourceLoading ? (
                           <p>Opening record {openSource}…</p>
+                        ) : (
+                          <p>
+                            {sourceError
+                              ? ""
+                              : `Record ${openSource} is not in this app.`}
+                          </p>
                         )}
                       </div>
                     )}

@@ -245,7 +245,9 @@ function checkOrigin(text, hosted) {
   const parts = rest.split(':');
   if (parts.length > 2) return false;
   const host = parts[0];
-  if (!host) return false;
+  if (!host || host.startsWith('.') || host.endsWith('.') || host.includes('..') ||
+      !/^[A-Za-z0-9.-]+$/.test(host)) return false;
+  if (!local && !host.includes('.')) return false;
   if (parts.length === 2 && !/^\d+$/.test(parts[1])) return false;
   if (local) {
     if (hosted) return false;

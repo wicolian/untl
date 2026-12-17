@@ -57,11 +57,15 @@ export function EmbedLinkSnippet({ app }: { app: AppRun }) {
           {(
             [
               ["Inline", "Shows the whole app where the tag is placed.", inline],
-              [
-                "Bubble",
-                "A round button that opens only the assistant.",
-                bubble,
-              ],
+              ...(app.assistant
+                ? [
+                    [
+                      "Bubble",
+                      "A round button that opens only the assistant.",
+                      bubble,
+                    ] as const,
+                  ]
+                : []),
             ] as const
           ).map(([name, detail, code]) => (
             <div className="el-block" key={name}>
@@ -87,6 +91,12 @@ export function EmbedLinkSnippet({ app }: { app: AppRun }) {
               </pre>
             </div>
           ))}
+          {!app.assistant && (
+            <p className="el-note">
+              Bubble mode needs the assistant. Turn it on to add a round button
+              that opens only the assistant.
+            </p>
+          )}
           {error && (
             <p className="el-note" role="alert">
               {error}

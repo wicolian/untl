@@ -398,7 +398,9 @@
   font: 12px/1.45 Mono, ui-monospace, monospace;
 }
 
+.studio-shared.is-embedded {
+  padding-bottom: 64px;
+}
 .studio-shared.is-embedded .studio-frame iframe {
-  height: 560px;
-  min-height: 560px;
+  min-height: 120px;
 }

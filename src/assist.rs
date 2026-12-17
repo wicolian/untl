@@ -162,7 +162,17 @@ pub fn check_origin(text: &str, hosted: bool) -> bool {
         return false;
     }
     let host = rest.split(':').next().unwrap_or("");
-    if host.is_empty() {
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    {
+        return false;
+    }
+    if !local && !host.contains('.') {
         return false;
     }
     if let Some(port) = rest.split_once(':').map(|(_, p)| p)
@@ -1131,7 +1141,6 @@ async fn preview(
     let result = match outcome {
         Ok(result) => result,
         Err(AssistError::Invalid { .. }) => {
-            engine::refund();
             return Err(Error::bad(INVALID_REPLY));
         }
         Err(AssistError::Model { message, .. }) => {
@@ -1195,6 +1204,15 @@ mod tests {
         assert!(parse_embed(Some(&json!({"origins": ["http://localhost:3000"]})), true).is_err());
         assert!(parse_embed(Some(&json!({"origins": ["http://localhost:3000"]})), false).is_ok());
         assert!(parse_embed(Some(&json!({"origins": ["https://example.com/path"]})), false).is_err());
+        for bad in [
+            "https://*",
+            "https://*.example.com",
+            "https://a.com;frame-ancestors",
+            "https://a.com\"",
+            "https://localhost",
+        ] {
+            assert!(parse_embed(Some(&json!({"origins": [bad]})), false).is_err(), "{bad}");
+        }
         let err = parse_embed(Some(&json!({"site": "x"})), false).unwrap_err();
         assert!(err.message().contains("\"site\""));
     }

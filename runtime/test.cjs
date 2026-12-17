@@ -820,4 +820,8 @@ test('assistant and embed: framing only for listed origins, embed script, assist
   assert.equal(bad.ok, false);
   const badOrigin = await run({ op: 'deploy', app: { ...app, id: '9'.repeat(64), token: 'a'.repeat(64), embed: { origins: ['http://localhost:3000'] } } });
   assert.equal(badOrigin.ok, false);
+  for (const origin of ['https://*', 'https://*.example.com', 'https://a.com;frame-ancestors']) {
+    const wild = await run({ op: 'deploy', app: { ...app, id: 'b'.repeat(64), token: 'c'.repeat(64), embed: { origins: [origin] } } });
+    assert.equal(wild.ok, false, origin);
+  }
 });

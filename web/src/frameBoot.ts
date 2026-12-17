@@ -30,6 +30,13 @@ export function documentFor(
  const channel=new MessageChannel(), port=channel.port1, pending=new Map();
  const portPost=MessagePort.prototype.postMessage.bind(port);
  const post=m=>{try{portPost(m)}catch{}};
+ let lastHeight=0;
+ const sendHeight=()=>{try{const h=Math.ceil(document.documentElement?document.documentElement.scrollHeight:0); if(h>0&&h!==lastHeight){lastHeight=h; post({kind:'height',height:h})}}catch{}};
+ window.addEventListener('resize',sendHeight);
+ window.addEventListener('load',sendHeight);
+ later(sendHeight,200);
+ const heightLoop=()=>{sendHeight();later(heightLoop,800)};
+ later(heightLoop,800);
  const bridgeErrors=new WeakSet();
  const untlError=m=>{const e=new Error(m); try{bridgeErrors.add(e)}catch{} return e};
  let seq=0;

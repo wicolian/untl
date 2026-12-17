@@ -246,7 +246,9 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
     );
     headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    if !framed {
+        headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    }
     response
 }
 

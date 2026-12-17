@@ -3171,6 +3171,11 @@ export function CustomApp({
     [name, rename] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusedApp = useRef<string | null>(null);
+  const [embedded, setEmbedded] = useState(false);
+  const [appHeight, setAppHeight] = useState(0);
+  useEffect(() => {
+    setEmbedded(!!guest && window.parent !== window);
+  }, [guest]);
   useEffect(() => {
     if (!guest || window.parent === window) return;
     let last = 0;
@@ -3470,11 +3475,15 @@ export function CustomApp({
         token={id}
         config={app.assistant}
         request={request}
-        onClose={() => {
-          const url = new URL(location.href);
-          url.searchParams.delete("view");
-          location.replace(url.toString());
-        }}
+        onClose={
+          window.parent === window
+            ? () => {
+                const url = new URL(location.href);
+                url.searchParams.delete("view");
+                location.replace(url.toString());
+              }
+            : undefined
+        }
       />
     );
   const tables = resultTables(app.state);
@@ -3492,10 +3501,7 @@ export function CustomApp({
     <section
       className={
         guest
-          ? "studio studio-shared" +
-            (typeof window !== "undefined" && window.parent !== window
-              ? " is-embedded"
-              : "")
+          ? "studio studio-shared" + (embedded ? " is-embedded" : "")
           : "studio studio-run"
       }
     >
@@ -3651,6 +3657,8 @@ export function CustomApp({
               : undefined
           }
           assist={!!app.assistant}
+          onHeight={embedded ? setAppHeight : undefined}
+          height={embedded && appHeight ? appHeight : undefined}
           onAsk={
             token && app.assistant && !finished
               ? async (question) => {

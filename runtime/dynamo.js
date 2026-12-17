@@ -464,24 +464,32 @@ function dynamo(TableName) {
       const cost = Number(op.cost) || 0;
       const failed = ok ? 0 : 1;
       const usedDelta = ok ? 0 : -1;
-      const values = marshall({ ':zero': 0, ':one': 1, ':usedDelta': usedDelta, ':tokens': tokens, ':cost': cost, ':fail': failed });
-      try {
-        await transact([
-          { ConditionCheck: { TableName, Key: key(op.appId),
-            ConditionExpression: '#deadline > :now AND attribute_not_exists(#closed)',
-            ExpressionAttributeNames: { '#deadline': 'deadline', '#closed': 'closedAt' },
-            ExpressionAttributeValues: marshall({ ':now': now }) } },
-          { Update: { TableName, Key: key('recs:' + op.appId),
-            UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :usedDelta, #tokens = if_not_exists(#tokens, :zero) + :tokens, #calls = if_not_exists(#calls, :zero) + :one, #cost = if_not_exists(#cost, :zero) + :cost, #failed = if_not_exists(#failed, :zero) + :fail, #rev = if_not_exists(#rev, :zero) + :one',
-            ExpressionAttributeNames: { '#used': 'used', '#tokens': 'tokens', '#calls': 'calls', '#cost': 'cost', '#failed': 'failed', '#rev': 'rev' },
-            ExpressionAttributeValues: values } },
-        ]);
-      } catch (error) {
-        if (!cancelled(error)) throw error;
-        if (reason(error, 0)) throw live.fail(410, 'This app has closed.');
-        throw live.fail(409, 'Could not save this answer. Try again.');
+      const values = marshall({ ':zero': 0, ':one': 1, ':tokens': tokens, ':cost': cost, ':fail': failed });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const dec = !ok && attempt === 0;
+        const usedPart = dec ? '#used = #used - :one' : '#used = if_not_exists(#used, :zero)';
+        const condition = dec ? 'attribute_exists(id) AND #used > :zero' : 'attribute_exists(id)';
+        try {
+          await transact([
+            { ConditionCheck: { TableName, Key: key(op.appId),
+              ConditionExpression: '#deadline > :now AND attribute_not_exists(#closed)',
+              ExpressionAttributeNames: { '#deadline': 'deadline', '#closed': 'closedAt' },
+              ExpressionAttributeValues: marshall({ ':now': now }) } },
+            { Update: { TableName, Key: key('recs:' + op.appId),
+              ConditionExpression: condition,
+              UpdateExpression: 'SET ' + usedPart + ', #tokens = if_not_exists(#tokens, :zero) + :tokens, #calls = if_not_exists(#calls, :zero) + :one, #cost = if_not_exists(#cost, :zero) + :cost, #failed = if_not_exists(#failed, :zero) + :fail, #rev = if_not_exists(#rev, :zero) + :one',
+              ExpressionAttributeNames: { '#used': 'used', '#tokens': 'tokens', '#calls': 'calls', '#cost': 'cost', '#failed': 'failed', '#rev': 'rev' },
+              ExpressionAttributeValues: values } },
+          ]);
+          return { at: now };
+        } catch (error) {
+          if (!cancelled(error)) throw error;
+          if (reason(error, 0)) throw live.fail(410, 'This app has closed.');
+          if (dec && reason(error, 1)) continue;
+          throw live.fail(409, 'Could not save this answer. Try again.');
+        }
       }
-      return { at: now };
+      throw live.fail(409, 'Could not save this answer. Try again.');
     },
 
     async liveRecords(appId, known) {

@@ -55,6 +55,8 @@ function DocumentFrame({
   records,
   onAsk,
   assist,
+  onHeight,
+  height,
 }: {
   onFault?: (info: string, message: string) => void;
   html: string;
@@ -76,6 +78,9 @@ function DocumentFrame({
   // The app's assistant, called from window.untl.ask inside the sandbox.
   onAsk?: (question: string) => Promise<{ answer: string; actions: unknown[] }>;
   assist?: boolean;
+  // The sandbox reports its content height so an embedded host can follow it.
+  onHeight?: (height: number) => void;
+  height?: number;
 }) {
   const el = useRef<HTMLIFrameElement>(null);
   const save = useRef(onSave);
@@ -92,6 +97,8 @@ function DocumentFrame({
   askCfg.current = onAsk;
   const assistOn = useRef(assist);
   assistOn.current = assist;
+  const onHeightRef = useRef(onHeight);
+  onHeightRef.current = onHeight;
   const checking = useRef(check);
   // True while the check or its automatic repair is in progress.
   const quiet = useRef(check);
@@ -158,6 +165,15 @@ function DocumentFrame({
         ) {
           if (m.op === "use" && m.id === undefined) controller.markUsed();
           else if (typeof m.id === "string") controller.handle(m);
+          return;
+        }
+        if (
+          m &&
+          typeof m === "object" &&
+          m.kind === "height" &&
+          typeof m.height === "number"
+        ) {
+          onHeightRef.current?.(Math.min(8000, Math.max(120, Math.round(m.height))));
           return;
         }
         if (m && typeof m === "object" && m.kind === "assist") {
@@ -285,6 +301,11 @@ function DocumentFrame({
       <iframe
         title="Generated app"
         ref={el}
+        style={
+          height
+            ? { height: Math.min(8000, Math.max(120, height)) + "px" }
+            : undefined
+        }
         sandbox="allow-scripts allow-forms"
         referrerPolicy="no-referrer"
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
