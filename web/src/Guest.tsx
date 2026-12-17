@@ -1089,6 +1089,10 @@ export default function GuestView({ token }: { token: string }) {
 
   const guest = load.state === "ready" ? load.guest : undefined;
   const wide = guest?.kind === "awards";
+  useEffect(() => {
+    document.body.classList.add("gv-open");
+    return () => document.body.classList.remove("gv-open");
+  }, []);
 
   return (
     <TokenContext.Provider value={token}>

@@ -3,6 +3,7 @@ import { api, ApiError } from "./api";
 import { Copy, Download, Link2Off } from "lucide-react";
 import "./guest.css";
 import "./people2.css";
+import { copyText } from "./clipboard";
 
 type RecordData = {
   displayName: string;
@@ -97,7 +98,7 @@ export default function RecordOwn({ token }: { token: string }) {
 
   const copy = async (value: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(value);
+      if (!(await copyText(value))) throw new Error("copy failed");
       setCopied(label);
       window.setTimeout(() => setCopied(null), 1500);
     } catch {

@@ -101,6 +101,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/share/{key}/status", get(guest_status))
         .route("/api/share/{key}/action", post(action))
         .route("/api/apps/{id}/close", post(close))
+        .route("/api/apps/{id}/deadline", post(change_deadline))
         .route("/api/apps/{id}/domain", post(change_domain))
         .route("/api/share/{key}", get(open).post(save))
 }
@@ -612,6 +613,72 @@ async fn close(
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     status(&db, user, id, true).await.map(Json)
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeadlineChange {
+    deadline: i64,
+}
+fn check_deadline(value: i64, now: i64) -> Outcome<()> {
+    if value <= now {
+        return Err(Error::bad("Choose an end time in the future."));
+    }
+    if value > now + 365 * 86_400_000 {
+        return Err(Error::bad("Choose an end time within 365 days."));
+    }
+    Ok(())
+}
+async fn change_deadline(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<DeadlineChange>,
+) -> Reply {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    let key = id.clone();
+    let remote = db
+        .transact(move |conn, now| {
+            let row = conn
+                .query_row(
+                    "SELECT a.closed,d.origin,d.retired FROM custom_apps a LEFT JOIN deployments d ON d.id=a.id WHERE a.id=?1 AND a.owner=?2",
+                    params![key, user],
+                    |r| {
+                        Ok((
+                            r.get::<_, Option<i64>>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, Option<i64>>(2)?,
+                        ))
+                    },
+                )
+                .optional()?
+                .ok_or_else(Error::missing)?;
+            if row.0.is_some() {
+                return Err(Error::conflict(
+                    "Closed apps stay closed. Launch a new app to change the end time.",
+                ));
+            }
+            check_deadline(input.deadline, now)?;
+            Ok(row.1.is_some() && row.2 != Some(1))
+        })
+        .await?;
+    if remote {
+        crate::cloud::call_checked(json!({"op":"deadline","id":id,"deadline":input.deadline})).await?;
+    }
+    let key = id.clone();
+    db.transact(move |conn, _| {
+        let changed = conn.execute(
+            "UPDATE custom_apps SET deadline=?1 WHERE id=?2 AND owner=?3 AND closed IS NULL",
+            params![input.deadline, key, user],
+        )?;
+        if changed == 0 {
+            return Err(Error::conflict(
+                "Closed apps stay closed. Launch a new app to change the end time.",
+            ));
+        }
+        Ok(read(conn, Some(user), &key)?.0)
+    })
+    .await
+    .map(Json)
+}
 pub async fn status(db: &Database, user: i64, id: String, close: bool) -> Outcome<Value> {
     crate::cloud::sync(db, user, &id, close).await?;
     db.transact(move|conn,now|{
@@ -710,10 +777,10 @@ async fn owner_status(State(db): State<Database>, h: HeaderMap, Path(id): Path<S
     db.transact(move |conn, _| {
         let result = conn
             .query_row(
-                "SELECT version,closed IS NOT NULL,release FROM custom_apps WHERE owner=? AND id=?",
+                "SELECT version,closed IS NOT NULL,release,deadline FROM custom_apps WHERE owner=? AND id=?",
                 params![owner(conn, &h)?, id],
                 |r| {
-                    let mut value = json!({"version":r.get::<_,i64>(0)?,"closed":r.get::<_,bool>(1)?});
+                    let mut value = json!({"version":r.get::<_,i64>(0)?,"closed":r.get::<_,bool>(1)?,"deadline":r.get::<_,i64>(3)?});
                     let release: i64 = r.get(2)?;
                     if release > 0 { value["release"] = json!(release); }
                     Ok(value)
@@ -726,19 +793,19 @@ async fn owner_status(State(db): State<Database>, h: HeaderMap, Path(id): Path<S
     .await
 }
 async fn guest_status(State(db): State<Database>, Path(key): Path<String>) -> Reply {
-    if let Some(reply) = crate::cloud::proxy(&db, &key, "/status", None).await? {
+    if let Some(reply) = crate::cloud::proxy(&db, &key, "/status?deadline=1", None).await? {
         return Ok(Json(reply));
     }
     db.transact(move |conn, _| {
         let v = conn
             .query_row(
-                "SELECT version,release FROM custom_apps WHERE access=? AND closed IS NULL",
+                "SELECT version,release,deadline FROM custom_apps WHERE access=? AND closed IS NULL",
                 [key],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
             )
             .optional()?
             .ok_or_else(Error::gone)?;
-        let mut value = json!({"version":v.0,"closed":false});
+        let mut value = json!({"version":v.0,"closed":false,"deadline":v.2});
         if v.1 > 0 { value["release"] = json!(v.1); }
         Ok(Json(value))
     })

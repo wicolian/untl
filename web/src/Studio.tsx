@@ -137,6 +137,7 @@ import { ModelMenu } from "./editor/ModelMenu";
 import { suggestFor } from "./editor/suggest";
 import { describeChanges } from "./versions";
 import { copyText, hasServer, markPublished } from "./editor/files";
+import { parseLocalInput } from "./time";
 
 const providers = {
   nexus: "Nexus Auto",
@@ -588,6 +589,12 @@ export function Studio({
   const [prompt, write] = useState(initialPrompt),
     [revision, edit] = useState("");
   const [draft, update] = useState<Sketch | null>(() => reusedDraft);
+  useEffect(() => {
+    const stage = document.querySelector(".studio-stage");
+    if (!stage) return;
+    stage.classList.toggle("studio-stage-wide", !!draft);
+    return () => stage.classList.remove("studio-stage-wide");
+  }, [draft]);
   const [draftVersions, setDraftVersions] = useState<DraftVersion[]>(() =>
     reusedDraft
       ? [
@@ -1930,7 +1937,7 @@ export function Studio({
         ...(extrasShown && launchSites.origins.length
           ? { embed: { origins: launchSites.origins } }
           : {}),
-        deadline: +new Date(deadline),
+        deadline: parseLocalInput(deadline),
         ...(draft.agentDraftId ? { draftId: draft.agentDraftId } : {}),
       };
       if (preview || requiresTest) {
@@ -2370,7 +2377,7 @@ export function Studio({
                       stock={stock?.expected}
                       context={context}
                       selection={launchSelection}
-                      deadline={+new Date(deadline)}
+                      deadline={parseLocalInput(deadline)}
                       initial={access.plan ?? undefined}
                       onChange={editAccess}
                     />
@@ -2467,7 +2474,7 @@ export function Studio({
               }
               primaryDisabled={
                 !!publishBlock ||
-                !outdated && (!canLaunch || !(+new Date(deadline) > Date.now()))
+                !outdated && (!canLaunch || !(parseLocalInput(deadline) > Date.now()))
               }
               onPrimary={
                 outdated
@@ -2489,7 +2496,7 @@ export function Studio({
                   ? () => void publish(true)
                   : undefined
               }
-              privateDisabled={!canLaunch || !(+new Date(deadline) > Date.now())}
+              privateDisabled={!canLaunch || !(parseLocalInput(deadline) > Date.now())}
             />
           )}
         </div>
@@ -3238,6 +3245,12 @@ export function CustomApp({
   onUse,
 }: RunProps) {
   const [ownerRecords, setOwnerRecords] = useState<OwnerRecordsData | null>(null);
+  useEffect(() => {
+    const stage = document.querySelector(".studio-stage");
+    if (!stage) return;
+    stage.classList.add("studio-stage-wide");
+    return () => stage.classList.remove("studio-stage-wide");
+  }, []);
   const [app, set] = useState<AppRun>(),
     [error, fail] = useState(""),
     [message, notice] = useState("");
@@ -3351,8 +3364,17 @@ export function CustomApp({
           version: number;
           view?: string;
           release?: number;
-        }>(path + "/status");
+          deadline?: number;
+        }>(path + "/status?deadline=1");
         if (done) return;
+        if (
+          !r.closed &&
+          typeof r.deadline === "number" &&
+          r.deadline !== app.deadline
+        ) {
+          await load();
+          return;
+        }
         if (!r.closed && Number(r.release || 0) > Number(app.release || 0)) {
           if (typing.current || updated) setUpToDate(true);
           else await load();

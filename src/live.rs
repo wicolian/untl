@@ -944,7 +944,7 @@ async fn owner_records(
                 "limit": row.ai_limit,
             },
             "reports": row.reports,
-            "count": row.seq,
+            "count": records.len(),
             "limit": MAX_RECORDS,
         })))
     })

@@ -154,21 +154,25 @@ fn header<'a>(headers: &'a HeaderMap, key: &str) -> Option<&'a str> {
     headers.get(key)?.to_str().ok()
 }
 fn same_origin(h: &HeaderMap) -> bool {
+    if h.contains_key(header::ORIGIN) {
+        let Some(origin) = header(h, "origin") else {
+            return false;
+        };
+        let Some(host) = header(h, "host") else {
+            return false;
+        };
+        return origin == format!("https://{host}")
+            || (!secure(h) && origin == format!("http://{host}"));
+    }
+    // Without an Origin header, Sec-Fetch-Site is the only signal. Some phone
+    // browsers send a wrong value on same-origin calls, so an exact Origin
+    // match above wins whenever it is present.
     if let Some(site) = header(h, "sec-fetch-site")
         && !matches!(site, "same-origin" | "none")
     {
         return false;
     }
-    if !h.contains_key(header::ORIGIN) {
-        return true;
-    }
-    let Some(origin) = header(h, "origin") else {
-        return false;
-    };
-    let Some(host) = header(h, "host") else {
-        return false;
-    };
-    origin == format!("https://{host}") || (!secure(h) && origin == format!("http://{host}"))
+    true
 }
 fn secure(h: &HeaderMap) -> bool {
     header(h, "x-forwarded-proto") == Some("https")

@@ -4,6 +4,7 @@ import { api } from "./api";
 import { plural } from "./plural";
 import type { AppSummary, JobPlan } from "./v2types";
 import "./plans.css";
+import { parseLocalInput } from "./time";
 
 const DAY = 86_400_000;
 const date = (ms: number) =>
@@ -107,7 +108,7 @@ export default function Recurring({
     try {
       await api("/api/plans", {
         appId: suggestion.latest.id,
-        nextAt: +new Date(next),
+        nextAt: parseLocalInput(next),
         intervalDays: suggestion.days,
         limit: Number(limit),
       });

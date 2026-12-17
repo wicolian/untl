@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import "./slack.css";
+import { copyText } from "./clipboard";
 
 type Grant = { expires: number | null; drafts?: boolean; token?: string };
 export default function AgentAccess() {
@@ -48,14 +49,13 @@ export default function AgentAccess() {
           <button
             className="u-primary"
             onClick={() =>
-              navigator.clipboard
-                .writeText(grant.token!)
-                .then(() => confirm(true))
-                .catch(() =>
-                  fail(
-                    "Clipboard access is unavailable. Allow copying and retry.",
-                  ),
-                )
+              copyText(grant.token!).then((ok) =>
+                ok
+                  ? confirm(true)
+                  : fail(
+                      "Clipboard access is unavailable. Allow copying and retry.",
+                    ),
+              )
             }
           >
             {copied ? "Copied" : "Copy token"}

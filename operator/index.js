@@ -1338,7 +1338,11 @@ async function route(event) {
     return { statusCode: out.status, headers, body: JSON.stringify(out.body) };
   }
   if (demo && !start) expires = Number(meta.purgeAt.N);
-  if (demo && route === "/api/apps" && Number(body.deadline) > expires * 1000)
+  if (
+    demo &&
+    (route === "/api/apps" || /^\/api\/apps\/[a-f0-9]{64}\/deadline$/.test(route)) &&
+    Number(body.deadline) > expires * 1000
+  )
     body.deadline = expires * 1000;
   const license = await get("operator-license");
   if (!license?.value)

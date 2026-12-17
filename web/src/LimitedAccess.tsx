@@ -3,6 +3,8 @@ import type { Run } from "./types";
 import { api, ApiError } from "./api";
 import { Copy, Trash2 } from "lucide-react";
 import "./limited.css";
+import { parseLocalInput } from "./time";
+import { copyText } from "./clipboard";
 
 type Access = {
   id: string;
@@ -78,7 +80,7 @@ export function LimitedAccess({ run }: { run: Run }) {
     setError(null);
     setLink(null);
     try {
-      const expiresAt = new Date(until).getTime();
+      const expiresAt = parseLocalInput(until);
       if (!Number.isFinite(expiresAt))
         throw new Error("Choose an end date and time.");
       const made = await api<{ token: string }>(
@@ -117,7 +119,7 @@ export function LimitedAccess({ run }: { run: Run }) {
   const copy = async () => {
     if (!link) return;
     try {
-      await navigator.clipboard.writeText(link);
+      if (!(await copyText(link))) throw new Error("copy failed");
       setCopied(true);
     } catch {
       setError("Copy the link from the box above.");

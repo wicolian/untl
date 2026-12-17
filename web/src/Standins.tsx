@@ -14,6 +14,10 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import "./standins.css";
+import { parseLocalInput } from "./time";
+import { randomId } from "./id";
+import { copyText } from "./clipboard";
+import { closeDialog, openDialog } from "./dialog";
 
 type Standin = {
   id: string;
@@ -112,7 +116,7 @@ Content-Type: application/json`}</pre>
         className="u-link"
         onClick={async () => {
           try {
-            await navigator.clipboard.writeText(url);
+            if (!(await copyText(url))) throw new Error("copy failed");
             setFeedback("Copied");
           } catch {
             setFeedback("Select the endpoint above to copy it.");
@@ -247,13 +251,13 @@ function Editor({
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
   const [eventId] = useState(() =>
-    op === "events" ? crypto.randomUUID() : "",
+    op === "events" ? randomId() : "",
   );
   const submit = actions[op];
   useEffect(() => {
     const d = ref.current!;
-    d.showModal();
-    return () => d.close();
+    openDialog(d);
+    return () => closeDialog(d);
   }, []);
   async function send(data: FormData) {
     const read = (name: string) => String(data.get(name) ?? "").trim();
@@ -278,7 +282,7 @@ function Editor({
       });
       return null;
     }
-    const deadline = new Date(read("deadline")).getTime();
+    const deadline = parseLocalInput(read("deadline"));
     if (!Number.isFinite(deadline) || deadline <= Date.now())
       throw Error("Choose an end time in the future.");
     if (op === "restart") return api<Standin>(endpoint(item, op), { deadline });

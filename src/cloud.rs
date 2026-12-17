@@ -73,6 +73,23 @@ pub(crate) async fn call(body: Value) -> Outcome<Value> {
     let reply = invoke("untl-runtime-v1", body).await?;
     unpack(reply)
 }
+/// Keep a plain validation message from the runtime, such as an end time that
+/// is too early for an assigned person's access.
+pub(crate) async fn call_checked(body: Value) -> Outcome<Value> {
+    if origin().is_none() {
+        return Err(Error::bad("The AWS runtime is offline."));
+    }
+    let reply = invoke("untl-runtime-v1", body).await?;
+    if reply["ok"] == true {
+        return Ok(reply["result"].clone());
+    }
+    if reply["status"].as_u64() == Some(400)
+        && let Some(message) = reply["error"].as_str()
+    {
+        return Err(Error::bad_text(message.to_owned()));
+    }
+    unpack(reply)
+}
 /// Release replies 409 when the release number moved on, not for an assignment change.
 pub(crate) async fn call_release(body: Value) -> Outcome<Value> {
     if origin().is_none() {
@@ -217,6 +234,7 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     let state = serde_json::to_string(state)?;
     let version = response["version"].as_i64().ok_or_else(Error::internal)?;
     let release = response["release"].as_i64().unwrap_or(0);
+    let deadline = response["deadline"].as_i64();
     let ended = response["closedAt"].as_i64();
     if op == "close" && ended.is_none() {
         return Err(Error::internal());
@@ -251,8 +269,8 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     let ident = id.to_string();
     db.transact(move |conn, _| {
         conn.execute(
-            "UPDATE custom_apps SET state=?1,version=?2,release=MAX(release,?3) WHERE id=?4 AND owner=?5 AND version<=?2",
-            params![state, version, release, ident, user],
+            "UPDATE custom_apps SET state=?1,version=?2,release=MAX(release,?3),deadline=COALESCE(?6,deadline) WHERE id=?4 AND owner=?5 AND version<=?2",
+            params![state, version, release, ident, user, deadline],
         )?;
         if let Some(reply) = &pulled {
             crate::live::import_hosted(conn, &ident, reply)?;

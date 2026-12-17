@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, ExternalLink, Square } from "lucide-react";
+import { parseLocalInput } from "../time";
 import { copyText } from "./files";
 import { Fold, Popover } from "./Popover";
+import { localTime } from "./PublishPanel";
 
 // After publishing, and for every live app: the link first, then Copy and
 // Open, then the rare things in closed sections, then Close app.
@@ -12,6 +14,8 @@ export function SharePanel({
   autoCopied,
   linkNote,
   ends,
+  deadline,
+  onSaveEnds,
   embed,
   access,
   onCloseApp,
@@ -23,6 +27,8 @@ export function SharePanel({
   autoCopied?: boolean;
   linkNote: string;
   ends: string;
+  deadline?: number;
+  onSaveEnds?: (deadline: number) => Promise<void>;
   embed?: ReactNode;
   access?: ReactNode;
   onCloseApp?: () => void;
@@ -30,6 +36,28 @@ export function SharePanel({
   const copyButton = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(!!autoCopied);
   const [failed, setFailed] = useState(false);
+  const [editingEnds, setEditingEnds] = useState(false);
+  const [endsValue, setEndsValue] = useState("");
+  const [endsBusy, setEndsBusy] = useState(false);
+  const [endsError, setEndsError] = useState("");
+  async function saveEnds() {
+    if (!onSaveEnds || endsBusy) return;
+    const next = parseLocalInput(endsValue);
+    if (!Number.isFinite(next) || next <= Date.now()) {
+      setEndsError("Choose an end time in the future.");
+      return;
+    }
+    setEndsError("");
+    setEndsBusy(true);
+    try {
+      await onSaveEnds(next);
+      setEditingEnds(false);
+    } catch (e) {
+      setEndsError((e as Error).message || "Could not save the end time.");
+    } finally {
+      setEndsBusy(false);
+    }
+  }
   useEffect(() => {
     if (!copied) return;
     const t = window.setTimeout(() => setCopied(false), 2400);
@@ -89,7 +117,61 @@ export function SharePanel({
       ) : (
         <p className="ed-pub-note">{linkNote}</p>
       )}
-      <p className="ed-pub-note">{ends}</p>
+      <p className="ed-pub-note">
+        {ends}
+        {onSaveEnds && deadline !== undefined && !editingEnds && (
+          <>
+            {" "}
+            <button
+              type="button"
+              className="u-link"
+              onClick={() => {
+                setEndsValue(localTime(deadline));
+                setEndsError("");
+                setEditingEnds(true);
+              }}
+            >
+              Change end time
+            </button>
+          </>
+        )}
+      </p>
+      {editingEnds && onSaveEnds && (
+        <div className="ed-ends-edit">
+          <label>
+            <span>New end time</span>
+            <input
+              type="datetime-local"
+              value={endsValue}
+              min={localTime(Date.now() + 60000)}
+              onChange={(e) => setEndsValue(e.target.value)}
+            />
+          </label>
+          {endsError && (
+            <p className="ed-pub-error" role="alert">
+              {endsError}
+            </p>
+          )}
+          <div className="ed-ends-actions">
+            <button
+              type="button"
+              className="u-primary"
+              disabled={endsBusy || !endsValue}
+              onClick={() => void saveEnds()}
+            >
+              {endsBusy ? "Saving…" : "Save end time"}
+            </button>
+            <button
+              type="button"
+              className="u-link"
+              disabled={endsBusy}
+              onClick={() => setEditingEnds(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       <div className="ed-folds">
         {embed && <Fold title="Embed in a website">{embed}</Fold>}
         {access && (

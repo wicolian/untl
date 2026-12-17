@@ -3,6 +3,7 @@ import type { Guest } from "./types";
 import { api, ApiError } from "./api";
 import { Copy } from "lucide-react";
 import "./people2.css";
+import { copyText } from "./clipboard";
 
 type RecordSummary = {
   displayName: string;
@@ -95,7 +96,7 @@ export function GuestRecord({
   const copy = async () => {
     if (!link) return;
     try {
-      await navigator.clipboard.writeText(link);
+      if (!(await copyText(link))) throw new Error("copy failed");
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {

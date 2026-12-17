@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Globe, Lock } from "lucide-react";
 import { outputLabel, type StepDef } from "../liveTypes";
 import { Fold, Popover } from "./Popover";
+import { parseLocalInput } from "../time";
 
 const HOUR = 3600000;
 const presets = [
@@ -90,7 +91,7 @@ export function PublishPanel({
   useEffect(() => {
     if (error || warning) said.current?.scrollIntoView({ block: "nearest" });
   }, [error, warning]);
-  const at = +new Date(deadline);
+  const at = parseLocalInput(deadline);
   const [opened] = useState(() => Date.now());
   const preset = presets.find((p) => Math.abs(at - opened - p.ms) < 5 * 60000);
   const [picking, setPicking] = useState(!preset);

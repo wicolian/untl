@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Code, Copy } from "lucide-react";
 import type { AppRun } from "./v2types";
 import "./assistant.css";
+import { copyText } from "./clipboard";
 
 const runner = "https://run.untl.fyi";
 
@@ -29,7 +30,7 @@ export function EmbedLinkSnippet({
   async function copy(name: string, text: string) {
     setError("");
     try {
-      await navigator.clipboard.writeText(text);
+      if (!(await copyText(text))) throw new Error("copy failed");
       setCopied(name);
       window.setTimeout(() => setCopied(""), 1800);
     } catch {

@@ -14,6 +14,8 @@ import { api } from "./api";
 import { plural } from "./plural";
 import type { Dataset, LiveRequest, ProductView } from "./v2types";
 import "./product-views.css";
+import { copyText } from "./clipboard";
+import { closeDialog, openDialog } from "./dialog";
 
 type Action =
   { type: "create" } | { type: "rotate" | "disconnect"; product: ProductView };
@@ -436,9 +438,9 @@ function ProductDialog({
   const [error, setError] = useState("");
   useEffect(() => {
     const d = dialog.current!;
-    d.showModal();
+    openDialog(d);
     d.querySelector<HTMLInputElement>('input[name="name"]')?.focus();
-    return () => d.close();
+    return () => closeDialog(d);
   }, []);
 
   async function submit(body: unknown) {
@@ -544,7 +546,7 @@ function Token({ grant, close }: { grant: Grant; close: () => void }) {
   }, []);
   async function copy() {
     try {
-      await navigator.clipboard.writeText(grant.token);
+      if (!(await copyText(grant.token))) throw new Error("copy failed");
       setCopied(true);
       setFailed(false);
     } catch {

@@ -20,6 +20,8 @@ import { LimitedAccess } from "./LimitedAccess";
 import { Reminders } from "./Reminders";
 import { PeopleOwner } from "./PeopleOwner";
 import "./room.css";
+import { parseLocalInput } from "./time";
+import { copyText } from "./clipboard";
 
 type Tab = "guests" | "results";
 
@@ -126,7 +128,7 @@ export default function Room({
 
   async function handleCopy(token: string) {
     try {
-      await navigator.clipboard.writeText(guestUrl(token));
+      if (!(await copyText(guestUrl(token)))) throw new Error("copy failed");
       setCopied(token);
       if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
       copyTimer.current = window.setTimeout(() => setCopied(null), 1800);
@@ -138,7 +140,7 @@ export default function Room({
   }
 
   async function submitExtend() {
-    const next = new Date(deadlineInput).getTime();
+    const next = parseLocalInput(deadlineInput);
     if (!Number.isFinite(next)) {
       setError("Enter a valid deadline.");
       return;
