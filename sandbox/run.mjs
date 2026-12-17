@@ -46,6 +46,36 @@ export function pathProblem(path) {
   return null;
 }
 
+// CSS can name other files and even load JavaScript at build time (@plugin, @config). The
+// agent's CSS may only import its own files under src/ and installed packages.
+const CSS_LOADS_CODE = /@(?:plugin|config)\b/i;
+const CSS_PATH = /@(import|reference|source)\s+(?:url\(\s*)?(?:(["'])([^"']*)\2|([^\s"');]+))/gi;
+
+/** Line and reason for the first refused CSS directive, or null. */
+export function cssProblem(path, text) {
+  const lineOf = (index) => text.slice(0, index).split("\n").length;
+  const code = CSS_LOADS_CODE.exec(text);
+  if (code) return { line: lineOf(code.index), message: "@plugin and @config are not allowed: they would run code during the build." };
+  for (const m of text.matchAll(CSS_PATH)) {
+    const target = m[3] ?? m[4];
+    let ok;
+    if (target.includes("\\")) ok = false;
+    else if (/^(?:not|inline)\b/.test(target) && m[4] !== undefined) ok = true;
+    else if (target.startsWith(".")) {
+      const parts = path.split("/").slice(0, -1);
+      for (const part of target.split("/")) {
+        if (part === "..") parts.pop();
+        else if (part !== "." && part !== "") parts.push(part);
+      }
+      ok = parts[0] === "src" && parts.length > 1;
+    } else {
+      ok = /^[@a-z0-9][\w@./-]*$/i.test(target) && !target.split("/").includes("..") && !/^[a-z]+:/i.test(target);
+    }
+    if (!ok) return { line: lineOf(m.index), message: `@${m[1]} may name only files under src/ or an installed package, not "${target}".` };
+  }
+  return null;
+}
+
 /** Checks a request. Returns { command, files, problems } with problems as diagnostics. */
 export function checkRequest(request) {
   const problems = [];
@@ -81,6 +111,10 @@ export function checkRequest(request) {
       continue;
     }
     total += Buffer.byteLength(files[path], "utf8");
+    if (path.endsWith(".css")) {
+      const css = cssProblem(path, files[path]);
+      if (css) problems.push({ file: path, line: css.line, col: 1, message: css.message });
+    }
   }
   if (total > LIMITS.totalBytes) fail("", `Send at most 2 MB of files in all; this request has ${total} bytes.`);
   return { command, files, problems };
