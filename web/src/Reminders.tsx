@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Run } from "./types";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { Bell, Copy } from "lucide-react";
 import "./reminders.css";
 
@@ -47,6 +47,7 @@ export function Reminders({ run }: { run: Run }) {
   const [note, setNote] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [seeded, setSeeded] = useState(false);
+  const [hidden, setHidden] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -60,6 +61,10 @@ export function Reminders({ run }: { run: Run }) {
         setSeeded(true);
       }
     } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        setHidden(true);
+        return;
+      }
       setError(e instanceof Error ? e.message : "Could not load reminders.");
     }
   }, [run.id, seeded]);
@@ -128,7 +133,7 @@ export function Reminders({ run }: { run: Run }) {
     }
   };
 
-  if (!data) return null;
+  if (hidden || !data) return null;
 
   return (
     <section className="rem-panel" aria-labelledby="rem-title">

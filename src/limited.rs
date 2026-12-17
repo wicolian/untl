@@ -18,6 +18,10 @@ use sha2::{Digest, Sha256};
 
 pub const FIELDS: [&str; 5] = ["title", "team", "detail", "rank", "complete"];
 
+fn hosted() -> bool {
+    std::env::args().nth(1).as_deref() == Some("--invoke") || crate::cloud::origin().is_some()
+}
+
 pub fn init(db: &Connection) -> Outcome<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS limited_access(
@@ -211,6 +215,9 @@ pub fn read(c: &Connection, secret: &str, time: i64) -> Outcome<Value> {
     }
     let fields: Vec<String> = serde_json::from_str(&fields).unwrap_or_default();
     let run = db::run(c, owner, &run_id)?;
+    if run.closed_at.is_some() {
+        return Err(Error::gone());
+    }
     let owner_view = run.owner();
     let manifest = &owner_view["manifest"];
     let title = if fields.iter().any(|f| f == "title") {
@@ -275,6 +282,9 @@ async fn read_route(
 }
 
 pub fn routes() -> Router<Database> {
+    if hosted() {
+        return Router::new();
+    }
     Router::new()
         .route("/api/runs/{id}/limited", get(list_route).post(create_route))
         .route("/api/runs/{run}/limited/{id}/delete", post(delete_route))
@@ -303,8 +313,8 @@ mod tests {
                     "deadline": 9999999999999i64, "topN": 1
                 },
                 "created_at": 1,
-                "closed_at": 2,
-                "reason": "completed",
+                "closed_at": null,
+                "reason": null,
                 "links": [{"name": "Sam", "token": "guest-token-a"}],
                 "tasks": [{
                     "item": {"id": "i1", "title": "Alpha", "detail": "d1", "team": "T1"},
@@ -354,6 +364,22 @@ mod tests {
 
         // After the end date the link is gone.
         assert!(read(&c, &secret, time + 86_400_001).is_err());
+
+        // Closing the run stops the link, like a guest link.
+        let body: String = c
+            .query_row("SELECT body FROM runs WHERE owner=1 AND id='run-a'", [], |r| r.get(0))
+            .unwrap();
+        c.execute(
+            "UPDATE runs SET body=? WHERE owner=1 AND id='run-a'",
+            [body.replace("\"closed_at\":null", "\"closed_at\":3")],
+        )
+        .unwrap();
+        assert!(read(&c, &secret, time).is_err());
+        c.execute(
+            "UPDATE runs SET body=? WHERE owner=1 AND id='run-a'",
+            [body],
+        )
+        .unwrap();
 
         // Deleting removes the record and the link at once.
         delete(&c, 1, "run-a", made["id"].as_str().unwrap()).unwrap();

@@ -15,6 +15,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+fn hosted() -> bool {
+    std::env::args().nth(1).as_deref() == Some("--invoke") || crate::cloud::origin().is_some()
+}
+
 pub fn init(db: &Connection) -> Outcome<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS reminder_plans(
@@ -406,6 +410,9 @@ pub fn attach(
     time: i64,
     view: &mut Value,
 ) -> Outcome<()> {
+    if hosted() {
+        return Ok(());
+    }
     let Some(plan) = load_plan(c, owner, &run.id)? else {
         return Ok(());
     };
@@ -509,6 +516,9 @@ async fn consent_route(
 }
 
 pub fn routes() -> Router<Database> {
+    if hosted() {
+        return Router::new();
+    }
     Router::new()
         .route("/api/runs/{id}/reminders", get(view_route))
         .route("/api/runs/{id}/reminders/plan", post(plan_route))
