@@ -44,16 +44,28 @@ export function documentFor(
  if(server)throw untlError('This app saves through its server action. Call await untl.run(input).');
  let bytes; try{bytes=JSON.stringify(next)}catch{throw untlError('Keep saved state plain JSON.')}
  if(!next||typeof next!=='object'||Array.isArray(next)||!bytes||new TextEncoder().encode(bytes).length>${MAX_STATE})throw untlError('Keep saved state under 256 KB.');
+ startupWrite();
  send('save',bytes,{resolve,reject,next:JSON.parse(bytes)});
  });
  const run=input=>new Promise((resolve,reject)=>{
  let bytes;try{bytes=JSON.stringify(input)}catch{throw untlError('untl.run takes plain JSON.')}
  if(!input||typeof input!=='object'||Array.isArray(input)||!bytes||new TextEncoder().encode(bytes).length>${MAX_INPUT})throw untlError('untl.run takes a plain object under 32 KB.');
+ if(server)startupWrite();
  send('run',bytes,{resolve,reject,run:true});
  });
  Object.defineProperty(window,'untl',{value:Object.freeze({data:freeze(data),links:freeze(links),get state(){return current},server,save,run})});
  const clip=(v,n)=>{let s='';try{s=string(v==null?'':v)}catch{s=''}return from(s).slice(0,n).join('')};
- let failed=null, sent=false;
+ let failed=null, sent=false, interacted=false;
+ const started=Date.now();
+ const startupWrite=()=>{
+ if(!check||interacted||failed)return;
+ if(!sent)note('startupSave','');
+ else if(Date.now()-started<${CHECK_MAX_MS}){
+ // A delayed startup write after first paint can still offer a manual fix.
+ note('startupSave','');
+ post({error:'Opening this app can change saved results. Only save after a user action.',line:0});
+ }
+ };
  const note=(problem,message,extra)=>{if(check&&!failed){failed=Object.assign({ok:false,problem:problem,message:clip(message,180)},extra||{})}};
  parent.postMessage('untl:ready','*',[channel.port2]);
  window.addEventListener('error',e=>{
@@ -70,6 +82,9 @@ export function documentFor(
  note('rejection',message,{});
  });
  if(check){
+ // A keyboard user can reach a preview before the first paint check finishes.
+ const mark=e=>{if(e.isTrusted)interacted=true};
+ for(const event of ['keydown','pointerdown','click','input'])window.addEventListener(event,mark,true);
  let startedAt=0;
  const evaluate=()=>{
  if(failed) return failed;

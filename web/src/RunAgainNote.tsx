@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { dataChanges, lastRunRecap } from "./reuse";
+import { lastRunRecap, reuseSummary } from "./reuse";
 import type { AppRun, Dataset } from "./v2types";
 import "./again.css";
 
@@ -17,7 +17,10 @@ export default function RunAgainNote({
   datasets: Dataset[];
 }) {
   const recap = useMemo(() => lastRunRecap(app), [app]);
-  const changes = useMemo(() => dataChanges(app, datasets), [app, datasets]);
+  const summary = useMemo(
+    () => reuseSummary(app, datasets),
+    [app, datasets],
+  );
   return (
     <section className="again-note" aria-label="Last time">
       <div className="again-note-head">
@@ -28,41 +31,49 @@ export default function RunAgainNote({
             : "Last deadline " + date(app.deadline)}
         </small>
       </div>
-      {recap.changed.length > 0 && (
+      <p className="again-count" role="status">
+        {summary.kept.length}{" "}
+        {summary.kept.length === 1 ? "setting" : "settings"} kept,{" "}
+        {summary.check.length} to check
+      </p>
+      {summary.check.length > 0 && (
         <div>
-          <h3>What changed</h3>
+          <h3>To check</h3>
           <ul>
-            {recap.changed.map((item, index) => (
+            {summary.check.map((item, index) => (
               <li key={index}>{item}</li>
             ))}
           </ul>
         </div>
       )}
-      <div>
-        <h3>What stayed unfinished</h3>
-        {recap.unfinished.length ? (
-          <ul>
-            {recap.unfinished.map((item, index) => (
-              <li key={index}>{item}</li>
-            ))}
-          </ul>
-        ) : (
-          <p>Nothing was left unfinished.</p>
+      <details className="again-more">
+        <summary>Last time details</summary>
+        {recap.changed.length > 0 && (
+          <div>
+            <h3>What changed</h3>
+            <ul>
+              {recap.changed.map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          </div>
         )}
-      </div>
-      {changes.length > 0 && (
         <div>
-          <h3>Changed since last time</h3>
-          <ul>
-            {changes.map((item, index) => (
-              <li key={index}>{item}</li>
-            ))}
-          </ul>
+          <h3>What stayed unfinished</h3>
+          {recap.unfinished.length ? (
+            <ul>
+              {recap.unfinished.map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          ) : (
+            <p>Nothing was left unfinished.</p>
+          )}
         </div>
-      )}
+      </details>
       <p className="again-note-foot">
-        Access grants and results start fresh. Check the end time, then launch
-        when you are ready.
+        A new guest link is made at launch. Access grants and results start
+        fresh. Check the end time, then launch when you are ready.
       </p>
     </section>
   );
