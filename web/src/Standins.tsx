@@ -1,6 +1,7 @@
 import WorkerJournal from "./WorkerJournal";
 import StandinSignals from "./StandinSignals";
 import StandinCompare from "./StandinCompare";
+import StandinShadow from "./StandinShadow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRightLeft,
@@ -702,6 +703,7 @@ export default function Standins() {
                       <WorkerJournal key={item.status} standin={item} />
                       <StandinSignals item={item} refresh={load} />
                       {item.score.runs > 0 && <StandinCompare item={item} />}
+                      {item.score.compared > 0 && <StandinShadow item={item} />}
                       {item.score.runs > 0 && <RunLog item={item} />}
                       {live && <AgentApi item={item} />}
                     </div>

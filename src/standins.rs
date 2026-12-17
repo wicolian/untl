@@ -3,6 +3,7 @@
 mod compare;
 mod inbox;
 mod recovery;
+mod shadow;
 mod webhook;
 pub(crate) use inbox::journal::sheet_verified;
 
@@ -52,6 +53,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     }
     inbox::init(conn)?;
     compare::init(conn)?;
+    shadow::init(conn)?;
     recovery::init(conn)?;
     webhook::init(conn)?;
     Ok(())
@@ -69,6 +71,7 @@ pub fn routes() -> Router<Database> {
     Router::new()
         .merge(inbox::routes())
         .merge(compare::routes())
+        .merge(shadow::routes())
         .merge(recovery::routes())
         .merge(webhook::routes())
         .route("/api/standins", get(list).post(create))
