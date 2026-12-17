@@ -21,6 +21,7 @@ export type FrameRecords =
   | {
       mode: "preview";
       steps: StepDef[];
+      initial?: LiveRecord[];
       preview: (body: Record<string, unknown>) => Promise<{
         output: Record<string, unknown>;
         receipt?: { model?: string; tokens?: number; ms?: number };
@@ -105,6 +106,12 @@ export class RecordsController {
 
   start() {
     if (this.cfg.mode === "preview") {
+      for (const record of this.cfg.initial ?? []) {
+        this.map.set(record.id, JSON.parse(JSON.stringify(record)));
+        const seq = Number(String(record.id).replace(/^r/, ""));
+        if (Number.isSafeInteger(seq) && seq > this.previewSeq)
+          this.previewSeq = seq;
+      }
       this.loaded = true;
       this.push();
       return;

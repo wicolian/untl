@@ -782,6 +782,154 @@ test('an old deployment without records still opens and polls empty', async () =
   assert.equal(view.title, 'Poll');
 });
 
+test('release updates the running app, keeps records and refuses a changed server action', async () => {
+  const { run, live } = await liveSetup();
+  const records = '/api/share/' + live.token + '/records';
+  assert.equal((await run(liveHttp(records, { fields: { title: 'soup' } }))).statusCode, 200);
+  const first = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll v2', html: '<h1>Poll v2</h1>', server: '' },
+    steps: [], aiLimit: 200 });
+  assert.equal(first.ok, true, JSON.stringify(first));
+  assert.equal(body(await run(liveHttp('/api/share/' + live.token + '/status'))).release, 1);
+  assert.equal(body(await run(liveHttp('/api/share/' + live.token))).html, '<h1>Poll v2</h1>');
+  assert.equal(body(await run(liveHttp(records))).count, 1);
+  const again = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll v2', html: '<h1>Poll v2</h1>', server: '' },
+    steps: [], aiLimit: 200 });
+  assert.equal(again.ok, false);
+  assert.equal(again.status, 409);
+  const server = await run({ op: 'release', id: live.id, release: 2,
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: 'function handle(i,s){return {state:s,output:{}}}' },
+    steps: [], aiLimit: 200 });
+  assert.equal(server.ok, false);
+  assert.equal(server.status, 409);
+  assert.equal(server.error, 'Close this app and launch the new version.');
+  const withAssistant = await run({ op: 'release', id: live.id, release: 2,
+    snapshot: { title: 'Poll v3', html: '<h1>Poll v3</h1>', server: '' },
+    steps: [], aiLimit: 200,
+    assistant: { name: 'Ask desk', instruction: 'Be brief', suggestions: ['Who?'], actions: true },
+    embed: { origins: ['https://example.com'] } });
+  assert.equal(withAssistant.ok, true, JSON.stringify(withAssistant));
+  const view = body(await run(liveHttp('/api/share/' + live.token)));
+  assert.equal(view.assistant.name, 'Ask desk');
+  const page = await run(http('/a/' + live.token));
+  assert.match(page.headers['content-security-policy'], /frame-ancestors https:\/\/example\.com/);
+  assert.equal(body(await run(liveHttp(records))).count, 1);
+  const cleared = await run({ op: 'release', id: live.id, release: 3,
+    snapshot: { title: 'Poll v4', html: '<h1>Poll v4</h1>', server: '' },
+    steps: [], aiLimit: 200 });
+  assert.equal(cleared.ok, true, JSON.stringify(cleared));
+  assert.equal(body(await run(liveHttp('/api/share/' + live.token))).assistant, undefined);
+  assert.doesNotMatch((await run(http('/a/' + live.token))).headers['content-security-policy'], /frame-ancestors https:/);
+});
+
+test('guests receive only the page and theme from launch and release', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const secretStep = 'SECRET_STEP_INSTRUCTION';
+  const secretAssistant = 'SECRET_ASSISTANT_INSTRUCTION';
+  const secretServer = 'SECRET_SERVER_ACTION';
+  const secretEmbed = 'https://secret-embed.example';
+  const full = (body, step, assistant, server, embed) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Desk</title>
+<script type="application/json" id="untl-app">
+${JSON.stringify({
+    untl: 1,
+    title: 'Desk',
+    theme: { accent: '#1c5a43', background: '#f6f5f2', surface: '#ffffff', text: '#1b1a17', radius: 12, font: 'system' },
+    steps: [{ name: 'triage', label: 'Triage', kind: 'record', auto: false, instruction: step, input: ['title'], output: { note: 'text' } }],
+    aiLimit: 200,
+    assistant: { name: 'Ask', instruction: assistant, suggestions: [], actions: false },
+    embed: { origins: [embed] },
+  }, null, 2)}
+</script>
+</head>
+<body>
+${body}
+<script type="text/plain" id="untl-server">
+${server}
+</script>
+<script type="application/json" id="untl-steps">[{"name":"old","instruction":"${step}"}]</script>
+</body>
+</html>`;
+  const server = 'function handle(){ return {state:{},output:{}}; }';
+  const live = liveApp({
+    html: full('<h1>One</h1>', secretStep, secretAssistant, secretServer, secretEmbed),
+    server,
+    steps: [],
+    aiLimit: 200,
+  });
+  const deployed = await run({ op: 'deploy', app: live });
+  assert.equal(deployed.ok, true, JSON.stringify(deployed));
+  const secrets = [secretStep, secretAssistant, secretServer, secretEmbed];
+  const opened = body(await run(liveHttp('/api/share/' + live.token)));
+  for (const secret of secrets) assert.equal(opened.html.includes(secret), false, secret);
+  assert.match(opened.html, /"accent": "#1c5a43"/);
+  assert.equal(opened.html.includes('"steps"'), false);
+  assert.equal(opened.html.includes('"assistant"'), false);
+  assert.equal(opened.html.includes('"embed"'), false);
+  assert.equal(opened.html.includes('untl-server'), false);
+  const records = await run(liveHttp('/api/share/' + live.token + '/records'));
+  for (const secret of secrets) assert.equal(JSON.stringify(records).includes(secret), false, secret);
+  const second = full('<h1>Two</h1>', 'SECRET_STEP_TWO', 'SECRET_ASSISTANT_TWO', 'SECRET_SERVER_TWO', 'https://secret-embed-two.example');
+  const released = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Desk', html: second, server }, steps: [], aiLimit: 200 });
+  assert.equal(released.ok, true, JSON.stringify(released));
+  const view = body(await run(liveHttp('/api/share/' + live.token)));
+  for (const secret of ['SECRET_STEP_TWO', 'SECRET_ASSISTANT_TWO', 'SECRET_SERVER_TWO', 'secret-embed-two'])
+    assert.equal(view.html.includes(secret), false, secret);
+  assert.match(view.html, /"accent": "#1c5a43"/);
+  assert.equal(view.html.includes('<h1>Two</h1>'), true);
+  const after = await run(liveHttp('/api/share/' + live.token + '/records'));
+  assert.equal(JSON.stringify(after).includes('SECRET_'), false);
+});
+
+test('release stores workspace and demo so daily AI limits apply after an AI-free launch', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const mark = 'b'.repeat(64);
+  const live = liveApp({ steps: undefined, aiLimit: undefined, workspace: undefined, demo: undefined });
+  assert.equal((await run({ op: 'deploy', app: live })).ok, true);
+  assert.equal(store.read(live.id).workspace, undefined);
+  const released = await run({
+    op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: '' },
+    steps: [liveStep], aiLimit: 200, workspace: mark, demo: true,
+  });
+  assert.equal(released.ok, true, JSON.stringify(released));
+  const records = '/api/share/' + live.token + '/records';
+  assert.equal(body(await run(liveHttp(records))).ai.limit, 60);
+  const stored = store.read(live.id);
+  assert.equal(stored.workspace, mark);
+  assert.equal(stored.demo, true);
+  const added = body(await run(liveHttp(records, { fields: { title: 'soup' } })));
+  const begun = await run({ op: 'step-begin', token: live.token, step: 'triage', id: added.record.id });
+  assert.equal(begun.ok, true, JSON.stringify(begun));
+  assert.equal(begun.result.workspace, mark);
+  assert.equal(begun.result.demo, true);
+});
+
+test('release refuses a snapshot that would not fit and read reports the release number', async () => {
+  const { run, live } = await liveSetup();
+  const big = '<!doctype html><html><body>' + 'x'.repeat(350000) + '</body></html>';
+  const tooBig = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll', html: big, server: '' }, steps: [], aiLimit: 200 });
+  assert.equal(tooBig.ok, false);
+  assert.equal(tooBig.status, 413);
+  assert.equal(tooBig.error, 'App exceeds 350 KB.');
+  const ok = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll v2', html: '<h1>Poll v2</h1>', server: '' }, steps: [], aiLimit: 200 });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  const read = await run({ op: 'read', id: live.id });
+  assert.equal(read.ok, true);
+  assert.equal(read.result.release, 1);
+});
+
 test('voice: guest view shows voice only when deployed with it, voice-begin checks the open app', async () => {
   const store = memoryStore();
   let now = start;

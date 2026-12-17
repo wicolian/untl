@@ -1,3 +1,4 @@
+import { parseAppFile } from "./appFile";
 export type StepOutputType = "text" | "number" | "yesno" | string[];
 
 export type StepDef = {
@@ -106,6 +107,14 @@ export function cleanSteps(value: unknown): StepDef[] {
 }
 
 export function extractSteps(html: string): StepDef[] {
+  if (html && html.includes('id="untl-app"')) {
+    try {
+      const steps = parseAppFile(html).steps;
+      if (Array.isArray(steps) && steps.length) return cleanSteps(steps);
+    } catch {
+      // Fall through to the legacy steps tag.
+    }
+  }
   if (!html || html.indexOf("untl-steps") < 0) return [];
   const match = html.match(STEPS_TAG);
   if (!match) return [];

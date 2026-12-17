@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
 
 const text = (description) => ({ type: 'string', minLength: 1, description });
 const count = (description, maximum = 1_000_000_000) => ({
@@ -238,13 +239,43 @@ Object.assign(definitions, {
     { id },
     '/api/agent/apps',
   ],
+  pull: [
+    'Pull the latest .untl.html file of a project. Returns the project, its versions and the file text.',
+    'GET',
+    '',
+    { id },
+    '/api/agent/projects',
+  ],
+  push: [
+    'Push a changed .untl.html file to a project as a new version. Needs an agent token with app drafting turned on. Only the owner can release it.',
+    'POST',
+    '/push',
+    {
+      id,
+      file: {
+        ...text('The complete .untl.html file text, up to 345 KB.'),
+        maxLength: 345000,
+      },
+      message: {
+        ...text('What changed, up to 120 characters.'),
+        maxLength: 120,
+      },
+      name: {
+        ...text('Agent name shown in history, up to 32 characters.'),
+        maxLength: 32,
+      },
+    },
+    '/api/agent/projects',
+  ],
 });
-const appTools = new Set([
+const studioTools = new Set([
   'untl_draft',
   'untl_draft_read',
   'untl_apps',
   'untl_app_results',
 ]);
+// Projects pull and push need drafting turned on too; they are their own mode.
+const codeTools = new Set(['untl_pull', 'untl_push']);
 // This mode uses a separate short-lived bearer. No owner approval tool exists.
 Object.assign(definitions, {
   job_plan: ['Read this job’s deadline, pending approval and operator receipts.', 'GET', '', {}, '/api/job'],
@@ -264,7 +295,7 @@ function jobRecipe(plan) {
       'request_stop', 'owner_stop'],
   };
 }
-const optionalFields = new Set(['matched', 'selection', 'requestId']);
+const optionalFields = new Set(['matched', 'selection', 'requestId', 'name']);
 const tools = Object.entries(definitions).map(
   ([action, [description, method, , properties]]) => ({
     name: 'untl_' + action,
@@ -581,7 +612,7 @@ async function rpc(line, registered) {
 export async function serve(
   input,
   output,
-  { inbox = false, journal = false, studio = false, job = false } = {},
+  { inbox = false, journal = false, studio = false, code = false, job = false } = {},
 ) {
   const registered = job ? null : journal
     ? tools.filter((t) => journalTools.has(t.name))
@@ -589,7 +620,8 @@ export async function serve(
         (t) =>
           originalTools.has(t.name) ||
           (inbox && inboxTools.has(t.name)) ||
-          (studio && appTools.has(t.name)),
+          ((studio || code) && studioTools.has(t.name)) ||
+          (code && codeTools.has(t.name)),
       );
   for await (const line of createInterface({ input, crlfDelay: Infinity })) {
     const response = await rpc(line, registered);
@@ -739,15 +771,45 @@ async function main([action, raw, ...rest]) {
   if (action === 'mcp') {
     if (
       rest.length ||
-      (raw !== undefined && !['--inbox', '--journal', '--studio', '--job'].includes(raw))
+      (raw !== undefined && !['--inbox', '--journal', '--studio', '--code', '--job'].includes(raw))
     )
-      throw new InputError('Use mcp, mcp --inbox, mcp --journal, mcp --studio or mcp --job.');
+      throw new InputError('Use mcp, mcp --inbox, mcp --journal, mcp --studio, mcp --code or mcp --job.');
     return serve(process.stdin, process.stdout, {
       inbox: raw === '--inbox',
       journal: raw === '--journal',
       studio: raw === '--studio',
+      code: raw === '--code',
       job: raw === '--job',
     });
+  }
+  if (action === 'pull' && raw !== undefined && !rest.length) {
+    const tool = tools.find((t) => t.name === 'untl_pull');
+    const out = JSON.parse(await execute(tool, { id: raw }));
+    process.stdout.write(out.file);
+    return;
+  }
+  if (action === 'push' && raw !== undefined) {
+    let file = '';
+    let message = '';
+    let name = process.env.UNTL_AGENT_NAME?.trim() || '';
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '-m' || rest[i] === '--message') message = rest[++i] || '';
+      else if (rest[i] === '--name') name = rest[++i] || '';
+      else if (!file) file = rest[i];
+      else throw new InputError('Use push PROJECT file.untl.html -m "message".');
+    }
+    if (!file || !message)
+      throw new InputError('Use push PROJECT file.untl.html -m "message".');
+    const tool = tools.find((t) => t.name === 'untl_push');
+    const content = readFileSync(file, 'utf8');
+    const out = await execute(tool, {
+      id: raw,
+      file: content,
+      message,
+      ...(name ? { name } : {}),
+    });
+    console.log(out);
+    return;
   }
   const waiting = action === 'wait';
   const tool = tools.find(
@@ -755,7 +817,7 @@ async function main([action, raw, ...rest]) {
   );
   if (!tool || rest.length) {
     console.error(
-      'Usage: node agent/untl.mjs mcp [--inbox | --journal | --studio | --job] | watch <stand-in> -- <command> | wait | <command> [JSON or - for stdin]',
+      'Usage: node agent/untl.mjs mcp [--inbox | --journal | --studio | --code | --job] | watch <stand-in> -- <command> | wait | <command> [JSON or - for stdin]',
     );
     for (const [name, [, , , fields]] of Object.entries(definitions))
       console.error(

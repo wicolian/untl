@@ -106,6 +106,8 @@ export type Sketch = {
   // Optional AI steps that run on records inside the app.
   steps?: import("./liveTypes").StepDef[];
   aiLimit?: number;
+  // The canonical `.untl.html` file when the draft came from a file or Code view.
+  file?: string;
   assistant?: import("./assistTypes").AssistantConfig;
 };
 export type AppSummary = {
@@ -117,8 +119,11 @@ export type AppSummary = {
   deadline: number;
   closedAt: number | null;
   version: number;
+  release?: number;
   steps?: import("./liveTypes").StepDef[];
   aiLimit?: number;
+  // The canonical `.untl.html` file when the draft came from a file or Code view.
+  file?: string;
 };
 export type AppSummaryNote = {
   resultVersion?: number;
@@ -149,6 +154,7 @@ export type AppRun = AppSummary &
     html: string;
     state: SharedState;
     token?: string;
+    project?: string | null;
     view?: string;
     verification?: {
       revision: string;

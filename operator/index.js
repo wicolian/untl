@@ -1080,12 +1080,12 @@ async function route(event) {
   )?.[1];
   if (
     agent &&
-    !/^\/api\/(?:standins|agent\/apps|agent\/drafts)(?:\/|$)/.test(route)
+    !/^\/api\/(?:standins|agent\/apps|agent\/drafts|agent\/projects)(?:\/|$)/.test(route)
   )
     return error(403, "Stand-in or agent draft access only.");
   if (
     !agent &&
-    /^\/api\/agent\/(?:apps|drafts)(?:\/|$)/.test(route)
+    /^\/api\/agent\/(?:apps|drafts|projects)(?:\/|$)/.test(route)
   )
     return error(401, "Agent token required.");
   const product = event.headers?.authorization?.match(
@@ -1117,7 +1117,7 @@ async function route(event) {
     if (!scope?.startsWith(prefix))
       return error(401, "Invalid or expired agent token.");
     if (
-      /^\/api\/agent\/(?:apps|drafts)(?:\/|$)/.test(route) &&
+      /^\/api\/agent\/(?:apps|drafts|projects)(?:\/|$)/.test(route) &&
       grant?.drafts?.BOOL !== true
     )
       return error(
@@ -1358,27 +1358,44 @@ async function route(event) {
     if (dir) await rm(dir, { recursive: true, force: true });
   }
 }
+// Project edits touch nothing outside the workspace, so a race with another
+// workspace write can be retried on a fresh copy.
+function workspaceRetry(event) {
+  const method = event?.requestContext?.http?.method;
+  const path = event?.rawPath;
+  if (method !== "POST" || typeof path !== "string") return false;
+  return /^\/api\/projects(?:\/[^/]+\/(?:versions|restore|import))?$/.test(
+    path,
+  );
+}
 exports.handler = async (event, context) => {
   if (
     !Object.hasOwn(event, "requestContext") &&
     event.task === "untl.retire.v1"
   )
     return sweep(context);
-  try {
-    return await route(event);
-  } catch (e) {
-    if (
-      e.name === "ConcurrentChange" ||
-      e.name === "TransactionCanceledException"
-    )
-      return error(409, "Another change just landed. Reload and try again.");
-    if (e.name === "ReserveBusy")
-      return error(
-        429,
-        "The server is busy with other builds right now. Try again in a moment.",
-        "busy",
-      );
-    console.error("Operator failed", e.name);
-    return error(503, "Workspace temporarily unavailable. Try again.");
+  const tries = workspaceRetry(event) ? 3 : 1;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await route(event);
+    } catch (e) {
+      const concurrent =
+        e.name === "ConcurrentChange" ||
+        e.name === "TransactionCanceledException";
+      if (concurrent && attempt + 1 < tries) {
+        await new Promise((resolve) => setTimeout(resolve, 30 * (attempt + 1)));
+        continue;
+      }
+      if (concurrent)
+        return error(409, "Another change just landed. Reload and try again.");
+      if (e.name === "ReserveBusy")
+        return error(
+          429,
+          "The server is busy with other builds right now. Try again in a moment.",
+          "busy",
+        );
+      console.error("Operator failed", e.name);
+      return error(503, "Workspace temporarily unavailable. Try again.");
+    }
   }
 };

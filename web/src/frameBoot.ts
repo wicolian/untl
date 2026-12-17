@@ -3,6 +3,7 @@ import {
   CHECK_MAX_MS,
   CHECK_SETTLE_MS,
 } from "./appcheck";
+import { readTheme, themeCss } from "./appFile";
 import type { SharedState, Snapshot } from "./v2types";
 
 export const MAX_STATE = 256000;
@@ -18,8 +19,10 @@ export function documentFor(
     "<",
     "\\u003c",
   );
+  const theme = readTheme(html);
+  const themeStyle = theme ? `<style>${themeCss(theme)}</style>` : "";
   const boot = `<!doctype html><meta charset="utf-8">
- <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">
+ <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">${themeStyle}
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
  const {data,links,state,server,check,records:recordsOn,assist:assistOn,listen:listenOn,grow}=JSON.parse(${encoded});
@@ -105,6 +108,10 @@ export function documentFor(
  };
  const note=(problem,message,extra)=>{if(check&&!failed){failed=Object.assign({ok:false,problem:problem,message:clip(message,180)},extra||{})}};
  parent.postMessage('untl:ready','*',[channel.port2]);
+ let typingTimer=0;
+ const markTyping=()=>{parent.postMessage({untlTyping:true},'*');clearTimeout(typingTimer);typingTimer=later(()=>{parent.postMessage({untlTyping:false},'*')},3000);};
+ window.addEventListener('keydown',markTyping,true);
+ window.addEventListener('input',markTyping,true);
  window.addEventListener('error',e=>{
  if(!e||e.target&&e.target!==window)return;
  const message=clip(e&&e.message,180), kind=e&&e.error&&e.error.name, line=e&&e.lineno||0;

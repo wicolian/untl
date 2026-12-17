@@ -246,6 +246,20 @@ function memoryStore() {
         },
       };
     },
+    release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      if ((Number(current.release) || 0) + 1 !== release) return false;
+      const next = { ...current, snapshot, release, steps, aiLimit };
+      if (marks) {
+        if (marks.workspace !== undefined) next.workspace = marks.workspace;
+        next.demo = marks.demo === true;
+      }
+      if (assistant) next.assistant = assistant; else delete next.assistant;
+      if (embed) next.embed = embed; else delete next.embed;
+      apps.set(app.id, next);
+      return true;
+    },
     livePurge(app) {
       liveHeads.delete(app.id);
       livePages.delete(app.id);

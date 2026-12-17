@@ -521,6 +521,44 @@ function dynamo(TableName) {
       };
     },
 
+    async release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks) {
+      const sets = ['#snapshot = :snapshot', '#r = :release', 'steps = :steps', 'aiLimit = :aiLimit'];
+      const removes = [];
+      const names = { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' };
+      const values = {
+        ':null': null, ':now': now, ':old': Number(app.release) || 0,
+        ':snapshot': snapshot, ':release': release, ':steps': steps, ':aiLimit': aiLimit,
+      };
+      if (marks) {
+        if (marks.workspace !== undefined) {
+          names['#ws'] = 'workspace';
+          sets.push('#ws = :workspace');
+          values[':workspace'] = marks.workspace;
+        }
+        names['#demo'] = 'demo';
+        sets.push('#demo = :demo');
+        values[':demo'] = marks.demo === true;
+      }
+      if (assistant) { sets.push('assistant = :assistant'); values[':assistant'] = assistant; }
+      else removes.push('assistant');
+      if (embed) { sets.push('embed = :embed'); values[':embed'] = embed; }
+      else removes.push('embed');
+      let expression = 'SET ' + sets.join(', ');
+      if (removes.length) expression += ' REMOVE ' + removes.join(', ');
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND #closed = :null AND #deadline > :now AND (attribute_not_exists(#r) OR #r = :old)',
+          UpdateExpression: expression,
+          ExpressionAttributeNames: names,
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
     async livePurge(app) {
       const head = await this.liveHead(app.id);
       if (head) {

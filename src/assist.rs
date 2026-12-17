@@ -244,6 +244,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
 
 pub fn save(conn: &Connection, app: &str, assistant: &Option<Assistant>, embed: &Option<Vec<String>>) -> Outcome<()> {
     if assistant.is_none() && embed.is_none() {
+        conn.execute("DELETE FROM live_assist WHERE app=?1", [app])?;
         return Ok(());
     }
     let a = assistant_to_value(assistant).to_string();

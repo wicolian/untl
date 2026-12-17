@@ -121,6 +121,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .route("/api/guide", post(crate::guide::plan))
         .merge(crate::summary::routes())
         .merge(crate::live::routes())
+        .merge(crate::projects::routes())
         .merge(crate::assist::routes())
         .merge(crate::voice::routes())
         .merge(crate::templates::routes())
