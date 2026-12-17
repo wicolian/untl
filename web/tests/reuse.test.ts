@@ -254,12 +254,18 @@ test("reuse plan follows live slots and leaves out revoked people", () => {
       },
     ],
   });
-  assert.equal(
+  // When everyone was revoked, assignment mode stays on with no people.
+  assert.deepEqual(
     reusePlan({
       accessPlan: base,
-      state: { assignments: [{ ...base.assignments[0], revoked: true }] },
+      state: {
+        assignments: [
+          { ...base.assignments[0], revoked: true },
+          { ...base.assignments[1], revoked: true },
+        ],
+      },
     }),
-    null,
+    { sourceId: "d1", assignments: [] },
   );
 });
 

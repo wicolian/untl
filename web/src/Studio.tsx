@@ -852,6 +852,7 @@ export function Studio({
     }
   }
   const againPlan = useMemo(() => (again ? reusePlan(again) : null), [again]);
+  const noAccessLeft = !!againPlan && againPlan.assignments.length === 0;
   const [access, setAccess] = useState<{
     plan: AccessPlan | null;
     valid: boolean;
@@ -1447,6 +1448,14 @@ export function Studio({
               Attach data again before launching.
             </p>
           )}
+          {noAccessLeft &&
+            access.plan !== null &&
+            (!access.valid || access.plan.assignments.length === 0) && (
+              <p className="studio-warning">
+                Nobody from last time still has access. Choose people before
+                launching.
+              </p>
+            )}
           {fault && (
             <div className="studio-line studio-warning">
               <span>This app hit an error: {appError}</span>
@@ -1674,6 +1683,14 @@ export function Studio({
               onChange={editAccess}
             />
           )}
+          {noAccessLeft &&
+            access.plan !== null &&
+            (!access.valid || access.plan.assignments.length === 0) && (
+              <p className="studio-warning">
+                Nobody from last time still has access. Choose people before
+                launching.
+              </p>
+            )}
           {hasData && access.plan && location.hostname !== "demo.untl.fyi" && (
             <>
               <div

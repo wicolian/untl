@@ -48,7 +48,9 @@ export function reusePlan(
       Array.isArray(slot.rows) &&
       Array.isArray(slot.fields),
   );
-  if (!active.length) return null;
+  // Keep assignment mode on with no people when everyone was revoked, so the
+  // owner chooses new people or turns assignment off on purpose.
+  if (!active.length) return { sourceId: base.sourceId, assignments: [] };
   return {
     sourceId: base.sourceId,
     assignments: active.map((slot) => ({
