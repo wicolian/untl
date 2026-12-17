@@ -411,8 +411,10 @@ function Workspace({
       clearStoredDraft(state.user.email);
       exit();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) exit();
-      else fail(errMsg(e));
+      if (e instanceof ApiError && e.status === 401) {
+        clearStoredDraft(state.user.email);
+        exit();
+      } else fail(errMsg(e));
       setDialog(null);
       working("");
     }
@@ -1393,7 +1395,10 @@ function Root() {
     } catch (e) {
       if (n !== version.current) return;
       if (e instanceof ApiError && e.status === 401) {
-        set(null);
+        set((prev) => {
+          if (prev) clearStoredDraft(prev.user.email);
+          return null;
+        });
         fail("");
       } else {
         fail(errMsg(e));

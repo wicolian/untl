@@ -11,6 +11,7 @@ export function VersionPanel({
   versions,
   draft,
   viewing,
+  disabled,
   onView,
   onKeep,
   onLatest,
@@ -18,6 +19,7 @@ export function VersionPanel({
   versions: DraftVersion[];
   draft: Sketch;
   viewing: number | null;
+  disabled?: boolean;
   onView: (index: number | null) => void;
   onKeep: (index: number) => void;
   onLatest: () => void;
@@ -36,6 +38,7 @@ export function VersionPanel({
           <select
             aria-label="Draft version"
             value={shown}
+            disabled={disabled}
             onChange={(event) => {
               const index = Number(event.target.value);
               onView(index === latest ? null : index);
@@ -53,11 +56,17 @@ export function VersionPanel({
             <button
               type="button"
               className="studio-tool"
+              disabled={disabled}
               onClick={() => onKeep(shown)}
             >
               Keep this version
             </button>
-            <button type="button" className="studio-tool" onClick={onLatest}>
+            <button
+              type="button"
+              className="studio-tool"
+              disabled={disabled}
+              onClick={onLatest}
+            >
               Back to latest
             </button>
           </>

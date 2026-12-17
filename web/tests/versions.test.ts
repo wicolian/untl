@@ -22,3 +22,21 @@ test("describeChanges lists title, text and line changes from the code only", ()
   assert.ok(changes.some((line) => line.includes("added") && line.includes("removed")));
   assert.deepEqual(describeChanges(base, base), ["No changes in the code."]);
 });
+
+test("describeChanges reads structured layout JSON and reports its changes", () => {
+  const page = (theme: string, title: string) =>
+    `<!doctype html><html><body><script type="application/json" id="untl-ui-v1">${JSON.stringify({
+      version: "untl/ui-v1",
+      title,
+      theme,
+      blocks: ["summary"],
+    })}</script></body></html>`;
+  const changes = describeChanges(
+    { ...base, title: "Layout", html: page("forest", "Summary") },
+    { ...base, title: "Layout", html: page("ink", "Table") },
+  );
+  assert.ok(changes.some((line) => line.includes('New text: "Table"')));
+  assert.ok(changes.some((line) => line.includes('Removed text: "Summary"')));
+  assert.ok(changes.some((line) => line.includes('New text: "title: Table"')));
+  assert.ok(!changes.includes("Code changed, with no visible text or title change."));
+});

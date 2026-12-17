@@ -653,6 +653,7 @@ export function Studio({
   );
   const [viewing, setViewing] = useState<number | null>(null);
   const ownerKey = owner || "local";
+  const reuseUntouched = useRef(!!reusedDraft);
   const [components, compose] = useState(false);
   const [snapshot, mount] = useState<Snapshot>(empty);
   const [advice, advise] = useState<{
@@ -799,19 +800,46 @@ export function Studio({
       ),
     );
     update(saved.draft);
+    if (saved.selection.length) {
+      select(saved.selection);
+      pick(saved.selection);
+      try {
+        mount(preview(context, saved.selection));
+      } catch {
+        // The dataset may have changed since the draft was saved.
+      }
+    }
+    if (Object.keys(saved.productVersions).length)
+      setVersions(saved.productVersions);
     reset((x) => x + 1);
-    // Only the first mount after a page load restores a saved draft.
+    // Each owner restores at most once per page load.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
+    if (!draft || !draftVersions.length) return;
+    setDraftVersions((prev) => {
+      const last = prev[prev.length - 1];
+      if (!last) return prev;
+      const sketch = last.sketch;
+      if (
+        sketch.title === draft.title &&
+        sketch.html === draft.html &&
+        (sketch.server ?? "") === (draft.server ?? "")
+      )
+        return prev;
+      return [...prev.slice(0, -1), { ...last, sketch: draft }];
+    });
+  }, [draft, draftVersions.length]);
+  useEffect(() => {
+    if (reuseUntouched.current) return;
     if (!draftVersions.length || !draft) return;
     const list = draftVersions.map((version, index) =>
       index === draftVersions.length - 1
         ? { ...version, sketch: draft }
         : version,
     );
-    saveStoredDraft(ownerKey, list, draft);
-  }, [draftVersions, draft, ownerKey]);
+    saveStoredDraft(ownerKey, list, draft, selection, versions);
+  }, [draftVersions, draft, ownerKey, selection, versions]);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
   const needsKey =
@@ -887,6 +915,7 @@ export function Studio({
   }
   function start(s: Sketch, label = "Draft", keepPrevious = true) {
     remember(keepPrevious ? draft : null);
+    reuseUntouched.current = false;
     clearFault();
     update(s);
     setDraftVersions((prev) =>
@@ -1213,7 +1242,8 @@ export function Studio({
     : draft!;
   function keepVersion(index: number) {
     const chosen = draftVersions[index];
-    if (!chosen) return;
+    if (!chosen || busy) return;
+    reuseUntouched.current = false;
     update(chosen.sketch);
     setDraftVersions(draftVersions.slice(0, index + 1));
     setViewing(null);
@@ -1614,7 +1644,8 @@ export function Studio({
                 setDraftVersions([]);
                 setViewing(null);
                 remember(null);
-                clearStoredDraft(ownerKey);
+                if (!reuseUntouched.current) clearStoredDraft(ownerKey);
+                reuseUntouched.current = false;
               }}
               disabled={!!busy}
             >
@@ -1709,9 +1740,14 @@ export function Studio({
               versions={draftVersions}
               draft={draft}
               viewing={viewing}
-              onView={setViewing}
+              disabled={!!busy || !!buildRun}
+              onView={(index) => {
+                if (!busy) setViewing(index);
+              }}
               onKeep={keepVersion}
-              onLatest={() => setViewing(null)}
+              onLatest={() => {
+                if (!busy) setViewing(null);
+              }}
             />
           ) : null}
           {buildRun && draft && !viewingOlder ? (
@@ -1781,6 +1817,7 @@ export function Studio({
                   className="u-link"
                   disabled={!!busy}
                   onClick={() => {
+                    reuseUntouched.current = false;
                     if (draftVersions.length >= 2) {
                       update(draftVersions[draftVersions.length - 2].sketch);
                       setDraftVersions((list) => list.slice(0, -1));

@@ -90,7 +90,6 @@ function textBits(html: string) {
     .replace(/<style\b[\s\S]*?<\/style>/gi, "\n")
     .replace(/<!--[\s\S]*?-->/g, "\n");
   const bits: string[] = [...structured];
-  const bits: string[] = [];
   const attr =
     /\b(?:placeholder|aria-label|title|alt)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
   let match: RegExpExecArray | null;
