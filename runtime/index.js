@@ -401,6 +401,11 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(method === 'GET', 405, 'Method not allowed.');
       return serve(root, route);
     }
+    // A missing or malformed asset is always a 404, never the app shell.
+    if (route.startsWith('/assets/') || route.startsWith('/fonts/')) {
+      check(method === 'GET', 405, 'Method not allowed.');
+      throw new Failure(404, 'File not found.');
+    }
     if (route === '/untl.js') {
       check(method === 'GET',405);
       return serve(root,route);

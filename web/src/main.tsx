@@ -47,6 +47,10 @@ import { readProposal } from "./planner";
 import "./style.css";
 import { clearStoredDraft } from "./versions";
 import { receiptLine } from "./receipt";
+import ScreenBoundary, {
+  recoverPreloadFailure,
+  trackTypedText,
+} from "./ScreenBoundary";
 import type { WorkspaceData, ProviderConfig, AppRun, Receipt } from "./v2types";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
@@ -1508,18 +1512,24 @@ document.documentElement.dataset.mode = embedded
   : localStorage.getItem("untl-theme") || "light";
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
 const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
+trackTypedText();
+window.addEventListener("vite:preloadError", () => recoverPreloadFailure());
 createRoot(document.getElementById("root")!).render(
-  <Suspense fallback={<main className="zero">Opening app…</main>}>
-    {embedded ? (
-      <EmbedGate id={embedded}>
-        {(send) => <CustomApp id={embedded} guest participant request={send} />}
-      </EmbedGate>
-    ) : shared ? (
-      <CustomApp guest id={shared} />
-    ) : token ? (
-      <GuestView token={token} />
-    ) : (
-      <Root />
-    )}
-  </Suspense>,
+  <ScreenBoundary>
+    <Suspense fallback={<main className="zero">Opening app…</main>}>
+      {embedded ? (
+        <EmbedGate id={embedded}>
+          {(send) => (
+            <CustomApp id={embedded} guest participant request={send} />
+          )}
+        </EmbedGate>
+      ) : shared ? (
+        <CustomApp guest id={shared} />
+      ) : token ? (
+        <GuestView token={token} />
+      ) : (
+        <Root />
+      )}
+    </Suspense>
+  </ScreenBoundary>,
 );

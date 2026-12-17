@@ -73,6 +73,12 @@ test('the zip serves the actual guest shell and its assets only', async () => {
     assert.equal(response.headers['cache-control'], 'public, max-age=31536000, immutable');
   }
   assert.equal(page.headers['cache-control'], 'no-store');
+  for (const path of ['/assets/missing-old.js', '/assets/nope', '/fonts/missing.woff2']) {
+    const missing = await handler(http(path));
+    assert.equal(missing.statusCode, 404, path);
+    assert.equal(missing.headers['cache-control'], 'no-store', path);
+    assert.doesNotMatch(missing.body, /<html/i, path);
+  }
   for (const path of ['/', '/index.html', '/assets/../index.js', '/fonts/%2e%2e/index.js', '/assets/test.js.map']) {
     body(await handler(http(path)), 404);
   }
