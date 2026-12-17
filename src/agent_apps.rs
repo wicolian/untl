@@ -142,11 +142,21 @@ async fn draft(
             move |conn, _| context::describe(conn, user, &selection)
         })
         .await?;
+    db.transact(move |conn, _| {
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM agent_drafts WHERE owner=?",
+            [user],
+            |r| r.get(0),
+        )?;
+        if count >= MAX_DRAFTS {
+            return Err(Error::conflict(
+                "Delete an older agent draft in Studio before drafting another.",
+            ));
+        }
+        Ok(())
+    })
+    .await?;
     let result = generator::make(generator::Generate::draft(prompt, selection.clone()), meta).await?;
-    // Revoking the token while the model ran must not save a draft.
-    let headers = h.clone();
-    db.transact(move |conn, _| draft_owner(conn, &headers)).await?;
-    crate::receipts::record_json(&db, user, result.get("receipt")).await?;
     let title = result["title"]
         .as_str()
         .unwrap_or("Untitled app")
@@ -160,8 +170,12 @@ async fn draft(
     let selection_text = serde_json::to_string(&selection)?;
     let receipt_text = receipt.as_ref().map(Value::to_string);
     let id = token();
+    // The token check and the insert share one transaction, so revoking while
+    // the model ran cannot save a draft.
+    let headers = h.clone();
     let saved = db
         .transact(move |conn, now| {
+            draft_owner(conn, &headers)?;
             let count: i64 = conn.query_row(
                 "SELECT count(*) FROM agent_drafts WHERE owner=?",
                 [user],
@@ -189,6 +203,7 @@ async fn draft(
             find_draft(conn, user, &id)
         })
         .await?;
+    crate::receipts::record_json(&db, user, result.get("receipt")).await?;
     let mut reply = saved;
     reply["model"] = result["model"].clone();
     reply["tokens"] = result["tokens"].clone();

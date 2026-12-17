@@ -1964,7 +1964,7 @@ export function Studio({
                     title: input.title.slice(0, 100),
                     html: input.html.trim(),
                     server,
-                    ...(draft?.agentDraftId
+                    ...(draft?.agentDraftId && !code.trim().startsWith("{")
                       ? { agentDraftId: draft.agentDraftId }
                       : {}),
                     model: "Local skill",

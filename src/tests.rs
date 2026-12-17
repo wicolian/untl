@@ -1237,6 +1237,86 @@ async fn agent_results_keep_prompt_text_as_data_and_revoked_tokens_stop_at_once(
         bearer(app, &token, "/api/agent/apps", json!({"prompt":"Build a poll","launch":true})).await.0,
         422
     );
+    // An agent token cannot reach workspace, state, access or revoke routes.
+    for (path, body) in [
+        ("/api/context", Value::Null),
+        ("/api/state", Value::Null),
+        ("/api/agent/revoke", json!({})),
+        (
+            "/api/apps/PLACEHOLDER/domain",
+            json!({"method":"verify","nonce":"a".repeat(32)}),
+        ),
+        ("/api/apps/PLACEHOLDER/status", Value::Null),
+    ] {
+        let path = path.replace("PLACEHOLDER", app_id);
+        assert_eq!(
+            bearer(app, &token, &path, body).await.0,
+            401,
+            "{path} accepted an agent token"
+        );
+    }
+    // Reissuing a token invalidates the old one, and a token without the
+    // permission gains nothing.
+    let second = ok(app, &owner, "/api/agent", json!({"drafts":true})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(bearer(app, &token, "/api/agent/apps", Value::Null).await.0, 401);
+    let plain = ok(app, &owner, "/api/agent", json!({})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(bearer(app, &second, "/api/agent/apps", Value::Null).await.0, 401);
+    assert_eq!(bearer(app, &plain, "/api/agent/apps", Value::Null).await.0, 403);
+    let token = ok(app, &owner, "/api/agent", json!({"drafts":true})).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // The draft cap is refused before any model call or receipt.
+    let owner_id = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row(
+                "SELECT id FROM owners WHERE email=?1",
+                ["attack-owner@example.test"],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    fx.db.transact(move |conn, now| {
+        for i in 0..50 {
+            conn.execute(
+                "INSERT INTO agent_drafts(id,owner,title,html,server,selection,receipt,created)
+                 VALUES(?1,?2,?3,?4,'','[]',NULL,?5)",
+                rusqlite::params![format!("{i:064x}"), owner_id, "Draft", html, now],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let receipts_before: i64 = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row("SELECT count(*) FROM receipts", [], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    let capped = bearer(app, &token, "/api/agent/apps", json!({"prompt":"Build a poll"})).await;
+    assert_eq!(capped.0, 409, "{:?}", capped.1);
+    assert!(capped.1["error"].as_str().unwrap().contains("older agent draft"));
+    let receipts_after: i64 = fx
+        .db
+        .transact(|conn, _| {
+            conn.query_row("SELECT count(*) FROM receipts", [], |r| r.get(0))
+                .map_err(Into::into)
+        })
+        .await
+        .unwrap();
+    assert_eq!(receipts_before, receipts_after);
     // Revoking the token stops the very next agent call.
     ok(app, &owner, "/api/agent/revoke", json!({})).await;
     assert_eq!(bearer(app, &token, "/api/agent/apps", Value::Null).await.0, 401);
