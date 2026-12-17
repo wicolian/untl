@@ -62,23 +62,13 @@ export const starterPrompts: {
 ];
 
 export type TemplateCategory = "ai" | "forms" | "data";
-export type TemplatePreview =
-  | "board"
-  | "compare"
-  | "inbox"
-  | "form"
-  | "list"
-  | "table"
-  | "doc";
 export type TemplateMeta = {
   key: string;
   title: string;
   detail: string;
   category: TemplateCategory;
   icon: typeof Sparkles;
-  preview: TemplatePreview;
-  kind: "ai" | "skill" | "ready" | "guided" | "prompt";
-  prompt?: string;
+  kind: "ai" | "skill" | "ready" | "guided";
 };
 
 const skillMeta: TemplateMeta[] = [
@@ -88,7 +78,6 @@ const skillMeta: TemplateMeta[] = [
     detail: "Recount only the differences",
     category: "data",
     icon: PackageCheck,
-    preview: "list",
     kind: "skill",
   },
   {
@@ -97,7 +86,6 @@ const skillMeta: TemplateMeta[] = [
     detail: "Sessions with real seat limits",
     category: "forms",
     icon: CalendarCheck,
-    preview: "form",
     kind: "skill",
   },
   {
@@ -106,7 +94,6 @@ const skillMeta: TemplateMeta[] = [
     detail: "Approve suggested data corrections",
     category: "data",
     icon: Database,
-    preview: "list",
     kind: "skill",
   },
   {
@@ -115,7 +102,6 @@ const skillMeta: TemplateMeta[] = [
     detail: "Edit, preview and archive newsletters",
     category: "data",
     icon: Mail,
-    preview: "doc",
     kind: "skill",
   },
   {
@@ -124,23 +110,9 @@ const skillMeta: TemplateMeta[] = [
     detail: "Prepare onboarding and reply drafts",
     category: "forms",
     icon: MessageSquareText,
-    preview: "board",
     kind: "skill",
   },
 ];
-
-const previewOf: Record<string, TemplatePreview> = {
-  "Event check-in": "list",
-  "Team poll": "form",
-  "Stock count follow-up": "table",
-  "Shift swap": "inbox",
-  "Customer feedback": "board",
-  "Equipment loan": "table",
-  "Training sign-up": "form",
-  "Incident log": "list",
-};
-
-const aiPreviews: TemplatePreview[] = ["inbox", "compare", "board"];
 
 export const templateCatalog: TemplateMeta[] = [
   ...aiApps.map((s, i) => ({
@@ -149,49 +121,17 @@ export const templateCatalog: TemplateMeta[] = [
     detail: s.detail,
     category: "ai" as TemplateCategory,
     icon: s.icon as typeof Sparkles,
-    preview: aiPreviews[i] ?? "board",
     kind: "ai" as const,
   })),
-  {
-    key: "prompt-0",
-    title: starterPrompts[0].label,
-    detail: starterPrompts[0].detail,
-    category: "ai",
-    icon: starterPrompts[0].icon,
-    preview: "board",
-    kind: "prompt",
-    prompt: starterPrompts[0].prompt,
-  },
   ...readyMade.map((s, i) => ({
     key: "ready-" + i,
     title: s.title,
     detail: s.detail,
     category: "forms" as TemplateCategory,
     icon: s.icon as typeof Sparkles,
-    preview: previewOf[s.title] ?? "form",
     kind: "ready" as const,
   })),
   ...skillMeta.filter((s) => s.category === "forms"),
-  {
-    key: "prompt-1",
-    title: starterPrompts[1].label,
-    detail: starterPrompts[1].detail,
-    category: "forms",
-    icon: starterPrompts[1].icon,
-    preview: "form",
-    kind: "prompt",
-    prompt: starterPrompts[1].prompt,
-  },
-  {
-    key: "prompt-2",
-    title: starterPrompts[2].label,
-    detail: starterPrompts[2].detail,
-    category: "forms",
-    icon: starterPrompts[2].icon,
-    preview: "list",
-    kind: "prompt",
-    prompt: starterPrompts[2].prompt,
-  },
   ...skillMeta.filter((s) => s.category === "data"),
   {
     key: "guided",
@@ -199,7 +139,6 @@ export const templateCatalog: TemplateMeta[] = [
     detail: "Review, check-in and awards from your list",
     category: "data",
     icon: Workflow as typeof Sparkles,
-    preview: "table",
     kind: "guided",
   },
 ];
@@ -213,8 +152,15 @@ const homeTemplateKeys = [
   "ai-2",
   "ready-0",
   "skill-0",
-  "stock",
+  "ready-1",
 ];
+
+// Real captures of each template running on its own sample data.
+const pictures = import.meta.glob<string>("./templates/*.webp", {
+  eager: true,
+  query: "?url&no-inline",
+  import: "default",
+});
 
 function TemplateCard({
   item,
@@ -223,19 +169,20 @@ function TemplateCard({
   item: TemplateMeta;
   onOpen: (key: string) => void;
 }) {
+  const picture = pictures["./templates/" + item.key + ".webp"];
+  const Icon = item.icon;
   return (
     <button
       type="button"
       className="tpl-card"
       onClick={() => onOpen(item.key)}
     >
-      <span
-        className={"tpl-art tpl-" + item.preview}
-        aria-hidden="true"
-      >
-        <i />
-        <i />
-        <i />
+      <span className="tpl-art" aria-hidden="true">
+        {picture ? (
+          <img src={picture} alt="" width="560" height="350" loading="lazy" />
+        ) : (
+          <Icon size={28} strokeWidth={1.25} />
+        )}
       </span>
       <span className="tpl-text">
         <strong>{item.title}</strong>
@@ -268,6 +215,7 @@ export type HomeProps = {
   onAllApps: () => void;
   onAllTemplates: () => void;
   onOpenTemplate: (key: string) => void;
+  onExample: (prompt: string) => void;
 };
 
 export function Home({
@@ -287,6 +235,7 @@ export function Home({
   onAllApps,
   onAllTemplates,
   onOpenTemplate,
+  onExample,
 }: HomeProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const cards = homeTemplateKeys
@@ -337,13 +286,13 @@ export function Home({
       </div>
       {below}
       <div className="home-examples" aria-label="Example requests">
-        {starterPrompts.map((p, i) => (
+        {starterPrompts.map((p) => (
           <button
             key={p.label}
             type="button"
             disabled={!!busy}
             onClick={() => {
-              onOpenTemplate("prompt-" + i);
+              onExample(p.prompt);
               input.current?.focus();
             }}
           >

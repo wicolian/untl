@@ -353,12 +353,6 @@ function Workspace({
   function openTemplate(key: string) {
     const t = templateByKey(key);
     if (!t && !key.startsWith("draft-") && !key.startsWith("saved-")) return;
-    if (t?.kind === "prompt") {
-      preserve(t.prompt ?? "");
-      changeSession((prev) => ({ key: prev.key + 1 }));
-      go("create");
-      return;
-    }
     if (t?.kind === "guided") {
       go("new");
       return;

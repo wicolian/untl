@@ -1363,16 +1363,6 @@ export function Studio({
     }
     const t = templateByKey(key);
     if (!t) return;
-    if (t.kind === "prompt") {
-      write(t.prompt ?? "");
-      advise(null);
-      setGuideLimit("");
-      setCancelled("");
-      if (context.enabled)
-        applyConfig({ provider: "nexus", model: "", key: "" });
-      setTimeout(() => input.current?.focus(), 20);
-      return;
-    }
     if (t.kind === "guided") {
       legacy();
       return;
@@ -2201,6 +2191,14 @@ export function Studio({
           onAllApps={onAllApps}
           onAllTemplates={onAllTemplates}
           onOpenTemplate={(key) => void openTemplateKey(key)}
+            onExample={(text) => {
+              write(text);
+              advise(null);
+              setGuideLimit("");
+              setCancelled("");
+              if (context.enabled)
+                applyConfig({ provider: "nexus", model: "", key: "" });
+            }}
         />
       ) : (
         <>
