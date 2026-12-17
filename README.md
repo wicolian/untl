@@ -4,6 +4,31 @@ Describe a temporary web app. Attach only the records it needs, try it in a prev
 
 [Studio](https://app.untl.fyi/) · [24-hour demo](https://demo.untl.fyi/) · [Product site](https://untl.fyi/) · [Guided workflows and sample data](templates/README.md)
 
+## For judges
+
+Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup is needed; the workspace is random and expires after 24 hours. The host Nexus key is available there with a durable allowance: 5 Nexus Auto generations per demo workspace and 150 Nexus Auto calls per UTC day across all hosted workspaces.
+
+The 3-minute path:
+
+1. **Ask Nexus Auto for an app.** Under **New app**, choose **Nexus Auto** and type a prompt, for example “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Choose **Generate app**.
+2. **See the receipt.** One line under the result shows the model Nexus Auto picked, the token count and the wall time: `Nexus Auto → deepseek-v4p1-flash-1214-ultrafast · 5,121 tokens · 4.3 s`. The **Nexus** screen in the sidebar lists the workspace’s recent receipts and totals.
+3. **Launch with a deadline.** Choose **Launch**, pick who can open it, set an end time and confirm. On the app view, **Copy link** gives you the participant link (assigned launches offer **Copy participant link**).
+4. **Act as a participant.** Open that link, use the app (save a goal, submit an answer) and see your result saved.
+5. **Watch it close.** Choose **Close app** on the owner view, or wait for the deadline. The participant link then shows **This app has closed** (assigned participants see **Your access has ended**).
+6. **Reuse the results.** Choose **Save results as data** to keep the closed app’s table as a source, or **Save skill** to keep the app code for another run without a model call.
+
+What is synthetic: the demo workspace, the sample datasets under **Connections → Add data** (ten fictional registrations across four teams) and the stock-count example are made-up data. Nothing is sent to a real warehouse, inbox or third-party system. The model calls are real Fireworks Nexus Auto calls and are counted against the shared daily ceiling; when a limit is reached, Studio says so and offers saved skills, templates and your own model key, none of which need a Nexus call.
+
+## How Untl uses Fireworks Nexus
+
+### Build time
+
+Most of Untl was built before this final stretch with Codex and Claude directly, plus 38 Fireworks Nexus Auto calls that produced implementation drafts (the manifest compiler, provider adapter, workflow editor, operator controls, template codec, custom app generation prompt, projection helpers, Slack pairing, deadline parsing and email skills). The hackathon work (the Nexus receipts, the hosted demo allowance and these docs) was built by a Claude Code agent routed only through Nexus Auto, which served open-weight models on Fireworks. The Nexus receipts and the hosted demo allowance used about 230 Nexus Auto calls, all routed to `deepseek-v4p1-flash-1214-ultrafast`. <!-- fill from dashboard --> for the dashboard’s percent of allowance used and savings.
+
+### Run time
+
+By default, every planner, generator, repair and layout call Untl makes at run time goes through Nexus Auto: planner and guided plan calls, custom app generation, repairs, component layout and release notes. Each call returns a receipt with the requested model (`auto`), the model Nexus Auto picked (from the response `model` field), prompt and completion tokens, wall time in ms and whether it was an Ultra-fast model. Studio shows the receipt beside the result and keeps the last 50 per workspace, newest first, with no prompt text and no data rows, plus totals (calls, tokens, models used) on the **Nexus** screen. **Model keys** lets a user bring their own provider key and model; those calls show their provider and model the same way, but are labelled as the user’s key, not Nexus. The optional private planning advisor is separate: it calls Claude and OpenAI with operator keys and Nexus Auto combines the result into an editable brief. The Fireworks response also includes `usage.cost`; one test call returned 0.000020625 USD. Hosted demo usage and savings against paid models: <!-- fill from dashboard -->.
+
 ## Run privately on Linux
 
 Install a [signed operator license](licensing/README.md) before starting the server. For the hosted build see [Hosted Studio](operator/README.md). Use a current stable Rust toolchain (edition 2024), a C compiler, Node 22.23 or newer with npm, and a checkout that preserves symlinks. From the repository root run
