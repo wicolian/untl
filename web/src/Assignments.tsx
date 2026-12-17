@@ -370,18 +370,24 @@ function LinkedRows({
 }
 
 export function AccessEditor({
+  stock,
   context,
   selection,
   deadline,
   onChange,
 }: {
+  stock?: string;
   context: WorkspaceData;
   selection: Selection[];
   deadline: number;
   onChange: (plan: AccessPlan | null, valid: boolean) => void;
 }) {
-  const [assigned, setAssigned] = useState(false);
-  const [people, setPeople] = useState<Draft[]>(() => [blank()]);
+  const [assigned, setAssigned] = useState(!!stock);
+  const fresh = () => ({
+    ...blank(),
+    fields: stock ? selection[0].fields : [],
+  });
+  const [people, setPeople] = useState<Draft[]>(() => [fresh()]);
   const [active, edit] = useState<number | null>(0);
   const [selected, choose] = useState("");
   const sources = useMemo(
@@ -472,31 +478,33 @@ export function AccessEditor({
 
   return (
     <section className="assign" aria-label="App access">
-      <div
-        className="assign-switch"
-        role="group"
-        aria-label="Who can open this app"
-      >
-        <button
-          type="button"
-          aria-pressed={!assigned}
-          onClick={() => setAssigned(false)}
+      {!stock && (
+        <div
+          className="assign-switch"
+          role="group"
+          aria-label="Who can open this app"
         >
-          <Link2 size={16} />
-          Anyone with the link
-        </button>
-        <button
-          type="button"
-          aria-pressed={assigned}
-          onClick={() => {
-            if (!selected) choose(sourceId);
-            setAssigned(true);
-          }}
-        >
-          <Users size={16} />
-          Assigned people
-        </button>
-      </div>
+          <button
+            type="button"
+            aria-pressed={!assigned}
+            onClick={() => setAssigned(false)}
+          >
+            <Link2 size={16} />
+            Anyone with the link
+          </button>
+          <button
+            type="button"
+            aria-pressed={assigned}
+            onClick={() => {
+              if (!selected) choose(sourceId);
+              setAssigned(true);
+            }}
+          >
+            <Users size={16} />
+            Assigned people
+          </button>
+        </div>
+      )}
       {assigned && (
         <>
           <p>
@@ -607,37 +615,46 @@ export function AccessEditor({
                           chosen={person.rows}
                           change={(rows) => update(i, { rows })}
                         />
-                        <div className="assign-group">
-                          <strong>Visible fields in {root.dataset.name}</strong>
-                          <div className="scope-fieldlist">
-                            {root.fields.map((field) => {
-                              const checked = person.fields.includes(field);
-                              return (
-                                <button
-                                  type="button"
-                                  key={field}
-                                  aria-pressed={checked}
-                                  className={
-                                    "scope-field" +
-                                    (checked ? " scope-field-on" : "")
-                                  }
-                                  onClick={() =>
-                                    update(i, {
-                                      fields: toggled(person.fields, field),
-                                    })
-                                  }
-                                >
-                                  {checked ? (
-                                    <CheckSquare size={14} />
-                                  ) : (
-                                    <Square size={14} />
-                                  )}
-                                  {field}
-                                </button>
-                              );
-                            })}
+                        {stock ? (
+                          <p>
+                            Only the ID, item and site appear on the counter.
+                            The server uses {stock} to check each count.
+                          </p>
+                        ) : (
+                          <div className="assign-group">
+                            <strong>
+                              Visible fields in {root.dataset.name}
+                            </strong>
+                            <div className="scope-fieldlist">
+                              {root.fields.map((field) => {
+                                const checked = person.fields.includes(field);
+                                return (
+                                  <button
+                                    type="button"
+                                    key={field}
+                                    aria-pressed={checked}
+                                    className={
+                                      "scope-field" +
+                                      (checked ? " scope-field-on" : "")
+                                    }
+                                    onClick={() =>
+                                      update(i, {
+                                        fields: toggled(person.fields, field),
+                                      })
+                                    }
+                                  >
+                                    {checked ? (
+                                      <CheckSquare size={14} />
+                                    ) : (
+                                      <Square size={14} />
+                                    )}
+                                    {field}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
+                        )}
                         <EndTime
                           value={person.until}
                           deadline={deadline}
@@ -679,7 +696,7 @@ export function AccessEditor({
                   className="studio-tool"
                   disabled={people.length >= 20 || !withheld.length}
                   onClick={() => {
-                    setPeople([...people, blank()]);
+                    setPeople([...people, fresh()]);
                     edit(people.length);
                   }}
                 >

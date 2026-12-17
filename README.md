@@ -35,6 +35,18 @@ In **Stand-ins → Worker activity**, queue a task for a connected worker and in
 
 After attaching data, choose **Component view** to have Nexus or your own provider arrange a review queue, comparison, summary and searchable table. Untl renders a validated layout with local shadcn/ui components. Change themes and reuse a saved skill without another model call. [Try a layout without AI and see the supported bindings](web/src/ui/README.md).
 
+## Count stock and follow up on differences
+
+Start with an inventory file or the [fictional stock-count example](templates/stock-count.csv). In **Connections → Add data**, import the file, choose `sku` as the unique key and approve the fields. Leave out `supplier_ref`. Use a separate ID per item and site.
+
+1. In **New app → Stock count**, confirm the ID, site, item and expected quantity. The skill uses the built-in counter and server rules without a model call. Choose a keyed dataset with up to 100 rows and integer quantities from 0 through 99,999,999. Large values or long labels can hit runtime size limits earlier.
+2. Choose **Launch**. Assign each person their own rows using their verified Untl account ID. The completion rule covers assigned rows only. Rehearse each view and approve the launch. A cloud runtime is required.
+3. Open the participant link while signed in. Switch the counter between English and Tamil. The participant sees the assigned item, ID and site. The server compares the quantity privately. A first count of 22 for 24 mugs requests a recount. A second count of 23 settles the item with a difference of −1. Enter zero explicitly for empty stock.
+4. The owner can filter the reconciliation table to exceptions. The last required entry closes the app. Closing early or reaching the deadline leaves unfinished rows pending. Revoking a recipient leaves their unfinished work pending until the owner reassigns it or closes the job.
+5. Choose **Use results as data** to keep the table as a source. **Start next count** creates a separate dataset from final quantities, using the previous expected value for pending items. Choose all items or just differences and pending items. The next app needs new assignments and approval.
+
+The recount is a single child task inside the original job. It uses the same signed-in link and deadline. A recorded count is a participant statement. Untl does not independently verify physical inventory or modify a warehouse.
+
 ## Choose how long to keep results
 
 In **Apps → Archive settings**, choose manual deletion or 1, 7, 30 or 90 days after an app closes. Manual deletion is the default. The workspace setting applies to future Studio and Slack miniapps. A launch captures the current setting. Changing it later leaves existing apps alone. The demo workspace still expires after 24 hours.

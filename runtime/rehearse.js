@@ -65,7 +65,8 @@ async function rehearse(event, env) {
     const { snapshot } = prepared;
     const archive = assigned ? JSON.parse(prepared.state) : null;
     let state = assigned ? archive.assignments[index].state : JSON.parse(prepared.state);
-    const { data, links } = slot || app;
+    const deployed = JSON.parse(snapshot);
+    const { data, links } = slot ? deployed.projections[slot.id] : app;
     const { server } = app;
     check(!inputs.length || server.length > 0);
     if (!inputs.length && server) {

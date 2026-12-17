@@ -1,0 +1,4 @@
+sku,site,item,expected,supplier_ref
+TN-101,Chennai,Travel mugs,24,Excluded-A
+TN-102,Chennai,Paper cups,0,Excluded-B
+KA-302,Bengaluru,Canvas bags,45,Excluded-C

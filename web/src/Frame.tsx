@@ -1,3 +1,4 @@
+import { stockSpec, StockCounter } from "./Stock";
 import ComponentView from "./ui/ComponentView";
 import { unpackSpec } from "./ui/manifest";
 import { useEffect, useRef, useState } from "react";
@@ -63,6 +64,8 @@ function plainObject(bytes: string, limit: number, label: string) {
 export default function Frame(props: FrameProps) {
   let spec;
   try {
+    const stock = stockSpec(props.html);
+    if (stock) return <StockCounter key={props.html} {...props} spec={stock} />;
     spec = unpackSpec(props.html);
   } catch {
     return (

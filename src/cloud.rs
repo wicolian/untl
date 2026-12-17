@@ -182,9 +182,8 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
                 "UPDATE custom_apps SET closed=?1,access=NULL WHERE id=?2 AND owner=?3",
                 params![when, ident, user],
             )?;
-            if op == "close" {
-                conn.execute("UPDATE deployments SET retired=1 WHERE id=?", [ident])?;
-            }
+            // A completed job may already have retired on its final submission.
+            conn.execute("UPDATE deployments SET retired=1 WHERE id=?", [ident])?;
         }
         Ok(())
     })

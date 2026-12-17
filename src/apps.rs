@@ -195,6 +195,14 @@ async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Laun
 }
 
 pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> {
+    if input.html.starts_with(
+        "<!doctype html><html><body><script type=\"application/json\" id=\"untl-stock-v1\">",
+    ) && (input.checks.is_none() || input.access_plan.is_none())
+    {
+        return Err(Error::bad(
+            "Assign and rehearse each stock count before launching.",
+        ));
+    }
     if input.custom_domain && input.checks.is_none() {
         return Err(Error::bad(
             "Review every assigned view before using a custom address.",

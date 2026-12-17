@@ -6,6 +6,7 @@ const path = require('node:path');
 const { dynamo } = require('./dynamo');
 const { rehearse } = require('./rehearse');
 const lease = require('./embed');
+const stock = require('./stock');
 const domain = require('./domain');
 const { reduce, preflight } = require('./sandbox');
 
@@ -84,13 +85,26 @@ function deployment(app, now) {
     app.version === 0 && typeof app.server === 'string');
   const { id, title, html, createdAt, deadline, data, links, server } = app;
   validate({ data, links });
+  if (app.html.startsWith(stock.prefix)) app = structuredClone(app);
+  const counting = stock.prepare(app, check);
   const assigned = Object.hasOwn(app, 'assignments') ? assignedDeployment(app, now) : null;
+  if (counting) stock.reconcile(id, assigned.state, assigned.projections, now);
   if (Object.hasOwn(app, 'embedOrigin')) check(assigned && lease.canonicalOrigin(app.embedOrigin));
   if (app.customDomain) {
     check(app.customDomain === true && assigned && domain.hostname(app.embedOrigin));
     assigned.state.domain = domain.fresh();
   }
-  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server, customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections });
+  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server, counting:counting||undefined, customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections });
+  if (counting) {
+    // Refuse jobs whose completed ledger could not fit, before opening access.
+    const full = structuredClone(assigned.state);
+    for (const slot of full.assignments) {
+      slot.state.counts = assigned.projections[slot.id].data.Inventory.map(({id}) =>
+        ({id, count:99999999, recount:99999999, mismatch:true}));
+    }
+    stock.reconcile(id, full, assigned.projections, app.deadline);
+    encodeState(full, snapshot);
+  }
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
@@ -287,6 +301,8 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     }
     if (Number.isSafeInteger(slot.epoch)) slot.epoch++;
     slot.version++;
+    const snapshot = JSON.parse(app.snapshot);
+    if(snapshot.counting) stock.reconcile(app.id,archive,snapshot.projections,now);
     const state = encodeState(archive, app.snapshot);
     const commitTime = clock();
     check(slot.revoked || slot.deadline > commitTime, 410, 'This assignment has ended.');
@@ -300,7 +316,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
   async function participate(app, { member, method, body }) {
     const { slot } = assignment(app, member, clock());
     if (method === 'status') return { closed: false, version: slot.version };
-    const { projections, title, html, createdAt, server, embedOrigin } = JSON.parse(app.snapshot);
+    const { projections, title, html, createdAt, server, embedOrigin, counting } = JSON.parse(app.snapshot);
     if (method === 'embed') {
       await requireHost(app, JSON.parse(app.snapshot));
       check(embedOrigin && body?.origin === embedOrigin && body?.version === slot.version, 403, 'Confirm this embed again.');
@@ -309,7 +325,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       return { ticket };
     }
     const { data, links } = projections[slot.id];
-    if (method === 'read') return { ...(embedOrigin ? { embedOrigin } : {}), id: app.id, title, html, createdAt, data, links, state: slot.state,
+    if (method === 'read') return { ...(embedOrigin ? { embedOrigin } : {}), id: app.id, title, html, createdAt, data: counting ? stock.visible(data) : data, links, state: slot.state,
       deadline: slot.deadline, version: slot.version, closedAt: null, serverEnabled: !!server };
 
     const action = method === 'action';
@@ -319,6 +335,9 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     check(body.version === slot.version, 409, conflict);
     const result = await update(app.id, app.grant + ':' + member, server, body, slot.state, data, links);
     check(object(result.state), 400, 'State must be an object.');
+    if (counting && result.output?.ok !== true) {
+      return {state:slot.state,output:result.output,version:slot.version};
+    }
 
     // Another slot may have committed while the reducer ran. Merge only this
     // result into the latest archive, never rerun code or cross a slot change.
@@ -327,10 +346,12 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(current.id === slot.id && current.version === slot.version, 409, conflict);
       current.state = result.state;
       current.version++;
-      const state = encodeState(archive, app.snapshot);
       const now = clock();
+      const finished = counting && stock.reconcile(app.id, archive, projections, now);
+      const state = encodeState(archive, app.snapshot);
       check(current.deadline > now, 410, 'This assignment has ended.');
-      if (await store.save(app, state, now)) {
+      if (await store.save(app, state, now, finished)) {
+        if (finished) return {...result,version:current.version,completed:true};
         check(current.deadline > clock(), 410, 'This assignment has ended.');
         return action ? { ...result, version: current.version } : { version: current.version };
       }
