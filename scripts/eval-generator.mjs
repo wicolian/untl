@@ -1537,7 +1537,7 @@ async function run(opts) {
         session: opts.session,
         provider: "nexus",
         promptsFile: opts.prompts || "built-in 24",
-        extraPromptsFile: opts.extraPrompts || "",
+        ...(opts.extraPrompts ? { extraPromptsFile: opts.extraPrompts } : {}),
       },
       startedAt: nowIso(),
       updatedAt: nowIso(),
@@ -1555,7 +1555,7 @@ async function run(opts) {
     viewport: "390x844",
     session: opts.session,
     promptsFile: opts.prompts || "built-in 24",
-    extraPromptsFile: opts.extraPrompts || "",
+    ...(opts.extraPrompts ? { extraPromptsFile: opts.extraPrompts } : {}),
   };
   doc.prompts = prompts.map((p) => ({ id: p.id, group: p.group, prompt: p.prompt }));
 

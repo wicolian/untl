@@ -36,7 +36,7 @@ By default Nexus Auto picks the model. Receipts show source, model, prompt and c
 
 If Nexus returns an app that cannot run, Untl tells it exactly what was wrong and asks once more. Both tries count as one use and the receipt adds them up.
 
-We measure this. On 72 test runs (24 prompts plus 12 unseen ones, normal and hosted), the current instructions made an app that passed every browser check 56 times, against 44 with the old ones. Median time was 3.8 to 4.9 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
+We measure this. On two evaluations of 72 test runs each (24 prompts plus 12 unseen ones, normal and hosted), the current instructions made an app that passed every browser check 52 to 56 times of 72 (72% to 78%), against 44 with the old ones. Median time was 3.8 to 4.9 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
 
 ## How it fits together
 
