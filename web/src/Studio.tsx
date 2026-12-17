@@ -2949,6 +2949,7 @@ type RunProps = {
   back?: () => void;
   refresh?: () => Promise<void>;
   nexusEnabled?: boolean;
+  evidence?: () => void;
   reuse?: (app: AppRun) => void;
   again?: (app: AppRun) => void;
   onUse?: (id: string, again?: boolean) => void;
@@ -2961,6 +2962,7 @@ export function CustomApp({
   back,
   refresh,
   nexusEnabled = false,
+  evidence,
   reuse,
   again,
   onUse,
@@ -3598,6 +3600,12 @@ export function CustomApp({
             </Modal>
           )}
           <div className="studio-controls">
+            {evidence && !guest && !participant && (
+              <button className="studio-tool" onClick={evidence}>
+                <FileText size={15} />
+                Evidence and charges
+              </button>
+            )}
             {finished && app.version > 0 && (
               <button className="studio-tool" onClick={() => showSheets(true)}>
                 <ExternalLink />
