@@ -277,18 +277,31 @@ function Workspace({
     followUp?: boolean;
   }>({ key: 0 });
   const [fetchError, showError] = useState("");
+  const contextVersion = useRef(0);
   const reloadContext = useCallback(async () => {
+    const seq = ++contextVersion.current;
     try {
-      setExtra(await api<WorkspaceData>("/api/context"));
+      const data = await api<WorkspaceData>("/api/context");
+      if (seq !== contextVersion.current) return;
+      setExtra(data);
       showError("");
     } catch (e) {
-      showError(errMsg(e));
+      if (seq === contextVersion.current) showError(errMsg(e));
       throw e;
     }
   }, []);
   useEffect(() => {
     void reloadContext().catch(() => {});
   }, [reloadContext, page]);
+  useEffect(() => {
+    const onFocus = () => {
+      if (document.hidden || assignmentRoute.test(location.hash.slice(1)))
+        return;
+      void reloadContext().catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [reloadContext]);
   function studio(
     seed?: string,
     reuse?: AppRun,
@@ -297,6 +310,7 @@ function Workspace({
     again?: AppRun,
   ) {
     if (!seed) preserve("");
+    if (page === "create") void reloadContext().catch(() => {});
     changeSession((prev) => ({
       key: prev.key + 1,
       seed,
