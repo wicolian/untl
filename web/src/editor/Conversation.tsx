@@ -1,0 +1,259 @@
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { ArrowUp, Check, LoaderCircle, Square } from "lucide-react";
+
+export type Turn = {
+  id: string;
+  // What the person asked for. Missing for versions that came from a button.
+  request?: string;
+  // One short answer: what changed.
+  answer: string;
+  detail?: string;
+  version: number;
+  at: number;
+  // Quiet line: who ran it, which model, seconds, tokens.
+  meta?: string;
+  tag?: string;
+  tagLive?: boolean;
+};
+
+export type Progress = {
+  label: string;
+  steps: { label: string; state: "done" | "now" | "next" }[];
+  seconds: number;
+  onStop?: () => void;
+};
+
+const clock = (ms: number) =>
+  new Date(ms).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+export function Conversation({
+  turns,
+  viewing,
+  latestId,
+  onView,
+  onRestore,
+  restoreDisabled,
+  pending,
+  progress,
+  notes,
+  suggestions,
+  onSuggest,
+  composer,
+  empty,
+}: {
+  turns: Turn[];
+  viewing: string | null;
+  latestId: string | null;
+  onView?: (id: string) => void;
+  onRestore?: (id: string) => void;
+  restoreDisabled?: boolean;
+  // A request that is still being built, shown as the last message.
+  pending?: string;
+  progress?: Progress | null;
+  notes?: ReactNode;
+  suggestions: string[];
+  onSuggest: (text: string) => void;
+  composer: ReactNode;
+  empty?: ReactNode;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const count = turns.length + (pending ? 1 : 0) + (progress ? 1 : 0);
+  useEffect(() => {
+    const el = list.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [count, !!notes]);
+  return (
+    <div className="ed-convo">
+      <div className="ed-log" ref={list} aria-live="polite">
+        {turns.length === 0 && !pending && empty}
+        {turns.map((turn) => {
+          const isViewed =
+            viewing === turn.id || (viewing === null && turn.id === latestId);
+          return (
+            <div className="ed-turn" key={turn.id}>
+              {turn.request && <p className="ed-ask">{turn.request}</p>}
+              <div
+                className={"ed-answer" + (isViewed ? " is-viewed" : "")}
+              >
+                <button
+                  type="button"
+                  className="ed-answer-main"
+                  disabled={!onView}
+                  aria-pressed={isViewed}
+                  onClick={() => onView?.(turn.id)}
+                  title={isViewed ? "In the preview" : "Preview this version"}
+                >
+                  <span className="ed-answer-text">{turn.answer}</span>
+                  {turn.detail && (
+                    <span className="ed-answer-detail">{turn.detail}</span>
+                  )}
+                  <span className="ed-answer-head">
+                    <strong>Version {turn.version}</strong>
+                    <span>{clock(turn.at)}</span>
+                    {turn.tag && (
+                      <span className={"ed-tag" + (turn.tagLive ? " is-live" : "")}>
+                        {turn.tag}
+                      </span>
+                    )}
+                  </span>
+                  {turn.meta && <span className="ed-meta">{turn.meta}</span>}
+                </button>
+                {onRestore && turn.id !== latestId && isViewed && (
+                  <button
+                    type="button"
+                    className="ed-restore"
+                    disabled={restoreDisabled}
+                    onClick={() => onRestore(turn.id)}
+                  >
+                    Restore this version
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        {pending && (
+          <div className="ed-turn">
+            <p className="ed-ask">{pending}</p>
+          </div>
+        )}
+        {progress && (
+          <div className="ed-progress" role="status">
+            <div className="ed-progress-head">
+              <LoaderCircle size={15} className="spin" aria-hidden="true" />
+              <strong>{progress.label}</strong>
+              <span className="ed-seconds" aria-hidden="true">
+                {progress.seconds} s
+              </span>
+              {progress.onStop && (
+                <button
+                  type="button"
+                  className="ed-stop"
+                  onClick={progress.onStop}
+                >
+                  <Square size={12} aria-hidden="true" />
+                  Stop
+                </button>
+              )}
+            </div>
+            <ol>
+              {progress.steps.map((step) => (
+                <li key={step.label} className={"is-" + step.state}>
+                  {step.state === "done" ? (
+                    <Check size={13} aria-hidden="true" />
+                  ) : (
+                    <span className="ed-dot" aria-hidden="true" />
+                  )}
+                  {step.label}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+        {notes}
+      </div>
+      <div className="ed-compose-area">
+        {suggestions.length > 0 && !progress && (
+          <div className="ed-suggest" aria-label="Suggested changes">
+            {suggestions.map((s) => (
+              <button key={s} type="button" onClick={() => onSuggest(s)}>
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+        {composer}
+      </div>
+    </div>
+  );
+}
+
+// One box. Enter sends, Shift+Enter adds a line. The text stays when a change fails.
+export function Composer({
+  value,
+  onChange,
+  onSend,
+  onStop,
+  busy,
+  disabled,
+  placeholder,
+  inputRef,
+  tools,
+  note,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  onStop?: () => void;
+  busy?: boolean;
+  disabled?: boolean;
+  placeholder: string;
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  tools?: ReactNode;
+  note?: ReactNode;
+}) {
+  const box = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(200, el.scrollHeight) + "px";
+  }, [value]);
+  return (
+    <form
+      className="ed-compose"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy && value.trim()) onSend();
+      }}
+    >
+      <textarea
+        ref={(el) => {
+          box.current = el;
+          if (inputRef) inputRef.current = el;
+        }}
+        rows={2}
+        maxLength={4000}
+        aria-label="Ask for a change"
+        placeholder={placeholder}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            if (!busy && value.trim()) onSend();
+          }
+        }}
+      />
+      <div className="ed-compose-tools">
+        {tools}
+        {busy && onStop ? (
+          <button
+            type="button"
+            className="ed-send is-stop"
+            onClick={onStop}
+            aria-label="Stop"
+            title="Stop"
+          >
+            <Square size={13} />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="ed-send"
+            disabled={disabled || busy || !value.trim()}
+            aria-label="Send"
+            title="Send (Enter)"
+          >
+            <ArrowUp size={17} />
+          </button>
+        )}
+      </div>
+      {note && <div className="ed-compose-note">{note}</div>}
+    </form>
+  );
+}

@@ -63,9 +63,9 @@ function slug(title: string) {
   );
 }
 
-type DiffLine = { kind: "same" | "add" | "del"; text: string };
+export type DiffLine = { kind: "same" | "add" | "del"; text: string };
 
-function lineDiff(older: string, newer: string): DiffLine[] {
+export function lineDiff(older: string, newer: string): DiffLine[] {
   const a = older.split("\n");
   const b = newer.split("\n");
   const n = a.length;

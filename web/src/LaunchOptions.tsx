@@ -95,10 +95,13 @@ export function LaunchSites({
   hosted,
   sites,
   onChange,
+  bare,
 }: {
   hosted: boolean;
   sites: string[];
   onChange: (sites: string[]) => void;
+  // Inside a closed section of the Publish panel: no summary of its own.
+  bare?: boolean;
 }) {
   const rows = sites.length ? sites : [""];
   const set = (index: number, value: string) =>
@@ -107,9 +110,16 @@ export function LaunchSites({
     const next = rows.filter((_, i) => i !== index);
     onChange(next.length ? next : [""]);
   };
+  const Box = bare ? "div" : "details";
   return (
-    <details className="lo-sites">
-      <summary>Show it inside another site</summary>
+    <Box className="lo-sites">
+      {bare ? (
+        <p className="studio-note">
+          Sites that may show this app inside their pages.
+        </p>
+      ) : (
+        <summary>Show it inside another site</summary>
+      )}
       {rows.map((value, index) => {
         const bad = value.trim() !== "" && !originFromAddress(value, hosted);
         return (
@@ -150,6 +160,6 @@ export function LaunchSites({
           Add a site
         </button>
       )}
-    </details>
+    </Box>
   );
 }
