@@ -36,7 +36,7 @@ import {
 } from "./appcheck";
 import { VersionPanel } from "./Versions";
 import CodeView from "./CodeView";
-import { fileFromParts, writeAppFile } from "./appFile";
+import { fileFromParts, parseAppFile, writeAppFile, type AppFile, type Assistant } from "./appFile";
 import {
   claimStoredDraft,
   clearStoredDraft,
@@ -771,15 +771,26 @@ export function Studio({
   } | null>(null);
   const saving = useRef<Promise<void> | null>(null);
   const ownerKey = owner || "local";
-  const draftFileOf = (s: Sketch) =>
-    s.file ??
-    fileFromParts({
-      title: s.title,
+  // The fields on screen win. Only the theme and the allowed sites live in the
+  // draft's file alone.
+  const draftFileOf = (s: Sketch, aiLimit = s.aiLimit) => {
+    let file: AppFile | null = null;
+    try {
+      if (s.file) file = parseAppFile(s.file);
+    } catch {
+      // A file that cannot be read adds nothing.
+    }
+    return fileFromParts({
+      title: s.title.trim() || "Untitled app",
       html: s.html,
       server: s.server,
       steps: s.steps,
-      aiLimit: s.aiLimit,
+      aiLimit: aiLimit ?? file?.aiLimit,
+      theme: file?.theme,
+      assistant: (s.assistant as Assistant | undefined) ?? file?.assistant,
+      embed: file?.embed,
     });
+  };
   const saveProjectFile = async (
     file: string,
     message: string,
@@ -1762,7 +1773,12 @@ export function Studio({
         }
       }
       await flushSaves();
-      const file = draft.file ?? draftFileOf(draft);
+      const file = draftFileOf(
+        draft,
+        draft.steps?.length && location.hostname !== "demo.untl.fyi"
+          ? chosenAiLimit
+          : undefined,
+      );
       const project = await ensureProject(file);
       const candidate = {
         retentionDays: context.retentionDays,
@@ -2617,6 +2633,7 @@ export function Studio({
                   server: parsed.server,
                   steps: parsed.steps as StepDef[],
                   aiLimit: parsed.aiLimit,
+                  assistant: parsed.assistant ?? undefined,
                   file: canonical,
                   model: "Code edit",
                   tokens: 0,
@@ -2637,7 +2654,7 @@ export function Studio({
             }}
             check={autoBusy && !viewingOlder}
             onChecked={handleChecked}
-            html={shown.file ?? shown.html}
+            html={shown.file ? draftFileOf({ ...shown, title: "Preview" }) : shown.html}
             scope={snapshot}
             server={hasServer(shown)}
             records={
