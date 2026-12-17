@@ -41,6 +41,7 @@ mod standins;
 mod steps;
 mod summary;
 mod templates;
+mod tools;
 mod voice;
 
 #[tokio::main]

@@ -16,6 +16,8 @@ pub const RECORD_TEXT_MAX: usize = 600;
 pub const ALL_TEXT_MAX: usize = 3000;
 pub const RECORD_OUTPUT_BYTES: usize = 2048;
 pub const ALL_OUTPUT_BYTES: usize = 6144;
+/// A `long` output: reviews and drafts.
+pub const LONG_TEXT_MAX: usize = 6000;
 pub const AI_LIMITS: [i64; 3] = [50, 200, 1000];
 pub const DEFAULT_AI_LIMIT: i64 = 200;
 
@@ -38,6 +40,7 @@ pub enum Spec {
     Text,
     Number,
     Yesno,
+    Long,
     Enum(Vec<String>),
 }
 
@@ -50,6 +53,8 @@ pub struct Step {
     pub instruction: String,
     pub input: Vec<String>,
     pub output: BTreeMap<String, Spec>,
+    /// Read tools run on the server just before the model call.
+    pub uses: Vec<crate::tools::Use>,
 }
 
 impl Step {
@@ -62,10 +67,14 @@ impl Step {
             .iter()
             .map(|(k, v)| (k.clone(), spec_to_value(v)))
             .collect();
-        json!({
+        let mut value = json!({
             "name": self.name, "label": self.label, "kind": self.kind, "auto": self.auto,
             "instruction": self.instruction, "input": self.input, "output": output,
-        })
+        });
+        if !self.uses.is_empty() {
+            value["use"] = Value::Array(self.uses.iter().map(crate::tools::Use::to_value).collect());
+        }
+        value
     }
 }
 
@@ -74,6 +83,7 @@ fn spec_from(value: &Value) -> Option<Spec> {
         Value::String(s) if s == "text" => Some(Spec::Text),
         Value::String(s) if s == "number" => Some(Spec::Number),
         Value::String(s) if s == "yesno" => Some(Spec::Yesno),
+        Value::String(s) if s == "long" => Some(Spec::Long),
         Value::Array(items) => {
             if items.is_empty() || items.len() > 12 {
                 return None;
@@ -100,6 +110,7 @@ fn spec_to_value(spec: &Spec) -> Value {
         Spec::Text => json!("text"),
         Spec::Number => json!("number"),
         Spec::Yesno => json!("yesno"),
+        Spec::Long => json!("long"),
         Spec::Enum(values) => json!(values),
     }
 }
@@ -133,7 +144,7 @@ pub fn parse_optional(value: Option<&Value>) -> Outcome<Vec<Step>> {
         for key in obj.keys() {
             if !matches!(
                 key.as_str(),
-                "name" | "label" | "kind" | "auto" | "instruction" | "input" | "output"
+                "name" | "label" | "kind" | "auto" | "instruction" | "input" | "output" | "use"
             ) {
                 return Err(bad("An AI step has an unknown field."));
             }
@@ -211,8 +222,14 @@ pub fn parse_optional(value: Option<&Value>) -> Outcome<Vec<Step>> {
                 return Err(bad("Output field names must be lowercase letters, digits or underscores."));
             }
             let spec = spec_from(value)
-                .ok_or_else(|| bad("An output type must be text, number, yesno or a list of options."))?;
+                .ok_or_else(|| bad("An output type must be text, long, number, yesno or a list of options."))?;
             output.insert(key.clone(), spec);
+        }
+        let earlier: Vec<(String, BTreeMap<String, Spec>)> =
+            steps.iter().map(|s| (s.name.clone(), s.output.clone())).collect();
+        let uses = crate::tools::parse_uses(obj.get("use"), &earlier)?;
+        if !uses.is_empty() && kind != "record" {
+            return Err(bad("Only a record step can use tools."));
         }
         steps.push(Step {
             name,
@@ -222,6 +239,7 @@ pub fn parse_optional(value: Option<&Value>) -> Outcome<Vec<Step>> {
             instruction,
             input,
             output,
+            uses,
         });
     }
     Ok(steps)
@@ -343,6 +361,7 @@ pub fn all_input(step: &Step, records: &[(Value, Value)]) -> (Value, usize, bool
 fn spec_words(spec: &Spec) -> String {
     match spec {
         Spec::Text => "text".into(),
+        Spec::Long => format!("text up to {LONG_TEXT_MAX} characters, markdown allowed"),
         Spec::Number => "number".into(),
         Spec::Yesno => "true or false".into(),
         Spec::Enum(values) => format!(
@@ -435,6 +454,10 @@ fn validate_output(step: &Step, reply: &Value, all: bool) -> Result<Value, &'sta
                 let max = if all { ALL_TEXT_MAX } else { RECORD_TEXT_MAX };
                 Value::String(s.chars().take(max).collect())
             }
+            Spec::Long => {
+                let s = value.as_str().ok_or("a text field was not text")?;
+                Value::String(s.chars().take(LONG_TEXT_MAX).collect())
+            }
             Spec::Number => match value {
                 Value::Number(n) if n.as_f64().is_some_and(|v| v.is_finite()) => value.clone(),
                 _ => return Err("a number field was not a finite number"),
@@ -457,11 +480,12 @@ fn validate_output(step: &Step, reply: &Value, all: bool) -> Result<Value, &'sta
         };
         out.insert(name.clone(), checked);
     }
+    let longs = step.output.values().filter(|s| matches!(s, Spec::Long)).count();
     let cap = if all {
         ALL_OUTPUT_BYTES
     } else {
         RECORD_OUTPUT_BYTES
-    };
+    } + longs * LONG_TEXT_MAX * 2;
     // Shrink text fields from the longest until the total fits the byte cap.
     loop {
         let size = serde_json::to_string(&Value::Object(out.clone()))

@@ -1,5 +1,5 @@
 import { parseAppFile } from "./appFile";
-export type StepOutputType = "text" | "number" | "yesno" | string[];
+export type StepOutputType = "text" | "long" | "number" | "yesno" | string[];
 
 export type StepDef = {
   name: string;
@@ -9,6 +9,8 @@ export type StepDef = {
   instruction: string;
   input: string[];
   output: Record<string, StepOutputType>;
+  /** Read tools the server runs just before the model call. */
+  use?: { tool: string; with: Record<string, string> }[];
 };
 
 export type RecordAi = {
@@ -82,6 +84,7 @@ export function cleanSteps(value: unknown): StepDef[] {
     )) {
       if (
         type === "text" ||
+        type === "long" ||
         type === "number" ||
         type === "yesno" ||
         (Array.isArray(type) && type.every((v) => typeof v === "string"))
@@ -101,6 +104,9 @@ export function cleanSteps(value: unknown): StepDef[] {
       instruction: typeof item.instruction === "string" ? item.instruction : "",
       input: item.input as string[],
       output,
+      ...(Array.isArray(item.use) && item.use.length
+        ? { use: item.use as StepDef["use"] }
+        : {}),
     });
   }
   return out;
@@ -127,6 +133,7 @@ export function extractSteps(html: string): StepDef[] {
 
 export function outputLabel(type: StepOutputType): string {
   if (type === "text") return "text";
+  if (type === "long") return "long text";
   if (type === "number") return "number";
   if (type === "yesno") return "yes or no";
   return "one of: " + type.join(", ");

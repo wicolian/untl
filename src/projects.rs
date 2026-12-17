@@ -310,6 +310,7 @@ fn starter(title: &str) -> String {
         theme: None,
         assistant: None,
         embed: None,
+        ..Default::default()
     })
 }
 
@@ -691,6 +692,7 @@ async fn app_project(
             theme,
             assistant,
             embed,
+            ..Default::default()
         };
         let file = appfile::write(&parts);
         let (project_id, version) =

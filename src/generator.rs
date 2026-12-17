@@ -629,6 +629,7 @@ fn app_file(
         theme,
         assistant: None,
         embed: None,
+        ..Default::default()
     })
 }
 

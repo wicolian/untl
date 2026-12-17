@@ -329,6 +329,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
             theme: None,
             assistant: parsed_assistant.clone(),
             embed: parsed_embed.clone(),
+            ..Default::default()
         };
         canonical_file = Some(crate::appfile::write(&parts));
     }
