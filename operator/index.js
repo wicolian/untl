@@ -1296,9 +1296,15 @@ async function route(event) {
     scope = (await get("link:" + hash(guest[1])))?.scope.S;
     if (!scope?.startsWith(prefix)) return error(410, "This link has closed.");
   } else {
-    if (!valid(session)) return error(401, "Sign in to continue.");
+    // A GitHub install started on github.com comes back with no Untl session:
+    // send the person to Studio with a plain message, not a JSON error.
+    const signin = () => githubReturn
+      ? { statusCode: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+          body: '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/?github=signin"><title>GitHub</title><a href="/?github=signin">Back to Untl</a>' }
+      : error(401, "Sign in to continue.");
+    if (!valid(session)) return signin();
     scope = (await get("sid:" + hash(session)))?.scope.S;
-    if (!scope?.startsWith(prefix)) return error(401, "Sign in to continue.");
+    if (!scope?.startsWith(prefix)) return signin();
   }
   const build = builds.ROUTE.exec(route);
   if (build && !guest && !agent && !product) {
