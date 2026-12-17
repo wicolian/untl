@@ -135,6 +135,7 @@ import { PublishPanel } from "./editor/PublishPanel";
 import { HistoryView } from "./editor/HistoryView";
 import { LiveEditor } from "./editor/LiveEditor";
 import { useSkillActions } from "./editor/skill";
+import { useCodeGuard } from "./editor/codeGuard";
 import { suggestFor } from "./editor/suggest";
 import { describeChanges } from "./versions";
 import { copyText, hasServer, markPublished } from "./editor/files";
@@ -1751,6 +1752,7 @@ export function Studio({
   // The editor opens as soon as the first build starts and stays for the draft.
   const editorOpen = isEditorOpen(draft, buildRun);
   const skill = useSkillActions(draft, refresh);
+  const codeGuard = useCodeGuard();
   useEffect(() => {
     if (tab !== "history" || !projectId) return;
     let live = true;
@@ -1894,6 +1896,7 @@ export function Studio({
     [draftVersions],
   );
   const phoneTab = (id: ViewTab) => () => {
+    if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
     setTab(id);
     bumpApp((n) => n + 1);
   };
@@ -1991,6 +1994,7 @@ export function Studio({
     <EditorShell
       label="App editor"
       back={() => {
+        if (tab === "code" && !codeGuard.leave()) return;
         location.hash = "apps";
       }}
       backLabel="All apps"
@@ -2012,6 +2016,7 @@ export function Studio({
       tabs={[{ id: "preview" }, { id: "code" }, { id: "history" }]}
       tab={tab}
       onTab={(t) => {
+        if (tab === "code" && t !== "code" && !codeGuard.leave()) return;
         setTab(t);
         if (t !== "preview") setViewing(null);
       }}
@@ -2460,6 +2465,8 @@ export function Studio({
           }}
           onApply={applyFile}
           onClose={() => setTab("preview")}
+          bare
+          onDirty={codeGuard.onDirty}
         />
       ) : tab === "history" && draft ? (
         <HistoryView

@@ -14,6 +14,7 @@ import { useResultDownload } from "../useResultDownload";
 import type { AppQuestionNote, AppRun, AppSummaryNote } from "../v2types";
 import { Delivery } from "./Delivery";
 import { download } from "./files";
+import { StateTables } from "./StateTables";
 
 type Request = typeof api;
 
@@ -139,7 +140,7 @@ export function LiveRecords({
                 ? plural(saves, "save")
                 : finished
                   ? "The app closed without any saved changes."
-                  : "Nothing saved yet. Answers people save appear here."}
+                  : "Answers people save appear here."}
           </p>
         </div>
         <div className="ed-records-tools">
@@ -203,6 +204,9 @@ export function LiveRecords({
           aiLimit={app.aiLimit}
           appTitle={app.title}
         />
+      )}
+      {!ownerRecords && !(app.accessPlan && Array.isArray(app.state.inventory)) && (
+        <StateTables tables={tables} names={tableNames} />
       )}
       {empty && !finished && (
         <div className="ed-empty">

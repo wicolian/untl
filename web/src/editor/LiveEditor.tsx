@@ -43,6 +43,7 @@ import { Modal } from "./Modal";
 import { MoreMenu, type MenuItem } from "./MoreMenu";
 import { SharePanel } from "./SharePanel";
 import { useSkillActions } from "./skill";
+import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
 
@@ -177,6 +178,7 @@ export function LiveEditor({
   const [done, setDone] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   const skill = useSkillActions(app, refresh);
+  const codeGuard = useCodeGuard();
 
   useEffect(() => setTitle(app.title), [app.title]);
   useEffect(() => {
@@ -503,7 +505,10 @@ export function LiveEditor({
       }
     : null;
 
-  const records = !finished && !assigned && !ownerRecords && tables.length === 0 && !app.summary && !app.questions?.length
+  // An app with a server action keeps records even before the first one.
+  const keeps =
+    !!(app.server || app.serverEnabled) || /\buntl\.save\b/.test(app.html || "");
+  const records = !finished && !assigned && !keeps && !ownerRecords && tables.length === 0 && !app.summary && !app.questions?.length
     ? null
     : ownerRecords
       ? ownerRecords.records.length
@@ -528,6 +533,7 @@ export function LiveEditor({
     : `Ends ${endsLine(app.deadline)}.${serverApp ? " Its server action decides what is saved." : ""}${verified}`;
 
   const phoneTab = (id: ViewTab) => () => {
+    if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
     setTab(id);
     bumpApp((n) => n + 1);
   };
@@ -782,6 +788,8 @@ export function LiveEditor({
             setTab("preview");
             void loadVersions(project);
           }}
+          bare
+          onDirty={codeGuard.onDirty}
         />
       );
   else if (showingOther && previewParsed) {
@@ -827,7 +835,10 @@ export function LiveEditor({
     <>
       <EditorShell
         label="App editor"
-        back={() => back?.()}
+        back={() => {
+          if (tab === "code" && !codeGuard.leave()) return;
+          back?.();
+        }}
         backLabel="All apps"
         title={title}
         onTitle={canChange ? setTitle : undefined}
@@ -838,6 +849,7 @@ export function LiveEditor({
         tabs={tabs}
         tab={tab}
         onTab={(t) => {
+          if (tab === "code" && t !== "code" && !codeGuard.leave()) return;
           setTab(t);
           if (t === "preview") setPreviewN(null);
         }}
@@ -885,7 +897,9 @@ export function LiveEditor({
                 )}
                 {message && !done && (
                   <p className="ed-note" role="status">
-                    {message}
+                    {message === "Saved"
+                      ? "Saved from the preview. It is a real record in Records."
+                      : message}
                   </p>
                 )}
               </>
