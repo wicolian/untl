@@ -32,6 +32,9 @@ pub struct Receipt {
     pub kind: String,
     pub requested: String,
     pub model: String,
+    /// Earlier replies included in this receipt, in order. No prompt or output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prior_models: Vec<String>,
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
     pub tokens: u64,
@@ -87,6 +90,7 @@ pub fn make(
         requested: requested.to_string(),
         ultrafast: ultrafast(&model),
         model,
+        prior_models: Vec::new(),
         prompt_tokens,
         completion_tokens,
         tokens,
@@ -285,6 +289,7 @@ mod tests {
                     provider: "nexus".into(),
                     kind: "app".into(),
                     requested: "auto".into(),
+                    prior_models: Vec::new(),
                     model: if i % 2 == 0 {
                         "model-a-ultrafast".into()
                     } else {

@@ -23,6 +23,10 @@ export function formatCost(cost: number) {
   return `$${whole}.${trimmed}`;
 }
 
+export function receiptModel(source: string, model: string) {
+  return source === "nexus" && model === "auto" ? "Unknown model" : model;
+}
+
 export function receiptLine(r: Receipt) {
   const head =
     r.source === "nexus"
@@ -31,5 +35,9 @@ export function receiptLine(r: Receipt) {
         ? `Your ${providerLabel(r.provider)} key`
         : `Operator ${providerLabel(r.provider)} key`;
   const cost = r.costUsd != null ? ` · ${formatCost(r.costUsd)}` : "";
-  return `${head} → ${r.model} · ${r.tokens.toLocaleString("en-US")} tokens · ${(r.ms / 1000).toFixed(1)} s${cost}`;
+  const replies = r.priorModels?.length
+    ? ` · ${r.priorModels.length + 1} replies`
+    : "";
+  const unit = replies ? "reported tokens" : "tokens";
+  return `${head} → ${receiptModel(r.source, r.model)}${replies} · ${r.tokens.toLocaleString("en-US")} ${unit} · ${(r.ms / 1000).toFixed(1)} s${cost}`;
 }
