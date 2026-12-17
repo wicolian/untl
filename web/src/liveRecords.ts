@@ -89,7 +89,16 @@ export class RecordsController {
       this.push();
       return;
     }
-    void this.refresh();
+    // Apps with steps fetch at once. An app with no steps fetches only if it
+    // touches untl.records, so old apps make no extra requests.
+    if (this.steps.length > 0) void this.refresh();
+  }
+
+  markUsed() {
+    this.used = true;
+    if (this.cfg.mode !== "live") return;
+    if (!this.loaded) void this.refresh();
+    else this.schedule();
   }
 
   stop() {
@@ -306,7 +315,8 @@ export class RecordsController {
   private schedule(immediate = false) {
     if (this.closed || this.cfg.mode !== "live") return;
     if (this.timer !== undefined) window.clearTimeout(this.timer);
-    if (!this.used && this.steps.length === 0 && this.count === 0) return;
+    if (this.loaded && !this.used && this.steps.length === 0 && this.count === 0)
+      return;
     const base = immediate
       ? 50
       : typeof document !== "undefined" && document.hidden
@@ -364,8 +374,12 @@ export class RecordsController {
         this.push();
       }
     } catch {
-      // A server without records, or a closed link, simply stops polling.
-      if (!this.loaded && this.used) return;
+      // Retry while a page is using records and has not loaded once yet.
+      if (!this.loaded && this.used) {
+        this.polling = false;
+        this.schedule();
+        return;
+      }
     } finally {
       this.polling = false;
     }
@@ -433,9 +447,11 @@ export class RecordsController {
         this.request()<{ record: LiveRecord }>(this.stepPath(), { step, id: rid }),
       );
       if (this.closed) return;
+      this.mutation++;
       this.applyRecord(reply.record);
       this.push();
       this.reply(id, { record: reply.record });
+      this.schedule(true);
     } catch (error) {
       this.reply(id, { error: plainError(error) });
     }
@@ -447,11 +463,13 @@ export class RecordsController {
         this.request()<{ report: StepReport }>(this.stepPath(), { step }),
       );
       if (this.closed) return;
+      this.mutation++;
       if (reply.report) {
         this.reports = { ...this.reports, [step]: reply.report };
         this.push();
       }
       this.reply(id, { report: reply.report });
+      this.schedule(true);
     } catch (error) {
       this.reply(id, { error: plainError(error) });
     }

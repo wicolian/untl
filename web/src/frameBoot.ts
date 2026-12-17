@@ -39,10 +39,12 @@ export function documentFor(
  const recCall=req=>new Promise((resolve,reject)=>{
   const id='rec'+(++recSeq); recPending.set(id,{resolve,reject});
   post(Object.assign({id:id,kind:'records'},req));
-  later(()=>{if(recPending.delete(id))reject(untlError('The server did not answer. Try again.'))},30000);
+  later(()=>{if(recPending.delete(id))reject(untlError('The server did not answer. Try again.'))},300000);
  });
  const recUpdate=m=>{recAll=freeze(Array.isArray(m.records)?m.records:[]);recReports=freeze(m.reports&&typeof m.reports==='object'?m.reports:{});recAi=freeze({used:Number(m.ai&&m.ai.used)||0,limit:Number(m.ai&&m.ai.limit)||0,available:!(m.ai&&m.ai.available===false)});recLoaded=true;recResolve(recAll);recNotify()};
- const recordsApi=recordsOn?{get all(){return recAll},onChange(fn){if(typeof fn!=='function')throw untlError('onChange needs a function.');recListeners.push(fn);if(recLoaded)later(()=>{try{fn(recAll)}catch(e){later(()=>{throw e},0)}},0);return()=>{const i=recListeners.indexOf(fn);if(i>=0)recListeners.splice(i,1)}},ready:recReady,add(fields){if(!fields||typeof fields!=='object'||Array.isArray(fields))return Promise.reject(untlError('Add takes the record fields as a plain object.'));return recCall({op:'add',fields:fields})},update(id,fields){if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record to update.'));if(!fields||typeof fields!=='object'||Array.isArray(fields))return Promise.reject(untlError('Update takes the changed fields as a plain object.'));return recCall({op:'update',rid:id,fields:fields})},run(step,id){if(typeof step!=='string'||!step)return Promise.reject(untlError('Name the step to run.'));if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record to run this step on.'));return recCall({op:'run',step:step,rid:id})},report(step){if(typeof step!=='string'||!step)return Promise.reject(untlError('Name the step to run.'));return recCall({op:'report',step:step})},get reports(){return recReports},get ai(){return recAi}}:undefined;
+ let recTouched=false;
+ const touchRecords=()=>{if(recordsOn&&!recTouched){recTouched=true;post({kind:'records',op:'use'})}};
+ const recordsApi=recordsOn?{get all(){touchRecords();return recAll},onChange(fn){if(typeof fn!=='function')throw untlError('onChange needs a function.');recListeners.push(fn);if(recLoaded)later(()=>{try{fn(recAll)}catch(e){later(()=>{throw e},0)}},0);return()=>{const i=recListeners.indexOf(fn);if(i>=0)recListeners.splice(i,1)}},ready:recReady,add(fields){if(!fields||typeof fields!=='object'||Array.isArray(fields))return Promise.reject(untlError('Add takes the record fields as a plain object.'));return recCall({op:'add',fields:fields})},update(id,fields){if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record to update.'));if(!fields||typeof fields!=='object'||Array.isArray(fields))return Promise.reject(untlError('Update takes the changed fields as a plain object.'));return recCall({op:'update',rid:id,fields:fields})},run(step,id){if(typeof step!=='string'||!step)return Promise.reject(untlError('Name the step to run.'));if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record to run this step on.'));return recCall({op:'run',step:step,rid:id})},report(step){if(typeof step!=='string'||!step)return Promise.reject(untlError('Name the step to run.'));return recCall({op:'report',step:step})},get reports(){return recReports},get ai(){return recAi}}:undefined;
  port.onmessage=({data:m})=>{
  if(m&&m.push==='records'){recUpdate(m);return}
  if(m&&m.kind==='records'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.report!==undefined?m.report:m.record));return}
@@ -66,7 +68,8 @@ export function documentFor(
  if(server)startupWrite();
  send('run',bytes,{resolve,reject,run:true});
  });
- Object.defineProperty(window,'untl',{value:Object.freeze(Object.assign({data:freeze(data),links:freeze(links),get state(){return current},server,save,run},recordsApi?{records:Object.freeze(recordsApi)}:{}))});
+ const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;
+ Object.defineProperty(window,'untl',{value:Object.freeze(Object.assign({data:freeze(data),links:freeze(links),get state(){return current},server,save,run},recordsApi?{get records(){touchRecords();return recordsObject}}:{}))});
  const clip=(v,n)=>{let s='';try{s=string(v==null?'':v)}catch{s=''}return from(s).slice(0,n).join('')};
  let failed=null, sent=false, interacted=false;
  const started=Date.now();

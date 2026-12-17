@@ -56,21 +56,61 @@ export const MAX_RECORD_FIELDS = 40;
 // so the parent can read it for the preview, the launch panel and guest pages.
 const STEPS_TAG = /<script[^>]*id=["']untl-steps["'][^>]*>([\s\S]*?)<\/script>/i;
 
+export function cleanSteps(value: unknown): StepDef[] {
+  if (!Array.isArray(value)) return [];
+  const out: StepDef[] = [];
+  for (const step of value) {
+    if (!step || typeof step !== "object") continue;
+    const item = step as Record<string, unknown>;
+    if (
+      typeof item.name !== "string" ||
+      typeof item.label !== "string" ||
+      (item.kind !== "record" && item.kind !== "all") ||
+      !Array.isArray(item.input) ||
+      !item.input.every((name) => typeof name === "string") ||
+      !item.output ||
+      typeof item.output !== "object" ||
+      Array.isArray(item.output)
+    ) {
+      continue;
+    }
+    const output: Record<string, StepOutputType> = {};
+    let ok = true;
+    for (const [key, type] of Object.entries(
+      item.output as Record<string, unknown>,
+    )) {
+      if (
+        type === "text" ||
+        type === "number" ||
+        type === "yesno" ||
+        (Array.isArray(type) && type.every((v) => typeof v === "string"))
+      ) {
+        output[key] = type as StepOutputType;
+      } else {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok || Object.keys(output).length === 0) continue;
+    out.push({
+      name: item.name,
+      label: item.label,
+      kind: item.kind,
+      auto: item.auto === true,
+      instruction: typeof item.instruction === "string" ? item.instruction : "",
+      input: item.input as string[],
+      output,
+    });
+  }
+  return out;
+}
+
 export function extractSteps(html: string): StepDef[] {
   if (!html || html.indexOf("untl-steps") < 0) return [];
   const match = html.match(STEPS_TAG);
   if (!match) return [];
   try {
-    const parsed = JSON.parse(match[1]);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (step): step is StepDef =>
-        !!step &&
-        typeof step === "object" &&
-        typeof step.name === "string" &&
-        typeof step.label === "string" &&
-        (step.kind === "record" || step.kind === "all"),
-    );
+    return cleanSteps(JSON.parse(match[1]));
   } catch {
     return [];
   }

@@ -144,10 +144,10 @@ function DocumentFrame({
           controller &&
           m &&
           typeof m === "object" &&
-          m.kind === "records" &&
-          typeof m.id === "string"
+          m.kind === "records"
         ) {
-          controller.handle(m);
+          if (m.op === "use" && m.id === undefined) controller.markUsed();
+          else if (typeof m.id === "string") controller.handle(m);
           return;
         }
         if (m && typeof m === "object" && "check" in m) {
@@ -255,7 +255,7 @@ function DocumentFrame({
       <iframe
         title="Generated app"
         ref={el}
-        sandbox="allow-scripts allow-forms"
+        sandbox="allow-scripts allow-forms allow-downloads"
         referrerPolicy="no-referrer"
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
       />

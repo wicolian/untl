@@ -119,7 +119,7 @@ import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
 import { readyMade } from "./skills/readyMade";
 import { aiApps } from "./skills/aiApps";
-import { extractSteps, outputLabel, type StepDef } from "./liveTypes";
+import { cleanSteps, extractSteps, outputLabel, type StepDef } from "./liveTypes";
 import {
   RecordsPanel,
   loadOwnerRecords,
@@ -805,7 +805,8 @@ export function Studio({
   const [error, fail] = useState(""),
     [limit, setLimit] = useState(""),
     [busy, work] = useState("");
-  const [aiLimit, setAiLimit] = useState(200);
+  const [aiLimit, setAiLimit] = useState<number | null>(null);
+  const chosenAiLimit = aiLimit ?? draft?.aiLimit ?? 200;
   const [deadline, until] = useState(() =>
     local(
       Date.now() +
@@ -1098,6 +1099,7 @@ export function Studio({
   }
   function start(s: Sketch, label = "Draft", keepPrevious = true) {
     stopAuto();
+    setAiLimit(null);
     const id = newVersionId();
     remember(keepPrevious ? draft : null);
     reuseUntouched.current = false;
@@ -1619,7 +1621,7 @@ export function Studio({
               steps: draft.steps,
               ...(location.hostname === "demo.untl.fyi"
                 ? {}
-                : { aiLimit }),
+                : { aiLimit: chosenAiLimit }),
             }
           : {}),
         deadline: +new Date(deadline),
@@ -2084,8 +2086,8 @@ export function Studio({
                             title: saved.title,
                             html: saved.html,
                             server: checkServer(saved.server),
-                            ...(saved.steps?.length
-                              ? { steps: saved.steps }
+                            ...(cleanSteps(saved.steps).length
+                              ? { steps: cleanSteps(saved.steps) }
                               : {}),
                             ...(saved.aiLimit ? { aiLimit: saved.aiLimit } : {}),
                             model: "Saved skill",
@@ -2831,7 +2833,7 @@ export function Studio({
                       <button
                         key={n}
                         type="button"
-                        aria-pressed={aiLimit === n}
+                        aria-pressed={chosenAiLimit === n}
                         onClick={() => setAiLimit(n)}
                       >
                         {n.toLocaleString()}
@@ -3076,8 +3078,8 @@ export function Studio({
                       title: clipUnits(input.title, 100),
                       html: input.html.trim(),
                       server,
-                      ...(Array.isArray(input.steps) && input.steps.length
-                        ? { steps: input.steps }
+                      ...(cleanSteps(input.steps).length
+                        ? { steps: cleanSteps(input.steps) }
                         : {}),
                       ...(typeof input.aiLimit === "number"
                         ? { aiLimit: input.aiLimit }
@@ -3191,24 +3193,34 @@ export function CustomApp({
     void load();
   }, [load]);
   useEffect(() => {
-    if (!app || guest || app.accessPlan) {
+    if (!app || guest || app.accessPlan || !previewSteps(app).length) {
       setOwnerRecords(null);
       return;
     }
     let done = false;
+    let timer: number | undefined;
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
     const fetchRecords = () =>
       loadOwnerRecords(app.id, request)
         .then((data) => {
-          if (!done) setOwnerRecords(hasRecords(data) ? data : null);
+          if (done) return;
+          const present = hasRecords(data);
+          setOwnerRecords(present ? data : null);
+          if (!present || app.closedAt) stop();
+          else if (timer === undefined)
+            timer = window.setInterval(fetchRecords, 3000);
         })
         .catch(() => {});
     void fetchRecords();
-    const timer = app.closedAt ? undefined : window.setInterval(fetchRecords, 3000);
     return () => {
       done = true;
-      if (timer !== undefined) window.clearInterval(timer);
+      stop();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app?.id, app?.version, app?.closedAt, app?.accessPlan, guest, request]);
   const finished = !!app?.closedAt;
   useEffect(() => {

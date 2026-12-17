@@ -226,10 +226,48 @@ function val(id){var e=document.getElementById(id);return e?e.value:''}
 function byId(id){for(var i=0;i<records.length;i++){if(records[i].id===id)return records[i]}return null}
 function aiEntry(r,step){return r.ai&&r.ai[step]?r.ai[step]:null}
 function aiOut(r,step){var e=aiEntry(r,step);return e&&e.status==='done'&&e.output?e.output:null}
-function eff(r,field){var v=r.fields[field];if(v!==undefined&&v!==null&&v!=='')return v;var out=aiOut(r,'triage');return out&&out[field]!==undefined?out[field]:''}
-function hasHuman(r,field){var v=r.fields[field];return v!==undefined&&v!==null&&v!==''}
+function hasHuman(r,field){return Object.prototype.hasOwnProperty.call(r.fields||{},field)}
+function eff(r,field){if(hasHuman(r,field)){var v=r.fields[field];return v==null?'':v}var out=aiOut(r,'triage');return out&&out[field]!==undefined?out[field]:''}
 function timeText(ms){try{return new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return ''}}
 function options(list,current){var h='';for(var i=0;i<list.length;i++){var o=list[i];h+='<option value="'+esc(o)+'"'+(String(current)===String(o)?' selected':'')+'>'+esc(o)+'</option>'}return h}
+var drafts={}, openMap={};
+function fieldKey(e){
+ if(!e||!e.getAttribute)return '';
+ var id=e.getAttribute('data-id')||'';
+ if(e.hasAttribute('data-reply-input'))return 'reply|'+id;
+ if(e.hasAttribute('data-edit'))return 'edit|'+id+'|'+e.getAttribute('data-edit');
+ if(e.hasAttribute('data-score-name'))return 'name|'+id;
+ if(e.hasAttribute('data-score-value'))return 'value|'+id;
+ return '';
+}
+function fieldSelector(e){
+ var id=e.getAttribute('data-id')||'';
+ if(e.hasAttribute('data-reply-input'))return '[data-reply-input][data-id="'+id+'"]';
+ if(e.hasAttribute('data-edit'))return '[data-edit="'+e.getAttribute('data-edit')+'"][data-id="'+id+'"]';
+ if(e.hasAttribute('data-score-name'))return '[data-score-name][data-id="'+id+'"]';
+ if(e.hasAttribute('data-score-value'))return '[data-score-value][data-id="'+id+'"]';
+ return '';
+}
+function setHtml(el,html){
+ var active=document.activeElement, sel='', s=null, e2=null;
+ if(active&&el.contains(active)){sel=fieldSelector(active);if(sel&&typeof active.selectionStart==='number'){s=active.selectionStart;e2=active.selectionEnd}}
+ el.innerHTML=html;
+ var els=el.querySelectorAll('input,textarea,select');
+ for(var i=0;i<els.length;i++){
+  var k=fieldKey(els[i]);
+  if(k&&Object.prototype.hasOwnProperty.call(drafts,k)){els[i].value=drafts[k]}
+ }
+ var dets=el.querySelectorAll('details[data-rid]');
+ for(var j=0;j<dets.length;j++){
+  var rid=dets[j].getAttribute('data-rid');
+  if(openMap[rid])dets[j].open=true;
+ }
+ if(sel){var n=el.querySelector(sel);if(n){n.focus();if(s!==null&&n.setSelectionRange){try{n.setSelectionRange(s,e2)}catch(_){}}}}
+}
+document.addEventListener('input',function(ev){var k=fieldKey(ev.target);if(k)drafts[k]=ev.target.value;},true);
+document.addEventListener('change',function(ev){var k=fieldKey(ev.target);if(k)drafts[k]=ev.target.value;},true);
+document.addEventListener('toggle',function(ev){var t=ev.target;if(t&&t.tagName==='DETAILS'&&t.getAttribute('data-rid'))openMap[t.getAttribute('data-rid')]=t.open;},true);
+
 
 function render(){
  var untriaged=0;
@@ -329,7 +367,7 @@ function cardHtml(r){
  html+='<label class="field">Status<select data-edit="status" data-id="'+esc(r.id)+'">'+options(['open','going','done'],r.fields.status||'open')+'</select></label>';
  html+='<label class="field">Volunteer<input type="text" maxlength="60" data-edit="volunteer" data-id="'+esc(r.id)+'" value="'+esc(r.fields.volunteer||'')+'" placeholder="Assign a name"></label>';
  html+='</div>';
- html+='<details><summary>Edit triage fields</summary><div class="edit-grid">';
+ html+='<details data-rid="'+esc(r.id)+'"><summary>Edit triage fields</summary><div class="edit-grid">';
  html+='<label class="field">Language<select data-edit="language" data-id="'+esc(r.id)+'"><option value="">Not set</option>'+options(['Tamil','Hindi','Malayalam','English','Other'],hasHuman(r,'language')?r.fields.language:(out?out.language:''))+'</select></label>';
  html+='<label class="field">Need<select data-edit="need" data-id="'+esc(r.id)+'"><option value="">Not set</option>'+options(${JSON.stringify(NEEDS)},hasHuman(r,'need')?r.fields.need:(out?out.need:''))+'</select></label>';
  html+='<label class="field">Urgency<select data-edit="urgency" data-id="'+esc(r.id)+'"><option value="">Not set</option>'+options(['now','today','soon'],hasHuman(r,'urgency')?r.fields.urgency:(out?out.urgency:''))+'</select></label>';
@@ -345,7 +383,7 @@ function cardHtml(r){
 
 function renderBoard(){
  if(records.length===0){
-  root.innerHTML='<div class="empty"><p style="margin:0 0 4px"><strong>No requests yet.</strong></p><p style="margin:0">Send one with the form above, or add practice data to try the board.</p></div>';
+  setHtml(root,'<div class="empty"><p style="margin:0 0 4px"><strong>No requests yet.</strong></p><p style="margin:0">Send one with the form above, or add practice data to try the board.</p></div>');
   return;
  }
  var list=filtered();
@@ -366,7 +404,7 @@ function renderBoard(){
  }
  html+='</div>';
  if(list.length===0)html+='<p class="small muted" style="margin-top:10px">No requests match these filters.</p>';
- root.innerHTML=html;
+ setHtml(root,html);
 }
 
 function setFormMsg(text){formText=text;formMsgEl.textContent=text}
@@ -376,7 +414,7 @@ function saveEdit(id,field,value){
  var v=value;
  if(field==='people'){if(value===''){v=''}else{v=Number(value);if(!isFinite(v)||v<0)return}}
  var patch={};patch[field]=v;
- R.update(id,patch).then(function(){setFormMsg('Saved')}).catch(function(e){setFormMsg('Could not save: '+e.message)});
+ R.update(id,patch).then(function(){delete drafts['edit|'+id+'|'+field];setFormMsg('Saved')}).catch(function(e){setFormMsg('Could not save: '+e.message)});
 }
 
 async function addPractice(){
@@ -668,10 +706,48 @@ function val(id){var e=document.getElementById(id);return e?e.value:''}
 function byId(id){for(var i=0;i<records.length;i++){if(records[i].id===id)return records[i]}return null}
 function aiEntry(r,step){return r.ai&&r.ai[step]?r.ai[step]:null}
 function aiOut(r,step){var e=aiEntry(r,step);return e&&e.status==='done'&&e.output?e.output:null}
-function fieldValue(r,field){var v=r.fields[field];if(v!==undefined&&v!==null&&v!=='')return v;var out=aiOut(r,'extract');return out&&out[field]!==undefined?out[field]:''}
-function hasHuman(r,field){var v=r.fields[field];return v!==undefined&&v!==null&&v!==''}
+function hasHuman(r,field){return Object.prototype.hasOwnProperty.call(r.fields||{},field)}
+function fieldValue(r,field){if(hasHuman(r,field)){var v=r.fields[field];return v==null?'':v}var out=aiOut(r,'extract');return out&&out[field]!==undefined?out[field]:''}
 function timeText(ms){try{return new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return ''}}
 function options(list,current){var h='';for(var i=0;i<list.length;i++){var o=list[i];h+='<option value="'+esc(o)+'"'+(String(current)===String(o)?' selected':'')+'>'+esc(o)+'</option>'}return h}
+var drafts={}, openMap={};
+function fieldKey(e){
+ if(!e||!e.getAttribute)return '';
+ var id=e.getAttribute('data-id')||'';
+ if(e.hasAttribute('data-reply-input'))return 'reply|'+id;
+ if(e.hasAttribute('data-edit'))return 'edit|'+id+'|'+e.getAttribute('data-edit');
+ if(e.hasAttribute('data-score-name'))return 'name|'+id;
+ if(e.hasAttribute('data-score-value'))return 'value|'+id;
+ return '';
+}
+function fieldSelector(e){
+ var id=e.getAttribute('data-id')||'';
+ if(e.hasAttribute('data-reply-input'))return '[data-reply-input][data-id="'+id+'"]';
+ if(e.hasAttribute('data-edit'))return '[data-edit="'+e.getAttribute('data-edit')+'"][data-id="'+id+'"]';
+ if(e.hasAttribute('data-score-name'))return '[data-score-name][data-id="'+id+'"]';
+ if(e.hasAttribute('data-score-value'))return '[data-score-value][data-id="'+id+'"]';
+ return '';
+}
+function setHtml(el,html){
+ var active=document.activeElement, sel='', s=null, e2=null;
+ if(active&&el.contains(active)){sel=fieldSelector(active);if(sel&&typeof active.selectionStart==='number'){s=active.selectionStart;e2=active.selectionEnd}}
+ el.innerHTML=html;
+ var els=el.querySelectorAll('input,textarea,select');
+ for(var i=0;i<els.length;i++){
+  var k=fieldKey(els[i]);
+  if(k&&Object.prototype.hasOwnProperty.call(drafts,k)){els[i].value=drafts[k]}
+ }
+ var dets=el.querySelectorAll('details[data-rid]');
+ for(var j=0;j<dets.length;j++){
+  var rid=dets[j].getAttribute('data-rid');
+  if(openMap[rid])dets[j].open=true;
+ }
+ if(sel){var n=el.querySelector(sel);if(n){n.focus();if(s!==null&&n.setSelectionRange){try{n.setSelectionRange(s,e2)}catch(_){}}}}
+}
+document.addEventListener('input',function(ev){var k=fieldKey(ev.target);if(k)drafts[k]=ev.target.value;},true);
+document.addEventListener('change',function(ev){var k=fieldKey(ev.target);if(k)drafts[k]=ev.target.value;},true);
+document.addEventListener('toggle',function(ev){var t=ev.target;if(t&&t.tagName==='DETAILS'&&t.getAttribute('data-rid'))openMap[t.getAttribute('data-rid')]=t.open;},true);
+
 
 function scoresOf(r){
  var out=[];
@@ -776,11 +852,11 @@ function rowHtml(label,renderCell,list){
 
 function renderBoard(){
  if(records.length===0){
-  root.innerHTML='<div class="empty"><p style="margin:0 0 4px"><strong>No offers yet.</strong></p><p style="margin:0">Paste a vendor offer above, or add practice data to compare.</p></div>';
+  setHtml(root,'<div class="empty"><p style="margin:0 0 4px"><strong>No offers yet.</strong></p><p style="margin:0">Paste a vendor offer above, or add practice data to compare.</p></div>');
   return;
  }
  var list=filtered();
- if(list.length===0){root.innerHTML='<div class="empty">No offers match these filters.</div>';return}
+ if(list.length===0){setHtml(root,'<div class="empty">No offers match these filters.</div>');return}
  var best=bestValue();
  var html='<div class="scroll"><table class="compare"><thead><tr><th class="rowhead">Field</th>';
  for(var i=0;i<list.length;i++){
@@ -820,7 +896,7 @@ function renderBoard(){
   var list2=scoresOf(r);var avg=averageOf(r);
   var out='<div><strong>'+(avg===null?'No scores yet':avg.toFixed(1)+' average')+'</strong></div>';
   if(list2.length){out+='<div class="score-list">';for(var j=0;j<list2.length;j++){out+=esc(list2[j].name)+': '+list2[j].value+(j<list2.length-1?', ':'')}out+='</div>'}
-  out+='<div class="score-form"><input type="text" data-score-name maxlength="40" placeholder="Reviewer name" aria-label="Reviewer name"><div class="row"><select data-score-value aria-label="Score from 1 to 5"><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option></select><button class="small" data-act="score" data-id="'+esc(r.id)+'">Save score</button></div></div>';
+  out+='<div class="score-form"><input type="text" data-score-name data-id="'+esc(r.id)+'" maxlength="40" placeholder="Reviewer name" aria-label="Reviewer name"><div class="row"><select data-score-value data-id="'+esc(r.id)+'" aria-label="Score from 1 to 5"><option value="5">5</option><option value="4">4</option><option value="3">3</option><option value="2">2</option><option value="1">1</option></select><button class="small" data-act="score" data-id="'+esc(r.id)+'">Save score</button></div></div>';
   return out;
  },list);
  html+='</tbody></table></div>';
@@ -830,7 +906,7 @@ function renderBoard(){
  }else{
   html+='<p class="line">Best value appears when an offer has a price, a currency and risk not high. The app picks it from price and delivery, not AI.</p>';
  }
- root.innerHTML=html;
+ setHtml(root,html);
 }
 
 function setFormMsg(text){formText=text;formMsgEl.textContent=text}
@@ -842,7 +918,7 @@ function saveEdit(id,field,value){
   if(value===''){v=''}else{v=Number(value);if(!isFinite(v)||v<0)return}
  }
  var patch={};patch[field]=v;
- R.update(id,patch).then(function(){setFormMsg('Saved')}).catch(function(e){setFormMsg('Could not save: '+e.message)});
+ R.update(id,patch).then(function(){delete drafts['edit|'+id+'|'+field];setFormMsg('Saved')}).catch(function(e){setFormMsg('Could not save: '+e.message)});
 }
 
 function allocateCode(taken){
@@ -958,7 +1034,8 @@ document.addEventListener('click',function(ev){
   if(!(score>=1&&score<=5)){setFormMsg('Choose a score from 1 to 5.');return}
   var slug=name.toLowerCase().replace(/[^a-z0-9]+/g,'_').slice(0,24);
   var patch={};patch['score_'+slug]={name:name,value:score};
-  R.update(b.getAttribute('data-id'),patch).then(function(){setFormMsg('Score saved')}).catch(function(e){setFormMsg('Could not save score: '+e.message)});
+  var sid=b.getAttribute('data-id');
+  R.update(sid,patch).then(function(){delete drafts['name|'+sid];delete drafts['value|'+sid];setFormMsg('Score saved')}).catch(function(e){setFormMsg('Could not save score: '+e.message)});
  }
 });
 
@@ -1141,11 +1218,49 @@ function val(id){var e=document.getElementById(id);return e?e.value:''}
 function byId(id){for(var i=0;i<records.length;i++){if(records[i].id===id)return records[i]}return null}
 function aiEntry(r,step){return r.ai&&r.ai[step]?r.ai[step]:null}
 function aiOut(r,step){var e=aiEntry(r,step);return e&&e.status==='done'&&e.output?e.output:null}
-function hasHuman(r,field){var v=r.fields[field];return v!==undefined&&v!==null&&v!==''}
-function eff(r,field){var v=r.fields[field];if(v!==undefined&&v!==null&&v!=='')return v;var out=aiOut(r,'triage');return out&&out[field]!==undefined?out[field]:''}
-function replyOf(r){var v=r.fields.reply;if(v!==undefined&&v!==null&&v!=='')return String(v);var out=aiOut(r,'triage');return out&&out.reply?String(out.reply):''}
+function hasHuman(r,field){return Object.prototype.hasOwnProperty.call(r.fields||{},field)}
+function eff(r,field){if(hasHuman(r,field)){var v=r.fields[field];return v==null?'':v}var out=aiOut(r,'triage');return out&&out[field]!==undefined?out[field]:''}
+function replyOf(r){if(hasHuman(r,'reply')){var v=r.fields.reply;return v==null?'':String(v)}var out=aiOut(r,'triage');return out&&out.reply?String(out.reply):''}
 function timeText(ms){try{return new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return ''}}
 function options(list,current){var h='';for(var i=0;i<list.length;i++){var o=list[i];h+='<option value="'+esc(o)+'"'+(String(current)===String(o)?' selected':'')+'>'+esc(o)+'</option>'}return h}
+var drafts={}, openMap={};
+function fieldKey(e){
+ if(!e||!e.getAttribute)return '';
+ var id=e.getAttribute('data-id')||'';
+ if(e.hasAttribute('data-reply-input'))return 'reply|'+id;
+ if(e.hasAttribute('data-edit'))return 'edit|'+id+'|'+e.getAttribute('data-edit');
+ if(e.hasAttribute('data-score-name'))return 'name|'+id;
+ if(e.hasAttribute('data-score-value'))return 'value|'+id;
+ return '';
+}
+function fieldSelector(e){
+ var id=e.getAttribute('data-id')||'';
+ if(e.hasAttribute('data-reply-input'))return '[data-reply-input][data-id="'+id+'"]';
+ if(e.hasAttribute('data-edit'))return '[data-edit="'+e.getAttribute('data-edit')+'"][data-id="'+id+'"]';
+ if(e.hasAttribute('data-score-name'))return '[data-score-name][data-id="'+id+'"]';
+ if(e.hasAttribute('data-score-value'))return '[data-score-value][data-id="'+id+'"]';
+ return '';
+}
+function setHtml(el,html){
+ var active=document.activeElement, sel='', s=null, e2=null;
+ if(active&&el.contains(active)){sel=fieldSelector(active);if(sel&&typeof active.selectionStart==='number'){s=active.selectionStart;e2=active.selectionEnd}}
+ el.innerHTML=html;
+ var els=el.querySelectorAll('input,textarea,select');
+ for(var i=0;i<els.length;i++){
+  var k=fieldKey(els[i]);
+  if(k&&Object.prototype.hasOwnProperty.call(drafts,k)){els[i].value=drafts[k]}
+ }
+ var dets=el.querySelectorAll('details[data-rid]');
+ for(var j=0;j<dets.length;j++){
+  var rid=dets[j].getAttribute('data-rid');
+  if(openMap[rid])dets[j].open=true;
+ }
+ if(sel){var n=el.querySelector(sel);if(n){n.focus();if(s!==null&&n.setSelectionRange){try{n.setSelectionRange(s,e2)}catch(_){}}}}
+}
+document.addEventListener('input',function(ev){var k=fieldKey(ev.target);if(k)drafts[k]=ev.target.value;},true);
+document.addEventListener('change',function(ev){var k=fieldKey(ev.target);if(k)drafts[k]=ev.target.value;},true);
+document.addEventListener('toggle',function(ev){var t=ev.target;if(t&&t.tagName==='DETAILS'&&t.getAttribute('data-rid'))openMap[t.getAttribute('data-rid')]=t.open;},true);
+
 function yesNo(v){return v===true?'Yes':v===false?'No':''}
 
 function approvedRecords(){
@@ -1262,7 +1377,7 @@ function cardHtml(r){
  html+='<div class="row ticket-actions"><button class="small" data-act="save-reply" data-id="'+esc(r.id)+'">Save reply</button><button class="small primary" data-act="approve" data-id="'+esc(r.id)+'">Approve reply</button><button class="small" data-act="copy-reply" data-id="'+esc(r.id)+'">Copy reply</button>';
  if(status==='approved')html+='<span class="badge human">Approved '+esc(r.fields.approved_at?timeText(r.fields.approved_at):'')+'</span>';
  html+='</div></div>';
- html+='<details><summary>Edit triage fields</summary><div class="edit-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">';
+ html+='<details data-rid="'+esc(r.id)+'"><summary>Edit triage fields</summary><div class="edit-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">';
  html+='<label class="field">Topic<input type="text" maxlength="200" data-edit="topic" data-id="'+esc(r.id)+'" value="'+esc(topic)+'"></label>';
  html+='<label class="field">Product area<input type="text" maxlength="120" data-edit="product_area" data-id="'+esc(r.id)+'" value="'+esc(area)+'"></label>';
  html+='<label class="field">Severity<select data-edit="severity" data-id="'+esc(r.id)+'"><option value="">Not set</option>'+options(['s1','s2','s3'],sev)+'</select></label>';
@@ -1276,11 +1391,11 @@ function cardHtml(r){
 
 function renderQueue(){
  if(records.length===0){
-  root.innerHTML='<div class="empty"><p style="margin:0 0 4px"><strong>No tickets yet.</strong></p><p style="margin:0">Add a ticket above, or add practice data to try the queue.</p></div>';
+  setHtml(root,'<div class="empty"><p style="margin:0 0 4px"><strong>No tickets yet.</strong></p><p style="margin:0">Add a ticket above, or add practice data to try the queue.</p></div>');
   return;
  }
  var list=filtered();
- if(list.length===0){root.innerHTML='<div class="empty">No tickets match these filters.</div>';return}
+ if(list.length===0){setHtml(root,'<div class="empty">No tickets match these filters.</div>');return}
  list.sort(function(a,b){
   var ra=sevRank[String(eff(a,'severity')||'')];
   var rb=sevRank[String(eff(b,'severity')||'')];
@@ -1290,7 +1405,7 @@ function renderQueue(){
  });
  var html='';
  for(var i=0;i<list.length;i++)html+=cardHtml(list[i]);
- root.innerHTML=html;
+ setHtml(root,html);
 }
 
 function setFormMsg(text){formText=text;formMsgEl.textContent=text}
@@ -1317,7 +1432,7 @@ function saveEdit(id,field,value){
  var v=value;
  if(field==='needs_person')v=value==='yes'?true:value==='no'?false:'';
  var patch={};patch[field]=v;
- R.update(id,patch).then(function(){setFormMsg('Saved')}).catch(function(e){setFormMsg('Could not save: '+e.message)});
+ R.update(id,patch).then(function(){delete drafts['edit|'+id+'|'+field];setFormMsg('Saved')}).catch(function(e){setFormMsg('Could not save: '+e.message)});
 }
 
 function readReply(id){
@@ -1328,7 +1443,7 @@ function readReply(id){
 
 async function saveReply(id){
  var rec=byId(id);if(!rec)return;
- try{await R.update(id,{reply:readReply(id)});setFormMsg('Reply saved')}
+ try{await R.update(id,{reply:readReply(id)});delete drafts['reply|'+id];setFormMsg('Reply saved')}
  catch(e){setFormMsg('Could not save reply: '+e.message)}
 }
 async function approveReply(id){
@@ -1337,6 +1452,7 @@ async function approveReply(id){
  if(!text){setFormMsg('Write or draft a reply before approving.');return}
  try{
   await R.update(id,{reply:text,status:'approved',approved_reply:text,approved_at:Date.now()});
+  delete drafts['reply|'+id];
   setFormMsg('Reply approved. It is in the CSV below.');
  }catch(e){setFormMsg('Could not approve: '+e.message)}
 }
