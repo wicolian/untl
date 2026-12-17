@@ -106,4 +106,10 @@ Deleting a source removes its links in the workspace. Previously launched apps h
 
 ## Record a decision on a closed app
 
-Open a closed app you own. **Decision history** records the approved result, your account, the time, the app source version, a reason and the exact saved result row you choose as evidence. Each closed app keeps its own list. Search on the Apps page finds decisions by result, reason, who recorded it or the evidence row, and shows the same evidence row. Every search checks the signed-in owner again, and deleting the app removes its decisions and their evidence from storage and search.
+Open a closed app you own. The results page shows one closed line, **Record a decision**, with a count when decisions exist. Open it to see the description, recorded decisions and the form. A decision records the approved result, your account, the time, the app source version, a reason and the exact saved result row you choose as evidence. Up to 100 decisions are kept per app. Search on the Apps page finds decisions by result, reason, who recorded it or the evidence row, and shows the same evidence row. Every search checks the signed-in owner again, and deleting the app removes its decisions and their evidence from storage and search.
+
+## Run a job again and plan the next one
+
+Open a closed app and choose **Run again**. Studio keeps the title, code, attached fields, audience and end time length from last time and shows a count such as "8 settings kept, 1 to check". Only what changed or needs a decision is listed. Each launch makes a new guest link and fresh access grants, and the app starts with empty results.
+
+After you have run the same job title twice and both runs are closed, the Apps page offers one line: "You ran Team poll 2 times, about every 7 days." with a **Plan the next one** button. Save a plan with a next date and a limit, and cancel it at any time. A plan keeps only the field and person counts from the closed app, and it is removed with the app. It never starts a run by itself: on the date it shows as ready on the Apps page, and you choose Run again.

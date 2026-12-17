@@ -32,6 +32,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::slack::init(conn)?;
     crate::receipts::init(conn)?;
     crate::history::init(conn)?;
+    crate::plans::init(conn)?;
     crate::autofix::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS skills (
@@ -73,6 +74,7 @@ pub fn routes() -> Router<Database> {
         .merge(crate::sheets::routes())
         .merge(crate::receipts::routes())
         .merge(crate::history::routes())
+        .merge(crate::plans::routes())
         .route("/api/context", get(workspace))
         .route("/api/connect", post(connect))
         .route("/api/skills", post(save_skill))
@@ -93,7 +95,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/share/{key}", get(open).post(save))
 }
 async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
-    db.transact(move |conn, _| {
+    db.transact(move |conn, now| {
         let user = owner(conn, &h)?;
         let mut context = context::read(conn, user)?;
         let mut q = conn.prepare(
@@ -119,6 +121,7 @@ async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
         context["agentDrafts"] = crate::agent_apps::list(conn, user)?;
         context["skills"] = Value::Array(skills);
         context["apps"] = Value::Array(apps);
+        context["plans"] = Value::Array(crate::plans::list(conn, user, now)?);
         context["retentionDays"]=json!(retention::policy(conn,user)?);
         context["guidance"]=json!(crate::guide::enabled());
         context["enabled"] = json!(crate::engine::enabled());
