@@ -89,6 +89,7 @@ import type {
 } from "./v2types";
 import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
+import { readyMade } from "./skills/readyMade";
 import cleanup from "./starters/cleanup.html?raw";
 import cleanupServer from "./starters/cleanup-server.js?raw";
 import booking from "./starters/booking.html?raw";
@@ -1413,10 +1414,43 @@ export function Studio({
               <span>Review, check-in and awards</span>
             </button>
           </div>
-          {context.skills.length > 0 && (
-            <section className="studio-saved">
-              <h3>My skills</h3>
-              {context.skills.map((s) => (
+          <section className="studio-saved">
+            <h3>My skills</h3>
+            <div className="u-row">
+              <span className="studio-note">
+                Ready-made jobs with fictional sample data. Open one with no
+                model call.
+              </span>
+            </div>
+            <div className="starters">
+              {readyMade.map((s) => (
+                <button
+                  key={s.title}
+                  disabled={!!busy}
+                  onClick={() => {
+                    try {
+                      acceptSnapshot(preview(context, selection), selection);
+                      start({
+                        title: s.title,
+                        html: s.html,
+                        model: "Ready-made skill",
+                        tokens: 0,
+                      });
+                    } catch (e) {
+                      fail((e as Error).message);
+                    }
+                  }}
+                >
+                  <s.icon size={20} />
+                  <strong>{s.title}</strong>
+                  <span>{s.detail}</span>
+                </button>
+              ))}
+            </div>
+            {context.skills.length > 0 && (
+              <>
+                <h3>Saved skills</h3>
+                {context.skills.map((s) => (
                 <div key={s.id} className="u-row">
                   <button
                     className="studio-use"
@@ -1478,8 +1512,9 @@ export function Studio({
                   )}
                 </div>
               ))}
-            </section>
-          )}
+              </>
+            )}
+          </section>
           <div className="lt-actions">
             <button
               className="studio-bring"

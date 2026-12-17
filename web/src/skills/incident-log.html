@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Facilities Incident Log — Fictional Office</title>
+<style>
+  .fo-* { box-sizing: border-box; }
+  .fo-wrap { box-sizing: border-box; max-width: 980px; margin: 0 auto; padding: 24px 16px 56px; color: #1c2430; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.45; }
+  .fo-wrap *, .fo-wrap *::before, .fo-wrap *::after { box-sizing: border-box; }
+  .fo-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; margin-bottom: 4px; }
+  .fo-title { font-size: 1.45rem; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
+  .fo-sub { font-size: 0.82rem; color: #5b6675; margin: 0; }
+  .fo-badge { font-size: 0.72rem; padding: 3px 9px; border-radius: 999px; background: #eef1f5; color: #3a4553; border: 1px solid #dde3ea; }
+  .fo-card { background: #fff; border: 1px solid #e2e7ee; border-radius: 12px; padding: 18px; margin-top: 18px; }
+  .fo-card h2 { font-size: 0.95rem; font-weight: 650; margin: 0 0 14px; color: #263140; }
+  .fo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .fo-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .fo-field.fo-full { grid-column: 1 / -1; }
+  .fo-label { font-size: 0.78rem; font-weight: 600; color: #46515f; }
+  .fo-input, .fo-select, .fo-textarea { width: 100%; font: inherit; font-size: 0.9rem; color: #1c2430; background: #fbfcfe; border: 1px solid #cfd8e3; border-radius: 8px; padding: 9px 10px; transition: border-color .15s, box-shadow .15s; }
+  .fo-textarea { min-height: 74px; resize: vertical; }
+  .fo-input:focus, .fo-select:focus, .fo-textarea:focus { outline: none; border-color: #2f6fd0; box-shadow: 0 0 0 3px rgba(47,111,208,.18); }
+  .fo-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+  .fo-btn { font: inherit; font-size: 0.88rem; font-weight: 600; cursor: pointer; border-radius: 8px; padding: 9px 16px; border: 1px solid transparent; background: #2f6fd0; color: #fff; transition: background .15s, opacity .15s; }
+  .fo-btn:hover { background: #255cb2; }
+  .fo-btn:focus-visible { outline: 2px solid #2f6fd0; outline-offset: 2px; }
+  .fo-btn[disabled] { opacity: .55; cursor: default; }
+  .fo-btn-ghost { background: #fff; color: #35414f; border-color: #cfd8e3; }
+  .fo-btn-ghost:hover { background: #f2f5f9; }
+  .fo-btn-sm { padding: 6px 11px; font-size: 0.8rem; }
+  .fo-error { color: #a3241f; font-size: 0.8rem; }
+  .fo-note { font-size: 0.78rem; color: #5b6675; margin: 0; }
+  .fo-list { display: flex; flex-direction: column; gap: 12px; }
+  .fo-item { border: 1px solid #e2e7ee; border-radius: 10px; padding: 14px; background: #fbfcfe; }
+  .fo-item-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .fo-item-title { font-size: 0.95rem; font-weight: 650; margin: 0; color: #1c2430; word-break: break-word; }
+  .fo-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fo-pill { font-size: 0.7rem; font-weight: 600; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+  .fo-sev-low { background: #e8f5ec; color: #1f6b3a; }
+  .fo-sev-medium { background: #fff4dd; color: #7a5200; }
+  .fo-sev-high { background: #fde8e6; color: #9c211b; }
+  .fo-meta { font-size: 0.8rem; color: #5b6675; margin: 8px 0 0; word-break: break-word; }
+  .fo-desc { font-size: 0.85rem; color: #35414f; margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; }
+  .fo-resolve { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: flex-start; }
+  .fo-resolve .fo-input { flex: 1 1 220px; min-width: 0; }
+  .fo-empty { text-align: center; padding: 28px 12px; color: #5b6675; font-size: 0.88rem; border: 1px dashed #cfd8e3; border-radius: 10px; }
+  .fo-toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #263140; color: #fff; font-size: 0.82rem; padding: 9px 16px; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.2); z-index: 50; max-width: 90vw; text-align: center; }
+  .fo-toast[hidden] { display: none; }
+  .fo-foot { font-size: 0.74rem; color: #6a7482; margin-top: 22px; text-align: center; }
+  @media (max-width: 560px) {
+    .fo-grid { grid-template-columns: 1fr; }
+    .fo-wrap { padding: 18px 12px 44px; }
+    .fo-card { padding: 14px; }
+    .fo-title { font-size: 1.25rem; }
+  }
+</style>
+</head>
+<body>
+<div class="fo-wrap">
+  <div class="fo-head">
+    <div>
+      <h1 class="fo-title">Facilities Incident Log</h1>
+      <p class="fo-sub">Fictional Office · Sample data is fictional.</p>
+    </div>
+    <span class="fo-badge" id="fo-count">0 open</span>
+  </div>
+
+  <section class="fo-card" aria-labelledby="fo-form-h">
+    <h2 id="fo-form-h">Log an incident</h2>
+    <form id="fo-form" novalidate>
+      <div class="fo-grid">
+        <div class="fo-field fo-full">
+          <label class="fo-label" for="fo-title">Title</label>
+          <input class="fo-input" id="fo-title" name="title" type="text" maxlength="120" placeholder="e.g. Leaking pipe in East Wing" autocomplete="off" required>
+        </div>
+        <div class="fo-field">
+          <label class="fo-label" for="fo-severity">Severity</label>
+          <select class="fo-select" id="fo-severity" name="severity">
+            <option value="Low">Low</option>
+            <option value="Medium" selected>Medium</option>
+            <option value="High">High</option>
+          </select>
+        </div>
+        <div class="fo-field">
+          <label class="fo-label" for="fo-location">Location</label>
+          <input class="fo-input" id="fo-location" name="location" type="text" maxlength="100" placeholder="e.g. Fictional Floor 2 — Break Room" autocomplete="off" required>
+        </div>
+        <div class="fo-field">
+          <label class="fo-label" for="fo-reportedby">Reported by</label>
+          <input class="fo-input" id="fo-reportedby" name="reportedBy" type="text" maxlength="80" placeholder="e.g. Alex Fauxstaff" autocomplete="off" required>
+        </div>
+        <div class="fo-field fo-full">
+          <label class="fo-label" for="fo-description">Description</label>
+          <textarea class="fo-textarea" id="fo-description" name="description" maxlength="600" placeholder="What happened, and anything the facilities team should know." required></textarea>
+        </div>
+      </div>
+      <div class="fo-actions">
+        <button class="fo-btn" id="fo-submit" type="submit">Submit incident</button>
+        <button class="fo-btn fo-btn-ghost" id="fo-reset" type="button">Clear</button>
+        <span class="fo-error" id="fo-form-err" role="alert"></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="fo-card" aria-labelledby="fo-open-h">
+    <h2 id="fo-open-h">Open incidents</h2>
+    <div class="fo-list" id="fo-open-list"></div>
+  </section>
+
+  <section class="fo-card" aria-labelledby="fo-resolved-h">
+    <h2 id="fo-resolved-h">Resolved incidents</h2>
+    <div class="fo-list" id="fo-resolved-list"></div>
+  </section>
+
+  <p class="fo-foot">All names, locations and records here are fictional. Data is stored in this app's shared workspace state.</p>
+</div>
+
+<div class="fo-toast" id="fo-toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var wrap = document.querySelector('.fo-wrap');
+  var toast = document.getElementById('fo-toast');
+  var toastTimer = null;
+
+  function showNotice(msg) {
+    if (!toast) return;
+    toast.textContent = String(msg || '');
+    toast.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.hidden = true; }, 3200);
+  }
+
+  var bridge = window.untl;
+  if (!bridge || typeof bridge.save !== 'function') {
+    if (wrap) {
+      var warn = document.createElement('div');
+      warn.className = 'fo-empty';
+      warn.textContent = 'Workspace bridge is unavailable. Incidents cannot be saved in this view.';
+      wrap.insertBefore(warn, wrap.firstChild ? wrap.firstChild.nextSibling : null);
+    }
+    showNotice('Workspace bridge unavailable');
+    return;
+  }
+
+  var state = (bridge.state && typeof bridge.state === 'object') ? bridge.state : {};
+  var incidents = [];
+
+  function normalizeRecord(r) {
+    if (!r || typeof r !== 'object') return null;
+    var title = String(r.title == null ? '' : r.title).trim();
+    var loc = String(r.location == null ? '' : r.location).trim();
+    var rep = String(r.reportedBy == null ? '' : r.reportedBy).trim();
+    var desc = String(r.description == null ? '' : r.description).trim();
+    if (!title && !loc && !rep && !desc) return null;
+    var sev = String(r.severity == null ? '' : r.severity).trim();
+    if (sev !== 'Low' && sev !== 'Medium' && sev !== 'High') sev = 'Medium';
+    var st = String(r.status == null ? '' : r.status).trim().toLowerCase();
+    var status = (st === 'resolved') ? 'Resolved' : 'Open';
+    return {
+      title: title || 'Untitled incident',
+      severity: sev,
+      location: loc || 'Unspecified',
+      reportedBy: rep || 'Unspecified',
+      description: desc,
+      status: status,
+      resolution: String(r.resolution == null ? '' : r.resolution).trim(),
+      note: String(r.note == null ? '' : r.note).trim()
+    };
+  }
+
+  if (Array.isArray(state.incidents)) {
+    for (var i = 0; i < state.incidents.length; i++) {
+      var norm = normalizeRecord(state.incidents[i]);
+      if (norm) incidents.push(norm);
+    }
+  }
+
+  var saving = false;
+
+  function setState(patch) {
+    var next = {};
+    var k;
+    for (k in state) { if (Object.prototype.hasOwnProperty.call(state, k)) next[k] = state[k]; }
+    for (k in patch) { if (Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k]; }
+    saving = true;
+    updateBusy();
+    return bridge.save(next).then(function (saved) {
+      state = (saved && typeof saved === 'object') ? saved : next;
+      saving = false;
+      updateBusy();
+    }).catch(function () {
+      saving = false;
+      updateBusy();
+      showNotice('Could not save changes. Your edits are kept locally.');
+    });
+  }
+
+  function updateBusy() {
+    var btn = document.getElementById('fo-submit');
+    if (btn) btn.disabled = saving;
+  }
+
+  function persistIncidents() {
+    return setState({ incidents: incidents.slice() });
+  }
+
+  function sevClass(sev) {
+    if (sev === 'High') return 'fo-pill fo-sev-high';
+    if (sev === 'Low') return 'fo-pill fo-sev-low';
+    return 'fo-pill fo-sev-medium';
+  }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = String(text);
+    return n;
+  }
+
+  var openList = document.getElementById('fo-open-list');
+  var resolvedList = document.getElementById('fo-resolved-list');
+  var countEl = document.getElementById('fo-count');
+
+  function buildCard(inc, idx) {
+    var card = el('article', 'fo-item');
+    var top = el('div', 'fo-item-top');
+    top.appendChild(el('h3', 'fo-item-title', inc.title));
+
+    var pills = el('div', 'fo-pills');
+    pills.appendChild(el('span', sevClass(inc.severity), inc.severity));
+    pills.appendChild(el('span', 'fo-pill fo-sev-low', inc.status));
+    top.appendChild(pills);
+    card.appendChild(top);
+
+    card.appendChild(el('p', 'fo-meta', 'Location: ' + inc.location + ' · Reported by: ' + inc.reportedBy));
+    if (inc.description) card.appendChild(el('p', 'fo-desc', inc.description));
+
+    if (inc.status === 'Open') {
+      var row = el('div', 'fo-resolve');
+      var inputId = 'fo-res-' + idx;
+      var input = el('input', 'fo-input');
+      input.type = 'text';
+      input.id = inputId;
+      input.maxLength = 300;
+      input.placeholder = 'Resolution note (e.g. repaired, replaced part…)';
+      input.setAttribute('aria-label', 'Resolution note for ' + inc.title);
+
+      var btn = el('button', 'fo-btn fo-btn-sm', 'Mark resolved');
+      btn.type = 'button';
+      btn.addEventListener('click', function () {
+        if (saving) return;
+        inc.status = 'Resolved';
+        inc.resolution = String(input.value || '').trim();
+        persistIncidents().then(render);
+      });
+
+      row.appendChild(input);
+      row.appendChild(btn);
+      card.appendChild(row);
+    } else {
+      if (inc.resolution) {
+        card.appendChild(el('p', 'fo-desc', 'Resolution: ' + inc.resolution));
+      } else {
+        card.appendChild(el('p', 'fo-meta', 'Resolution: (no note recorded)'));
+      }
+    }
+    return card;
+  }
+
+  function render() {
+    openList.textContent = '';
+    resolvedList.textContent = '';
+
+    var open = [];
+    var done = [];
+    for (var i = 0; i < incidents.length; i++) {
+      if (incidents[i].status === 'Resolved') done.push(incidents[i]);
+      else open.push(incidents[i]);
+    }
+
+    if (countEl) countEl.textContent = open.length + (open.length === 1 ? ' open' : ' open');
+
+    if (open.length === 0) {
+      openList.appendChild(el('div', 'fo-empty', 'No open incidents. Log one above if something needs attention.'));
+    } else {
+      for (var a = 0; a < open.length; a++) openList.appendChild(buildCard(open[a], a));
+    }
+
+    if (done.length === 0) {
+      resolvedList.appendChild(el('div', 'fo-empty', 'No resolved incidents yet.'));
+    } else {
+      for (var b = 0; b < done.length; b++) resolvedList.appendChild(buildCard(done[b], b));
+    }
+  }
+
+  var form = document.getElementById('fo-form');
+  var formErr = document.getElementById('fo-form-err');
+
+  function readField(id) {
+    var n = document.getElementById(id);
+    return n ? String(n.value || '').trim() : '';
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (saving) return;
+    formErr.textContent = '';
+
+    var title = readField('fo-title');
+    var location = readField('fo-location');
+    var reportedBy = readField('fo-reportedby');
+    var description = readField('fo-description');
+    var severity = readField('fo-severity');
+
+    if (!title) { formErr.textContent = 'Please add a title.'; focusId('fo-title'); return; }
+    if (!location) { formErr.textContent = 'Please add a location.'; focusId('fo-location'); return; }
+    if (!reportedBy) { formErr.textContent = 'Please add who reported it.'; focusId('fo-reportedby'); return; }
+    if (!description) { formErr.textContent = 'Please add a description.'; focusId('fo-description'); return; }
+
+    var record = normalizeRecord({
+      title: title,
+      severity: severity,
+      location: location,
+      reportedBy: reportedBy,
+      description: description,
+      status: 'Open',
+      resolution: '',
+      note: ''
+    });
+    if (!record) { formErr.textContent = 'Could not read the incident details.'; return; }
+
+    incidents.push(record);
+    persistIncidents().then(function () {
+      form.reset();
+      render();
+      showNotice('Incident logged');
+      focusId('fo-title');
+    });
+  });
+
+  function focusId(id) {
+    var n = document.getElementById(id);
+    if (n && typeof n.focus === 'function') n.focus();
+  }
+
+  var resetBtn = document.getElementById('fo-reset');
+  resetBtn.addEventListener('click', function () {
+    form.reset();
+    formErr.textContent = '';
+    focusId('fo-title');
+  });
+
+  render();
+  updateBusy();
+})();
+</script>
+</body>
+</html>

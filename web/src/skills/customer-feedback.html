@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Customer Feedback</title>
+<style>
+  .cfx-root * { box-sizing: border-box; }
+  .cfx-root {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #1c2430;
+    background: #f5f7fa;
+    min-height: 100vh;
+    margin: 0;
+    padding: 24px 16px 48px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  .cfx-wrap { max-width: 960px; margin: 0 auto; }
+  .cfx-header { margin-bottom: 20px; }
+  .cfx-title { font-size: 1.6rem; font-weight: 700; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .cfx-sub { margin: 0; color: #5b6675; font-size: 0.95rem; }
+  .cfx-grid { display: grid; grid-template-columns: 1fr; gap: 20px; }
+  @media (min-width: 760px) {
+    .cfx-grid { grid-template-columns: 380px 1fr; align-items: start; }
+  }
+  .cfx-card {
+    background: #ffffff;
+    border: 1px solid #e2e7ee;
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 1px 2px rgba(20, 30, 50, 0.04);
+  }
+  .cfx-card h2 { font-size: 1.05rem; margin: 0 0 14px; font-weight: 650; }
+  .cfx-field { margin-bottom: 14px; }
+  .cfx-label { display: block; font-size: 0.85rem; font-weight: 600; color: #3a4553; margin-bottom: 6px; }
+  .cfx-optional { font-weight: 400; color: #7a8696; }
+  .cfx-input, .cfx-select, .cfx-textarea {
+    width: 100%;
+    font: inherit;
+    color: #1c2430;
+    background: #fbfcfd;
+    border: 1px solid #cfd7e2;
+    border-radius: 8px;
+    padding: 10px 12px;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .cfx-textarea { resize: vertical; min-height: 84px; }
+  .cfx-input:focus, .cfx-select:focus, .cfx-textarea:focus {
+    outline: none;
+    border-color: #3d6fd6;
+    box-shadow: 0 0 0 3px rgba(61, 111, 214, 0.18);
+    background: #fff;
+  }
+  .cfx-rating { display: flex; gap: 6px; flex-wrap: wrap; }
+  .cfx-rating-btn {
+    flex: 1 1 0;
+    min-width: 40px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    background: #fbfcfd;
+    border: 1px solid #cfd7e2;
+    border-radius: 8px;
+    padding: 9px 0;
+    color: #3a4553;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .cfx-rating-btn:hover { border-color: #9fb2cf; }
+  .cfx-rating-btn:focus-visible { outline: 3px solid rgba(61, 111, 214, 0.45); outline-offset: 1px; }
+  .cfx-rating-btn[aria-pressed="true"] { background: #3d6fd6; border-color: #3d6fd6; color: #fff; }
+  .cfx-actions { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
+  .cfx-submit {
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+    color: #fff;
+    background: #1c2430;
+    border: 1px solid #1c2430;
+    border-radius: 8px;
+    padding: 10px 18px;
+    transition: background 0.15s, opacity 0.15s;
+  }
+  .cfx-submit:hover { background: #2c3a4d; }
+  .cfx-submit:focus-visible { outline: 3px solid rgba(61, 111, 214, 0.45); outline-offset: 2px; }
+  .cfx-submit:disabled { opacity: 0.55; cursor: not-allowed; }
+  .cfx-err { color: #b3261e; font-size: 0.82rem; margin-top: 4px; min-height: 1em; }
+  .cfx-note {
+    background: #f4f7fc;
+    border: 1px dashed #c2cfe4;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-top: 6px;
+    font-size: 0.88rem;
+    color: #33404f;
+  }
+  .cfx-note-tag {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #3d6fd6;
+    background: #e3ecfb;
+    border-radius: 5px;
+    padding: 2px 7px;
+    margin-bottom: 6px;
+  }
+  .cfx-note p { margin: 0; }
+  .cfx-note .cfx-note-meta { color: #6b7787; font-size: 0.8rem; margin-top: 6px; }
+  .cfx-summary { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; }
+  .cfx-avg {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 96px;
+    padding: 12px 14px;
+    background: #f4f7fc;
+    border: 1px solid #e2e7ee;
+    border-radius: 10px;
+  }
+  .cfx-avg-num { font-size: 1.7rem; font-weight: 750; color: #1c2430; line-height: 1.1; }
+  .cfx-avg-label { font-size: 0.74rem; color: #6b7787; text-transform: uppercase; letter-spacing: 0.04em; margin-top: 3px; }
+  .cfx-count { font-size: 0.9rem; color: #5b6675; }
+  .cfx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .cfx-item {
+    border: 1px solid #e2e7ee;
+    border-radius: 10px;
+    padding: 12px 14px;
+    background: #fff;
+  }
+  .cfx-item-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  .cfx-item-name { font-weight: 650; font-size: 0.92rem; }
+  .cfx-badge {
+    font-size: 0.72rem;
+    font-weight: 650;
+    border-radius: 999px;
+    padding: 2px 9px;
+    letter-spacing: 0.02em;
+  }
+  .cfx-badge-service { background: #e6f0ff; color: #2a55b0; }
+  .cfx-badge-product { background: #eaf7ee; color: #1f7a45; }
+  .cfx-badge-delivery { background: #fdf1e3; color: #9a5a12; }
+  .cfx-stars { margin-left: auto; color: #d98a1a; font-size: 0.95rem; letter-spacing: 0.06em; }
+  .cfx-item-comment { font-size: 0.9rem; color: #33404f; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; }
+  .cfx-empty { color: #6b7787; font-size: 0.9rem; padding: 8px 0; }
+  .cfx-notice {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%) translateY(20px);
+    background: #1c2430;
+    color: #fff;
+    font-size: 0.85rem;
+    padding: 10px 16px;
+    border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.2);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    max-width: calc(100vw - 32px);
+    z-index: 50;
+  }
+  .cfx-notice.cfx-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .cfx-fictional { font-size: 0.78rem; color: #7a8696; margin-top: 14px; }
+  .cfx-fatal { max-width: 480px; margin: 40px auto; text-align: center; color: #5b6675; }
+</style>
+</head>
+<body>
+<div class="cfx-root">
+  <div class="cfx-wrap">
+    <header class="cfx-header">
+      <h1 class="cfx-title">Customer Feedback</h1>
+      <p class="cfx-sub">Tell us how it went. Sample data is fictional.</p>
+    </header>
+
+    <div class="cfx-grid">
+      <!-- Form column -->
+      <section class="cfx-card" aria-labelledby="cfx-form-h">
+        <h2 id="cfx-form-h">Leave feedback</h2>
+        <form id="cfx-form" novalidate>
+          <div class="cfx-field">
+            <label class="cfx-label" for="cfx-name">Name <span class="cfx-optional">(optional)</span></label>
+            <input class="cfx-input" id="cfx-name" name="name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Fictional F. Example">
+          </div>
+
+          <div class="cfx-field">
+            <span class="cfx-label" id="cfx-rating-label">Rating</span>
+            <div class="cfx-rating" role="group" aria-labelledby="cfx-rating-label" id="cfx-rating">
+              <button type="button" class="cfx-rating-btn" data-rating="1" aria-pressed="false">1</button>
+              <button type="button" class="cfx-rating-btn" data-rating="2" aria-pressed="false">2</button>
+              <button type="button" class="cfx-rating-btn" data-rating="3" aria-pressed="false">3</button>
+              <button type="button" class="cfx-rating-btn" data-rating="4" aria-pressed="false">4</button>
+              <button type="button" class="cfx-rating-btn" data-rating="5" aria-pressed="false">5</button>
+            </div>
+            <div class="cfx-err" id="cfx-rating-err" role="alert"></div>
+          </div>
+
+          <div class="cfx-field">
+            <label class="cfx-label" for="cfx-category">Category</label>
+            <select class="cfx-select" id="cfx-category" name="category">
+              <option value="Service">Service</option>
+              <option value="Product">Product</option>
+              <option value="Delivery">Delivery</option>
+            </select>
+          </div>
+
+          <div class="cfx-field">
+            <label class="cfx-label" for="cfx-comment">Comment</label>
+            <textarea class="cfx-textarea" id="cfx-comment" name="comment" maxlength="500" placeholder="What worked, what didn't?"></textarea>
+            <div class="cfx-err" id="cfx-comment-err" role="alert"></div>
+          </div>
+
+          <div class="cfx-actions">
+            <button class="cfx-submit" id="cfx-submit" type="submit">Submit feedback</button>
+          </div>
+        </form>
+
+        <div class="cfx-note" aria-label="Fictional example">
+          <span class="cfx-note-tag">Example: Fictional Cafe visit</span>
+          <p>“The oat milk latte was perfect and the barista remembered my order. Fictional F. Example”</p>
+          <p class="cfx-note-meta">Not saved · Rating 5/5 · Service</p>
+        </div>
+        <p class="cfx-fictional">Sample data is fictional.</p>
+      </section>
+
+      <!-- List column -->
+      <section class="cfx-card" aria-labelledby="cfx-list-h">
+        <h2 id="cfx-list-h">Recent feedback</h2>
+        <div class="cfx-summary">
+          <div class="cfx-avg" aria-live="polite">
+            <span class="cfx-avg-num" id="cfx-avg-num">—</span>
+            <span class="cfx-avg-label">Avg rating</span>
+          </div>
+          <div class="cfx-count" id="cfx-count">No feedback yet</div>
+        </div>
+        <div id="cfx-list" aria-live="polite"></div>
+      </section>
+    </div>
+  </div>
+</div>
+<div class="cfx-notice" id="cfx-notice" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var root = document.querySelector(".cfx-root");
+  var bridge = window.untl;
+
+  // --- Bridge check ---
+  if (!bridge || !bridge.data || typeof bridge.save !== "function") {
+    root.textContent = "";
+    var fatal = document.createElement("div");
+    fatal.className = "cfx-fatal";
+    fatal.textContent = "This feedback app needs the workspace bridge, which is unavailable. Please reload from the host app.";
+    root.appendChild(fatal);
+    return;
+  }
+
+  // --- State helpers ---
+  var state = bridge.state && typeof bridge.state === "object" ? bridge.state : {};
+
+  function getFeedback() {
+    var arr = state.feedback;
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(function (r) { return r && typeof r === "object"; });
+  }
+
+  function saveFeedback(list) {
+    var next = Object.assign({}, bridge.state, { feedback: list });
+    return bridge.save(next).then(function (saved) {
+      // Trust the resolved state if it is an object, else keep our copy.
+      state = (saved && typeof saved === "object") ? saved : next;
+    });
+  }
+
+  // --- DOM refs ---
+  var form = document.getElementById("cfx-form");
+  var nameInput = document.getElementById("cfx-name");
+  var ratingGroup = document.getElementById("cfx-rating");
+  var ratingErr = document.getElementById("cfx-rating-err");
+  var categorySel = document.getElementById("cfx-category");
+  var commentInput = document.getElementById("cfx-comment");
+  var commentErr = document.getElementById("cfx-comment-err");
+  var submitBtn = document.getElementById("cfx-submit");
+  var listEl = document.getElementById("cfx-list");
+  var avgNum = document.getElementById("cfx-avg-num");
+  var countEl = document.getElementById("cfx-count");
+  var noticeEl = document.getElementById("cfx-notice");
+
+  var selectedRating = 0;
+
+  // --- Notice ---
+  var noticeTimer = null;
+  function showNotice(msg) {
+    noticeEl.textContent = msg;
+    noticeEl.classList.add("cfx-show");
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(function () {
+      noticeEl.classList.remove("cfx-show");
+    }, 2600);
+  }
+
+  // --- Rating buttons ---
+  Array.prototype.forEach.call(ratingGroup.querySelectorAll(".cfx-rating-btn"), function (btn) {
+    btn.addEventListener("click", function () {
+      var r = parseInt(btn.getAttribute("data-rating"), 10);
+      if (!Number.isFinite(r)) return;
+      selectedRating = r;
+      Array.prototype.forEach.call(ratingGroup.querySelectorAll(".cfx-rating-btn"), function (b) {
+        var val = parseInt(b.getAttribute("data-rating"), 10);
+        b.setAttribute("aria-pressed", val === selectedRating ? "true" : "false");
+      });
+      ratingErr.textContent = "";
+    });
+  });
+
+  // --- Rendering ---
+  function starsText(n) {
+    var k = Math.max(0, Math.min(5, Math.round(n)));
+    var s = "";
+    for (var i = 0; i < k; i++) s += "★";
+    for (var j = k; j < 5; j++) s += "☆";
+    return s;
+  }
+
+  function safeRating(v) {
+    var n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(5, n));
+  }
+
+  function badgeClass(cat) {
+    if (cat === "Product") return "cfx-badge cfx-badge-product";
+    if (cat === "Delivery") return "cfx-badge cfx-badge-delivery";
+    return "cfx-badge cfx-badge-service";
+  }
+
+  function renderList() {
+    var list = getFeedback();
+    // Newest first: assume records appended; reverse a copy.
+    var ordered = list.slice().reverse();
+
+    listEl.textContent = "";
+    if (ordered.length === 0) {
+      var empty = document.createElement("p");
+      empty.className = "cfx-empty";
+      empty.textContent = "No saved feedback yet. Submit the form to add the first entry.";
+      listEl.appendChild(empty);
+    } else {
+      var ul = document.createElement("ul");
+      ul.className = "cfx-list";
+      ordered.forEach(function (rec) {
+        var li = document.createElement("li");
+        li.className = "cfx-item";
+
+        var top = document.createElement("div");
+        top.className = "cfx-item-top";
+
+        var name = document.createElement("span");
+        name.className = "cfx-item-name";
+        var nm = String(rec.name == null ? "" : rec.name).trim();
+        name.textContent = nm || "Anonymous";
+
+        var badge = document.createElement("span");
+        var cat = String(rec.category == null ? "Service" : rec.category);
+        if (cat !== "Service" && cat !== "Product" && cat !== "Delivery") cat = "Service";
+        badge.className = badgeClass(cat);
+        badge.textContent = cat;
+
+        var stars = document.createElement("span");
+        stars.className = "cfx-stars";
+        stars.textContent = starsText(safeRating(rec.rating));
+        stars.setAttribute("aria-label", "Rated " + safeRating(rec.rating) + " out of 5");
+
+        top.appendChild(name);
+        top.appendChild(badge);
+        top.appendChild(stars);
+
+        var comment = document.createElement("div");
+        comment.className = "cfx-item-comment";
+        comment.textContent = String(rec.comment == null ? "" : rec.comment);
+
+        li.appendChild(top);
+        li.appendChild(comment);
+        ul.appendChild(li);
+      });
+      listEl.appendChild(ul);
+    }
+
+    // Summary
+    if (list.length === 0) {
+      avgNum.textContent = "—";
+      countEl.textContent = "No feedback yet";
+    } else {
+      var sum = 0;
+      list.forEach(function (r) { sum += safeRating(r.rating); });
+      var avg = sum / list.length;
+      avgNum.textContent = avg.toFixed(1);
+      countEl.textContent = list.length + (list.length === 1 ? " response" : " responses");
+    }
+  }
+
+  // --- Submit ---
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+
+    ratingErr.textContent = "";
+    commentErr.textContent = "";
+
+    if (!selectedRating || selectedRating < 1 || selectedRating > 5) {
+      ratingErr.textContent = "Please choose a rating from 1 to 5.";
+      return;
+    }
+    var comment = String(commentInput.value || "").trim();
+    if (!comment) {
+      commentErr.textContent = "Please add a short comment.";
+      commentInput.focus();
+      return;
+    }
+    var name = String(nameInput.value || "").trim();
+    var category = String(categorySel.value || "Service");
+    if (category !== "Service" && category !== "Product" && category !== "Delivery") {
+      category = "Service";
+    }
+
+    var record = {
+      name: name,
+      rating: selectedRating,
+      category: category,
+      comment: comment
+    };
+
+    var nextList = getFeedback().concat([record]);
+    submitBtn.disabled = true;
+
+    saveFeedback(nextList).then(function () {
+      submitBtn.disabled = false;
+      // reset form
+      nameInput.value = "";
+      commentInput.value = "";
+      categorySel.value = "Service";
+      selectedRating = 0;
+      Array.prototype.forEach.call(ratingGroup.querySelectorAll(".cfx-rating-btn"), function (b) {
+        b.setAttribute("aria-pressed", "false");
+      });
+      renderList();
+      showNotice("Feedback saved.");
+    }).catch(function () {
+      submitBtn.disabled = false;
+      // Keep edits; state not updated.
+      showNotice("Could not save feedback. Your entry was kept.");
+      // Ensure local state reflects the attempted list so UI shows it.
+      renderList();
+    });
+  });
+
+  // --- Initial render ---
+  renderList();
+})();
+</script>
+</body>
+</html>

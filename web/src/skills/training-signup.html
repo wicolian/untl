@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Demo Works — Training Sign-Up</title>
+<style>
+.dw-root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6775;--line:#dde2e8;--accent:#1d5fd6;--accent-ink:#fff;--full:#9a3412;--ok:#166534;--radius:12px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg);margin:0;padding:0;line-height:1.45}
+.dw-root *{box-sizing:border-box}
+.dw-wrap{max-width:1080px;margin:0 auto;padding:24px 16px 64px}
+.dw-head{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;justify-content:space-between;margin-bottom:4px}
+.dw-title{font-size:clamp(1.35rem,3.2vw,1.9rem);font-weight:700;letter-spacing:-.02em;margin:0}
+.dw-brand{font-size:.85rem;color:var(--muted);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.dw-sub{color:var(--muted);font-size:.9rem;margin:2px 0 22px}
+.dw-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px}
+.dw-form{display:grid;gap:14px}
+.dw-grid{display:grid;gap:14px;grid-template-columns:1fr}
+@media(min-width:620px){.dw-grid{grid-template-columns:1fr 1fr}}
+.dw-field{display:grid;gap:6px}
+.dw-label{font-size:.82rem;font-weight:600;color:var(--muted)}
+.dw-input,.dw-select{width:100%;font:inherit;font-size:.95rem;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink)}
+.dw-input:focus-visible,.dw-select:focus-visible,.dw-btn:focus-visible{outline:3px solid #a8c3f5;outline-offset:1px}
+.dw-btn{font:inherit;font-weight:600;font-size:.95rem;cursor:pointer;border-radius:9px;padding:11px 18px;border:1px solid transparent;background:var(--accent);color:var(--accent-ink);justify-self:start}
+.dw-btn:hover{background:#1750b8}
+.dw-btn[disabled]{opacity:.55;cursor:not-allowed}
+.dw-btn-ghost{background:#fff;color:var(--accent);border-color:var(--line)}
+.dw-btn-ghost:hover{background:#f0f4fd}
+.dw-note{font-size:.78rem;color:var(--muted)}
+.dw-sessions{display:grid;gap:16px;grid-template-columns:1fr;margin-top:26px}
+@media(min-width:760px){.dw-sessions{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1020px){.dw-sessions{grid-template-columns:repeat(3,1fr)}}
+.dw-session h2{font-size:1.02rem;margin:0 0 4px;font-weight:700}
+.dw-when{font-size:.82rem;color:var(--muted);margin:0 0 12px}
+.dw-seats{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.dw-pill{font-size:.78rem;font-weight:700;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:#f4f6f9;color:var(--ink)}
+.dw-pill-ok{background:#e9f7ee;border-color:#b7e2c6;color:var(--ok)}
+.dw-pill-full{background:#fdeee6;border-color:#f5c9ad;color:var(--full)}
+.dw-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.dw-item{display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-top:1px solid var(--line);padding-top:8px}
+.dw-item:first-child{border-top:0;padding-top:0}
+.dw-name{font-weight:600;font-size:.92rem;word-break:break-word}
+.dw-team{display:block;font-weight:400;font-size:.8rem;color:var(--muted)}
+.dw-tag{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.dw-tag-c{background:#e6effc;color:#16428f}
+.dw-tag-w{background:#fdf3e2;color:#8a5a09}
+.dw-empty{font-size:.85rem;color:var(--muted);font-style:italic}
+.dw-notice{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#17202a;color:#fff;padding:10px 16px;border-radius:9px;font-size:.85rem;max-width:90vw;box-shadow:0 6px 20px rgba(0,0,0,.2);z-index:9}
+.dw-notice[hidden]{display:none}
+.dw-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</head>
+<body>
+<div class="dw-root">
+<div class="dw-wrap">
+  <div class="dw-head">
+    <h1 class="dw-title">Training sign-up</h1>
+    <span class="dw-brand">Demo Works</span>
+  </div>
+  <p class="dw-sub">Sample data is fictional. Pick a session and we'll reserve your seat — or waitlist you if it's full.</p>
+
+  <section class="dw-card" aria-labelledby="dw-form-h">
+    <form class="dw-form" id="dw-form" novalidate>
+      <h2 id="dw-form-h" class="dw-live">Sign up form</h2>
+      <div class="dw-grid">
+        <div class="dw-field">
+          <label class="dw-label" for="dw-name">Name</label>
+          <input class="dw-input" id="dw-name" name="name" type="text" autocomplete="off" placeholder="e.g. Ada Example" required>
+        </div>
+        <div class="dw-field">
+          <label class="dw-label" for="dw-team">Team</label>
+          <input class="dw-input" id="dw-team" name="team" type="text" autocomplete="off" placeholder="e.g. Demo Team" required>
+        </div>
+      </div>
+      <div class="dw-field">
+        <label class="dw-label" for="dw-session">Session</label>
+        <select class="dw-select" id="dw-session" name="session"></select>
+      </div>
+      <button class="dw-btn" id="dw-submit" type="submit">Sign up</button>
+      <p class="dw-note" id="dw-form-note">Sessions with no seats left automatically place you on the waitlist.</p>
+    </form>
+  </section>
+
+  <div class="dw-sessions" id="dw-sessions"></div>
+</div>
+</div>
+<div class="dw-notice" id="dw-notice" role="status" hidden></div>
+<div class="dw-live" id="dw-live" aria-live="polite"></div>
+
+<script>
+(function(){
+  'use strict';
+  var SESSIONS = [
+    { id: 'Fictional Safety Basics', when: 'Tue 14 May, 10:00–12:00', seats: 2 },
+    { id: 'Demo First Aid',           when: 'Thu 16 May, 09:30–12:30', seats: 3 },
+    { id: 'Example Data 101',         when: 'Mon 20 May, 14:00–15:30', seats: 1 }
+  ];
+  var STORE_KEY = 'dw_training_signups';
+  var signups = [];
+  var noticeTimer = null;
+
+  var form = document.getElementById('dw-form');
+  var nameEl = document.getElementById('dw-name');
+  var teamEl = document.getElementById('dw-team');
+  var sessionEl = document.getElementById('dw-session');
+  var submitBtn = document.getElementById('dw-submit');
+  var sessionsEl = document.getElementById('dw-sessions');
+  var noticeEl = document.getElementById('dw-notice');
+  var liveEl = document.getElementById('dw-live');
+
+  function showNotice(msg){
+    noticeEl.textContent = msg;
+    noticeEl.hidden = false;
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(function(){ noticeEl.hidden = true; }, 3200);
+  }
+  function announce(msg){ liveEl.textContent = msg; }
+
+  function hasBridge(){ return !!(window.untl && typeof window.untl.save === 'function'); }
+
+  function normalizeRows(raw){
+    if (!Array.isArray(raw)) return [];
+    return raw.map(function(r){
+      if (!r || typeof r !== 'object') return null;
+      return {
+        session: String(r.session || ''),
+        name: String(r.name || ''),
+        team: String(r.team || ''),
+        status: String(r.status || 'confirmed')
+      };
+    }).filter(function(r){ return r && SESSIONS.some(function(s){ return s.id === r.session; }); });
+  }
+
+  function loadState(){
+    if (!window.untl) return;
+    try {
+      var st = window.untl.state || {};
+      signups = normalizeRows(st[STORE_KEY]);
+    } catch (e) {
+      signups = [];
+    }
+  }
+
+  async function persist(){
+    if (!hasBridge()) { showNotice('Saving unavailable — changes kept for this visit only'); return false; }
+    var next = Object.assign({}, window.untl.state || {});
+    next[STORE_KEY] = signups;
+    try {
+      await window.untl.save(next);
+      return true;
+    } catch (e) {
+      showNotice('Could not save changes');
+      return false;
+    }
+  }
+
+  function countsFor(sessionId){
+    var confirmed = 0, waitlist = 0;
+    for (var i = 0; i < signups.length; i++){
+      var r = signups[i];
+      if (r.session !== sessionId) continue;
+      if (r.status === 'waitlist') waitlist++; else confirmed++;
+    }
+    return { confirmed: confirmed, waitlist: waitlist };
+  }
+
+  function buildSessionOptions(){
+    sessionEl.textContent = '';
+    SESSIONS.forEach(function(s){
+      var opt = document.createElement('option');
+      var c = countsFor(s.id);
+      var left = Math.max(0, s.seats - c.confirmed);
+      opt.value = s.id;
+      opt.textContent = s.id + ' — ' + (left > 0 ? left + ' left' : 'full, waitlist');
+      sessionEl.appendChild(opt);
+    });
+  }
+
+  function renderSessions(){
+    sessionsEl.textContent = '';
+    SESSIONS.forEach(function(s){
+      var c = countsFor(s.id);
+      var left = Math.max(0, s.seats - c.confirmed);
+
+      var card = document.createElement('section');
+      card.className = 'dw-card dw-session';
+
+      var h2 = document.createElement('h2');
+      h2.textContent = s.id;
+      card.appendChild(h2);
+
+      var when = document.createElement('p');
+      when.className = 'dw-when';
+      when.textContent = s.when;
+      card.appendChild(when);
+
+      var seatsWrap = document.createElement('div');
+      seatsWrap.className = 'dw-seats';
+      var pill = document.createElement('span');
+      pill.className = 'dw-pill ' + (left > 0 ? 'dw-pill-ok' : 'dw-pill-full');
+      pill.textContent = left > 0 ? (left + ' of ' + s.seats + ' seats left') : 'Full — waitlist open';
+      seatsWrap.appendChild(pill);
+      if (c.waitlist > 0){
+        var wl = document.createElement('span');
+        wl.className = 'dw-pill';
+        wl.textContent = c.waitlist + ' waitlisted';
+        seatsWrap.appendChild(wl);
+      }
+      card.appendChild(seatsWrap);
+
+      var list = document.createElement('ul');
+      list.className = 'dw-list';
+
+      var members = signups.filter(function(r){ return r.session === s.id; })
+        .sort(function(a,b){ return (a.status === 'waitlist') - (b.status === 'waitlist'); });
+
+      if (members.length === 0){
+        var empty = document.createElement('li');
+        empty.className = 'dw-empty';
+        empty.textContent = 'No sign-ups yet.';
+        list.appendChild(empty);
+      } else {
+        members.forEach(function(r){
+          var li = document.createElement('li');
+          li.className = 'dw-item';
+          var nm = document.createElement('span');
+          nm.className = 'dw-name';
+          nm.textContent = r.name;
+          var tm = document.createElement('span');
+          tm.className = 'dw-team';
+          tm.textContent = r.team;
+          nm.appendChild(tm);
+          li.appendChild(nm);
+          var tag = document.createElement('span');
+          tag.className = 'dw-tag ' + (r.status === 'waitlist' ? 'dw-tag-w' : 'dw-tag-c');
+          tag.textContent = r.status === 'waitlist' ? 'Waitlist' : 'Confirmed';
+          li.appendChild(tag);
+          list.appendChild(li);
+        });
+      }
+      card.appendChild(list);
+      sessionsEl.appendChild(card);
+    });
+    buildSessionOptions();
+  }
+
+  async function onSubmit(e){
+    e.preventDefault();
+    var name = nameEl.value.trim();
+    var team = teamEl.value.trim();
+    var sessionId = sessionEl.value;
+    if (!name || !team){
+      showNotice('Please enter your name and team.');
+      (name ? teamEl : nameEl).focus();
+      return;
+    }
+    var s = SESSIONS.find(function(x){ return x.id === sessionId; });
+    if (!s){ showNotice('Please choose a session.'); return; }
+    if (signups.some(function(r){ return r.session === s.id && r.name.toLowerCase() === name.toLowerCase(); })){
+      showNotice('That name is already signed up for this session.');
+      return;
+    }
+    var c = countsFor(s.id);
+    var status = c.confirmed < s.seats ? 'confirmed' : 'waitlist';
+    signups.push({ session: s.id, name: name, team: team, status: status });
+
+    submitBtn.disabled = true;
+    renderSessions();
+    var ok = await persist();
+    submitBtn.disabled = false;
+    nameEl.value = '';
+    teamEl.value = '';
+    if (ok){
+      showNotice(status === 'confirmed' ? 'Seat confirmed for ' + name + '.' : 'Session full — ' + name + ' added to waitlist.');
+    }
+    announce(status === 'confirmed' ? 'Confirmed for ' + s.id : 'Waitlisted for ' + s.id);
+    nameEl.focus();
+  }
+
+  if (!window.untl){
+    var warn = document.createElement('p');
+    warn.className = 'dw-note';
+    warn.textContent = 'Storage bridge unavailable. You can still browse sessions, but sign-ups may not persist.';
+    document.getElementById('dw-form-note').after(warn);
+  }
+
+  loadState();
+  renderSessions();
+  form.addEventListener('submit', onSubmit);
+})();
+</script>
+</body>
+</html>

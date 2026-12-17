@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stock Count Follow-Up</title>
+<style>
+.nx-root{--bg:#f5f6f8;--card:#fff;--ink:#1a1d23;--muted:#5c6470;--line:#e2e5ea;--accent:#1f5eff;--short:#b3261e;--short-bg:#fdecea;--over:#0f6b3f;--over-bg:#e7f6ee;--ok:#2b6cb0;--radius:12px}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink)}
+.nx-root{max-width:1080px;margin:0 auto;padding:20px 16px 56px}
+.nx-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 14px;margin-bottom:4px}
+.nx-head h1{font-size:clamp(20px,3vw,28px);margin:0;letter-spacing:-.02em}
+.nx-fict{font-size:12px;color:var(--muted);background:#eef1f6;border:1px solid var(--line);padding:2px 8px;border-radius:999px}
+.nx-sub{color:var(--muted);font-size:14px;margin:8px 0 20px;max-width:60ch;line-height:1.45}
+.nx-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:16px}
+.nx-card h2{font-size:15px;margin:0 0 12px;letter-spacing:-.01em}
+.nx-field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.nx-field label{font-size:13px;font-weight:600;color:#333a45}
+.nx-input{font:inherit;font-size:15px;padding:9px 11px;border:1px solid #cfd5de;border-radius:9px;background:#fff;color:var(--ink);width:100%;max-width:340px}
+.nx-input:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+.nx-input[type=number]{max-width:140px}
+.nx-btn{font:inherit;font-size:14px;font-weight:600;padding:9px 16px;border-radius:9px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+.nx-btn:hover{filter:brightness(1.07)}
+.nx-btn:focus-visible{outline:2px solid #0a2f8a;outline-offset:2px}
+.nx-btn[disabled]{opacity:.5;cursor:not-allowed}
+.nx-btn.nx-ghost{background:#fff;color:var(--accent)}
+.nx-items{display:grid;gap:12px}
+.nx-item{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:10px;background:#fbfcfd}
+.nx-item.nx-saved{border-color:#b9e0c9;background:#f6fbf8}
+.nx-item-top{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;justify-content:space-between}
+.nx-sku{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;font-weight:700;color:#2b3440;background:#e9edf3;padding:2px 7px;border-radius:6px}
+.nx-itemname{font-weight:600;font-size:15px}
+.nx-site{font-size:12.5px;color:var(--muted)}
+.nx-row{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-end}
+.nx-row .nx-field{margin:0}
+.nx-stat{display:flex;flex-direction:column;gap:2px;min-width:64px}
+.nx-stat span:first-child{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700}
+.nx-stat span:last-child{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+.nx-diff{display:inline-block;font-size:12.5px;font-weight:700;padding:3px 9px;border-radius:999px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nx-diff.nx-neg{background:var(--short-bg);color:var(--short)}
+.nx-diff.nx-pos{background:var(--over-bg);color:var(--over)}
+.nx-diff.nx-zero{background:#eef1f6;color:var(--muted)}
+.nx-note{width:100%;max-width:none}
+.nx-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.nx-msg{font-size:12.5px;color:var(--over)}
+.nx-msg.nx-err{color:var(--short)}
+.nx-tablewrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.nx-table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:760px}
+table.nx-table th,table.nx-table td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+table.nx-table th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;white-space:nowrap}
+table.nx-table td{font-variant-numeric:tabular-nums}
+table.nx-table tr:last-child td{border-bottom:none}
+.nx-empty{color:var(--muted);font-size:14px;padding:14px 2px}
+.nx-toolbar{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;margin-bottom:10px}
+.nx-toolbar h2{margin:0}
+.nx-notice{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#20242c;color:#fff;font-size:13px;padding:9px 16px;border-radius:9px;box-shadow:0 6px 20px rgba(0,0,0,.22);opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw}
+.nx-notice.nx-show{opacity:1}
+.nx-notice.nx-err{background:var(--short)}
+.nx-summary{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.nx-pill{font-size:12.5px;font-weight:600;padding:4px 11px;border-radius:999px;border:1px solid var(--line);background:#fff}
+.nx-pill.nx-p-short{background:var(--short-bg);color:var(--short);border-color:#f3c2bd}
+.nx-pill.nx-p-over{background:var(--over-bg);color:var(--over);border-color:#b9e0c9}
+@media (max-width:520px){
+  .nx-root{padding:16px 12px 48px}
+  .nx-input{max-width:100%}
+  .nx-input[type=number]{max-width:120px}
+}
+</style>
+</head>
+<body>
+<div class="nx-root" id="nxRoot">
+  <div class="nx-head">
+    <h1>Stock Count Follow-Up</h1>
+    <span class="nx-fict">Sample data is fictional.</span>
+  </div>
+  <p class="nx-sub">Enter your name, count each item, add an optional note, then save. Shortages and overages are highlighted as soon as you type a count.</p>
+
+  <section class="nx-card" aria-labelledby="nx-who-h">
+    <h2 id="nx-who-h">Who is counting?</h2>
+    <div class="nx-field">
+      <label for="nx-counter">Your name</label>
+      <input class="nx-input" id="nx-counter" type="text" autocomplete="off" placeholder="e.g. Priya Raman" maxlength="60">
+    </div>
+  </section>
+
+  <section class="nx-card" aria-labelledby="nx-count-h">
+    <h2 id="nx-count-h">Count sheet</h2>
+    <div class="nx-items" id="nxItems"></div>
+  </section>
+
+  <section class="nx-card" aria-labelledby="nx-hist-h">
+    <div class="nx-toolbar">
+      <h2 id="nx-hist-h">Saved counts</h2>
+      <button class="nx-btn nx-ghost" id="nxReset" type="button">Clear all saved counts</button>
+    </div>
+    <div class="nx-summary" id="nxSummary"></div>
+    <div class="nx-tablewrap" id="nxHistWrap"></div>
+  </section>
+</div>
+<div class="nx-notice" id="nxNotice" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  'use strict';
+
+  var ITEMS = [
+    {sku:'TN-101', site:'Chennai',   item:'Travel mugs',     expected:24},
+    {sku:'TN-102', site:'Chennai',   item:'Paper cups',      expected:0},
+    {sku:'KA-302', site:'Bengaluru', item:'Canvas bags',     expected:45},
+    {sku:'KA-303', site:'Bengaluru', item:'Desk lamps',      expected:12},
+    {sku:'MH-401', site:'Pune',      item:'Shipping labels', expected:80}
+  ];
+
+  var root = document.getElementById('nxRoot');
+  var itemsEl = document.getElementById('nxItems');
+  var counterEl = document.getElementById('nx-counter');
+  var histWrap = document.getElementById('nxHistWrap');
+  var summaryEl = document.getElementById('nxSummary');
+  var noticeEl = document.getElementById('nxNotice');
+  var resetBtn = document.getElementById('nxReset');
+  var noticeTimer = null;
+
+  function showNotice(text, isError){
+    noticeEl.textContent = text;
+    noticeEl.classList.add('nx-show');
+    noticeEl.classList.toggle('nx-err', !!isError);
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(function(){ noticeEl.classList.remove('nx-show'); }, 2600);
+  }
+
+  if (!window.untl || typeof window.untl.save !== 'function') {
+    itemsEl.textContent = '';
+    var p = document.createElement('p');
+    p.className = 'nx-empty';
+    p.textContent = 'Storage bridge unavailable. Counts cannot be saved in this session.';
+    itemsEl.appendChild(p);
+    counterEl.disabled = true;
+    resetBtn.disabled = true;
+    return;
+  }
+
+  function readCounts(){
+    var s = window.untl.state || {};
+    var arr = Array.isArray(s.counts) ? s.counts : [];
+    return arr.filter(function(r){ return r && typeof r === 'object'; }).map(function(r){
+      return {
+        sku: String(r.sku ?? ''),
+        site: String(r.site ?? ''),
+        item: String(r.item ?? ''),
+        expected: Number.isFinite(Number(r.expected)) ? Number(r.expected) : 0,
+        counted: Number.isFinite(Number(r.counted)) ? Number(r.counted) : 0,
+        difference: Number.isFinite(Number(r.difference)) ? Number(r.difference) : 0,
+        countedBy: String(r.countedBy ?? ''),
+        note: String(r.note ?? '')
+      };
+    });
+  }
+
+  var counts = readCounts();
+
+  function persist(nextCounts){
+    var prev = window.untl.state || {};
+    var next = {};
+    Object.keys(prev).forEach(function(k){ next[k] = prev[k]; });
+    next.counts = nextCounts;
+    return window.untl.save(next).then(function(saved){
+      if (saved && typeof saved === 'object') { counts = readCounts(); }
+    }).catch(function(){
+      showNotice('Could not save changes', true);
+    });
+  }
+
+  function diffBadge(d){
+    var b = document.createElement('span');
+    if (d < 0) { b.className = 'nx-diff nx-neg'; b.textContent = 'Short ' + Math.abs(d); }
+    else if (d > 0) { b.className = 'nx-diff nx-pos'; b.textContent = 'Over +' + d; }
+    else { b.className = 'nx-diff nx-zero'; b.textContent = 'Exact'; }
+    return b;
+  }
+
+  // Build the count sheet once.
+  var rows = [];
+  ITEMS.forEach(function(it, idx){
+    var card = document.createElement('div');
+    card.className = 'nx-item';
+
+    var top = document.createElement('div');
+    top.className = 'nx-item-top';
+    var left = document.createElement('div');
+    left.style.display = 'flex'; left.style.flexWrap = 'wrap'; left.style.gap = '6px 10px'; left.style.alignItems = 'baseline';
+    var sku = document.createElement('span'); sku.className = 'nx-sku'; sku.textContent = it.sku;
+    var name = document.createElement('span'); name.className = 'nx-itemname'; name.textContent = it.item;
+    left.appendChild(sku); left.appendChild(name);
+    var site = document.createElement('span'); site.className = 'nx-site'; site.textContent = it.site + ' site';
+    top.appendChild(left); top.appendChild(site);
+    card.appendChild(top);
+
+    var row = document.createElement('div');
+    row.className = 'nx-row';
+
+    var expStat = document.createElement('div'); expStat.className = 'nx-stat';
+    var expL = document.createElement('span'); expL.textContent = 'Expected';
+    var expV = document.createElement('span'); expV.textContent = String(it.expected);
+    expStat.appendChild(expL); expStat.appendChild(expV);
+    row.appendChild(expStat);
+
+    var cntField = document.createElement('div'); cntField.className = 'nx-field';
+    var cntLabel = document.createElement('label'); cntLabel.setAttribute('for', 'nx-cnt-' + idx); cntLabel.textContent = 'Counted';
+    var cntInput = document.createElement('input');
+    cntInput.className = 'nx-input'; cntInput.type = 'number'; cntInput.min = '0'; cntInput.step = '1';
+    cntInput.inputMode = 'numeric'; cntInput.id = 'nx-cnt-' + idx; cntInput.placeholder = '0';
+    cntField.appendChild(cntLabel); cntField.appendChild(cntInput);
+    row.appendChild(cntField);
+
+    var diffHolder = document.createElement('div'); diffHolder.className = 'nx-stat';
+    var diffL = document.createElement('span'); diffL.textContent = 'Difference';
+    var diffV = document.createElement('span'); diffV.appendChild(diffBadge(0));
+    diffHolder.appendChild(diffL); diffHolder.appendChild(diffV);
+    row.appendChild(diffHolder);
+    card.appendChild(row);
+
+    var noteField = document.createElement('div'); noteField.className = 'nx-field';
+    var noteLabel = document.createElement('label'); noteLabel.setAttribute('for', 'nx-note-' + idx); noteLabel.textContent = 'Note (optional)';
+    var noteInput = document.createElement('input');
+    noteInput.className = 'nx-input nx-note'; noteInput.type = 'text'; noteInput.maxLength = 200;
+    noteInput.id = 'nx-note-' + idx; noteInput.placeholder = 'e.g. one box damaged';
+    noteField.appendChild(noteLabel); noteField.appendChild(noteInput);
+    card.appendChild(noteField);
+
+    var actions = document.createElement('div'); actions.className = 'nx-actions';
+    var saveBtn = document.createElement('button'); saveBtn.className = 'nx-btn'; saveBtn.type = 'button'; saveBtn.textContent = 'Save count';
+    var msg = document.createElement('span'); msg.className = 'nx-msg';
+    actions.appendChild(saveBtn); actions.appendChild(msg);
+    card.appendChild(actions);
+
+    function updateDiff(){
+      var raw = cntInput.value.trim();
+      var c = raw === '' ? null : Number(raw);
+      if (raw === '' || !Number.isFinite(c)) {
+        diffV.textContent = ''; diffV.appendChild(diffBadge(0));
+        return;
+      }
+      var d = Math.round(c) - it.expected;
+      diffV.textContent = ''; diffV.appendChild(diffBadge(d));
+    }
+    cntInput.addEventListener('input', updateDiff);
+
+    saveBtn.addEventListener('click', function(){
+      var who = counterEl.value.trim();
+      var raw = cntInput.value.trim();
+      var c = raw === '' ? NaN : Number(raw);
+      if (!who) {
+        showNotice('Enter your name first', true);
+        counterEl.focus();
+        return;
+      }
+      if (raw === '' || !Number.isFinite(c) || c < 0) {
+        msg.className = 'nx-msg nx-err';
+        msg.textContent = 'Enter a valid count (0 or more).';
+        cntInput.focus();
+        return;
+      }
+      var counted = Math.round(c);
+      var rec = {
+        sku: it.sku, site: it.site, item: it.item, expected: it.expected,
+        counted: counted, difference: counted - it.expected,
+        countedBy: who, note: noteInput.value.trim()
+      };
+      var next = counts.slice();
+      next.push(rec);
+      saveBtn.disabled = true;
+      msg.className = 'nx-msg'; msg.textContent = 'Saving…';
+      persist(next).then(function(){
+        saveBtn.disabled = false;
+        card.classList.add('nx-saved');
+        msg.textContent = 'Saved.';
+        updateDiff();
+        renderHistory();
+        showNotice('Count saved for ' + it.sku);
+      });
+    });
+
+    itemsEl.appendChild(card);
+    rows.push({it: it, card: card, input: cntInput, note: noteInput, msg: msg, diffV: diffV, updateDiff: updateDiff});
+  });
+
+  function renderHistory(){
+    summaryEl.textContent = '';
+    var shortN = 0, overN = 0;
+    counts.forEach(function(r){ if (r.difference < 0) shortN++; else if (r.difference > 0) overN++; });
+    var p1 = document.createElement('span'); p1.className = 'nx-pill'; p1.textContent = counts.length + ' record' + (counts.length === 1 ? '' : 's');
+    summaryEl.appendChild(p1);
+    var p2 = document.createElement('span'); p2.className = 'nx-pill nx-p-short'; p2.textContent = shortN + ' short';
+    summaryEl.appendChild(p2);
+    var p3 = document.createElement('span'); p3.className = 'nx-pill nx-p-over'; p3.textContent = overN + ' over';
+    summaryEl.appendChild(p3);
+
+    histWrap.textContent = '';
+    if (counts.length === 0) {
+      var e = document.createElement('p'); e.className = 'nx-empty';
+      e.textContent = 'No counts saved yet. Save a count above and it will appear here.';
+      histWrap.appendChild(e);
+      return;
+    }
+
+    var table = document.createElement('table');
+    table.className = 'nx-table';
+    var thead = document.createElement('thead');
+    var hr = document.createElement('tr');
+    ['SKU','Site','Item','Expected','Counted','Difference','By','Note'].forEach(function(h){
+      var th = document.createElement('th'); th.scope = 'col'; th.textContent = h === 'SKU' ? 'SKU' : h;
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr); table.appendChild(thead);
+
+    var tbody = document.createElement('tbody');
+    // newest first
+    counts.slice().reverse().forEach(function(r){
+      var tr = document.createElement('tr');
+      var tdSku = document.createElement('td'); tdSku.textContent = r.sku;
+      var tdSite = document.createElement('td'); tdSite.textContent = r.site;
+      var tdItem = document.createElement('td'); tdItem.textContent = r.item;
+      var tdExp = document.createElement('td'); tdExp.textContent = String(r.expected);
+      var tdCnt = document.createElement('td'); tdCnt.textContent = String(r.counted);
+      var tdDiff = document.createElement('td'); tdDiff.appendChild(diffBadge(r.difference));
+      var tdBy = document.createElement('td'); tdBy.textContent = r.countedBy;
+      var tdNote = document.createElement('td'); tdNote.textContent = r.note || '—';
+      [tdSku,tdSite,tdItem,tdExp,tdCnt,tdDiff,tdBy,tdNote].forEach(function(td){ tr.appendChild(td); });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    histWrap.appendChild(table);
+  }
+
+  resetBtn.addEventListener('click', function(){
+    if (counts.length === 0) { showNotice('Nothing to clear'); return; }
+    resetBtn.disabled = true;
+    persist([]).then(function(){
+      resetBtn.disabled = false;
+      rows.forEach(function(r){ r.card.classList.remove('nx-saved'); });
+      renderHistory();
+      showNotice('Saved counts cleared');
+    });
+  });
+
+  renderHistory();
+})();
+</script>
+</body>
+</html>
