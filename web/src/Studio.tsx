@@ -26,6 +26,14 @@ import { plural } from "./plural";
 import { clipUnits } from "./text";
 import { autoFocus } from "./focus";
 import { postBuild, type BuildStage } from "./build";
+import {
+  buildUsedNexus,
+  decideCheck,
+  fixedLine,
+  pickBetter,
+  type CheckFailure,
+  type CheckResult,
+} from "./appcheck";
 import { VersionPanel } from "./Versions";
 import {
   claimStoredDraft,
@@ -624,6 +632,39 @@ const starterPrompts: {
   },
 ];
 const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
+type AutoCheck =
+  | { phase: "idle" }
+  | {
+      phase: "checking";
+      token: string;
+      versionId: string;
+      first: Sketch;
+      firstVersionId: string;
+      seq: number;
+      viaNexus: boolean;
+    }
+  | {
+      phase: "fixing";
+      token: string;
+      versionId: string;
+      first: Sketch;
+      firstVersionId: string;
+      failure: CheckFailure;
+      seq: number;
+      controller: AbortController;
+      viaNexus: boolean;
+      repairReceipt?: Receipt;
+      repairMs: number;
+    }
+  | { phase: "failed"; versionId: string; failure: CheckFailure; seq: number };
+type FixNote = {
+  versionId: string;
+  failure: CheckFailure;
+  first: Sketch;
+  fixReceipt?: Receipt;
+  fixMs: number;
+  viaNexus: boolean;
+};
 export function Studio({
   refresh,
   context,
@@ -811,6 +852,25 @@ export function Studio({
     markFault("");
     markAppError("");
   };
+  const [auto, setAuto] = useState<AutoCheck>({ phase: "idle" });
+  const autoRef = useRef<AutoCheck>({ phase: "idle" });
+  autoRef.current = auto;
+  const autoSeq = useRef(0);
+  const [fixNote, setFixNote] = useState<FixNote | null>(null);
+  const applyAuto = (next: AutoCheck) => {
+    autoRef.current = next;
+    setAuto(next);
+  };
+  function stopAuto() {
+    autoSeq.current += 1;
+    const current = autoRef.current;
+    if (current.phase === "fixing") current.controller.abort();
+    applyAuto({ phase: "idle" });
+    setFixNote(null);
+  }
+  const latestId = draftVersions[draftVersions.length - 1]?.id ?? "";
+  const latestIdRef = useRef(latestId);
+  latestIdRef.current = latestId;
   const [before, remember] = useState<Sketch | null>(null);
   const [buildRun, setBuildRun] = useState<{
     label: string;
@@ -832,6 +892,8 @@ export function Studio({
   useEffect(
     () => () => {
       buildController.current?.abort();
+      const current = autoRef.current;
+      if (current.phase === "fixing") current.controller.abort();
     },
     [],
   );
@@ -933,6 +995,7 @@ export function Studio({
     </button>
   );
   function changeSelection() {
+    stopAuto();
     const valid = pending.filter((s) => s.fields.length);
     try {
       const snap = preview(context, valid);
@@ -965,12 +1028,14 @@ export function Studio({
     }
   }
   function start(s: Sketch, label = "Draft", keepPrevious = true) {
+    stopAuto();
+    const id = newVersionId();
     remember(keepPrevious ? draft : null);
     reuseUntouched.current = false;
     clearFault();
     update(s);
     setDraftVersions((prev) =>
-      [...prev, { id: newVersionId(), sketch: s, label, at: Date.now() }].slice(
+      [...prev, { id, sketch: s, label, at: Date.now() }].slice(
         -MAX_VERSIONS,
       ),
     );
@@ -981,6 +1046,7 @@ export function Studio({
     setDone(null);
     setCancelled("");
     open(null);
+    return id;
   }
   async function openAgentDraft(d: { id: string }) {
     work("Opening draft…");
@@ -1049,6 +1115,7 @@ export function Studio({
           ? "Revising your app"
           : "Building your app");
     const providerName = viaNexus ? "Nexus Auto" : active;
+    stopAuto();
     const controller = new AbortController();
     const submittedRevision = !request && !repair ? revision : null;
     buildController.current = controller;
@@ -1068,7 +1135,9 @@ export function Studio({
       const snap = preview(context, selection);
       const prior = draft ? unpackSpec(draft.html) : null;
       const structured = draft ? !!prior : components && selection.length > 0;
-      const response = await postBuild<Sketch & { manifest?: unknown }>(
+      const response = await postBuild<
+        Sketch & { manifest?: unknown; autoFix?: string }
+      >(
         "/api/generate",
         {
           prompt: text,
@@ -1101,14 +1170,29 @@ export function Studio({
           : draft
             ? "Revised"
             : "Built";
-      start(
-        {
-          ...response,
-          ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
-          server: checkServer(response.server ?? draft?.server ?? ""),
-        },
-        versionLabel,
-      );
+      const { autoFix, ...generated } = response;
+      const sketch: Sketch = {
+        ...generated,
+        ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
+        server: checkServer(response.server ?? draft?.server ?? ""),
+      };
+      const versionId = start(sketch, versionLabel);
+      if (!repair && !structured && typeof autoFix === "string" && autoFix) {
+        applyAuto({
+          phase: "checking",
+          token: autoFix,
+          versionId,
+          first: sketch,
+          firstVersionId: versionId,
+          seq: autoSeq.current,
+          viaNexus: buildUsedNexus({
+            receiptSource: response.receipt?.source,
+            enabled: context.enabled,
+            provider: config.provider,
+            nexusRequest: !!request?.nexus,
+          }),
+        });
+      }
       if (
         !translateReturn.current &&
         (document.activeElement === document.body ||
@@ -1164,6 +1248,157 @@ export function Studio({
       setBuildRun((run) => (run?.controller === controller ? null : run));
       work("");
     }
+  }
+  function finalFailure(
+    versionId: string,
+    failure: CheckFailure,
+    seq: number,
+  ) {
+    applyAuto({ phase: "failed", versionId, failure, seq });
+    markFault(failure.info);
+    markAppError(failure.message);
+  }
+  async function repairAuto(
+    a: Extract<AutoCheck, { phase: "checking" }>,
+    failure: CheckFailure,
+  ) {
+    // Only a build that used Nexus Auto gets an automatic Nexus repair. A
+    // build made with the person's own key shows the existing Fix choice.
+    if (!a.viaNexus) {
+      finalFailure(a.versionId, failure, a.seq);
+      return;
+    }
+    const viaNexus = true;
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    applyAuto({
+      phase: "fixing",
+      token: a.token,
+      versionId: a.versionId,
+      first: a.first,
+      firstVersionId: a.firstVersionId,
+      failure,
+      seq: a.seq,
+      controller,
+      viaNexus,
+      repairMs: 0,
+    });
+    try {
+      const response = await postBuild<Sketch & { manifest?: unknown }>(
+        "/api/generate",
+        {
+          prompt: failure.info,
+          components: false,
+          previous: a.first.html,
+          previousServer: a.first.server || "",
+          selection,
+          repair: true,
+          autoFix: a.token,
+          provider: "nexus",
+          model: "",
+          key: "",
+        },
+        controller,
+        () => {},
+      );
+      if (autoSeq.current !== a.seq) return;
+      const sketch: Sketch = {
+        ...response,
+        ...(a.first.agentDraftId
+          ? { agentDraftId: a.first.agentDraftId }
+          : {}),
+        server: checkServer(response.server ?? a.first.server ?? ""),
+      };
+      const repairedId = start(sketch, "Fixed");
+      applyAuto({
+        phase: "fixing",
+        token: a.token,
+        versionId: repairedId,
+        first: a.first,
+        firstVersionId: a.firstVersionId,
+        failure,
+        seq: autoSeq.current,
+        controller,
+        viaNexus,
+        repairReceipt: response.receipt,
+        repairMs: response.receipt?.ms ?? Date.now() - startedAt,
+      });
+    } catch (e) {
+      if (autoSeq.current !== a.seq) return;
+      const aborted =
+        e instanceof DOMException
+          ? e.name === "AbortError"
+          : (e as Error)?.name === "AbortError";
+      if (!aborted) {
+        const blocked = nexusLimit(e);
+        if (blocked) setLimit(blocked.message);
+      }
+      finalFailure(a.versionId, failure, a.seq);
+    }
+  }
+  function handleChecked(result: CheckResult) {
+    const a = autoRef.current;
+    if (a.phase === "idle" || a.phase === "failed") return;
+    const decision = decideCheck(
+      a.phase === "checking"
+        ? {
+            phase: "checking",
+            token: a.token,
+            versionId: a.versionId,
+            viaNexus: a.viaNexus,
+          }
+        : { phase: "fixing", versionId: a.versionId },
+      latestIdRef.current,
+      result,
+    );
+    if (decision === "ignore") return;
+    if (decision === "pass") {
+      if (a.phase === "checking") {
+        applyAuto({ phase: "idle" });
+        return;
+      }
+      applyAuto({ phase: "idle" });
+      setFixNote({
+        versionId: a.versionId,
+        failure: a.failure,
+        first: a.first,
+        fixReceipt: a.repairReceipt,
+        fixMs: a.repairMs,
+        viaNexus: a.viaNexus,
+      });
+      clearFault();
+      return;
+    }
+    if (result.ok) return;
+    if (decision === "repair" && a.phase === "checking") {
+      void repairAuto(a, result.failure);
+      return;
+    }
+    if (a.phase === "checking") {
+      finalFailure(a.versionId, result.failure, a.seq);
+      return;
+    }
+    // The repair ran once and still failed. Keep the better version.
+    if (pickBetter(a.failure, result.failure) === "second") {
+      finalFailure(a.versionId, result.failure, a.seq);
+      return;
+    }
+    applyAuto({
+      phase: "failed",
+      versionId: a.firstVersionId,
+      failure: a.failure,
+      seq: a.seq,
+    });
+    update(a.first);
+    setDraftVersions((list) => {
+      const at = list.findIndex((v) => v.id === a.firstVersionId);
+      return at >= 0 ? list.slice(0, at + 1) : list;
+    });
+    setViewing(null);
+    remember(null);
+    markFault(a.failure.info);
+    markAppError(a.failure.message);
+    reset((x) => x + 1);
   }
   const againPlan = useMemo(() => (again ? reusePlan(again) : null), [again]);
   const noAccessLeft = !!againPlan && againPlan.assignments.length === 0;
@@ -1233,6 +1468,7 @@ export function Studio({
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
   function clearSavedDraft() {
+    stopAuto();
     update(null);
     setDraftVersions([]);
     setViewing(null);
@@ -1319,13 +1555,17 @@ export function Studio({
     }
   }
   const latestVersion = draftVersions.length - 1;
+  const autoBusy =
+    (auto.phase === "checking" || auto.phase === "fixing") &&
+    auto.versionId === latestId;
   const viewingOlder = viewing !== null && viewing < latestVersion && !!draft;
   const shown: Sketch = viewingOlder
     ? (draftVersions[viewing]?.sketch ?? draft!)
     : draft!;
   function keepVersion(index: number) {
     const chosen = draftVersions[index];
-    if (!chosen || busy) return;
+    if (!chosen || busy || autoBusy) return;
+    stopAuto();
     reuseUntouched.current = false;
     update(chosen.sketch);
     setDraftVersions(draftVersions.slice(0, index + 1));
@@ -1814,6 +2054,7 @@ export function Studio({
               title="Back to request"
               aria-label="Back to request"
               onClick={() => {
+                stopAuto();
                 update(null);
                 fail("");
                 setDone(null);
@@ -1838,6 +2079,7 @@ export function Studio({
               value={shown.title}
               readOnly={viewingOlder}
               onChange={(e) => {
+                if (autoBusy) stopAuto();
                 if (!viewingOlder) update({ ...draft, title: e.target.value });
                 setDone(null);
                 setCancelled("");
@@ -1902,7 +2144,11 @@ export function Studio({
                 open("publish");
               }}
               disabled={
-                !draft.title.trim() || !!busy || !!fault || viewingOlder
+                !draft.title.trim() ||
+                !!busy ||
+                !!fault ||
+                viewingOlder ||
+                autoBusy
               }
             >
               Launch <ArrowRight size={16} />
@@ -1945,13 +2191,13 @@ export function Studio({
               versions={draftVersions}
               draft={draft}
               viewing={viewing}
-              disabled={!!busy || !!buildRun}
+              disabled={!!busy || !!buildRun || autoBusy}
               onView={(index) => {
-                if (!busy) setViewing(index);
+                if (!busy && !autoBusy) setViewing(index);
               }}
               onKeep={keepVersion}
               onLatest={() => {
-                if (!busy) setViewing(null);
+                if (!busy && !autoBusy) setViewing(null);
               }}
             />
           ) : null}
@@ -1964,6 +2210,33 @@ export function Studio({
               now={clock}
               cancel={() => buildRun.controller.abort()}
             />
+          ) : null}
+          {autoBusy && !viewingOlder ? (
+            <p className="studio-build-note" role="status">
+              <RefreshCw size={13} className="spin" aria-hidden="true" />
+              Checking the app
+            </p>
+          ) : null}
+          {fixNote && fixNote.versionId === latestId && !autoBusy && !viewingOlder ? (
+            <>
+              <p className="studio-build-note is-done" role="status">
+                <Check size={13} aria-hidden="true" />
+                {fixedLine(
+                  fixNote.failure,
+                  fixNote.viaNexus ? "Nexus" : active,
+                )}
+              </p>
+              {fixNote.first.receipt || fixNote.fixReceipt ? (
+                <div className="studio-check-receipts">
+                  {fixNote.first.receipt ? (
+                    <span>Before fix: {receiptLine(fixNote.first.receipt)}</span>
+                  ) : null}
+                  {fixNote.fixReceipt ? (
+                    <span>Fix: {receiptLine(fixNote.fixReceipt)}</span>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : null}
           {done && !busy && !buildRun && !viewingOlder ? (
             <p className="studio-build-note is-done" role="status">
@@ -1995,16 +2268,21 @@ export function Studio({
           <Frame
             onFault={(info, message) => {
               if (viewingOlder) return;
+              const current = autoRef.current;
+              if (current.phase === "checking" || current.phase === "fixing")
+                return;
               markFault(info);
               markAppError(message || info);
             }}
+            check={autoBusy && !viewingOlder}
+            onChecked={handleChecked}
             html={shown.html}
             scope={snapshot}
             server={hasServer(shown)}
             key={
               frame +
               ":" +
-              (viewingOlder ? draftVersions[viewing!]?.id : "latest")
+              (viewingOlder ? draftVersions[viewing!]?.id : latestId)
             }
           />
           {viewingOlder ? (
@@ -2022,6 +2300,7 @@ export function Studio({
                     className="u-link"
                     disabled={!!busy}
                     onClick={() => {
+                      stopAuto();
                       reuseUntouched.current = false;
                       if (draftVersions.length >= 2) {
                         update(draftVersions[draftVersions.length - 2].sketch);

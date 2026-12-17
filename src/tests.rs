@@ -476,6 +476,59 @@ async fn provider_operations_require_a_workspace_and_never_echo_credentials() {
 }
 
 #[tokio::test]
+async fn automatic_fix_token_is_once_and_bound_to_owner_and_app() {
+    let fx = Fixture::new();
+    let app = &fx.app;
+    let owner = signup(app, "fixer").await;
+    let other = signup(app, "other").await;
+    let owner_id = fx
+        .db
+        .transact(|conn, _| {
+            Ok(conn.query_row(
+                "SELECT id FROM owners WHERE email='fixer@example.test'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let html = "<!doctype html><html><head><title>Count</title></head><body><button>Go</button><script>window.untl.save({})</script></body></html>";
+    let token = crate::autofix::issue(&fx.db, owner_id, html, "")
+        .await
+        .unwrap();
+    let body = |previous: &str, token: &str| {
+        json!({
+            "provider": "unsupported", "model": "fake", "selection": [],
+            "prompt": "TypeError near line 4 of the document: x is not defined",
+            "previous": previous, "previousServer": "", "repair": true, "autoFix": token
+        })
+    };
+    // Another owner cannot spend the token.
+    let (code, out, _) = call(app, &other, "/api/generate", body(html, &token)).await;
+    assert_eq!(code, 400);
+    assert_eq!(out["error"], crate::autofix::UNAVAILABLE);
+    // A different app source cannot spend the token.
+    let changed = html.replace("Go", "Stop");
+    let (code, out, _) = call(app, &owner, "/api/generate", body(&changed, &token)).await;
+    assert_eq!(code, 400);
+    assert_eq!(out["error"], crate::autofix::UNAVAILABLE);
+    // A non-repair request cannot spend the token.
+    let mut fresh = body(html, &token);
+    fresh["repair"] = json!(false);
+    let (code, out, _) = call(app, &owner, "/api/generate", fresh).await;
+    assert_eq!(code, 400);
+    assert_eq!(out["error"], crate::autofix::UNAVAILABLE);
+    // The right owner and app spend it once and reach the generator.
+    let (code, out, _) = call(app, &owner, "/api/generate", body(html, &token)).await;
+    assert_eq!(code, 400);
+    assert_ne!(out["error"], crate::autofix::UNAVAILABLE);
+    // A second attempt with the same token is refused.
+    let (code, out, _) = call(app, &owner, "/api/generate", body(html, &token)).await;
+    assert_eq!(code, 400);
+    assert_eq!(out["error"], crate::autofix::UNAVAILABLE);
+}
+
+#[tokio::test]
 async fn saved_skill_reuses_code_without_connecting_the_original_data_or_credentials() {
     let fx = Fixture::new();
     let a = &fx.app;
