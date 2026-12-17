@@ -164,10 +164,20 @@ function assignment(app, member, now) {
 const conflict = 'Another viewer saved changes. Reload before editing.';
 
 function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup) {
+  async function proofFor(host) {
+    try {
+      return await lookup(host);
+    } catch (error) {
+      if (!(error instanceof domain.DnsUnavailable)) throw error;
+      throw new Failure(503, 'Could not verify this address. Reconnect and check the current result.');
+    }
+  }
+
   async function requireHost(app, snapshot) {
     if (!snapshot.customDomain) return;
     const host = domain.hostname(snapshot.embedOrigin);
-    check(host && domain.matches(app, await lookup(host), clock()), 410, 'This address is disconnected.');
+    check(host && JSON.parse(app.state).domain?.active, 410, 'This address is disconnected.');
+    check(domain.matches(app, await proofFor(host), clock()), 410, 'This address is disconnected.');
   }
 
   async function configure(app, event) {
@@ -177,7 +187,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     check(host && snapshot.customDomain && archive.domain, 400);
     check(event.nonce === archive.domain.nonce, 409, conflict);
     if (event.method === 'verify') {
-      const proof = await lookup(host);
+      const proof = await proofFor(host);
       check(proof && proof.id === app.id && proof.nonce === event.nonce, 422, 'DNS verification is pending.');
       if (archive.domain.active) return { active: true };
       archive.domain.active = true;
@@ -193,7 +203,12 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
   }
 
   async function site(host) {
-    const proof = await lookup(host);
+    let proof;
+    try { proof = await lookup(host); }
+    catch (error) {
+      if (error instanceof domain.DnsUnavailable) return domain.unavailable(true);
+      throw error;
+    }
     const app = proof && await store.read(proof.id);
     if (!domain.matches(app, proof, clock())) return domain.unavailable();
     const snapshot = JSON.parse(app.snapshot);

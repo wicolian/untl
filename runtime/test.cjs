@@ -448,3 +448,49 @@ test('a custom site follows exact DNS ownership, detachment and the assigned ses
  now=deadline;
  assert.equal((await page()).statusCode,410);
 });
+
+test('DNS outages fail closed without reporting a revoked app or reusing cached answers', async () => {
+  const domain = require(process.env.RUNTIME_TEST_ROOT + '/domain.js');
+  const host = 'review.example.org', origin = 'https://' + host;
+  let replies = [];
+  class Resolver {
+    async resolveTxt(name) {
+      assert.equal(name, '_untl.' + host);
+      const response = replies.shift();
+      if (typeof response === 'string') throw Object.assign(new Error(), {code:response});
+      return response;
+    }
+    cancel() {}
+  }
+  const lookup = name => domain.lookup(name, Resolver);
+  const run = createHandler(memoryStore(), () => start, undefined, lookup);
+  const site = http('/');
+  site.requestContext.domainName = host;
+  await run({op:'deploy',app:{...assigned,embedOrigin:origin,customDomain:true}});
+  const nonce = (await run(read)).result.state.domain.nonce;
+  const txt = [['untl-site-v1=' + id + '.' + nonce]];
+  replies = ['ETIMEOUT',txt];
+  assert.equal((await run({op:'domain',method:'verify',id,nonce})).ok,true);
+  replies = ['ESERVFAIL','ETIMEOUT',txt];
+  const offline = await run(site);
+  assert.equal(offline.statusCode,503);
+  assert.ok(!offline.body.includes(id));
+  assert.equal((await run(site)).statusCode,200);
+  replies = ['ENODATA',txt];
+  assert.equal((await run(site)).statusCode,410);
+  assert.equal((await run(site)).statusCode,200);
+  const approve = participant(alice,'embed',{origin,version:0});
+  replies = ['ETIMEOUT','ETIMEOUT'];
+  assert.equal((await run(approve)).status,503);
+  replies = [txt];
+  const issued = await run(approve);
+  assert.ok(issued.result.ticket);
+  const frame = http('/embed/'+id+'/read',{});
+  frame.requestContext.domainName = 'run.untl.fyi';
+  frame.headers = {origin:'https://run.untl.fyi',authorization:'Bearer '+issued.result.ticket};
+  replies = ['ETIMEOUT','ETIMEOUT'];
+  body(await run(frame),503);
+  assert.equal((await run({op:'domain',method:'detach',id,nonce})).ok,true);
+  replies = ['ETIMEOUT','ETIMEOUT'];
+  assert.equal((await run(approve)).status,410);
+});

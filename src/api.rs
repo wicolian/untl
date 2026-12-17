@@ -38,6 +38,12 @@ impl Error {
     pub fn bad(message: &'static str) -> Self {
         Self(StatusCode::BAD_REQUEST, message)
     }
+    pub fn site_unavailable() -> Self {
+        Self(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Untl could not verify this address. Try again in a moment.",
+        )
+    }
     pub fn invalid_action() -> Self {
         Self(
             StatusCode::UNPROCESSABLE_ENTITY,

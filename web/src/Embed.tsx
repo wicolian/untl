@@ -101,7 +101,11 @@ export function AuthorizeEmbed({ id, name }: { id: string; name: string }) {
       window.close();
     } catch (e) {
       working(false);
-      fail((e as Error).message);
+      fail(
+        e instanceof ApiError && e.status === 410
+          ? "The site or assignment is unavailable. Check the address with your organizer before trying again."
+          : (e as Error).message,
+      );
     }
   }
   return (
@@ -228,6 +232,13 @@ export function EmbedGate({
       );
     });
     const data = await r.json().catch(() => null);
+    if (r.status === 503) {
+      // A temporary failure still requires a fresh authorization.
+      accept((previous) => (previous === ticket ? "" : previous));
+      fail(
+        "Unable to verify the site. Reconnect and check your last change before submitting again.",
+      );
+    }
     if (!r.ok || !data)
       throw new ApiError(
         data?.error || "Could not load assigned work.",
