@@ -561,6 +561,24 @@ async fn release_app(
                 Some(origins) => json!({"origins": origins}),
                 None => Value::Null,
             };
+            if hosted {
+                let combined = json!({
+                    "title": &parts.title,
+                    "html": &guest,
+                    "server": &parts.server,
+                    "data": &snap["data"],
+                    "links": &snap["links"],
+                    "steps": &steps,
+                    "aiLimit": ai_limit,
+                    "assistant": &assistant_value,
+                    "embed": &embed_value,
+                });
+                if combined.to_string().len() > 345_000 {
+                    return Err(Error::bad(
+                        "Use less than 345 KB for the app, action and data combined.",
+                    ));
+                }
+            }
             let title = parts.title.clone();
             let html = guest;
             let new_snapshot = snap.to_string();

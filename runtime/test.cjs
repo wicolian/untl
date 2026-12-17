@@ -913,6 +913,22 @@ test('release stores workspace and demo so daily AI limits apply after an AI-fre
   assert.equal(begun.result.demo, true);
 });
 
+test('release refuses a snapshot that would not fit and read reports the release number', async () => {
+  const { run, live } = await liveSetup();
+  const big = '<!doctype html><html><body>' + 'x'.repeat(350000) + '</body></html>';
+  const tooBig = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll', html: big, server: '' }, steps: [], aiLimit: 200 });
+  assert.equal(tooBig.ok, false);
+  assert.equal(tooBig.status, 413);
+  assert.equal(tooBig.error, 'App exceeds 350 KB.');
+  const ok = await run({ op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll v2', html: '<h1>Poll v2</h1>', server: '' }, steps: [], aiLimit: 200 });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  const read = await run({ op: 'read', id: live.id });
+  assert.equal(read.ok, true);
+  assert.equal(read.result.release, 1);
+});
+
 test('assistant and embed: framing only for listed origins, embed script, assist counters', async () => {
   const store = memoryStore();
   let now = start;

@@ -210,6 +210,7 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     let state = response["state"].as_object().ok_or_else(Error::internal)?;
     let state = serde_json::to_string(state)?;
     let version = response["version"].as_i64().ok_or_else(Error::internal)?;
+    let release = response["release"].as_i64().unwrap_or(0);
     let ended = response["closedAt"].as_i64();
     if op == "close" && ended.is_none() {
         return Err(Error::internal());
@@ -244,8 +245,8 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     let ident = id.to_string();
     db.transact(move |conn, _| {
         conn.execute(
-            "UPDATE custom_apps SET state=?1,version=?2 WHERE id=?3 AND owner=?4 AND version<=?2",
-            params![state, version, ident, user],
+            "UPDATE custom_apps SET state=?1,version=?2,release=MAX(release,?3) WHERE id=?4 AND owner=?5 AND version<=?2",
+            params![state, version, release, ident, user],
         )?;
         if let Some(reply) = &pulled {
             crate::live::import_hosted(conn, &ident, reply)?;
