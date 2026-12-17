@@ -868,3 +868,39 @@ async fn questions_keep_the_last_three_and_stay_hidden_from_guests() {
         json!(questions)
     );
 }
+
+#[tokio::test]
+async fn reuse_selection_is_stored_for_the_owner_and_hidden_from_guests() {
+    let fx = Fixture::new();
+    let a = &fx.app;
+    let c = signup(a, "organizer").await;
+    let ds = ok(
+        a,
+        &c,
+        "/api/datasets",
+        json!({"name":"votes","description":"","provider":"csv","origin":"",
+            "key":"name","fields":["name","choice"],
+            "rows":[{"name":"Ari","choice":"Tacos"}]}),
+    )
+    .await;
+    let dsid = ds["id"].as_str().unwrap().to_owned();
+    let live = ok(
+        a,
+        &c,
+        "/api/apps",
+        json!({"selection":[{"id":dsid,"fields":["name","choice"]}],
+            "deadline":now()+60000,
+            "html":"<!doctype html><html><body></body></html>\n",
+            "title":"Lunch poll"}),
+    )
+    .await;
+    let private = format!("/api/apps/{}", live["id"].as_str().unwrap());
+    let access = format!("/api/share/{}", live["token"].as_str().unwrap());
+    let read = ok(a, &c, &private, Value::Null).await;
+    assert_eq!(
+        read["reuse"]["selection"],
+        json!([{"id":dsid,"fields":["name","choice"]}])
+    );
+    let guest = ok(a, "", &access, Value::Null).await;
+    assert!(guest.get("reuse").is_none());
+}

@@ -374,22 +374,37 @@ export function AccessEditor({
   context,
   selection,
   deadline,
+  initial,
   onChange,
 }: {
   stock?: string;
   context: WorkspaceData;
   selection: Selection[];
   deadline: number;
+  initial?: AccessPlan;
   onChange: (plan: AccessPlan | null, valid: boolean) => void;
 }) {
-  const [assigned, setAssigned] = useState(!!stock);
+  const [assigned, setAssigned] = useState(!!stock || !!initial);
   const fresh = () => ({
     ...blank(),
     fields: stock ? selection[0].fields : [],
   });
-  const [people, setPeople] = useState<Draft[]>(() => [fresh()]);
+  const [people, setPeople] = useState<Draft[]>(() =>
+    initial?.assignments.length
+      ? initial.assignments.map((assignment) => ({
+          label: assignment.label,
+          member: assignment.member,
+          rows: assignment.rows,
+          fields: assignment.fields,
+          until:
+            assignment.deadline > 0 && assignment.deadline < deadline
+              ? local(assignment.deadline)
+              : null,
+        }))
+      : [fresh()],
+  );
   const [active, edit] = useState<number | null>(0);
-  const [selected, choose] = useState("");
+  const [selected, choose] = useState(initial?.sourceId ?? "");
   const sources = useMemo(
     () =>
       selection.flatMap(({ id, fields }) => {

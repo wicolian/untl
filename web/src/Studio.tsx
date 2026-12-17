@@ -71,6 +71,8 @@ import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
 import { oversizedTables } from "./report";
+import RunAgainNote from "./RunAgainNote";
+import { reusePlan, reuseSelection } from "./reuse";
 import type {
   AppRun,
   AppSummary,
@@ -503,6 +505,7 @@ type Props = {
   sales?: boolean;
   followUp?: boolean;
   reuse?: AppRun;
+  again?: AppRun;
   launch: (app: AppRun) => void;
 };
 const starterPrompts: {
@@ -548,17 +551,18 @@ export function Studio({
   sales,
   followUp,
   reuse,
+  again,
   launch,
 }: Props) {
   const [prompt, write] = useState(initialPrompt),
     [revision, edit] = useState("");
   const [draft, update] = useState<Sketch | null>(
-    reuse
+    reuse ?? again
       ? {
-          title: reuse.title,
-          html: reuse.html,
-          server: reuse.server ?? "",
-          model: "Saved skill",
+          title: (reuse ?? again)!.title,
+          html: (reuse ?? again)!.html,
+          server: (reuse ?? again)!.server ?? "",
+          model: reuse ? "Saved skill" : "Reused app",
           tokens: 0,
         }
       : null,
@@ -595,9 +599,11 @@ export function Studio({
       ),
     );
   }
-  const [selection, select] = useState<Selection[]>(
-    seed ? [{ id: seed, fields: [] }] : [],
-  );
+  const [selection, select] = useState<Selection[]>(() => {
+    if (seed) return [{ id: seed, fields: [] }];
+    if (again) return reuseSelection(again, context.datasets);
+    return [];
+  });
   const [pending, pick] = useState(selection);
   const [modal, open] = useState<
     "scope" | "publish" | "source" | "layout" | "stock" | null
@@ -605,8 +611,29 @@ export function Studio({
   const [error, fail] = useState(""),
     [limit, setLimit] = useState(""),
     [busy, work] = useState("");
-  const [deadline, until] = useState(local(Date.now() + 86400000));
+  const [deadline, until] = useState(() =>
+    local(
+      Date.now() +
+        (again
+          ? Math.min(
+              365 * 86400000,
+              Math.max(3600000, again.deadline - again.createdAt),
+            )
+          : 86400000),
+    ),
+  );
   const [frame, reset] = useState(0);
+  useEffect(() => {
+    if (!again) return;
+    try {
+      acceptSnapshot(preview(context, selection), selection);
+    } catch {
+      /* keep the preview empty when the saved data cannot be matched */
+    }
+    reset((x) => x + 1);
+    // Only the first open of a reused app fills the preview.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [code, setCode] = useState("");
   const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
@@ -776,12 +803,15 @@ export function Studio({
       work("");
     }
   }
+  const againPlan = useMemo(() => (again ? reusePlan(again) : null), [again]);
   const [access, setAccess] = useState<{
     plan: AccessPlan | null;
     valid: boolean;
-  }>({ plan: null, valid: true });
-  const [embedHost, setEmbedHost] = useState("");
-  const [site, setSite] = useState(false);
+  }>(() => ({ plan: againPlan, valid: true }));
+  const [embedHost, setEmbedHost] = useState(() => again?.embedOrigin ?? "");
+  const [site, setSite] = useState(
+    () => !!againPlan && again?.customDomain === true,
+  );
   const [allowPublic, confirmPublic] = useState(false);
   const editAccess = useCallback((plan: AccessPlan | null, valid: boolean) => {
     setAccess({ plan, valid });
@@ -1247,6 +1277,10 @@ export function Studio({
               onClick={() => {
                 fail("");
                 try {
+                  if (againPlan && !launchSelection.length)
+                    throw Error(
+                      "The assigned data for this app is missing from this workspace. Attach data again before launching.",
+                    );
                   if (stock) {
                     if (context.runtime !== "aws")
                       throw Error(
@@ -1273,7 +1307,7 @@ export function Studio({
                   fail((e as Error).message);
                   return;
                 }
-                editAccess(null, true);
+                if (!again) editAccess(null, true);
                 confirmPublic(false);
                 open("publish");
               }}
@@ -1298,6 +1332,15 @@ export function Studio({
                 : `${draft.model} · ${plural(draft.tokens, "token")}`}
             </span>
           </div>
+          {again && (
+            <RunAgainNote app={again} datasets={context.datasets} />
+          )}
+          {againPlan && !launchSelection.length && (
+            <p className="studio-warning">
+              The assigned data for this app is missing from this workspace.
+              Attach data again before launching.
+            </p>
+          )}
           {fault && (
             <div className="studio-line studio-warning">
               <span>This app hit an error: {appError}</span>
@@ -1521,6 +1564,7 @@ export function Studio({
               context={context}
               selection={launchSelection}
               deadline={+new Date(deadline)}
+              initial={access.plan ?? undefined}
               onChange={editAccess}
             />
           )}
@@ -1924,6 +1968,7 @@ type RunProps = {
   nexusEnabled?: boolean;
   onAddKey?: () => void;
   reuse?: (app: AppRun) => void;
+  again?: (app: AppRun) => void;
   onUse?: (id: string, again?: boolean) => void;
 };
 export function CustomApp({
@@ -1936,6 +1981,7 @@ export function CustomApp({
   nexusEnabled = false,
   onAddKey,
   reuse,
+  again,
   onUse,
 }: RunProps) {
   const [sheets, showSheets] = useState(false),
@@ -2519,6 +2565,12 @@ export function CustomApp({
               <button className="studio-tool" onClick={() => showSheets(true)}>
                 <ExternalLink />
                 Send to Sheets
+              </button>
+            )}
+            {finished && (
+              <button className="studio-tool" onClick={() => again?.(app)}>
+                <RefreshCw />
+                Run again
               </button>
             )}
             <button className="studio-tool" onClick={() => reuse?.(app)}>

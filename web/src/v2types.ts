@@ -117,6 +117,7 @@ export type AppRun = AppSummary &
   Snapshot & {
     summary?: AppSummaryNote;
     questions?: AppQuestionNote[];
+    reuse?: { selection: Selection[] };
     html: string;
     state: SharedState;
     token?: string;
