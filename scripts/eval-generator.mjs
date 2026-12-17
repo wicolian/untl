@@ -20,7 +20,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-export const CHECKS_VERSION = 2;
+export const CHECKS_VERSION = 3;
 export const CHECKS = {
   jsError:
     "No uncaught JavaScript error in the app frame or host page while loading, using the main action or reloading.",
@@ -29,7 +29,7 @@ export const CHECKS = {
   stateSaved:
     "After the main action the server holds a new version, measured from the state just before the primary click, with a non-empty saved state object. Saves made during page load or field preparation do not count.",
   stateRestored:
-    "State saved must pass; reloading then keeps that state, restores checked checkboxes, and shows it on the page: at least 40% of the saved values (ids, timestamps and version counters ignored) and at least one saved non-zero number appear in the reloaded app text.",
+    "State saved must pass; reloading then keeps that state, restores checked checkboxes, and shows it on the page: at least 40% of the saved values (ids, timestamps, negative sentinels and version counters ignored) appear in the reloaded app text, including at least one value that was not on the page at first load.",
   overflow:
     "At 390 px wide the app frame has no horizontal overflow (scrollWidth <= innerWidth + 1) at load and after the main action.",
 };
@@ -61,6 +61,18 @@ const DATASETS = {
       { sku: "A105", name: "Napkins", category: "Packaging", on_hand: 150 },
       { sku: "A106", name: "Almond milk", category: "Dairy", on_hand: 18 },
       { sku: "A107", name: "Lids", category: "Packaging", on_hand: 220 },
+    ],
+  },
+  staff_shifts: {
+    description: "Staff available for the weekend shifts",
+    fields: ["id", "name", "role", "hours"],
+    rows: [
+      { id: "s1", name: "Aisha Khan", role: "Front desk", hours: 16 },
+      { id: "s2", name: "Bruno Silva", role: "Kitchen", hours: 12 },
+      { id: "s3", name: "Chen Wei", role: "Front desk", hours: 20 },
+      { id: "s4", name: "Dana Fox", role: "Kitchen", hours: 8 },
+      { id: "s5", name: "Efe Adeyemi", role: "Cleaner", hours: 16 },
+      { id: "s6", name: "Gina Rossi", role: "Kitchen", hours: 24 },
     ],
   },
 };
@@ -666,17 +678,19 @@ function leafEntries(value, key, out) {
 const META_KEY = /^(id|.*Id|.*_id|rev|version|updatedAt|updated_at|at|createdAt|created_at|timestamp|ts|seq|nonce|token|uid|uuid)$/;
 
 // After reload, the saved data must be shown on the page. Ignore ids,
-// timestamps, version counters and long internal floats; count values that
-// appear in the reloaded app text (numbers may be formatted, e.g. 5 as
-// "$5.00"). At least half the values, and at least one non-zero number when
-// one was saved, must be visible.
-export function restoredStateMatches(savedState, restoredText) {
+// timestamps, version counters, negative sentinels and long internal floats;
+// count values that appear in the reloaded app text (numbers may be formatted,
+// e.g. 5 as "$5.00"). At least 40% must be visible, and at least one visible
+// value must not have been on the page at first load, so a reset page fails.
+export function restoredStateMatches(savedState, restoredText, loadText = "") {
   const text = norm(restoredText).toLowerCase();
+  const initial = norm(loadText).toLowerCase();
   if (!text) return { ok: false, detail: "app is blank after reload" };
   const entries = leafEntries(savedState, "", []).filter(({ key, value }) => {
     if (META_KEY.test(key)) return false;
     if (typeof value === "number") {
       if (!Number.isFinite(value) || Math.abs(value) >= 1_000_000) return false;
+      if (value < 0) return false;
       if (!Number.isInteger(value) && Math.abs(value * 100 - Math.round(value * 100)) > 1e-9) return false;
       return true;
     }
@@ -697,13 +711,20 @@ export function restoredStateMatches(savedState, restoredText) {
     return text.includes(value.trim().toLowerCase());
   };
   const visible = entries.filter(shownValue);
-  const nonZero = entries.filter(({ value }) => typeof value === "number" && value !== 0);
   if (!visible.length) return { ok: false, detail: "saved values not shown after reload" };
-  if (nonZero.length && !nonZero.some(shownValue)) {
-    return { ok: false, detail: "no saved non-zero number shown after reload" };
-  }
   if (visible.length / entries.length < 0.4) {
     return { ok: false, detail: `only ${visible.length} of ${entries.length} saved values shown after reload` };
+  }
+  const shownInLoad = (entry) => {
+    if (typeof entry.value === "number") {
+      const raw = String(entry.value);
+      const fixed = Number.isInteger(entry.value) ? raw : entry.value.toFixed(2);
+      return initial.includes(raw) || initial.includes(fixed);
+    }
+    return initial.includes(entry.value.trim().toLowerCase());
+  };
+  if (!visible.some((entry) => !shownInLoad(entry))) {
+    return { ok: false, detail: "reloaded page shows nothing new from saved state" };
   }
   return { ok: true, detail: "" };
 }
@@ -767,7 +788,9 @@ async function checkApp(opts, result, app, cdpUrl) {
     await cdp.eval(frameSession, LISTEN_EXPR);
 
     // Read interactive controls (agent-browser snapshot includes the app frame).
+    const stripRefs = (s) => String(s || "").replace(/ref=e\d+/g, "ref").replace(/\s+/g, " ").trim();
     let snap = agentJson(session, ["snapshot", "-i"]);
+    const loadSnap = stripRefs(snap.data.snapshot);
     let controls = parseSnapshot(snap.data.snapshot || "");
 
     // Fill empty text fields with plausible values.
@@ -797,10 +820,9 @@ async function checkApp(opts, result, app, cdpUrl) {
     notes.push(...prep.notes);
 
     // Fresh snapshot for the primary action button.
-    const stripRefs = (s) => String(s || "").replace(/ref=e\d+/g, "ref").replace(/\s+/g, " ").trim();
     snap = agentJson(session, ["snapshot", "-i"]);
     controls = parseSnapshot(snap.data.snapshot || "");
-    const beforeSnap = stripRefs(snap.data.snapshot);
+    const prepSnap = stripRefs(snap.data.snapshot);
     let button = choosePrimaryButton(controls);
     let clickedName = "";
     const click = (c) => {
@@ -815,8 +837,8 @@ async function checkApp(opts, result, app, cdpUrl) {
     };
     // Select an option first when the app offers choice buttons (time slots,
     // plans) that are neither the primary action nor a secondary control.
-    // Require a non-empty name and a number or pressed state so plain filter
-    // tabs and icon-only buttons are left alone.
+    // Require a non-empty name with a number (time, price, count) so plain
+    // filter tabs and icon-only buttons are left alone.
     const option =
       button &&
       controls.find(
@@ -827,20 +849,44 @@ async function checkApp(opts, result, app, cdpUrl) {
           c.name.trim().length > 0 &&
           !SECONDARY.test(c.name) &&
           !PRIMARY.test(c.name) &&
-          (/\d/.test(c.name) || /pressed=/.test(c.rest)),
+          /\d/.test(c.name),
       );
-    if (option && click(option)) {
-      snap = agentJson(session, ["snapshot", "-i"]);
-      controls = parseSnapshot(snap.data.snapshot || "");
-      button = choosePrimaryButton(controls);
+    let preClickState = null;
+    let preClickInspect = null;
+    let optionClicked = false;
+    if (option) {
+      preClickState = await guestState(base, app.token);
+      preClickInspect = await cdp.eval(frameSession, INSPECT_EXPR);
+      if (click(option)) {
+        optionClicked = true;
+        snap = agentJson(session, ["snapshot", "-i"]);
+        controls = parseSnapshot(snap.data.snapshot || "");
+        button = choosePrimaryButton(controls);
+        // Apps where the option click is the whole action have no separate
+        // primary button; do not click the same option again.
+        if (button && button.name === option.name && button.role === option.role) button = null;
+      }
     }
 
     // Baseline just before the primary click: preparation changes must not
     // count as the main action or as its saved state. Apps with no primary
     // button are driven by field changes, so their baseline is page load.
-    const actionState = button ? await guestState(base, app.token) : loadState;
-    const preAction = await cdp.eval(frameSession, INSPECT_EXPR);
-    const preActionSnap = stripRefs(agentJson(session, ["snapshot", "-i"]).data.snapshot);
+    let actionState;
+    let preActionText;
+    let preActionSnap;
+    if (optionClicked && !button) {
+      actionState = preClickState;
+      preActionText = preClickInspect.text;
+      preActionSnap = prepSnap;
+    } else if (button) {
+      actionState = await guestState(base, app.token);
+      preActionText = (await cdp.eval(frameSession, INSPECT_EXPR)).text;
+      preActionSnap = stripRefs(agentJson(session, ["snapshot", "-i"]).data.snapshot);
+    } else {
+      actionState = loadState;
+      preActionText = before.text;
+      preActionSnap = loadSnap;
+    }
     if (button) click(button);
 
     // Wait for the app to save or change its visible output. When the output
@@ -856,8 +902,8 @@ async function checkApp(opts, result, app, cdpUrl) {
       while (Date.now() < deadline) {
         if (isSaved()) break;
         const changedText = clickedName
-          ? norm(after.text) !== norm(preAction.text)
-          : norm(after.text) !== norm(before.text);
+          ? norm(after.text) !== norm(preActionText)
+          : norm(after.text) !== norm(preActionText);
         if (changedText && !changedSince) changedSince = Date.now();
         if (changedSince && Date.now() - changedSince > 1600) break;
         await sleep(200);
@@ -919,12 +965,12 @@ async function checkApp(opts, result, app, cdpUrl) {
     if (!touched) {
       set("mainAction", false, "no visible enabled control found");
     } else if (clickedName) {
-      const textChanged = norm(after.text) !== norm(preAction.text) || afterSnap !== preActionSnap;
+      const textChanged = norm(after.text) !== norm(preActionText) || afterSnap !== preActionSnap;
       if (textChanged || stateChanged || versionChanged) set("mainAction", true, actionLabel);
       else set("mainAction", false, `no visible or saved change after ${actionLabel}`);
     } else {
       // Apps driven only by field changes (checkboxes, selects, typing).
-      const textChanged = norm(after.text) !== norm(before.text) || afterSnap !== beforeSnap;
+      const textChanged = norm(after.text) !== norm(preActionText) || afterSnap !== preActionSnap;
       const loadChanged =
         JSON.stringify(afterState.state) !== JSON.stringify(loadState.state) ||
         afterState.version > loadState.version;
@@ -957,7 +1003,7 @@ async function checkApp(opts, result, app, cdpUrl) {
       if (!savedOk) {
         set("stateRestored", false, "no saved state to restore");
       } else {
-        const textCheck = restoredStateMatches(afterState.state, restoredText);
+        const textCheck = restoredStateMatches(afterState.state, restoredText, before.text);
         const sameState = JSON.stringify(restoredState.state) === JSON.stringify(afterState.state);
         const checkedSame = (restoredInfo?.checked || "") === (after.checked || "");
         const ok = textCheck.ok && sameState && checkedSame && restoredState.version === afterState.version;
