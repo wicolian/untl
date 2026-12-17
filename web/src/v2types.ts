@@ -98,6 +98,7 @@ export type AppSummary = {
   version: number;
 };
 export type AppSummaryNote = {
+  resultVersion?: number;
   text: string;
   receipt: Receipt;
   at: number;
@@ -106,6 +107,7 @@ export type AppSummaryNote = {
   capped: boolean;
 };
 export type AppQuestionNote = {
+  resultVersion?: number;
   question: string;
   answer: string;
   receipt: Receipt;

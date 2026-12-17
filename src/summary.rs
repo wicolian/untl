@@ -269,7 +269,7 @@ pub fn save_summary(
     user: i64,
     id: &str,
     summary: &Value,
-) -> Outcome<()> {
+) -> Outcome<Value> {
     let text: Option<String> = conn
         .query_row(
             "SELECT snapshot FROM custom_apps WHERE owner=?1 AND id=?2",
@@ -281,12 +281,15 @@ pub fn save_summary(
         return Err(Error::missing());
     };
     let mut snapshot: Value = serde_json::from_str(&text)?;
+    if snapshot["summary"]["resultVersion"].as_i64() > summary["resultVersion"].as_i64() {
+        return Ok(snapshot["summary"].take());
+    }
     snapshot["summary"] = summary.clone();
     conn.execute(
         "UPDATE custom_apps SET snapshot=?1 WHERE owner=?2 AND id=?3",
         params![snapshot.to_string(), user, id],
     )?;
-    Ok(())
+    Ok(snapshot["summary"].take())
 }
 
 /// Append an answer to the app's snapshot and keep only the last three.
@@ -322,6 +325,21 @@ pub fn save_question(
     Ok(kept)
 }
 
+// A guest can edit a row while Nexus is answering. Take the version with the
+// rows, never from the later transaction that stores the answer.
+async fn results(db: &Database, user: i64, id: String) -> Outcome<(String, String, i64)> {
+    db.transact(move |conn, _| {
+        conn.query_row(
+            "SELECT title, state, version FROM custom_apps WHERE owner=?1 AND id=?2",
+            params![user, id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?
+        .ok_or_else(Error::missing)
+    })
+    .await
+}
+
 async fn ask(
     State(db): State<Database>,
     h: HeaderMap,
@@ -331,18 +349,7 @@ async fn ask(
     let question = clean_question(body["question"].as_str().unwrap_or(""))?;
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     crate::cloud::sync(&db, user, &id, false).await?;
-    let key = id.clone();
-    let (title, state_text) = db
-        .transact(move |conn, _| {
-            conn.query_row(
-                "SELECT title, state FROM custom_apps WHERE owner=?1 AND id=?2",
-                params![user, key],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .optional()?
-            .ok_or_else(Error::missing)
-        })
-        .await?;
+    let (title, state_text, version) = results(&db, user, id.clone()).await?;
     let state: Value = serde_json::from_str(&state_text)?;
     let tables = result_tables(&state);
     if tables.is_empty() {
@@ -365,6 +372,7 @@ async fn ask(
     let receipt = crate::receipts::make("nexus", "nexus", "question", "auto", &reply, ms);
     crate::receipts::record(&db, user, &receipt).await?;
     let entry = json!({
+        "resultVersion": version,
         "question": question,
         "answer": answer,
         "receipt": receipt,
@@ -388,18 +396,7 @@ async fn summarize(
 ) -> Outcome<Json<Value>> {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     crate::cloud::sync(&db, user, &id, false).await?;
-    let key = id.clone();
-    let (title, state_text) = db
-        .transact(move |conn, _| {
-            conn.query_row(
-                "SELECT title, state FROM custom_apps WHERE owner=?1 AND id=?2",
-                params![user, key],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .optional()?
-            .ok_or_else(Error::missing)
-        })
-        .await?;
+    let (title, state_text, version) = results(&db, user, id.clone()).await?;
     let state: Value = serde_json::from_str(&state_text)?;
     let tables = result_tables(&state);
     if tables.is_empty() {
@@ -417,6 +414,7 @@ async fn summarize(
     let receipt = crate::receipts::make("nexus", "nexus", "summary", "auto", &reply, ms);
     crate::receipts::record(&db, user, &receipt).await?;
     let summary = json!({
+        "resultVersion": version,
         "text": text,
         "receipt": receipt,
         "at": receipt.at,
@@ -424,9 +422,8 @@ async fn summarize(
         "totalRows": total_rows,
         "capped": capped,
     });
-    let saved = summary.clone();
-    let ident = id.clone();
-    db.transact(move |conn, _| save_summary(conn, user, &ident, &saved))
+    let summary = db
+        .transact(move |conn, _| save_summary(conn, user, &id, &summary))
         .await?;
     Ok(Json(json!({"summary": summary})))
 }

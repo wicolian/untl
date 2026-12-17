@@ -1,0 +1,19 @@
+.result-note,
+.result-note details > div {
+  display: grid;
+  gap: 8px;
+}
+.result-note summary {
+  font: 500 13px/1.5 Geist, sans-serif;
+  color: var(--accent);
+  cursor: pointer;
+  width: fit-content;
+}
+.result-note details > div {
+  padding-top: 8px;
+}
+@media print {
+  .result-note details {
+    display: none;
+  }
+}

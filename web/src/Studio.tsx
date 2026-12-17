@@ -92,6 +92,7 @@ import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
 import { oversizedTables } from "./report";
+import { ResultNote } from "./ResultNote";
 import {
   plainFieldName,
   plainTableName,
@@ -3348,25 +3349,29 @@ export function CustomApp({
       )}
       {!guest && (
         <>
-          {tables.length > 0 && (
+          {(tables.length > 0 || app.summary || !!app.questions?.length) && (
             <section className="studio-summary-panel">
-              <div className="studio-summary-head">
-                <div>
-                  <h2>Summarize results</h2>
-                  <p>
-                    Send the title, field names and up to 200 rows to Nexus
-                    Auto.
-                  </p>
+              {tables.length === 0 ? (
+                <h2>Saved Nexus notes</h2>
+              ) : (
+                <div className="studio-summary-head">
+                  <div>
+                    <h2>Summarize results</h2>
+                    <p>
+                      Send the title, field names and up to 200 rows to Nexus
+                      Auto.
+                    </p>
+                  </div>
+                  <button
+                    className="studio-tool"
+                    disabled={summarizing}
+                    onClick={() => void summarize()}
+                  >
+                    <Sparkles size={15} />
+                    {summarizing ? "Summarizing…" : "Summarize results"}
+                  </button>
                 </div>
-                <button
-                  className="studio-tool"
-                  disabled={summarizing}
-                  onClick={() => void summarize()}
-                >
-                  <Sparkles size={15} />
-                  {summarizing ? "Summarizing…" : "Summarize results"}
-                </button>
-              </div>
+              )}
               {noKeyNote && (
                 <p className="studio-note studio-summary-note">
                   Summarize results uses Nexus Auto, which is off on this
@@ -3394,47 +3399,55 @@ export function CustomApp({
               )}
               {app.summary && (
                 <div className="studio-summary-text">
-                  <p>{app.summary.text}</p>
-                  {app.summary.capped && (
-                    <small>
-                      Based on {app.summary.rows} of {app.summary.totalRows}{" "}
-                      rows.
+                  <ResultNote
+                    note={app.summary}
+                    version={app.version}
+                    newer={newer && !finished}
+                  >
+                    <p>{app.summary.text}</p>
+                    {app.summary.capped && (
+                      <small>
+                        Based on {app.summary.rows} of {app.summary.totalRows}{" "}
+                        rows.
+                      </small>
+                    )}
+                    <small className="studio-summary-receipt">
+                      {receiptLine(app.summary.receipt)}
                     </small>
-                  )}
-                  <small className="studio-summary-receipt">
-                    {receiptLine(app.summary.receipt)}
-                  </small>
+                  </ResultNote>
                 </div>
               )}
               <div className="studio-ask">
-                <form
-                  className="studio-ask-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void askQuestion();
-                  }}
-                >
-                  <label htmlFor="studio-ask-question">
-                    Ask about these results
-                  </label>
-                  <div className="studio-ask-row">
-                    <input
-                      id="studio-ask-question"
-                      value={question}
-                      maxLength={300}
-                      placeholder="Who has not voted?"
-                      onChange={(event) => setQuestion(event.target.value)}
-                    />
-                    <button
-                      className="studio-tool"
-                      type="submit"
-                      disabled={asking || !question.trim()}
-                    >
-                      <Sparkles size={15} />
-                      {asking ? "Asking…" : "Ask"}
-                    </button>
-                  </div>
-                </form>
+                {tables.length > 0 && (
+                  <form
+                    className="studio-ask-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void askQuestion();
+                    }}
+                  >
+                    <label htmlFor="studio-ask-question">
+                      Ask about these results
+                    </label>
+                    <div className="studio-ask-row">
+                      <input
+                        id="studio-ask-question"
+                        value={question}
+                        maxLength={300}
+                        placeholder="Who has not voted?"
+                        onChange={(event) => setQuestion(event.target.value)}
+                      />
+                      <button
+                        className="studio-tool"
+                        type="submit"
+                        disabled={asking || !question.trim()}
+                      >
+                        <Sparkles size={15} />
+                        {asking ? "Asking…" : "Ask"}
+                      </button>
+                    </div>
+                  </form>
+                )}
                 {askNoKey && (
                   <p className="studio-note studio-summary-note">
                     Ask about these results uses Nexus Auto, which is off on
@@ -3468,15 +3481,21 @@ export function CustomApp({
                         key={item.at + "-" + i}
                       >
                         <strong>{item.question}</strong>
-                        <p>{item.answer}</p>
-                        {item.capped && (
-                          <small>
-                            Based on {item.rows} of {item.totalRows} rows.
+                        <ResultNote
+                          note={item}
+                          version={app.version}
+                          newer={newer && !finished}
+                        >
+                          <p>{item.answer}</p>
+                          {item.capped && (
+                            <small>
+                              Based on {item.rows} of {item.totalRows} rows.
+                            </small>
+                          )}
+                          <small className="studio-summary-receipt">
+                            {receiptLine(item.receipt)}
                           </small>
-                        )}
-                        <small className="studio-summary-receipt">
-                          {receiptLine(item.receipt)}
-                        </small>
+                        </ResultNote>
                       </div>
                     ))}
                   </div>
@@ -3676,9 +3695,7 @@ export function CustomApp({
           </label>
           <p className="studio-note">
             Fields:{" "}
-            {Object.keys(tables[table].rows[0])
-              .map(plainFieldName)
-              .join(", ")}
+            {Object.keys(tables[table].rows[0]).map(plainFieldName).join(", ")}
           </p>
           {error && <p role="alert">{error}</p>}
           <div className="studio-footer">
