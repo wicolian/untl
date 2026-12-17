@@ -714,6 +714,45 @@ export function Studio({
     setLimit("");
     open(null);
   }
+  async function openAgentDraft(d: { id: string }) {
+    work("Opening draft…");
+    fail("");
+    setLimit("");
+    try {
+      const saved = await api<{
+        id: string;
+        title: string;
+        html: string;
+        server?: string;
+        selection?: Selection[];
+        receipt?: Receipt;
+      }>("/api/agent-drafts/" + d.id);
+      const wanted = (saved.selection ?? []).filter((s) => {
+        const source = context.datasets.find((x) => x.id === s.id);
+        return (
+          source &&
+          s.fields.length > 0 &&
+          s.fields.every((f) => source.fields.includes(f))
+        );
+      });
+      acceptSnapshot(preview(context, wanted), wanted);
+      select(wanted);
+      start({
+        title: saved.title,
+        html: saved.html,
+        server: checkServer(saved.server),
+        model: "Drafted by an agent",
+        tokens: 0,
+        receipt: saved.receipt,
+        agentDraftId: saved.id,
+      });
+      edit("");
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      work("");
+    }
+  }
   async function build(
     repair = false,
     request?: { text: string; nexus?: boolean },
@@ -890,6 +929,7 @@ export function Studio({
         html: draft.html,
         server: draft.server?.trim() || "",
         deadline: +new Date(deadline),
+        ...(draft.agentDraftId ? { draftId: draft.agentDraftId } : {}),
       };
       if (preview || requiresTest) {
         test(candidate);
@@ -1052,6 +1092,29 @@ export function Studio({
                   ? `${config.model} uses your ${active} key. Rows stay in Untl.`
                   : "Only your request and approved schema go to the model. Rows stay here.")}
           </div>
+          {context.agentDrafts && context.agentDrafts.length > 0 && (
+            <section className="studio-saved">
+              <div className="u-row">
+                <h3>Drafted by an agent</h3>
+                <span className="studio-note">
+                  Preview, then launch it yourself
+                </span>
+              </div>
+              {context.agentDrafts.map((d) => (
+                <div key={d.id} className="u-row">
+                  <button
+                    className="studio-use"
+                    disabled={!!busy}
+                    onClick={() => void openAgentDraft(d)}
+                  >
+                    <Sparkles size={17} />
+                    <span>{d.title}</span>
+                    <ArrowRight size={15} />
+                  </button>
+                </div>
+              ))}
+            </section>
+          )}
           {fresh && (
             <div className="starter-prompts">
               <h3>Or start with one of these</h3>
@@ -1283,6 +1346,7 @@ export function Studio({
           <div className="studio-line">
             <span>
               Preview · changes here are temporary
+              {draft.agentDraftId && <> · Drafted by an agent</>}
               {hasServer(draft) && (
                 <>
                   {" "}

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { Readable } from 'node:stream';
 import { serve } from './untl.mjs';
 
-async function exchange(messages) {
+async function exchange(messages, options) {
   const replies = [];
   await serve(
     Readable.from(
@@ -12,6 +12,7 @@ async function exchange(messages) {
     {
       write: (line) => replies.push(JSON.parse(line)),
     },
+    options,
   );
   return replies;
 }
@@ -202,4 +203,77 @@ test('journal tools require explicit opt-in and preserve exact attempt and seque
     ],
     ['/api/standins/r1/resume', { eventId: 'job' }],
   ]);
+});
+
+test('studio mode adds app drafting tools without launch or admin tools', async (t) => {
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    UNTL_AGENT_TOKEN: 'fixture-draft-token',
+    UNTL_OPERATOR_URL: 'https://operator.example',
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    const path = new URL(url).pathname;
+    requests.push([request.method, path, request.body ? JSON.parse(request.body) : undefined]);
+    if (request.method === 'POST') return Response.json({ id: 'd1', title: 'Timer' });
+    if (path === '/api/agent/apps') return Response.json({ items: [] });
+    if (path.startsWith('/api/agent/drafts/'))
+      return Response.json({ id: 'd1', title: 'Timer', html: '<!doctype html></html>' });
+    return Response.json({ id: 'a1', state: { votes: [] } });
+  });
+  const dataset = 'a'.repeat(64);
+  const replies = await exchange(
+    [
+      { id: 1, method: 'tools/list' },
+      call(2, 'draft', {
+        prompt: 'Build a writing timer',
+        selection: [{ id: dataset, fields: ['title'] }],
+      }),
+      call(3, 'draft_read', { id: 'd1' }),
+      call(4, 'apps', {}),
+      call(5, 'app_results', { id: 'a1' }),
+      call(6, 'draft', { prompt: 'x'.repeat(4001) }),
+      call(7, 'draft', {
+        prompt: 'Build a timer',
+        selection: Array.from({ length: 9 }, () => ({ id: dataset, fields: ['title'] })),
+      }),
+      call(8, 'draft', {
+        prompt: 'Build a timer',
+        selection: [{ id: dataset, fields: ['title'], extra: true }],
+      }),
+      call(9, 'draft', { prompt: 'Build a timer', launch: true }),
+    ],
+    { studio: true },
+  );
+  const names = replies[0].result.tools.map((tool) => tool.name);
+  assert.equal(names.length, 10);
+  for (const name of ['untl_draft', 'untl_draft_read', 'untl_apps', 'untl_app_results'])
+    assert.ok(names.includes(name));
+  for (const name of ['untl_launch', 'untl_close', 'untl_delete', 'untl_share'])
+    assert.ok(!names.includes(name));
+  assert.equal(replies[1].result.isError, undefined);
+  assert.deepEqual(
+    requests.map(([method, path]) => [method, path]),
+    [
+      ['POST', '/api/agent/apps'],
+      ['GET', '/api/agent/drafts/d1'],
+      ['GET', '/api/agent/apps'],
+      ['GET', '/api/agent/apps/a1/results'],
+    ],
+  );
+  assert.deepEqual(requests[0][2], {
+    prompt: 'Build a writing timer',
+    selection: [{ id: dataset, fields: ['title'] }],
+  });
+  for (const [method, , body] of requests) {
+    if (method === 'POST') assert.equal(body.selection.length <= 8, true);
+  }
+  for (const reply of replies.slice(5)) assert.equal(reply.result.isError, true);
+  assert.equal(JSON.stringify(replies).includes('fixture-draft-token'), false);
+  const plain = await exchange([{ id: 1, method: 'tools/list' }]);
+  assert.equal(plain[0].result.tools.length, 6);
 });
