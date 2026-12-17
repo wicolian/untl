@@ -1,5 +1,6 @@
 import type { AccessPlan } from "./Assignments";
 import { resultTables } from "./projection";
+import { plainFieldName, plainTableName } from "./readable";
 import type { AppRun, Dataset, Selection } from "./v2types";
 
 type SlotLike = {
@@ -285,12 +286,19 @@ export function lastRunRecap(app: AppRun): LastRunRecap {
     if (!tables.length && app.version > 0) {
       unfinished.push("No result tables were found in the saved state.");
     }
+    const rawNames = tables.map((table) => table.name);
     for (const table of tables) {
+      const tableLabel = /[._A-Z-]/.test(table.name)
+        ? plainTableName(table.name, rawNames)
+        : table.name;
       for (const field of table.rows.length ? Object.keys(table.rows[0]) : []) {
         const count = table.rows.filter((row) => blank(row[field])).length;
         if (count > 0) {
+          const fieldLabel = /[A-Z_]|Id$/.test(field)
+            ? plainFieldName(field)
+            : field;
           unfinished.push(
-            `${table.name}: ${field} is empty in ${count} of ${table.rows.length} ${
+            `${tableLabel}: ${fieldLabel} is empty in ${count} of ${table.rows.length} ${
               table.rows.length === 1 ? "row" : "rows"
             }.`,
           );
