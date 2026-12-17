@@ -1,0 +1,305 @@
+"use strict";
+// Local checks for plan tiers, spend controls and Stripe test-mode checkout.
+// Uses an in-memory store and a loopback fake Stripe server. No live key, no
+// real charge, no external network.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { createServer } = require("node:http");
+const billing = require("./billing.js");
+
+function memoryStore() {
+  const rows = new Map();
+  return {
+    rows,
+    async getBilling(scope) {
+      const v = rows.get(billing.billingId(scope));
+      return v ? { ...v } : undefined;
+    },
+    async putBilling(scope, fields) {
+      rows.set(billing.billingId(scope), { ...fields });
+    },
+    async getUsage(scope, month) {
+      return rows.get(billing.usageId(scope, month));
+    },
+    async addUsage(scope, month, { callCostCents, callLimit, spendLimitCents }) {
+      if (callLimit <= 0) return "plan";
+      if (spendLimitCents < callCostCents) return "spend";
+      const id = billing.usageId(scope, month);
+      const cur = rows.get(id) || { calls: 0, spendCents: 0 };
+      if (cur.calls >= callLimit) return "plan";
+      if (cur.spendCents > spendLimitCents - callCostCents) return "spend";
+      rows.set(id, { calls: cur.calls + 1, spendCents: cur.spendCents + callCostCents });
+      return "ok";
+    },
+  };
+}
+
+async function fakeStripe(t, options = {}) {
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const part of req) body += part;
+    const auth = req.headers.authorization;
+    if (options.requireKey && auth !== "Bearer " + options.requireKey) {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "bad key" } }));
+      return;
+    }
+    seen.push({ method: req.method, url: req.url, body, auth });
+    res.writeHead(200, { "content-type": "application/json" });
+    if (req.method === "POST" && req.url === "/v1/checkout/sessions") {
+      const form = new URLSearchParams(body);
+      res.end(
+        JSON.stringify({
+          id: "cs_test_fake1",
+          url: "https://checkout.stripe.test/c/pay/cs_test_fake1",
+          mode: "subscription",
+          livemode: options.livemode === true,
+          metadata: { scope: form.get("metadata[scope]"), plan: form.get("metadata[plan]") },
+          customer: "cus_test_fake",
+          subscription: "sub_test_fake",
+        }),
+      );
+      return;
+    }
+    if (req.method === "GET" && req.url === "/v1/checkout/sessions/cs_test_fake1") {
+      res.end(
+        JSON.stringify({
+          id: "cs_test_fake1",
+          livemode: false,
+          status: options.status || "complete",
+          mode: "subscription",
+          payment_status: options.paymentStatus || "paid",
+          metadata: { scope: options.scope || "account:alpha", plan: options.plan || "team" },
+          customer: "cus_test_fake",
+          subscription: "sub_test_fake",
+        }),
+      );
+      return;
+    }
+    res.end(JSON.stringify({}));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  return { api: `http://127.0.0.1:${server.address().port}`, seen };
+}
+
+const envFor = (api, key = "sk_test_local_fake") => ({
+  UNTL_BILLING: "1",
+  UNTL_STRIPE_SECRET_KEY: key,
+  UNTL_STRIPE_API: api,
+});
+
+test("billing routes stay off until the setting is enabled", () => {
+  assert.equal(billing.enabled({}), false);
+  assert.equal(billing.enabled({ UNTL_BILLING: "0" }), false);
+  assert.equal(billing.enabled({ UNTL_BILLING: "1" }), true);
+  assert.deepEqual(Object.keys(billing.PLANS), ["free", "team", "scale"]);
+});
+
+test("plan tiers, quotas and spend limits are reported per workspace month", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  const first = await billing.route({
+    method: "GET",
+    route: "/api/billing",
+    body: {},
+    scope: "account:a",
+    store,
+    env,
+    now,
+  });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.current.plan, "free");
+  assert.equal(first.body.current.monthlyCalls, 50);
+  assert.equal(first.body.stripeMode, "unconfigured");
+  assert.equal(await billing.reserve({ scope: "account:a", store, env, now }), null);
+  const second = await billing.route({
+    method: "GET",
+    route: "/api/billing",
+    body: {},
+    scope: "account:a",
+    store,
+    env,
+    now,
+  });
+  assert.equal(second.body.usage.calls, 1);
+  assert.equal(second.body.usage.spendCents, 1);
+  // Another workspace has its own usage.
+  const other = await billing.route({
+    method: "GET",
+    route: "/api/billing",
+    body: {},
+    scope: "account:b",
+    store,
+    env,
+    now,
+  });
+  assert.equal(other.body.usage.calls, 0);
+  // Next month starts fresh.
+  const nextMonth = await billing.route({
+    method: "GET",
+    route: "/api/billing",
+    body: {},
+    scope: "account:a",
+    store,
+    env,
+    now: Date.UTC(2027, 0, 2, 12),
+  });
+  assert.equal(nextMonth.body.usage.calls, 0);
+});
+
+test("spend limit stops usage and owner can raise it within bounds", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  let out = await billing.route({
+    method: "POST",
+    route: "/api/billing/limits",
+    body: { spendLimitCents: 3 },
+    scope: "account:a",
+    store,
+    env,
+    now,
+  });
+  assert.equal(out.status, 200);
+  assert.equal(await billing.reserve({ scope: "account:a", store, env, now }), null);
+  assert.equal(await billing.reserve({ scope: "account:a", store, env, now }), null);
+  assert.equal(await billing.reserve({ scope: "account:a", store, env, now }), null);
+  assert.equal(
+    await billing.reserve({ scope: "account:a", store, env, now }),
+    "billing_spend",
+  );
+  out = await billing.route({
+    method: "POST",
+    route: "/api/billing/limits",
+    body: { spendLimitCents: -1 },
+    scope: "account:a",
+    store,
+    env,
+    now,
+  });
+  assert.equal(out.status, 400);
+  out = await billing.route({
+    method: "POST",
+    route: "/api/billing/limits",
+    body: { spendLimitCents: 1000001 },
+    scope: "account:a",
+    store,
+    env,
+    now,
+  });
+  assert.equal(out.status, 400);
+});
+
+test("plan quota stops usage at the monthly call count", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  await store.putBilling("account:q", { plan: "team", spendLimitCents: 1000000 });
+  let allowed = 0;
+  for (let i = 0; i < 505; i++) {
+    if ((await billing.reserve({ scope: "account:q", store, env, now })) === null) allowed++;
+  }
+  assert.equal(allowed, 500);
+  assert.equal(
+    await billing.reserve({ scope: "account:q", store, env, now }),
+    "billing_plan",
+  );
+});
+
+test("checkout uses Stripe test mode only and refuses live keys or live sessions", async (t) => {
+  const { api, seen } = await fakeStripe(t, { requireKey: "sk_test_local_fake" });
+  const store = memoryStore();
+  const base = {
+    method: "POST",
+    route: "/api/billing/checkout",
+    body: { plan: "team" },
+    scope: "account:alpha",
+    store,
+  };
+  // No key and a live key are both refused before any network call.
+  let out = await billing.route({ ...base, env: { UNTL_BILLING: "1", UNTL_STRIPE_API: api } });
+  assert.equal(out.status, 503);
+  out = await billing.route({
+    ...base,
+    env: { UNTL_BILLING: "1", UNTL_STRIPE_API: api, UNTL_STRIPE_SECRET_KEY: "sk_live_real" },
+  });
+  assert.equal(out.status, 503);
+  assert.equal(seen.length, 0);
+  // Free plan cannot check out.
+  out = await billing.route({ ...base, body: { plan: "free" }, env: envFor(api) });
+  assert.equal(out.status, 400);
+  // Test key reaches the fake Stripe with monthly price data and returns a test URL.
+  out = await billing.route({ ...base, env: envFor(api) });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.mode, "test");
+  assert.match(out.body.sessionId, /^cs_test_/);
+  const sent = new URLSearchParams(seen[0].body);
+  assert.equal(sent.get("mode"), "subscription");
+  assert.equal(sent.get("line_items[0][price_data][unit_amount]"), "2900");
+  assert.equal(sent.get("metadata[scope]"), "account:alpha");
+  // A livemode response is refused even with a test-looking key.
+  const live = await fakeStripe(t, { livemode: true });
+  out = await billing.route({ ...base, env: envFor(live.api) });
+  assert.equal(out.status, 502);
+});
+
+test("DynamoDB attribute maps decode to plain plan and usage values", () => {
+  assert.deepEqual(
+    billing.decodeBilling({
+      plan: { S: "team" },
+      spendLimitCents: { N: "2000" },
+      stripeCustomerId: { S: "cus_1" },
+    }),
+    { plan: "team", spendLimitCents: 2000, stripeCustomerId: "cus_1", subscriptionId: undefined },
+  );
+  assert.deepEqual(billing.decodeUsage({ calls: { N: "7" }, spendCents: { N: "7" } }), {
+    calls: 7,
+    spendCents: 7,
+  });
+  assert.equal(billing.decodeBilling(undefined), undefined);
+});
+
+test("confirm applies a completed test session only to its own workspace", async (t) => {
+  const { api } = await fakeStripe(t, { scope: "account:alpha", plan: "scale" });
+  const store = memoryStore();
+  const env = envFor(api);
+  const confirm = (scope, sessionId) =>
+    billing.route({
+      method: "POST",
+      route: "/api/billing/confirm",
+      body: { sessionId },
+      scope,
+      store,
+      env,
+    });
+  assert.equal((await confirm("account:alpha", "cs_live_real")).status, 400);
+  assert.equal((await confirm("account:beta", "cs_test_fake1")).status, 409);
+  const ok = await confirm("account:alpha", "cs_test_fake1");
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.plan, "scale");
+  assert.equal((await store.getBilling("account:alpha")).plan, "scale");
+  assert.equal(await store.getBilling("account:beta"), undefined);
+  const unfinished = await fakeStripe(t, { status: "open" });
+  const pending = await billing.route({
+    method: "POST",
+    route: "/api/billing/confirm",
+    body: { sessionId: "cs_test_fake1" },
+    scope: "account:alpha",
+    store,
+    env: envFor(unfinished.api),
+  });
+  assert.equal(pending.status, 409);
+  const unpaid = await fakeStripe(t, { paymentStatus: "unpaid" });
+  const unpaidResult = await billing.route({
+    method: "POST",
+    route: "/api/billing/confirm",
+    body: { sessionId: "cs_test_fake1" },
+    scope: "account:alpha",
+    store,
+    env: envFor(unpaid.api),
+  });
+  assert.equal(unpaidResult.status, 409);
+});

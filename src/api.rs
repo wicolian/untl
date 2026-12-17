@@ -113,6 +113,8 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::slack::routes())
         .route("/api/guide", post(crate::guide::plan))
         .merge(crate::summary::routes())
+        .merge(crate::templates::routes())
+        .merge(crate::checks::routes())
         .merge(crate::limited::routes())
         .merge(crate::reminders::routes())
         .route("/api/signup", post(signup))

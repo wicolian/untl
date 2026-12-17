@@ -10,6 +10,7 @@ const {
   UpdateItemCommand,
 } = require("@aws-sdk/client-dynamodb");
 const { createHash, randomBytes } = require("node:crypto");
+const billing = require("./billing.js");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
 const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
@@ -286,6 +287,63 @@ async function get(id) {
   if (r.Item?.purgeAt && Number(r.Item.purgeAt.N) <= Date.now() / 1000) return;
   return r.Item;
 }
+// Billing state lives beside workspace records in the same table. The setting
+// is off unless UNTL_BILLING=1, so the hosted site is unchanged by default.
+const billingStore = {
+  async getBilling(scope) {
+    return billing.decodeBilling(await get(billing.billingId(scope)));
+  },
+  async putBilling(scope, fields) {
+    const item = {
+      ...key(billing.billingId(scope)),
+      scope: { S: scope },
+      plan: { S: fields.plan || "free" },
+      updated: { N: String(Math.floor(Date.now() / 1000)) },
+    };
+    if (Number.isInteger(fields.spendLimitCents))
+      item.spendLimitCents = { N: String(fields.spendLimitCents) };
+    if (typeof fields.stripeCustomerId === "string")
+      item.stripeCustomerId = { S: fields.stripeCustomerId };
+    if (typeof fields.subscriptionId === "string")
+      item.subscriptionId = { S: fields.subscriptionId };
+    await db.send(new PutItemCommand({ TableName, Item: item }));
+  },
+  async getUsage(scope, month) {
+    return billing.decodeUsage(await get(billing.usageId(scope, month)));
+  },
+  async addUsage(scope, month, { callCostCents, callLimit, spendLimitCents }) {
+    if (callLimit <= 0) return "plan";
+    if (spendLimitCents < callCostCents) return "spend";
+    const id = billing.usageId(scope, month);
+    const purgeAt = Math.floor(
+      Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 2) / 1000,
+    );
+    try {
+      await db.send(
+        new UpdateItemCommand({
+          TableName,
+          Key: key(id),
+          UpdateExpression: "SET purgeAt = :ttl ADD calls :one, spendCents :cost",
+          ConditionExpression:
+            "attribute_not_exists(calls) OR (calls < :callLimit AND spendCents <= :spendMax)",
+          ExpressionAttributeValues: {
+            ":ttl": { N: String(purgeAt) },
+            ":one": { N: "1" },
+            ":cost": { N: String(callCostCents) },
+            ":callLimit": { N: String(callLimit) },
+            ":spendMax": { N: String(spendLimitCents - callCostCents) },
+          },
+        }),
+      );
+      return "ok";
+    } catch (e) {
+      if (e.name !== "ConditionalCheckFailedException") throw e;
+      const usage = await get(id);
+      const spend = Number(usage?.spendCents?.N || 0) + callCostCents;
+      return spend > spendLimitCents ? "spend" : "plan";
+    }
+  },
+};
 async function limit(bucket, amount, seconds) {
   const window = Math.floor(Date.now() / 1000 / seconds);
   try {
@@ -735,6 +793,18 @@ async function route(event) {
     );
   if (meta && (start || signup))
     return error(409, "This email is already registered.");
+  if (!demo && route.startsWith("/api/billing")) {
+    if (!billing.enabled()) return error(404, "Unknown route.");
+    const out = await billing.route({
+      method,
+      route,
+      body,
+      scope,
+      store: billingStore,
+    });
+    if (out.status >= 400) return error(out.status, out.body.error, out.body.code);
+    return { statusCode: out.status, headers, body: JSON.stringify(out.body) };
+  }
   if (demo && !start) expires = Number(meta.purgeAt.N);
   if (demo && route === "/api/apps" && Number(body.deadline) > expires * 1000)
     body.deadline = expires * 1000;
@@ -775,7 +845,12 @@ async function route(event) {
     }
     let blocked;
     try {
-      blocked = await reserveNexus(scope, demo, expires);
+      // Check the workspace plan before touching shared daily counters, so an
+      // over-quota workspace cannot exhaust the ceiling for other workspaces.
+      if (!demo && billing.enabled()) {
+        blocked = await billing.reserve({ scope, store: billingStore });
+      }
+      if (!blocked) blocked = await reserveNexus(scope, demo, expires);
     } catch (e) {
       await releaseBuildSlot(buildSlot);
       await releaseDraftClaim();
@@ -785,6 +860,18 @@ async function route(event) {
       await releaseBuildSlot(buildSlot);
       await releaseDraftClaim();
     }
+    if (blocked === "billing_plan")
+      return error(
+        429,
+        "This workspace reached its monthly plan quota. Change plan or wait for the next month.",
+        "billing_limit_plan",
+      );
+    if (blocked === "billing_spend")
+      return error(
+        429,
+        "This workspace reached its monthly spend limit. Raise the limit or wait for the next month.",
+        "billing_limit_spend",
+      );
     if (blocked === "workspace")
       return error(
         429,

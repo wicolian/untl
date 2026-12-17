@@ -243,6 +243,9 @@
 }
 .stock-report :is(th, td):nth-child(-n + 2) {
   text-align: left;
+  min-width: 84px;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .stock-report td small {
   display: block;
@@ -310,4 +313,96 @@
 }
 .stock-report .stock-heading h2 {
   margin-right: auto;
+}
+.stock-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 16px 0 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.stock-views button {
+  padding: 9px 13px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 40px;
+  color: var(--ink);
+}
+.stock-views button[aria-selected="true"] {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: transparent;
+}
+.stock-report [role="tabpanel"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+.stock-supplier {
+  max-width: 460px;
+  padding: 20px 0 8px;
+}
+.stock-supplier h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.stock-question {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  margin: 0 0 16px;
+}
+.stock-supplier form {
+  display: grid;
+  gap: 10px;
+}
+.stock-supplier label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--body);
+}
+.stock-supplier input {
+  width: 100%;
+  min-height: 52px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0 14px;
+  font-size: 22px;
+  font-weight: 550;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.stock-supplier button {
+  justify-self: start;
+  padding: 9px 13px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 40px;
+  color: var(--ink);
+}
+.stock-supplier button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.stock-supplier small {
+  display: block;
+  margin-top: 10px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+@media (max-width: 540px) {
+  .stock-views button {
+    flex: 1 1 auto;
+  }
 }

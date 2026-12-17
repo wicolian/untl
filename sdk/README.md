@@ -23,6 +23,21 @@ FROM untl.feedback ORDER BY received_at DESC LIMIT 5;
 
 For continuous updates run `node sdk/untl.mjs watch`. It polls every 30 seconds after each attempt. Override with `UNTL_INTERVAL_SECONDS` (1 to 86400). Stop with Ctrl+C. Use one worker per connection. Each run processes up to ten deliveries. A failed one-shot exits nonzero. Watch mode reports failures and tries again next cycle.
 
+## Answer live requests
+
+A product view may allow up to 10 named parameters. When the owner requests fresh rows, the next sync response carries up to five waiting requests with the approved view name, allowed parameter values, a row budget and a deadline. Pass a `query(name, params, { rowBudget })` function to `sync` to answer them. Return up to `rowBudget` flat rows using the configured fields; extra fields are dropped and a longer list is truncated to the budget. Bind `params` as query parameters in your own named query. Never build SQL from them. Each answer reports its measured run time in milliseconds. An error message is sent instead of rows when the query fails.
+
+```js
+await sync({
+  fields: ['id', 'company', 'stage'],
+  read: () => product.listDeals(),
+  query: (name, params, { rowBudget }) => product.runApprovedQuery(name, params, rowBudget),
+  writeFeedback: (delivery) => product.saveOnce(delivery.id, delivery),
+});
+```
+
+If `query` is left out, live requests stay waiting until their deadline.
+
 ## Use your product backend
 
 ```js
