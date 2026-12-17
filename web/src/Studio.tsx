@@ -118,6 +118,14 @@ import type {
 import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
 import { readyMade } from "./skills/readyMade";
+import { aiApps } from "./skills/aiApps";
+import { cleanSteps, extractSteps, outputLabel, type StepDef } from "./liveTypes";
+import {
+  RecordsPanel,
+  loadOwnerRecords,
+  hasRecords,
+  type OwnerRecordsData,
+} from "./RecordsReport";
 import { useResultDownload } from "./useResultDownload";
 import cleanup from "./starters/cleanup.html?raw";
 import cleanupServer from "./starters/cleanup-server.js?raw";
@@ -229,12 +237,22 @@ export function checkServer(code: unknown): string {
   return source;
 }
 const hasServer = (app: { server?: string }) => !!app.server?.trim();
-function skillFile(app: { title: string; html: string; server?: string }) {
+const previewSteps = (app: { html?: string; steps?: StepDef[] }) =>
+  app.steps?.length ? app.steps : extractSteps(app.html || "");
+function skillFile(app: {
+  title: string;
+  html: string;
+  server?: string;
+  steps?: StepDef[];
+  aiLimit?: number;
+}) {
   return {
     format: "untl/skill-v1",
     title: app.title,
     html: app.html,
     ...(hasServer(app) ? { server: app.server } : {}),
+    ...(app.steps?.length ? { steps: app.steps } : {}),
+    ...(app.aiLimit ? { aiLimit: app.aiLimit } : {}),
   };
 }
 function download(name: string, data: unknown) {
@@ -502,7 +520,13 @@ function SaveSkill({
   app,
   refresh,
 }: {
-  app: { title: string; html: string; server?: string };
+  app: {
+    title: string;
+    html: string;
+    server?: string;
+    steps?: StepDef[];
+    aiLimit?: number;
+  };
   refresh?: () => Promise<void>;
 }) {
   const [sharing, share] = useState(false);
@@ -530,6 +554,8 @@ function SaveSkill({
         title: app.title,
         html: app.html,
         ...(hasServer(app) ? { server: app.server } : {}),
+        ...(app.steps?.length ? { steps: app.steps } : {}),
+        ...(app.aiLimit ? { aiLimit: app.aiLimit } : {}),
       });
       remember(fingerprint);
       await refresh?.();
@@ -616,11 +642,11 @@ const starterPrompts: {
   icon: typeof Timer;
 }[] = [
   {
-    label: "Writing timer",
-    detail: "Timed sessions that save each finish",
+    label: "Field incident board",
+    detail: "AI rates severity and spots repeats",
     prompt:
-      "Build a writing timer that runs a 15 minute session and saves each finished session.",
-    icon: Timer,
+      "Collect field incident reports, let AI rate severity and spot repeats, and show a live board.",
+    icon: Sparkles,
   },
   {
     label: "Team lunch poll",
@@ -699,6 +725,14 @@ export function Studio({
           server: (reuse ?? again)!.server ?? "",
           model: reuse ? "Saved skill" : "Reused app",
           tokens: 0,
+          ...((reuse ?? again)!.steps?.length
+            ? {
+                steps: (reuse ?? again)!.steps,
+                ...((reuse ?? again)!.aiLimit
+                  ? { aiLimit: (reuse ?? again)!.aiLimit }
+                  : {}),
+              }
+            : {}),
         }
       : null;
   const [prompt, write] = useState(initialPrompt),
@@ -771,6 +805,8 @@ export function Studio({
   const [error, fail] = useState(""),
     [limit, setLimit] = useState(""),
     [busy, work] = useState("");
+  const [aiLimit, setAiLimit] = useState<number | null>(null);
+  const chosenAiLimit = aiLimit ?? draft?.aiLimit ?? 200;
   const [deadline, until] = useState(() =>
     local(
       Date.now() +
@@ -1063,6 +1099,7 @@ export function Studio({
   }
   function start(s: Sketch, label = "Draft", keepPrevious = true) {
     stopAuto();
+    setAiLimit(null);
     const id = newVersionId();
     remember(keepPrevious ? draft : null);
     reuseUntouched.current = false;
@@ -1178,6 +1215,7 @@ export function Studio({
           components: structured,
           previous: prior ? JSON.stringify(prior) : draft?.html || "",
           previousServer: structured ? "" : draft?.server || "",
+          ...(!structured && draft?.steps?.length ? { previousSteps: draft.steps } : {}),
           selection,
           repair,
           ...(viaNexus ? { provider: "nexus", model: "", key: "" } : config),
@@ -1209,6 +1247,11 @@ export function Studio({
         ...generated,
         ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
         server: checkServer(response.server ?? draft?.server ?? ""),
+        ...(response.steps?.length
+          ? { steps: response.steps }
+          : draft?.steps?.length
+            ? { steps: draft.steps }
+            : {}),
       };
       const versionId = start(sketch, versionLabel);
       if (!repair && !structured && typeof autoFix === "string" && autoFix) {
@@ -1342,6 +1385,11 @@ export function Studio({
           ? { agentDraftId: a.first.agentDraftId }
           : {}),
         server: checkServer(response.server ?? a.first.server ?? ""),
+        ...(response.steps?.length
+          ? { steps: response.steps }
+          : a.first.steps?.length
+            ? { steps: a.first.steps }
+            : {}),
       };
       const repairedId = start(sketch, "Fixed");
       applyAuto({
@@ -1569,6 +1617,14 @@ export function Studio({
         title: draft.title.trim(),
         html: draft.html,
         server: draft.server?.trim() || "",
+        ...(draft.steps?.length
+          ? {
+              steps: draft.steps,
+              ...(location.hostname === "demo.untl.fyi"
+                ? {}
+                : { aiLimit: chosenAiLimit }),
+            }
+          : {}),
         deadline: +new Date(deadline),
         ...(draft.agentDraftId ? { draftId: draft.agentDraftId } : {}),
       };
@@ -1892,6 +1948,38 @@ export function Studio({
               </div>
             </div>
           )}
+          <div className="u-row" id="studio-ai-apps">
+            <h3>AI apps</h3>
+            <span className="studio-note">
+              Records and AI steps that run inside the app
+            </span>
+          </div>
+          <div className="starters">
+            {aiApps.map((s) => (
+              <button
+                key={s.title}
+                disabled={!!busy}
+                onClick={() => {
+                  if (busy) return;
+                  acceptSnapshot(preview(context, selection), selection);
+                  start(
+                    {
+                      title: s.title,
+                      html: s.html,
+                      steps: s.steps,
+                      model: "Ready-made skill",
+                      tokens: 0,
+                    },
+                    "AI app",
+                  );
+                }}
+              >
+                <s.icon size={20} />
+                <strong>{s.title}</strong>
+                <span>{s.detail}</span>
+              </button>
+            ))}
+          </div>
           <div className="u-row" id="studio-skills">
             <h3>Start from a skill</h3>
             <span className="studio-note">Reuse without generation</span>
@@ -1990,6 +2078,8 @@ export function Studio({
                           title: string;
                           html: string;
                           server?: string;
+                          steps?: StepDef[];
+                          aiLimit?: number;
                         }>("/api/skills/" + s.id);
                         acceptSnapshot(preview(context, selection), selection);
                         start(
@@ -1997,6 +2087,10 @@ export function Studio({
                             title: saved.title,
                             html: saved.html,
                             server: checkServer(saved.server),
+                            ...(cleanSteps(saved.steps).length
+                              ? { steps: cleanSteps(saved.steps) }
+                              : {}),
+                            ...(saved.aiLimit ? { aiLimit: saved.aiLimit } : {}),
                             model: "Saved skill",
                             tokens: 0,
                           },
@@ -2315,6 +2409,15 @@ export function Studio({
             html={shown.html}
             scope={snapshot}
             server={hasServer(shown)}
+            records={
+              previewSteps(shown).length
+                ? {
+                    mode: "preview",
+                    steps: previewSteps(shown),
+                    preview: (body) => api("/api/steps/preview", body),
+                  }
+                : undefined
+            }
             key={
               frame +
               ":" +
@@ -2689,6 +2792,63 @@ export function Studio({
                 ))
               : "No data attached"}
           </div>
+          {draft.steps?.length ? (
+            <div className="ai-steps">
+              <h3>AI steps in this app</h3>
+              <ul className="ai-steps-list">
+                {draft.steps.map((step) => (
+                  <li key={step.name}>
+                    <strong>
+                      {step.label || step.name}
+                      {step.kind === "all"
+                        ? " (all records)"
+                        : step.auto
+                          ? " (runs on each new record)"
+                          : " (one record)"}
+                    </strong>
+                    <span>Reads: {step.input.join(", ")}</span>
+                    <span>
+                      Returns:{" "}
+                      {Object.entries(step.output)
+                        .map(
+                          ([key, type]) => key + " (" + outputLabel(type) + ")",
+                        )
+                        .join(", ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {location.hostname === "demo.untl.fyi" ? (
+                <p className="studio-note">
+                  AI limit: 60 calls on this demo workspace.
+                </p>
+              ) : (
+                <div className="ai-limit">
+                  <span>AI calls allowed in this app</span>
+                  <div
+                    className="ai-limit-options"
+                    role="group"
+                    aria-label="AI calls allowed in this app"
+                  >
+                    {[50, 200, 1000].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        aria-pressed={chosenAiLimit === n}
+                        onClick={() => setAiLimit(n)}
+                      >
+                        {n.toLocaleString()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <p className="studio-note">
+                Guests can run these steps by name only. They cannot change
+                instructions or pick a model. Launching approves these steps.
+              </p>
+            </div>
+          ) : null}
           <label>
             End access at local time
             <input
@@ -2919,6 +3079,12 @@ export function Studio({
                       title: clipUnits(input.title, 100),
                       html: input.html.trim(),
                       server,
+                      ...(cleanSteps(input.steps).length
+                        ? { steps: cleanSteps(input.steps) }
+                        : {}),
+                      ...(typeof input.aiLimit === "number"
+                        ? { aiLimit: input.aiLimit }
+                        : {}),
                       ...(draft?.agentDraftId && !code.trim().startsWith("{")
                         ? { agentDraftId: draft.agentDraftId }
                         : {}),
@@ -2970,6 +3136,7 @@ export function CustomApp({
   const [sheets, showSheets] = useState(false),
     [sheetBusy, setSheetBusy] = useState(false);
   const results = useResultDownload();
+  const [ownerRecords, setOwnerRecords] = useState<OwnerRecordsData | null>(null);
   const [app, set] = useState<AppRun>(),
     [error, fail] = useState(""),
     [message, notice] = useState("");
@@ -3026,6 +3193,36 @@ export function CustomApp({
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (!app || guest || app.accessPlan || !previewSteps(app).length) {
+      setOwnerRecords(null);
+      return;
+    }
+    let done = false;
+    let timer: number | undefined;
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const fetchRecords = () =>
+      loadOwnerRecords(app.id, request)
+        .then((data) => {
+          if (done) return;
+          const present = hasRecords(data);
+          setOwnerRecords(present ? data : null);
+          if (!present || app.closedAt) stop();
+          else if (timer === undefined)
+            timer = window.setInterval(fetchRecords, 3000);
+        })
+        .catch(() => {});
+    void fetchRecords();
+    return () => {
+      done = true;
+      stop();
+    };
+  }, [app?.id, app?.version, app?.closedAt, app?.accessPlan, guest, request]);
   const finished = !!app?.closedAt;
   useEffect(() => {
     if (!app || expired || finished) return;
@@ -3383,7 +3580,29 @@ export function CustomApp({
           server={serverApp}
           onSave={save}
           onRun={run}
+          records={
+            token
+              ? {
+                  mode: "live",
+                  token,
+                  request,
+                  steps: app.steps?.length
+                    ? app.steps
+                    : extractSteps(app.html),
+                }
+              : undefined
+          }
         />
+      )}
+      {!guest && !app.accessPlan && ownerRecords && (
+        <section className="studio-records">
+          <h2>Records</h2>
+          <RecordsPanel
+            data={ownerRecords}
+            aiLimit={app.aiLimit}
+            appTitle={app.title}
+          />
+        </section>
       )}
       {!guest && (
         <>

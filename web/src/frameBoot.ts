@@ -11,7 +11,7 @@ export const MAX_INPUT = 32000;
 // Only pass an explicit data projection into the frame. No cookies, links, keys or host requests.
 export function documentFor(
   html: string,
-  initial: Snapshot & { state: SharedState; server: boolean },
+  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean },
   check: boolean,
 ) {
   const encoded = JSON.stringify(JSON.stringify({ ...initial, check })).replaceAll(
@@ -22,7 +22,7 @@ export function documentFor(
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
- const {data,links,state,server,check}=JSON.parse(${encoded});
+ const {data,links,state,server,check,records:recordsOn}=JSON.parse(${encoded});
  const from=Array.from, string=String, later=setTimeout;
  function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v)}return v}
  let current=state;
@@ -33,7 +33,22 @@ export function documentFor(
  const bridgeErrors=new WeakSet();
  const untlError=m=>{const e=new Error(m); try{bridgeErrors.add(e)}catch{} return e};
  let seq=0;
- port.onmessage=({data:m})=>{const req=pending.get(m&&m.id); if(!req)return;pending.delete(m.id);
+ const recListeners=[], recPending=new Map(); let recSeq=0, recAll=freeze([]), recReports=freeze({}), recAi=freeze({used:0,limit:0,available:true}), recLoaded=false, recResolve;
+ const recReady=new Promise(r=>{recResolve=r});
+ const recNotify=()=>{const list=recAll; for(const fn of recListeners.slice()){try{fn(list)}catch(e){later(()=>{throw e},0)}}};
+ const recCall=req=>new Promise((resolve,reject)=>{
+  const id='rec'+(++recSeq); recPending.set(id,{resolve,reject});
+  post(Object.assign({id:id,kind:'records'},req));
+  later(()=>{if(recPending.delete(id))reject(untlError('The server did not answer. Try again.'))},300000);
+ });
+ const recUpdate=m=>{recAll=freeze(Array.isArray(m.records)?m.records:[]);recReports=freeze(m.reports&&typeof m.reports==='object'?m.reports:{});recAi=freeze({used:Number(m.ai&&m.ai.used)||0,limit:Number(m.ai&&m.ai.limit)||0,available:!(m.ai&&m.ai.available===false)});recLoaded=true;recResolve(recAll);recNotify()};
+ let recTouched=false;
+ const touchRecords=()=>{if(recordsOn&&!recTouched){recTouched=true;post({kind:'records',op:'use'})}};
+ const recordsApi=recordsOn?{get all(){touchRecords();return recAll},onChange(fn){if(typeof fn!=='function')throw untlError('onChange needs a function.');recListeners.push(fn);if(recLoaded)later(()=>{try{fn(recAll)}catch(e){later(()=>{throw e},0)}},0);return()=>{const i=recListeners.indexOf(fn);if(i>=0)recListeners.splice(i,1)}},ready:recReady,add(fields,options){if(!fields||typeof fields!=='object'||Array.isArray(fields))return Promise.reject(untlError('Add takes the record fields as a plain object.'));return recCall({op:'add',fields:fields,auto:!(options&&options.auto===false)})},update(id,fields){if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record to update.'));if(!fields||typeof fields!=='object'||Array.isArray(fields))return Promise.reject(untlError('Update takes the changed fields as a plain object.'));return recCall({op:'update',rid:id,fields:fields})},run(step,id){if(typeof step!=='string'||!step)return Promise.reject(untlError('Name the step to run.'));if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record to run this step on.'));return recCall({op:'run',step:step,rid:id})},report(step){if(typeof step!=='string'||!step)return Promise.reject(untlError('Name the step to run.'));return recCall({op:'report',step:step})},get reports(){return recReports},get ai(){return recAi}}:undefined;
+ port.onmessage=({data:m})=>{
+ if(m&&m.push==='records'){recUpdate(m);return}
+ if(m&&m.kind==='records'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.report!==undefined?m.report:m.record));return}
+ const req=pending.get(m&&m.id); if(!req)return;pending.delete(m.id);
  if(typeof m.error==='string'){req.reject(untlError(m.error));return}
  if(req.run){let r;try{r=JSON.parse(m.bytes)}catch{req.reject(untlError('The server sent an unreadable reply.'));return}
  current=r.state;req.resolve(r.output);return}
@@ -53,7 +68,8 @@ export function documentFor(
  if(server)startupWrite();
  send('run',bytes,{resolve,reject,run:true});
  });
- Object.defineProperty(window,'untl',{value:Object.freeze({data:freeze(data),links:freeze(links),get state(){return current},server,save,run})});
+ const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;
+ Object.defineProperty(window,'untl',{value:Object.freeze(Object.assign({data:freeze(data),links:freeze(links),get state(){return current},server,save,run},recordsApi?{get records(){touchRecords();return recordsObject}}:{}))});
  const clip=(v,n)=>{let s='';try{s=string(v==null?'':v)}catch{s=''}return from(s).slice(0,n).join('')};
  let failed=null, sent=false, interacted=false;
  const started=Date.now();

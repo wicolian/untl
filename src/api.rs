@@ -66,6 +66,12 @@ impl Error {
     pub fn missing() -> Self {
         Self(StatusCode::NOT_FOUND, "Not found.", None)
     }
+    pub fn not_found() -> Self {
+        Self(StatusCode::NOT_FOUND, "Record not found.", None)
+    }
+    pub fn message(&self) -> &'static str {
+        self.1
+    }
     pub(crate) fn forbidden(message: &'static str) -> Self {
         Self(StatusCode::FORBIDDEN, message, None)
     }
@@ -113,6 +119,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::slack::routes())
         .route("/api/guide", post(crate::guide::plan))
         .merge(crate::summary::routes())
+        .merge(crate::live::routes())
         .merge(crate::templates::routes())
         .merge(crate::checks::routes())
         .merge(crate::limited::routes())

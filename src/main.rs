@@ -18,6 +18,7 @@ mod guide;
 mod history;
 mod hosted;
 mod license;
+mod live;
 mod limited;
 mod live_queries;
 mod model;
@@ -34,11 +35,15 @@ mod search;
 mod sheets;
 mod slack;
 mod standins;
+mod steps;
 mod summary;
 mod templates;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("--step") {
+        return steps::stdin_mode().await;
+    }
     license::verify()?;
     if std::env::args().nth(1).as_deref() == Some("--retire") {
         return hosted::retire().await;
@@ -64,5 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(test)]
+mod live_tests;
 #[cfg(test)]
 mod tests;

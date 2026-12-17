@@ -103,6 +103,9 @@ export type Sketch = {
   agentDraftId?: string;
   // Optional server action: source that defines handle(input, state, data, links).
   server?: string;
+  // Optional AI steps that run on records inside the app.
+  steps?: import("./liveTypes").StepDef[];
+  aiLimit?: number;
 };
 export type AppSummary = {
   deleteAfter?: number | null;
@@ -113,6 +116,8 @@ export type AppSummary = {
   deadline: number;
   closedAt: number | null;
   version: number;
+  steps?: import("./liveTypes").StepDef[];
+  aiLimit?: number;
 };
 export type AppSummaryNote = {
   resultVersion?: number;
@@ -163,6 +168,8 @@ export type AppRun = AppSummary &
     serverEnabled?: boolean;
     // Public origin that serves /a/:token when the runtime is not this server.
     guestOrigin?: string;
+    steps?: import("./liveTypes").StepDef[];
+    aiLimit?: number;
   };
 export type ActionResult = {
   version: number;

@@ -146,3 +146,11 @@ On a live run's **Guest links** tab, open **Reminders** and choose quiet hours (
 ## Forwarded message and work records
 
 On a check-in page, a guest can tick consent and paste a forwarded message. Untl reads a candidate by a simple text match, not a model; the guest confirms or corrects it, and the original and each correction stay in the history. After finishing, a guest can opt in to a private work record with the job, role and evidence source; Untl does not check who the person is; the private record link is shown once and can be used to view, correct, share or delete the record; a share link ends after 30 days and the participant can turn it off. Company item titles are left out unless the owner allows them on the run's **Results** tab. After a finished job a quiet **Run your own** line starts an empty new workspace; only views and starts are counted, no data is copied and nobody is enrolled automatically. Forwarded messages, private work records and Run your own need your own Untl server and are hidden on the hosted app.
+
+## Live records and AI steps
+
+- Apps with many people adding items can use `untl.records`: add, update, all, onChange, ready, run, report, ai and reports. Each record saves in its own row, so two people editing different items or fields never conflict.
+- AI steps run Nexus Auto when a record arrives (auto) or over all records. Outputs are suggestions in `record.ai`; the person's own value stays in `fields`. Guests can name a step but never send an instruction, model or free prompt.
+- Steps are part of the app, approved at launch, and cannot change after launch. An app with steps or records does not use a server action or `untl.save` for the same data. Closing an app keeps its records for the owner.
+- Limits: 2,000 records per app, 4 KB of fields per record (40 fields, depth 3), 3 MB per app, 25 records per page. Record writes 300 per 10 s and step calls 30 per 10 s per app.
+- AI steps per app: 50, 200 or 1,000 chosen at launch (default 200; hosted demo at most 60). Hosted: 100 a day per demo workspace, 400 per account, 1,500 a day for the whole site, separate from the builder allowance.

@@ -126,9 +126,19 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
                 | "token"
                 | "state"
                 | "version"
+                | "steps"
+                | "aiLimit"
         )
     });
     obj.insert("server".into(), json!(server));
+    if let Ok(scope) = std::env::var("UNTL_WORKSPACE_SCOPE")
+        && !scope.is_empty()
+    {
+        use sha2::{Digest, Sha256};
+        let mark = format!("{:x}", Sha256::digest(scope.as_bytes()));
+        obj.insert("workspace".into(), json!(mark));
+        obj.insert("demo".into(), json!(scope.starts_with("demo:")));
+    }
     if app.to_string().len() > 345_000 {
         return Err(Error::bad(
             "Use less than 345 KB for the app, action and data combined.",
@@ -173,12 +183,40 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     }
     let first_save = response["firstSave"].as_i64();
     let last_save = response["lastSave"].as_i64();
+    let known = db
+        .transact({
+            let ident = id.to_string();
+            move |conn, _| {
+                let row = conn
+                    .query_row(
+                        "SELECT COALESCE((SELECT steps FROM live_apps WHERE app=?1),''), html, COALESCE((SELECT rev FROM live_apps WHERE app=?1),0) FROM custom_apps WHERE id=?1",
+                        [&ident],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
+                    )
+                    .optional()?;
+                Ok(row
+                    .filter(|(steps, html, _)| {
+                        (steps != "[]" && !steps.is_empty()) || html.contains("untl.records")
+                    })
+                    .map(|(_, _, rev)| rev))
+            }
+        })
+        .await?;
+    let pulled = if let Some(rev) = known {
+        // An unchanged revision skips the copy of every record.
+        Some(call(json!({"op":"records","id":id,"rev":rev})).await?)
+    } else {
+        None
+    };
     let ident = id.to_string();
     db.transact(move |conn, _| {
         conn.execute(
             "UPDATE custom_apps SET state=?1,version=?2 WHERE id=?3 AND owner=?4 AND version<=?2",
             params![state, version, ident, user],
         )?;
+        if let Some(reply) = &pulled {
+            crate::live::import_hosted(conn, &ident, reply)?;
+        }
         if let (Some(first), Some(last)) = (first_save, last_save) {
             conn.execute(
                 "INSERT INTO app_saves(app,first,last) VALUES(?1,?2,?3)
@@ -267,7 +305,9 @@ pub async fn proxy(
         409 => Err(Error::conflict(
             "A newer change is available. Reload the app.",
         )),
-        404 | 410 => Err(Error::gone()),
+        429 => Err(Error::throttled()),
+        404 => Err(Error::missing()),
+        410 => Err(Error::gone()),
         400 | 422 => Err(Error::bad(
             "The server rejected the action. Check the current state and try again.",
         )),
