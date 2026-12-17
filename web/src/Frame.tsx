@@ -11,7 +11,6 @@ import {
   checkTimeoutFailure,
   isFrameReady,
   readCheckResult,
-  UNTL_ERROR_FLAG,
   type CheckResult,
 } from "./appcheck";
 import "./check.css";
@@ -43,7 +42,8 @@ function documentFor(
  const channel=new MessageChannel(), port=channel.port1, pending=new Map();
  const portPost=MessagePort.prototype.postMessage.bind(port);
  const post=m=>{try{portPost(m)}catch{}};
- const untlError=m=>{const e=new Error(m); try{e.${UNTL_ERROR_FLAG}=true}catch{} return e};
+ const bridgeErrors=new WeakSet();
+ const untlError=m=>{const e=new Error(m); try{bridgeErrors.add(e)}catch{} return e};
  let seq=0;
  port.onmessage=({data:m})=>{const req=pending.get(m&&m.id); if(!req)return;pending.delete(m.id);
  if(typeof m.error==='string'){req.reject(untlError(m.error));return}
@@ -54,7 +54,7 @@ function documentFor(
  later(()=>{if(pending.delete(id))req.reject(untlError(kind==='run'?'The server did not answer. Try again.':'Save timed out. Reload before editing.'))},20000)};
  const save=next=>new Promise((resolve,reject)=>{
  if(server)throw untlError('This app saves through its server action. Call await untl.run(input).');
- const bytes=JSON.stringify(next);
+ let bytes; try{bytes=JSON.stringify(next)}catch{throw untlError('Keep saved state plain JSON.')}
  if(!next||typeof next!=='object'||Array.isArray(next)||!bytes||new TextEncoder().encode(bytes).length>${MAX_STATE})throw untlError('Keep saved state under 256 KB.');
  send('save',bytes,{resolve,reject,next:JSON.parse(bytes)});
  });
@@ -76,9 +76,8 @@ function documentFor(
  });
  window.addEventListener('unhandledrejection',e=>{
  if(!check||sent)return;
- let reason; try{const r=e&&e.reason; if(r&&typeof r==='object'&&r.${UNTL_ERROR_FLAG}===true)return; reason=r&&typeof r==='object'&&'message' in r?r.message:r}catch{}
+ let reason; try{const r=e&&e.reason; if(r&&typeof r==='object'&&bridgeErrors.has(r))return; reason=r&&typeof r==='object'&&'message' in r?r.message:r}catch{}
  const message=clip(reason,180)||'A promise failed with no handler.';
- post({error:message,line:0,kind:'Unhandled rejection',rejection:true});
  note('rejection',message,{});
  });
  if(check){
@@ -177,6 +176,9 @@ function DocumentFrame({
   const checked = useRef(onChecked);
   checked.current = onChecked;
   const checking = useRef(check);
+  // True while the check or its automatic repair is in progress.
+  const quiet = useRef(check);
+  quiet.current = check;
   const [error, report] = useState("");
   // The parent remounts the frame on document/snapshot changes, never on a save.
   const [src] = useState(() =>
@@ -230,6 +232,8 @@ function DocumentFrame({
           return;
         }
         if (typeof m?.error === "string") {
+          // Rejections are reported only through the check result, never as faults.
+          if (m.rejection === true) return;
           const message = clipUnits(m.error, 180);
           const line = Number.isInteger(m.line)
             ? Math.max(1, m.line - offset)
@@ -297,8 +301,8 @@ function DocumentFrame({
               ? "The app sent data that is not JSON."
               : (err as Error).message;
           reply(message);
-          // Untl bridge refusals during the first-seconds check are not app faults.
-          if (!checking.current) report(message);
+          // Untl bridge refusals during the check or its repair are not app faults.
+          if (!quiet.current) report(message);
         } finally {
           busy = false;
         }
