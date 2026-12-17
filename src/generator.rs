@@ -766,7 +766,8 @@ When you do include a server action: end the HTML section with </html>, then app
                 || data["stop_reason"] == "max_tokens"
                 || data["status"] == "incomplete"
             {
-                if attempt == 0 {
+                // Only for a new app: a shorter revision could drop parts the owner already has.
+                if attempt == 0 && previous.is_empty() {
                     if data.get("usage").is_some() {
                         responses.push(data);
                     }

@@ -607,14 +607,14 @@ const starterPrompts: {
     label: "Team lunch poll",
     detail: "Everyone votes, the winner shows",
     prompt:
-      "Build a team lunch poll where everyone votes on a place and the winner shows when voting closes.",
+      "Build a team lunch poll with five places to pick from: Thai Garden, Pizza Corner, Dosa House, Noodle Bar and Salad Stop. Each person enters a name and picks one place, and can change the pick later. Show live counts and the current winner.",
     icon: Vote,
   },
   {
     label: "Event check-in list",
     detail: "Guests check in, the team sees who arrived",
     prompt:
-      "Build an event check-in list where guests check in and the team sees who has arrived.",
+      "Build an event check-in page. Each guest enters a name and team to check in. Everyone sees how many have arrived, and a list of guests with team and time.",
     icon: ClipboardCheck,
   },
 ];
