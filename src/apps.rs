@@ -344,6 +344,7 @@ async fn change_domain(
                 "The DNS record has not matched yet. Check the name and value, then allow time for the change to reach Untl.",
             ),
             Some(409) => Error::conflict("The app changed. Reopen it before trying again."),
+            Some(503) => Error::site_unavailable(),
             Some(404 | 410) => Error::gone(),
             _ => Error::bad("Could not update the address. Check its status before trying again."),
         });

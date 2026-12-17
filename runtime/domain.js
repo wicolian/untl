@@ -44,19 +44,31 @@ function parse(records) {
   return { id, nonce };
 }
 
-async function lookup(host) {
+class DnsUnavailable extends Error {}
+
+async function lookup(host, ResolverClass = Resolver) {
   if (typeof host !== 'string' || hostname(`https://${host}`) !== host) return null;
   const name = `_untl.${host}`;
 
-  const resolver = new Resolver({ timeout: DNS_TIMEOUT, tries: DNS_TRIES });
-  try {
-    const records = await resolver.resolveTxt(name);
-    return parse(records);
-  } catch {
-    return null;
-  } finally {
-    resolver.cancel();
+  const transient = new Set(['ETIMEOUT', 'ESERVFAIL', 'EREFUSED', 'ECONNREFUSED']);
+  const nullish = new Set(['ENODATA', 'ENOTFOUND']);
+
+  for (let attempt = 0; attempt < DNS_TRIES; attempt += 1) {
+    const resolver = new ResolverClass({ timeout: DNS_TIMEOUT, tries: 1 });
+    try {
+      const records = await resolver.resolveTxt(name);
+      return parse(records);
+    } catch (error) {
+      const code = error && typeof error === 'object' ? error.code : undefined;
+      if (nullish.has(code)) return null;
+      if (transient.has(code) && attempt + 1 < DNS_TRIES) continue;
+      throw new DnsUnavailable();
+    } finally {
+      resolver.cancel();
+    }
   }
+
+  throw new DnsUnavailable();
 }
 
 function matches(app, proof, now) {
@@ -80,9 +92,12 @@ function matches(app, proof, now) {
   return true;
 }
 
-function unavailable() {
+function unavailable(transient = false) {
+  const message = transient
+    ? "We could not verify this address. Refresh the page to try again."
+    : "The address may be disconnected or the app may have closed. Ask the organizer for your current link.";
   return {
-    statusCode: 410,
+    statusCode: transient ? 503 : 410,
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',
@@ -97,7 +112,7 @@ function unavailable() {
 main{max-width:27rem;padding:26px}strong{font-size:18px;letter-spacing:-.04em}
 h1{font-size:clamp(25px,5vw,34px);letter-spacing:-.045em;line-height:1.16;margin:28px 0 12px}
 p{margin:0;opacity:.78}</style></head><body><main><strong>Untl</strong>
-<h1>This site is unavailable</h1><p>The address may be disconnected or the app may have closed. Ask the organizer for your current link.</p></main></body></html>`,
+<h1>This site is unavailable</h1><p>${message}</p></main></body></html>`,
   };
 }
 
@@ -152,4 +167,4 @@ untl-app{display:block;width:100%;--untl-height:100dvh;height:100dvh;border:0}
   };
 }
 
-module.exports = { hostname, fresh, lookup, matches, parse, page, unavailable };
+module.exports = { hostname, fresh, lookup, matches, parse, page, unavailable, DnsUnavailable };

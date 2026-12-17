@@ -98,6 +98,7 @@ fn unpack(reply: Value) -> Outcome<Value> {
             "The assignment changed. Reload and check the recipient before trying again.",
         ),
         Some(429) => Error::throttled(),
+        Some(503) => Error::site_unavailable(),
         Some(404 | 410) => Error::gone(),
         Some(413) => Error::bad("The app exceeds the cloud size limit. Attach less data."),
         Some(400 | 422) => {
