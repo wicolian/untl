@@ -146,7 +146,7 @@ async fn fake_model(replies: Vec<&'static str>) -> (String, Arc<AtomicUsize>) {
     (url, hits)
 }
 
-static MODEL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static MODEL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
 async fn two_guests_add_two_hundred_records_at_once_and_none_is_lost() {

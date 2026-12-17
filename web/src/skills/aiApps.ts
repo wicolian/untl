@@ -1634,6 +1634,17 @@ export const aiApps = [
     detail: "Triage flood help requests and assign volunteers",
     html: reliefHtml,
     steps: reliefSteps,
+    assistant: {
+      name: "Ask Relief desk",
+      instruction:
+        "Answer from the flood help requests in this app. Say who needs what, where and who is assigned. Keep answers short, point to the record ids you used and propose changes only when asked.",
+      suggestions: [
+        "Who needs insulin?",
+        "Which requests are still open?",
+        "What changed in the last hour?",
+      ],
+      actions: true,
+    },
     icon: HandHeart,
   },
   {
@@ -1641,6 +1652,17 @@ export const aiApps = [
     detail: "Compare vendor offers side by side and score them",
     html: bidHtml,
     steps: bidSteps,
+    assistant: {
+      name: "Ask Bid room",
+      instruction:
+        "Answer from the vendor offers in this app. Compare prices and delivery dates, say which bids are missing details and point to the record ids you used. Propose changes only when asked.",
+      suggestions: [
+        "Which vendor is cheapest?",
+        "Which bids are missing a delivery date?",
+        "What changed in the last hour?",
+      ],
+      actions: true,
+    },
     icon: ClipboardList,
   },
   {
@@ -1648,6 +1670,17 @@ export const aiApps = [
     detail: "Triage tickets, draft replies and approve them",
     html: supportHtml,
     steps: supportSteps,
+    assistant: {
+      name: "Ask Support desk",
+      instruction:
+        "Answer from the support tickets in this app. Say which tickets are urgent, which drafts wait for approval and point to the record ids you used. Propose changes only when asked. Never say a reply was sent.",
+      suggestions: [
+        "Which tickets are urgent?",
+        "Which replies are waiting for approval?",
+        "What changed in the last hour?",
+      ],
+      actions: true,
+    },
     icon: Activity,
   },
 ];

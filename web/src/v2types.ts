@@ -106,6 +106,7 @@ export type Sketch = {
   // Optional AI steps that run on records inside the app.
   steps?: import("./liveTypes").StepDef[];
   aiLimit?: number;
+  assistant?: import("./assistTypes").AssistantConfig;
 };
 export type AppSummary = {
   deleteAfter?: number | null;
@@ -170,6 +171,8 @@ export type AppRun = AppSummary &
     guestOrigin?: string;
     steps?: import("./liveTypes").StepDef[];
     aiLimit?: number;
+    assistant?: import("./assistTypes").AssistantConfig;
+    embed?: import("./assistTypes").EmbedConfig;
   };
 export type ActionResult = {
   version: number;
