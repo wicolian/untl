@@ -32,8 +32,22 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             server TEXT NOT NULL DEFAULT '',
             selection TEXT NOT NULL,
             receipt TEXT,
-            created INTEGER NOT NULL);
+            created INTEGER NOT NULL,
+            request_id TEXT NOT NULL DEFAULT '');
          CREATE INDEX IF NOT EXISTS agent_drafts_by_owner ON agent_drafts(owner, created DESC);",
+    )?;
+    let mut columns = conn.prepare("PRAGMA table_info(agent_drafts)")?;
+    let names = columns
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !names.iter().any(|name| name == "request_id") {
+        conn.execute_batch(
+            "ALTER TABLE agent_drafts ADD COLUMN request_id TEXT NOT NULL DEFAULT '';",
+        )?;
+    }
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS agent_draft_request
+         ON agent_drafts(owner, request_id) WHERE request_id <> '';",
     )?;
     Ok(())
 }
@@ -53,6 +67,50 @@ struct DraftInput {
     prompt: String,
     #[serde(default)]
     selection: Vec<Selection>,
+    #[serde(default, rename = "requestId")]
+    request_id: String,
+}
+
+fn clean_request_id(raw: &str) -> Outcome<String> {
+    let id = raw.trim();
+    if id.is_empty() {
+        return Ok(String::new());
+    }
+    if id.len() > 128
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err(Error::bad(
+            "Use a request ID of up to 128 letters, digits, dashes, dots or underscores.",
+        ));
+    }
+    Ok(id.to_owned())
+}
+
+fn find_draft_by_request(conn: &Connection, user: i64, request_id: &str) -> Outcome<Option<Value>> {
+    conn.query_row(
+        "SELECT id, title, server, selection, receipt, created, html
+         FROM agent_drafts WHERE owner=? AND request_id=?",
+        params![user, request_id],
+        |row| draft_view(row, true),
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+fn draft_reply(mut saved: Value, result: Option<&Value>) -> Json<Value> {
+    if let Some(result) = result {
+        saved["model"] = result["model"].clone();
+        saved["tokens"] = result["tokens"].clone();
+    } else if let Some(receipt) = saved.get("receipt").cloned() {
+        saved["model"] = receipt["model"].clone();
+        saved["tokens"] = receipt["tokens"].clone();
+    }
+    if let Some(object) = saved.as_object_mut() {
+        object.remove("html");
+    }
+    Json(saved)
 }
 
 fn receipt_value(row: Option<String>) -> Value {
@@ -131,6 +189,16 @@ async fn draft(
     let user = db
         .transact(move |conn, _| draft_owner(conn, &headers))
         .await?;
+    let request_id = clean_request_id(&input.request_id)?;
+    if !request_id.is_empty() {
+        let rid = request_id.clone();
+        let existing = db
+            .transact(move |conn, _| find_draft_by_request(conn, user, &rid))
+            .await?;
+        if let Some(existing) = existing {
+            return Ok(draft_reply(existing, None));
+        }
+    }
     let prompt = input.prompt.trim().to_string();
     if prompt.is_empty() || prompt.chars().count() > 4000 {
         return Err(Error::bad("Use a request of up to 4,000 characters."));
@@ -142,11 +210,21 @@ async fn draft(
             move |conn, _| context::describe(conn, user, &selection)
         })
         .await?;
+    db.transact(move |conn, _| {
+        let count: i64 = conn.query_row(
+            "SELECT count(*) FROM agent_drafts WHERE owner=?",
+            [user],
+            |r| r.get(0),
+        )?;
+        if count >= MAX_DRAFTS {
+            return Err(Error::conflict(
+                "Delete an older agent draft in Studio before drafting another.",
+            ));
+        }
+        Ok(())
+    })
+    .await?;
     let result = generator::make(generator::Generate::draft(prompt, selection.clone()), meta).await?;
-    // Revoking the token while the model ran must not save a draft.
-    let headers = h.clone();
-    db.transact(move |conn, _| draft_owner(conn, &headers)).await?;
-    crate::receipts::record_json(&db, user, result.get("receipt")).await?;
     let title = result["title"]
         .as_str()
         .unwrap_or("Untitled app")
@@ -160,8 +238,14 @@ async fn draft(
     let selection_text = serde_json::to_string(&selection)?;
     let receipt_text = receipt.as_ref().map(Value::to_string);
     let id = token();
+    let new_id = id.clone();
+    let rid = request_id.clone();
+    // The token check and the insert share one transaction, so revoking while
+    // the model ran cannot save a draft.
+    let headers = h.clone();
     let saved = db
         .transact(move |conn, now| {
+            draft_owner(conn, &headers)?;
             let count: i64 = conn.query_row(
                 "SELECT count(*) FROM agent_drafts WHERE owner=?",
                 [user],
@@ -172,30 +256,31 @@ async fn draft(
                     "Delete an older agent draft in Studio before drafting another.",
                 ));
             }
-            conn.execute(
-                "INSERT INTO agent_drafts(id, owner, title, html, server, selection, receipt, created)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            let inserted = conn.execute(
+                "INSERT OR IGNORE INTO agent_drafts(id, owner, title, html, server, selection, receipt, created, request_id)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
-                    id,
+                    new_id,
                     user,
                     title,
                     html,
                     server,
                     selection_text,
                     receipt_text,
-                    now
+                    now,
+                    rid
                 ],
             )?;
-            find_draft(conn, user, &id)
+            if inserted == 0 && !rid.is_empty() {
+                return find_draft_by_request(conn, user, &rid)?.ok_or_else(Error::internal);
+            }
+            find_draft(conn, user, &new_id)
         })
         .await?;
-    let mut reply = saved;
-    reply["model"] = result["model"].clone();
-    reply["tokens"] = result["tokens"].clone();
-    if let Some(object) = reply.as_object_mut() {
-        object.remove("html");
+    if saved["id"].as_str() == Some(id.as_str()) {
+        crate::receipts::record_json(&db, user, result.get("receipt")).await?;
     }
-    Ok(Json(reply))
+    Ok(draft_reply(saved, Some(&result)))
 }
 
 async fn read_draft(
