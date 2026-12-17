@@ -122,15 +122,14 @@ function parseAssistant(value: unknown): Assistant {
   if (
     typeof value.name !== "string" ||
     !value.name.trim() ||
-    Array.from(value.name.trim()).length > 80
+    Array.from(value.name.trim()).length > 60
   )
-    fail("assistant.name must be 1 to 80 characters of plain text.");
+    fail("assistant.name must be 1 to 60 characters of plain text.");
   if (
     typeof value.instruction !== "string" ||
-    !value.instruction.trim() ||
     Array.from(value.instruction.trim()).length > 1200
   )
-    fail("assistant.instruction must be 1 to 1200 characters.");
+    fail("assistant.instruction must be at most 1200 characters.");
   const suggestions: string[] = [];
   if (value.suggestions !== undefined) {
     if (!Array.isArray(value.suggestions))
