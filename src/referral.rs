@@ -16,6 +16,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+fn hosted() -> bool {
+    std::env::args().nth(1).as_deref() == Some("--invoke") || crate::cloud::origin().is_some()
+}
+
 pub fn init(db: &Connection) -> Outcome<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS referral_links(
@@ -100,15 +104,17 @@ fn counts(c: &Connection, owner: i64, run_id: &str) -> Outcome<Value> {
     Ok(json!({"views": views, "starts": starts}))
 }
 
+pub(crate) fn view_for_guest(c: &Connection, link: &str, time: i64) -> Outcome<Value> {
+    let (owner, run, guest) = db::granted(c, link)?;
+    view(c, owner, &run.id, guest, time)
+}
+
 async fn view_route(
     State(db): State<Database>,
     Path(token): Path<String>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |c, time| {
-        let (owner, run, guest) = crate::records::resolve_guest(c, &token)?;
-        view(c, owner, &run.id, guest, time).map(Json)
-    })
-    .await
+    db.transact(move |c, time| view_for_guest(c, &token, time).map(Json))
+        .await
 }
 
 #[derive(Deserialize)]
@@ -139,6 +145,9 @@ async fn counts_route(
 }
 
 pub fn routes() -> Router<Database> {
+    if hosted() {
+        return Router::new();
+    }
     Router::new()
         .route("/api/guest/{token}/referral/view", post(view_route))
         .route("/api/referral/start", post(start_route))
@@ -160,7 +169,6 @@ mod tests {
         )
         .unwrap();
         init(&c).unwrap();
-        crate::records::init(&c).unwrap();
         let a = new_token();
         let b = new_token();
         let body = json!({
@@ -171,16 +179,21 @@ mod tests {
                 "deadline": 9_999_999_999_999i64, "topN": 1
             },
             "created_at": 1,
-            "closed_at": 2,
-            "reason": "completed",
+            "closed_at": null,
+            "reason": null,
             "links": [{"name": "Sam", "token": a}, {"name": "Lee", "token": b}],
             "tasks": [],
             "result_source_id": null
         });
         let run: Run = serde_json::from_value(body).unwrap();
         c.execute(
-            "INSERT INTO runs(owner,id,deadline,body) VALUES(1,'run-r',NULL,?1)",
+            "INSERT INTO runs(owner,id,deadline,body) VALUES(1,'run-r',9999999999999,?1)",
             [serde_json::to_string(&run).unwrap()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO grants(token,owner,run) VALUES(?1,1,'run-r'),(?2,1,'run-r')",
+            params![a, b],
         )
         .unwrap();
         (c, a, b)
@@ -190,15 +203,16 @@ mod tests {
     fn referral_counts_only_views_and_starts_without_enrolling_anyone() {
         let (c, a, _b) = setup();
         let time = 1000;
-        let (owner, run, guest) = crate::records::resolve_guest(&c, &a).unwrap();
-        let first = view(&c, owner, &run.id, guest, time).unwrap();
+        let first = view_for_guest(&c, &a, time).unwrap();
         let ref_token = first["ref"].as_str().unwrap().to_owned();
         // Reloading the same guest page does not count another view.
-        view(&c, owner, &run.id, guest, time + 1).unwrap();
+        view_for_guest(&c, &a, time + 1).unwrap();
         // A second guest is a second view.
-        let (owner2, run2, guest2) = crate::records::resolve_guest(&c, &_b).unwrap();
-        view(&c, owner2, &run2.id, guest2, time + 2).unwrap();
+        view_for_guest(&c, &_b, time + 2).unwrap();
         assert_eq!(counts(&c, 1, "run-r").unwrap(), json!({"views": 2, "starts": 0}));
+        // A withdrawn guest link gives the normal closed answer.
+        c.execute("DELETE FROM grants WHERE token=?", [&_b]).unwrap();
+        assert!(view_for_guest(&c, &_b, time + 3).is_err());
 
         // Starting counts once per click and creates no owner, session or row of data.
         start(&c, &ref_token).unwrap();

@@ -285,6 +285,15 @@
   font-size: 12px;
   color: var(--quiet);
 }
+.rec-verify {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  font-size: 12px;
+  color: var(--body);
+}
 .rec-missing {
   max-width: 460px;
   text-align: center;

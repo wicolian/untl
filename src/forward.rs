@@ -14,6 +14,10 @@ use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+fn hosted() -> bool {
+    std::env::args().nth(1).as_deref() == Some("--invoke") || crate::cloud::origin().is_some()
+}
+
 pub fn init(db: &Connection) -> Outcome<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS forward_inputs(
@@ -250,15 +254,17 @@ fn confirm(
     }))
 }
 
+pub(crate) fn state_for_guest(c: &Connection, link: &str) -> Outcome<Value> {
+    let (owner, run, guest) = db::granted(c, link)?;
+    read_route_state(c, owner, &run, guest)
+}
+
 async fn get_route(
     State(db): State<Database>,
     Path(token): Path<String>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |c, _| {
-        let (owner, run, guest) = db::granted(c, &token)?;
-        read_route_state(c, owner, &run, guest).map(Json)
-    })
-    .await
+    db.transact(move |c, _| state_for_guest(c, &token).map(Json))
+        .await
 }
 
 async fn paste_route(
@@ -286,6 +292,9 @@ async fn confirm_route(
 }
 
 pub fn routes() -> Router<Database> {
+    if hosted() {
+        return Router::new();
+    }
     Router::new()
         .route("/api/guest/{token}/forward", get(get_route).post(paste_route))
         .route("/api/guest/{token}/forward/{id}/confirm", post(confirm_route))

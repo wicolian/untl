@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Guest } from "./types";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import "./people2.css";
 
 type Candidate = { id: string; title: string; team: string };
@@ -40,6 +40,7 @@ export function GuestForward({
   const [chosen, setChosen] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hidden, setHidden] = useState(false);
   const base = `/api/guest/${encodeURIComponent(token)}/forward`;
 
   useEffect(() => {
@@ -50,7 +51,9 @@ export function GuestForward({
         setCandidates(data.candidates);
         setHistory(data.history);
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        if (live && e instanceof ApiError && e.status === 404) setHidden(true);
+      });
     return () => {
       live = false;
     };
@@ -105,6 +108,8 @@ export function GuestForward({
       setBusy(false);
     }
   };
+
+  if (hidden) return null;
 
   return (
     <section className="fwd" aria-labelledby="fwd-title">

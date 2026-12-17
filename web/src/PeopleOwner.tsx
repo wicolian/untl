@@ -57,7 +57,8 @@ export function PeopleOwner({ run }: { run: Run }) {
           onChange={() => void toggle()}
         />
         Allow participants to include item titles in their private work record.
-        Off by default.
+        Off by default. Turning this off also hides item titles from links that
+        were already shared.
       </label>
       <p className="powner-count">
         Run your own: {counts.views} {counts.views === 1 ? "view" : "views"},{" "}
