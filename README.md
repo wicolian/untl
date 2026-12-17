@@ -35,6 +35,14 @@ In **Stand-ins → Worker activity**, queue a task for a connected worker and in
 
 After attaching data, choose **Component view** to have Nexus or your own provider arrange a review queue, comparison, summary and searchable table. Untl renders a validated layout with local shadcn/ui components. Change themes and reuse a saved skill without another model call. [Try a layout without AI and see the supported bindings](web/src/ui/README.md).
 
+## Share a layout between teams
+
+On a component draft or your launched app, choose **Share template → Download template**. The file contains block order, theme and field roles such as a display name and a unique ID. It omits your titles, field names, data, code, provider settings, previous decisions, permissions and deadlines. A custom HTML skill uses a separate source download and can include sensitive literals. Inspect it before sharing.
+
+In the receiving workspace, choose **Import template** on the new app page. Open the JSON file or paste it. Choose your own app name and dataset, then map each role to a different field. A review uses the unique key of your dataset. Only the selected columns enter the preview. Untl builds the action from its local component registry without calling a model. Choose an audience, end time and any embed site again. Run a new rehearsal before launching a review.
+
+For a first run without a file, select **Try a review layout**. Connect a dataset with a unique ID, a display field and one detail field. A review launch requires the cloud runtime.
+
 ## Test a version before sharing
 
 Choose **Launch** and set the audience, fields, embed origin and end time. In cloud Studio, choose **Test before launch** for a server action or **Preview privately** for a browser-only app. Switch between desktop and phone widths. Check the rows and fields for each person. The preview shows the selected data, so share your screen only with people allowed to see it.

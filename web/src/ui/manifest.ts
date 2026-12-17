@@ -96,7 +96,7 @@ function checkFields(value: unknown, where: string): string[] {
   return out;
 }
 
-function checkBlocks(value: unknown): Spec["blocks"] {
+export function checkBlocks(value: unknown): Spec["blocks"] {
   if (!Array.isArray(value)) throw new Error("blocks must be an array");
   if (value.length < 1 || value.length > 4)
     throw new Error("blocks must have 1 to 4 entries");
@@ -130,6 +130,16 @@ function checkKeys(input: Record<string, unknown>): void {
     throw new Error("spec has unexpected extra fields");
 }
 
+export function checkTheme(theme: unknown): Spec["theme"] {
+  if (
+    typeof theme !== "string" ||
+    !(THEMES as readonly string[]).includes(theme)
+  ) {
+    throw new Error(`theme must be one of ${THEMES.join(", ")}`);
+  }
+  return theme as Spec["theme"];
+}
+
 export function parseSpec(input: unknown): Spec {
   if (!isPlainObject(input)) throw new Error("spec must be a plain object");
   checkKeys(input);
@@ -142,13 +152,7 @@ export function parseSpec(input: unknown): Spec {
   const label = checkIdent(input.label, "label", 256);
   const fields = checkFields(input.fields, "fields");
   const blocks = checkBlocks(input.blocks);
-  const theme = input.theme;
-  if (
-    typeof theme !== "string" ||
-    !(THEMES as readonly string[]).includes(theme)
-  ) {
-    throw new Error(`theme must be one of ${THEMES.join(", ")}`);
-  }
+  const theme = checkTheme(input.theme);
   if (!fields.includes(key))
     throw new Error(`key "${key}" must be one of fields`);
   if (!fields.includes(label))
@@ -162,7 +166,7 @@ export function parseSpec(input: unknown): Spec {
     label,
     fields,
     blocks,
-    theme: theme as Spec["theme"],
+    theme,
   };
 }
 

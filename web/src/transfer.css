@@ -1,0 +1,180 @@
+.lt-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: -10px auto 28px;
+}
+.lt-actions .studio-bring {
+  margin: 0;
+}
+.lt-transfer h3 {
+  font-size: 15px;
+  margin: 20px 0 0;
+  letter-spacing: -0.02em;
+}
+.lt-transfer .lt-overview {
+  --lt-paint: var(--accent);
+  padding: 16px;
+  background: color-mix(in srgb, var(--lt-paint) 6%, var(--panel));
+  border-radius: var(--radius);
+  margin: 18px 0;
+}
+.lt-overview[data-palette="forest"] {
+  --lt-paint: var(--green);
+}
+.lt-overview[data-palette="ink"] {
+  --lt-paint: var(--ink);
+}
+.lt-line,
+.lt-line span,
+.lt-flow,
+.lt-flow span,
+.lt-flow strong,
+.lt-fields label span,
+.lt-transfer .u-link {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.lt-transfer .u-link {
+  display: inline-flex;
+}
+.lt-line {
+  justify-content: space-between;
+  color: var(--lt-paint);
+  font-size: 13px;
+  font-weight: 520;
+}
+.lt-flow {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  color: var(--quiet);
+}
+.lt-flow strong {
+  font-size: 12px;
+  color: var(--ink);
+  font-weight: 540;
+  padding: 7px 9px;
+  background: var(--panel);
+  box-shadow: var(--soft);
+  border-radius: 7px;
+}
+.lt-flow strong svg,
+.lt-fields label span svg {
+  color: var(--quiet);
+}
+.lt-file {
+  margin: 18px 0;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  border: 1px dashed var(--line);
+  background: var(--paper);
+  border-radius: var(--radius);
+  width: 100%;
+  padding: 28px 8px;
+  font-size: 14px;
+}
+.lt-file:hover {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.lt-file svg {
+  margin-bottom: 4px;
+  color: var(--accent);
+}
+.lt-file span,
+.lt-example {
+  font-size: 13px;
+  color: var(--quiet);
+}
+.lt-example {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.lt-transfer summary {
+  cursor: pointer;
+  color: var(--body);
+  font-size: 13px;
+}
+.lt-transfer textarea {
+  width: 100%;
+  font:
+    13px/1.5 Mono,
+    monospace;
+  min-height: 96px;
+  margin: 8px 0;
+}
+.lt-transfer label select {
+  margin-top: 6px;
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 9px;
+  color: var(--ink);
+  padding: 10px;
+  font: inherit;
+  font-weight: 450;
+  min-width: 0;
+}
+.lt-transfer .lt-fields label {
+  display: grid;
+  grid-template-columns: minmax(105px, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+.lt-fields label select {
+  margin: 0;
+}
+.lt-fields label select:disabled {
+  opacity: 1;
+  color: var(--body);
+  background: var(--well);
+}
+.lt-transfer p[role="alert"] {
+  color: var(--danger);
+}
+@media (max-width: 460px) {
+  .lt-transfer .lt-fields label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    margin: 14px 0;
+  }
+  .lt-transfer button,
+  .lt-transfer select {
+    min-height: 44px;
+  }
+}
+@media (max-width: 460px) {
+  .lt-transfer .lt-overview {
+    padding: 12px;
+    margin: 14px 0;
+  }
+  .lt-flow,
+  .lt-flow span {
+    gap: 5px;
+  }
+  .lt-flow span > svg {
+    display: none;
+  }
+  .lt-flow strong {
+    font-size: 12px;
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .lt-flow strong svg {
+    width: 14px;
+  }
+  .lt-transfer .studio-footer {
+    margin-top: 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .lt-transfer label select,
+  .lt-transfer label input {
+    font-size: 16px;
+  }
+}
