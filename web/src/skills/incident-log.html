@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Facilities Incident Log — Fictional Office</title>
 <style>
-  .fo-* { box-sizing: border-box; }
+  html, body { margin: 0; }
   .fo-wrap { box-sizing: border-box; max-width: 980px; margin: 0 auto; padding: 24px 16px 56px; color: #1c2430; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.45; }
   .fo-wrap *, .fo-wrap *::before, .fo-wrap *::after { box-sizing: border-box; }
   .fo-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-end; justify-content: space-between; margin-bottom: 4px; }
   .fo-title { font-size: 1.45rem; font-weight: 650; margin: 0; letter-spacing: -0.01em; }
   .fo-sub { font-size: 0.82rem; color: #5b6675; margin: 0; }
   .fo-badge { font-size: 0.72rem; padding: 3px 9px; border-radius: 999px; background: #eef1f5; color: #3a4553; border: 1px solid #dde3ea; }
+  .fo-pill.fo-status-open { background: #e8f0ff; color: #2247a8; }
+  .fo-pill.fo-status-done { background: #e6f6ec; color: #1b6e3d; }
+  .fo-meta, .fo-desc { overflow-wrap: anywhere; }
   .fo-card { background: #fff; border: 1px solid #e2e7ee; border-radius: 12px; padding: 18px; margin-top: 18px; }
   .fo-card h2 { font-size: 0.95rem; font-weight: 650; margin: 0 0 14px; color: #263140; }
   .fo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -192,10 +195,12 @@
       state = (saved && typeof saved === 'object') ? saved : next;
       saving = false;
       updateBusy();
+      return true;
     }).catch(function () {
       saving = false;
       updateBusy();
-      showNotice('Could not save changes. Your edits are kept locally.');
+      showNotice('Could not save. Another person may have saved first. Reload to see the latest incidents and try again.');
+      return false;
     });
   }
 
@@ -204,8 +209,8 @@
     if (btn) btn.disabled = saving;
   }
 
-  function persistIncidents() {
-    return setState({ incidents: incidents.slice() });
+  function persistIncidents(list) {
+    return setState({ incidents: list.slice() });
   }
 
   function sevClass(sev) {
@@ -232,7 +237,7 @@
 
     var pills = el('div', 'fo-pills');
     pills.appendChild(el('span', sevClass(inc.severity), inc.severity));
-    pills.appendChild(el('span', 'fo-pill fo-sev-low', inc.status));
+    pills.appendChild(el('span', 'fo-pill ' + (inc.status === 'Resolved' ? 'fo-status-done' : 'fo-status-open'), inc.status));
     top.appendChild(pills);
     card.appendChild(top);
 
@@ -248,14 +253,22 @@
       input.maxLength = 300;
       input.placeholder = 'Resolution note (e.g. repaired, replaced part…)';
       input.setAttribute('aria-label', 'Resolution note for ' + inc.title);
+      input.setAttribute('data-for', inc.title);
 
       var btn = el('button', 'fo-btn fo-btn-sm', 'Mark resolved');
       btn.type = 'button';
       btn.addEventListener('click', function () {
         if (saving) return;
-        inc.status = 'Resolved';
-        inc.resolution = String(input.value || '').trim();
-        persistIncidents().then(render);
+        var note = String(input.value || '').trim();
+        var next = incidents.map(function (r) {
+          if (r === inc) return Object.assign({}, r, { status: 'Resolved', resolution: note });
+          return r;
+        });
+        persistIncidents(next).then(function (ok) {
+          if (!ok) return;
+          incidents = next;
+          render();
+        });
       });
 
       row.appendChild(input);
@@ -272,6 +285,11 @@
   }
 
   function render() {
+    var savedNotes = {};
+    var noteInputs = openList.querySelectorAll('input[data-for]');
+    for (var n = 0; n < noteInputs.length; n++) {
+      savedNotes[noteInputs[n].getAttribute('data-for')] = noteInputs[n].value;
+    }
     openList.textContent = '';
     resolvedList.textContent = '';
 
@@ -294,6 +312,13 @@
       resolvedList.appendChild(el('div', 'fo-empty', 'No resolved incidents yet.'));
     } else {
       for (var b = 0; b < done.length; b++) resolvedList.appendChild(buildCard(done[b], b));
+    }
+    var restored = openList.querySelectorAll('input[data-for]');
+    for (var r = 0; r < restored.length; r++) {
+      var key = restored[r].getAttribute('data-for');
+      if (Object.prototype.hasOwnProperty.call(savedNotes, key) && savedNotes[key]) {
+        restored[r].value = savedNotes[key];
+      }
     }
   }
 
@@ -333,8 +358,10 @@
     });
     if (!record) { formErr.textContent = 'Could not read the incident details.'; return; }
 
-    incidents.push(record);
-    persistIncidents().then(function () {
+    var nextIncidents = incidents.concat([record]);
+    persistIncidents(nextIncidents).then(function (ok) {
+      if (!ok) return;
+      incidents = nextIncidents;
       form.reset();
       render();
       showNotice('Incident logged');

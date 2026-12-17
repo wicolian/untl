@@ -167,8 +167,10 @@ table.nx-table tr:last-child td{border-bottom:none}
     next.counts = nextCounts;
     return window.untl.save(next).then(function(saved){
       if (saved && typeof saved === 'object') { counts = readCounts(); }
+      return true;
     }).catch(function(){
-      showNotice('Could not save changes', true);
+      showNotice('Could not save. Another person may have saved first. Reload to see the latest counts and try again.', true);
+      return false;
     });
   }
 
@@ -230,7 +232,7 @@ table.nx-table tr:last-child td{border-bottom:none}
     card.appendChild(noteField);
 
     var actions = document.createElement('div'); actions.className = 'nx-actions';
-    var saveBtn = document.createElement('button'); saveBtn.className = 'nx-btn'; saveBtn.type = 'button'; saveBtn.textContent = 'Save count';
+    var saveBtn = document.createElement('button'); saveBtn.className = 'nx-btn'; saveBtn.type = 'button'; saveBtn.textContent = 'Save count'; saveBtn.setAttribute('aria-label', 'Save count for ' + it.sku + ' ' + it.item);
     var msg = document.createElement('span'); msg.className = 'nx-msg';
     actions.appendChild(saveBtn); actions.appendChild(msg);
     card.appendChild(actions);
@@ -239,7 +241,9 @@ table.nx-table tr:last-child td{border-bottom:none}
       var raw = cntInput.value.trim();
       var c = raw === '' ? null : Number(raw);
       if (raw === '' || !Number.isFinite(c)) {
-        diffV.textContent = ''; diffV.appendChild(diffBadge(0));
+        diffV.textContent = '';
+        var none = document.createElement('span'); none.className = 'nx-diff nx-zero'; none.textContent = '—';
+        diffV.appendChild(none);
         return;
       }
       var d = Math.round(c) - it.expected;
@@ -256,13 +260,13 @@ table.nx-table tr:last-child td{border-bottom:none}
         counterEl.focus();
         return;
       }
-      if (raw === '' || !Number.isFinite(c) || c < 0) {
+      if (raw === '' || !Number.isFinite(c) || c < 0 || !Number.isInteger(c)) {
         msg.className = 'nx-msg nx-err';
-        msg.textContent = 'Enter a valid count (0 or more).';
+        msg.textContent = 'Enter a whole number (0 or more).';
         cntInput.focus();
         return;
       }
-      var counted = Math.round(c);
+      var counted = c;
       var rec = {
         sku: it.sku, site: it.site, item: it.item, expected: it.expected,
         counted: counted, difference: counted - it.expected,
@@ -272,8 +276,13 @@ table.nx-table tr:last-child td{border-bottom:none}
       next.push(rec);
       saveBtn.disabled = true;
       msg.className = 'nx-msg'; msg.textContent = 'Saving…';
-      persist(next).then(function(){
+      persist(next).then(function(ok){
         saveBtn.disabled = false;
+        if (!ok) {
+          msg.className = 'nx-msg nx-err';
+          msg.textContent = 'Not saved.';
+          return;
+        }
         card.classList.add('nx-saved');
         msg.textContent = 'Saved.';
         updateDiff();
@@ -336,9 +345,11 @@ table.nx-table tr:last-child td{border-bottom:none}
 
   resetBtn.addEventListener('click', function(){
     if (counts.length === 0) { showNotice('Nothing to clear'); return; }
+    if (!window.confirm('Clear all saved counts for everyone?')) return;
     resetBtn.disabled = true;
-    persist([]).then(function(){
+    persist([]).then(function(ok){
       resetBtn.disabled = false;
+      if (!ok) return;
       rows.forEach(function(r){ r.card.classList.remove('nx-saved'); });
       renderHistory();
       showNotice('Saved counts cleared');

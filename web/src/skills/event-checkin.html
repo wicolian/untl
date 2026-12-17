@@ -83,7 +83,7 @@
         </div>
         <div class="nx-actions">
           <button class="nx-btn nx-btn-primary" type="submit" id="nxCheckIn">Check in</button>
-          <span class="nx-hint" id="nxHint">Enter a name and team to add a guest.</span>
+          <span class="nx-hint" id="nxHint" role="status" aria-live="polite">Enter a name and team to add a guest.</span>
         </div>
       </form>
       <div style="margin-top:16px;">
@@ -229,14 +229,14 @@
     });
   }
 
-  async function saveState(){
+  async function saveState(nextGuests){
     if (!hasUntl || typeof window.untl.save !== 'function') return false;
-    var next = Object.assign({}, window.untl.state, { guests: guests });
+    var next = Object.assign({}, window.untl.state, { guests: nextGuests });
     try {
       await window.untl.save(next);
       return true;
     } catch (e) {
-      showNotice('Could not save changes. Your entries are kept on this screen.');
+      showNotice('Could not save. Another person may have saved first. Reload to see the latest list and try again.');
       return false;
     }
   }
@@ -258,17 +258,31 @@
       if (!name) nameEl.focus(); else teamEl.focus();
       return;
     }
+    var already = guests.some(function(g){
+      return String(g.name || '').trim().toLowerCase() === name.toLowerCase() &&
+        String(g.team || '').trim().toLowerCase() === team.toLowerCase();
+    });
+    if (already){
+      hintEl.textContent = name + ' is already checked in.';
+      hintEl.style.color = '#8a4b12';
+      return;
+    }
     hintEl.style.color = '';
     hintEl.textContent = 'Enter a name and team to add a guest.';
 
-    guests.push({ name: name, team: team, arrived: nowLabel(), note: note });
+    var nextGuests = guests.concat([{ name: name, team: team, arrived: nowLabel(), note: note }]);
+    var btn = document.getElementById('nxCheckIn');
+    if (btn) btn.disabled = true;
+    var ok = await saveState(nextGuests);
+    if (btn) btn.disabled = false;
+    if (!ok) return;
+    guests = nextGuests;
     nameEl.value = '';
     teamEl.value = '';
     noteEl.value = '';
     render();
     announce(name + ' checked in.');
     nameEl.focus();
-    await saveState();
   });
 
   if (!hasUntl){

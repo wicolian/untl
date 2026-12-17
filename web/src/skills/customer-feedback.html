@@ -131,7 +131,7 @@
     background: #fff;
   }
   .cfx-item-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-  .cfx-item-name { font-weight: 650; font-size: 0.92rem; }
+  .cfx-item-name { font-weight: 650; font-size: 0.92rem; overflow-wrap: anywhere; min-width: 0; }
   .cfx-badge {
     font-size: 0.72rem;
     font-weight: 650;
@@ -450,10 +450,8 @@
       showNotice("Feedback saved.");
     }).catch(function () {
       submitBtn.disabled = false;
-      // Keep edits; state not updated.
-      showNotice("Could not save feedback. Your entry was kept.");
-      // Ensure local state reflects the attempted list so UI shows it.
-      renderList();
+      // Keep edits and the current list; nothing was saved.
+      showNotice("Could not save. Another person may have saved first. Reload to see the latest feedback and try again.");
     });
   });
 

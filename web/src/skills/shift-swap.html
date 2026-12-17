@@ -93,7 +93,7 @@
   }
   .nx-item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
   .nx-shift { font-weight: 650; font-size: 1rem; margin: 0; }
-  .nx-meta { color: var(--muted); font-size: 0.86rem; margin: 4px 0 0; }
+  .nx-meta { color: var(--muted); font-size: 0.86rem; margin: 4px 0 0; overflow-wrap: anywhere; }
   .nx-badge {
     font-size: 0.72rem;
     font-weight: 700;
@@ -105,8 +105,9 @@
   }
   .nx-badge-open { color: var(--open); background: var(--open-bg); }
   .nx-badge-done { color: var(--done); background: var(--done-bg); }
-  .nx-note { font-size: 0.88rem; color: var(--ink); margin: 10px 0 0; white-space: pre-wrap; word-break: break-word; }
-  .nx-people { font-size: 0.82rem; color: var(--muted); margin: 10px 0 0; }
+  .nx-note { font-size: 0.88rem; color: var(--ink); margin: 10px 0 0; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+  @media (max-width: 420px) { .nx-row2 { grid-template-columns: 1fr; } }
+  .nx-people { font-size: 0.82rem; color: var(--muted); margin: 10px 0 0; overflow-wrap: anywhere; }
   .nx-people b { color: var(--ink); font-weight: 600; }
   .nx-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
   .nx-cover-form { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
@@ -174,20 +175,20 @@
             </div>
             <div class="nx-field">
               <label class="nx-label" for="nxTime">Time</label>
-              <input class="nx-input" id="nxTime" name="time" type="text" placeholder="e.g. 9–5" autocomplete="off">
+              <input class="nx-input" id="nxTime" name="time" type="text" placeholder="e.g. 9–5" autocomplete="off" maxlength="40">
             </div>
           </div>
           <div class="nx-field">
             <label class="nx-label" for="nxRole">Role</label>
-            <input class="nx-input" id="nxRole" name="role" type="text" placeholder="e.g. Front desk" autocomplete="off">
+            <input class="nx-input" id="nxRole" name="role" type="text" placeholder="e.g. Front desk" autocomplete="off" maxlength="80">
           </div>
           <div class="nx-field">
             <label class="nx-label" for="nxPostedBy">Your name</label>
-            <input class="nx-input" id="nxPostedBy" name="postedBy" type="text" placeholder="e.g. Riley Sample" autocomplete="off" required>
+            <input class="nx-input" id="nxPostedBy" name="postedBy" type="text" placeholder="e.g. Riley Sample" autocomplete="off" maxlength="80" required>
           </div>
           <div class="nx-field">
             <label class="nx-label" for="nxNote">Note</label>
-            <textarea class="nx-textarea" id="nxNote" name="note" placeholder="Anything the cover person should know."></textarea>
+            <textarea class="nx-textarea" id="nxNote" name="note" maxlength="300" placeholder="Anything the cover person should know."></textarea>
           </div>
           <p class="nx-hint" id="nxPostHint">Pick an example shift to auto-fill its time and role, or edit them.</p>
           <button class="nx-btn" type="submit" id="nxPostBtn">Post open shift</button>
@@ -292,11 +293,7 @@
       return Promise.resolve();
     }
     var next = Object.assign({}, window.untl.state, { swaps: nextSwaps });
-    return window.untl.save(next).then(function (saved) {
-      if (saved && typeof saved === 'object') {
-        window.untl.state = saved;
-      }
-    });
+    return window.untl.save(next);
   }
 
   function persist(nextSwaps) {
@@ -305,11 +302,11 @@
       swaps = nextSwaps;
       saving = false;
       render();
+      return true;
     }).catch(function () {
       saving = false;
-      showNotice('Could not save changes. Your edit was kept on screen.');
-      swaps = nextSwaps;
-      render();
+      showNotice('Could not save. Another person may have saved first. Reload to see the latest shifts and try again.');
+      return false;
     });
   }
 
@@ -414,6 +411,7 @@
       nameInput.type = 'text';
       nameInput.id = nameId;
       nameInput.setAttribute('autocomplete', 'off');
+      nameInput.maxLength = 80;
       nameInput.placeholder = 'e.g. Alex Sample';
       nameField.appendChild(nameLabel);
       nameField.appendChild(nameInput);
@@ -437,6 +435,21 @@
 
       toggleBtn.addEventListener('click', function () {
         var willShow = formWrap.hidden;
+        if (willShow) {
+          var allForms = document.querySelectorAll('.nx-cover-form');
+          for (var a = 0; a < allForms.length; a++) {
+            var other = allForms[a];
+            if (other === formWrap) continue;
+            other.hidden = true;
+            other.style.display = 'none';
+            var otherItem = other.parentNode;
+            var otherBtn = otherItem ? otherItem.querySelector('.nx-actions button') : null;
+            if (otherBtn) {
+              otherBtn.textContent = 'Offer to cover';
+              otherBtn.setAttribute('aria-expanded', 'false');
+            }
+          }
+        }
         formWrap.hidden = !willShow;
         formWrap.style.display = willShow ? '' : 'none';
         toggleBtn.setAttribute('aria-expanded', willShow ? 'true' : 'false');
@@ -461,7 +474,9 @@
         rec.status = 'covered';
         next[index] = rec;
         submitBtn.disabled = true;
-        persist(next).then(function () {
+        persist(next).then(function (ok) {
+          submitBtn.disabled = false;
+          if (!ok) return;
           showNotice('Shift covered. Thanks!');
         });
       });
@@ -545,13 +560,12 @@
     next.push(record);
 
     postBtn.disabled = true;
-    persist(next).then(function () {
+    persist(next).then(function (ok) {
       postBtn.disabled = false;
+      if (!ok) return;
       postedByInput.value = '';
       noteInput.value = '';
       showNotice('Shift posted as open.');
-    }, function () {
-      postBtn.disabled = false;
     });
   }
 
@@ -560,9 +574,6 @@
       noUntl.hidden = false;
       appEl.hidden = true;
       return;
-    }
-    if (!window.untl.state || typeof window.untl.state !== 'object') {
-      window.untl.state = {};
     }
     swaps = loadState();
     if (!dateInput.value) {

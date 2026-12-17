@@ -162,7 +162,7 @@
       if (!Array.isArray(state.votes)) state.votes = nextVotes;
       return true;
     } catch (e) {
-      showNotice("Could not save changes. Your edit is kept locally for now.");
+      showNotice("Could not save. Another person may have saved first. Reload to see the latest votes and try again.");
       return false;
     }
   }
@@ -307,12 +307,12 @@
       if (submitBtn) submitBtn.disabled = true;
       if (statusEl) statusEl.textContent = "Saving…";
       var ok = await persist(nextVotes);
-      votes = nextVotes;
+      if (ok) votes = nextVotes;
       if (submitBtn) submitBtn.disabled = false;
       if (statusEl) {
         statusEl.textContent = ok
           ? (updated ? "Vote updated for " + name + "." : "Vote saved for " + name + ".")
-          : "Saved locally; sync failed.";
+          : "Could not save. Another person may have saved first. Reload and try again.";
       }
       render();
     });
@@ -333,9 +333,9 @@
       var nextVotes = votes.filter(function (_, i) { return i !== idx; });
       clearBtn.disabled = true;
       var ok = await persist(nextVotes);
-      votes = nextVotes;
+      if (ok) votes = nextVotes;
       clearBtn.disabled = false;
-      if (statusEl) statusEl.textContent = ok ? "Vote removed for " + name + "." : "Saved locally; sync failed.";
+      if (statusEl) statusEl.textContent = ok ? "Vote removed for " + name + "." : "Could not save. Another person may have saved first. Reload and try again.";
       render();
     });
   }

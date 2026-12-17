@@ -1593,12 +1593,15 @@ export function Studio({
                   onClick={() => {
                     try {
                       acceptSnapshot(preview(context, selection), selection);
-                      start({
-                        title: s.title,
-                        html: s.html,
-                        model: "Ready-made skill",
-                        tokens: 0,
-                      });
+                      start(
+                        {
+                          title: s.title,
+                          html: s.html,
+                          model: "Ready-made skill",
+                          tokens: 0,
+                        },
+                        "Ready-made skill",
+                      );
                     } catch (e) {
                       fail((e as Error).message);
                     }

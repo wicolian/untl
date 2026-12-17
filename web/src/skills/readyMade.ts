@@ -62,7 +62,7 @@ export const readyMade = [
   },
   {
     title: "Incident log",
-    detail: "Log incidents and mark them resolved with a note",
+    detail: "Log incidents and mark them resolved",
     html: incidentLog,
     icon: Clipboard,
   },

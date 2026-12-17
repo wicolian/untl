@@ -38,7 +38,7 @@
 .dw-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .dw-item{display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-top:1px solid var(--line);padding-top:8px}
 .dw-item:first-child{border-top:0;padding-top:0}
-.dw-name{font-weight:600;font-size:.92rem;word-break:break-word}
+.dw-name{overflow-wrap:anywhere;min-width:0;font-weight:600;font-size:.92rem;word-break:break-word}
 .dw-team{display:block;font-weight:400;font-size:.8rem;color:var(--muted)}
 .dw-tag{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:2px 8px;border-radius:6px;white-space:nowrap}
 .dw-tag-c{background:#e6effc;color:#16428f}
@@ -140,15 +140,15 @@
     }
   }
 
-  async function persist(){
+  async function persist(nextSignups){
     if (!hasBridge()) { showNotice('Saving unavailable — changes kept for this visit only'); return false; }
     var next = Object.assign({}, window.untl.state || {});
-    next[STORE_KEY] = signups;
+    next[STORE_KEY] = nextSignups;
     try {
       await window.untl.save(next);
       return true;
     } catch (e) {
-      showNotice('Could not save changes');
+      showNotice('Could not save. Another person may have saved first. Reload to see the latest sign-ups and try again.');
       return false;
     }
   }
@@ -164,6 +164,7 @@
   }
 
   function buildSessionOptions(){
+    var keep = sessionEl.value;
     sessionEl.textContent = '';
     SESSIONS.forEach(function(s){
       var opt = document.createElement('option');
@@ -173,6 +174,7 @@
       opt.textContent = s.id + ' — ' + (left > 0 ? left + ' left' : 'full, waitlist');
       sessionEl.appendChild(opt);
     });
+    if (keep && SESSIONS.some(function(s){ return s.id === keep; })) sessionEl.value = keep;
   }
 
   function renderSessions(){
@@ -261,17 +263,17 @@
     }
     var c = countsFor(s.id);
     var status = c.confirmed < s.seats ? 'confirmed' : 'waitlist';
-    signups.push({ session: s.id, name: name, team: team, status: status });
+    var nextSignups = signups.concat([{ session: s.id, name: name, team: team, status: status }]);
 
     submitBtn.disabled = true;
-    renderSessions();
-    var ok = await persist();
+    var ok = await persist(nextSignups);
     submitBtn.disabled = false;
+    if (!ok) return;
+    signups = nextSignups;
+    renderSessions();
     nameEl.value = '';
     teamEl.value = '';
-    if (ok){
-      showNotice(status === 'confirmed' ? 'Seat confirmed for ' + name + '.' : 'Session full — ' + name + ' added to waitlist.');
-    }
+    showNotice(status === 'confirmed' ? 'Seat confirmed for ' + name + '.' : 'Session full — ' + name + ' added to waitlist.');
     announce(status === 'confirmed' ? 'Confirmed for ' + s.id : 'Waitlisted for ' + s.id);
     nameEl.focus();
   }
