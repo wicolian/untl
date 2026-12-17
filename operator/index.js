@@ -166,23 +166,32 @@ const draftRequestId = (method, route, body) =>
 // One conditional write claims a draft request ID before any allowance is
 // reserved. A simultaneous duplicate sees pending and stops; a later retry
 // sees done and skips the reservation so Rust can return the existing draft.
+// A pending claim older than three minutes is taken over by one retry whose
+// conditional write checks the old start time.
 async function claimDraftRequest(scope, requestId, expires) {
   const id = "draftreq:" + hash(scope + ":" + requestId);
   const until = expires || Math.floor(Date.now() / 1000) + 86400;
+  const now = Math.floor(Date.now() / 1000);
+  const stale = now - 180;
+  const put = (condition, values, names) =>
+    db.send(
+      new PutItemCommand({
+        TableName,
+        Item: {
+          ...key(id),
+          scope: { S: scope },
+          state: { S: "pending" },
+          started: { N: String(now) },
+          purgeAt: { N: String(until) },
+        },
+        ...(condition ? { ConditionExpression: condition } : {}),
+        ...(values ? { ExpressionAttributeValues: values } : {}),
+        ...(names ? { ExpressionAttributeNames: names } : {}),
+      }),
+    );
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await db.send(
-        new PutItemCommand({
-          TableName,
-          Item: {
-            ...key(id),
-            scope: { S: scope },
-            state: { S: "pending" },
-            purgeAt: { N: String(until) },
-          },
-          ConditionExpression: "attribute_not_exists(id)",
-        }),
-      );
+      await put("attribute_not_exists(id)");
       return { id, until, owned: true, replay: false, pending: false };
     } catch (e) {
       if (e.name !== "ConditionalCheckFailedException") throw e;
@@ -190,6 +199,19 @@ async function claimDraftRequest(scope, requestId, expires) {
       if (!item) continue;
       if (item.state?.S === "done")
         return { id, until, owned: false, replay: true, pending: false };
+      const started = Number(item.started?.N || 0);
+      if (item.state?.S === "pending" && started > 0 && started <= stale) {
+        try {
+          await put(
+            "attribute_exists(id) AND #state = :pending AND started = :old",
+            { ":pending": { S: "pending" }, ":old": { N: String(started) } },
+            { "#state": "state" },
+          );
+          return { id, until, owned: true, replay: false, pending: false };
+        } catch (err) {
+          if (err.name !== "ConditionalCheckFailedException") throw err;
+        }
+      }
       return { id, until, owned: false, replay: false, pending: true };
     }
   }

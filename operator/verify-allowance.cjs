@@ -310,4 +310,92 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   assert.equal(await counters(), 150);
   assert.equal(process.env.UNTL_FIREWORKS_KEY, undefined);
   assert.ok(!logs.join("\n").includes(key), "logs must never carry the key");
+  // A draft request claim left pending by a dead request is taken over after
+  // 3 minutes by one conditional write, and only one retry wins.
+  await db.send(new DeleteItemCommand({ TableName: table, Key: dayKey }));
+  const demoE = await account("demo.untl.fyi");
+  assert.equal((await demoE("demo", {})).status, 200);
+  const issued = await demoE("agent", { drafts: true });
+  assert.equal(issued.status, 200);
+  const draftToken = issued.body.token;
+  const grant = (
+    await db.send(
+      new GetItemCommand({
+        TableName: table,
+        Key: {
+          id: {
+            S:
+              "agent:" +
+              createHash("sha256").update(draftToken).digest("hex"),
+          },
+        },
+        ConsistentRead: true,
+      }),
+    )
+  ).Item;
+  const draftScope = grant.scope.S;
+  const requestId = "retry-" + randomUUID();
+  const claimId =
+    "draftreq:" +
+    createHash("sha256").update(draftScope + ":" + requestId).digest("hex");
+  const claimKey = { id: { S: claimId } };
+  cleanupKeys.push(claimKey, {
+    id: { S: "nexus:workspace:" + draftScope },
+  });
+  const draftCall = (sourceIp) =>
+    handler({
+      requestContext: {
+        domainName: "demo.untl.fyi",
+        http: { method: "POST", sourceIp },
+      },
+      rawPath: "/api/agent/apps",
+      cookies: [],
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + draftToken,
+      },
+      body: JSON.stringify({ prompt: "", requestId }),
+    });
+  const seedClaim = (started) =>
+    db.send(
+      new PutItemCommand({
+        TableName: table,
+        Item: {
+          ...claimKey,
+          scope: { S: draftScope },
+          state: { S: "pending" },
+          started: { N: String(started) },
+          purgeAt: { N: String(Math.floor(Date.now() / 1000) + 86400) },
+        },
+      }),
+    );
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  // A fresh pending claim refuses a duplicate before reserving allowance.
+  await seedClaim(nowSec());
+  const invokedBefore = calls.length;
+  const fresh = await draftCall(randomUUID());
+  assert.equal(fresh.statusCode, 409);
+  assert.equal(calls.length, invokedBefore);
+  assert.equal(await counters(), 0);
+  // A pending claim older than 3 minutes is taken over and runs.
+  await db.send(new DeleteItemCommand({ TableName: table, Key: claimKey }));
+  await seedClaim(nowSec() - 181);
+  const taken = await draftCall(randomUUID());
+  assert.equal(taken.statusCode, 400);
+  assert.equal(await counters(), 1);
+  assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
+  // Only one of two simultaneous retries takes over a stale pending claim.
+  await db.send(new DeleteItemCommand({ TableName: table, Key: claimKey }));
+  await seedClaim(nowSec() - 181);
+  const beforeRace = await counters();
+  const raceCalls = calls.length;
+  const race = await Promise.all([
+    draftCall(randomUUID()),
+    draftCall(randomUUID()),
+  ]);
+  assert.deepEqual(race.map((r) => r.statusCode).sort(), [400, 409]);
+  assert.equal(await counters(), beforeRace + 1);
+  assert.equal(calls.length, raceCalls + 1);
+  assert.deepEqual(calls.at(-1), { hasKey: true, rightKey: true, hosted: true });
+  assert.ok(!logs.join("\n").includes(key), "logs must never carry the key");
 });
