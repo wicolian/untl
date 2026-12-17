@@ -10,6 +10,7 @@ mod context;
 mod db;
 mod duration;
 mod engine;
+mod evidence;
 mod generator;
 mod guide;
 mod history;
