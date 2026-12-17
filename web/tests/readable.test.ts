@@ -207,3 +207,45 @@ test("plain number columns do not match numeric ids by accident", () => {
   ]);
   assert.ok(plural[1].columns[0].reference);
 });
+
+test("at a glance skips columns where every value is different or there are over 12 values", () => {
+  const allDifferent = atAGlance([
+    {
+      name: "people",
+      rows: [{ name: "Asha" }, { name: "Ben" }, { name: "Cara" }],
+    },
+  ]);
+  assert.deepEqual(allDifferent.counts, []);
+  const many = Array.from({ length: 13 }, (_, i) => [
+    { group: "g" + i, note: "same" },
+    { group: "g" + i, note: "same" },
+  ]).flat();
+  const over = atAGlance([{ name: "groups", rows: many }]);
+  assert.equal(
+    over.counts.some((item) => item.column === "Group"),
+    false,
+  );
+  assert.ok(over.counts.some((item) => item.column === "Note"));
+  const twelve = Array.from({ length: 12 }, (_, i) => [
+    { group: "g" + i, note: "same" },
+    { group: "g" + i, note: "same" },
+  ]).flat();
+  const allowed = atAGlance([{ name: "groups", rows: twelve }]);
+  assert.ok(allowed.counts.some((item) => item.column === "Group"));
+});
+
+test("at a glance puts the column with the fewest different values first", () => {
+  const rows = [
+    { size: "small", kind: "a", colour: "red" },
+    { size: "small", kind: "b", colour: "red" },
+    { size: "large", kind: "c", colour: "red" },
+    { size: "large", kind: "d", colour: "blue" },
+    { size: "medium", kind: "e", colour: "blue" },
+    { size: "medium", kind: "f", colour: "blue" },
+  ];
+  const glance = atAGlance([{ name: "things", rows }]);
+  const labels = glance.counts.map((item) => item.column);
+  assert.equal(labels[0], "Colour");
+  assert.equal(labels[1], "Size");
+  assert.ok(!labels.includes("Kind"));
+});

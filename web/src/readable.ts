@@ -18,7 +18,7 @@ export type ReadableTable = {
   rawIds: { key: string; label: string }[];
 };
 
-const SMALL_COLUMN = 10;
+const SMALL_COLUMN = 12;
 const DISPLAY_FIELDS = [
   "name",
   "title",
@@ -308,6 +308,8 @@ export function atAGlance(tables: RawTable[]): Glance {
       const tally = new Map<string, number>();
       for (const value of values) tally.set(value, (tally.get(value) ?? 0) + 1);
       if (tally.size > SMALL_COLUMN) continue;
+      // A column where every value is different says nothing at a glance.
+      if (tally.size === values.length) continue;
       if (column.reference && column.reference.values.length <= SMALL_COLUMN) {
         for (const value of column.reference.values) {
           if (!tally.has(value)) tally.set(value, 0);
@@ -322,5 +324,6 @@ export function atAGlance(tables: RawTable[]): Glance {
       });
     }
   }
+  counts.sort((a, b) => a.counts.length - b.counts.length);
   return { counts, numbers };
 }
