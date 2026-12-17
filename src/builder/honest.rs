@@ -44,6 +44,9 @@ pub fn problems(files: &Files, steps: &Value) -> Vec<String> {
         out.extend(dead_buttons(path, text));
     }
     let all: String = code.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+    if all.contains("useSharedState(") && !all.contains("useRecords") {
+        out.push("The app keeps what people add in useSharedState. Save each vote, booking, answer or entry as its own record with useRecords, so the owner gets a list of results. Keep useSharedState only for one shared setting.".into());
+    }
     for step in steps.as_array().into_iter().flatten() {
         let name = step["name"].as_str().unwrap_or_default();
         if !name.is_empty() && !all.contains(name) {

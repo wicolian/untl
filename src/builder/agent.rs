@@ -27,7 +27,7 @@ fn time_limit() -> Duration {
 const RESERVE: Duration = Duration::from_secs(12);
 const MAX_READ: usize = 24_000;
 /// Anything that builds can also be launched.
-const MAX_HTML: usize = generator::MAX_PAGE;
+const MAX_HTML: usize = generator::MAX_PAGE_BYTES;
 
 pub struct Job {
     pub prompt: String,
