@@ -323,6 +323,9 @@
   font-weight: 400;
   color: var(--quiet);
 }
+.si-compare .si-receipt {
+  margin-top: 12px;
+}
 .si-compare h4 {
   margin: 20px 0 6px;
   font-size: 15px;

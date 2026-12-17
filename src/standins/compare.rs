@@ -24,6 +24,8 @@ pub(super) fn routes() -> Router<Database> {
 }
 
 const MAX_USD: f64 = 1_000_000.0;
+// The counts cover every run; the list shows the latest ones.
+const MAX_ROWS: usize = 200;
 
 fn note_ok(n: &str) -> bool {
     !n.trim().is_empty()
@@ -143,7 +145,8 @@ fn comparison(conn: &Connection, user: i64, id: &str) -> Outcome<Value> {
         }
         let calls = calls.get(&event.event_id).copied().unwrap_or(0);
         model_calls += calls;
-        if calls > 0 {
+        // Runs recorded by hand carry tokens but no per-call fact.
+        if calls > 0 || event.input_tokens > 0 || event.output_tokens > 0 {
             model_runs += 1;
         }
         if event.matched.is_some() {
@@ -171,6 +174,7 @@ fn comparison(conn: &Connection, user: i64, id: &str) -> Outcome<Value> {
             "latencyMs": latency
         }));
     }
+    rows.drain(..rows.len().saturating_sub(MAX_ROWS));
     let score = &standin.score;
     let reviewed = review(conn, id)?;
     let baseline = reviewed.as_ref().and_then(|r| {
