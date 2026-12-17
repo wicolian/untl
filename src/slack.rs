@@ -459,6 +459,7 @@ async fn build(
             checks: None,
             access_plan: None,
             embed_origin: None,
+            custom_domain: false,
             product_versions: Some(scope.versions),
             title,
             html,

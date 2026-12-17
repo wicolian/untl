@@ -27,6 +27,7 @@ export type Candidate = {
   selection: Selection[];
   accessPlan?: AccessPlan;
   embedOrigin?: string;
+  customDomain?: boolean;
   deadline: number;
   productVersions: Record<string, number>;
 };
@@ -388,6 +389,11 @@ export default function Rehearsal({
             </label>
           ) : (
             <h3>Anyone with the link</h3>
+          )}
+          {app.customDomain && (
+            <p>
+              Custom site <strong>{app.embedOrigin}</strong>
+            </p>
           )}
           {result && <Access scope={result.projection} />}
           <p>Test changes stay private. The live app starts empty.</p>

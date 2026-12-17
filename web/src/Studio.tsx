@@ -1,3 +1,4 @@
+import { siteOrigin } from "./CustomDomain";
 import { LayoutBinder, ExportLayout } from "./LayoutTransfer";
 import { portable } from "./ui/portable";
 import Rehearsal, { type Candidate } from "./Rehearsal";
@@ -681,11 +682,15 @@ export function Studio({
     valid: boolean;
   }>({ plan: null, valid: true });
   const [embedHost, setEmbedHost] = useState("");
+  const [site, setSite] = useState(false);
   const [allowPublic, confirmPublic] = useState(false);
   const editAccess = useCallback((plan: AccessPlan | null, valid: boolean) => {
     setAccess({ plan, valid });
     if (plan) confirmPublic(false);
-    else setEmbedHost("");
+    else {
+      setEmbedHost("");
+      setSite(false);
+    }
   }, []);
   const layout = useMemo(() => {
     try {
@@ -706,14 +711,17 @@ export function Studio({
       }));
   }, [selection, layout, context.datasets]);
   const hasData = context.runtime === "aws" && launchSelection.length > 0;
+  const customDomain = hasData && !!access.plan && site;
+  const address = site ? siteOrigin(embedHost) : hostOrigin(embedHost);
   const canLaunch =
     !hasData ||
     (access.valid &&
       (access.plan !== null
-        ? !embedHost || !!hostOrigin(embedHost)
+        ? (!site && !embedHost) || !!address
         : allowPublic));
   const [trial, test] = useState<Candidate>();
-  const requiresTest = context.runtime === "aws" && !!draft?.server?.trim();
+  const requiresTest =
+    context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
   async function publish(preview = false) {
     if (!draft || busy || !canLaunch) return;
     work("Launching…");
@@ -759,10 +767,8 @@ export function Studio({
               ),
             )
           : versions,
-        embedOrigin:
-          hasData && access.plan && embedHost
-            ? hostOrigin(embedHost)
-            : undefined,
+        embedOrigin: hasData && access.plan && embedHost ? address : undefined,
+        customDomain: customDomain || undefined,
         accessPlan: hasData ? (access.plan ?? undefined) : undefined,
         title: draft.title.trim(),
         html: draft.html,
@@ -1271,26 +1277,65 @@ export function Studio({
               onChange={editAccess}
             />
           )}
-          {hasData && access.plan && location.hostname === "app.untl.fyi" && (
-            <label>
-              Embed on a website (optional)
-              <input
-                type="url"
-                placeholder="https://workspace.example.com"
-                value={embedHost}
-                onChange={(e) => setEmbedHost(e.target.value.trim())}
-              />
-              {embedHost && !hostOrigin(embedHost) ? (
-                <span role="alert">
-                  Enter an exact HTTPS origin without a path or wildcard.
-                </span>
+          {hasData && access.plan && location.hostname !== "demo.untl.fyi" && (
+            <>
+              <div
+                className="site-modes"
+                role="group"
+                aria-label="Where people open this app"
+              >
+                <button
+                  type="button"
+                  aria-pressed={!site}
+                  onClick={() => {
+                    if (site) {
+                      setSite(false);
+                      setEmbedHost("");
+                    }
+                  }}
+                >
+                  Link or embed
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={site}
+                  onClick={() => {
+                    if (!site) {
+                      setSite(true);
+                      setEmbedHost("");
+                    }
+                  }}
+                >
+                  Custom domain
+                </button>
+              </div>
+              <label>
+                {site ? "Dedicated subdomain" : "Embed on a website (optional)"}
+                <input
+                  type={site ? "text" : "url"}
+                  placeholder={
+                    site
+                      ? "review.example.com"
+                      : "https://workspace.example.com"
+                  }
+                  value={embedHost}
+                  onChange={(e) => setEmbedHost(e.target.value.trim())}
+                />
+              </label>
+              {embedHost && !address ? (
+                <p role="alert">
+                  {site
+                    ? "Use a dedicated subdomain without a port, path or wildcard."
+                    : "Enter an exact HTTPS origin without a path or wildcard."}
+                </p>
               ) : (
                 <p>
-                  Allow this site to display the app after the participant signs
-                  in and approves. Leave blank for link sharing only.
+                  {site
+                    ? "After launch, verify a DNS record and have the operator set up HTTPS. Assigned people sign in to Untl. Their usual links still work."
+                    : "Allow this site to display the app after the participant signs in and approves. Leave blank for link sharing only."}
                 </p>
               )}
-            </label>
+            </>
           )}
           {hasData && access.plan ? (
             <p className="studio-note">

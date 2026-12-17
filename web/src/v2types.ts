@@ -80,6 +80,7 @@ export type AppRun = AppSummary &
       checks: { compared: boolean }[];
     };
     embedOrigin?: string;
+    customDomain?: boolean;
     accessPlan?: import("./Assignments").AccessPlan;
     // Owner reads only. Guests get serverEnabled, never the source.
     server?: string;

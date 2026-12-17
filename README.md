@@ -55,6 +55,8 @@ Confirm each view and approve the launch. A check lasts up to 15 minutes. Changi
 
 ## Give people separate records
 
+To host an assigned review at a dedicated HTTPS address, see [Custom domains](infra/site/README.md). The workspace owner verifies DNS and the operator configures TLS.
+
 To put the review inside your own product, see [Embed an assigned miniapp](sdk/README.md#embed-an-assigned-miniapp-in-your-product).
 
 In a cloud workspace, ask each recipient to sign in and choose **Account ID** in the sidebar. Confirm the ID directly with that person through a trusted channel. Untl checks the signed-in account. The ID alone cannot open a record, and a typed email address does not verify employment or identity.
