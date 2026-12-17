@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import type {
   LiveRecord,
   RecordAi,
@@ -32,12 +33,29 @@ type ChildMessage = {
   fields?: Record<string, unknown>;
   rid?: string;
   step?: string;
+  auto?: boolean;
 };
 
+const AUTO_DELAY_MS = 250;
 const POLL_MS = 3000;
 const HIDDEN_POLL_MS = 15000;
 const PAGE_SIZE = 25;
 const MAX_RUNS = 4;
+const BUSY_TRIES = 5;
+
+// A short rate limit is normal when many steps start together. Wait, then go on.
+async function patient<T>(task: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await task();
+    } catch (error) {
+      const busy =
+        error instanceof ApiError && error.status === 429 && /few seconds/i.test(error.message);
+      if (!busy || attempt >= BUSY_TRIES) throw error;
+      await new Promise((r) => setTimeout(r, 2000 + Math.random() * 2000));
+    }
+  }
+}
 
 function plainError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error || "");
@@ -75,6 +93,8 @@ export class RecordsController {
   private polling = false;
   private previewSeq = 0;
   private lastPush: string | null = null;
+  // Runs by "step:record", so the page and the host never start the same one twice.
+  private runs = new Map<string, Promise<LiveRecord>>();
 
   constructor(
     private cfg: FrameRecords,
@@ -139,18 +159,18 @@ export class RecordsController {
       return;
     }
     if (message.op === "add") {
-      void this.add(id, message.fields || {});
+      void this.add(id, message.fields || {}, message.auto);
       return;
     }
     if (message.op === "update") {
       void this.update(id, message.rid || "", message.fields || {});
       return;
     }
-    if (message.op === "run") {
+    if (message.op === "run" && !this.isAll(message.step || "")) {
       void this.run(id, message.step || "", message.rid || "");
       return;
     }
-    if (message.op === "report") {
+    if (message.op === "report" || message.op === "run") {
       void this.report(id, message.step || "");
       return;
     }
@@ -192,6 +212,7 @@ export class RecordsController {
       this.loaded = true;
       this.push();
       this.reply(id, { record });
+      this.startAuto(record.id, message.auto);
       return;
     }
     if (message.op === "update") {
@@ -208,58 +229,12 @@ export class RecordsController {
       this.reply(id, { record: next });
       return;
     }
-    if (message.op === "run") {
-      const step = this.steps.find((item) => item.name === message.step);
-      if (!step) throw new Error("This app has no step called " + message.step + ".");
-      if (step.kind !== "record") throw new Error("Use report for an all-records step.");
-      const record = this.map.get(message.rid || "");
-      if (!record) throw new Error("That record was not found.");
-      const running: LiveRecord = {
-        ...record,
-        ai: { ...(record.ai || {}), [step.name]: { status: "running" } },
-      };
-      this.map.set(running.id, running);
-      this.push();
-      try {
-        const result = await this.enqueue(() =>
-          cfg.preview({
-            steps: cfg.steps,
-            step: step.name,
-            fields: record.fields,
-          }),
-        );
-        const latest = this.map.get(record.id) || running;
-        const ai: RecordAi = {
-          status: "done",
-          output: result.output || {},
-          model: result.receipt?.model,
-          tokens: result.receipt?.tokens,
-          ms: result.receipt?.ms,
-          forV: hashFields(record, step),
-        };
-        const done: LiveRecord = {
-          ...latest,
-          ai: { ...(latest.ai || {}), [step.name]: ai },
-        };
-        this.map.set(done.id, done);
-        this.push();
-        this.reply(id, { record: done });
-      } catch (error) {
-        const latest = this.map.get(record.id) || running;
-        const failed: LiveRecord = {
-          ...latest,
-          ai: {
-            ...(latest.ai || {}),
-            [step.name]: { status: "failed", error: plainError(error) },
-          },
-        };
-        this.map.set(failed.id, failed);
-        this.push();
-        throw error;
-      }
+    if (message.op === "run" && !this.isAll(message.step || "")) {
+      const record = await this.once(message.step || "", message.rid || "");
+      this.reply(id, { record });
       return;
     }
-    if (message.op === "report") {
+    if (message.op === "report" || message.op === "run") {
       const step = this.steps.find((item) => item.name === message.step);
       if (!step) throw new Error("This app has no step called " + message.step + ".");
       if (step.kind !== "all") throw new Error("Use run for a single-record step.");
@@ -282,6 +257,92 @@ export class RecordsController {
       return;
     }
     throw new Error("That record action is not supported.");
+  }
+
+  private async previewRun(name: string, rid: string): Promise<LiveRecord> {
+    const cfg = this.cfg as Extract<FrameRecords, { mode: "preview" }>;
+    const step = this.steps.find((item) => item.name === name);
+    if (!step) throw new Error("This app has no step called " + name + ".");
+    if (step.kind !== "record") throw new Error("Use report for an all-records step.");
+    const record = this.map.get(rid);
+    if (!record) throw new Error("That record was not found.");
+    const running: LiveRecord = {
+      ...record,
+      ai: { ...(record.ai || {}), [step.name]: { status: "running" } },
+    };
+    this.map.set(running.id, running);
+    this.push();
+    try {
+      const result = await this.enqueue(() =>
+        cfg.preview({
+          steps: cfg.steps,
+          step: step.name,
+          fields: record.fields,
+        }),
+      );
+      const latest = this.map.get(record.id) || running;
+      const ai: RecordAi = {
+        status: "done",
+        output: result.output || {},
+        model: result.receipt?.model,
+        tokens: result.receipt?.tokens,
+        ms: result.receipt?.ms,
+        forV: hashFields(record, step),
+      };
+      const done: LiveRecord = {
+        ...latest,
+        ai: { ...(latest.ai || {}), [step.name]: ai },
+      };
+      this.map.set(done.id, done);
+      this.push();
+      return done;
+    } catch (error) {
+      const latest = this.map.get(record.id) || running;
+      const failed: LiveRecord = {
+        ...latest,
+        ai: {
+          ...(latest.ai || {}),
+          [step.name]: { status: "failed", error: plainError(error) },
+        },
+      };
+      this.map.set(failed.id, failed);
+      this.push();
+      throw error;
+    }
+  }
+
+  private isAll(name: string) {
+    return this.steps.some((step) => step.name === name && step.kind === "all");
+  }
+
+  private once(step: string, rid: string): Promise<LiveRecord> {
+    const key = step + ":" + rid;
+    const current = this.runs.get(key);
+    if (current) return current;
+    const run =
+      this.cfg.mode === "preview" ? this.previewRun(step, rid) : this.liveRun(step, rid);
+    this.runs.set(key, run);
+    const done = () => this.runs.delete(key);
+    run.then(done, done);
+    return run;
+  }
+
+  // Automatic steps start in order after an add, unless the page already ran them.
+  private startAuto(rid: string, auto?: boolean) {
+    if (auto === false || !rid) return;
+    const steps = this.steps.filter((step) => step.auto && step.kind === "record");
+    if (!steps.length) return;
+    window.setTimeout(async () => {
+      for (const step of steps) {
+        if (this.closed) return;
+        if (this.map.get(rid)?.ai?.[step.name]) continue;
+        try {
+          await this.once(step.name, rid);
+        } catch {
+          return;
+        }
+      }
+    }, AUTO_DELAY_MS);
   }
 
   // Live: the parent talks to the server; the sandbox never sees a URL or token.
@@ -406,7 +467,7 @@ export class RecordsController {
     }
   }
 
-  private async add(id: string, fields: Record<string, unknown>) {
+  private async add(id: string, fields: Record<string, unknown>, auto?: boolean) {
     try {
       const reply = await this.request()<{ record: LiveRecord }>(this.base(), {
         fields,
@@ -419,6 +480,7 @@ export class RecordsController {
       this.push();
       this.reply(id, { record: reply.record });
       this.schedule(true);
+      this.startAuto(reply.record?.id, auto);
     } catch (error) {
       this.reply(id, { error: plainError(error) });
     }
@@ -441,17 +503,23 @@ export class RecordsController {
     }
   }
 
+  private async liveRun(step: string, rid: string): Promise<LiveRecord> {
+    const reply = await this.enqueue(() =>
+      patient(() =>
+        this.request()<{ record: LiveRecord }>(this.stepPath(), { step, id: rid }),
+      ),
+    );
+    if (this.closed) return reply.record;
+    this.mutation++;
+    this.applyRecord(reply.record);
+    this.push();
+    this.schedule(true);
+    return reply.record;
+  }
+
   private async run(id: string, step: string, rid: string) {
     try {
-      const reply = await this.enqueue(() =>
-        this.request()<{ record: LiveRecord }>(this.stepPath(), { step, id: rid }),
-      );
-      if (this.closed) return;
-      this.mutation++;
-      this.applyRecord(reply.record);
-      this.push();
-      this.reply(id, { record: reply.record });
-      this.schedule(true);
+      this.reply(id, { record: await this.once(step, rid) });
     } catch (error) {
       this.reply(id, { error: plainError(error) });
     }
@@ -460,7 +528,7 @@ export class RecordsController {
   private async report(id: string, step: string) {
     try {
       const reply = await this.enqueue(() =>
-        this.request()<{ report: StepReport }>(this.stepPath(), { step }),
+        patient(() => this.request()<{ report: StepReport }>(this.stepPath(), { step })),
       );
       if (this.closed) return;
       this.mutation++;

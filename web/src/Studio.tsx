@@ -1215,6 +1215,7 @@ export function Studio({
           components: structured,
           previous: prior ? JSON.stringify(prior) : draft?.html || "",
           previousServer: structured ? "" : draft?.server || "",
+          ...(!structured && draft?.steps?.length ? { previousSteps: draft.steps } : {}),
           selection,
           repair,
           ...(viaNexus ? { provider: "nexus", model: "", key: "" } : config),

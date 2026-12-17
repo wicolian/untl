@@ -255,7 +255,7 @@ function DocumentFrame({
       <iframe
         title="Generated app"
         ref={el}
-        sandbox="allow-scripts allow-forms allow-downloads"
+        sandbox="allow-scripts allow-forms"
         referrerPolicy="no-referrer"
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
       />

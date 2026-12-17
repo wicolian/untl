@@ -424,7 +424,7 @@ async function addPractice(){
   for(var i=0;i<${reliefPractice.length};i++){
    var p=${JSON.stringify(reliefPractice)}[i];
    var fields={message:p[4],hint_place:p[1],hint_people:p[2],hint_need:p[3],reporter_name:p[0],status:'open',practice:true};
-   await R.add(fields);
+   await R.add(fields,{auto:false});
    progressText='Added '+(i+1)+' of ${reliefPractice.length} practice requests';
    render();
   }
@@ -939,7 +939,7 @@ async function addPractice(){
  try{
   var data=${JSON.stringify(bidPractice)};
   for(var j=0;j<data.length;j++){
-   await R.add({offer:data[j],code:allocateCode(taken),practice:true});
+   await R.add({offer:data[j],code:allocateCode(taken),practice:true},{auto:false});
    progressText='Added '+(j+1)+' of '+data.length+' practice offers';
    render();
   }
@@ -1303,12 +1303,12 @@ function renderCsv(){
  var rows=approvedRecords();
  var html='<section class="panel" style="margin-top:12px"><div class="row between"><h2 class="section-title" style="margin:0">Approved replies CSV</h2><span class="badge">'+rows.length+' approved</span></div>';
  if(!rows.length){
-  html+='<p class="line">Approve a reply below and it appears here as CSV you can copy or download to load back into your help desk.</p>';
+  html+='<p class="line">Approve a reply below and it appears here as CSV you can copy into your help desk.</p>';
  }else{
   var text=csvText();
-  html+='<p class="line">Copy this CSV or download it to load the approved replies back into your help desk later. AI never sends anything.</p>';
+  html+='<p class="line">Copy this CSV to load the approved replies back into your help desk later. AI never sends anything.</p>';
   html+='<label class="sr" for="csv-text">Approved replies CSV</label><textarea id="csv-text" class="csv-box" readonly>'+esc(text)+'</textarea>';
-  html+='<div class="row" style="margin-top:8px"><button class="small" data-act="copy-csv">Copy CSV</button><a class="button small" download="approved-replies.csv" href="data:text/csv;charset=utf-8,'+encodeURIComponent(text)+'">Download CSV</a></div>';
+  html+='<div class="row" style="margin-top:8px"><button class="small" data-act="copy-csv">Copy CSV</button></div>';
  }
  html+='</section>';
  csvEl.innerHTML=html;
@@ -1471,7 +1471,7 @@ async function addPractice(){
  try{
   var data=${JSON.stringify(supportPractice)};
   for(var i=0;i<data.length;i++){
-   await R.add({customer:data[i][0],subject:data[i][1],message:data[i][2],status:'new',practice:true});
+   await R.add({customer:data[i][0],subject:data[i][1],message:data[i][2],status:'new',practice:true},{auto:false});
    progressText='Added '+(i+1)+' of '+data.length+' practice tickets';
    render();
   }

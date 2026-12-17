@@ -564,6 +564,26 @@ async function invokeRuntime(payload, functionName = "untl-runtime-v1") {
     request.end(body);
   });
 }
+// Steps share this function with the studio. Keep most of it free. This runs
+// before a step starts, so a busy moment never marks a record as failed.
+async function stepBurst() {
+  const burst = Math.floor(Date.now() / 10000);
+  try {
+    await db.send(new UpdateItemCommand({
+      TableName, Key: key("stepburst:" + burst),
+      UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+      ConditionExpression: "attribute_not_exists(attempts) OR attempts < :limit",
+      ExpressionAttributeValues: {
+        ":one": { N: "1" }, ":limit": { N: "40" },
+        ":ttl": { N: String(burst * 10 + 60) },
+      },
+    }));
+    return true;
+  } catch (e) {
+    if (e.name === "ConditionalCheckFailedException") return false;
+    throw e;
+  }
+}
 async function reserveStep(mark, demo) {
   const day = new Date().toISOString().slice(0, 10);
   const midnight = Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)) + 1);
@@ -594,20 +614,6 @@ async function reserveStep(mark, demo) {
     },
   });
   labels.push("day");
-  // Steps share this function with the studio. Keep most of it free.
-  const burst = Math.floor(Date.now() / 10000);
-  items.push({
-    Update: {
-      TableName, Key: key("stepburst:" + burst),
-      UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
-      ConditionExpression: "attribute_not_exists(attempts) OR attempts < :limit",
-      ExpressionAttributeValues: {
-        ":one": { N: "1" }, ":limit": { N: "24" },
-        ":ttl": { N: String(burst * 10 + 60) },
-      },
-    },
-  });
-  labels.push("burst");
   for (let attempt = 0; ; attempt++) {
     try {
       await db.send(new TransactWriteItemsCommand({ TransactItems: items }));
@@ -664,6 +670,8 @@ async function stepRoute(event, host) {
   const token = event.rawPath.slice("/api/steps/".length);
   let begin;
   try {
+    if (!(await stepBurst()))
+      return error(429, "AI steps are busy. Try again in a few seconds.", "live_rate");
     begin = await invokeRuntime({ op: "step-begin", token, step: body.step, id: body.id ?? null });
   } catch {
     return error(503, "Could not start this step. Try again in a moment.");
@@ -683,11 +691,7 @@ async function stepRoute(event, host) {
     return error(503, "AI steps are not available right now.");
   }
   if (blocked) {
-    await endFailure(blocked === "burst"
-      ? "AI steps are busy. Try again in a few seconds."
-      : "AI steps are not available right now.");
-    if (blocked === "burst")
-      return error(429, "AI steps are busy. Try again in a few seconds.");
+    await endFailure("AI steps are not available right now.");
     if (blocked === "day")
       return error(429, "AI steps have reached today's site limit. Try again tomorrow.");
     return error(429, info.demo
