@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { clipUnits } from "./text";
 import { useState } from "react";
 import {
   ArrowRight,
@@ -477,7 +478,9 @@ export function StockReport({
   const [only, filter] = useState(false);
   const [runAgain, edit] = useState(false);
   const [exceptions, restrict] = useState(true);
-  const [title, setTitle] = useState((app.title + " follow-up").slice(0, 100));
+  const [title, setTitle] = useState(
+    clipUnits(app.title + " follow-up", 100),
+  );
   const [busy, wait] = useState(false);
   const [problem, fail] = useState("");
   const [created, remember] = useState("");

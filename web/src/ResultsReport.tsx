@@ -7,7 +7,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api } from "./api";
-import { receiptLine } from "./Nexus";
+import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit } from "./NexusLimit";
 import { plural } from "./plural";
 import { resultTables } from "./projection";

@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { Run, Source } from "./types";
 import { api } from "./api";
+import { firstGlyph } from "./text";
 import {
   ArrowLeft,
   ChevronRight,
@@ -440,7 +441,7 @@ export default function Room({
           ) : (
             <ul className="rm-guest-list">
               {guests.map((g) => {
-                const initial = g.name.trim().charAt(0).toUpperCase() || "?";
+                const initial = firstGlyph(g.name.trim()).toUpperCase() || "?";
                 const finished = g.done >= g.total && g.total > 0;
                 const isReplacing = replacing === g.token;
                 return (

@@ -1,5 +1,6 @@
 import { suggestLinks } from "./suggestLinks";
 import { plural } from "./plural";
+import { clipUnits } from "./text";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, FormEvent, ReactNode } from "react";
 import Papa from "papaparse";
@@ -978,7 +979,8 @@ function RelationMap({
         })}
         {shown.map((d) => {
           const p = pos.get(d.id)!;
-          const name = d.name.length > 20 ? d.name.slice(0, 19) + "…" : d.name;
+          const name =
+            d.name.length > 20 ? clipUnits(d.name, 19) + "…" : d.name;
           return (
             <g
               key={d.id}

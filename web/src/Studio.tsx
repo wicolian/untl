@@ -23,6 +23,7 @@ import {
 } from "./ui/manifest";
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
+import { clipUnits } from "./text";
 import { postBuild, type BuildStage } from "./build";
 import { VersionPanel } from "./Versions";
 import {
@@ -75,7 +76,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
-import { receiptLine } from "./Nexus";
+import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit } from "./NexusLimit";
 import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
@@ -86,7 +87,6 @@ import RunAgainNote from "./RunAgainNote";
 import { reusePlan, reuseSelection } from "./reuse";
 import type {
   AppRun,
-  AppSummary,
   AppSummaryNote,
   AppQuestionNote,
   WorkspaceData,
@@ -731,6 +731,8 @@ export function Studio({
   const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
   const [removingDraft, setRemovingDraft] = useState("");
+  const [removingBusy, setRemovingBusy] = useState(false);
+  const removingLock = useRef(false);
   const [outdated, setOutdated] = useState(false);
   const [translating, translateMenu] = useState(false);
   const translateRef = useRef<HTMLDivElement>(null);
@@ -921,7 +923,7 @@ export function Studio({
           throw Error("Sync some records before building a preview.");
         start(
           {
-            title: (name + " preview").slice(0, 100),
+            title: clipUnits(name + " preview", 100),
             html: salesHTML,
             server: salesServer,
             model: "Sales preview",
@@ -1479,7 +1481,11 @@ export function Studio({
                     <>
                       <button
                         className="u-link"
+                        disabled={removingBusy}
                         onClick={async () => {
+                          if (removingLock.current) return;
+                          removingLock.current = true;
+                          setRemovingBusy(true);
                           try {
                             await api(
                               "/api/agent-drafts/" + d.id + "/remove",
@@ -1489,12 +1495,18 @@ export function Studio({
                             await refresh();
                           } catch (e) {
                             fail((e as Error).message);
+                          } finally {
+                            removingLock.current = false;
+                            setRemovingBusy(false);
                           }
                         }}
                       >
                         Remove draft
                       </button>
-                      <button onClick={() => setRemovingDraft("")}>
+                      <button
+                        onClick={() => setRemovingDraft("")}
+                        disabled={removingBusy}
+                      >
                         Cancel
                       </button>
                     </>
@@ -1618,19 +1630,31 @@ export function Studio({
                     <>
                       <button
                         className="u-link"
+                        disabled={removingBusy}
                         onClick={async () => {
+                          if (removingLock.current) return;
+                          removingLock.current = true;
+                          setRemovingBusy(true);
                           try {
                             await api("/api/skills/" + s.id + "/remove", {});
                             remove("");
                             await refresh();
                           } catch (e) {
                             fail((e as Error).message);
+                          } finally {
+                            removingLock.current = false;
+                            setRemovingBusy(false);
                           }
                         }}
                       >
                         Remove skill
                       </button>
-                      <button onClick={() => remove("")}>Cancel</button>
+                      <button
+                        onClick={() => remove("")}
+                        disabled={removingBusy}
+                      >
+                        Cancel
+                      </button>
                     </>
                   ) : (
                     <button
@@ -2463,7 +2487,7 @@ export function Studio({
                   acceptSnapshot(preview(context, selection), selection);
                   start(
                     {
-                      title: input.title.slice(0, 100),
+                      title: clipUnits(input.title, 100),
                       html: input.html.trim(),
                       server,
                       ...(draft?.agentDraftId && !code.trim().startsWith("{")
@@ -2485,43 +2509,6 @@ export function Studio({
         </Modal>
       )}
     </section>
-  );
-}
-
-export function CustomList({
-  apps,
-  open,
-}: {
-  apps: AppSummary[];
-  open: (id: string) => void;
-}) {
-  if (!apps.length) return null;
-  return (
-    <div className="run-list">
-      {apps.map((app) => (
-        <button key={app.id} onClick={() => open(app.id)}>
-          <span className="u-tile">
-            <Layers3 />
-          </span>
-          <span className="run-name">
-            {app.title}
-            <small>
-              {app.closedAt
-                ? "Closed " + date(app.closedAt)
-                : "Until " + date(app.deadline)}{" "}
-              ·{" "}
-              {app.deleteAfter
-                ? "Deletes " + date(app.deleteAfter)
-                : "View results"}
-            </small>
-          </span>
-          <span className={"tag " + (app.closedAt ? "closed" : "live")}>
-            {app.closedAt ? "Closed" : "Live"}
-          </span>
-          <ChevronRight size={16} />
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -2669,6 +2656,7 @@ export function CustomApp({
     request,
   ]);
   async function summarize() {
+    if (summarizing) return;
     setSummaryError("");
     setSummaryLimit("");
     if (!nexusEnabled) {
@@ -2696,7 +2684,7 @@ export function CustomApp({
   }
   async function askQuestion() {
     const q = question.trim();
-    if (!q) return;
+    if (!q || asking) return;
     setAskError("");
     setAskLimit("");
     if (!nexusEnabled) {
@@ -2932,7 +2920,7 @@ export function CustomApp({
           reuse={
             tables.some((t) => t.name === "inventory")
               ? () => {
-                  rename((app.title + " results").slice(0, 100));
+                  rename(clipUnits(app.title + " results", 100));
                   choose(tables.findIndex((t) => t.name === "inventory"));
                 }
               : undefined
@@ -3096,7 +3084,7 @@ export function CustomApp({
                   <button
                     className="u-link"
                     onClick={() => {
-                      rename((app.title + " " + t.name).slice(0, 100));
+                      rename(clipUnits(app.title + " " + t.name, 100));
                       choose(i);
                     }}
                   >
