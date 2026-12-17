@@ -1697,6 +1697,8 @@ export function Studio({
               className="studio-title"
               maxLength={100}
               aria-label="App name"
+              title={viewingOlder ? undefined : "Click to edit the app name"}
+              placeholder="App name"
               value={shown.title}
               readOnly={viewingOlder}
               onChange={(e) => {
@@ -1730,7 +1732,7 @@ export function Studio({
                   if (stock) {
                     if (context.runtime !== "aws")
                       throw Error(
-                        "Connect the cloud runtime before launching a count.",
+                        "Stock count needs the hosted Untl server. Build a custom app instead.",
                       );
                     if (draft.server?.trim() !== stockServer)
                       throw Error(
@@ -1746,9 +1748,15 @@ export function Studio({
                       context.runtime !== "aws"
                     )
                       throw Error(
-                        "Connect the cloud runtime before launching a review.",
+                        "Review layouts need the hosted Untl server. Build a custom app instead.",
                       );
-                  }
+                  } else if (
+                    draft.server?.trim() &&
+                    context.runtime !== "aws"
+                  )
+                    throw Error(
+                      "This app needs the hosted Untl server to run its server action. Build a browser-only app or use the hosted server.",
+                    );
                 } catch (e) {
                   fail((e as Error).message);
                   return;
@@ -2027,8 +2035,9 @@ export function Studio({
                     </div>
                   )}
                   <small>
-                    Revisions send the current code, schema and your change
-                    request to the selected provider.
+                    Revisions send this app, the names and structure of any
+                    attached data, and your change request to{" "}
+                    {config.provider === "nexus" ? "Nexus Auto" : active}.
                   </small>
                 </>
               )}
@@ -2188,9 +2197,9 @@ export function Studio({
           ) : context.runtime === "aws" ? (
             <div className="studio-warning studio-reach">
               <strong>Public link on the internet.</strong> Anyone who gets the
-              link can open this app without signing in, read the attached
-              fields and change its shared state until access ends. Do not
-              attach personal, customer or secret data.
+              link can open this app without signing in, see the attached data
+              and change the saved answers until access ends. Do not attach
+              personal, customer or secret data.
               {hasData && (
                 <label className="public-consent">
                   <input
@@ -2205,16 +2214,15 @@ export function Studio({
             </div>
           ) : (
             <p>
-              Private preview link. It works only for people who can reach this
-              server. They can read the attached snapshot and edit the shared
-              app state.
+              Private link. It works for people who can reach this server. They
+              can see the data you attached and change the saved answers.
             </p>
           )}
           <p>
-            Closing the app, or reaching the end time, revokes access and keeps
-            the final state here. Data a guest already saw cannot be recalled.
+            Closing the app, or reaching the end time, stops the link and keeps
+            the final answers here. Data a guest already saw cannot be recalled.
             {hasServer(draft) &&
-              " The server action runs on the host for every guest action and decides what is saved."}
+              " The app's server action runs on the host for every guest action and decides what is saved."}
           </p>
           <div className="studio-summary">
             {launchSelection.length
@@ -2242,8 +2250,8 @@ export function Studio({
             </p>
           ) : null}
           <p>
-            Preview edits are discarded. Use only data you can share and code
-            you trust.
+            Changes made in the preview are not saved. Use only data you can
+            share and apps you trust.
           </p>
           {alert}
           <div className="studio-footer">
@@ -2874,17 +2882,19 @@ export function CustomApp({
           </span>
         )}
         <span role="status">
-          {message ||
-            (app.accessPlan
-              ? "Assigned access"
-              : app.version + (app.version === 1 ? " save" : " saves"))}
+          {newer && !finished
+            ? "New version ready"
+            : message ||
+              (app.accessPlan
+                ? "Assigned access"
+                : app.version + (app.version === 1 ? " save" : " saves"))}
         </span>
       </div>
       {!guest && !finished && !app.accessPlan && (
         <p className={external ? "studio-warning studio-reach" : "studio-note"}>
           {external
-            ? "Public link. Anyone who has it can open this app on the internet without signing in, and change its shared state until access ends."
-            : "Private preview link. It works only for people who can reach this server."}
+            ? "Public link. Anyone who has it can open this app on the internet without signing in, and change the saved answers until access ends."
+            : "Private link. It works for people who can reach this server."}
           {serverApp &&
             " Guest actions go through the server action, which decides what is saved."}
         </p>
@@ -2896,9 +2906,11 @@ export function CustomApp({
       )}
       {newer && !finished && (
         <p role="status" className="studio-warning">
-          Another viewer saved changes. Reloading will replace your local edits.{" "}
+          {guest
+            ? "Another viewer saved changes. Reloading will replace your local edits."
+            : "A newer version is ready. Reload to see the latest answers. Reloading replaces anything you typed here but did not save."}{" "}
           <button className="u-link" onClick={load}>
-            Reload app
+            {guest ? "Reload app" : "Show latest"}
           </button>
         </p>
       )}
