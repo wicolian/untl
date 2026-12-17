@@ -306,13 +306,21 @@ function Review({
       if (s === 409) {
         try {
           const latest = await api<Guest>(path);
-          finishSaved(latest, submittedId, title, pos);
+          if (!latest.items.some((i) => i.id === submittedId))
+            finishSaved(latest, submittedId, title, pos);
+          else {
+            onGuest(latest);
+            if (currentIdRef.current === submittedId)
+              setError(
+                "Another save landed first. Your answer is still here. Try again.",
+              );
+          }
         } catch (again) {
           const code = statusOf(again);
           if (code === 410 || code === 404) onFatal(code, messageOf(again));
           else if (currentIdRef.current === submittedId)
             setError(
-              "This score was sent, but the page could not refresh. Reload to continue.",
+              "Another save landed first. Your answer is still here. Try again.",
             );
         }
       } else if (s === 410 || s === 404) onFatal(s, messageOf(e));
@@ -551,11 +559,21 @@ function Checkin({
       const s = statusOf(e);
       if (s === 409) {
         try {
-          finish(await api<Guest>(path));
+          const latest = await api<Guest>(path);
+          if (!latest.items.some((i) => i.id === item.id)) finish(latest);
+          else {
+            onGuest(latest);
+            setError(
+              "Another save landed first. Your answer is still here. Try again.",
+            );
+          }
         } catch (again) {
           const code = statusOf(again);
           if (code === 410 || code === 404) onFatal(code, messageOf(again));
-          else setError("This check-in was sent, but the page could not refresh.");
+          else
+            setError(
+              "Another save landed first. Your answer is still here. Try again.",
+            );
         }
       } else if (s === 410 || s === 404) onFatal(s, messageOf(e));
       else if (s === 0)
@@ -806,11 +824,19 @@ function Awards({
       const s = statusOf(e);
       if (s === 409) {
         try {
-          onGuest(await api<Guest>(path));
+          const latest = await api<Guest>(path);
+          onGuest(latest);
+          if (!latest.closed)
+            setError(
+              "Another save landed first. Your answer is still here. Try again.",
+            );
         } catch (again) {
           const code = statusOf(again);
           if (code === 410 || code === 404) onFatal(code, messageOf(again));
-          else setError("This award was sent, but the page could not refresh.");
+          else
+            setError(
+              "Another save landed first. Your answer is still here. Try again.",
+            );
         }
       } else if (s === 410 || s === 404) onFatal(s, messageOf(e));
       else if (s === 0)
