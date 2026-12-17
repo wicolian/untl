@@ -43,7 +43,7 @@ COMPRESS = """
 const fs = require('node:fs'), z = require('node:zlib');
 for (const [src, br, gz] of JSON.parse(process.argv[1])) {
   const data = fs.readFileSync(src);
-  fs.writeFileSync(br, z.brotliCompressSync(data, { params: { [z.constants.BROTLI_PARAM_QUALITY]: 5 } }));
+  fs.writeFileSync(br, z.brotliCompressSync(data, { params: { [z.constants.BROTLI_PARAM_QUALITY]: 11 } }));
   fs.writeFileSync(gz, z.gzipSync(data, { level: 9 }));
 }
 """
