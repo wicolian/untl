@@ -192,7 +192,8 @@
     <script>
       (function () {
         var token = /^[0-9a-f]{64}$/i;
-        var query = new URLSearchParams(location.search);
+        // After the #, so the app keys never reach a server log.
+        var query = new URLSearchParams(location.hash.slice(1));
         var app = query.get("app") || "";
         var chat = query.get("chat") || "";
         function tag(id, mode) {
