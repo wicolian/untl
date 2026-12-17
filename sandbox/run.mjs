@@ -1,0 +1,296 @@
+// The build sandbox: one function, runSandbox(request), used by the Lambda handler, the CLI
+// and the tests. Contract: docs/sandbox.md.
+//
+// Per call it copies the template (without node_modules) to a fresh folder under the temp
+// directory, links the template's read-only node_modules, writes the given files under src/,
+// runs one fixed command with no shell, and removes the folder. Nothing is installed and
+// nothing needs the network.
+import { spawn } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { pack } from "./pack.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+export const LIMITS = Object.freeze({
+  files: 200,
+  totalBytes: 2 * 1024 * 1024,
+  pathLength: 200,
+  logBytes: 20 * 1024,
+  diagnostics: 100,
+});
+export const COMMANDS = Object.freeze(["build", "typecheck"]);
+export const EXTENSIONS = Object.freeze([".ts", ".tsx", ".css", ".json", ".svg"]);
+// The page and the bridge wrapper are part of the contract with Untl, so the agent cannot
+// change them. Everything outside src/ is refused by the path rule.
+export const LOCKED = Object.freeze([/^src\/components\/ui\//, /^src\/lib\/untl\.ts$/]);
+const TEMPLATE_ENTRIES = ["index.html", "package.json", "tsconfig.json", "vite.config.ts", "components.json", "src"];
+
+/** Why a path is refused, or null when it may be written. */
+export function pathProblem(path) {
+  if (typeof path !== "string" || !path) return "The path is empty.";
+  if (path.length > LIMITS.pathLength) return `The path is longer than ${LIMITS.pathLength} characters.`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\\]/.test(path)) return "The path has a backslash or a control character.";
+  if (!path.startsWith("src/")) return "Only files under src/ can be written.";
+  const parts = path.split("/");
+  if (parts.some((p) => p === "" || p === "." || p === ".."))
+    return "The path has an empty, '.' or '..' part.";
+  if (LOCKED.some((re) => re.test(path)))
+    return "This file is locked: src/components/ui/** and src/lib/untl.ts cannot change. Add a new file under src/components/ instead.";
+  const ext = EXTENSIONS.find((e) => path.endsWith(e));
+  if (!ext || path.length === ext.length) return `Use one of these file types: ${EXTENSIONS.join(" ")}.`;
+  return null;
+}
+
+/** Checks a request. Returns { command, files, problems } with problems as diagnostics. */
+export function checkRequest(request) {
+  const problems = [];
+  const fail = (file, message) => problems.push({ file, line: 0, col: 0, message });
+  if (!request || typeof request !== "object" || Array.isArray(request)) {
+    fail("", "Send a JSON object with files and command.");
+    return { command: "", files: {}, problems };
+  }
+  const command = typeof request.command === "string" ? request.command : "";
+  if (!COMMANDS.includes(command)) fail("", `command must be one of: ${COMMANDS.join(", ")}.`);
+  const extra = Object.keys(request).filter((k) => k !== "files" && k !== "command");
+  if (extra.length) fail("", `Unknown field: ${extra.join(", ")}. Send only files and command.`);
+  const files = request.files;
+  if (!files || typeof files !== "object" || Array.isArray(files)) {
+    fail("", "files must be an object of path to text.");
+    return { command, files: {}, problems };
+  }
+  const paths = Object.keys(files);
+  if (paths.length > LIMITS.files) fail("", `Send at most ${LIMITS.files} files; this request has ${paths.length}.`);
+  let total = 0;
+  const seen = new Set();
+  for (const path of paths) {
+    const why = pathProblem(path);
+    if (why) {
+      fail(path, why);
+      continue;
+    }
+    const lower = path.toLowerCase();
+    if (seen.has(lower)) fail(path, "Two files differ only in letter case.");
+    seen.add(lower);
+    if (typeof files[path] !== "string") {
+      fail(path, "File content must be text.");
+      continue;
+    }
+    total += Buffer.byteLength(files[path], "utf8");
+  }
+  if (total > LIMITS.totalBytes) fail("", `Send at most 2 MB of files in all; this request has ${total} bytes.`);
+  return { command, files, problems };
+}
+
+/** Keeps the last `max` bytes of UTF-8 text without splitting a character. */
+export function tail(text, max = LIMITS.logBytes) {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= max) return text;
+  let start = buf.length - max;
+  while (start < buf.length && (buf[start] & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString("utf8");
+}
+
+const TSC_LINE = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$/;
+const TSC_FILE_ERROR = /^(.+?): error (TS\d+): (.*)$/;
+const TSC_GLOBAL = /^error (TS\d+): (.*)$/;
+
+/** Diagnostics from `tsc --pretty false` output. Continuation lines join their message. */
+export function parseTsc(output) {
+  const out = [];
+  for (const line of output.split(/\r?\n/)) {
+    let m;
+    if ((m = TSC_LINE.exec(line))) out.push({ file: m[1], line: +m[2], col: +m[3], message: `${m[4]}: ${m[5]}` });
+    else if ((m = TSC_FILE_ERROR.exec(line))) out.push({ file: m[1], line: 0, col: 0, message: `${m[2]}: ${m[3]}` });
+    else if ((m = TSC_GLOBAL.exec(line))) out.push({ file: "", line: 0, col: 0, message: `${m[1]}: ${m[2]}` });
+    else if (out.length && /^\s+\S/.test(line)) out[out.length - 1].message += "\n" + line.trim();
+  }
+  return out;
+}
+
+// Vite and Rolldown print the failing file as "file: /work/src/x.tsx:3:7", as
+// "[plugin ...] /work/src/x.css:1:1: message" or inside a code frame. All paths are made
+// relative to the project before this runs.
+const VITE_FILE = /(?:^|\s|\()((?:src|index\.html)[^\s:()"']*?\.(?:tsx?|css|json|svg|html))(?::(\d+)(?::(\d+))?)?/;
+
+/** Diagnostics from a failed `vite build`. */
+export function parseVite(output) {
+  const lines = output.split(/\r?\n/).map((l) => l.replace(/\u001b\[[0-9;]*m/g, ""));
+  const start = lines.findIndex((l) => /error during build|^\[vite\]|Error:|\berror\b/i.test(l));
+  const body = start < 0 ? lines : lines.slice(start);
+  const message =
+    body
+      .map((l) => l.trim())
+      .filter(
+        (l) =>
+          l &&
+          !/^error during build:?$/i.test(l) &&
+          !/^Build failed with \d+ errors?:?$/i.test(l) &&
+          !/^at\s/.test(l) &&
+          !/^errors?: \[/.test(l) &&
+          !/^[{}()\]]+$/.test(l) &&
+          !/^[\d\s]*[|│╭╰─┬┴^~]/.test(l),
+      )
+      .map((l) => l.replace(/^Error:\s*/, ""))
+      .slice(0, 6)
+      .join("\n") || "vite build failed.";
+  let where = null;
+  for (const line of body) {
+    const m = VITE_FILE.exec(line);
+    if (m) {
+      where = { file: m[1], line: +(m[2] || 0), col: +(m[3] || 0) };
+      if (m[2]) break;
+    }
+  }
+  return [{ file: where?.file || "", line: where?.line || 0, col: where?.col || 0, message }];
+}
+
+function nativeTsc(templateDir) {
+  const arch = { arm64: "arm64", x64: "x64" }[process.arch];
+  const native = join(templateDir, "node_modules", "@typescript", `typescript-${process.platform}-${arch}`, "lib", "tsc");
+  if (existsSync(native)) return { file: native, args: [] };
+  return { file: process.execPath, args: [join(templateDir, "node_modules", "typescript", "bin", "tsc")] };
+}
+
+function run(file, args, { cwd, env, timeoutMs }) {
+  return new Promise((done) => {
+    let output = "";
+    let timedOut = false;
+    const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const keep = (chunk) => {
+      output += chunk.toString("utf8");
+      if (output.length > 400_000) output = output.slice(-200_000);
+    };
+    child.stdout.on("data", keep);
+    child.stderr.on("data", keep);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, Math.max(1, timeoutMs));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      done({ code: -1, output: output + String(error), timedOut });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done({ code: code ?? -1, output, timedOut });
+    });
+  });
+}
+
+function relativeTo(work, text, templateDir) {
+  // Paths can come out as the folder we made or its real path (the temp folder can be a link).
+  let out = text;
+  for (const prefix of new Set([work, safeReal(work)])) out = out.split(prefix + sep).join("").split(prefix).join(".");
+  if (templateDir) for (const prefix of new Set([templateDir, safeReal(templateDir)])) out = out.split("file://" + prefix).join("").split(prefix).join("");
+  return out;
+}
+function safeReal(p) {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+function titleOf(files) {
+  const raw = files["src/app.json"];
+  if (typeof raw !== "string") return undefined;
+  try {
+    const title = JSON.parse(raw)?.title;
+    return typeof title === "string" && title.trim() ? title.trim().slice(0, 120) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Runs one sandbox request. Never throws: every outcome is a response object.
+ * @param {unknown} request `{ files, command }`, see docs/sandbox.md
+ * @param {{ templateDir?: string, workRoot?: string, timeoutMs?: number }} [options]
+ */
+export async function runSandbox(request, options = {}) {
+  const started = performance.now();
+  const templateDir = resolve(options.templateDir || process.env.UNTL_SANDBOX_TEMPLATE || join(here, "template"));
+  const workRoot = options.workRoot || process.env.UNTL_SANDBOX_WORK || tmpdir();
+  const deadline = Date.now() + (options.timeoutMs ?? 60_000);
+  const { command, files, problems } = checkRequest(request);
+  const reply = (fields) => ({
+    ok: false,
+    command,
+    exitCode: 1,
+    durationMs: Math.round(performance.now() - started),
+    diagnostics: [],
+    log: "",
+    ...fields,
+  });
+
+  if (problems.length) {
+    const error = problems.length === 1 ? problems[0].message : `${problems.length} problems with the request; see diagnostics.`;
+    return reply({ exitCode: 2, diagnostics: problems.slice(0, LIMITS.diagnostics), log: problems.map((p) => (p.file ? p.file + ": " : "") + p.message).join("\n"), error });
+  }
+
+  let work;
+  let log = "";
+  try {
+    work = await mkdtemp(join(workRoot, "untl-sandbox-"));
+    await Promise.all(
+      TEMPLATE_ENTRIES.map((name) => cp(join(templateDir, name), join(work, name), { recursive: true, errorOnExist: false })),
+    );
+    await symlink(join(templateDir, "node_modules"), join(work, "node_modules"), "dir");
+    for (const [path, text] of Object.entries(files)) {
+      const target = join(work, path);
+      if (!target.startsWith(join(work, "src") + sep)) throw new Error("Path left the project.");
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, text, "utf8");
+    }
+
+    const env = {
+      PATH: process.env.PATH || "/usr/bin:/bin",
+      HOME: work,
+      TMPDIR: work,
+      NODE_ENV: "production",
+      UNTL_SANDBOX_CACHE: join(work, ".vite-cache"),
+      UNTL_SANDBOX_OUT: join(work, "dist"),
+      NO_COLOR: "1",
+      FORCE_COLOR: "0",
+      CI: "1",
+    };
+    const remaining = () => deadline - Date.now();
+
+    const tsc = nativeTsc(templateDir);
+    const checked = await run(tsc.file, [...tsc.args, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"], { cwd: work, env, timeoutMs: remaining() });
+    const tscOut = relativeTo(work, checked.output, templateDir);
+    log += "$ tsc --noEmit\n" + (tscOut || "No type errors.\n");
+    if (checked.timedOut) return reply({ exitCode: 3, log: tail(log), error: "The type check ran out of time." });
+    if (checked.code !== 0) {
+      const diagnostics = parseTsc(tscOut);
+      return reply({
+        diagnostics: (diagnostics.length ? diagnostics : [{ file: "", line: 0, col: 0, message: tail(tscOut, 2000) || "tsc failed." }]).slice(0, LIMITS.diagnostics),
+        log: tail(log),
+      });
+    }
+    if (command === "typecheck") return reply({ ok: true, exitCode: 0, log: tail(log) });
+
+    const built = await run(process.execPath, [join(templateDir, "node_modules", "vite", "bin", "vite.js"), "build", "--configLoader", "runner"], { cwd: work, env, timeoutMs: remaining() });
+    const viteOut = relativeTo(work, built.output, templateDir);
+    log += "\n$ vite build\n" + (viteOut || "Built.\n");
+    if (built.timedOut) return reply({ exitCode: 3, log: tail(log), error: "The build ran out of time." });
+    if (built.code !== 0) return reply({ diagnostics: parseVite(viteOut), log: tail(log) });
+
+    const raw = await readFile(join(work, "dist", "index.html"), "utf8");
+    const html = pack(raw, { title: titleOf(files) });
+    const bytes = Buffer.byteLength(html, "utf8");
+    log += `\nPacked ${Buffer.byteLength(raw, "utf8")} bytes into ${bytes} bytes.\n`;
+    return reply({ ok: true, exitCode: 0, log: tail(log), html, bytes });
+  } catch (error) {
+    log += `\n${error?.stack || error}\n`;
+    return reply({ exitCode: 3, log: tail(work ? relativeTo(work, log, templateDir) : log), error: "The sandbox failed before it could finish. Try again." });
+  } finally {
+    if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
+  }
+}

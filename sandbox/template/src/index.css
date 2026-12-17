@@ -1,0 +1,71 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Untl sets --untl-accent, --untl-background, --untl-surface, --untl-text, --untl-radius and
+ * --untl-font on :root from the app theme. Every shadcn colour is derived from them, so the
+ * theme panel in Studio recolours the whole app. The values after the comma are the defaults.
+ */
+:root {
+  --background: var(--untl-background, #ffffff);
+  --foreground: var(--untl-text, #1b1a17);
+  --card: var(--untl-surface, #ffffff);
+  --card-foreground: var(--foreground);
+  --popover: var(--untl-surface, #ffffff);
+  --popover-foreground: var(--foreground);
+  --primary: var(--untl-accent, #1c5a43);
+  --primary-foreground: #ffffff;
+  --secondary: color-mix(in oklab, var(--foreground) 6%, var(--background));
+  --secondary-foreground: var(--foreground);
+  --muted: color-mix(in oklab, var(--foreground) 5%, var(--background));
+  --muted-foreground: color-mix(in oklab, var(--foreground) 62%, var(--background));
+  --accent: color-mix(in oklab, var(--primary) 10%, var(--background));
+  --accent-foreground: var(--foreground);
+  --destructive: #c0392b;
+  --border: color-mix(in oklab, var(--foreground) 14%, var(--background));
+  --input: color-mix(in oklab, var(--foreground) 18%, var(--background));
+  --ring: color-mix(in oklab, var(--primary) 55%, var(--background));
+  --radius: var(--untl-radius, 12px);
+  --font: var(--untl-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
+}
+
+@theme inline {
+  --font-sans: var(--font);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body {
+    overflow-x: hidden;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+}
