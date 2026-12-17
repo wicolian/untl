@@ -62,14 +62,11 @@ import {
   type ReactNode,
 } from "react";
 import {
-  ArrowUp,
   ArrowRight,
   ArrowLeft,
   Braces,
-  PackageCheck,
   Check,
   ChevronDown,
-  ChevronRight,
   Clock3,
   Clipboard,
   CalendarCheck,
@@ -80,9 +77,6 @@ import {
   FileText,
   Languages,
   Layers3,
-  ClipboardCheck,
-  Timer,
-  Vote,
   Mail,
   MessageSquareText,
   Plus,
@@ -90,7 +84,6 @@ import {
   Server,
   Sparkles,
   Square,
-  Workflow,
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
@@ -138,6 +131,7 @@ import {
   type OwnerRecordsData,
 } from "./RecordsReport";
 import { useResultDownload } from "./useResultDownload";
+import { Home, templateByKey } from "./Home";
 import cleanup from "./starters/cleanup.html?raw";
 import cleanupServer from "./starters/cleanup-server.js?raw";
 import booking from "./starters/booking.html?raw";
@@ -632,11 +626,10 @@ type Props = {
   refresh: () => Promise<void>;
   context: WorkspaceData;
   config: ProviderConfig;
-  configure: () => void;
+  configure: (keep?: string) => void;
   initialPrompt: string;
   connect: (text: string) => void;
   legacy: () => void;
-  fresh?: boolean;
   applyConfig: (c: ProviderConfig) => void;
   seed?: string;
   sales?: boolean;
@@ -645,35 +638,14 @@ type Props = {
   again?: AppRun;
   launch: (app: AppRun) => void;
   owner?: string;
+  recent: { id: string; title: string; live: boolean; at: number }[];
+  openApp: (id: string) => void;
+  onAllApps: () => void;
+  onAllTemplates: () => void;
+  startTemplate?: string;
+  startModal?: "layout" | "source";
+  autoBuild?: boolean;
 };
-const starterPrompts: {
-  label: string;
-  detail: string;
-  prompt: string;
-  icon: typeof Timer;
-}[] = [
-  {
-    label: "Field incident board",
-    detail: "AI rates severity and spots repeats",
-    prompt:
-      "Collect field incident reports, let AI rate severity and spot repeats, and show a live board.",
-    icon: Sparkles,
-  },
-  {
-    label: "Team lunch poll",
-    detail: "Everyone votes, the winner shows",
-    prompt:
-      "Build a team lunch poll with five places to pick from: Thai Garden, Pizza Corner, Dosa House, Noodle Bar and Salad Stop. Each person enters a name and picks one place, and can change the pick later. Show live counts and the current winner.",
-    icon: Vote,
-  },
-  {
-    label: "Event check-in list",
-    detail: "Guests check in, the team sees who arrived",
-    prompt:
-      "Build an event check-in page. Each guest enters a name and team to check in. Everyone sees how many have arrived, and a list of guests with team and time.",
-    icon: ClipboardCheck,
-  },
-];
 const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
 type AutoCheck =
   | { phase: "idle" }
@@ -718,7 +690,6 @@ export function Studio({
   initialPrompt,
   connect,
   legacy,
-  fresh,
   applyConfig,
   seed,
   sales,
@@ -727,6 +698,13 @@ export function Studio({
   again,
   launch,
   owner,
+  recent,
+  openApp,
+  onAllApps,
+  onAllTemplates,
+  startTemplate,
+  startModal,
+  autoBuild,
 }: Props) {
   const reusedDraft: Sketch | null =
     (reuse ?? again)
@@ -954,7 +932,9 @@ export function Studio({
   const [pending, pick] = useState(selection);
   const [modal, open] = useState<
     "scope" | "publish" | "source" | "layout" | "stock" | null
-  >(followUp ? "stock" : seed ? "scope" : null);
+  >(
+    startModal ?? (followUp ? "stock" : seed ? "scope" : null),
+  );
   const [error, fail] = useState(""),
     [limit, setLimit] = useState(""),
     [busy, work] = useState("");
@@ -985,10 +965,6 @@ export function Studio({
   }, []);
   const [code, setCode] = useState("");
   const [serverCode, setServerCode] = useState("");
-  const [removing, remove] = useState("");
-  const [removingDraft, setRemovingDraft] = useState("");
-  const [removingBusy, setRemovingBusy] = useState(false);
-  const removingLock = useRef(false);
   const [outdated, setOutdated] = useState(false);
   const [translating, translateMenu] = useState(false);
   const translateRef = useRef<HTMLDivElement>(null);
@@ -1240,7 +1216,7 @@ export function Studio({
       className="studio-provider"
       title={needsKey ? "Choose a provider and model" : config.model || active}
       disabled={!!busy}
-      onClick={configure}
+      onClick={() => configure(prompt)}
     >
       <Sparkles size={15} />
       {providerLabel}
@@ -1347,6 +1323,113 @@ export function Studio({
       work("");
     }
   }
+  async function openTemplateKey(key: string) {
+    if (key.startsWith("draft-")) {
+      await openAgentDraft({ id: key.slice(6) });
+      return;
+    }
+    if (key.startsWith("saved-")) {
+      work("Opening skill…");
+      fail("");
+      try {
+        const saved = await api<{
+          title: string;
+          html: string;
+          server?: string;
+          steps?: StepDef[];
+          aiLimit?: number;
+        }>("/api/skills/" + key.slice(6));
+        acceptSnapshot(preview(context, selection), selection);
+        start(
+          {
+            title: saved.title,
+            html: saved.html,
+            server: checkServer(saved.server),
+            ...(cleanSteps(saved.steps).length
+              ? { steps: cleanSteps(saved.steps) }
+              : {}),
+            ...(saved.aiLimit ? { aiLimit: saved.aiLimit } : {}),
+            model: "Saved skill",
+            tokens: 0,
+          },
+          "Saved skill",
+        );
+      } catch (e) {
+        fail((e as Error).message);
+      } finally {
+        work("");
+      }
+      return;
+    }
+    const t = templateByKey(key);
+    if (!t) return;
+    if (t.kind === "guided") {
+      legacy();
+      return;
+    }
+    if (t.kind === "ai") {
+      const s = aiApps[Number(key.slice(3))];
+      if (!s || busy) return;
+      acceptSnapshot(preview(context, selection), selection);
+      start(
+        {
+          title: s.title,
+          html: s.html,
+          steps: s.steps,
+          assistant: s.assistant,
+          model: "Ready-made skill",
+          tokens: 0,
+        },
+        "AI app",
+      );
+      return;
+    }
+    if (t.kind === "skill") {
+      if (key === "stock") {
+        open("stock");
+        return;
+      }
+      const s = skills[Number(key.slice(6))];
+      if (!s || busy) return;
+      try {
+        acceptSnapshot(preview(context, selection), selection);
+        start({ ...s, model: "Built-in skill", tokens: 0 }, s.title);
+      } catch (e) {
+        fail((e as Error).message);
+      }
+      return;
+    }
+    if (t.kind === "ready") {
+      const s = readyMade[Number(key.slice(6))];
+      if (!s || busy) return;
+      work("Opening ready-made app…");
+      fail("");
+      try {
+        const html = await s.load();
+        acceptSnapshot(preview(context, selection), selection);
+        start(
+          { title: s.title, html, model: "Ready-made skill", tokens: 0 },
+          "Ready-made skill",
+        );
+      } catch (e) {
+        fail(
+          (e as Error)?.message ||
+            "Could not open this ready-made app. Try again.",
+        );
+      } finally {
+        work("");
+      }
+    }
+  }
+  const templateOpened = useRef(false);
+  useEffect(() => {
+    if (startTemplate && !templateOpened.current) {
+      templateOpened.current = true;
+      void openTemplateKey(startTemplate);
+    }
+    if (autoBuild && prompt.trim()) void build();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   async function build(
     repair = false,
     request?: { text: string; nexus?: boolean; label?: string },
@@ -1358,7 +1441,7 @@ export function Studio({
     ).trim();
     if (!text || busy) return;
     if (!viaNexus && needsKey) {
-      configure();
+      configure(draft ? undefined : prompt);
       return;
     }
     const label =
@@ -1942,7 +2025,7 @@ export function Studio({
     <section
       ref={draftBoxRef}
       tabIndex={-1}
-      className={draft ? "studio studio-draft" : "studio start"}
+      className={draft ? "studio studio-draft" : "studio start home"}
     >
       {!modal && alert}
       {!modal && limit && (
@@ -1956,45 +2039,27 @@ export function Studio({
           onPath={(path) => {
             if (path === "skills") {
               setLimit("");
-              document
-                .getElementById("studio-skills")
-                ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              onAllTemplates();
             } else if (path === "template") open("layout");
-            else configure();
+            else configure(draft ? undefined : prompt);
           }}
           close={() => setLimit("")}
         />
       )}
       {!draft ? (
-        <>
-          <div className="hero">
-            <span className="signature">
-              <img src="/mark.svg" alt="" />
-            </span>
-            <h1>What do you want to build?</h1>
-            <p>Describe an app. Connect data if you need it.</p>
-          </div>
-          <div className="compose">
-            <textarea
-              ref={input}
-              className="studio-request"
-              autoFocus
-              maxLength={4000}
-              aria-label="Describe your app"
-              value={prompt}
-              onChange={(e) => {
-                write(e.target.value);
-                advise(null);
-                setGuideLimit("");
-                setCancelled("");
-              }}
-              disabled={!!busy && !buildRun}
-              placeholder="Build a launch countdown with a checklist for the team…"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void build();
-              }}
-            />
-            <div className="tools">
+        <Home
+          prompt={prompt}
+          write={write}
+          busy={busy}
+          canBuild={!!prompt.trim()}
+          build={() => void build()}
+          onPromptChange={() => {
+            advise(null);
+            setGuideLimit("");
+            setCancelled("");
+          }}
+          tools={
+            <>
               {scopeBtn}
               {providerBtn}
               {context.voice === true && (
@@ -2012,449 +2077,129 @@ export function Studio({
                   }}
                 />
               )}
-              <button
-                disabled={!prompt.trim() || !!busy}
-                className="u-primary send"
-                onClick={() => void build()}
-                aria-label="Generate app"
-              >
-                {busy ? (
-                  <RefreshCw size={18} className="spin" />
-                ) : (
-                  <ArrowUp size={19} />
-                )}
-              </button>
-            </div>
-          </div>
-          {selection.length > 0 && (
-            <div className="component-mode">
-              <button
-                type="button"
-                disabled={!!busy}
-                aria-pressed={components}
-                onClick={() => compose(!components)}
-              >
-                Component view
-              </button>
-              <span>
-                {components
-                  ? "Compose a review queue, comparison, summary or table with shadcn/ui."
-                  : "Use a structured layout for connected records."}
-              </span>
-            </div>
-          )}
-          {context.guidance && config.provider === "nexus" && (
-            <details className="studio-guidance">
-              <summary>Plan with Claude, OpenAI and Nexus</summary>
-              <p>
-                Shares this request and selected view and field names with all
-                three providers. No rows or source code are added. Uses the
-                private operator’s model budget.
-              </p>
-              {advice ? (
-                <>
-                  <p role="status">{advice.brief}</p>
-                  <p>
-                    {[
-                      advice.advisors.claude && "Claude",
-                      advice.advisors.openai && "OpenAI",
-                    ]
-                      .filter(Boolean)
-                      .join(" + ") || "No advisors available"}{" "}
-                    ·{" "}
-                    {advice.receipt
-                      ? receiptLine(advice.receipt)
-                      : `Nexus Auto · ${advice.model}`}
-                  </p>
+            </>
+          }
+          below={
+            <>
+              {selection.length > 0 && (
+                <div className="component-mode">
                   <button
-                    className="u-link"
-                    onClick={() => {
-                      write(advice.brief);
-                      advise(null);
-                      input.current?.focus();
-                    }}
-                  >
-                    Use this brief
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    className="u-link"
-                    disabled={!!busy || !prompt.trim()}
-                    onClick={getAdvice}
-                  >
-                    Review my request
-                  </button>
-                  {guideLimit && (
-                    <NexusLimit
-                      message={guideLimit}
-                      offer={["skills", "template"]}
-                      onPath={(path) => {
-                        setGuideLimit("");
-                        if (path === "skills")
-                          document
-                            .getElementById("studio-skills")
-                            ?.scrollIntoView({
-                              behavior: "smooth",
-                              block: "start",
-                            });
-                        else open("layout");
-                      }}
-                      close={() => setGuideLimit("")}
-                    />
-                  )}
-                </>
-              )}
-            </details>
-          )}
-          {buildRun && !draft ? (
-            <BuildProgress
-              label={buildRun.label}
-              provider={buildRun.provider}
-              step={buildRun.step}
-              startedAt={buildRun.startedAt}
-              now={clock}
-              cancel={() => buildRun.controller.abort()}
-            />
-          ) : (
-            <div className="composehint" role="status">
-              {busy ||
-                (needsKey
-                  ? "Add a model key to generate an app, or start with a skill below."
-                  : config.key
-                    ? `${config.model} uses your ${active} key. Rows stay in Untl.`
-                    : "Only your request and approved schema go to the model. Rows stay here.")}
-            </div>
-          )}
-          {cancelled && !busy && !draft && !buildRun ? (
-            <p className="studio-build-note" role="status">
-              {cancelled}
-            </p>
-          ) : null}
-          {context.agentDrafts && context.agentDrafts.length > 0 && (
-            <section className="studio-saved">
-              <div className="u-row">
-                <h3>Drafted by an agent</h3>
-                <span className="studio-note">
-                  Preview, then launch it yourself
-                </span>
-              </div>
-              {context.agentDrafts.map((d) => (
-                <div key={d.id} className="u-row">
-                  <button
-                    className="studio-use"
-                    disabled={!!busy}
-                    onClick={() => void openAgentDraft(d)}
-                  >
-                    <Sparkles size={17} />
-                    <span>{d.title}</span>
-                    <ArrowRight size={15} />
-                  </button>
-                  {removingDraft === d.id ? (
-                    <>
-                      <button
-                        className="u-link"
-                        disabled={removingBusy}
-                        onClick={async () => {
-                          if (removingLock.current) return;
-                          removingLock.current = true;
-                          setRemovingBusy(true);
-                          try {
-                            await api(
-                              "/api/agent-drafts/" + d.id + "/remove",
-                              {},
-                            );
-                            setRemovingDraft("");
-                            await refresh();
-                          } catch (e) {
-                            fail((e as Error).message);
-                          } finally {
-                            removingLock.current = false;
-                            setRemovingBusy(false);
-                          }
-                        }}
-                      >
-                        Remove draft
-                      </button>
-                      <button
-                        onClick={() => setRemovingDraft("")}
-                        disabled={removingBusy}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      className="u-icon"
-                      title="Remove draft"
-                      aria-label={"Remove draft " + d.title}
-                      onClick={() => setRemovingDraft(d.id)}
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </section>
-          )}
-          {fresh && (
-            <div className="starter-prompts">
-              <h3>Or start with one of these</h3>
-              <div className="starter-grid">
-                {starterPrompts.map((p) => (
-                  <button
-                    key={p.label}
                     type="button"
                     disabled={!!busy}
-                    onClick={() => {
-                      write(p.prompt);
-                      advise(null);
-                      setGuideLimit("");
-                      if (context.enabled)
-                        applyConfig({ provider: "nexus", model: "", key: "" });
-                      input.current?.focus();
-                    }}
+                    aria-pressed={components}
+                    onClick={() => compose(!components)}
                   >
-                    <p.icon size={16} />
-                    <span>
-                      <strong>{p.label}</strong>
-                      <small>{p.detail}</small>
-                    </span>
+                    Component view
                   </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <div className="u-row" id="studio-ai-apps">
-            <h3>AI apps</h3>
-            <span className="studio-note">
-              Records and AI steps that run inside the app
-            </span>
-          </div>
-          <div className="starters">
-            {aiApps.map((s) => (
-              <button
-                key={s.title}
-                disabled={!!busy}
-                onClick={() => {
-                  if (busy) return;
-                  acceptSnapshot(preview(context, selection), selection);
-                  start(
-                    {
-                      title: s.title,
-                      html: s.html,
-                      steps: s.steps,
-                      assistant: s.assistant,
-                      model: "Ready-made skill",
-                      tokens: 0,
-                    },
-                    "AI app",
-                  );
-                }}
-              >
-                <s.icon size={20} />
-                <strong>{s.title}</strong>
-                <span>{s.detail}</span>
-              </button>
-            ))}
-          </div>
-          <div className="u-row" id="studio-skills">
-            <h3>Start from a skill</h3>
-            <span className="studio-note">Reuse without generation</span>
-          </div>
-          <div className="starters">
-            <button disabled={!!busy} onClick={() => open("stock")}>
-              <PackageCheck size={20} />
-              <strong>Stock count</strong>
-              <span>Recount only the differences</span>
-            </button>
-            {skills.map((s) => (
-              <button
-                key={s.title}
-                disabled={!!busy}
-                onClick={() => {
-                  try {
-                    acceptSnapshot(preview(context, selection), selection);
-                    start(
-                      { ...s, model: "Built-in skill", tokens: 0 },
-                      s.title,
-                    );
-                  } catch (e) {
-                    fail((e as Error).message);
-                  }
-                }}
-              >
-                <s.icon size={20} />
-                <strong>{s.title}</strong>
-                <span>{s.detail}</span>
-              </button>
-            ))}
-            <button disabled={!!busy} onClick={legacy}>
-              <Workflow size={20} />
-              <strong>Guided workflows</strong>
-              <span>Review, check-in and awards</span>
-            </button>
-          </div>
-          <section className="studio-saved">
-            <h3>Ready-made apps</h3>
-            <div className="u-row">
-              <span className="studio-note">
-                Eight ready-made jobs with fictional sample data. Open one with
-                no model call.
-              </span>
-            </div>
-            <div className="starters">
-              {readyMade.map((s) => (
-                <button
-                  key={s.title}
-                  disabled={!!busy}
-                  onClick={async () => {
-                    if (busy) return;
-                    work("Opening ready-made app…");
-                    fail("");
-                    try {
-                      const html = await s.load();
-                      acceptSnapshot(preview(context, selection), selection);
-                      start(
-                        {
-                          title: s.title,
-                          html,
-                          model: "Ready-made skill",
-                          tokens: 0,
-                        },
-                        "Ready-made skill",
-                      );
-                    } catch (e) {
-                      fail(
-                        (e as Error)?.message ||
-                          "Could not open this ready-made app. Try again.",
-                      );
-                    } finally {
-                      work("");
-                    }
-                  }}
-                >
-                  <s.icon size={20} />
-                  <strong>{s.title}</strong>
-                  <span>{s.detail}</span>
-                </button>
-              ))}
-            </div>
-          </section>
-          {context.skills.length > 0 && (
-            <section className="studio-saved">
-              <h3>My skills</h3>
-              {context.skills.map((s) => (
-                <div key={s.id} className="u-row">
-                  <button
-                    className="studio-use"
-                    disabled={!!busy}
-                    onClick={async () => {
-                      work("Opening skill…");
-                      try {
-                        const saved = await api<{
-                          title: string;
-                          html: string;
-                          server?: string;
-                          steps?: StepDef[];
-                          aiLimit?: number;
-                        }>("/api/skills/" + s.id);
-                        acceptSnapshot(preview(context, selection), selection);
-                        start(
-                          {
-                            title: saved.title,
-                            html: saved.html,
-                            server: checkServer(saved.server),
-                            ...(cleanSteps(saved.steps).length
-                              ? { steps: cleanSteps(saved.steps) }
-                              : {}),
-                            ...(saved.aiLimit ? { aiLimit: saved.aiLimit } : {}),
-                            model: "Saved skill",
-                            tokens: 0,
-                          },
-                          "Saved skill",
-                        );
-                      } catch (e) {
-                        fail((e as Error).message);
-                      } finally {
-                        work("");
-                      }
-                    }}
-                  >
-                    <FileCode2 size={17} />
-                    <span>{s.title}</span>
-                    <ArrowRight size={15} />
-                  </button>
-                  {removing === s.id ? (
+                  <span>
+                    {components
+                      ? "Compose a review queue, comparison, summary or table with shadcn/ui."
+                      : "Use a structured layout for connected records."}
+                  </span>
+                </div>
+              )}
+              {context.guidance && config.provider === "nexus" && (
+                <details className="studio-guidance">
+                  <summary>Plan with Claude, OpenAI and Nexus</summary>
+                  <p>
+                    Shares this request and selected view and field names with
+                    all three providers. No rows or source code are added. Uses
+                    the private operator’s model budget.
+                  </p>
+                  {advice ? (
                     <>
+                      <p role="status">{advice.brief}</p>
+                      <p>
+                        {[
+                          advice.advisors.claude && "Claude",
+                          advice.advisors.openai && "OpenAI",
+                        ]
+                          .filter(Boolean)
+                          .join(" + ") || "No advisors available"}{" "}
+                        ·{" "}
+                        {advice.receipt
+                          ? receiptLine(advice.receipt)
+                          : `Nexus Auto · ${advice.model}`}
+                      </p>
                       <button
                         className="u-link"
-                        disabled={removingBusy}
-                        onClick={async () => {
-                          if (removingLock.current) return;
-                          removingLock.current = true;
-                          setRemovingBusy(true);
-                          try {
-                            await api("/api/skills/" + s.id + "/remove", {});
-                            remove("");
-                            await refresh();
-                          } catch (e) {
-                            fail((e as Error).message);
-                          } finally {
-                            removingLock.current = false;
-                            setRemovingBusy(false);
-                          }
+                        onClick={() => {
+                          write(advice.brief);
+                          advise(null);
+                          input.current?.focus();
                         }}
                       >
-                        Remove skill
-                      </button>
-                      <button
-                        onClick={() => remove("")}
-                        disabled={removingBusy}
-                      >
-                        Cancel
+                        Use this brief
                       </button>
                     </>
                   ) : (
-                    <button
-                      className="u-icon"
-                      onClick={() => remove(s.id)}
-                      title="Remove skill"
-                      aria-label={"Remove " + s.title}
-                    >
-                      <X size={14} />
-                    </button>
+                    <>
+                      <button
+                        className="u-link"
+                        disabled={!!busy || !prompt.trim()}
+                        onClick={getAdvice}
+                      >
+                        Review my request
+                      </button>
+                      {guideLimit && (
+                        <NexusLimit
+                          message={guideLimit}
+                          offer={["skills", "template"]}
+                          onPath={(path) => {
+                            setGuideLimit("");
+                            if (path === "skills") onAllTemplates();
+                            else open("layout");
+                          }}
+                          close={() => setGuideLimit("")}
+                        />
+                      )}
+                    </>
                   )}
+                </details>
+              )}
+              {buildRun && !draft ? (
+                <BuildProgress
+                  label={buildRun.label}
+                  provider={buildRun.provider}
+                  step={buildRun.step}
+                  startedAt={buildRun.startedAt}
+                  now={clock}
+                  cancel={() => buildRun.controller.abort()}
+                />
+              ) : (
+                <div className="composehint" role="status">
+                  {busy ||
+                    (needsKey
+                      ? "Add a model key to generate an app, or start with a template."
+                      : config.key
+                        ? `${config.model} uses your ${active} key. Rows stay in Untl.`
+                        : "Only your request and approved schema go to the model. Rows stay here.")}
                 </div>
-              ))}
-            </section>
-          )}
-          <div className="lt-actions">
-            <button
-              className="studio-bring"
-              disabled={!!busy}
-              onClick={() => open("layout")}
-            >
-              <Layers3 size={16} />
-              Import template
-              <ChevronRight size={15} />
-            </button>
-            <button
-              className="studio-bring"
-              onClick={() => {
-                setCode("");
-                setServerCode("");
-                open("source");
-              }}
-              disabled={!!busy}
-            >
-              <FileCode2 size={16} />
-              Use your own HTML or skill JSON
-              <ChevronRight size={15} />
-            </button>
-          </div>
-        </>
+              )}
+              {cancelled && !busy && !draft && !buildRun ? (
+                <p className="studio-build-note" role="status">
+                  {cancelled}
+                </p>
+              ) : null}
+            </>
+          }
+          drafts={context.agentDrafts ?? []}
+          onOpenDraft={(id) => void openAgentDraft({ id })}
+          onRefresh={refresh}
+          recent={recent}
+          onOpen={openApp}
+          onAllApps={onAllApps}
+          onAllTemplates={onAllTemplates}
+          onOpenTemplate={(key) => void openTemplateKey(key)}
+            onExample={(text) => {
+              write(text);
+              advise(null);
+              setGuideLimit("");
+              setCancelled("");
+              if (context.enabled)
+                applyConfig({ provider: "nexus", model: "", key: "" });
+            }}
+        />
       ) : (
         <>
           <div className="studio-head">

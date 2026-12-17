@@ -949,3 +949,12 @@
   field-sizing: content;
   max-height: 36vh;
 }
+
+.studio.start.home {
+  margin-top: 28px;
+}
+@media (max-width: 760px) {
+  .studio.start.home {
+    margin-top: 8px;
+  }
+}
