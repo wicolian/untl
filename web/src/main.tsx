@@ -56,6 +56,7 @@ import AgentAccess from "./AgentAccess";
 import Slack from "./Slack";
 import { Studio, CustomList, CustomApp, Providers } from "./Studio";
 import ResultsReport from "./ResultsReport";
+import { clearStoredDraft } from "./versions";
 import Nexus, { receiptLine } from "./Nexus";
 import type { WorkspaceData, ProviderConfig, AppRun, Receipt } from "./v2types";
 
@@ -121,14 +122,43 @@ function Dialog({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const d = ref.current!;
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     d.showModal();
-    return () => d.close();
+    return () => {
+      try {
+        d.close();
+      } catch {
+        // The dialog may already be detached from the page.
+      }
+      const target = opener.current;
+      window.setTimeout(() => {
+        if (target && target !== document.body && target.isConnected)
+          target.focus();
+        else {
+          const fallback = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".u-top button, main button, main a[href]",
+            ),
+          ).find((el) => el.getClientRects().length > 0);
+          fallback?.focus();
+        }
+      }, 0);
+    };
   }, []);
   return (
     <dialog className="u-dialog" aria-label={label} ref={ref} onCancel={close}>
-      <button className="u-icon u-close" onClick={close} aria-label="Close">
+      <button
+        type="button"
+        className="u-icon u-close"
+        onClick={close}
+        aria-label="Close"
+      >
         <X size={17} />
       </button>
       {children}
@@ -378,10 +408,13 @@ function Workspace({
     working("Signing out…");
     try {
       await api("/api/logout", {});
+      clearStoredDraft(state.user.email);
       exit();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) exit();
-      else fail(errMsg(e));
+      if (e instanceof ApiError && e.status === 401) {
+        clearStoredDraft(state.user.email);
+        exit();
+      } else fail(errMsg(e));
       setDialog(null);
       working("");
     }
@@ -781,6 +814,7 @@ function Workspace({
                 fresh={!recent.length}
                 applyConfig={configure}
                 launch={(a) => go("app/" + a.id)}
+                owner={state.user.email}
               />
             ) : (
               <p>Opening your workspace…</p>
@@ -1361,7 +1395,10 @@ function Root() {
     } catch (e) {
       if (n !== version.current) return;
       if (e instanceof ApiError && e.status === 401) {
-        set(null);
+        set((prev) => {
+          if (prev) clearStoredDraft(prev.user.email);
+          return null;
+        });
         fail("");
       } else {
         fail(errMsg(e));

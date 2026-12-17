@@ -23,12 +23,23 @@ import {
 } from "./ui/manifest";
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
+import { postBuild, type BuildStage } from "./build";
+import { VersionPanel } from "./Versions";
+import {
+  claimStoredDraft,
+  clearStoredDraft,
+  MAX_VERSIONS,
+  newVersionId,
+  saveStoredDraft,
+  type DraftVersion,
+} from "./versions";
 import {
   useMemo,
   useCallback,
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import {
@@ -226,10 +237,34 @@ function Modal({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const d = ref.current!;
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     d.showModal();
-    return () => d.close();
+    return () => {
+      try {
+        d.close();
+      } catch {
+        // The dialog may already be detached from the page.
+      }
+      const target = opener.current;
+      window.setTimeout(() => {
+        if (target && target !== document.body && target.isConnected)
+          target.focus();
+        else {
+          const fallback = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              ".studio-draft .studio-title, .studio-head .u-primary, .studio-head .u-icon, main button",
+            ),
+          ).find((el) => el.getClientRects().length > 0);
+          fallback?.focus();
+        }
+      }, 0);
+    };
   }, []);
   return (
     <dialog
@@ -242,6 +277,7 @@ function Modal({
       aria-label={title}
     >
       <button
+        type="button"
         aria-label="Close"
         disabled={busy}
         className="u-icon u-close"
@@ -252,6 +288,45 @@ function Modal({
       <h2>{title}</h2>
       {children}
     </dialog>
+  );
+}
+function BuildProgress({
+  label,
+  provider,
+  step,
+  startedAt,
+  now,
+  cancel,
+}: {
+  label: string;
+  provider: string;
+  step: BuildStage;
+  startedAt: number;
+  now: number;
+  cancel: () => void;
+}) {
+  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const stage =
+    step === "sending"
+      ? "Sending your request"
+      : step === "waiting"
+        ? `Waiting for ${provider}`
+        : "Checking the result";
+  return (
+    <div className="studio-progress">
+      <RefreshCw size={15} className="spin" aria-hidden="true" />
+      <span className="studio-progress-text">
+        <strong>{label}</strong>
+        <span>
+          <span aria-live="polite">{stage}</span>
+          {" · "}
+          <span aria-hidden="true">{seconds} s</span>
+        </span>
+      </span>
+      <button type="button" className="studio-tool" onClick={cancel}>
+        Cancel
+      </button>
+    </div>
   );
 }
 export function Providers({
@@ -503,7 +578,9 @@ type Props = {
   sales?: boolean;
   followUp?: boolean;
   reuse?: AppRun;
+  again?: boolean;
   launch: (app: AppRun) => void;
+  owner?: string;
 };
 const starterPrompts: {
   label: string;
@@ -548,21 +625,37 @@ export function Studio({
   sales,
   followUp,
   reuse,
+  again,
   launch,
+  owner,
 }: Props) {
+  const reusedDraft: Sketch | null = reuse
+    ? {
+        title: reuse.title,
+        html: reuse.html,
+        server: reuse.server ?? "",
+        model: "Saved skill",
+        tokens: 0,
+      }
+    : null;
   const [prompt, write] = useState(initialPrompt),
     [revision, edit] = useState("");
-  const [draft, update] = useState<Sketch | null>(
-    reuse
-      ? {
-          title: reuse.title,
-          html: reuse.html,
-          server: reuse.server ?? "",
-          model: "Saved skill",
-          tokens: 0,
-        }
-      : null,
+  const [draft, update] = useState<Sketch | null>(() => reusedDraft);
+  const [draftVersions, setDraftVersions] = useState<DraftVersion[]>(() =>
+    reusedDraft
+      ? [
+          {
+            id: newVersionId(),
+            sketch: reusedDraft,
+            label: "Reused app",
+            at: Date.now(),
+          },
+        ]
+      : [],
   );
+  const [viewing, setViewing] = useState<number | null>(null);
+  const ownerKey = owner || "local";
+  const reuseUntouched = useRef(!!reusedDraft);
   const [components, compose] = useState(false);
   const [snapshot, mount] = useState<Snapshot>(empty);
   const [advice, advise] = useState<{
@@ -572,6 +665,7 @@ export function Studio({
     receipt?: Receipt;
   } | null>(null);
   async function getAdvice() {
+    setCancelled("");
     work("Reviewing your request…");
     fail("");
     advise(null);
@@ -614,6 +708,38 @@ export function Studio({
   const [outdated, setOutdated] = useState(false);
   const [translating, translateMenu] = useState(false);
   const translateRef = useRef<HTMLDivElement>(null);
+  const translateBtn = useRef<HTMLButtonElement>(null);
+  const translateReturn = useRef(false);
+  const moveTranslate = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!translating) return;
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    const items = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled)',
+      ),
+    );
+    if (!items.length) return;
+    e.preventDefault();
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? items.length - 1
+          : e.key === "ArrowDown"
+            ? at < 0
+              ? 0
+              : (at + 1) % items.length
+            : at <= 0
+              ? items.length - 1
+              : (at - 1 + items.length) % items.length;
+    items[next]?.focus();
+  };
+  useEffect(() => {
+    if (busy || !translateReturn.current) return;
+    translateReturn.current = false;
+    translateBtn.current?.focus();
+  }, [busy]);
   useEffect(() => {
     if (!translating) return;
     const away = (e: PointerEvent) => {
@@ -621,7 +747,10 @@ export function Studio({
         translateMenu(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") translateMenu(false);
+      if (e.key === "Escape") {
+        translateMenu(false);
+        translateBtn.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", key);
@@ -637,7 +766,82 @@ export function Studio({
     markAppError("");
   };
   const [before, remember] = useState<Sketch | null>(null);
+  const [buildRun, setBuildRun] = useState<{
+    label: string;
+    provider: string;
+    step: BuildStage;
+    startedAt: number;
+    controller: AbortController;
+  } | null>(null);
+  const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
+  const [cancelled, setCancelled] = useState("");
+  const [clock, setClock] = useState(() => Date.now());
+  const buildController = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!buildRun) return;
+    setClock(Date.now());
+    const timer = window.setInterval(() => setClock(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [buildRun]);
+  useEffect(
+    () => () => {
+      buildController.current?.abort();
+    },
+    [],
+  );
   const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const saved = claimStoredDraft(ownerKey);
+    if (!saved || reuse || seed || followUp || again) return;
+    const list = saved.versions.slice(-MAX_VERSIONS);
+    setDraftVersions(
+      list.map((version, index) =>
+        index === list.length - 1
+          ? { ...version, sketch: saved.draft }
+          : version,
+      ),
+    );
+    update(saved.draft);
+    if (saved.selection.length) {
+      select(saved.selection);
+      pick(saved.selection);
+      try {
+        mount(preview(context, saved.selection));
+      } catch {
+        // The dataset may have changed since the draft was saved.
+      }
+    }
+    if (Object.keys(saved.productVersions).length)
+      setVersions(saved.productVersions);
+    reset((x) => x + 1);
+    // Each owner restores at most once per page load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!draft || !draftVersions.length) return;
+    setDraftVersions((prev) => {
+      const last = prev[prev.length - 1];
+      if (!last) return prev;
+      const sketch = last.sketch;
+      if (
+        sketch.title === draft.title &&
+        sketch.html === draft.html &&
+        (sketch.server ?? "") === (draft.server ?? "")
+      )
+        return prev;
+      return [...prev.slice(0, -1), { ...last, sketch: draft }];
+    });
+  }, [draft, draftVersions.length]);
+  useEffect(() => {
+    if (reuseUntouched.current) return;
+    if (!draftVersions.length || !draft) return;
+    const list = draftVersions.map((version, index) =>
+      index === draftVersions.length - 1
+        ? { ...version, sketch: draft }
+        : version,
+    );
+    saveStoredDraft(ownerKey, list, draft, selection, versions);
+  }, [draftVersions, draft, ownerKey, selection, versions]);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
   const needsKey =
@@ -689,13 +893,16 @@ export function Studio({
         const name = Object.keys(snap.data)[0];
         if (!snap.data[name]?.length)
           throw Error("Sync some records before building a preview.");
-        start({
-          title: (name + " preview").slice(0, 100),
-          html: salesHTML,
-          server: salesServer,
-          model: "Sales preview",
-          tokens: 0,
-        });
+        start(
+          {
+            title: (name + " preview").slice(0, 100),
+            html: salesHTML,
+            server: salesServer,
+            model: "Sales preview",
+            tokens: 0,
+          },
+          "Sales preview",
+        );
       }
       setOutdated(false);
       acceptSnapshot(snap, valid);
@@ -708,13 +915,23 @@ export function Studio({
       fail((e as Error).message);
     }
   }
-  function start(s: Sketch, keepPrevious = true) {
+  function start(s: Sketch, label = "Draft", keepPrevious = true) {
     remember(keepPrevious ? draft : null);
+    reuseUntouched.current = false;
     clearFault();
     update(s);
+    setDraftVersions((prev) =>
+      [
+        ...prev,
+        { id: newVersionId(), sketch: s, label, at: Date.now() },
+      ].slice(-MAX_VERSIONS),
+    );
+    setViewing(null);
     reset((x) => x + 1);
     fail("");
     setLimit("");
+    setDone(null);
+    setCancelled("");
     open(null);
   }
   async function openAgentDraft(d: { id: string }) {
@@ -752,6 +969,7 @@ export function Studio({
           receipt: saved.receipt,
           agentDraftId: saved.id,
         },
+        "Drafted by an agent",
         false,
       );
       edit("");
@@ -763,7 +981,7 @@ export function Studio({
   }
   async function build(
     repair = false,
-    request?: { text: string; nexus?: boolean },
+    request?: { text: string; nexus?: boolean; label?: string },
   ) {
     const viaNexus =
       (repair && context.enabled) || (!!request?.nexus && context.enabled);
@@ -775,20 +993,34 @@ export function Studio({
       configure();
       return;
     }
-    work(
-      repair
-        ? "Fixing your app…"
+    const label =
+      request?.label ??
+      (repair
+        ? "Fixing the error"
         : draft
-          ? "Revising your app…"
-          : "Building your app…",
-    );
+          ? "Revising your app"
+          : "Building your app");
+    const providerName = viaNexus ? "Nexus Auto" : active;
+    const controller = new AbortController();
+    const submittedRevision = !request && !repair ? revision : null;
+    buildController.current = controller;
+    setDone(null);
+    setCancelled("");
+    setBuildRun({
+      label,
+      provider: providerName,
+      step: "sending",
+      startedAt: Date.now(),
+      controller,
+    });
+    work(label + "…");
     fail("");
     setLimit("");
     try {
       const snap = preview(context, selection);
       const prior = draft ? unpackSpec(draft.html) : null;
       const structured = draft ? !!prior : components && selection.length > 0;
-      const response = await api<Sketch & { manifest?: unknown }>(
+      const response = await postBuild<Sketch & { manifest?: unknown }>(
         "/api/generate",
         {
           prompt: text,
@@ -799,6 +1031,11 @@ export function Studio({
           repair,
           ...(viaNexus ? { provider: "nexus", model: "", key: "" } : config),
         },
+        controller,
+        (step) =>
+          setBuildRun((run) =>
+            run && run.controller === controller ? { ...run, step } : run,
+          ),
       );
       if (structured) {
         const spec = parseSpec(response.manifest);
@@ -808,19 +1045,59 @@ export function Studio({
         response.server = reviewAction(spec);
       }
       acceptSnapshot(snap, selection);
-      start({
-        ...response,
-        ...(draft?.agentDraftId
-          ? { agentDraftId: draft.agentDraftId }
-          : {}),
-        server: checkServer(response.server ?? draft?.server ?? ""),
-      });
-      edit("");
+      const ms = response.receipt?.ms;
+      const versionLabel = repair
+        ? "Fixed"
+        : request?.label
+          ? request.label.replace(/^Translating/, "Translated")
+          : draft
+            ? "Revised"
+            : "Built";
+      start(
+        {
+          ...response,
+          ...(draft?.agentDraftId
+            ? { agentDraftId: draft.agentDraftId }
+            : {}),
+          server: checkServer(response.server ?? draft?.server ?? ""),
+        },
+        versionLabel,
+      );
+      edit((current) =>
+        submittedRevision !== null && current === submittedRevision
+          ? ""
+          : current,
+      );
+      if (typeof ms === "number") {
+        const verb = repair
+          ? "Fixed"
+          : request?.label
+            ? "Translated"
+            : draft
+              ? "Revised"
+              : "Built";
+        setDone({ label: verb, ms });
+      }
     } catch (e) {
-      const blocked = nexusLimit(e);
-      if (blocked) setLimit(blocked.message);
-      else fail((e as Error).message);
+      const aborted =
+        e instanceof DOMException
+          ? e.name === "AbortError"
+          : (e as Error)?.name === "AbortError";
+      if (aborted) {
+        setCancelled(
+          draft || repair
+            ? "Cancelled. Your draft and request are still here."
+            : "Cancelled. Your prompt is still here.",
+        );
+      } else {
+        const blocked = nexusLimit(e);
+        if (blocked) setLimit(blocked.message);
+        else fail((e as Error).message);
+      }
     } finally {
+      if (buildController.current === controller)
+        buildController.current = null;
+      setBuildRun((run) => (run?.controller === controller ? null : run));
       work("");
     }
   }
@@ -887,6 +1164,20 @@ export function Studio({
   const [trial, test] = useState<Candidate>();
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
+  function clearSavedDraft() {
+    update(null);
+    setDraftVersions([]);
+    setViewing(null);
+    remember(null);
+    setDone(null);
+    setCancelled("");
+    reuseUntouched.current = false;
+    clearStoredDraft(ownerKey);
+  }
+  function finishLaunch(app: AppRun) {
+    clearSavedDraft();
+    launch(app);
+  }
   async function publish(preview = false) {
     if (!draft || busy || !canLaunch) return;
     work("Launching…");
@@ -946,7 +1237,7 @@ export function Studio({
         test(candidate);
         return;
       }
-      launch(await api<AppRun>("/api/apps", candidate));
+      finishLaunch(await api<AppRun>("/api/apps", candidate));
     } catch (e) {
       if (
         e instanceof ApiError &&
@@ -958,6 +1249,25 @@ export function Studio({
     } finally {
       work("");
     }
+  }
+  const latestVersion = draftVersions.length - 1;
+  const viewingOlder =
+    viewing !== null && viewing < latestVersion && !!draft;
+  const shown: Sketch = viewingOlder
+    ? (draftVersions[viewing]?.sketch ?? draft!)
+    : draft!;
+  function keepVersion(index: number) {
+    const chosen = draftVersions[index];
+    if (!chosen || busy) return;
+    reuseUntouched.current = false;
+    update(chosen.sketch);
+    setDraftVersions(draftVersions.slice(0, index + 1));
+    setViewing(null);
+    remember(null);
+    clearFault();
+    reset((x) => x + 1);
+    setDone(null);
+    setCancelled("");
   }
   const alert = error && (
     <div role="alert" className="error">
@@ -1009,8 +1319,9 @@ export function Studio({
               onChange={(e) => {
                 write(e.target.value);
                 advise(null);
+                setCancelled("");
               }}
-              disabled={!!busy}
+              disabled={!!busy && !buildRun}
               placeholder="Build a launch countdown with a checklist for the team…"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void build();
@@ -1095,14 +1406,30 @@ export function Studio({
               )}
             </details>
           )}
-          <div className="composehint" role="status">
-            {busy ||
-              (needsKey
-                ? "Add a model key to generate an app, or start with a skill below."
-                : config.key
-                  ? `${config.model} uses your ${active} key. Rows stay in Untl.`
-                  : "Only your request and approved schema go to the model. Rows stay here.")}
-          </div>
+          {buildRun && !draft ? (
+            <BuildProgress
+              label={buildRun.label}
+              provider={buildRun.provider}
+              step={buildRun.step}
+              startedAt={buildRun.startedAt}
+              now={clock}
+              cancel={() => buildRun.controller.abort()}
+            />
+          ) : (
+            <div className="composehint" role="status">
+              {busy ||
+                (needsKey
+                  ? "Add a model key to generate an app, or start with a skill below."
+                  : config.key
+                    ? `${config.model} uses your ${active} key. Rows stay in Untl.`
+                    : "Only your request and approved schema go to the model. Rows stay here.")}
+            </div>
+          )}
+          {cancelled && !busy && !draft && !buildRun ? (
+            <p className="studio-build-note" role="status">
+              {cancelled}
+            </p>
+          ) : null}
           {context.agentDrafts && context.agentDrafts.length > 0 && (
             <section className="studio-saved">
               <div className="u-row">
@@ -1203,7 +1530,10 @@ export function Studio({
                 onClick={() => {
                   try {
                     acceptSnapshot(preview(context, selection), selection);
-                    start({ ...s, model: "Built-in skill", tokens: 0 });
+                    start(
+                      { ...s, model: "Built-in skill", tokens: 0 },
+                      s.title,
+                    );
                   } catch (e) {
                     fail((e as Error).message);
                   }
@@ -1237,13 +1567,16 @@ export function Studio({
                           server?: string;
                         }>("/api/skills/" + s.id);
                         acceptSnapshot(preview(context, selection), selection);
-                        start({
-                          title: saved.title,
-                          html: saved.html,
-                          server: checkServer(saved.server),
-                          model: "Saved skill",
-                          tokens: 0,
-                        });
+                        start(
+                          {
+                            title: saved.title,
+                            html: saved.html,
+                            server: checkServer(saved.server),
+                            model: "Saved skill",
+                            tokens: 0,
+                          },
+                          "Saved skill",
+                        );
                       } catch (e) {
                         fail((e as Error).message);
                       } finally {
@@ -1322,6 +1655,13 @@ export function Studio({
               onClick={() => {
                 update(null);
                 fail("");
+                setDone(null);
+                setCancelled("");
+                setDraftVersions([]);
+                setViewing(null);
+                remember(null);
+                if (!reuseUntouched.current) clearStoredDraft(ownerKey);
+                reuseUntouched.current = false;
               }}
               disabled={!!busy}
             >
@@ -1331,14 +1671,19 @@ export function Studio({
               className="studio-title"
               maxLength={100}
               aria-label="App name"
-              value={draft.title}
-              onChange={(e) => update({ ...draft, title: e.target.value })}
+              value={shown.title}
+              readOnly={viewingOlder}
+              onChange={(e) => {
+                if (!viewingOlder) update({ ...draft, title: e.target.value });
+                setDone(null);
+                setCancelled("");
+              }}
             />
             <button
               className="u-icon"
               title="View and edit HTML"
               aria-label="App source"
-              disabled={!!busy}
+              disabled={!!busy || viewingOlder}
               onClick={() => {
                 setCode(draft.html);
                 setServerCode(draft.server ?? "");
@@ -1382,7 +1727,9 @@ export function Studio({
                 confirmPublic(false);
                 open("publish");
               }}
-              disabled={!draft.title.trim() || !!busy || !!fault}
+              disabled={
+                !draft.title.trim() || !!busy || !!fault || viewingOlder
+              }
             >
               Launch <ArrowRight size={16} />
             </button>
@@ -1391,7 +1738,7 @@ export function Studio({
             <span>
               Preview · changes here are temporary
               {draft.agentDraftId && <> · Drafted by an agent</>}
-              {hasServer(draft) && (
+              {hasServer(shown) && (
                 <>
                   {" "}
                   · <Server size={13} /> Server action runs after launch
@@ -1399,12 +1746,48 @@ export function Studio({
               )}
             </span>
             <span>
-              {draft.receipt
-                ? receiptLine(draft.receipt)
-                : `${draft.model} · ${plural(draft.tokens, "token")}`}
+              {shown.receipt
+                ? receiptLine(shown.receipt)
+                : `${shown.model} · ${plural(shown.tokens, "token")}`}
             </span>
           </div>
-          {fault && (
+          {draftVersions.length > 1 ? (
+            <VersionPanel
+              versions={draftVersions}
+              draft={draft}
+              viewing={viewing}
+              disabled={!!busy || !!buildRun}
+              onView={(index) => {
+                if (!busy) setViewing(index);
+              }}
+              onKeep={keepVersion}
+              onLatest={() => {
+                if (!busy) setViewing(null);
+              }}
+            />
+          ) : null}
+          {buildRun && draft && !viewingOlder ? (
+            <BuildProgress
+              label={buildRun.label}
+              provider={buildRun.provider}
+              step={buildRun.step}
+              startedAt={buildRun.startedAt}
+              now={clock}
+              cancel={() => buildRun.controller.abort()}
+            />
+          ) : null}
+          {done && !busy && !buildRun && !viewingOlder ? (
+            <p className="studio-build-note is-done" role="status">
+              <Check size={13} aria-hidden="true" />
+              {done.label} in {(done.ms / 1000).toFixed(1)} s
+            </p>
+          ) : null}
+          {cancelled && !busy && !buildRun && !viewingOlder ? (
+            <p className="studio-build-note" role="status">
+              {cancelled}
+            </p>
+          ) : null}
+          {fault && !viewingOlder && (
             <div className="studio-line studio-warning">
               <span>This app hit an error: {appError}</span>
               <button
@@ -1422,14 +1805,27 @@ export function Studio({
           )}
           <Frame
             onFault={(info, message) => {
+              if (viewingOlder) return;
               markFault(info);
               markAppError(message || info);
             }}
-            html={draft.html}
+            html={shown.html}
             scope={snapshot}
-            server={hasServer(draft)}
-            key={frame}
+            server={hasServer(shown)}
+            key={
+              frame +
+              ":" +
+              (viewingOlder ? draftVersions[viewing!]?.id : "latest")
+            }
           />
+          {viewingOlder ? (
+            <div className="studio-revise studio-revise-view">
+              <small>
+                Viewing version {viewing! + 1}. Keep this version to revise,
+                save or launch it.
+              </small>
+            </div>
+          ) : (
           <div className="studio-revise">
             <div className="studio-controls">
               {before && (
@@ -1437,10 +1833,20 @@ export function Studio({
                   className="u-link"
                   disabled={!!busy}
                   onClick={() => {
-                    update(before);
-                    remember(null);
+                    reuseUntouched.current = false;
+                    if (draftVersions.length >= 2) {
+                      update(draftVersions[draftVersions.length - 2].sketch);
+                      setDraftVersions((list) => list.slice(0, -1));
+                      setViewing(null);
+                      remember(null);
+                    } else if (before) {
+                      update(before);
+                      remember(null);
+                    }
                     clearFault();
                     reset((s) => s + 1);
+                    setDone(null);
+                    setCancelled("");
                   }}
                 >
                   Undo change
@@ -1465,12 +1871,15 @@ export function Studio({
                         ...layout,
                         theme: e.target.value,
                       });
-                      start({
-                        ...draft,
-                        html: packSpec(next),
-                        model: "Local edit",
-                        tokens: 0,
-                      });
+                      start(
+                        {
+                          ...draft,
+                          html: packSpec(next),
+                          model: "Local edit",
+                          tokens: 0,
+                        },
+                        "Theme change",
+                      );
                     }}
                   >
                     <option value="forest">Forest</option>
@@ -1500,8 +1909,11 @@ export function Studio({
                     placeholder="Ask for a change…"
                     maxLength={4000}
                     value={revision}
-                    onChange={(e) => edit(e.target.value)}
-                    disabled={!!busy}
+                    onChange={(e) => {
+                      edit(e.target.value);
+                      setCancelled("");
+                    }}
+                    disabled={!!busy && !buildRun}
                   />
                   <button
                     className="u-primary"
@@ -1511,14 +1923,30 @@ export function Studio({
                   </button>
                 </form>
                 {context.enabled && (
-                  <div className="studio-translate" ref={translateRef}>
+                  <div
+                    className="studio-translate"
+                    ref={translateRef}
+                    onKeyDown={moveTranslate}
+                  >
                     <button
+                      ref={translateBtn}
                       type="button"
                       className="studio-tool"
                       aria-haspopup="menu"
                       aria-expanded={translating}
                       disabled={!!busy}
-                      onClick={() => translateMenu(!translating)}
+                      onClick={() => {
+                        const opening = !translating;
+                        translateMenu(opening);
+                        if (opening)
+                          window.requestAnimationFrame(() =>
+                            translateRef.current
+                              ?.querySelector<HTMLButtonElement>(
+                                '[role="menuitem"]:not(:disabled)',
+                              )
+                              ?.focus(),
+                          );
+                      }}
                     >
                       <Languages size={15} />
                       Translate
@@ -1538,9 +1966,11 @@ export function Studio({
                             disabled={!!busy}
                             onClick={() => {
                               translateMenu(false);
+                              translateReturn.current = true;
                               void build(false, {
                                 text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
                                 nexus: true,
+                                label: `Translating to ${language}`,
                               });
                             }}
                           >
@@ -1558,6 +1988,7 @@ export function Studio({
               </>
             )}
           </div>
+          )}
         </>
       )}
       {modal === "scope" && (
@@ -1615,7 +2046,7 @@ export function Studio({
           provider={active}
           canRepair={!layout && !stock && !needsKey}
           onBack={() => test(undefined)}
-          launch={launch}
+          launch={finishLaunch}
         />
       )}
       {modal === "publish" && draft && (
@@ -1821,13 +2252,16 @@ export function Studio({
               select(scope);
               pick(scope);
               setOutdated(false);
-              start({
-                title: "Stock count",
-                html: stockHtml(spec),
-                server: stockServer,
-                model: "Stock count",
-                tokens: 0,
-              });
+              start(
+                {
+                  title: "Stock count",
+                  html: stockHtml(spec),
+                  server: stockServer,
+                  model: "Stock count",
+                  tokens: 0,
+                },
+                "Stock count",
+              );
             }}
           />
         </Modal>
@@ -1851,13 +2285,16 @@ export function Studio({
               write("");
               setCode("");
               setServerCode("");
-              start({
-                title: spec.title,
-                html: packSpec(spec),
-                server: reviewAction(spec),
-                model: "Imported layout",
-                tokens: 0,
-              });
+              start(
+                {
+                  title: spec.title,
+                  html: packSpec(spec),
+                  server: reviewAction(spec),
+                  model: "Imported layout",
+                  tokens: 0,
+                },
+                "Imported layout",
+              );
             }}
           />
         </Modal>
@@ -1962,16 +2399,19 @@ export function Studio({
                           serverCode.trim() ? serverCode : input.server,
                         );
                   acceptSnapshot(preview(context, selection), selection);
-                  start({
-                    title: input.title.slice(0, 100),
-                    html: input.html.trim(),
-                    server,
-                    ...(draft?.agentDraftId && !code.trim().startsWith("{")
-                      ? { agentDraftId: draft.agentDraftId }
-                      : {}),
-                    model: "Local skill",
-                    tokens: 0,
-                  });
+                  start(
+                    {
+                      title: input.title.slice(0, 100),
+                      html: input.html.trim(),
+                      server,
+                      ...(draft?.agentDraftId && !code.trim().startsWith("{")
+                        ? { agentDraftId: draft.agentDraftId }
+                        : {}),
+                      model: "Local skill",
+                      tokens: 0,
+                    },
+                    "Local skill",
+                  );
                 } catch (e) {
                   fail((e as Error).message);
                 }
