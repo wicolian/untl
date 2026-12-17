@@ -1,4 +1,5 @@
 import WorkerJournal from "./WorkerJournal";
+import StandinSignals from "./StandinSignals";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRightLeft,
@@ -32,6 +33,13 @@ type Standin = {
     outputTokens: number;
   };
   revision: number;
+  handback?: {
+    createdAt: number;
+    revision: number;
+    queuedCancelled: number;
+    claimsFenced: number;
+    completedRuns: number;
+  };
 };
 const actions = {
   create: "Create stand-in",
@@ -62,6 +70,8 @@ function closure(item: Standin) {
   if (item.reason === "goal") return "Run limit reached";
   if (item.reason === "manual" || item.reason === "handback")
     return "Handed back";
+  if (item.reason === "webhook") return "Business event from webhook";
+  if (item.reason === "recovery") return "Vendor reported recovery";
   return "Retired";
 }
 const runs = (n: number) => n.toLocaleString() + (n === 1 ? " run" : " runs");
@@ -629,6 +639,23 @@ export default function Standins() {
                         Started {date(item.createdAt)}.
                       </p>
                       <Score item={item} />
+                      {item.handback && (
+                        <p className="si-caption si-receipt">
+                          <strong>Handback receipt</strong> ·{" "}
+                          {date(item.handback.createdAt)}:{" "}
+                          {item.handback.queuedCancelled} queued{" "}
+                          {item.handback.queuedCancelled === 1
+                            ? "item"
+                            : "items"}{" "}
+                          cancelled, {item.handback.claimsFenced} active{" "}
+                          {item.handback.claimsFenced === 1
+                            ? "claim"
+                            : "claims"}{" "}
+                          fenced, {item.handback.completedRuns} completed{" "}
+                          {item.handback.completedRuns === 1 ? "run" : "runs"}.
+                          Late writes are refused.
+                        </p>
+                      )}
                       {live && !item.score.runs && (
                         <p className="si-caption">
                           Your scorecard updates when you record a run.
@@ -660,6 +687,7 @@ export default function Standins() {
                         )}
                       </div>
                       <WorkerJournal key={item.status} standin={item} />
+                      <StandinSignals item={item} refresh={load} />
                       {item.score.runs > 0 && <RunLog item={item} />}
                       {live && <AgentApi item={item} />}
                     </div>

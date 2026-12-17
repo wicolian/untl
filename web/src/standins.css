@@ -262,3 +262,26 @@
   color: var(--quiet);
   font-size: 12px;
 }
+
+.si-secret {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.si-secret code {
+  overflow-wrap: anywhere;
+}
+.si-secret small {
+  color: var(--quiet);
+  font-size: 13px;
+}
+.si-receipt {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  background: var(--paper);
+}

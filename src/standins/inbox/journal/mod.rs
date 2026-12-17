@@ -346,6 +346,7 @@ mod tests {
                 Offer {
                     event_id: event.into(),
                     instruction: "No raw instructions in the handoff".into(),
+                    kind: None,
                 },
             )
             .unwrap();
