@@ -50,7 +50,7 @@ fn is_repo(token: &str) -> bool {
 
 // A repository is the owner/name token in the event ID or the slot, if present.
 fn parse_repo(slot: &str, event_id: &str) -> String {
-    for source in [event_id, slot] {
+    for source in [slot, event_id] {
         if let Some(found) = source
             .split([':', ' ', ',', ';'])
             .find(|part| is_repo(part.trim()))
@@ -67,6 +67,7 @@ struct Sample {
     kind: String,
     reviewed: bool,
     matched: Option<bool>,
+    corrected: Option<bool>,
     outcome_digest: String,
     tokens: i64,
     model_calls: i64,
@@ -104,6 +105,7 @@ fn sample(conn: &Connection, id: &str, slot: &str) -> Outcome<Vec<Sample>> {
         out.push(Sample {
             reviewed: event.matched.is_some(),
             matched: event.matched,
+            corrected: event.corrected,
             outcome_digest: digest(&event.outcome),
             tokens: event.input_tokens.saturating_add(event.output_tokens),
             model_calls,
@@ -160,6 +162,12 @@ fn report(conn: &Connection, user: i64, id: &str) -> Outcome<Value> {
             .iter()
             .filter(|s| s.matched == Some(true))
             .count();
+        let corrected = reviewed
+            .iter()
+            .filter(|s| s.corrected == Some(true))
+            .count();
+        let clean = reviewed.len() >= 2
+            && reviewed.iter().all(|s| s.matched == Some(true) && s.corrected != Some(true));
         let distinct: std::collections::HashSet<&str> = list
             .iter()
             .map(|s| s.outcome_digest.as_str())
@@ -184,11 +192,7 @@ fn report(conn: &Connection, user: i64, id: &str) -> Outcome<Value> {
             }
             None => (calls, 0, 0),
         };
-        let provable = reviewed.len() >= 2
-            && distinct.len() == 1
-            && tokens == 0
-            && calls == 0
-            && rule.is_none();
+        let provable = clean && distinct.len() == 1 && tokens == 0 && calls == 0 && rule.is_none();
         coverage.push(json!({
             "repo": repo,
             "kind": kind,
@@ -196,11 +200,12 @@ fn report(conn: &Connection, user: i64, id: &str) -> Outcome<Value> {
             "reviewed": reviewed.len(),
             "matched": matched,
             "misses": reviewed.len() - matched,
+            "corrected": corrected,
             "unreviewed": list.len() - reviewed.len(),
             "outcomes": distinct.len(),
             "modelCalls": calls,
             "tokens": tokens,
-            "basis": "observed",
+            "basis": if reviewed.is_empty() { "not observed" } else { "observed" },
             "provable": provable,
             "rule": rule.map(|(version, created, sample, outcome_digest)| json!({
                 "version": version,
@@ -267,7 +272,10 @@ fn freeze_rule(
         list.iter().map(|s| s.outcome_digest.as_str()).collect();
     let tokens: i64 = list.iter().map(|s| s.tokens).sum();
     let calls: i64 = list.iter().map(|s| s.model_calls).sum();
-    if reviewed.len() < 2 || outcomes.len() != 1 || tokens != 0 || calls != 0 {
+    let clean = reviewed
+        .iter()
+        .all(|s| s.matched == Some(true) && s.corrected != Some(true));
+    if reviewed.len() < 2 || !clean || outcomes.len() != 1 || tokens != 0 || calls != 0 {
         return Err(Error::conflict(
             "The sample does not prove this step can run without a model.",
         ));
@@ -449,6 +457,12 @@ mod tests {
         assert!(freeze_rule(&db, 1, id, 104, Freeze { repo: "acme/web".into(), kind: "check".into() }).is_err());
         append(&db, 1, id, 105, event("github:acme/web:pr-3", "Approved", Some(true), 20)).unwrap();
         tag(&db, id, "github:acme/web:pr-3", "triage");
+        append(&db, 1, id, 106, event("github:acme/web:pr-4", "Same wrong answer", Some(false), 0)).unwrap();
+        tag(&db, id, "github:acme/web:pr-4", "diff");
+        append(&db, 1, id, 107, event("github:acme/web:pr-5", "Same wrong answer", Some(false), 0)).unwrap();
+        tag(&db, id, "github:acme/web:pr-5", "diff");
+        append(&db, 1, id, 108, event("github:acme/web:pr-6", "Unreviewed", None, 0)).unwrap();
+        tag(&db, id, "github:acme/web:pr-6", "quota");
         let view = report(&db, 1, id).unwrap();
         let triage = view["coverage"]
             .as_array()
@@ -458,18 +472,26 @@ mod tests {
             .unwrap();
         assert_eq!(triage["observed"], 1);
         assert_eq!(triage["provable"], false);
-        let unseen = view["coverage"]
+        let diff = view["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["kind"] == "diff")
+            .unwrap();
+        assert_eq!(diff["provable"], false, "a step the stand-in got wrong is not frozen");
+        assert!(
+            freeze_rule(&db, 1, id, 109, Freeze { repo: "acme/web".into(), kind: "diff".into() })
+                .is_err()
+        );
+        let unreviewed = view["coverage"]
             .as_array()
             .unwrap()
             .iter()
             .find(|r| r["kind"] == "quota")
             .unwrap();
-        assert_eq!(unseen["observed"], 0);
-        assert_eq!(unseen["basis"], "not observed");
-        assert_eq_unseen(unseen);
-    }
-    fn assert_eq_unseen(row: &Value) {
-        assert_eq!(row["reviewed"], 0);
-        assert_eq!(row["rule"], Value::Null);
+        assert_eq!(unreviewed["observed"], 1);
+        assert_eq!(unreviewed["reviewed"], 0);
+        assert_eq!(unreviewed["basis"], "not observed");
+        assert_eq!(unreviewed["provable"], false);
     }
 }

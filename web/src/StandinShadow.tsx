@@ -17,6 +17,7 @@ type Row = {
   reviewed: number;
   matched: number;
   misses: number;
+  corrected: number;
   unreviewed: number;
   outcomes: number;
   modelCalls: number;
@@ -101,7 +102,7 @@ export default function StandinShadow({
               </strong>
               <p>
                 {r.observed} observed · {r.reviewed} reviewed · {r.matched}{" "}
-                matched · {r.misses} missed · {r.outcomes} distinct{" "}
+                matched · {r.misses} missed · {r.corrected} corrected · {r.outcomes} distinct{" "}
                 {r.outcomes === 1 ? "outcome" : "outcomes"} · {r.modelCalls}{" "}
                 model {r.modelCalls === 1 ? "call" : "calls"}
                 {r.basis === "not observed"
@@ -131,8 +132,8 @@ export default function StandinShadow({
                 </button>
               ) : r.basis === "observed" ? (
                 <p className="si-caption">
-                  Not frozen. Needs at least two reviewed runs with one
-                  identical outcome and zero model calls and tokens.
+                  Not frozen. Needs at least two reviewed runs, all matched and
+                  not corrected, with one identical outcome and zero model calls and tokens.
                 </p>
               ) : null}
             </div>
