@@ -88,6 +88,7 @@ const ResultsReport = lazy(() => import("./ResultsReport"));
 const ResultsSearch = lazy(() => import("./ResultsSearch"));
 const Recurring = lazy(() => import("./Recurring"));
 const Nexus = lazy(() => import("./Nexus"));
+const Evidence = lazy(() => import("./Evidence"));
 const Loading = ({ label = "Opening…" }: { label?: string }) => (
   <p className="studio-note" role="status">
     {label}
@@ -613,6 +614,8 @@ function Workspace({
         ? "Connections"
         : page === "nexus"
           ? "Nexus"
+          : page === "evidence" && extra?.runtime !== "aws"
+            ? "Evidence"
           : page === "new"
           ? "Guided workflows"
           : report
@@ -678,6 +681,15 @@ function Workspace({
             <Sparkles />
             Nexus
           </button>
+          {extra?.runtime !== "aws" && (
+            <button
+              className={page === "evidence" ? "active" : ""}
+              onClick={() => go("evidence")}
+            >
+              <ScanLine />
+              Evidence
+            </button>
+          )}
           <button
             onClick={() => {
               toggle(false);
@@ -1160,6 +1172,8 @@ function Workspace({
                 <ArrowRight size={16} />
               </button>
             </section>
+          ) : page === "evidence" && extra && extra.runtime !== "aws" ? (
+            <Evidence apps={extra.apps} />
           ) : page === "nexus" ? (
             <Nexus />
           ) : (
