@@ -107,11 +107,17 @@ pub async fn plan(
         return Err(Error::bad("Choose fewer fields for planning."));
     }
     let nexus = engine::reserve()?;
-    let client = Client::builder()
+    let client = match Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|_| Error::internal())?;
+    {
+        Ok(client) => client,
+        Err(_) => {
+            engine::refund();
+            return Err(Error::internal());
+        }
+    };
     let (interaction, validation) = tokio::join!(
         adviser(&client, CLAUDE, &prompt),
         adviser(&client, OPENAI, &prompt)
@@ -124,7 +130,10 @@ pub async fn plan(
     .into_iter()
     .flatten()
     {
-        crate::receipts::record(&db, user, receipt).await?;
+        if let Err(error) = crate::receipts::record(&db, user, receipt).await {
+            engine::refund();
+            return Err(error);
+        }
     }
     let interaction = interaction.map(|(text, _)| text);
     let validation = validation.map(|(text, _)| text);

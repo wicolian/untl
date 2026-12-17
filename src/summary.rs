@@ -207,11 +207,17 @@ pub(crate) async fn complete(
     brief: &str,
     unavailable: &'static str,
 ) -> Outcome<(String, Value, u64)> {
-    let client = Client::builder()
+    let client = match Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(25))
         .build()
-        .map_err(|_| Error::internal())?;
+    {
+        Ok(client) => client,
+        Err(_) => {
+            engine::refund();
+            return Err(Error::internal());
+        }
+    };
     let started = std::time::Instant::now();
     let body = json!({
         "model": "auto",
