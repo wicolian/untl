@@ -255,6 +255,10 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
     let id = ident.clone();
     let saved=db.transact(move|conn,_|{
       let mut snap=json!({"data":launch["data"].take(),"links":launch["links"].take()});
+      let reuse_selection: Vec<Value> = input.selection.iter()
+          .map(|s| json!({"id":s.id,"fields":s.fields}))
+          .collect();
+      snap["reuse"] = json!({"selection":reuse_selection});
       if let Some(proof)=evidence{snap["verification"]=proof;}
       let mut initial=json!({});
       if let Some(plan)=access_plan {
@@ -326,6 +330,9 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         }
         if snapshot["questions"].is_array() {
             value["questions"] = snapshot["questions"].take();
+        }
+        if snapshot["reuse"].is_object() {
+            value["reuse"] = snapshot["reuse"].take();
         }
         if snapshot["accessPlan"].is_object() {
             value["accessPlan"] = snapshot["accessPlan"].take();

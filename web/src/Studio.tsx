@@ -82,6 +82,8 @@ import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
 import { oversizedTables } from "./report";
+import RunAgainNote from "./RunAgainNote";
+import { reusePlan, reuseSelection } from "./reuse";
 import type {
   AppRun,
   AppSummary,
@@ -578,7 +580,7 @@ type Props = {
   sales?: boolean;
   followUp?: boolean;
   reuse?: AppRun;
-  again?: boolean;
+  again?: AppRun;
   launch: (app: AppRun) => void;
   owner?: string;
 };
@@ -629,15 +631,16 @@ export function Studio({
   launch,
   owner,
 }: Props) {
-  const reusedDraft: Sketch | null = reuse
-    ? {
-        title: reuse.title,
-        html: reuse.html,
-        server: reuse.server ?? "",
-        model: "Saved skill",
-        tokens: 0,
-      }
-    : null;
+  const reusedDraft: Sketch | null =
+    (reuse ?? again)
+      ? {
+          title: (reuse ?? again)!.title,
+          html: (reuse ?? again)!.html,
+          server: (reuse ?? again)!.server ?? "",
+          model: reuse ? "Saved skill" : "Reused app",
+          tokens: 0,
+        }
+      : null;
   const [prompt, write] = useState(initialPrompt),
     [revision, edit] = useState("");
   const [draft, update] = useState<Sketch | null>(() => reusedDraft);
@@ -689,9 +692,11 @@ export function Studio({
       ),
     );
   }
-  const [selection, select] = useState<Selection[]>(
-    seed ? [{ id: seed, fields: [] }] : [],
-  );
+  const [selection, select] = useState<Selection[]>(() => {
+    if (seed) return [{ id: seed, fields: [] }];
+    if (again) return reuseSelection(again, context.datasets);
+    return [];
+  });
   const [pending, pick] = useState(selection);
   const [modal, open] = useState<
     "scope" | "publish" | "source" | "layout" | "stock" | null
@@ -699,8 +704,29 @@ export function Studio({
   const [error, fail] = useState(""),
     [limit, setLimit] = useState(""),
     [busy, work] = useState("");
-  const [deadline, until] = useState(local(Date.now() + 86400000));
+  const [deadline, until] = useState(() =>
+    local(
+      Date.now() +
+        (again
+          ? Math.min(
+              365 * 86400000,
+              Math.max(3600000, again.deadline - again.createdAt),
+            )
+          : 86400000),
+    ),
+  );
   const [frame, reset] = useState(0);
+  useEffect(() => {
+    if (!again) return;
+    try {
+      acceptSnapshot(preview(context, selection), selection);
+    } catch {
+      /* keep the preview empty when the saved data cannot be matched */
+    }
+    reset((x) => x + 1);
+    // Only the first open of a reused app fills the preview.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [code, setCode] = useState("");
   const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
@@ -921,10 +947,9 @@ export function Studio({
     clearFault();
     update(s);
     setDraftVersions((prev) =>
-      [
-        ...prev,
-        { id: newVersionId(), sketch: s, label, at: Date.now() },
-      ].slice(-MAX_VERSIONS),
+      [...prev, { id: newVersionId(), sketch: s, label, at: Date.now() }].slice(
+        -MAX_VERSIONS,
+      ),
     );
     setViewing(null);
     reset((x) => x + 1);
@@ -1056,9 +1081,7 @@ export function Studio({
       start(
         {
           ...response,
-          ...(draft?.agentDraftId
-            ? { agentDraftId: draft.agentDraftId }
-            : {}),
+          ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
           server: checkServer(response.server ?? draft?.server ?? ""),
         },
         versionLabel,
@@ -1101,12 +1124,16 @@ export function Studio({
       work("");
     }
   }
+  const againPlan = useMemo(() => (again ? reusePlan(again) : null), [again]);
+  const noAccessLeft = !!againPlan && againPlan.assignments.length === 0;
   const [access, setAccess] = useState<{
     plan: AccessPlan | null;
     valid: boolean;
-  }>({ plan: null, valid: true });
-  const [embedHost, setEmbedHost] = useState("");
-  const [site, setSite] = useState(false);
+  }>(() => ({ plan: againPlan, valid: true }));
+  const [embedHost, setEmbedHost] = useState(() => again?.embedOrigin ?? "");
+  const [site, setSite] = useState(
+    () => !!againPlan && again?.customDomain === true,
+  );
   const [allowPublic, confirmPublic] = useState(false);
   const editAccess = useCallback((plan: AccessPlan | null, valid: boolean) => {
     setAccess({ plan, valid });
@@ -1251,8 +1278,7 @@ export function Studio({
     }
   }
   const latestVersion = draftVersions.length - 1;
-  const viewingOlder =
-    viewing !== null && viewing < latestVersion && !!draft;
+  const viewingOlder = viewing !== null && viewing < latestVersion && !!draft;
   const shown: Sketch = viewingOlder
     ? (draftVersions[viewing]?.sketch ?? draft!)
     : draft!;
@@ -1697,6 +1723,10 @@ export function Studio({
               onClick={() => {
                 fail("");
                 try {
+                  if (againPlan && !launchSelection.length)
+                    throw Error(
+                      "The assigned data for this app is missing from this workspace. Attach data again before launching.",
+                    );
                   if (stock) {
                     if (context.runtime !== "aws")
                       throw Error(
@@ -1723,7 +1753,7 @@ export function Studio({
                   fail((e as Error).message);
                   return;
                 }
-                editAccess(null, true);
+                if (!again) editAccess(null, true);
                 confirmPublic(false);
                 open("publish");
               }}
@@ -1751,6 +1781,21 @@ export function Studio({
                 : `${shown.model} · ${plural(shown.tokens, "token")}`}
             </span>
           </div>
+          {again && <RunAgainNote app={again} datasets={context.datasets} />}
+          {againPlan && !launchSelection.length && (
+            <p className="studio-warning">
+              The assigned data for this app is missing from this workspace.
+              Attach data again before launching.
+            </p>
+          )}
+          {noAccessLeft &&
+            access.plan !== null &&
+            (!access.valid || access.plan.assignments.length === 0) && (
+              <p className="studio-warning">
+                Nobody from last time still has access. Choose people before
+                launching.
+              </p>
+            )}
           {draftVersions.length > 1 ? (
             <VersionPanel
               versions={draftVersions}
@@ -1826,168 +1871,168 @@ export function Studio({
               </small>
             </div>
           ) : (
-          <div className="studio-revise">
-            <div className="studio-controls">
-              {before && (
-                <button
-                  className="u-link"
-                  disabled={!!busy}
-                  onClick={() => {
-                    reuseUntouched.current = false;
-                    if (draftVersions.length >= 2) {
-                      update(draftVersions[draftVersions.length - 2].sketch);
-                      setDraftVersions((list) => list.slice(0, -1));
-                      setViewing(null);
-                      remember(null);
-                    } else if (before) {
-                      update(before);
-                      remember(null);
-                    }
-                    clearFault();
-                    reset((s) => s + 1);
-                    setDone(null);
-                    setCancelled("");
-                  }}
-                >
-                  Undo change
-                </button>
-              )}
-              {stock ? (
-                <button className="studio-tool" onClick={() => open("stock")}>
-                  Map inventory
-                </button>
-              ) : (
-                scopeBtn
-              )}
-              {!stock && providerBtn}
-              {layout && (
-                <label className="rg-theme">
-                  Theme
-                  <select
-                    value={layout.theme}
-                    aria-label="App theme"
-                    onChange={(e) => {
-                      const next = parseSpec({
-                        ...layout,
-                        theme: e.target.value,
-                      });
-                      start(
-                        {
-                          ...draft,
-                          html: packSpec(next),
-                          model: "Local edit",
-                          tokens: 0,
-                        },
-                        "Theme change",
-                      );
-                    }}
-                  >
-                    <option value="forest">Forest</option>
-                    <option value="ink">Ink</option>
-                    <option value="cobalt">Cobalt</option>
-                  </select>
-                </label>
-              )}
-              <SaveSkill app={draft} refresh={refresh} />
-            </div>
-            {stock ? (
-              <small>
-                This count uses the built-in rules. Reviewers see only assigned
-                items. Use Map inventory to change the data.
-              </small>
-            ) : (
-              <>
-                {" "}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void build();
-                  }}
-                >
-                  <input
-                    aria-label="Request changes"
-                    placeholder="Ask for a change…"
-                    maxLength={4000}
-                    value={revision}
-                    onChange={(e) => {
-                      edit(e.target.value);
+            <div className="studio-revise">
+              <div className="studio-controls">
+                {before && (
+                  <button
+                    className="u-link"
+                    disabled={!!busy}
+                    onClick={() => {
+                      reuseUntouched.current = false;
+                      if (draftVersions.length >= 2) {
+                        update(draftVersions[draftVersions.length - 2].sketch);
+                        setDraftVersions((list) => list.slice(0, -1));
+                        setViewing(null);
+                        remember(null);
+                      } else if (before) {
+                        update(before);
+                        remember(null);
+                      }
+                      clearFault();
+                      reset((s) => s + 1);
+                      setDone(null);
                       setCancelled("");
                     }}
-                    disabled={!!busy && !buildRun}
-                  />
-                  <button
-                    className="u-primary"
-                    disabled={!revision.trim() || !!busy}
                   >
-                    {busy || "Revise"}
+                    Undo change
                   </button>
-                </form>
-                {context.enabled && (
-                  <div
-                    className="studio-translate"
-                    ref={translateRef}
-                    onKeyDown={moveTranslate}
-                  >
-                    <button
-                      ref={translateBtn}
-                      type="button"
-                      className="studio-tool"
-                      aria-haspopup="menu"
-                      aria-expanded={translating}
-                      disabled={!!busy}
-                      onClick={() => {
-                        const opening = !translating;
-                        translateMenu(opening);
-                        if (opening)
-                          window.requestAnimationFrame(() =>
-                            translateRef.current
-                              ?.querySelector<HTMLButtonElement>(
-                                '[role="menuitem"]:not(:disabled)',
-                              )
-                              ?.focus(),
-                          );
+                )}
+                {stock ? (
+                  <button className="studio-tool" onClick={() => open("stock")}>
+                    Map inventory
+                  </button>
+                ) : (
+                  scopeBtn
+                )}
+                {!stock && providerBtn}
+                {layout && (
+                  <label className="rg-theme">
+                    Theme
+                    <select
+                      value={layout.theme}
+                      aria-label="App theme"
+                      onChange={(e) => {
+                        const next = parseSpec({
+                          ...layout,
+                          theme: e.target.value,
+                        });
+                        start(
+                          {
+                            ...draft,
+                            html: packSpec(next),
+                            model: "Local edit",
+                            tokens: 0,
+                          },
+                          "Theme change",
+                        );
                       }}
                     >
-                      <Languages size={15} />
-                      Translate
-                      <ChevronDown size={13} />
-                    </button>
-                    {translating && (
-                      <div
-                        className="studio-translate-menu"
-                        role="menu"
-                        aria-label="Translate to"
-                      >
-                        {translateLanguages.map((language) => (
-                          <button
-                            key={language}
-                            type="button"
-                            role="menuitem"
-                            disabled={!!busy}
-                            onClick={() => {
-                              translateMenu(false);
-                              translateReturn.current = true;
-                              void build(false, {
-                                text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
-                                nexus: true,
-                                label: `Translating to ${language}`,
-                              });
-                            }}
-                          >
-                            {language}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                      <option value="forest">Forest</option>
+                      <option value="ink">Ink</option>
+                      <option value="cobalt">Cobalt</option>
+                    </select>
+                  </label>
                 )}
+                <SaveSkill app={draft} refresh={refresh} />
+              </div>
+              {stock ? (
                 <small>
-                  Revisions send the current code, schema and your change
-                  request to the selected provider.
+                  This count uses the built-in rules. Reviewers see only
+                  assigned items. Use Map inventory to change the data.
                 </small>
-              </>
-            )}
-          </div>
+              ) : (
+                <>
+                  {" "}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void build();
+                    }}
+                  >
+                    <input
+                      aria-label="Request changes"
+                      placeholder="Ask for a change…"
+                      maxLength={4000}
+                      value={revision}
+                      onChange={(e) => {
+                        edit(e.target.value);
+                        setCancelled("");
+                      }}
+                      disabled={!!busy && !buildRun}
+                    />
+                    <button
+                      className="u-primary"
+                      disabled={!revision.trim() || !!busy}
+                    >
+                      {busy || "Revise"}
+                    </button>
+                  </form>
+                  {context.enabled && (
+                    <div
+                      className="studio-translate"
+                      ref={translateRef}
+                      onKeyDown={moveTranslate}
+                    >
+                      <button
+                        ref={translateBtn}
+                        type="button"
+                        className="studio-tool"
+                        aria-haspopup="menu"
+                        aria-expanded={translating}
+                        disabled={!!busy}
+                        onClick={() => {
+                          const opening = !translating;
+                          translateMenu(opening);
+                          if (opening)
+                            window.requestAnimationFrame(() =>
+                              translateRef.current
+                                ?.querySelector<HTMLButtonElement>(
+                                  '[role="menuitem"]:not(:disabled)',
+                                )
+                                ?.focus(),
+                            );
+                        }}
+                      >
+                        <Languages size={15} />
+                        Translate
+                        <ChevronDown size={13} />
+                      </button>
+                      {translating && (
+                        <div
+                          className="studio-translate-menu"
+                          role="menu"
+                          aria-label="Translate to"
+                        >
+                          {translateLanguages.map((language) => (
+                            <button
+                              key={language}
+                              type="button"
+                              role="menuitem"
+                              disabled={!!busy}
+                              onClick={() => {
+                                translateMenu(false);
+                                translateReturn.current = true;
+                                void build(false, {
+                                  text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
+                                  nexus: true,
+                                  label: `Translating to ${language}`,
+                                });
+                              }}
+                            >
+                              {language}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <small>
+                    Revisions send the current code, schema and your change
+                    request to the selected provider.
+                  </small>
+                </>
+              )}
+            </div>
           )}
         </>
       )}
@@ -2058,9 +2103,18 @@ export function Studio({
               context={context}
               selection={launchSelection}
               deadline={+new Date(deadline)}
+              initial={access.plan ?? undefined}
               onChange={editAccess}
             />
           )}
+          {noAccessLeft &&
+            access.plan !== null &&
+            (!access.valid || access.plan.assignments.length === 0) && (
+              <p className="studio-warning">
+                Nobody from last time still has access. Choose people before
+                launching.
+              </p>
+            )}
           {hasData && access.plan && location.hostname !== "demo.untl.fyi" && (
             <>
               <div
@@ -2473,6 +2527,7 @@ type RunProps = {
   nexusEnabled?: boolean;
   onAddKey?: () => void;
   reuse?: (app: AppRun) => void;
+  again?: (app: AppRun) => void;
   onUse?: (id: string, again?: boolean) => void;
 };
 export function CustomApp({
@@ -2485,6 +2540,7 @@ export function CustomApp({
   nexusEnabled = false,
   onAddKey,
   reuse,
+  again,
   onUse,
 }: RunProps) {
   const [sheets, showSheets] = useState(false),
@@ -2988,7 +3044,10 @@ export function CustomApp({
                 {app.questions && app.questions.length > 0 && (
                   <div className="studio-ask-answers">
                     {app.questions.map((item, i) => (
-                      <div className="studio-summary-text" key={item.at + "-" + i}>
+                      <div
+                        className="studio-summary-text"
+                        key={item.at + "-" + i}
+                      >
                         <strong>{item.question}</strong>
                         <p>{item.answer}</p>
                         {item.capped && (
@@ -3068,6 +3127,12 @@ export function CustomApp({
               <button className="studio-tool" onClick={() => showSheets(true)}>
                 <ExternalLink />
                 Send to Sheets
+              </button>
+            )}
+            {finished && (
+              <button className="studio-tool" onClick={() => again?.(app)}>
+                <RefreshCw />
+                Run again
               </button>
             )}
             <button className="studio-tool" onClick={() => reuse?.(app)}>
