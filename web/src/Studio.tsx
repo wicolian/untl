@@ -732,6 +732,8 @@ export function Studio({
   const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
   const [removingDraft, setRemovingDraft] = useState("");
+  const [removingBusy, setRemovingBusy] = useState(false);
+  const removingLock = useRef(false);
   const [outdated, setOutdated] = useState(false);
   const [translating, translateMenu] = useState(false);
   const translateRef = useRef<HTMLDivElement>(null);
@@ -1480,7 +1482,11 @@ export function Studio({
                     <>
                       <button
                         className="u-link"
+                        disabled={removingBusy}
                         onClick={async () => {
+                          if (removingLock.current) return;
+                          removingLock.current = true;
+                          setRemovingBusy(true);
                           try {
                             await api(
                               "/api/agent-drafts/" + d.id + "/remove",
@@ -1490,12 +1496,18 @@ export function Studio({
                             await refresh();
                           } catch (e) {
                             fail((e as Error).message);
+                          } finally {
+                            removingLock.current = false;
+                            setRemovingBusy(false);
                           }
                         }}
                       >
                         Remove draft
                       </button>
-                      <button onClick={() => setRemovingDraft("")}>
+                      <button
+                        onClick={() => setRemovingDraft("")}
+                        disabled={removingBusy}
+                      >
                         Cancel
                       </button>
                     </>
@@ -1619,19 +1631,31 @@ export function Studio({
                     <>
                       <button
                         className="u-link"
+                        disabled={removingBusy}
                         onClick={async () => {
+                          if (removingLock.current) return;
+                          removingLock.current = true;
+                          setRemovingBusy(true);
                           try {
                             await api("/api/skills/" + s.id + "/remove", {});
                             remove("");
                             await refresh();
                           } catch (e) {
                             fail((e as Error).message);
+                          } finally {
+                            removingLock.current = false;
+                            setRemovingBusy(false);
                           }
                         }}
                       >
                         Remove skill
                       </button>
-                      <button onClick={() => remove("")}>Cancel</button>
+                      <button
+                        onClick={() => remove("")}
+                        disabled={removingBusy}
+                      >
+                        Cancel
+                      </button>
                     </>
                   ) : (
                     <button
@@ -2662,6 +2686,7 @@ export function CustomApp({
     request,
   ]);
   async function summarize() {
+    if (summarizing) return;
     setSummaryError("");
     setSummaryLimit("");
     if (!nexusEnabled) {
@@ -2689,7 +2714,7 @@ export function CustomApp({
   }
   async function askQuestion() {
     const q = question.trim();
-    if (!q) return;
+    if (!q || asking) return;
     setAskError("");
     setAskLimit("");
     if (!nexusEnabled) {
