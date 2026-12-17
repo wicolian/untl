@@ -267,6 +267,7 @@ function Workspace({
     key: number;
     seed?: string;
     reuse?: AppRun;
+    again?: AppRun;
     sales?: boolean;
     followUp?: boolean;
   }>({ key: 0 });
@@ -288,12 +289,14 @@ function Workspace({
     reuse?: AppRun,
     sales = false,
     followUp = false,
+    again?: AppRun,
   ) {
     if (!seed) preserve("");
     changeSession((prev) => ({
       key: prev.key + 1,
       seed,
       reuse,
+      again,
       sales,
       followUp,
     }));
@@ -839,6 +842,7 @@ function Workspace({
                 followUp={session.followUp}
                 sales={session.sales}
                 reuse={session.reuse}
+                again={session.again}
                 config={config}
                 configure={() => showSettings(true)}
                 initialPrompt={storedPrompt}
@@ -883,6 +887,7 @@ function Workspace({
               nexusEnabled={!!extra?.enabled}
               onAddKey={() => showSettings(true)}
               reuse={(app) => studio(undefined, app)}
+              again={(app) => studio(undefined, undefined, false, false, app)}
               onUse={(id, again) => studio(id, undefined, false, again)}
             />
           ) : room ? (
