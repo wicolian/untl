@@ -14,6 +14,7 @@ import { api, ApiError } from "./api";
 import {
   AppFileError,
   MAX_MESSAGE,
+  pageTheme,
   parseAppFile,
   writeAppFile,
   type AppFile,
@@ -44,15 +45,6 @@ type Props = {
   onApply?: (parsed: AppFile, message: string) => void;
   onReleased?: () => void | Promise<void>;
   onClose: () => void;
-};
-
-const DEFAULT_THEME: Theme = {
-  accent: "#1c5a43",
-  background: "#ffffff",
-  surface: "#ffffff",
-  text: "#1b1a17",
-  radius: 12,
-  font: "system",
 };
 
 function when(at: number) {
@@ -143,7 +135,7 @@ export default function CodeView({
     title: string;
     lines: DiffLine[];
   } | null>(null);
-  const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
+  const [theme, setTheme] = useState<Theme>(() => pageTheme(initialFile).theme);
   const fileInput = useRef<HTMLInputElement>(null);
   const gutter = useRef<HTMLPreElement>(null);
 
@@ -184,7 +176,7 @@ export default function CodeView({
   }, [text, parsed.ok]);
 
   useEffect(() => {
-    if (parsed.ok) setTheme(parsed.value.theme ?? DEFAULT_THEME);
+    if (parsed.ok) setTheme(parsed.value.theme ?? pageTheme(parsed.value.html).theme);
   }, [parsed.ok ? JSON.stringify(parsed.value.theme) : "bad"]);
 
   const loadVersions = useCallback(
@@ -457,7 +449,7 @@ export default function CodeView({
         <div className="code-title">
           <FileCode2 size={16} />
           <strong>{title}</strong>
-          <span className="code-file">{slug(title)}.untl.html</span>
+          <span className="code-file code-wide">{slug(title)}.untl.html</span>
           {project && (
             <span className="code-file">
               {versions.length} {versions.length === 1 ? "version" : "versions"}
@@ -575,11 +567,12 @@ export default function CodeView({
 
       {panel === "theme" && (
         <div className="code-panel code-theme">
-          <h3>Theme</h3>
-          <p className="studio-note">
-            Changes only the settings block. The page uses these as CSS
-            variables.
-          </p>
+          {parsed.ok && !pageTheme(parsed.value.html).used && (
+            <p className="studio-note">
+              This page sets its own colours. Ask for a change such as “Use the
+              app theme” and these controls will work.
+            </p>
+          )}
           <div className="code-theme-grid">
             {(
               [
@@ -632,35 +625,14 @@ export default function CodeView({
                 <option value="rounded">Rounded</option>
               </select>
             </label>
-          </div>
-          <div className="code-theme-preview">
-            <span
-              style={{
-                background: theme.accent,
-                borderRadius: theme.radius,
-                color: theme.background,
-              }}
+            <button
+              className="u-primary"
+              disabled={!!busy || !parsed.ok}
+              onClick={() => void saveVersion(text, "Theme edit")}
             >
-              Button
-            </span>
-            <span
-              style={{
-                background: theme.surface,
-                color: theme.text,
-                borderRadius: theme.radius,
-                border: "1px solid " + theme.text + "22",
-              }}
-            >
-              Card
-            </span>
+              Save theme
+            </button>
           </div>
-          <button
-            className="u-primary"
-            disabled={!!busy || !parsed.ok}
-            onClick={() => void saveVersion(text, "Theme edit")}
-          >
-            Save theme
-          </button>
         </div>
       )}
 

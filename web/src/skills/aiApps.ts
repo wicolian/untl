@@ -5,14 +5,10 @@ import {
 } from "lucide-react";
 import type { StepDef } from "../liveTypes";
 
-function stepsTag(steps: StepDef[]) {
-  return `<script type="application/json" id="untl-steps">${JSON.stringify(steps).replace(/</g, "\\u003c")}</script>`;
-}
-
 const baseCss = `
-:root{--bg:#f6f5f2;--panel:#fff;--ink:#1b1a17;--muted:#65625a;--line:#dfdcd3;--accent:#1c5a43;--accent-ink:#144434;--soft:#e8f1ec;--warn-bg:#fdf3e4;--warn-ink:#8a4b12;--danger:#9d2f26;--chip:#f0eee8}
+:root{--bg:var(--untl-background,#f6f5f2);--panel:var(--untl-surface,#ffffff);--ink:var(--untl-text,#1b1a17);--accent:var(--untl-accent,#1c5a43);--radius:var(--untl-radius,12px);--font:var(--untl-font,ui-sans-serif,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif);--muted:color-mix(in srgb,var(--ink) 66%,var(--bg));--line:color-mix(in srgb,var(--ink) 11%,var(--bg));--accent-ink:color-mix(in srgb,var(--accent) 76%,var(--ink));--soft:color-mix(in srgb,var(--accent) 10%,var(--panel));--warn-bg:#fdf3e4;--warn-ink:#8a4b12;--danger:#9d2f26;--chip:color-mix(in srgb,var(--ink) 4%,var(--bg))}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 ui-sans-serif,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font)}
 body{padding-bottom:40px}
 button,input,select,textarea{font:inherit;color:inherit}
 .wrap{max-width:1180px;margin:0 auto;padding:20px}
@@ -20,21 +16,21 @@ header.top{display:flex;align-items:flex-start;justify-content:space-between;gap
 h1{font-size:22px;line-height:1.2;margin:0;letter-spacing:-0.02em}
 .sub{color:var(--muted);margin:4px 0 0}
 .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);white-space:nowrap}
-.badge.ai{background:var(--soft);border-color:#cfe0d6;color:var(--accent-ink)}
-.badge.human{background:#fff;border-color:#bcd3c5;color:var(--accent-ink)}
+.badge.ai{background:var(--soft);border-color:color-mix(in srgb,var(--accent) 22%,var(--panel));color:var(--accent-ink)}
+.badge.human{background:var(--panel);border-color:color-mix(in srgb,var(--accent) 30%,var(--panel));color:var(--accent-ink)}
 .badge.warn{background:var(--warn-bg);border-color:#efd6b3;color:var(--warn-ink)}
-.badge.best{background:#144434;color:#fff;border-color:#144434}
+.badge.best{background:var(--accent-ink);color:#fff;border-color:var(--accent-ink)}
 .badge.err{background:#fbeceb;border-color:#e8c6c2;color:var(--danger)}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .row.between{justify-content:space-between}
 .grow{flex:1 1 160px;min-width:0}
 label.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);min-width:0}
-input[type=text],input[type=number],input[type=search],select,textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:#fff;color:var(--ink)}
+input[type=text],input[type=number],input[type=search],select,textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:var(--panel);color:var(--ink)}
 textarea{resize:vertical;min-height:60px}
 input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-button{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 11px;font-weight:500}
-button:hover{background:#f4f2ec}
+button{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:min(8px,var(--radius));padding:7px 11px;font-weight:500}
+button:hover{background:var(--chip)}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.primary:hover{background:var(--accent-ink)}
 button.danger{color:var(--danger);border-color:#e3c3bf}
@@ -47,9 +43,9 @@ button:disabled{opacity:.55;cursor:default}
 .section-title{font-size:13px;font-weight:600;margin:0 0 8px;letter-spacing:.01em}
 .grid{display:grid;gap:10px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 10px;font-size:12px}
 .chip b{font-weight:600}
-.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 16px;text-align:center;color:var(--muted);background:#fff}
+.empty{border:1px dashed var(--line);border-radius:var(--radius);padding:28px 16px;text-align:center;color:var(--muted);background:var(--panel)}
 details summary{cursor:pointer;font-size:12px;color:var(--accent-ink);font-weight:500;padding:2px 0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);min-width:0}
@@ -58,8 +54,8 @@ details summary{cursor:pointer;font-size:12px;color:var(--accent-ink);font-weigh
 .speak-btn{white-space:nowrap;align-self:flex-start}
 table{border-collapse:collapse;width:100%}
 th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line);font-size:13px}
-th{font-size:12px;color:var(--muted);font-weight:600;background:#faf9f6}
-.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
+th{font-size:12px;color:var(--muted);font-weight:600;background:color-mix(in srgb,var(--panel) 60%,var(--bg))}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
 @media(max-width:720px){.wrap{padding:12px}h1{font-size:19px}}
 `;
 
@@ -68,7 +64,6 @@ function page(
   css: string,
   body: string,
   script: string,
-  steps: StepDef[],
 ) {
   return `<!doctype html>
 <html lang="en">
@@ -80,7 +75,6 @@ function page(
 </head>
 <body>
 ${body}
-${stepsTag(steps)}
 <script>
 (function(){
 "use strict";
@@ -160,10 +154,10 @@ const reliefCss = `
 .toolbar{margin-top:12px}
 .filters select,.filters input{width:auto;min-width:120px}
 .board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:start}
-.col{background:#fbfaf8;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}
+.col{background:color-mix(in srgb,var(--panel) 60%,var(--bg));border:1px solid var(--line);border-radius:var(--radius);padding:10px;min-width:0}
 .col h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 8px;display:flex;justify-content:space-between}
 .col .cards{display:grid;gap:8px}
-.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;display:grid;gap:8px}
 .card p{margin:0}
 .msg{font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
 .ai-block{border-top:1px solid var(--line);padding-top:8px;display:grid;gap:6px}
@@ -599,7 +593,6 @@ export const reliefHtml = page(
 </section>
 </div>`,
   reliefScript,
-  reliefSteps,
 );
 
 export const bidSteps: StepDef[] = [
@@ -1113,7 +1106,6 @@ export const bidHtml = page(
 </section>
 </div>`,
   bidScript,
-  bidSteps,
 );
 
 export const supportSteps: StepDef[] = [
@@ -1175,7 +1167,7 @@ const supportCss = `
 .span2{grid-column:1/-1}
 .filters select,.filters input{width:auto;min-width:120px}
 .queue{display:grid;gap:10px;margin-top:10px}
-.ticket{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px}
+.ticket{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px;display:grid;gap:8px}
 .ticket-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:space-between}
 .ticket p{margin:0}
 .subject{font-weight:600;font-size:15px}
@@ -1188,8 +1180,8 @@ const supportCss = `
 .themes-grid h4{margin:0 0 4px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .themes-grid p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .csv-box{width:100%;min-height:120px;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}
-a.button{display:inline-flex;align-items:center;border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 11px;font-weight:500;color:var(--ink);text-decoration:none}
-a.button:hover{background:#f4f2ec}
+a.button{display:inline-flex;align-items:center;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:7px 11px;font-weight:500;color:var(--ink);text-decoration:none}
+a.button:hover{background:var(--chip)}
 @media(max-width:860px){.themes-grid{grid-template-columns:1fr}.ticket-grid{grid-template-columns:1fr}}
 `;
 
@@ -1669,7 +1661,6 @@ export const supportHtml = page(
 </section>
 </div>`,
   supportScript,
-  supportSteps,
 );
 
 export const aiApps = [
