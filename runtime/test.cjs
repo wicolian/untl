@@ -602,3 +602,170 @@ test('an assigned inventory job closes exactly once with one scoped recount and 
   assert.equal(partial.state.completedAt,undefined);
   assert.deepEqual(partial.state.inventory.map(r=>r.status),['pending','matched']);
 });
+
+// Live records and AI steps through the in-memory runtime store.
+const liveStep = {
+  name: 'triage', label: 'Triage', kind: 'record', auto: true,
+  instruction: 'Pick a category and write a short note.',
+  input: ['title'],
+  output: { category: ['food', 'other'], note: 'text' },
+};
+const liveAllStep = {
+  name: 'summary', label: 'Summary', kind: 'all', auto: false,
+  instruction: 'Summarize the records.', input: ['title'], output: { note: 'text' },
+};
+function liveApp(overrides = {}) {
+  return { ...app, token: '2'.repeat(64), steps: [liveStep], aiLimit: 50,
+    workspace: 'a'.repeat(64), demo: false, ...overrides };
+}
+function liveHttp(path, body, query = '') {
+  return {
+    version: '2.0', requestContext: { http: { method: body ? 'POST' : 'GET' } },
+    rawPath: path, rawQueryString: query,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  };
+}
+async function liveSetup(overrides = {}) {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const live = liveApp(overrides);
+  const deployed = await run({ op: 'deploy', app: live });
+  assert.equal(deployed.ok, true, JSON.stringify(deployed));
+  return { run, store, live, advance: time => { now = time; } };
+}
+
+test('two guests add 200 records at the same time through the runtime store and none is lost', async () => {
+  const { run, live } = await liveSetup();
+  const share = '/api/share/' + live.token + '/records';
+  const replies = await Promise.all(Array.from({ length: 200 }, (_, i) =>
+    run(liveHttp(share, { fields: { title: 'item ' + i } }))));
+  assert.equal(replies.filter(r => r.statusCode === 200).length, 200);
+  const poll = body(await run(liveHttp(share)));
+  assert.equal(poll.count, 200);
+  assert.equal(poll.limit, 2000);
+  assert.equal(Object.keys(poll.pages).length, 8);
+  const ids = new Set();
+  for (const page of Object.values(poll.pages)) {
+    for (const record of page.records) ids.add(record.id);
+  }
+  assert.equal(ids.size, 200);
+  assert.equal(poll.steps.length, 1);
+  assert.equal(poll.ai.limit, 50);
+  assert.deepEqual(poll.reports, {});
+});
+
+test('a token of app A cannot read change or run on app B through the runtime store', async () => {
+  const { run, live } = await liveSetup();
+  const other = liveApp({ id: '3'.repeat(64), token: '4'.repeat(64) });
+  assert.equal((await run({ op: 'deploy', app: other })).ok, true);
+  const shareA = '/api/share/' + live.token + '/records';
+  const shareB = '/api/share/' + other.token + '/records';
+  assert.equal((await run(liveHttp(shareB, { fields: { title: 'b1' } }))).statusCode, 200);
+  assert.equal((await run(liveHttp(shareB, { fields: { title: 'b2' } }))).statusCode, 200);
+  assert.equal((await run(liveHttp(shareA, { fields: { title: 'a1' } }))).statusCode, 200);
+  const pollA = body(await run(liveHttp(shareA)));
+  assert.equal(pollA.count, 1);
+  assert.equal(pollA.pages['0'].records[0].fields.title, 'a1');
+  // A's token cannot change B's second record: A has no r2.
+  assert.equal((await run(liveHttp(shareA + '/r2', { fields: { title: 'hacked' } }))).statusCode, 404);
+  // A's token cannot run a step on B's second record.
+  const begun = await run({ op: 'step-begin', token: live.token, step: 'triage', id: 'r2' });
+  assert.equal(begun.ok, false);
+  assert.equal(begun.status, 404);
+  const pollB = body(await run(liveHttp(shareB)));
+  assert.equal(pollB.pages['0'].records[1].fields.title, 'b2');
+});
+
+test('a browser cannot write ai id at or v in the runtime store', async () => {
+  const { run, live } = await liveSetup();
+  const share = '/api/share/' + live.token + '/records';
+  for (const extra of [
+    { ai: { triage: { status: 'done' } } }, { id: 'r99' }, { at: 1 }, { v: 99 },
+  ]) {
+    const reply = await run(liveHttp(share, { fields: { title: 'x' }, ...extra }));
+    assert.equal(reply.statusCode, 400);
+  }
+  const added = body(await run(liveHttp(share, { fields: { title: 'x' } })));
+  assert.deepEqual(added.record.ai, {});
+  const badUpdate = await run(liveHttp(share + '/r1', { fields: { title: 'y' }, ai: { triage: { status: 'done' } } }));
+  assert.equal(badUpdate.statusCode, 400);
+  const poll = body(await run(liveHttp(share)));
+  assert.deepEqual(poll.pages['0'].records[0].ai, {});
+});
+
+test('a step not in the app is refused and a closed app refuses all writes', async () => {
+  const { run, live } = await liveSetup();
+  const share = '/api/share/' + live.token + '/records';
+  assert.equal((await run(liveHttp(share, { fields: { title: 'x' } }))).statusCode, 200);
+  const unknown = await run({ op: 'step-begin', token: live.token, step: 'other', id: 'r1' });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.status, 400);
+  assert.equal((await run({ op: 'close', id: live.id })).ok, true);
+  assert.equal((await run(liveHttp(share, { fields: { title: 'y' } }))).statusCode, 410);
+  assert.equal((await run(liveHttp(share + '/r1', { fields: { title: 'y' } }))).statusCode, 410);
+  assert.equal((await run(liveHttp(share))).statusCode, 410);
+  const begun = await run({ op: 'step-begin', token: live.token, step: 'triage', id: 'r1' });
+  assert.equal(begun.ok, false);
+  assert.equal(begun.status, 410);
+});
+
+test('the app ai limit holds under ten parallel step calls in the runtime store', async () => {
+  const { run, store, live } = await liveSetup({ steps: [liveAllStep] });
+  const share = '/api/share/' + live.token + '/records';
+  assert.equal((await run(liveHttp(share, { fields: { title: 'x' } }))).statusCode, 200);
+  store.read(live.id).aiLimit = 3;
+  const results = await Promise.all(Array.from({ length: 10 }, () =>
+    run({ op: 'step-begin', token: live.token, step: 'summary' })));
+  assert.equal(results.filter(r => r.ok === true).length, 3);
+  assert.equal(results.filter(r => r.ok === false && r.status === 429).length, 7);
+  const poll = body(await run(liveHttp(share)));
+  assert.equal(poll.ai.used, 3);
+});
+
+test('step claims run once, write output or failure and refund the app count on failure', async () => {
+  const { run, live } = await liveSetup();
+  const share = '/api/share/' + live.token + '/records';
+  assert.equal((await run(liveHttp(share, { fields: { title: 'soup' } }))).statusCode, 200);
+  const begun = await run({ op: 'step-begin', token: live.token, step: 'triage', id: 'r1' });
+  assert.equal(begun.ok, true, JSON.stringify(begun));
+  const info = begun.result;
+  assert.equal(info.kind, 'record');
+  assert.equal(info.forV, 1);
+  assert.deepEqual(info.input, { title: 'soup' });
+  const double = await run({ op: 'step-begin', token: live.token, step: 'triage', id: 'r1' });
+  assert.equal(double.ok, false);
+  assert.equal(double.status, 409);
+  const failed = await run({ op: 'step-end', appId: live.id, kind: 'record', step: 'triage',
+    recordId: 'r1', mark: info.mark, ok: false, error: 'The AI reply did not match the required fields.',
+    model: 'fake', tokens: 10, ms: 5, cost: 0.001, forV: info.forV, count: 1 });
+  assert.equal(failed.ok, true, JSON.stringify(failed));
+  assert.equal(failed.result.record.ai.triage.status, 'failed');
+  assert.equal(failed.result.record.ai.triage.error, 'The AI reply did not match the required fields.');
+  let records = await run({ op: 'records', id: live.id });
+  assert.equal(records.result.ai.used, 0);
+  assert.equal(records.result.ai.failed, 1);
+  assert.equal(records.result.ai.calls, 1);
+  const again = await run({ op: 'step-begin', token: live.token, step: 'triage', id: 'r1' });
+  assert.equal(again.ok, true);
+  const done = await run({ op: 'step-end', appId: live.id, kind: 'record', step: 'triage',
+    recordId: 'r1', mark: again.result.mark, ok: true, output: { category: 'food', note: 'soup' },
+    model: 'fake', tokens: 12, ms: 6, cost: 0.002, forV: again.result.forV, count: 1 });
+  assert.equal(done.ok, true);
+  assert.equal(done.result.record.ai.triage.status, 'done');
+  assert.deepEqual(done.result.record.ai.triage.output, { category: 'food', note: 'soup' });
+  records = await run({ op: 'records', id: live.id });
+  assert.equal(records.result.ai.used, 1);
+  assert.equal(records.result.ai.calls, 2);
+  assert.equal(records.result.ai.tokens, 22);
+  assert.equal(records.result.ai.failed, 1);
+});
+
+test('an old deployment without records still opens and polls empty', async () => {
+  const { run } = await liveSetup({ steps: undefined, aiLimit: undefined, workspace: undefined, demo: undefined });
+  const poll = body(await run(liveHttp('/api/share/' + app.token + '/records')));
+  assert.deepEqual(poll, { rev: 0, count: 0, limit: 2000, more: false, pages: {},
+    steps: [], ai: { used: 0, limit: 200 }, reports: {} });
+  const view = body(await run(http('/api/share/' + app.token)));
+  assert.equal(view.title, 'Poll');
+});

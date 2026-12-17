@@ -1,9 +1,34 @@
 'use strict';
 
 // Offline only. Neither this file nor its store is included in the Lambda zip.
+const live = require('./live');
 function memoryStore() {
   const apps = new Map(), grants = new Map(), rates = new Map();
-  return {
+  const liveHeads = new Map(), livePages = new Map(), liveRates = new Map();
+  function activeApp(appId, grant, now) {
+    const current = apps.get(appId);
+    if (!current || (grant !== undefined && current.grant !== grant) ||
+        current.closedAt !== null || current.deadline <= now) {
+      throw live.fail(410, 'This app has closed.');
+    }
+    return current;
+  }
+  function headFor(appId) {
+    if (!liveHeads.has(appId)) liveHeads.set(appId, live.emptyHead());
+    return liveHeads.get(appId);
+  }
+  function pagesFor(appId) {
+    if (!livePages.has(appId)) livePages.set(appId, new Map());
+    return livePages.get(appId);
+  }
+  function liveRate(bucket, appId, limit, now, message) {
+    const window = Math.floor(now / 10000);
+    const key = bucket + ':' + appId + ':' + window;
+    const count = (liveRates.get(key)?.window === window ? liveRates.get(key).count : 0) + 1;
+    liveRates.set(key, { window, count });
+    if (count > limit) throw live.fail(429, message, 'live_rate');
+  }
+  const store = {
     create(app) {
       if (apps.has(app.id) || grants.has(app.grant)) return false;
       grants.set(app.grant, app.id);
@@ -21,6 +46,8 @@ function memoryStore() {
     purge(app) {
       if (app.closedAt === null) throw Error('Live app');
       apps.set(app.id, { ...app, state: '{}' });
+      liveHeads.delete(app.id);
+      livePages.delete(app.id);
     },
     save(app, state, now, finish=false, track=true) {
       const current = apps.get(app.id);
@@ -38,7 +65,157 @@ function memoryStore() {
       rates.set(grant, { window, count });
       return count <= 30;
     },
+    liveHead(appId) {
+      return liveHeads.get(appId) || null;
+    },
+    livePage(appId, page) {
+      return livePages.get(appId)?.get(page) || null;
+    },
+    liveAdd(app, fields, size, now) {
+      liveRate('rec', app.id, live.LIMITS.recordRate, now,
+        'Too many record changes. Wait a few seconds and try again.');
+      activeApp(app.id, app.grant, now);
+      const head = headFor(app.id);
+      if (head.seq >= live.LIMITS.records) throw live.fail(429, 'This app has reached its 2,000 record limit.', 'live_limit');
+      if (head.bytes + size > live.LIMITS.appBytes) throw live.fail(429, 'This app has reached its 3 MB record limit.', 'live_limit');
+      const seq = head.seq + 1;
+      const page = live.pageOf(seq);
+      const id = live.recordId(seq);
+      const record = { id, at: now, updated: now, v: 1, fields, ai: {} };
+      const pages = pagesFor(app.id);
+      const pageData = pages.get(page) || { records: {} };
+      pageData.records[id] = record;
+      pages.set(page, pageData);
+      head.seq = seq;
+      head.count = (head.count || 0) + 1;
+      head.rev += 1;
+      head.bytes += size;
+      head.pageRevs[page] = (head.pageRevs[page] || 0) + 1;
+      return record;
+    },
+    liveUpdate(app, id, patch, now) {
+      liveRate('rec', app.id, live.LIMITS.recordRate, now,
+        'Too many record changes. Wait a few seconds and try again.');
+      activeApp(app.id, app.grant, now);
+      const seq = live.seqOf(id);
+      if (!seq) throw live.fail(404, 'Record not found.');
+      const page = live.pageOf(seq);
+      const data = pagesFor(app.id).get(page);
+      const record = data?.records?.[id];
+      if (!record) throw live.fail(404, 'Record not found.');
+      const head = headFor(app.id);
+      const merged = live.validateFields({ ...record.fields, ...patch });
+      const delta = live.fieldBytes(merged) - live.fieldBytes(record.fields);
+      if (head.bytes + delta > live.LIMITS.appBytes) throw live.fail(429, 'This app has reached its 3 MB record limit.', 'live_limit');
+      record.fields = merged;
+      record.updated = now;
+      record.v = (record.v || 1) + 1;
+      head.rev += 1;
+      head.bytes += delta;
+      head.pageRevs[page] = (head.pageRevs[page] || 0) + 1;
+      return { ...record };
+    },
+    liveStepBegin(app, stepName, recordId, now, mark) {
+      const current = activeApp(app.id, app.grant, now);
+      const steps = live.validateSteps(current.steps || []);
+      const step = steps.find(s => s.name === stepName);
+      if (!step) throw live.fail(400, 'This step is not in the app.');
+      liveRate('step', app.id, live.LIMITS.stepRate, now,
+        'Too many AI step calls. Wait a few seconds and try again.');
+      const head = headFor(app.id);
+      const limit = current.aiLimit || live.LIMITS.aiDefault;
+      if (head.used >= limit) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
+      const base = { appId: app.id, step, steps, workspace: current.workspace || null, demo: current.demo === true };
+      if (step.kind === 'record') {
+        if (typeof recordId !== 'string' || !recordId) throw live.fail(400, 'Choose a record for this step.');
+        const seq = live.seqOf(recordId);
+        if (!seq) throw live.fail(404, 'Record not found.');
+        const page = live.pageOf(seq);
+        const record = pagesFor(app.id).get(page)?.records?.[recordId];
+        if (!record) throw live.fail(404, 'Record not found.');
+        const claimKey = stepName + ':' + recordId;
+        const claim = head.claims[claimKey];
+        if (claim && claim.u > now) throw live.fail(409, 'This step is already running on this record.');
+        head.claims[claimKey] = { u: now + live.LIMITS.claimMs, m: mark };
+        head.used += 1;
+        head.rev += 1;
+        head.pageRevs[page] = (head.pageRevs[page] || 0) + 1;
+        const forV = record.v;
+        record.ai = { ...record.ai, [stepName]: { status: 'running', forV } };
+        return { ...base, kind: 'record', input: live.stepInput(step, record.fields, record.ai),
+          forV, recordId, mark };
+      }
+      const records = store.liveRecords(app.id);
+      const reduced = live.allInput(step, records.records.map(r => ({ fields: r.fields, ai: r.ai })));
+      head.used += 1;
+      head.rev += 1;
+      return { ...base, kind: 'all', input: reduced.input, count: reduced.count, forV: null, recordId: null, mark: null };
+    },
+    liveStepEnd(op) {
+      activeApp(op.appId, undefined, op.now);
+      const head = headFor(op.appId);
+      const ok = op.ok === true;
+      const tokens = Number(op.tokens) || 0;
+      const cost = Number(op.cost) || 0;
+      const entry = ok
+        ? { status: 'done', output: op.output, model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV }
+        : { status: 'failed', error: op.error || 'The AI reply did not match the required fields.',
+            model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV };
+      let record = null;
+      if (op.kind === 'record') {
+        const seq = live.seqOf(op.recordId);
+        if (!seq) throw live.fail(400, 'Record not found.');
+        const page = live.pageOf(seq);
+        const claimKey = op.step + ':' + op.recordId;
+        const claim = head.claims[claimKey];
+        if (!claim || claim.m !== op.mark) throw live.fail(409, 'This step is no longer running.');
+        record = pagesFor(op.appId).get(page)?.records?.[op.recordId];
+        if (!record) throw live.fail(409, 'This step is no longer running.');
+        delete head.claims[claimKey];
+        record.ai = { ...record.ai, [op.step]: entry };
+        head.rev += 1;
+        head.pageRevs[page] = (head.pageRevs[page] || 0) + 1;
+      } else {
+        if (ok && op.report) head.reports[op.step] = op.report;
+        head.rev += 1;
+      }
+      head.calls += 1;
+      head.tokens += tokens;
+      head.cost += cost;
+      if (!ok) {
+        head.failed += 1;
+        head.used = Math.max(0, head.used - 1);
+      }
+      return op.kind === 'record' ? { record: { ...record } } : { at: op.report?.at || op.now };
+    },
+    liveRecords(appId, known) {
+      const app = apps.get(appId);
+      if (!app) throw live.fail(404, 'App not found.');
+      const head = headFor(appId);
+      if (Number.isInteger(known) && known > 0 && known === head.rev) return { unchanged: true, rev: head.rev };
+      const records = [];
+      for (const page of Object.keys(head.pageRevs)) {
+        const data = pagesFor(appId).get(Number(page));
+        if (!data) continue;
+        records.push(...Object.values(data.records));
+      }
+      records.sort((a, b) => live.seqOf(a.id) - live.seqOf(b.id));
+      return {
+        rev: head.rev,
+        records: records.map(r => ({ ...r })),
+        reports: { ...head.reports },
+        ai: {
+          calls: head.calls, tokens: head.tokens, cost: head.cost, failed: head.failed,
+          used: head.used, limit: app.aiLimit || live.LIMITS.aiDefault,
+        },
+      };
+    },
+    livePurge(app) {
+      liveHeads.delete(app.id);
+      livePages.delete(app.id);
+    },
   };
+  return store;
 }
 
 async function main() {

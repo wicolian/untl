@@ -765,13 +765,14 @@ When you do include a server action: end the HTML section with </html>, then app
         user.push_str("\nExisting server action to keep compatible:\n");
         user.push_str(&previous_server);
     }
-    if !repair && !repair_action && !components {
-        if let Some(prev) = &previous_steps {
-            if prev.as_array().is_some_and(|a| !a.is_empty()) {
-                user.push_str("\nExisting AI steps to keep compatible:\n");
-                user.push_str(&prev.to_string());
-            }
-        }
+    if !repair
+        && !repair_action
+        && !components
+        && let Some(prev) = &previous_steps
+        && prev.as_array().is_some_and(|a| !a.is_empty())
+    {
+        user.push_str("\nExisting AI steps to keep compatible:\n");
+        user.push_str(&prev.to_string());
     }
     let model = if provider == "nexus" {
         "auto"
@@ -1507,5 +1508,56 @@ mod tests {
         assert!(sent.iter().all(|body| body.contains("make a pottery sign-up")));
         assert!(sent[2].contains("no server action"));
         assert!(sent[2].contains("untl.save"));
+    }
+
+    #[tokio::test]
+    async fn bad_steps_retry_with_the_exact_error_and_revise_keeps_steps() {
+        let html = "<!doctype html><html><head><title>Desk</title></head><body><script>window.untl.records.all</script></body></html>";
+        let steps = r#"[{"name":"triage","label":"Triage","kind":"record","auto":true,"instruction":"Sort it.","input":["title"],"output":{"category":["food","other"]}}]"#;
+        let bad = format!("{html}\nUNTL_STEPS\n{}", steps.replace("triage", "Bad Name"));
+        let good = format!("{html}\nUNTL_STEPS\n{steps}");
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let url = fake_nexus(vec![bad, good.clone()], requests.clone()).await;
+        let result = super::make_at(
+            &url,
+            Some("synthetic-local-key"),
+            nexus_request("make a desk"),
+            serde_json::json!({"datasets": []}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["attempts"], 2);
+        assert_eq!(result["steps"][0]["name"], "triage");
+        {
+            let sent = requests.lock().unwrap();
+            assert!(sent[1].contains("UNTL_STEPS section is invalid: A step name must be lowercase"));
+        }
+        let previous_steps: serde_json::Value = serde_json::from_str(steps).unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let url = fake_nexus(vec![html.to_string()], requests.clone()).await;
+        let revised = super::make_at(
+            &url,
+            Some("synthetic-local-key"),
+            super::Generate {
+                components: false,
+                repair_action: false,
+                selection: Vec::new(),
+                prompt: "change the heading".into(),
+                previous: good,
+                previous_server: String::new(),
+                previous_steps: Some(previous_steps.clone()),
+                steps: None,
+                repair: false,
+                auto_fix: String::new(),
+                provider: "nexus".into(),
+                model: String::new(),
+                key: String::new(),
+            },
+            serde_json::json!({"datasets": []}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(revised["steps"], previous_steps);
+        assert!(requests.lock().unwrap()[0].contains("Existing AI steps to keep compatible"));
     }
 }

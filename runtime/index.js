@@ -1,6 +1,6 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { readFile } = require('node:fs/promises');
 const path = require('node:path');
 const { dynamo } = require('./dynamo');
@@ -9,6 +9,7 @@ const lease = require('./embed');
 const stock = require('./stock');
 const domain = require('./domain');
 const { reduce, preflight } = require('./sandbox');
+const live = require('./live');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 const identity = value => hex(value) && value === value.toLowerCase();
@@ -105,10 +106,23 @@ function deployment(app, now) {
     stock.reconcile(id, full, assigned.projections, app.deadline);
     encodeState(full, snapshot);
   }
+  let steps = [], aiLimit = live.LIMITS.aiDefault, workspace, demo;
+  if (app.steps !== undefined) {
+    steps = live.validateSteps(app.steps);
+    if (steps.length) {
+      const raw = app.aiLimit === undefined ? live.LIMITS.aiDefault : app.aiLimit;
+      check(live.LIMITS.aiLimits.includes(raw), 400, 'Choose an AI step limit of 50, 200 or 1000.');
+      aiLimit = app.demo === true ? Math.min(raw, 60) : raw;
+      if (app.workspace !== undefined) check(hex(app.workspace), 400);
+      workspace = app.workspace;
+      demo = app.demo === true;
+    }
+  }
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
-    state: encodeState(assigned ? assigned.state : app.state, snapshot), closedAt: null, version: 0 };
+    state: encodeState(assigned ? assigned.state : app.state, snapshot), closedAt: null, version: 0,
+    ...(steps.length ? { steps, aiLimit, workspace, demo } : {}) };
 }
 
 function requestBody(event, field) {
@@ -124,6 +138,22 @@ function requestBody(event, field) {
   }
   return validateBody(body, field);
 }
+function liveBody(event) {
+  check(typeof event.body === 'string');
+  check(event.body.length <= 180_000, 413, 'Request too large.');
+  const bytes = Buffer.from(event.body, event.isBase64Encoded ? 'base64' : 'utf8');
+  check(bytes.length <= 132_000, 413, 'Request too large.');
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new Failure(400, 'Invalid JSON.');
+  }
+  check(object(body) && Object.keys(body).length === 1 && Object.hasOwn(body, 'fields') && object(body.fields),
+    400, 'Invalid request.');
+  return body;
+}
+
 function validateBody(body, field) {
   check(object(body) && Object.keys(body).length === 2 && object(body[field]) && epoch(body.version));
   validate(body);
@@ -278,6 +308,24 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     check(object(event));
     if (event.op === 'rehearse') {
       return rehearse(event, { check, Failure, deployment, preflight, update, encodeState, clock });
+    }
+    if (event.op === 'step-begin') {
+      check(hex(event.token) && typeof event.step === 'string' &&
+        (event.id === undefined || event.id === null || typeof event.id === 'string'), 400, 'Invalid step request.');
+      const grant = grantKey(event.token);
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      active(app, grant, clock());
+      const mark = randomBytes(16).toString('hex');
+      return store.liveStepBegin(app, event.step, event.id ?? null, clock(), mark);
+    }
+    if (event.op === 'step-end') {
+      check(hex(event.appId) && typeof event.step === 'string', 400, 'Invalid step result.');
+      return store.liveStepEnd({ ...event, now: clock() });
+    }
+    if (event.op === 'records') {
+      check(hex(event.id), 400, 'Invalid request.');
+      return store.liveRecords(event.id, event.rev);
     }
     if (event.op === 'deploy') {
       const app = deployment(event.app, clock());
@@ -488,6 +536,46 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (route === '/' && method === 'GET' && event.requestContext.domainName === 'run.untl.fyi') {
       return { statusCode: 302, headers: { ...headers, location: 'https://untl.fyi/' }, body: '' };
     }
+    const liveMatch = /^\/api\/share\/([0-9a-f]{64})\/records(?:\/([^/]+))?$/.exec(route);
+    if (liveMatch) {
+      const [, token, recordId] = liveMatch;
+      check((method === 'GET' && recordId === undefined) ||
+        (method === 'POST' && (recordId === undefined || /^r\d+$/.test(recordId))), 405, 'Method not allowed.');
+      const grant = grantKey(token);
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      active(app, grant, clock());
+      if (method === 'GET') {
+        const known = live.parseKnown(new URLSearchParams(event.rawQueryString || '').get('known') || '');
+        const head = await store.liveHead(id) || live.emptyHead();
+        const pageKeys = Object.keys(head.pageRevs || {}).map(Number).sort((a, b) => a - b);
+        const pages = {};
+        let more = false, returned = 0;
+        for (const page of pageKeys) {
+          const rev = Number(head.pageRevs[page] || 0);
+          if (known[page] === rev) continue;
+          if (returned >= live.LIMITS.maxPages) { more = true; break; }
+          const data = await store.livePage(id, page);
+          const records = data ? Object.values(data.records)
+            .sort((a, b) => live.seqOf(a.id) - live.seqOf(b.id)) : [];
+          pages[page] = { rev, records };
+          returned++;
+        }
+        return json(200, { rev: head.rev, count: head.count ?? head.seq, limit: live.LIMITS.records, more, pages,
+          steps: live.stepsSummary(app.steps || []),
+          ai: { used: head.used, limit: app.aiLimit || live.LIMITS.aiDefault },
+          reports: head.reports || {} });
+      }
+      const body = liveBody(event);
+      const fields = live.validateFields(body.fields);
+      const size = live.fieldBytes(fields);
+      if (recordId === undefined) {
+        const record = await store.liveAdd(app, fields, size, clock());
+        return json(200, { record });
+      }
+      const record = await store.liveUpdate(app, recordId, fields, clock());
+      return json(200, { record });
+    }
     const match = /^\/(a|api\/share)\/([^/]+)(?:\/(status|action))?$/.exec(route);
     check(match && !(match[1] === 'a' && match[3]), 404, 'Route not found.');
     const [, prefix, token, subpath] = match;
@@ -537,7 +625,9 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       if (http) return await guest(event);
       return { ok: true, result: await control(event) };
     } catch (error) {
-      const { status, message } = error instanceof Failure ? error : new Failure(500, 'Service unavailable.');
+      const { status, message } = error instanceof Failure ? error
+        : Number.isInteger(error?.status) ? new Failure(error.status, error.message || 'Invalid request.')
+        : new Failure(500, 'Service unavailable.');
       if (http && status === 410 && event.rawPath?.startsWith('/a/') &&
           event.headers?.accept?.includes('text/html')) {
         return { statusCode: 410, headers: { ...headers, 'content-type': types['.html'] },

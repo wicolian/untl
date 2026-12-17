@@ -131,13 +131,13 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
         )
     });
     obj.insert("server".into(), json!(server));
-    if let Ok(scope) = std::env::var("UNTL_WORKSPACE_SCOPE") {
-        if !scope.is_empty() {
-            use sha2::{Digest, Sha256};
-            let mark = format!("{:x}", Sha256::digest(scope.as_bytes()));
-            obj.insert("workspace".into(), json!(mark));
-            obj.insert("demo".into(), json!(scope.starts_with("demo:")));
-        }
+    if let Ok(scope) = std::env::var("UNTL_WORKSPACE_SCOPE")
+        && !scope.is_empty()
+    {
+        use sha2::{Digest, Sha256};
+        let mark = format!("{:x}", Sha256::digest(scope.as_bytes()));
+        obj.insert("workspace".into(), json!(mark));
+        obj.insert("demo".into(), json!(scope.starts_with("demo:")));
     }
     if app.to_string().len() > 345_000 {
         return Err(Error::bad(
@@ -183,21 +183,28 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     }
     let first_save = response["firstSave"].as_i64();
     let last_save = response["lastSave"].as_i64();
-    let has_steps = db
+    let known = db
         .transact({
             let ident = id.to_string();
             move |conn, _| {
-                let steps: Option<String> = conn
-                    .query_row("SELECT steps FROM live_apps WHERE app=?1", [&ident], |r| {
-                        r.get(0)
-                    })
+                let row = conn
+                    .query_row(
+                        "SELECT COALESCE((SELECT steps FROM live_apps WHERE app=?1),''), html, COALESCE((SELECT rev FROM live_apps WHERE app=?1),0) FROM custom_apps WHERE id=?1",
+                        [&ident],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
+                    )
                     .optional()?;
-                Ok(steps.is_some_and(|s| s != "[]" && !s.is_empty()))
+                Ok(row
+                    .filter(|(steps, html, _)| {
+                        (steps != "[]" && !steps.is_empty()) || html.contains("untl.records")
+                    })
+                    .map(|(_, _, rev)| rev))
             }
         })
         .await?;
-    let pulled = if has_steps {
-        Some(call(json!({"op":"records","id":id})).await?)
+    let pulled = if let Some(rev) = known {
+        // An unchanged revision skips the copy of every record.
+        Some(call(json!({"op":"records","id":id,"rev":rev})).await?)
     } else {
         None
     };
@@ -298,7 +305,9 @@ pub async fn proxy(
         409 => Err(Error::conflict(
             "A newer change is available. Reload the app.",
         )),
-        404 | 410 => Err(Error::gone()),
+        429 => Err(Error::throttled()),
+        404 => Err(Error::missing()),
+        410 => Err(Error::gone()),
         400 | 422 => Err(Error::bad(
             "The server rejected the action. Check the current state and try again.",
         )),

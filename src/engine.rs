@@ -80,16 +80,6 @@ pub async fn send_nexus_deadline_at(
     Err(Failure::Busy)
 }
 
-/// Send one Nexus Auto request to a given endpoint URL (used by AI steps).
-pub async fn send_nexus_at_url(
-    client: &reqwest::Client,
-    endpoint: &str,
-    key: &str,
-    body: &Value,
-) -> Result<reqwest::Response, Failure> {
-    send_nexus_at(endpoint, client, key, body).await
-}
-
 async fn send_nexus_at(
     endpoint: &str,
     client: &reqwest::Client,

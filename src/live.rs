@@ -47,12 +47,23 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             PRIMARY KEY(app,page));
         CREATE TABLE IF NOT EXISTS live_claims(
             app TEXT NOT NULL, step TEXT NOT NULL, record TEXT NOT NULL, until INTEGER NOT NULL,
-            PRIMARY KEY(app,step,record));
+            mark TEXT NOT NULL DEFAULT '', PRIMARY KEY(app,step,record));
         CREATE TABLE IF NOT EXISTS live_rates(
             app TEXT NOT NULL, bucket TEXT NOT NULL, window INTEGER NOT NULL, count INTEGER NOT NULL,
             PRIMARY KEY(app,bucket,window));
         CREATE TABLE IF NOT EXISTS skill_steps(id TEXT PRIMARY KEY, steps TEXT NOT NULL);",
     )?;
+    let has_mark = conn
+        .prepare("PRAGMA table_info(live_claims)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == "mark");
+    if !has_mark {
+        conn.execute(
+            "ALTER TABLE live_claims ADD COLUMN mark TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -67,6 +78,9 @@ pub fn save_steps(conn: &Connection, app: &str, steps: &Value, ai_limit: i64) ->
 
 /// Copy records pulled from the hosted runtime into the local workspace.
 pub fn import_hosted(conn: &Connection, app: &str, reply: &Value) -> Outcome<()> {
+    if reply["unchanged"] == json!(true) {
+        return Ok(());
+    }
     let records = reply["records"].as_array().cloned().unwrap_or_default();
     conn.execute("DELETE FROM live_records WHERE app=?1", [app])?;
     conn.execute("DELETE FROM live_pages WHERE app=?1", [app])?;
@@ -98,11 +112,12 @@ pub fn import_hosted(conn: &Connection, app: &str, reply: &Value) -> Outcome<()>
     }
     let limit = reply["ai"]["limit"].as_i64().unwrap_or(steps::DEFAULT_AI_LIMIT);
     conn.execute(
-        "INSERT OR IGNORE INTO live_apps(app,ai_limit) VALUES(?1,?2)",
+        "INSERT INTO live_apps(app,ai_limit) VALUES(?1,?2)
+         ON CONFLICT(app) DO UPDATE SET ai_limit=excluded.ai_limit",
         params![app, limit],
     )?;
     conn.execute(
-        "UPDATE live_apps SET seq=?1, rev=rev+1, bytes=?2, used=?3, tokens=?4, calls=?5, failed=?6, cost=?7, reports=?8 WHERE app=?9",
+        "UPDATE live_apps SET seq=?1, rev=?10, bytes=?2, used=?3, tokens=?4, calls=?5, failed=?6, cost=?7, reports=?8 WHERE app=?9",
         params![
             records.len() as i64,
             bytes,
@@ -113,6 +128,7 @@ pub fn import_hosted(conn: &Connection, app: &str, reply: &Value) -> Outcome<()>
             reply["ai"]["cost"].as_f64().unwrap_or(0.0),
             reply["reports"].to_string(),
             app,
+            reply["rev"].as_i64().unwrap_or(0),
         ],
     )?;
     Ok(())
@@ -236,8 +252,8 @@ fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, messag
 }
 
 fn record_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
-    let fields: String = r.get(5)?;
-    let ai: String = r.get(6)?;
+    let fields: String = r.get(4)?;
+    let ai: String = r.get(5)?;
     Ok(json!({
         "id": r.get::<_, String>(0)?,
         "at": r.get::<_, i64>(1)?,
@@ -305,12 +321,11 @@ fn parse_known(raw: Option<&str>) -> HashMap<i64, i64> {
         return map;
     };
     for part in raw.split(',') {
-        if let Some((page, rev)) = part.split_once(':') {
-            if let (Ok(page), Ok(rev)) = (page.trim().parse::<i64>(), rev.trim().parse::<i64>()) {
-                if page >= 0 {
-                    map.insert(page, rev);
-                }
-            }
+        if let Some((page, rev)) = part.split_once(':')
+            && let (Ok(page), Ok(rev)) = (page.trim().parse::<i64>(), rev.trim().parse::<i64>())
+            && page >= 0
+        {
+            map.insert(page, rev);
         }
     }
     map
@@ -323,6 +338,17 @@ async fn poll(
 ) -> Outcome<Json<Value>> {
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
+    }
+    let raw_known = query.known.clone().unwrap_or_default();
+    if let Some(reply) = crate::cloud::proxy(
+        &db,
+        &token,
+        &format!("/records?known={raw_known}"),
+        None,
+    )
+    .await?
+    {
+        return Ok(Json(reply));
     }
     let known = parse_known(query.known.as_deref());
     let reply = db
@@ -375,19 +401,32 @@ async fn poll(
     Ok(reply)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FieldsBody {
-    fields: Value,
+fn fields_body(body: &Value) -> Outcome<Value> {
+    let object = body
+        .as_object()
+        .filter(|o| o.len() == 1 && o.contains_key("fields"))
+        .ok_or_else(|| Error::bad("Invalid request."))?;
+    Ok(object["fields"].clone())
 }
 
 async fn add(
     State(db): State<Database>,
     Path(token): Path<String>,
-    Json(body): Json<FieldsBody>,
+    Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
-    let fields = steps::validate_fields(&body.fields)?;
-    let size = steps::fields_bytes(&body.fields);
+    let fields_value = fields_body(&body)?;
+    let fields = steps::validate_fields(&fields_value)?;
+    let size = steps::fields_bytes(&fields_value);
+    if let Some(reply) = crate::cloud::proxy(
+        &db,
+        &token,
+        "/records",
+        Some(json!({"fields": fields_value})),
+    )
+    .await?
+    {
+        return Ok(Json(reply));
+    }
     let reply = db
         .transact(move |conn, now| {
             let app = active_app(conn, &token, now)?;
@@ -421,13 +460,26 @@ async fn add(
 async fn update(
     State(db): State<Database>,
     Path((token, id)): Path<(String, String)>,
-    Json(body): Json<FieldsBody>,
+    Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
-    let patch = body
-        .fields
+    let fields_value = fields_body(&body)?;
+    let patch = fields_value
         .as_object()
-        .ok_or_else(|| Error::bad("Fields must be a JSON object."))?;
-    let patch = patch.clone();
+        .ok_or_else(|| Error::bad("Fields must be a JSON object."))?
+        .clone();
+    if id.len() < 2 || !id.starts_with('r') || !id[1..].bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::not_found());
+    }
+    if let Some(reply) = crate::cloud::proxy(
+        &db,
+        &token,
+        &format!("/records/{id}"),
+        Some(json!({"fields": fields_value})),
+    )
+    .await?
+    {
+        return Ok(Json(reply));
+    }
     let reply = db
         .transact(move |conn, now| {
             let app = active_app(conn, &token, now)?;
@@ -476,6 +528,7 @@ struct Claimed {
     input: Value,
     for_v: Value,
     count: usize,
+    mark: String,
 }
 
 async fn run_step(
@@ -483,14 +536,15 @@ async fn run_step(
     Path(token): Path<String>,
     Json(body): Json<StepBody>,
 ) -> Outcome<Json<Value>> {
-    let key = steps::host_key()?;
     let name = body.step.clone();
     let record_id = body.id.clone();
     let record_id_for_claim = record_id.clone();
+    let mark = crate::model::token();
     let claimed = db
         .transact(move |conn, now| {
             let record_id = record_id_for_claim;
             let app = active_app(conn, &token, now)?;
+            let _ = steps::host_key()?;
             let row = live_row(conn, &app, false)?;
             let step = row
                 .steps
@@ -519,8 +573,8 @@ async fn run_step(
                     return Err(Error::conflict("This step is already running on this record."));
                 }
                 conn.execute(
-                    "INSERT INTO live_claims(app,step,record,until) VALUES(?1,?2,?3,?4)",
-                    params![app, name, id, now + CLAIM_MS],
+                    "INSERT INTO live_claims(app,step,record,until,mark) VALUES(?1,?2,?3,?4,?5)",
+                    params![app, name, id, now + CLAIM_MS, mark],
                 )?;
                 let for_v = record["v"].clone();
                 let mut ai = record["ai"].as_object().cloned().unwrap_or_default();
@@ -537,6 +591,7 @@ async fn run_step(
                     input,
                     for_v,
                     count: 1,
+                    mark,
                 })
             } else {
                 let records = all_records(conn, &app)?;
@@ -552,10 +607,12 @@ async fn run_step(
                     input,
                     for_v: Value::Null,
                     count,
+                    mark,
                 })
             }
         })
         .await?;
+    let key = steps::host_key()?;
     let all = claimed.step.kind == "all";
     let outcome = steps::run_model(&claimed.step, &claimed.input, all, &key).await;
     let app = claimed.app.clone();
@@ -563,6 +620,7 @@ async fn run_step(
     let record_id = record_id.clone();
     let for_v = claimed.for_v.clone();
     let count = claimed.count;
+    let claim_mark = claimed.mark.clone();
     match claimed.step.kind.as_str() {
         "record" => {
             let id = record_id.ok_or_else(Error::internal)?;
@@ -609,6 +667,16 @@ async fn run_step(
             let reply = db
                 .transact(move |conn, now| {
                     let _ = active_app_by_id(conn, &app, now)?;
+                    let current_mark: Option<String> = conn
+                        .query_row(
+                            "SELECT mark FROM live_claims WHERE app=?1 AND step=?2 AND record=?3",
+                            params![app, step_name, id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if current_mark.as_deref() != Some(claim_mark.as_str()) {
+                        return Err(Error::conflict("This step is no longer running."));
+                    }
                     let (seq, record) = get_record(conn, &app, &id)?.ok_or_else(Error::gone)?;
                     let mut ai = record["ai"].as_object().cloned().unwrap_or_default();
                     ai.insert(step_name.clone(), entry);
@@ -617,8 +685,8 @@ async fn run_step(
                         params![Value::Object(ai).to_string(), app, id],
                     )?;
                     conn.execute(
-                        "DELETE FROM live_claims WHERE app=?1 AND step=?2 AND record=?3",
-                        params![app, step_name, id],
+                        "DELETE FROM live_claims WHERE app=?1 AND step=?2 AND record=?3 AND mark=?4",
+                        params![app, step_name, id, claim_mark],
                     )?;
                     conn.execute(
                         "UPDATE live_apps SET calls=calls+1, tokens=tokens+?1, cost=cost+?2, failed=failed+?3, used=MAX(0,used-?3) WHERE app=?4",
