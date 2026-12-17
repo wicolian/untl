@@ -245,15 +245,18 @@ export function checkServer(code: unknown): string {
 const hasServer = (app: { server?: string }) => !!app.server?.trim();
 const previewSteps = (app: { html?: string; steps?: StepDef[] }) =>
   app.steps?.length ? app.steps : extractSteps(app.html || "");
-const sketchFile = (app: { file?: string }): AppFile | null => {
+const sketchFile = (app: { file?: string; html?: string }): AppFile | null => {
+  const text =
+    app.file || (app.html?.includes('id="untl-app"') ? app.html : "");
   try {
-    return app.file ? parseAppFile(app.file) : null;
+    return text ? parseAppFile(text) : null;
   } catch {
     return null;
   }
 };
-const shownHands = (app: { file?: string }) => !!sketchFile(app)?.feeds?.length;
-const draftHands = (app: { file?: string }) => {
+const shownHands = (app: { file?: string; html?: string }) =>
+  !!sketchFile(app)?.feeds?.length;
+const draftHands = (app: { file?: string; html?: string }) => {
   const file = sketchFile(app);
   return file ? previewHands(file) : {};
 };
