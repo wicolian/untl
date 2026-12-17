@@ -212,7 +212,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       for (const slot of archive.assignments) slot.epoch++;
     }
     const state = encodeState(archive, app.snapshot);
-    check(await store.save(app, state, clock()), 409, conflict);
+    check(await store.save(app, state, clock(), false, false), 409, conflict);
     return { active: archive.domain.active };
   }
 
@@ -248,7 +248,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(await store.create(app), 409, 'App or grant already exists.');
       return { id: app.id, version: 0 };
     }
-    check(['read', 'close', 'participant', 'access', 'domain', 'purge'].includes(event.op) && hex(event.id));
+    check(['read', 'close', 'participant', 'access', 'domain', 'purge', 'saves'].includes(event.op) && hex(event.id));
     if (event.op === 'participant') {
       check(identity(event.member) && ['read', 'status', 'save', 'action', 'embed'].includes(event.method));
       if (event.method === 'read' || event.method === 'status') check(event.body == null);
@@ -262,6 +262,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       return { purged: true };
     }
     check(app, 404, 'App not found.');
+    if (event.op === 'saves') return { firstSave: app.firstSave ?? null, lastSave: app.lastSave ?? null };
     if (event.op === 'participant') return participate(app, event);
     if (event.op === 'domain') return configure(app, event);
     if (event.op === 'access') return access(app, event);
@@ -306,7 +307,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const state = encodeState(archive, app.snapshot);
     const commitTime = clock();
     check(slot.revoked || slot.deadline > commitTime, 410, 'This assignment has ended.');
-    if (!await store.save(app, state, commitTime)) {
+    if (!await store.save(app, state, commitTime, false, false)) {
       privateState(await store.read(app.id), clock());
       throw new Failure(409, conflict);
     }

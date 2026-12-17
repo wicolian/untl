@@ -42,8 +42,36 @@ pub fn init(conn: &Connection) -> Outcome<()> {
  html TEXT NOT NULL, snapshot TEXT NOT NULL, created INTEGER NOT NULL, deadline INTEGER NOT NULL,
  closed INTEGER, access TEXT UNIQUE, version INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '{}');
  CREATE INDEX IF NOT EXISTS app_by_owner ON custom_apps(owner,created);
- CREATE INDEX IF NOT EXISTS app_expiry ON custom_apps(deadline) WHERE closed IS NULL;")?;
+ CREATE INDEX IF NOT EXISTS app_expiry ON custom_apps(deadline) WHERE closed IS NULL;
+ CREATE TABLE IF NOT EXISTS app_saves (
+ app TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);")?;
     Ok(())
+}
+/// Remember the first and last time a guest saved changes for an app.
+pub fn record_save(conn: &Connection, app: &str, at: i64) -> Outcome<()> {
+    conn.execute(
+        "INSERT INTO app_saves(app,first,last) VALUES(?1,?2,?2)
+         ON CONFLICT(app) DO UPDATE SET first=MIN(first,excluded.first), last=MAX(last,excluded.last)",
+        params![app, at],
+    )?;
+    Ok(())
+}
+async fn mark_saved(db: &Database, key: &str) -> Outcome<()> {
+    let key = key.to_string();
+    db.transact(move |conn, now| {
+        if let Some(id) = conn
+            .query_row(
+                "SELECT id FROM custom_apps WHERE access=?1",
+                [&key],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            record_save(conn, &id, now)?;
+        }
+        Ok(())
+    })
+    .await
 }
 pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
     conn.execute(
@@ -343,6 +371,17 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         } else {
             value["token"] = json!(r.get::<_, Option<String>>(9)?);
         }
+        if let Some((first, last)) = conn
+            .query_row(
+                "SELECT first,last FROM app_saves WHERE app=?1",
+                [key],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?
+        {
+            value["firstSave"] = json!(first);
+            value["lastSave"] = json!(last);
+        }
         value["destinations"] = crate::products::destinations(conn, key)?;
         if let Some((host, server, _)) = crate::cloud::deployment(conn, key)? {
             value["guestOrigin"] = json!(host);
@@ -432,10 +471,11 @@ async fn action(
     Path(key): Path<String>,
     Json(body): Json<Value>,
 ) -> Reply {
-    crate::cloud::proxy(&db, &key, "/action", Some(body))
-        .await?
-        .map(Json)
-        .ok_or_else(Error::gone)
+    let Some(reply) = crate::cloud::proxy(&db, &key, "/action", Some(body)).await? else {
+        return Err(Error::gone());
+    };
+    mark_saved(&db, &key).await?;
+    Ok(Json(reply))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -456,18 +496,19 @@ async fn save(
     )
     .await?
     {
+        mark_saved(&db, &key).await?;
         return Ok(Json(reply));
     }
     let data = body.state.to_string();
     if !body.state.is_object() || data.len() > 256_000 {
         return Err(Error::bad("Store an object up to 256 KB."));
     }
-    db.transact(move |conn, _| {
-        let current = conn
+    db.transact(move |conn, now| {
+        let (id, current) = conn
             .query_row(
-                "SELECT version FROM custom_apps WHERE access=?1 AND closed IS NULL",
+                "SELECT id,version FROM custom_apps WHERE access=?1 AND closed IS NULL",
                 [&key],
-                |row| row.get::<_, i64>(0),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?
             .ok_or_else(Error::gone)?;
@@ -480,6 +521,7 @@ async fn save(
             "UPDATE custom_apps SET state=?1,version=version+1 WHERE access=?2",
             params![data, key],
         )?;
+        record_save(conn, &id, now)?;
         Ok(Json(json!({"version":current+1})))
     })
     .await

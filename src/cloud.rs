@@ -171,12 +171,24 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     if op == "close" && ended.is_none() {
         return Err(Error::internal());
     }
+    let saves = call(json!({"op":"saves","id":id}))
+        .await
+        .unwrap_or(Value::Null);
+    let first_save = saves["firstSave"].as_i64();
+    let last_save = saves["lastSave"].as_i64();
     let ident = id.to_string();
     db.transact(move |conn, _| {
         conn.execute(
             "UPDATE custom_apps SET state=?1,version=?2 WHERE id=?3 AND owner=?4 AND version<=?2",
             params![state, version, ident, user],
         )?;
+        if let (Some(first), Some(last)) = (first_save, last_save) {
+            conn.execute(
+                "INSERT INTO app_saves(app,first,last) VALUES(?1,?2,?3)
+                 ON CONFLICT(app) DO UPDATE SET first=MIN(first,excluded.first), last=MAX(last,excluded.last)",
+                params![ident, first, last],
+            )?;
+        }
         if let Some(when) = ended {
             conn.execute(
                 "UPDATE custom_apps SET closed=?1,access=NULL WHERE id=?2 AND owner=?3",

@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  atAGlance,
+  formatNumber,
+  plainFieldName,
+  plainTableName,
+  readableTables,
+} from "../src/readable";
+import { readableCsv } from "../src/report";
+
+const poll = [
+  {
+    name: "lunchpoll.options",
+    rows: [
+      { id: "pmxr9hwyw190", name: "Noodle bar" },
+      { id: "abc123", name: "=1+1 Café" },
+    ],
+  },
+  {
+    name: "lunchpoll.votes",
+    rows: [
+      { id: "v1", voter: "Ari", placeId: "pmxr9hwyw190", tip: 5 },
+      { id: "v2", voter: "Bea", placeId: "pmxr9hwyw190", tip: 3 },
+      { id: "v3", voter: "Cy", placeId: "abc123", tip: 4 },
+    ],
+  },
+];
+
+test("plain names turn code names into readable labels", () => {
+  assert.equal(plainTableName("lunchpoll.options"), "Options");
+  assert.equal(plainTableName("lunchpoll.votes"), "Votes");
+  assert.equal(
+    plainTableName("lunchpoll.options", [
+      "lunchpoll.options",
+      "dinner.options",
+    ]),
+    "Lunchpoll options",
+  );
+  assert.equal(
+    plainTableName("dinner.options", ["lunchpoll.options", "dinner.options"]),
+    "Dinner options",
+  );
+  assert.equal(plainFieldName("placeId"), "Place");
+  assert.equal(plainFieldName("place_id"), "Place");
+  assert.equal(plainFieldName("voterName"), "Voter name");
+  assert.equal(plainFieldName("id"), "ID");
+  assert.equal(plainFieldName("valid"), "Valid");
+});
+
+test("readable tables replace ids with names and hide pure id columns", () => {
+  const tables = readableTables(poll);
+  assert.deepEqual(
+    tables.map((table) => table.name),
+    ["Options", "Votes"],
+  );
+  const votes = tables[1];
+  assert.deepEqual(
+    votes.columns.map((column) => column.label),
+    ["Voter", "Place", "Tip"],
+  );
+  assert.deepEqual(
+    votes.rows.map((row) => row.placeId),
+    ["Noodle bar", "Noodle bar", "=1+1 Café"],
+  );
+  assert.deepEqual(votes.rawIds, [{ key: "placeId", label: "Place ID" }]);
+  // Options id column is hidden.
+  assert.deepEqual(
+    tables[0].columns.map((column) => column.label),
+    ["Name"],
+  );
+});
+
+test("reference resolution never guesses on partial or ambiguous matches", () => {
+  const partial = readableTables([
+    {
+      name: "options",
+      rows: [
+        { id: "a", name: "A" },
+        { id: "b", name: "B" },
+      ],
+    },
+    { name: "votes", rows: [{ placeId: "a" }, { placeId: "missing" }] },
+  ]);
+  assert.equal(partial[1].columns[0].reference, undefined);
+  assert.equal(partial[1].rows[1].placeId, "missing");
+  const ambiguous = readableTables([
+    { name: "a.options", rows: [{ id: "x", name: "First" }] },
+    { name: "b.options", rows: [{ id: "x", name: "Second" }] },
+    { name: "votes", rows: [{ placeId: "x" }] },
+  ]);
+  assert.equal(ambiguous[2].columns[0].reference, undefined);
+  assert.equal(ambiguous[2].rows[0].placeId, "x");
+});
+
+test("a table with only an id column keeps its values", () => {
+  const tables = readableTables([
+    { name: "options", rows: [{ id: "a" }, { id: "b" }] },
+  ]);
+  assert.deepEqual(
+    tables[0].columns.map((column) => column.label),
+    ["ID"],
+  );
+  assert.equal(
+    readableCsv([{ name: "options", rows: [{ id: "a" }] }]),
+    "Options\r\nID\r\na\r\n",
+  );
+});
+
+test("readable CSV has plain names, names instead of ids and raw ids last", () => {
+  const csv = readableCsv(poll);
+  const lines = csv.split("\r\n");
+  assert.equal(lines[0], "Options");
+  assert.equal(lines[1], "Name");
+  assert.equal(lines[2], "Noodle bar");
+  assert.equal(lines[3], "'=1+1 Café");
+  assert.equal(lines[5], "Votes");
+  assert.equal(lines[6], "Voter,Place,Tip,Place ID");
+  assert.equal(lines[7], "Ari,Noodle bar,5,pmxr9hwyw190");
+  assert.equal(lines[9], "Cy,'=1+1 Café,4,abc123");
+});
+
+test("at a glance counts small columns with zero rows and sums numbers", () => {
+  const glance = atAGlance([
+    {
+      name: "lunchpoll.options",
+      rows: [
+        { id: "o1", name: "Noodle bar" },
+        { id: "o2", name: "=1+1 Café" },
+        { id: "o3", name: "Taco stand" },
+      ],
+    },
+    {
+      name: "lunchpoll.votes",
+      rows: [
+        { id: "v1", placeId: "o1", amount: 10, note: "مرحبا" },
+        { id: "v2", placeId: "o1", amount: 20, note: "hello" },
+      ],
+    },
+  ]);
+  const place = glance.counts.find((item) => item.column === "Place");
+  assert.ok(place);
+  assert.deepEqual(place!.counts, [
+    { value: "Noodle bar", count: 2 },
+    { value: "=1+1 Café", count: 0 },
+    { value: "Taco stand", count: 0 },
+  ]);
+  const amount = glance.numbers.find((item) => item.column === "Amount");
+  assert.deepEqual(amount, {
+    table: "Votes",
+    column: "Amount",
+    sum: 30,
+    average: 15,
+    count: 2,
+  });
+  assert.equal(formatNumber(12.5), "12.5");
+  const rtl = atAGlance([
+    { name: "notes", rows: [{ note: "مرحبا" }, { note: "مرحبا" }] },
+  ]);
+  assert.deepEqual(rtl.counts[0].counts, [{ value: "مرحبا", count: 2 }]);
+  const one = atAGlance([{ name: "one", rows: [{ n: 4 }] }]);
+  assert.equal(one.numbers[0].sum, 4);
+  assert.equal(one.numbers[0].average, 4);
+  assert.deepEqual(atAGlance([]), { counts: [], numbers: [] });
+});

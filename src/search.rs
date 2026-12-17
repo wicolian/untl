@@ -50,6 +50,7 @@ struct Hit {
     text: String,
     table: Option<String>,
     question: Option<String>,
+    row: Option<Value>,
 }
 
 impl Hit {
@@ -66,6 +67,9 @@ impl Hit {
         }
         if let Some(question) = &self.question {
             value["question"] = json!(question);
+        }
+        if let Some(row) = &self.row {
+            value["row"] = row.clone();
         }
         value
     }
@@ -191,7 +195,11 @@ fn snippet(text: &str, terms: &[String], max: usize) -> String {
 
 fn search_app(app: &ClosedApp, terms: &[String]) -> Vec<Hit> {
     let mut hits = Vec::new();
-    let mut push = |kind, text: String, table: Option<String>, question: Option<String>| {
+    let mut push = |kind,
+                    text: String,
+                    table: Option<String>,
+                    question: Option<String>,
+                    row: Option<Value>| {
         hits.push(Hit {
             kind,
             app_id: app.id.clone(),
@@ -200,16 +208,17 @@ fn search_app(app: &ClosedApp, terms: &[String]) -> Vec<Hit> {
             text,
             table,
             question,
+            row,
         });
     };
     if matches(&app.title, terms) {
-        push("title", app.title.clone(), None, None);
+        push("title", app.title.clone(), None, None, None);
     }
     if let Some(summary) = app.snapshot["summary"]["text"].as_str()
         && !summary.is_empty()
         && matches(summary, terms)
     {
-        push("summary", snippet(summary, terms, 160), None, None);
+        push("summary", snippet(summary, terms, 160), None, None, None);
     }
     if let Some(questions) = app.snapshot["questions"].as_array() {
         for item in questions {
@@ -222,6 +231,7 @@ fn search_app(app: &ClosedApp, terms: &[String]) -> Vec<Hit> {
                     snippet(&format!("{question} — {answer}"), terms, 160),
                     None,
                     Some(question.to_string()),
+                    None,
                 );
             }
         }
@@ -234,6 +244,7 @@ fn search_app(app: &ClosedApp, terms: &[String]) -> Vec<Hit> {
                     snippet(&row_display(row), terms, 160),
                     Some(table.name.clone()),
                     None,
+                    Some(row.clone()),
                 );
             }
         }
@@ -509,11 +520,6 @@ async fn search(
         if app_hits.is_empty() {
             continue;
         }
-        apps_used.push(json!({
-            "id": app.id,
-            "title": app.title,
-            "closedAt": app.closed,
-        }));
         let tables = result_tables(&app.state);
         let matched_rows = row_hits(&tables, &terms);
         if matched_rows.is_empty() {
@@ -521,6 +527,18 @@ async fn search(
         } else {
             rows_available += matched_rows.len();
         }
+        let mut app_entry = json!({
+            "id": app.id,
+            "title": app.title,
+            "closedAt": app.closed,
+        });
+        if !matched_rows.is_empty() {
+            app_entry["tables"] = json!(tables
+                .iter()
+                .map(|table| json!({"name": table.name, "rows": table.rows}))
+                .collect::<Vec<_>>());
+        }
+        apps_used.push(app_entry);
         total += app_hits.len();
         for hit in app_hits {
             if hits.len() < MAX_HITS {

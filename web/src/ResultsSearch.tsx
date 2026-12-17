@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, RefreshCw, Search, Sparkles } from "lucide-react";
 import { api } from "./api";
 import { receiptLine } from "./Nexus";
 import { NexusLimit, nexusLimit } from "./NexusLimit";
 import { plural } from "./plural";
-import type { Receipt } from "./v2types";
+import {
+  cellText,
+  plainFieldName,
+  plainTableName,
+  readableTables,
+  type ReadableTable,
+  type RawTable,
+} from "./readable";
+import type { DataRow, Receipt } from "./v2types";
 import "./search.css";
 
 type Hit = {
@@ -15,6 +23,14 @@ type Hit = {
   text: string;
   table?: string;
   question?: string;
+  row?: DataRow;
+};
+
+type SearchApp = {
+  id: string;
+  title: string;
+  closedAt: number;
+  tables?: RawTable[];
 };
 
 type SearchReply = {
@@ -23,8 +39,55 @@ type SearchReply = {
   totalHits: number;
   truncated: boolean;
   rowsAvailable: number;
-  apps: { id: string; title: string; closedAt: number }[];
+  apps: SearchApp[];
 };
+
+function hitDisplay(
+  hit: Hit,
+  apps: SearchApp[],
+  readableByApp: Map<string, ReadableTable[]>,
+) {
+  const app = apps.find((item) => item.id === hit.appId);
+  const rawNames = app?.tables?.map((table) => table.name) ?? [];
+  const plainTable = hit.table ? plainTableName(hit.table, rawNames) : "";
+  if (hit.kind === "row" && hit.table && hit.row && app?.tables) {
+    const table = readableByApp
+      .get(hit.appId)
+      ?.find((item) => item.rawName === hit.table);
+    if (table) {
+      const key = JSON.stringify(hit.row);
+      const index = table.rawRows.findIndex(
+        (row) => JSON.stringify(row) === key,
+      );
+      if (index >= 0) {
+        const row = table.rows[index];
+        const text = table.columns
+          .map((column) => {
+            const value = cellText(row[column.key]);
+            return value.trim() ? `${column.label}: ${value}` : "";
+          })
+          .filter(Boolean)
+          .join(" · ");
+        return { table: table.name, text };
+      }
+    }
+  }
+  if (hit.kind === "row" && hit.text) {
+    return {
+      table: plainTable,
+      text: hit.text
+        .split(" · ")
+        .map((part) => {
+          const split = part.indexOf(": ");
+          return split > 0
+            ? plainFieldName(part.slice(0, split)) + part.slice(split)
+            : part;
+        })
+        .join(" · "),
+    };
+  }
+  return { table: plainTable, text: hit.text };
+}
 
 type AskReply = {
   answer: string;
@@ -70,6 +133,13 @@ export default function ResultsSearch({
   const [askLimit, setAskLimit] = useState("");
   const [askNoKey, setAskNoKey] = useState(false);
   const askSeq = useRef(0);
+  const readableByApp = useMemo(() => {
+    const map = new Map<string, ReadableTable[]>();
+    for (const app of result?.apps ?? []) {
+      if (app.tables?.length) map.set(app.id, readableTables(app.tables));
+    }
+    return map;
+  }, [result]);
 
   useEffect(() => {
     const text = query.trim();
@@ -176,29 +246,34 @@ export default function ResultsSearch({
           </p>
           {result.hits.length > 0 && (
             <div className="search-hits">
-              {result.hits.map((hit, index) => (
-                <button
-                  key={hit.appId + "-" + index}
-                  type="button"
-                  className="search-hit"
-                  onClick={() => open(hit.appId)}
-                >
-                  <span className="search-hit-main">
-                    <span className="search-hit-title">
-                      {hit.appTitle}
-                      <span className={"tag search-kind " + hit.kind}>
-                        {kindLabels[hit.kind]}
+              {result.hits.map((hit, index) => {
+                const display = hitDisplay(hit, result.apps, readableByApp);
+                return (
+                  <button
+                    key={hit.appId + "-" + index}
+                    type="button"
+                    className="search-hit"
+                    onClick={() => open(hit.appId)}
+                  >
+                    <span className="search-hit-main">
+                      <span className="search-hit-title">
+                        {hit.appTitle}
+                        <span className={"tag search-kind " + hit.kind}>
+                          {kindLabels[hit.kind]}
+                        </span>
+                      </span>
+                      <small>
+                        Closed {date(hit.date)}
+                        {display.table ? " · " + display.table : ""}
+                      </small>
+                      <span className="search-hit-text" dir="auto">
+                        {display.text}
                       </span>
                     </span>
-                    <small>
-                      Closed {date(hit.date)}
-                      {hit.table ? " · " + hit.table : ""}
-                    </small>
-                    <span className="search-hit-text">{hit.text}</span>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-              ))}
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                );
+              })}
             </div>
           )}
           {result.hits.length > 0 && result.rowsAvailable === 0 && (
