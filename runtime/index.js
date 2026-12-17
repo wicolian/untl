@@ -136,7 +136,7 @@ const types = {
   '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain; charset=utf-8',
   '.png': 'image/png', '.webp': 'image/webp',
 };
-const asset = /^\/(?:mark\.svg|assets\/[\w-]+\.(?:js|css|svg|png|webp)|fonts\/(?:[\w-]+\.woff2?|OFL\.txt))$/;
+const asset = /^\/(?:mark\.svg|assets\/[\w.-]+\.(?:js|css|svg|png|webp)|fonts\/(?:[\w-]+\.woff2?|OFL\.txt))$/;
 async function serve(root, file) {
   let bytes;
   try {
@@ -146,9 +146,14 @@ async function serve(root, file) {
     throw error;
   }
   const html = file === '/index.html';
+  const cache = file.startsWith('/assets/')
+    ? 'public, max-age=31536000, immutable'
+    : file.startsWith('/fonts/')
+      ? 'public, max-age=86400'
+      : 'no-store';
   return {
     statusCode: 200,
-    headers: { ...headers, 'content-type': types[path.extname(file)] },
+    headers: { ...headers, 'cache-control': cache, 'content-type': types[path.extname(file)] },
     isBase64Encoded: !html, body: bytes.toString(html ? 'utf8' : 'base64'),
   };
 }
@@ -396,6 +401,11 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (asset.test(route)) {
       check(method === 'GET', 405, 'Method not allowed.');
       return serve(root, route);
+    }
+    // A missing or malformed asset is always a 404, never the app shell.
+    if (route.startsWith('/assets/') || route.startsWith('/fonts/')) {
+      check(method === 'GET', 405, 'Method not allowed.');
+      throw new Failure(404, 'File not found.');
     }
     if (route === '/untl.js') {
       check(method === 'GET',405);

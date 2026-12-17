@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import "./sheets.css";
+import "./journal.css";
 
 type Table = { path: string[]; columns: string[]; count: number };
 type Receipt = {

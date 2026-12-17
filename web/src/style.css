@@ -1119,3 +1119,48 @@ textarea::placeholder {
     top: 38%;
   }
 }
+/* Shared controls used on screens loaded without studio.css. */
+.studio-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 480;
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: var(--body);
+  background: var(--panel);
+}
+.studio-tool:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.studio-tool svg {
+  width: 15px;
+  height: 15px;
+}
+.studio-note {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.identity .account-id {
+  display: block;
+  font-size: var(--small, 12px);
+  margin-top: 2px;
+}
+.assigned-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+.assigned-screen > button {
+  align-self: flex-start;
+  margin: 12px 16px;
+}
+.assigned-screen .studio-shared {
+  height: calc(100dvh - 52px);
+  min-height: 0;
+  width: 100%;
+}

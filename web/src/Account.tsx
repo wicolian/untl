@@ -134,9 +134,10 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
             <>
               <h1>Try Untl for 24 hours</h1>
               <p>
-                Start with an empty workspace. Run a skill or use your own model
-                key to build an app.
+                Untl turns a description into a temporary app with a link, a
+                deadline and saved answers.
               </p>
+              <p>Fireworks Nexus Auto builds the app, with no key needed.</p>
               <div className="demo-note">
                 Keep this browser signed in to return. Export your results
                 before the demo ends.

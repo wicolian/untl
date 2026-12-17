@@ -9,10 +9,6 @@ const {
   TransactWriteItemsCommand,
   UpdateItemCommand,
 } = require("@aws-sdk/client-dynamodb");
-const {
-  SSMClient,
-  GetParameterCommand,
-} = require("@aws-sdk/client-ssm");
 const { createHash, randomBytes } = require("node:crypto");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
@@ -35,9 +31,10 @@ const error = (statusCode, message, code) => ({
   headers,
   body: JSON.stringify(code ? { error: message, code } : { error: message }),
 });
-// The host Nexus key is read once per cold start from SSM and handed only to
-// the Rust process environment. It is never an env var, a log line or state.
-const ssm = new SSMClient({ maxAttempts: 2 });
+// The host Nexus key is read from SSM only when a workspace can use it and
+// handed only to the Rust process environment. It is never an env var, a log
+// line or state. Loading the SSM client lazily keeps it out of cold starts
+// that do not need a host key.
 const NEXUS_PARAMETER = "/untl/nexus-key";
 const DEMO_GENERATIONS = 5;
 const DAILY_NEXUS_CALLS = 150;
@@ -45,13 +42,16 @@ const ACCOUNT_NEXUS_CALLS = 20;
 let nexusKey;
 function readNexusKey() {
   if (!nexusKey)
-    nexusKey = ssm
-      .send(
-        new GetParameterCommand({
-          Name: NEXUS_PARAMETER,
-          WithDecryption: true,
-        }),
-      )
+    nexusKey = Promise.resolve()
+      .then(() => {
+        const { SSMClient, GetParameterCommand } = require("@aws-sdk/client-ssm");
+        return new SSMClient({ maxAttempts: 2 }).send(
+          new GetParameterCommand({
+            Name: NEXUS_PARAMETER,
+            WithDecryption: true,
+          }),
+        );
+      })
       .then((r) => (r.Parameter?.Value || "").trim())
       .catch((e) => {
         console.error("Nexus key unavailable", e.name);
