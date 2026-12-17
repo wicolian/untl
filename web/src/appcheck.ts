@@ -163,20 +163,6 @@ export type AutoPhase =
     }
   | { phase: "fixing"; versionId: string };
 
-// Errors made by Untl's own bridge in the frame (preview refusal, timeouts,
-// busy or size refusals) are not faults of the app.
-export const UNTL_ERROR_FLAG = "untlBridge";
-export function isUntlError(reason: unknown) {
-  return (
-    !!reason &&
-    typeof reason === "object" &&
-    (reason as Record<string, unknown>)[UNTL_ERROR_FLAG] === true
-  );
-}
-export function shouldReportRejection(check: boolean, reason: unknown) {
-  return check && !isUntlError(reason);
-}
-
 // A build used Nexus Auto only when its receipt says so, or when Nexus was the
 // provider the request actually sent to.
 export function buildUsedNexus(input: {
