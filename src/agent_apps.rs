@@ -2,6 +2,7 @@
 //! Nexus Auto for an app draft, read its own drafts, list its owner's apps and
 //! read their results. It can never launch, share, change access, close or
 //! delete an app. The owner previews and launches drafts in Studio.
+mod jobs;
 use crate::{
     agent::draft_owner,
     api::{Error, Outcome, owner},
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 const MAX_DRAFTS: i64 = 50;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
+    jobs::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS agent_drafts (
             id TEXT PRIMARY KEY,
@@ -54,6 +56,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
 
 pub fn routes() -> Router<Database> {
     Router::new()
+        .merge(jobs::routes())
         .route("/api/agent/apps", get(agent_apps).post(draft))
         .route("/api/agent/drafts/{id}", get(read_draft))
         .route("/api/agent/apps/{id}/results", get(app_results))
