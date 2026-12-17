@@ -11,26 +11,45 @@ import type {
 
 export type RecordsRequest = <T>(path: string, body?: unknown) => Promise<T>;
 
+/** What the host does for `untl.act` and `untl.connect`. Missing means the page may not. */
+export type FrameHands = {
+  /** Live: run a write action on a record. Preview: on the in-memory record. Resolves to the action result. */
+  act?: (action: string, record: LiveRecord) => Promise<RecordDone>;
+  connect?: (name: string) => void;
+  connections?: Record<string, { status: string; label: string }>;
+  /** Preview only: real feed rows for the draft, nothing stored. */
+  load?: () => Promise<LiveRecord[]>;
+};
+
+export type RecordDone = {
+  status: "running" | "done" | "failed";
+  at?: number;
+  url?: string;
+  error?: string;
+};
+
 export type FrameRecords =
-  | {
+  | ({
       mode: "live";
       token: string;
       request: RecordsRequest;
       steps: StepDef[];
-    }
-  | {
+    } & FrameHands)
+  | ({
       mode: "preview";
       steps: StepDef[];
       initial?: LiveRecord[];
       preview: (body: Record<string, unknown>) => Promise<{
         output: Record<string, unknown>;
+        head?: string;
         receipt?: { model?: string; tokens?: number; ms?: number };
       }>;
-    };
+    } & FrameHands);
 
 type ChildMessage = {
   id: string;
-  op: "add" | "update" | "run" | "report";
+  op: "add" | "update" | "run" | "report" | "act";
+  action?: string;
   fields?: Record<string, unknown>;
   rid?: string;
   step?: string;
@@ -81,6 +100,7 @@ export class RecordsController {
   private pages = new Map<number, RecordsPage>();
   private reports: Record<string, StepReport> = {};
   private ai: RecordsAi = { used: 0, limit: 0, available: true };
+  private connections: Record<string, { status: string; label: string }> = {};
   private steps: StepDef[];
   private count = 0;
   private more = false;
@@ -102,6 +122,34 @@ export class RecordsController {
     private send: (message: Record<string, unknown>) => void,
   ) {
     this.steps = cfg.steps;
+    if (cfg.connections) this.connections = cfg.connections;
+  }
+
+  /** `untl.connect(name)`: the host opens its connect panel, owner only. */
+  connect(name: string) {
+    this.cfg.connect?.(name);
+  }
+
+  // `untl.act(action, id)`: the host confirms outside the frame, then posts.
+  private async act(id: string, action: string, rid: string) {
+    try {
+      const record = this.map.get(rid);
+      if (!record) throw new Error("That record was not found.");
+      if (!this.cfg.act) throw new Error("Only the app's owner can do this.");
+      const set = (done: RecordDone) => {
+        const latest = this.map.get(rid) || record;
+        const next = { ...latest, done: { ...(latest.done || {}), [action]: done } };
+        this.map.set(rid, next);
+        this.push();
+        return next;
+      };
+      const done = await this.cfg.act(action, record);
+      const next = set(done);
+      if (done.status === "failed") throw new Error(done.error || "The action failed.");
+      this.reply(id, { record: next });
+    } catch (error) {
+      this.reply(id, { error: plainError(error) });
+    }
   }
 
   start() {
@@ -114,6 +162,17 @@ export class RecordsController {
       }
       this.loaded = true;
       this.push();
+      const load = this.cfg.load;
+      if (load)
+        void load().then((rows) => {
+          if (this.closed) return;
+          for (const row of rows) {
+            const id = "r" + ++this.previewSeq;
+            this.map.set(id, { ...row, id });
+            this.startAuto(id, true);
+          }
+          this.push();
+        }, () => {});
       return;
     }
     // Apps with steps fetch at once. An app with no steps fetches only if it
@@ -140,7 +199,7 @@ export class RecordsController {
   private push() {
     if (this.closed) return;
     const records = this.all();
-    const key = JSON.stringify({ records, reports: this.reports, ai: this.ai });
+    const key = JSON.stringify({ records, reports: this.reports, ai: this.ai, c: this.connections });
     if (key === this.lastPush) return;
     this.lastPush = key;
     this.send({
@@ -148,6 +207,7 @@ export class RecordsController {
       records,
       reports: this.reports,
       ai: this.ai,
+      connections: this.connections,
     });
   }
 
@@ -159,6 +219,10 @@ export class RecordsController {
   handle(message: ChildMessage) {
     this.used = true;
     const id = message.id;
+    if (message.op === "act") {
+      void this.act(id, message.action || "", message.rid || "");
+      return;
+    }
     if (this.cfg.mode === "preview") {
       void this.handlePreview(message).catch((error) => {
         this.reply(id, { error: plainError(error) });
@@ -290,6 +354,7 @@ export class RecordsController {
       const latest = this.map.get(record.id) || running;
       const ai: RecordAi = {
         status: "done",
+        ...(result.head ? { head: result.head } : {}),
         output: result.output || {},
         model: result.receipt?.model,
         tokens: result.receipt?.tokens,
@@ -438,6 +503,8 @@ export class RecordsController {
         }
         if (reply.reports && typeof reply.reports === "object")
           this.reports = reply.reports;
+        if (reply.connections && typeof reply.connections === "object")
+          this.connections = reply.connections;
         this.loaded = true;
         this.push();
       }

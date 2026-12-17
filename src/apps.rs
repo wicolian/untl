@@ -400,6 +400,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
       if period!=retention::policy(conn,user)? {return Err(Error::conflict("Archive settings changed. Review the retention period before launching."))}
       retention::capture(conn,user,&id)?;
       crate::live::save_steps(conn,&id,&steps_value,ai_limit)?;
+      if let Some(parts)=&file_parts { crate::hands::launch(conn,user,&id,&parts.feeds,&parts.actions)?; }
       crate::assist::save(conn,&id,&parsed_assistant,&parsed_embed)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;

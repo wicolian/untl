@@ -64,6 +64,15 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             [],
         )?;
     }
+    let has_done = conn
+        .prepare("PRAGMA table_info(live_records)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == "done");
+    if !has_done {
+        conn.execute("ALTER TABLE live_records ADD COLUMN done TEXT NOT NULL DEFAULT '{}'", [])?;
+    }
+    crate::hands::init(conn)?;
     Ok(())
 }
 
@@ -254,19 +263,31 @@ fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, messag
 fn record_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let fields: String = r.get(4)?;
     let ai: String = r.get(5)?;
-    Ok(json!({
+    let done: String = r.get(6)?;
+    let mut record = json!({
         "id": r.get::<_, String>(0)?,
         "at": r.get::<_, i64>(1)?,
         "updated": r.get::<_, i64>(2)?,
         "v": r.get::<_, i64>(3)?,
         "fields": serde_json::from_str::<Value>(&fields).unwrap_or_else(|_| json!({})),
         "ai": serde_json::from_str::<Value>(&ai).unwrap_or_else(|_| json!({})),
-    }))
+    });
+    with_done(&mut record, &done);
+    Ok(record)
+}
+
+/// Action results ride on the record only once an action ran.
+fn with_done(record: &mut Value, done: &str) {
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(done)
+        && !map.is_empty()
+    {
+        record["done"] = Value::Object(map);
+    }
 }
 
 fn all_records(conn: &Connection, app: &str) -> Outcome<Vec<Value>> {
     let mut stmt = conn.prepare(
-        "SELECT id,at,updated,v,fields,ai FROM live_records WHERE app=?1 ORDER BY seq ASC",
+        "SELECT id,at,updated,v,fields,ai,done FROM live_records WHERE app=?1 ORDER BY seq ASC",
     )?;
     let rows = stmt
         .query_map([app], record_from_row)?
@@ -277,7 +298,7 @@ fn all_records(conn: &Connection, app: &str) -> Outcome<Vec<Value>> {
 fn get_record(conn: &Connection, app: &str, id: &str) -> Outcome<Option<(i64, Value)>> {
     Ok(conn
         .query_row(
-            "SELECT seq,id,at,updated,v,fields,ai FROM live_records WHERE app=?1 AND id=?2",
+            "SELECT seq,id,at,updated,v,fields,ai,done FROM live_records WHERE app=?1 AND id=?2",
             params![app, id],
             |r| Ok((r.get::<_, i64>(0)?, record_from_row_offset(r)?)),
         )
@@ -287,14 +308,100 @@ fn get_record(conn: &Connection, app: &str, id: &str) -> Outcome<Option<(i64, Va
 fn record_from_row_offset(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let fields: String = r.get(5)?;
     let ai: String = r.get(6)?;
-    Ok(json!({
+    let done: String = r.get(7)?;
+    let mut record = json!({
         "id": r.get::<_, String>(1)?,
         "at": r.get::<_, i64>(2)?,
         "updated": r.get::<_, i64>(3)?,
         "v": r.get::<_, i64>(4)?,
         "fields": serde_json::from_str::<Value>(&fields).unwrap_or_else(|_| json!({})),
         "ai": serde_json::from_str::<Value>(&ai).unwrap_or_else(|_| json!({})),
-    }))
+    });
+    with_done(&mut record, &done);
+    Ok(record)
+}
+
+// ---- helpers for feeds and actions (src/hands.rs) ----
+
+pub(crate) fn active_app_id(conn: &Connection, id: &str, now: i64) -> Outcome<String> {
+    active_app_by_id(conn, id, now)
+}
+
+pub(crate) fn app_steps(conn: &Connection, app: &str) -> Outcome<Vec<Step>> {
+    Ok(live_row(conn, app, false)?.steps)
+}
+
+pub(crate) fn records_of(conn: &Connection, app: &str) -> Outcome<Vec<Value>> {
+    all_records(conn, app)
+}
+
+/// The record a feed wrote for one key value, with its fields.
+pub(crate) fn find_record(conn: &Connection, app: &str, feed: &str, key: &str, value: &Value) -> Outcome<Option<(String, Value)>> {
+    for record in all_records(conn, app)? {
+        let f = &record["fields"];
+        if f["_feed"].as_str() == Some(feed) && f.get(key) == Some(value) {
+            return Ok(Some((record["id"].as_str().unwrap_or("").to_string(), f.clone())));
+        }
+    }
+    Ok(None)
+}
+
+/// Fields, ai and the whole record.
+pub(crate) fn record_parts(conn: &Connection, app: &str, id: &str) -> Outcome<Option<(Value, Value, Value)>> {
+    Ok(get_record(conn, app, id)?.map(|(_, r)| (r["fields"].clone(), r["ai"].clone(), r)))
+}
+
+/// Replace a feed record's fields when the outside data changed.
+pub(crate) fn replace_fields(conn: &Connection, app: &str, id: &str, fields: &Value, now: i64) -> Outcome<()> {
+    let checked = Value::Object(steps::validate_fields(fields)?);
+    let (seq, record) = get_record(conn, app, id)?.ok_or_else(Error::not_found)?;
+    let delta = steps::fields_bytes(&checked) as i64 - steps::fields_bytes(&record["fields"]) as i64;
+    let v = record["v"].as_i64().unwrap_or(1) + 1;
+    conn.execute(
+        "UPDATE live_records SET fields=?1, updated=?2, v=?3 WHERE app=?4 AND id=?5",
+        params![checked.to_string(), now, v, app, id],
+    )?;
+    conn.execute("UPDATE live_apps SET bytes=bytes+?1 WHERE app=?2", params![delta, app])?;
+    bump_page(conn, app, seq, now)
+}
+
+/// Add a record from a feed, inside the same limits as a page's add.
+pub(crate) fn insert_record(conn: &Connection, app: &str, fields: &Value, now: i64) -> Outcome<String> {
+    let checked = Value::Object(steps::validate_fields(fields)?);
+    let size = steps::fields_bytes(&checked) as i64;
+    let row = live_row(conn, app, true)?;
+    if row.seq >= MAX_RECORDS {
+        return Err(Error::limit("This app has reached its 2,000 record limit.", "live_limit"));
+    }
+    if row.bytes + size > MAX_APP_BYTES {
+        return Err(Error::limit("This app has reached its 3 MB record limit.", "live_limit"));
+    }
+    let seq = row.seq + 1;
+    let id = format!("r{seq}");
+    conn.execute(
+        "INSERT INTO live_records(app,seq,id,at,updated,v,fields,ai) VALUES(?1,?2,?3,?4,?4,1,?5,'{}')",
+        params![app, seq, id, now, checked.to_string()],
+    )?;
+    conn.execute("UPDATE live_apps SET seq=?1, bytes=bytes+?2 WHERE app=?3", params![seq, size, app])?;
+    bump_page(conn, app, seq, now)?;
+    Ok(id)
+}
+
+/// Keep an action's result on the record: running, done with its link, or failed.
+pub(crate) fn set_done(conn: &Connection, app: &str, id: &str, action: &str, entry: Value, now: i64) -> Outcome<()> {
+    let (seq, record) = get_record(conn, app, id)?.ok_or_else(Error::not_found)?;
+    let mut done = record["done"].as_object().cloned().unwrap_or_default();
+    done.insert(action.to_string(), entry);
+    conn.execute(
+        "UPDATE live_records SET done=?1 WHERE app=?2 AND id=?3",
+        params![Value::Object(done).to_string(), app, id],
+    )?;
+    bump_page(conn, app, seq, now)
+}
+
+/// Run a record step for an app from the server (feeds, webhooks, auto).
+pub(crate) async fn run_step_for_app(db: &Database, app: &str, step: &str, id: &str) -> Outcome<Json<Value>> {
+    run_step_inner(db.clone(), Target::App(app.to_string()), StepBody { step: step.to_string(), id: Some(id.to_string()) }).await
 }
 
 fn bump_page(conn: &Connection, app: &str, seq: i64, now: i64) -> Outcome<()> {
@@ -351,10 +458,19 @@ async fn poll(
         return Ok(Json(reply));
     }
     let known = parse_known(query.known.as_deref());
+    let db_for_hook = db.clone();
     let reply = db
         .transact(move |conn, now| {
             let app = active_app(conn, &token, now)?;
             let row = live_row(conn, &app, false)?;
+            let feeds: bool = conn
+                .query_row("SELECT 1 FROM hand_tools WHERE app=?1", [&app], |_| Ok(true))
+                .optional()?
+                .unwrap_or(false);
+            if feeds {
+                crate::hands::poll_hook(&db_for_hook, &app);
+            }
+            let connections = if feeds { Some(crate::hands::page_connections(conn, &app)?) } else { None };
             let count = row.seq;
             let total_pages = (count + PAGE_SIZE - 1) / PAGE_SIZE;
             let mut pages = Map::new();
@@ -377,7 +493,7 @@ async fn poll(
                     break;
                 }
                 let mut stmt = conn.prepare(
-                    "SELECT id,at,updated,v,fields,ai FROM live_records WHERE app=?1 AND seq>?2 AND seq<=?3 ORDER BY seq ASC",
+                    "SELECT id,at,updated,v,fields,ai,done FROM live_records WHERE app=?1 AND seq>?2 AND seq<=?3 ORDER BY seq ASC",
                 )?;
                 let records = stmt
                     .query_map(params![app, page * PAGE_SIZE, (page + 1) * PAGE_SIZE], record_from_row)?
@@ -386,7 +502,7 @@ async fn poll(
                 returned += 1;
             }
             let steps: Vec<Value> = row.steps.iter().map(Step::summary).collect();
-            Ok(Json(json!({
+            let mut reply = json!({
                 "rev": row.rev,
                 "count": count,
                 "limit": MAX_RECORDS,
@@ -395,7 +511,11 @@ async fn poll(
                 "steps": steps,
                 "ai": {"used": row.used, "limit": row.ai_limit},
                 "reports": row.reports,
-            })))
+            });
+            if let Some(connections) = connections {
+                reply["connections"] = connections;
+            }
+            Ok(Json(reply))
         })
         .await?;
     Ok(reply)
@@ -529,6 +649,12 @@ struct Claimed {
     for_v: Value,
     count: usize,
     mark: String,
+    tools: Option<(crate::hands::Ctx, Value, Value)>,
+}
+
+enum Target {
+    Token(String),
+    App(String),
 }
 
 async fn run_step(
@@ -536,6 +662,10 @@ async fn run_step(
     Path(token): Path<String>,
     Json(body): Json<StepBody>,
 ) -> Outcome<Json<Value>> {
+    run_step_inner(db, Target::Token(token), body).await
+}
+
+async fn run_step_inner(db: Database, target: Target, body: StepBody) -> Outcome<Json<Value>> {
     let name = body.step.clone();
     let record_id = body.id.clone();
     let record_id_for_claim = record_id.clone();
@@ -543,8 +673,10 @@ async fn run_step(
     let claimed = db
         .transact(move |conn, now| {
             let record_id = record_id_for_claim;
-            let app = active_app(conn, &token, now)?;
-            let _ = steps::host_key()?;
+            let app = match &target {
+                Target::Token(token) => active_app(conn, token, now)?,
+                Target::App(id) => active_app_by_id(conn, id, now)?,
+            };
             let row = live_row(conn, &app, false)?;
             let step = row
                 .steps
@@ -561,6 +693,7 @@ async fn run_step(
                     .clone()
                     .ok_or_else(|| Error::bad("Choose a record for this step."))?;
                 let (_, record) = get_record(conn, &app, &id)?.ok_or_else(Error::not_found)?;
+                let _ = steps::host_key()?;
                 conn.execute("DELETE FROM live_claims WHERE app=?1 AND until<=?2", params![app, now])?;
                 let busy: Option<i64> = conn
                     .query_row(
@@ -585,6 +718,8 @@ async fn run_step(
                 )?;
                 conn.execute("UPDATE live_apps SET used=used+1 WHERE app=?1", [&app])?;
                 let input = steps::record_input(&step, &record["fields"], &record["ai"]);
+                let tools = crate::hands::ctx_for_app(conn, &app, &step)?
+                    .map(|ctx| (ctx, record["fields"].clone(), record["ai"].clone()));
                 Ok(Claimed {
                     app,
                     step,
@@ -592,8 +727,10 @@ async fn run_step(
                     for_v,
                     count: 1,
                     mark,
+                    tools,
                 })
             } else {
+                let _ = steps::host_key()?;
                 let records = all_records(conn, &app)?;
                 let pairs: Vec<(Value, Value)> = records
                     .iter()
@@ -608,13 +745,25 @@ async fn run_step(
                     for_v: Value::Null,
                     count,
                     mark,
+                    tools: None,
                 })
             }
         })
         .await?;
     let key = steps::host_key()?;
     let all = claimed.step.kind == "all";
-    let outcome = steps::run_model(&claimed.step, &claimed.input, all, &key).await;
+    // Read tools run here, on the server, just before the model call.
+    let mut head: Option<String> = None;
+    let outcome = match &claimed.tools {
+        Some((ctx, fields, ai)) => match crate::hands::gather(ctx, &claimed.step, fields, ai).await {
+            Ok((data, h)) => {
+                head = h;
+                steps::run_model_tools(&claimed.step, &claimed.input, &data, &key).await
+            }
+            Err(message) => Err(StepError::Model { message, model: String::new(), tokens: 0, ms: 0, cost: None }),
+        },
+        None => steps::run_model(&claimed.step, &claimed.input, all, &key).await,
+    };
     let app = claimed.app.clone();
     let step_name = claimed.step.name.clone();
     let record_id = record_id.clone();
@@ -625,17 +774,21 @@ async fn run_step(
         "record" => {
             let id = record_id.ok_or_else(Error::internal)?;
             let (entry, failed) = match &outcome {
-                Ok(result) => (
-                    json!({
+                Ok(result) => {
+                    let mut entry = json!({
                         "status": "done",
                         "output": result.output,
                         "model": result.model,
                         "tokens": result.tokens,
                         "ms": result.ms,
                         "forV": for_v,
-                    }),
-                    false,
-                ),
+                    });
+                    // The commit this review read; an action posts only for it.
+                    if let Some(head) = &head {
+                        entry["head"] = json!(head);
+                    }
+                    (entry, false)
+                }
                 Err(StepError::Invalid { model, tokens, ms, .. }) => (
                     json!({
                         "status": "failed",
@@ -834,11 +987,13 @@ async fn preview(
         .find(|s| s.name == name)
         .cloned()
         .ok_or_else(|| Error::bad("This step is not in the app."))?;
+    let mut sample = json!({});
     let (input, all) = if step.kind == "record" {
         let fields = object
             .get("fields")
             .ok_or_else(|| Error::bad("Send sample fields for this step."))?;
         let checked = Value::Object(steps::validate_fields(fields)?);
+        sample = checked.clone();
         (steps::record_input(&step, &checked, &json!({})), false)
     } else {
         let records = object
@@ -856,8 +1011,23 @@ async fn preview(
         let (input, _, _) = steps::all_input(&step, &pairs);
         (input, true)
     };
+    // A draft's read tools use the draft's binding: real data before launch.
+    let mut head: Option<String> = None;
+    let tool_data = if step.uses.is_empty() {
+        None
+    } else {
+        let s2 = step.clone();
+        let ctx = db.transact(move |conn, _| crate::hands::ctx_for_draft(conn, user, &s2)).await?;
+        let (data, h) = crate::hands::gather(&ctx, &step, &sample, &json!({})).await.map_err(Error::bad_text)?;
+        head = h;
+        Some(data)
+    };
     let key = crate::engine::reserve()?;
-    let result = match steps::run_model(&step, &input, all, &key).await {
+    let run = match &tool_data {
+        Some(data) => steps::run_model_tools(&step, &input, data, &key).await,
+        None => steps::run_model(&step, &input, all, &key).await,
+    };
+    let result = match run {
         Ok(result) => result,
         Err(StepError::Invalid { .. }) => return Err(Error::bad(steps::INVALID_REPLY)),
         Err(StepError::Model { message, .. }) => {
@@ -876,5 +1046,9 @@ async fn preview(
     let reply = json!({"model": result.model, "usage": usage});
     let receipt = crate::receipts::make("nexus", "nexus", "step", "auto", &reply, result.ms);
     crate::receipts::record(&db, user, &receipt).await?;
-    Ok(Json(json!({"output": result.output, "receipt": receipt})))
+    let mut out = json!({"output": result.output, "receipt": receipt});
+    if let Some(head) = head {
+        out["head"] = json!(head);
+    }
+    Ok(Json(out))
 }

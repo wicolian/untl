@@ -37,6 +37,7 @@ import {
 import { VersionPanel } from "./Versions";
 import CodeView from "./CodeView";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile, type Assistant, type Embed } from "./appFile";
+import { liveHands, previewHands } from "./hands";
 import {
   LaunchAssistantFields,
   LaunchSites,
@@ -244,6 +245,18 @@ export function checkServer(code: unknown): string {
 const hasServer = (app: { server?: string }) => !!app.server?.trim();
 const previewSteps = (app: { html?: string; steps?: StepDef[] }) =>
   app.steps?.length ? app.steps : extractSteps(app.html || "");
+const sketchFile = (app: { file?: string }): AppFile | null => {
+  try {
+    return app.file ? parseAppFile(app.file) : null;
+  } catch {
+    return null;
+  }
+};
+const shownHands = (app: { file?: string }) => !!sketchFile(app)?.feeds?.length;
+const draftHands = (app: { file?: string }) => {
+  const file = sketchFile(app);
+  return file ? previewHands(file) : {};
+};
 function skillFile(app: {
   title: string;
   html: string;
@@ -2431,11 +2444,12 @@ export function Studio({
                   scope={snapshot}
                   server={parsed.server.trim().length > 0}
                   records={
-                    parsed.steps.length
+                    parsed.steps.length || parsed.feeds?.length
                       ? {
                           mode: "preview",
                           steps: parsed.steps as StepDef[],
                           preview: (body) => api("/api/steps/preview", body),
+                          ...previewHands(parsed),
                         }
                       : undefined
                   }
@@ -2481,11 +2495,12 @@ export function Studio({
             scope={snapshot}
             server={hasServer(shown)}
             records={
-              previewSteps(shown).length
+              previewSteps(shown).length || shownHands(shown)
                 ? {
                     mode: "preview",
                     steps: previewSteps(shown),
                     preview: (body) => api("/api/steps/preview", body),
+                    ...draftHands(shown),
                   }
                 : undefined
             }
@@ -3863,6 +3878,7 @@ export function CustomApp({
                   steps: app.steps?.length
                     ? app.steps
                     : extractSteps(app.html),
+                  ...liveHands(app.id, !guest),
                 }
               : undefined
           }

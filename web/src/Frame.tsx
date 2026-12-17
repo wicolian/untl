@@ -171,6 +171,7 @@ function DocumentFrame({
           m.kind === "records"
         ) {
           if (m.op === "use" && m.id === undefined) controller.markUsed();
+          else if (m.op === "connect" && typeof m.name === "string") controller.connect(m.name);
           else if (typeof m.id === "string") controller.handle(m);
           return;
         }

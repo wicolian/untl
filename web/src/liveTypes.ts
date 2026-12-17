@@ -21,6 +21,8 @@ export type RecordAi = {
   tokens?: number;
   ms?: number;
   forV?: string | number;
+  /** The commit a tool step read; an action posts only for it. */
+  head?: string;
 };
 
 export type LiveRecord = {
@@ -30,6 +32,8 @@ export type LiveRecord = {
   v: number;
   fields: Record<string, unknown>;
   ai?: Record<string, RecordAi>;
+  /** Results of write actions, by action name. */
+  done?: Record<string, { status: "running" | "done" | "failed"; at?: number; url?: string; error?: string }>;
 };
 
 export type RecordsAi = { used: number; limit: number; available: boolean };
@@ -51,6 +55,7 @@ export type RecordsReply = {
   steps?: StepDef[];
   ai?: { used?: number; limit?: number; available?: boolean };
   reports?: Record<string, StepReport>;
+  connections?: Record<string, { status: string; label: string }>;
 };
 
 export const MAX_RECORD_FIELDS = 40;
