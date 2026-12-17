@@ -67,7 +67,10 @@ readNexusKey();
 // The voice key is read from SSM only when a voice route or app view needs it.
 const VOICE_PARAMETER = "/untl/voice-key";
 let voiceKey;
+let voiceRetry = 0;
 function readVoiceKey() {
+  // A missing key is remembered for five minutes, so no page waits for it again.
+  if (Date.now() < voiceRetry) return Promise.resolve("");
   if (!voiceKey)
     voiceKey = Promise.resolve()
       .then(() => {
@@ -83,6 +86,7 @@ function readVoiceKey() {
       .catch((e) => {
         console.error("Voice key unavailable", e.name);
         voiceKey = undefined;
+        voiceRetry = Date.now() + 300000;
         return "";
       });
   return voiceKey;

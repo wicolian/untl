@@ -302,7 +302,14 @@ export function RecordsPanel({
                   <tr key={record.id}>
                     <td className="records-time">{timeText(record.at)}</td>
                     {fieldColumns.map((col) => (
-                      <td key={"f-" + col.key}>
+                      <td
+                        key={"f-" + col.key}
+                        className={
+                          text(record.fields?.[col.key]).length > 40
+                            ? "is-long"
+                            : undefined
+                        }
+                      >
                         {text(record.fields?.[col.key])}
                       </td>
                     ))}
