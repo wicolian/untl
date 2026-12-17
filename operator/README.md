@@ -91,7 +91,7 @@ Hosted checkout and compute quotas are behind a setting that is off on the hoste
 
 Plans are Free (0 USD, 50 Nexus calls a month, 100 cents spend limit), Team (29 USD, 500 calls, 2900 cents) and Scale (99 USD, 3000 calls, 9900 cents). Monthly usage is counted per workspace in the workspace table. Each reserved hosted Nexus call adds one call and an estimated `UNTL_BILLING_CALL_CENTS` (default 1 cent) against the month's quota and spend limit. A workspace can lower or raise its own spend limit up to 1,000,000 cents. When a limit is reached the operator returns 429 `billing_limit_plan` or `billing_limit_spend` with a plain message and no model call runs.
 
-Routes (signed-in workspace session only): `GET /api/billing`, `POST /api/billing/checkout` with `{"plan":"team"}`, `POST /api/billing/confirm` with `{"sessionId":"cs_test_..."}` after a test checkout completes, and `POST /api/billing/limits` with `{"spendLimitCents":2000}`.
+Routes (signed-in workspace session only): `GET /api/billing`, `POST /api/billing/checkout` with `{"plan":"team"}`, `POST /api/billing/confirm` with `{"sessionId":"cs_test_..."}` after a test checkout completes (the session must be subscription mode, complete and paid for the same workspace), and `POST /api/billing/limits` with `{"spendLimitCents":2000}`.
 
 Verify locally against an in-memory store and a loopback fake Stripe server (no key, no network, no charge):
 

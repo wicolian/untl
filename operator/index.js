@@ -291,7 +291,7 @@ async function get(id) {
 // is off unless UNTL_BILLING=1, so the hosted site is unchanged by default.
 const billingStore = {
   async getBilling(scope) {
-    return get(billing.billingId(scope));
+    return billing.decodeBilling(await get(billing.billingId(scope)));
   },
   async putBilling(scope, fields) {
     const item = {
@@ -309,7 +309,7 @@ const billingStore = {
     await db.send(new PutItemCommand({ TableName, Item: item }));
   },
   async getUsage(scope, month) {
-    return get(billing.usageId(scope, month));
+    return billing.decodeUsage(await get(billing.usageId(scope, month)));
   },
   async addUsage(scope, month, { callCostCents, callLimit, spendLimitCents }) {
     if (callLimit <= 0) return "plan";
@@ -845,14 +845,16 @@ async function route(event) {
     }
     let blocked;
     try {
-      blocked = await reserveNexus(scope, demo, expires);
+      // Check the workspace plan before touching shared daily counters, so an
+      // over-quota workspace cannot exhaust the ceiling for other workspaces.
+      if (!demo && billing.enabled()) {
+        blocked = await billing.reserve({ scope, store: billingStore });
+      }
+      if (!blocked) blocked = await reserveNexus(scope, demo, expires);
     } catch (e) {
       await releaseBuildSlot(buildSlot);
       await releaseDraftClaim();
       throw e;
-    }
-    if (!blocked && !demo && billing.enabled()) {
-      blocked = await billing.reserve({ scope, store: billingStore });
     }
     if (blocked) {
       await releaseBuildSlot(buildSlot);

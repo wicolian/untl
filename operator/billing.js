@@ -48,6 +48,26 @@ function usageId(scope, month) {
   return "billing_usage:" + scope + ":" + month;
 }
 
+// DynamoDB items arrive as attribute maps. Decode them before any limit math.
+function decodeBilling(item) {
+  if (!item) return undefined;
+  const spend = Number(item.spendLimitCents?.N);
+  return {
+    plan: item.plan?.S,
+    spendLimitCents: Number.isInteger(spend) ? spend : undefined,
+    stripeCustomerId: item.stripeCustomerId?.S,
+    subscriptionId: item.subscriptionId?.S,
+  };
+}
+
+function decodeUsage(item) {
+  if (!item) return undefined;
+  return {
+    calls: Number(item.calls?.N || 0),
+    spendCents: Number(item.spendCents?.N || 0),
+  };
+}
+
 function planOf(item) {
   const name = item?.plan;
   return Object.hasOwn(PLANS, name) ? name : "free";
@@ -185,7 +205,9 @@ async function route({ method, route, body, scope, store, env = process.env, fet
     if (
       session.id !== sessionId ||
       session.livemode !== false ||
+      session.mode !== "subscription" ||
       session.status !== "complete" ||
+      session.payment_status !== "paid" ||
       session.metadata?.scope !== scope ||
       typeof planName !== "string" ||
       !Object.hasOwn(PLANS, planName) ||
@@ -246,6 +268,8 @@ module.exports = {
   limitsFor,
   billingId,
   usageId,
+  decodeBilling,
+  decodeUsage,
   state,
   route,
   reserve,

@@ -68,6 +68,8 @@ async function fakeStripe(t, options = {}) {
           id: "cs_test_fake1",
           livemode: false,
           status: options.status || "complete",
+          mode: "subscription",
+          payment_status: options.paymentStatus || "paid",
           metadata: { scope: options.scope || "account:alpha", plan: options.plan || "team" },
           customer: "cus_test_fake",
           subscription: "sub_test_fake",
@@ -244,6 +246,22 @@ test("checkout uses Stripe test mode only and refuses live keys or live sessions
   assert.equal(out.status, 502);
 });
 
+test("DynamoDB attribute maps decode to plain plan and usage values", () => {
+  assert.deepEqual(
+    billing.decodeBilling({
+      plan: { S: "team" },
+      spendLimitCents: { N: "2000" },
+      stripeCustomerId: { S: "cus_1" },
+    }),
+    { plan: "team", spendLimitCents: 2000, stripeCustomerId: "cus_1", subscriptionId: undefined },
+  );
+  assert.deepEqual(billing.decodeUsage({ calls: { N: "7" }, spendCents: { N: "7" } }), {
+    calls: 7,
+    spendCents: 7,
+  });
+  assert.equal(billing.decodeBilling(undefined), undefined);
+});
+
 test("confirm applies a completed test session only to its own workspace", async (t) => {
   const { api } = await fakeStripe(t, { scope: "account:alpha", plan: "scale" });
   const store = memoryStore();
@@ -274,4 +292,14 @@ test("confirm applies a completed test session only to its own workspace", async
     env: envFor(unfinished.api),
   });
   assert.equal(pending.status, 409);
+  const unpaid = await fakeStripe(t, { paymentStatus: "unpaid" });
+  const unpaidResult = await billing.route({
+    method: "POST",
+    route: "/api/billing/confirm",
+    body: { sessionId: "cs_test_fake1" },
+    scope: "account:alpha",
+    store,
+    env: envFor(unpaid.api),
+  });
+  assert.equal(unpaidResult.status, 409);
 });
