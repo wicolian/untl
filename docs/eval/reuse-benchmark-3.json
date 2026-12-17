@@ -1,0 +1,179 @@
+{
+  "script": "scripts/benchmark-reuse.mjs",
+  "name": "reuse-benchmark-3",
+  "startedAt": "2026-12-17T15:16:05.781Z",
+  "finishedAt": "2026-12-17T15:16:20.930Z",
+  "method": {
+    "base": "http://127.0.0.1:4422",
+    "repeats": 3,
+    "prompt": "Make a volunteer sign-up sheet for a beach cleanup on Saturday. Collect name, email and a shift choice of morning or afternoon. Show the list of everyone who signed up and let people remove their own entry.",
+    "timed": "Wall time measured in this script with performance.now() around the HTTP calls to the local server that produce a launched app link and one guest submission: POST /api/generate, POST /api/apps, POST /api/share/{token} for generated, GET /api/skills/{id}, POST /api/apps, POST /api/share/{token} for reused. Includes local HTTP and JSON overhead, not server-side time. participantMs is the time around the single POST /api/share/{token} call only; participantActions is 1 per run in both arms.",
+    "notTimed": "Closing each app after the timed window. Saving the skill once before the reuse repeats is recorded separately as skillSaveMs.",
+    "provider": "nexus"
+  },
+  "skillSaveMs": 14,
+  "generated": {
+    "summary": {
+      "timeMs": {
+        "median": 4784,
+        "max": 5383,
+        "total": 14938
+      },
+      "tokens": {
+        "median": 6962,
+        "max": 7091,
+        "total": 20612
+      },
+      "promptTokens": {
+        "median": 2489,
+        "max": 2489,
+        "total": 7467
+      },
+      "completionTokens": {
+        "median": 4473,
+        "max": 4602,
+        "total": 13145
+      },
+      "costUsd": {
+        "median": 0.006969074999999999,
+        "max": 0.0070383749999999995,
+        "total": 0.020798459999999998
+      },
+      "participantActions": {
+        "median": 1,
+        "max": 1,
+        "total": 3
+      },
+      "participantMs": {
+        "median": 13,
+        "max": 14,
+        "total": 40
+      },
+      "retried": 0,
+      "models": [
+        "deepseek-v4p1-flash-1214-ultrafast"
+      ]
+    },
+    "rows": [
+      {
+        "repeat": 1,
+        "ms": 4784,
+        "tokens": 6559,
+        "promptTokens": 2489,
+        "completionTokens": 4070,
+        "costUsd": 0.0070383749999999995,
+        "participantActions": 1,
+        "participantMs": 13,
+        "attempts": 1,
+        "model": "deepseek-v4p1-flash-1214-ultrafast",
+        "htmlBytes": 13331,
+        "title": "Beach Cleanup — Volunteer Sign-Up"
+      },
+      {
+        "repeat": 2,
+        "ms": 4771,
+        "tokens": 6962,
+        "promptTokens": 2489,
+        "completionTokens": 4473,
+        "costUsd": 0.006791009999999999,
+        "participantActions": 1,
+        "participantMs": 14,
+        "attempts": 1,
+        "model": "deepseek-v4p1-flash-1214-ultrafast",
+        "htmlBytes": 14931,
+        "title": "Beach Cleanup — Volunteer Sign-Up"
+      },
+      {
+        "repeat": 3,
+        "ms": 5383,
+        "tokens": 7091,
+        "promptTokens": 2489,
+        "completionTokens": 4602,
+        "costUsd": 0.006969074999999999,
+        "participantActions": 1,
+        "participantMs": 13,
+        "attempts": 1,
+        "model": "deepseek-v4p1-flash-1214-ultrafast",
+        "htmlBytes": 14879,
+        "title": "Beach Cleanup — Volunteer Sign-Up"
+      }
+    ]
+  },
+  "reused": {
+    "summary": {
+      "timeMs": {
+        "median": 31,
+        "max": 34,
+        "total": 96
+      },
+      "tokens": {
+        "median": 0,
+        "max": 0,
+        "total": 0
+      },
+      "promptTokens": {
+        "median": 0,
+        "max": 0,
+        "total": 0
+      },
+      "completionTokens": {
+        "median": 0,
+        "max": 0,
+        "total": 0
+      },
+      "costUsd": {
+        "median": 0,
+        "max": 0,
+        "total": 0
+      },
+      "participantActions": {
+        "median": 1,
+        "max": 1,
+        "total": 3
+      },
+      "participantMs": {
+        "median": 12,
+        "max": 13,
+        "total": 37
+      }
+    },
+    "rows": [
+      {
+        "repeat": 1,
+        "ms": 34,
+        "tokens": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "costUsd": 0,
+        "participantActions": 1,
+        "participantMs": 12,
+        "htmlBytes": 13331,
+        "title": "Beach cleanup sign-up"
+      },
+      {
+        "repeat": 2,
+        "ms": 31,
+        "tokens": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "costUsd": 0,
+        "participantActions": 1,
+        "participantMs": 13,
+        "htmlBytes": 13331,
+        "title": "Beach cleanup sign-up"
+      },
+      {
+        "repeat": 3,
+        "ms": 31,
+        "tokens": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "costUsd": 0,
+        "participantActions": 1,
+        "participantMs": 12,
+        "htmlBytes": 13331,
+        "title": "Beach cleanup sign-up"
+      }
+    ]
+  }
+}

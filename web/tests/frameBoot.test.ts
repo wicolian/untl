@@ -7,7 +7,7 @@ type Message = Record<string, unknown>;
 type Listener = (event: unknown) => void;
 
 // Run the real boot script from frameBoot.ts with small browser stand-ins.
-function boot(check: boolean) {
+function boot(check: boolean, server = false) {
   const listeners: Record<string, Listener[]> = {};
   const channels: FakePort[] = [];
   const timers: (() => void)[] = [];
@@ -55,7 +55,7 @@ function boot(check: boolean) {
   });
   const doc = documentFor(
     "<!doctype html><html><body>Hello</body></html>",
-    { data: {}, links: [], state: {}, server: false },
+    { data: {}, links: [], state: {}, server },
     check,
   );
   const script = doc.match(/<script>([\s\S]*?)<\/script>/);
@@ -70,16 +70,47 @@ function boot(check: boolean) {
     for (let i = 0; i < 50 && timers.length; i++) timers.shift()!();
   };
   const untl = vm.runInContext("window.untl", context) as {
+    save(next: Record<string, unknown>): Promise<unknown>;
     run(input: Record<string, unknown>): Promise<unknown>;
   };
   return { port, fire, flush, untl };
 }
+
+test("a hidden preview reports a startup save without passing row data to repair", async () => {
+  const frame = boot(true);
+  const pending = frame.untl.save({ votes: [{ name: "private-row" }] });
+  const request = frame.port.messages.find((m) => m.kind === "save");
+  assert.ok(request);
+  frame.port.onmessage?.({ data: { id: request.id } });
+  await pending;
+  frame.flush();
+  const check = frame.port.messages.find((m) => m.check)?.check;
+  assert.deepEqual(JSON.parse(JSON.stringify(check)), {
+    ok: false,
+    problem: "startupSave",
+    message: "",
+  });
+});
 
 test("a rejection outside the check posts nothing", () => {
   const frame = boot(false);
   frame.fire("unhandledrejection", { reason: new Error("outside") });
   frame.flush();
   assert.deepEqual(frame.port.messages, []);
+});
+
+test("a server action on startup would write after launch even if preview refuses it", async () => {
+  const frame = boot(true, true);
+  const pending = frame.untl.run({ action: "reset" });
+  const request = frame.port.messages.find((m) => m.kind === "run");
+  assert.ok(request);
+  frame.port.onmessage?.({
+    data: { id: request.id, error: "Launch to run this server action." },
+  });
+  await assert.rejects(pending);
+  frame.flush();
+  const check = frame.port.messages.find((m) => m.check)?.check;
+  assert.equal((check as Message).problem, "startupSave");
 });
 
 test("an app rejection during the check is reported and a later one is ignored", () => {
