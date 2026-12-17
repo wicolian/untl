@@ -114,6 +114,7 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
         matches!(
             k.as_str(),
             "id" | "title"
+                | "customDomain"
                 | "embedOrigin"
                 | "assignments"
                 | "html"

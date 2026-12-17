@@ -69,6 +69,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/share/{key}/status", get(guest_status))
         .route("/api/share/{key}/action", post(action))
         .route("/api/apps/{id}/close", post(close))
+        .route("/api/apps/{id}/domain", post(change_domain))
         .route("/api/share/{key}", get(open).post(save))
 }
 async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
@@ -170,6 +171,8 @@ pub struct Launch {
     pub access_plan: Option<Value>,
     #[serde(default, rename = "embedOrigin")]
     pub embed_origin: Option<String>,
+    #[serde(default, rename = "customDomain")]
+    pub custom_domain: bool,
     #[serde(default, rename = "productVersions")]
     pub product_versions: Option<std::collections::BTreeMap<String, i64>>,
     pub title: String,
@@ -185,6 +188,11 @@ async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Laun
 }
 
 pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> {
+    if input.custom_domain && input.checks.is_none() {
+        return Err(Error::bad(
+            "Review every assigned view before using a custom address.",
+        ));
+    }
     let remote = crate::cloud::origin().is_some();
     if !remote
         && (!input.server.is_empty() || input.checks.is_some() || input.access_plan.is_some())
@@ -223,6 +231,7 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
         // No local public grant or unsliced snapshot for assigned deployments.
         snap["accessPlan"]=plan;
         snap["embedOrigin"]=launch["embedOrigin"].take();
+        if input.custom_domain {snap["customDomain"]=json!(true);}
         launch["token"]=Value::Null;
         let mut slots=launch["assignments"].take();
         for slot in slots.as_array_mut().ok_or_else(Error::internal)? {
@@ -278,6 +287,9 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         if snapshot["accessPlan"].is_object() {
             value["accessPlan"] = snapshot["accessPlan"].take();
             value["embedOrigin"] = snapshot["embedOrigin"].take();
+            if snapshot["customDomain"] == true {
+                value["customDomain"] = json!(true);
+            }
         } else {
             value["token"] = json!(r.get::<_, Option<String>>(9)?);
         }
@@ -289,6 +301,54 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         }
     }
     Ok(Json(value))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DomainChange {
+    method: String,
+    nonce: String,
+}
+async fn change_domain(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(change): Json<DomainChange>,
+) -> Reply {
+    if !matches!(change.method.as_str(), "verify" | "detach")
+        || change.nonce.len() != 32
+        || !change.nonce.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(Error::bad("Choose Verify or Disconnect for this address."));
+    }
+    let key = id.clone();
+    db.transact(move |c, now| {
+        let user = owner(c, &h)?;
+        let app = read(c, Some(user), &key)?.0;
+        if app["customDomain"] != true
+            || !app["closedAt"].is_null()
+            || app["deadline"].as_i64().unwrap_or(0) <= now
+        {
+            return Err(Error::gone());
+        }
+        Ok(())
+    })
+    .await?;
+    let reply = crate::cloud::invoke(
+        "untl-runtime-v1",
+        json!({"op":"domain","id":id,"method":change.method,"nonce":change.nonce}),
+    )
+    .await?;
+    if reply["ok"] != true {
+        return Err(match reply["status"].as_u64() {
+            Some(422) => Error::bad(
+                "The DNS record has not matched yet. Check the name and value, then allow time for the change to reach Untl.",
+            ),
+            Some(409) => Error::conflict("The app changed. Reopen it before trying again."),
+            Some(404 | 410) => Error::gone(),
+            _ => Error::bad("Could not update the address. Check its status before trying again."),
+        });
+    }
+    Ok(Json(reply["result"].clone()))
 }
 async fn inspect(State(db): State<Database>, h: HeaderMap, Path(id): Path<String>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;

@@ -393,3 +393,58 @@ test('private action replay compares exact output and state without a grant, liv
  assert.equal((await run({...plan,requestContext:{http:{method:'POST'}},rawPath:'/rehearse',version:'2.0'})).statusCode,404);
  assert.equal((await createHandler({},()=>east.deadline)(plan)).status,400);
 });
+
+test('a custom site follows exact DNS ownership, detachment and the assigned session lifetime',async()=>{
+ const domain = require(process.env.RUNTIME_TEST_ROOT + '/domain.js');
+ let now=start, proof=null;
+ const store=memoryStore(), run=createHandler(store,()=>now,undefined,async()=>proof);
+ const host='reviews.example.org',origin='https://'+host;
+ const page=(h=host,path='/')=>{const e=http(path); e.requestContext.domainName=h;return run(e)};
+ const command=(method,nonce)=>run({op:'domain',id,method,nonce});
+ const resolve=async()=>(await run(read)).result.state.domain.nonce;
+ const connect=()=>run(participant(alice,'embed',{origin,version:0}));
+ const frame=ticket=>{
+   const e=http('/embed/'+id+'/read',{});
+   e.requestContext.domainName='run.untl.fyi';
+   e.headers={origin:'https://run.untl.fyi',authorization:'Bearer '+ticket};
+   return run(e);
+ };
+ const deploy=embedOrigin=>run({op:'deploy',app:{...assigned,customDomain:true,embedOrigin}});
+ for(const bad of ['https://app.untl.fyi','https://run.untl.fyi','https://other.untl.fyi','https://example.org',origin+':8443',origin+'/path']){
+   assert.equal((await deploy(bad)).status,400);
+ }
+ assert.equal((await deploy(origin)).ok,true);
+ const nonce=await resolve();
+ const record='untl-site-v1='+id+'.'+nonce;
+ assert.equal(domain.parse([[record],[record]]),null);
+ assert.equal((await command('verify',nonce)).status,422);
+ proof=domain.parse([['unrelated'],[record.slice(0,25),record.slice(25)]]);
+ assert.deepEqual(proof,{id,nonce});
+ assert.equal((await page()).statusCode,410);
+ assert.equal((await command('verify',nonce)).ok,true);
+ const site=await page();
+ assert.equal(site.statusCode,200);
+ assert.ok(site.body.includes(id)&&![alice,nonce,token,'East'].some(v=>site.body.includes(v)));
+ assert.equal((await page('another.example.org')).statusCode,410);
+ assert.equal((await page(host,'/a/'+token)).statusCode,404);
+ const ticket=(await connect()).result.ticket;
+ assert.deepEqual(body(await frame(ticket)).data,east.data);
+ proof={id:bob,nonce};
+ body(await frame(ticket),410);
+ assert.equal((await page()).statusCode,410);
+ assert.equal((await command('detach',nonce)).ok,true);
+ proof={id,nonce};
+ assert.equal((await command('verify',nonce)).status,409);
+ assert.equal((await page()).statusCode,410);
+ const next=await resolve();
+ assert.equal((await command('verify',next)).status,422);
+ proof={id,nonce:next};
+ assert.equal((await command('verify',next)).ok,true);
+ body(await frame(ticket),410);
+ const active=(await connect()).result.ticket;
+ assert.deepEqual(body(await frame(active)).data,east.data);
+ now=east.deadline;
+ body(await frame(active),410);
+ now=deadline;
+ assert.equal((await page()).statusCode,410);
+});

@@ -1,3 +1,4 @@
+import { CustomDomain } from "./CustomDomain";
 import { EmbedSnippet } from "./Embed";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
@@ -1000,7 +1001,13 @@ export function AccessManager({
   return (
     <section className="assign assign-manager">
       {!closed && slots.length > 0 && <ParticipantLink id={app.id} />}
-      {!closed && app.embedOrigin && <EmbedSnippet app={app} />}
+      {!closed &&
+        app.embedOrigin &&
+        (app.customDomain ? (
+          <CustomDomain app={app} reload={reload} />
+        ) : (
+          <EmbedSnippet app={app} />
+        ))}
       {!slots.length && (
         <p role="alert">
           Assignments are unavailable.{" "}

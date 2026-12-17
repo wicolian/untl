@@ -6,6 +6,7 @@ const path = require('node:path');
 const { dynamo } = require('./dynamo');
 const { rehearse } = require('./rehearse');
 const lease = require('./embed');
+const domain = require('./domain');
 const { reduce, preflight } = require('./sandbox');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
@@ -85,7 +86,11 @@ function deployment(app, now) {
   validate({ data, links });
   const assigned = Object.hasOwn(app, 'assignments') ? assignedDeployment(app, now) : null;
   if (Object.hasOwn(app, 'embedOrigin')) check(assigned && lease.canonicalOrigin(app.embedOrigin));
-  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server, embedOrigin: app.embedOrigin, projections: assigned?.projections });
+  if (app.customDomain) {
+    check(app.customDomain === true && assigned && domain.hostname(app.embedOrigin));
+    assigned.state.domain = domain.fresh();
+  }
+  const snapshot = JSON.stringify({ title, html, createdAt, data, links, server, customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections });
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
@@ -158,7 +163,44 @@ function assignment(app, member, now) {
 
 const conflict = 'Another viewer saved changes. Reload before editing.';
 
-function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static')) {
+function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup) {
+  async function requireHost(app, snapshot) {
+    if (!snapshot.customDomain) return;
+    const host = domain.hostname(snapshot.embedOrigin);
+    check(host && domain.matches(app, await lookup(host), clock()), 410, 'This address is disconnected.');
+  }
+
+  async function configure(app, event) {
+    const archive = privateState(app, clock());
+    const snapshot = JSON.parse(app.snapshot);
+    const host = domain.hostname(snapshot.embedOrigin);
+    check(host && snapshot.customDomain && archive.domain, 400);
+    check(event.nonce === archive.domain.nonce, 409, conflict);
+    if (event.method === 'verify') {
+      const proof = await lookup(host);
+      check(proof && proof.id === app.id && proof.nonce === event.nonce, 422, 'DNS verification is pending.');
+      if (archive.domain.active) return { active: true };
+      archive.domain.active = true;
+    } else {
+      check(event.method === 'detach');
+      archive.domain = domain.fresh();
+      // Re-attaching must never restore a previous signed-in frame.
+      for (const slot of archive.assignments) slot.epoch++;
+    }
+    const state = encodeState(archive, app.snapshot);
+    check(await store.save(app, state, clock()), 409, conflict);
+    return { active: archive.domain.active };
+  }
+
+  async function site(host) {
+    const proof = await lookup(host);
+    const app = proof && await store.read(proof.id);
+    if (!domain.matches(app, proof, clock())) return domain.unavailable();
+    const snapshot = JSON.parse(app.snapshot);
+    if (!snapshot.customDomain || domain.hostname(snapshot.embedOrigin) !== host) return domain.unavailable();
+    return domain.page(app.id);
+  }
+
   async function control(event) {
     check(object(event));
     if (event.op === 'rehearse') {
@@ -177,7 +219,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(await store.create(app), 409, 'App or grant already exists.');
       return { id: app.id, version: 0 };
     }
-    check(['read', 'close', 'participant', 'access'].includes(event.op) && hex(event.id));
+    check(['read', 'close', 'participant', 'access', 'domain'].includes(event.op) && hex(event.id));
     if (event.op === 'participant') {
       check(identity(event.member) && ['read', 'status', 'save', 'action', 'embed'].includes(event.method));
       if (event.method === 'read' || event.method === 'status') check(event.body == null);
@@ -185,6 +227,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     let app = await store.read(event.id);
     check(app, 404, 'App not found.');
     if (event.op === 'participant') return participate(app, event);
+    if (event.op === 'domain') return configure(app, event);
     if (event.op === 'access') return access(app, event);
     if (event.op === 'close' && app.closedAt === null) {
       app = await store.close(app.id, Math.min(clock(), app.deadline));
@@ -237,6 +280,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (method === 'status') return { closed: false, version: slot.version };
     const { projections, title, html, createdAt, server, embedOrigin } = JSON.parse(app.snapshot);
     if (method === 'embed') {
+      await requireHost(app, JSON.parse(app.snapshot));
       check(embedOrigin && body?.origin === embedOrigin && body?.version === slot.version, 403, 'Confirm this embed again.');
       const ticket = lease.issue(app, slot, clock());
       check(ticket, 410, 'Access ended.');
@@ -299,6 +343,12 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const method = event.requestContext?.http?.method;
     const route = event.rawPath;
     check(event.version === '2.0' && typeof method === 'string' && typeof route === 'string');
+    const host = event.requestContext.domainName;
+    if (host && !['app.untl.fyi','demo.untl.fyi','run.untl.fyi'].includes(host) &&
+        !/^[a-z0-9-]+[.]execute-api[.][a-z0-9-]+[.]amazonaws[.]com$/.test(host)) {
+      check(method === 'GET' && route === '/' && domain.hostname('https://' + host) === host, 404);
+      return site(host);
+    }
     if (asset.test(route)) {
       check(method === 'GET', 405, 'Method not allowed.');
       return serve(root, route);
@@ -313,7 +363,9 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const [, appId, operation] = embedded;
       const app = await store.read(appId);
       privateState(app,clock());
-      const origin = lease.canonicalOrigin(JSON.parse(app.snapshot).embedOrigin);
+      const snapshot = JSON.parse(app.snapshot);
+      await requireHost(app, snapshot);
+      const origin = lease.canonicalOrigin(snapshot.embedOrigin);
       check(origin,403,'Embedding is disabled.');
       if (!operation) {
         check(method === 'GET',405);

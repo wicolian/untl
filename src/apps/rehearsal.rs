@@ -84,6 +84,9 @@ pub(super) fn prepare(c: &Connection, user: i64, now: i64, input: &Launch) -> Ou
     if input.server.len() > 32_000 {
         return Err(Error::bad("Keep the action under 32 KB."));
     }
+    if input.custom_domain && input.embed_origin.is_none() {
+        return Err(Error::bad("Enter the custom address to review."));
+    }
     if input.embed_origin.is_some() && input.access_plan.is_none() {
         return Err(Error::bad("Assign recipients before enabling embeds."));
     }
@@ -104,6 +107,9 @@ pub(super) fn prepare(c: &Connection, user: i64, now: i64, input: &Launch) -> Ou
         app["assignments"] = slots;
         if let Some(origin) = &input.embed_origin {
             app["embedOrigin"] = json!(origin);
+            if input.custom_domain {
+                app["customDomain"] = json!(true);
+            }
         }
     } else {
         let mut snap = context::project(c, user, &input.selection)?;
