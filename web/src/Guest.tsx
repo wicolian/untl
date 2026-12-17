@@ -26,6 +26,9 @@ import {
 import { api } from "./api";
 import type { Guest, Item } from "./types";
 import { GuestReminder } from "./GuestReminder";
+import { GuestForward } from "./GuestForward";
+import { GuestRecord } from "./GuestRecord";
+import { RunYourOwn } from "./RunYourOwn";
 import "./guest.css";
 
 const TokenContext = createContext("");
@@ -479,10 +482,12 @@ function norm(s: string) {
 }
 
 function Checkin({
+  token,
   guest,
   onGuest,
   onFatal,
 }: {
+  token: string;
   guest: Guest;
   onGuest: (g: Guest) => void;
   onFatal: (status: number, message: string) => void;
@@ -594,6 +599,8 @@ function Checkin({
       <Intro guest={guest}>
         <Progress done={guest.done} total={guest.total} noun="checked in" />
       </Intro>
+
+      <GuestForward token={token} onGuest={onGuest} />
 
       <p className="gv-live" aria-live="polite">
         {last ? (
@@ -921,31 +928,38 @@ function Awards({
 
 /* ---------- Shell ---------- */
 
-function Done({ guest }: { guest: Guest }) {
+function Done({ token, guest }: { token: string; guest: Guest }) {
   const finished = guest.total > 0 && guest.done >= guest.total;
-  if (guest.kind === "checkin") {
-    return (
-      <Notice tone="done" icon={<CircleCheck />} title="Check-in is closed">
-        <p>
-          {guest.done} of {guest.total} checked in. Thanks for helping,{" "}
-          {guest.name}. You can close this page.
-        </p>
-      </Notice>
-    );
-  }
   return (
-    <Notice
-      tone="done"
-      icon={<CircleCheck />}
-      title={finished ? `All done, ${guest.name}` : "This review is closed"}
-    >
-      <p>
-        {finished
-          ? `Your scores for ${guest.total} ${guest.total === 1 ? "project are" : "projects are"} in. Thank you for reviewing ${guest.title}.`
-          : `The organizer closed ${guest.title}. You scored ${guest.done} of ${guest.total}. Nothing else is needed from you.`}
-      </p>
-      <p className="gv-quiet">You can close this page.</p>
-    </Notice>
+    <>
+      {guest.kind === "checkin" ? (
+        <Notice tone="done" icon={<CircleCheck />} title="Check-in is closed">
+          <p>
+            {guest.done} of {guest.total} checked in. Thanks for helping,{" "}
+            {guest.name}. You can close this page.
+          </p>
+        </Notice>
+      ) : (
+        <Notice
+          tone="done"
+          icon={<CircleCheck />}
+          title={finished ? `All done, ${guest.name}` : "This review is closed"}
+        >
+          <p>
+            {finished
+              ? `Your scores for ${guest.total} ${guest.total === 1 ? "project are" : "projects are"} in. Thank you for reviewing ${guest.title}.`
+              : `The organizer closed ${guest.title}. You scored ${guest.done} of ${guest.total}. Nothing else is needed from you.`}
+          </p>
+          <p className="gv-quiet">You can close this page.</p>
+        </Notice>
+      )}
+      {finished && (
+        <>
+          <GuestRecord token={token} guest={guest} />
+          <RunYourOwn token={token} />
+        </>
+      )}
+    </>
   );
 }
 
@@ -1056,9 +1070,16 @@ export default function GuestView({ token }: { token: string }) {
         <Awards guest={g} kept={kept} onGuest={onGuest} onFatal={onFatal} />
       );
     } else if (g.closed) {
-      body = <Done guest={g} />;
+      body = <Done token={token} guest={g} />;
     } else if (g.kind === "checkin") {
-      body = <Checkin guest={g} onGuest={onGuest} onFatal={onFatal} />;
+      body = (
+        <Checkin
+          token={token}
+          guest={g}
+          onGuest={onGuest}
+          onFatal={onFatal}
+        />
+      );
     } else {
       body = (
         <Review key={token} guest={g} onGuest={onGuest} onFatal={onFatal} />

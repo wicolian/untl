@@ -18,6 +18,7 @@ import {
 import Papa from "papaparse";
 import { LimitedAccess } from "./LimitedAccess";
 import { Reminders } from "./Reminders";
+import { PeopleOwner } from "./PeopleOwner";
 import "./room.css";
 
 type Tab = "guests" | "results";
@@ -711,6 +712,7 @@ export default function Room({
             </>
           )}
           <LimitedAccess run={run} />
+          <PeopleOwner run={run} />
         </section>
       )}
     </div>

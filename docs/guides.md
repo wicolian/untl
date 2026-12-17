@@ -113,3 +113,15 @@ Open a closed app you own. The results page shows one closed line, **Record a de
 Open a closed app and choose **Run again**. Studio keeps the title, code, attached fields, audience and end time length from last time and shows a count such as "8 settings kept, 1 to check". Only what changed or needs a decision is listed. Each launch makes a new guest link and fresh access grants, and the app starts with empty results.
 
 After you have run the same job title twice and both runs are closed, the Apps page offers one line: "You ran Team poll 2 times, about every 7 days." with a **Plan the next one** button. Save a plan with a next date and a limit, and cancel it at any time. A plan keeps only the field and person counts from the closed app, and it is removed with the app. It never starts a run by itself: on the date it shows as ready on the Apps page, and you choose Run again.
+
+## Share a limited record with a supplier or auditor
+
+Open a run's **Results** tab and use **Time-limited access**. Enter the named person, the purpose, the fields to share and an end date within 90 days. Untl creates a personal read-only link to `/l/<token>` that shows only those fields of that run. The run title is shown only if **Item title** is chosen. Delete the access record to remove the link and stored record at once. Only the signed-in run owner can create, list or delete links; the partner has no list of other records. The record stays in the workspace database and the link itself is the partner's identity, not a verified company sign-in.
+
+## Send reminders with consent
+
+On a live run's **Guest links** tab, open **Reminders** and choose quiet hours (UTC), a limit per person, a fallback person and save the rules. Each person agrees or declines on their own Untl page; nothing is sent by email, Slack or any outside channel. A pending reminder appears once at the top of that page and is never shown twice. Quiet hours hold reminders until they end. **Turn off reminders** opts out and removes pending reminders. After the limit, the fallback person gets one handoff reminder if they agreed. **Copy message** only copies text to your clipboard.
+
+## Forwarded message and work records
+
+On a check-in page, a guest can tick consent and paste a forwarded message. Untl reads a candidate by a simple text match, not a model; the guest confirms or corrects it, and the original and each correction stay in the history. After finishing, a guest can opt in to a private work record with the job, verified role and evidence source. Company item titles are left out unless the owner allows them on the run's **Results** tab. The guest controls sharing with a link, corrections and deletion. After a finished job a quiet **Run your own** line starts an empty new workspace; only views and starts are counted, no data is copied and nobody is enrolled automatically.
