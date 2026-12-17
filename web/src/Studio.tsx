@@ -2849,7 +2849,11 @@ export function CustomApp({
             : message ||
               (app.accessPlan
                 ? "Assigned access"
-                : app.version + (app.version === 1 ? " save" : " saves"))}
+                : app.version === 0
+                  ? finished
+                    ? "No saves"
+                    : "No saves yet"
+                  : app.version + (app.version === 1 ? " save" : " saves"))}
         </span>
       </div>
       {!guest && !finished && !app.accessPlan && (
