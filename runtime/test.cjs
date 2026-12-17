@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync, readdirSync } = require('node:fs');
+const { brotliDecompressSync, gunzipSync } = require('node:zlib');
 const { memoryStore } = require('./local');
 const { createHandler, handler } = require(process.env.RUNTIME_TEST_ROOT + '/index.js');
 
@@ -73,6 +74,32 @@ test('the zip serves the actual guest shell and its assets only', async () => {
     assert.equal(response.headers['cache-control'], 'public, max-age=31536000, immutable');
   }
   assert.equal(page.headers['cache-control'], 'no-store');
+  const assets = readdirSync('../web/dist/assets');
+  const js = assets.find((name) => name.endsWith('.js'));
+  const css = assets.find((name) => name.endsWith('.css'));
+  for (const [url, encoding, decode] of [
+    ['/assets/' + js, 'gzip', gunzipSync],
+    ['/assets/' + js, 'br', brotliDecompressSync],
+    ['/assets/' + css, 'gzip', gunzipSync],
+  ]) {
+    const response = await handler({ ...http(url), headers: { 'accept-encoding': encoding } });
+    assert.equal(response.statusCode, 200, url);
+    assert.equal(response.headers['content-encoding'], encoding);
+    assert.equal(response.headers['vary'], 'accept-encoding');
+    assert.deepEqual(decode(Buffer.from(response.body, 'base64')), readFileSync('../web/dist' + url));
+  }
+  const plain = await handler(http('/assets/' + js));
+  assert.equal(plain.headers['content-encoding'], undefined);
+  assert.deepEqual(Buffer.from(plain.body, 'base64'), readFileSync('../web/dist/assets/' + js));
+  const compressedPage = await run({ ...http('/a/' + token), headers: { 'accept-encoding': 'br, gzip' } });
+  assert.equal(compressedPage.headers['content-encoding'], 'br');
+  assert.equal(compressedPage.headers['vary'], 'accept-encoding');
+  assert.deepEqual(brotliDecompressSync(Buffer.from(compressedPage.body, 'base64')), readFileSync('../web/dist/index.html'));
+  const font = await handler({ ...http('/fonts/geist.woff2'), headers: { 'accept-encoding': 'br, gzip' } });
+  assert.equal(font.headers['content-encoding'], undefined);
+  assert.deepEqual(Buffer.from(font.body, 'base64'), readFileSync('../web/dist/fonts/geist.woff2'));
+  const api = await run({ ...http(share), headers: { 'accept-encoding': 'gzip' } });
+  assert.equal(api.headers['content-encoding'], undefined);
   for (const path of ['/assets/missing-old.js', '/assets/nope', '/fonts/missing.woff2']) {
     const missing = await handler(http(path));
     assert.equal(missing.statusCode, 404, path);

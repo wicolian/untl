@@ -39,12 +39,37 @@ def files():
                 yield file, file.relative_to(ROOT).as_posix()
 
 
+COMPRESS = """
+const fs = require('node:fs'), z = require('node:zlib');
+for (const [src, br, gz] of JSON.parse(process.argv[1])) {
+  const data = fs.readFileSync(src);
+  fs.writeFileSync(br, z.brotliCompressSync(data, { params: { [z.constants.BROTLI_PARAM_QUALITY]: 5 } }));
+  fs.writeFileSync(gz, z.gzipSync(data, { level: 9 }));
+}
+"""
+COMPRESSIBLE = {".js", ".css", ".svg", ".html", ".txt"}
+
+
 def build(archive):
-    with ZipFile(archive, "w") as bundle:
-        for file, name in files():
-            info = ZipInfo(name)
-            info.external_attr = 0o100644 << 16
-            bundle.writestr(info, file.read_bytes(), compress_type=ZIP_DEFLATED)
+    items = list(files())
+    with tempfile.TemporaryDirectory(prefix="untl-compress-") as temp:
+        folder = Path(temp)
+        jobs = []
+        extra = []
+        for index, (file, name) in enumerate(items):
+            if name.startswith("static/") and Path(name).suffix in COMPRESSIBLE:
+                br = folder / f"{index}.br"
+                gz = folder / f"{index}.gz"
+                jobs.append([str(file), str(br), str(gz)])
+                extra.append((br, name + ".br"))
+                extra.append((gz, name + ".gz"))
+        if jobs:
+            subprocess.run(["node", "-e", COMPRESS, json.dumps(jobs)], check=True)
+        with ZipFile(archive, "w") as bundle:
+            for file, name in items + extra:
+                info = ZipInfo(name)
+                info.external_attr = 0o100644 << 16
+                bundle.writestr(info, file.read_bytes(), compress_type=ZIP_DEFLATED)
 
 
 if __name__ == "__main__":
