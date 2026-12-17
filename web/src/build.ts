@@ -60,7 +60,11 @@ export function postBuild<T>(
     controller.signal.addEventListener(
       "abort",
       () => {
-        xhr.abort();
+        try {
+          xhr.abort();
+        } catch {
+          // The request may already be finished or detached.
+        }
         reject(new DOMException("Aborted", "AbortError"));
       },
       { once: true },
