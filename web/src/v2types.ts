@@ -58,6 +58,7 @@ export type Receipt = {
   kind: string;
   requested: string;
   model: string;
+  priorModels?: string[];
   promptTokens: number;
   completionTokens: number;
   tokens: number;
@@ -98,6 +99,7 @@ export type AppSummary = {
   version: number;
 };
 export type AppSummaryNote = {
+  resultVersion?: number;
   text: string;
   receipt: Receipt;
   at: number;
@@ -106,6 +108,7 @@ export type AppSummaryNote = {
   capped: boolean;
 };
 export type AppQuestionNote = {
+  resultVersion?: number;
   question: string;
   answer: string;
   receipt: Receipt;

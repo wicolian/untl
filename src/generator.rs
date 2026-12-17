@@ -459,6 +459,16 @@ fn aggregate_receipt(
     ms: u64,
 ) -> crate::receipts::Receipt {
     let mut total = crate::receipts::make(source, provider, kind, requested, &responses[0], ms);
+    total.prior_models = responses[..responses.len() - 1]
+        .iter()
+        .map(|response| {
+            response["model"]
+                .as_str()
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or("Unknown model")
+                .to_owned()
+        })
+        .collect();
     total.model = model.to_string();
     total.ultrafast = crate::receipts::ultrafast(model);
     total.ms = ms;
@@ -790,9 +800,7 @@ When you do include a server action: end the HTML section with </html>, then app
             {
                 // Only for a new app: a shorter revision could drop parts the owner already has.
                 if attempt == 0 && previous.is_empty() {
-                    if data.get("usage").is_some() {
-                        responses.push(data);
-                    }
+                    responses.push(data);
                     attempt_instructions = base_instructions.clone();
                     attempt_user = format!(
                         "{base_user}\n\nYour previous reply reached the output limit. Return a more compact app with fewer sections, short CSS, and under 2500 tokens of output."
@@ -1324,6 +1332,10 @@ mod tests {
         assert_eq!(result["receipt"]["promptTokens"], 20);
         assert_eq!(result["receipt"]["completionTokens"], 40);
         assert_eq!(result["receipt"]["costUsd"], 0.002);
+        assert_eq!(
+            result["receipt"]["priorModels"],
+            serde_json::json!(["fake-model-ultrafast"])
+        );
         let sent = requests.lock().unwrap();
         assert_eq!(sent.len(), 2);
         assert!(sent[1].contains("Your previous reply was rejected"));

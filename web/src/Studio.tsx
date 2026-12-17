@@ -42,6 +42,7 @@ import {
   newVersionId,
   saveStoredDraft,
   type DraftVersion,
+  type DraftReturn,
 } from "./versions";
 import {
   useMemo,
@@ -92,6 +93,7 @@ import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
 import { oversizedTables } from "./report";
+import { ResultNote } from "./ResultNote";
 import {
   plainFieldName,
   plainTableName,
@@ -115,6 +117,7 @@ import type {
 import campaign from "./skills/campaign.html?raw";
 import lifecycle from "./skills/lifecycle.html?raw";
 import { readyMade } from "./skills/readyMade";
+import { useResultDownload } from "./useResultDownload";
 import cleanup from "./starters/cleanup.html?raw";
 import cleanupServer from "./starters/cleanup-server.js?raw";
 import booking from "./starters/booking.html?raw";
@@ -586,6 +589,8 @@ function SaveSkill({
   );
 }
 type Props = {
+  draftReturn: { current?: DraftReturn };
+  restoreStored: boolean;
   refresh: () => Promise<void>;
   context: WorkspaceData;
   config: ProviderConfig;
@@ -666,6 +671,8 @@ type FixNote = {
   viaNexus: boolean;
 };
 export function Studio({
+  draftReturn,
+  restoreStored,
   refresh,
   context,
   config,
@@ -902,17 +909,29 @@ export function Studio({
   const revisionRef = useRef<HTMLInputElement>(null);
   const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    const saved = claimStoredDraft(ownerKey);
-    if (!saved || reuse || seed || followUp || again) return;
-    const list = saved.versions.slice(-MAX_VERSIONS);
-    setDraftVersions(
-      list.map((version, index) =>
-        index === list.length - 1
-          ? { ...version, sketch: saved.draft }
-          : version,
-      ),
-    );
-    update(saved.draft);
+    const returning = draftReturn.current;
+    if (reuse || seed || followUp || again) return;
+    const saved = returning
+      ? returning.saved
+      : restoreStored ? claimStoredDraft(ownerKey) : null;
+    if (returning) {
+      compose(returning.components);
+      write(returning.prompt);
+      edit(returning.revision);
+      markFault(returning.fault);
+      markAppError(returning.appError);
+    }
+    if (!saved) return;
+    const draft = saved.draft;
+    if (draft) {
+      const list = saved.versions.slice(-MAX_VERSIONS);
+      setDraftVersions(
+        list.map((version, index) =>
+          index === list.length - 1 ? { ...version, sketch: draft } : version,
+        ),
+      );
+      update(draft);
+    }
     if (saved.selection.length) {
       select(saved.selection);
       pick(saved.selection);
@@ -925,7 +944,7 @@ export function Studio({
     if (Object.keys(saved.productVersions).length)
       setVersions(saved.productVersions);
     reset((x) => x + 1);
-    // Each owner restores at most once per page load.
+    // Restore once on entry. Subsequent context refreshes must not reset edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
@@ -953,6 +972,20 @@ export function Studio({
     );
     saveStoredDraft(ownerKey, list, draft, selection, versions);
   }, [draftVersions, draft, ownerKey, selection, versions]);
+  useEffect(() => {
+    if (reuse || seed || followUp || again) return;
+    draftReturn.current = {
+      components,
+      prompt,
+      revision,
+      fault: auto.phase === "fixing" ? auto.failure.info : fault,
+      appError: auto.phase === "fixing" ? auto.failure.message : appError,
+      saved: { draft, versions: draftVersions, selection, productVersions: versions },
+    };
+  }, [
+    draftReturn, reuse, seed, followUp, again, prompt, revision, fault, appError,
+    draft, draftVersions, selection, versions, auto, components,
+  ]);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
   const needsKey =
@@ -1468,6 +1501,7 @@ export function Studio({
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
   function clearSavedDraft() {
+    draftReturn.current = undefined;
     stopAuto();
     update(null);
     setDraftVersions([]);
@@ -1623,6 +1657,7 @@ export function Studio({
           <div className="compose">
             <textarea
               ref={input}
+              className="studio-request"
               autoFocus
               maxLength={4000}
               aria-label="Describe your app"
@@ -2931,6 +2966,7 @@ export function CustomApp({
 }: RunProps) {
   const [sheets, showSheets] = useState(false),
     [sheetBusy, setSheetBusy] = useState(false);
+  const results = useResultDownload();
   const [app, set] = useState<AppRun>(),
     [error, fail] = useState(""),
     [message, notice] = useState("");
@@ -3348,25 +3384,29 @@ export function CustomApp({
       )}
       {!guest && (
         <>
-          {tables.length > 0 && (
+          {(tables.length > 0 || app.summary || !!app.questions?.length) && (
             <section className="studio-summary-panel">
-              <div className="studio-summary-head">
-                <div>
-                  <h2>Summarize results</h2>
-                  <p>
-                    Send the title, field names and up to 200 rows to Nexus
-                    Auto.
-                  </p>
+              {tables.length === 0 ? (
+                <h2>Saved Nexus notes</h2>
+              ) : (
+                <div className="studio-summary-head">
+                  <div>
+                    <h2>Summarize results</h2>
+                    <p>
+                      Send the title, field names and up to 200 rows to Nexus
+                      Auto.
+                    </p>
+                  </div>
+                  <button
+                    className="studio-tool"
+                    disabled={summarizing}
+                    onClick={() => void summarize()}
+                  >
+                    <Sparkles size={15} />
+                    {summarizing ? "Summarizing…" : "Summarize results"}
+                  </button>
                 </div>
-                <button
-                  className="studio-tool"
-                  disabled={summarizing}
-                  onClick={() => void summarize()}
-                >
-                  <Sparkles size={15} />
-                  {summarizing ? "Summarizing…" : "Summarize results"}
-                </button>
-              </div>
+              )}
               {noKeyNote && (
                 <p className="studio-note studio-summary-note">
                   Summarize results uses Nexus Auto, which is off on this
@@ -3394,47 +3434,55 @@ export function CustomApp({
               )}
               {app.summary && (
                 <div className="studio-summary-text">
-                  <p>{app.summary.text}</p>
-                  {app.summary.capped && (
-                    <small>
-                      Based on {app.summary.rows} of {app.summary.totalRows}{" "}
-                      rows.
+                  <ResultNote
+                    note={app.summary}
+                    version={app.version}
+                    newer={newer && !finished}
+                  >
+                    <p>{app.summary.text}</p>
+                    {app.summary.capped && (
+                      <small>
+                        Based on {app.summary.rows} of {app.summary.totalRows}{" "}
+                        rows.
+                      </small>
+                    )}
+                    <small className="studio-summary-receipt">
+                      {receiptLine(app.summary.receipt)}
                     </small>
-                  )}
-                  <small className="studio-summary-receipt">
-                    {receiptLine(app.summary.receipt)}
-                  </small>
+                  </ResultNote>
                 </div>
               )}
               <div className="studio-ask">
-                <form
-                  className="studio-ask-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void askQuestion();
-                  }}
-                >
-                  <label htmlFor="studio-ask-question">
-                    Ask about these results
-                  </label>
-                  <div className="studio-ask-row">
-                    <input
-                      id="studio-ask-question"
-                      value={question}
-                      maxLength={300}
-                      placeholder="Who has not voted?"
-                      onChange={(event) => setQuestion(event.target.value)}
-                    />
-                    <button
-                      className="studio-tool"
-                      type="submit"
-                      disabled={asking || !question.trim()}
-                    >
-                      <Sparkles size={15} />
-                      {asking ? "Asking…" : "Ask"}
-                    </button>
-                  </div>
-                </form>
+                {tables.length > 0 && (
+                  <form
+                    className="studio-ask-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void askQuestion();
+                    }}
+                  >
+                    <label htmlFor="studio-ask-question">
+                      Ask about these results
+                    </label>
+                    <div className="studio-ask-row">
+                      <input
+                        id="studio-ask-question"
+                        value={question}
+                        maxLength={300}
+                        placeholder="Who has not voted?"
+                        onChange={(event) => setQuestion(event.target.value)}
+                      />
+                      <button
+                        className="studio-tool"
+                        type="submit"
+                        disabled={asking || !question.trim()}
+                      >
+                        <Sparkles size={15} />
+                        {asking ? "Asking…" : "Ask"}
+                      </button>
+                    </div>
+                  </form>
+                )}
                 {askNoKey && (
                   <p className="studio-note studio-summary-note">
                     Ask about these results uses Nexus Auto, which is off on
@@ -3468,15 +3516,21 @@ export function CustomApp({
                         key={item.at + "-" + i}
                       >
                         <strong>{item.question}</strong>
-                        <p>{item.answer}</p>
-                        {item.capped && (
-                          <small>
-                            Based on {item.rows} of {item.totalRows} rows.
+                        <ResultNote
+                          note={item}
+                          version={app.version}
+                          newer={newer && !finished}
+                        >
+                          <p>{item.answer}</p>
+                          {item.capped && (
+                            <small>
+                              Based on {item.rows} of {item.totalRows} rows.
+                            </small>
+                          )}
+                          <small className="studio-summary-receipt">
+                            {receiptLine(item.receipt)}
                           </small>
-                        )}
-                        <small className="studio-summary-receipt">
-                          {receiptLine(item.receipt)}
-                        </small>
+                        </ResultNote>
                       </div>
                     ))}
                   </div>
@@ -3558,8 +3612,14 @@ export function CustomApp({
               <Layers3 />
               Reuse app
             </button>
-            {(tables.length > 0 || oversizedTables(app.state) > 0) && (
-              <a className="studio-tool" href={"#report/" + app.id}>
+            {(newer || tables.length > 0 || oversizedTables(app.state) > 0) && (
+              <a
+                className="studio-tool"
+                href={"#report/" + app.id}
+                target={finished ? undefined : "_blank"}
+                rel="noopener"
+                title={finished ? undefined : "Open results in a new tab"}
+              >
                 <FileText size={15} />
                 Results report
               </a>
@@ -3567,13 +3627,18 @@ export function CustomApp({
             <SaveSkill app={app} refresh={refresh} />
             <button
               className="studio-tool"
-              disabled={!app.version}
-              onClick={() => download("untl-results", app.state)}
+              disabled={results.pending || (!app.version && !newer)}
+              onClick={(event) =>
+                void results.downloadLatest(event.currentTarget, app, (latest) => {
+                  download("untl-results", latest.state);
+                })
+              }
             >
               <Download />
-              Export state
+              {results.pending ? "Downloading…" : "Export state"}
             </button>
           </div>
+          {results.error && <p className="error" role="alert">{results.error}</p>}
           <p className="studio-note">
             Reuse starts with fresh data. Skills contain source code and title.
             Review them before sharing.
@@ -3676,9 +3741,7 @@ export function CustomApp({
           </label>
           <p className="studio-note">
             Fields:{" "}
-            {Object.keys(tables[table].rows[0])
-              .map(plainFieldName)
-              .join(", ")}
+            {Object.keys(tables[table].rows[0]).map(plainFieldName).join(", ")}
           </p>
           {error && <p role="alert">{error}</p>}
           <div className="studio-footer">

@@ -24,4 +24,23 @@ node agent/untl.mjs app_results '{"id":"PASTE_APP_ID_HERE"}'
 claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --studio
 ```
 
+## Reusable jobs for Claude, Codex and MCP
+On the private Rust operator with local guest links, sign in as owner and POST `{"draftId":"…","deadline":…,"allowResults":false}` to `/api/agent-jobs`. Use a data-free agent draft without a server action and a Unix millisecond deadline within 24 hours. Results are off by default.
+Set `UNTL_OPERATOR_URL` to that private operator and supply the returned `UNTL_JOB_TOKEN` via the client's secret environment. Run `node agent/untl.mjs mcp --job`. Follow [the skill](../agent/skills/untl/SKILL.md) to plan, inspect the preview, request approval, read permitted results and request a stop.
+For each request the signed-in owner reads `GET /api/agent-jobs/{draftId}`, checks the exact proposal and audience, and posts `{"decision":"approve","action":"launch","inputHash":"…"}` there. Stop needs its own `stop` action and hash. To withdraw the token post `{"decision":"revoke"}`. Revoking does not close an app.
+Use `untl_job_export` to keep a step list. No source, data, credentials, identifiers or personal links are exported. A new run needs a fresh grant.
+
+## Scoped tools and receipts
+The job list follows its phase and result permission. Refresh tools after each decision. Other MCP modes are unchanged. Existing tokens cannot use job routes.
+Each proposal binds the operator destination, token fingerprint, input and deadline. An identical approval returns the stored Untl receipt without launching or closing twice. The operator commits the change and receipt in one transaction. No third-party delivery.
+Like [TrueForge](https://github.com/truefoundry/trueforge), Untl separates tool discovery from consent. Like [Deep Agents](https://github.com/langchain-ai/deepagents), it pauses for approval. Here the agent cannot edit or approve the proposal. The operator checks the exact input again.
+
 The packaged skill in [agent/skills/untl/SKILL.md](../agent/skills/untl/SKILL.md) teaches an agent when to make an Untl app, how to write a request and three worked examples. Copy that folder into your agent's skills directory. See [agent/README.md](../agent/README.md) for stand-ins, the inbox, Cursor setup and the full CLI and MCP contract.
+
+## Let an agent complete one assigned task
+
+On a shared private Rust operator with an assigned server-action app, the signed-in owner posts `{"steps":[{"id":"count","label":"Record quantity","fields":["quantity"],"evidence":["note"],"needsPerson":true}]}` to `/api/apps/{id}/steps`. Use `needsPerson` for physical or uncertain steps. The server action must dispatch on the supplied `step`, validate fields and reject unsupported steps. Separate hosted accounts cannot use this interface.
+The assigned participant posts `{"ttlMs":900000}` to `/api/participate/{id}/agent-token` (1–60 minutes, capped by access), or `{}` to `/api/participate/{id}/agent-revoke`. Changing steps or assignments invalidates grants.
+With the new bearer token read `GET /api/agent/work` for schema, version, required evidence and end time. POST `{"requestId":"count-1","step":"count","version":0,"input":{"quantity":4},"evidence":{"note":"Shelf A"}}` to `/api/agent/work/submit`. Retry with identical input and request ID. Use `uncertain:true` to ask for help.
+A required human step stops with 409. The signed-in participant reviews the exact input and evidence at `GET /api/participate/{id}/agent-work`, then posts `{id,inputHash,confirm:true}` there. No bearer token can confirm. The owner's `GET /api/apps/{id}/agent-work` shows completed work as “Done by an agent for NAME”. Check ambiguous sends before any further action. Limit 100 submissions per member and app.
+Only explicit `needsPerson:false` allows automation. For older receipts follow `?before=` with the returned cursor. For `unknown`, check the assignment first. A human can retry the exact action only if its version still matches. Renew expired approvals with a new token and request ID.
