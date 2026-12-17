@@ -446,6 +446,9 @@ type Props = {
   startTemplate?: string;
   startModal?: "layout" | "source";
   autoBuild?: boolean;
+  // Called once the start options above were used, so a later visit to this
+  // screen restores the draft instead of opening the template or building again.
+  onStartUsed?: () => void;
 };
 const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
 type AutoCheck =
@@ -524,6 +527,7 @@ export function Studio({
   startTemplate,
   startModal,
   autoBuild,
+  onStartUsed,
 }: Props) {
   const reusedDraft: Sketch | null =
     (reuse ?? again)
@@ -1212,6 +1216,7 @@ export function Studio({
       void openTemplateKey(startTemplate);
     }
     if (autoBuild && prompt.trim()) void build();
+    if (startTemplate || autoBuild || startModal) onStartUsed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   async function build(

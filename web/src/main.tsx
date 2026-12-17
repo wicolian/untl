@@ -928,6 +928,13 @@ function Workspace({
                 startTemplate={session.startTemplate}
                 startModal={session.startModal}
                 autoBuild={session.autoBuild}
+                onStartUsed={() =>
+                  // Same key: the screen stays, only the one-time options go.
+                  changeSession(
+                    ({ startTemplate: _t, startModal: _m, autoBuild: _b, ...rest }) =>
+                      rest,
+                  )
+                }
               />
             ) : (
               <p>Opening your workspace…</p>
