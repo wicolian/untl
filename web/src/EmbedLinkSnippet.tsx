@@ -5,8 +5,15 @@ import "./assistant.css";
 
 const runner = "https://run.untl.fyi";
 
-export function EmbedLinkSnippet({ app }: { app: AppRun }) {
-  const [open, setOpen] = useState(false);
+export function EmbedLinkSnippet({
+  app,
+  bare,
+}: {
+  app: AppRun;
+  // Inside a closed section of the Share panel: no toggle of its own.
+  bare?: boolean;
+}) {
+  const [open, setOpen] = useState(!!bare);
   const [copied, setCopied] = useState("");
   const [error, setError] = useState("");
   const token = app.token || "";
@@ -32,15 +39,17 @@ export function EmbedLinkSnippet({ app }: { app: AppRun }) {
   if (!token) return null;
   return (
     <section className="el-wrap" aria-label="Embed this app">
-      <button
-        type="button"
-        className="studio-tool"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Code size={15} aria-hidden="true" />
-        {open ? "Hide embed" : "Embed"}
-      </button>
+      {!bare && (
+        <button
+          type="button"
+          className="studio-tool"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <Code size={15} aria-hidden="true" />
+          {open ? "Hide embed" : "Embed"}
+        </button>
+      )}
       {open && (
         <div className="el-panel">
           <p className="el-lead">

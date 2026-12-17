@@ -6,6 +6,8 @@ export type DraftVersion = {
   sketch: Sketch;
   label: string;
   at: number;
+  // What the person asked for, shown in the editor's conversation.
+  request?: string;
 };
 
 export const MAX_VERSIONS = 5;

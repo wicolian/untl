@@ -45,6 +45,10 @@ type Props = {
   onApply?: (parsed: AppFile, message: string) => void;
   onReleased?: () => void | Promise<void>;
   onClose: () => void;
+  // Inside the editor: its tabs and top bar already hold the title, history
+  // and a way out, so the code view drops its own.
+  bare?: boolean;
+  onDirty?: (dirty: boolean) => void;
 };
 
 function when(at: number) {
@@ -63,9 +67,9 @@ function slug(title: string) {
   );
 }
 
-type DiffLine = { kind: "same" | "add" | "del"; text: string };
+export type DiffLine = { kind: "same" | "add" | "del"; text: string };
 
-function lineDiff(older: string, newer: string): DiffLine[] {
+export function lineDiff(older: string, newer: string): DiffLine[] {
   const a = older.split("\n");
   const b = newer.split("\n");
   const n = a.length;
@@ -120,6 +124,8 @@ export default function CodeView({
   onApply,
   onReleased,
   onClose,
+  bare,
+  onDirty,
 }: Props) {
   const [text, setText] = useState(initialFile);
   const [saved, setSaved] = useState(initialFile);
@@ -441,12 +447,16 @@ export default function CodeView({
   const title = previewValue?.title || "App";
   const dirty = text !== saved;
   const previewNode = previewValue ? preview(previewValue) : null;
+  useEffect(() => {
+    onDirty?.(dirty);
+  }, [dirty, onDirty]);
+  useEffect(() => () => onDirty?.(false), [onDirty]);
   const latest = versions[versions.length - 1];
 
   return (
-    <section className="code-view" aria-label="App code">
+    <section className={"code-view" + (bare ? " is-bare" : "")} aria-label="App code">
       <div className="code-head">
-        <div className="code-title">
+        {!bare && <div className="code-title">
           <FileCode2 size={16} />
           <strong>{title}</strong>
           <span className="code-file code-wide">{slug(title)}.untl.html</span>
@@ -458,7 +468,7 @@ export default function CodeView({
                 : ""}
             </span>
           )}
-        </div>
+        </div>}
         <div className="code-tools">
           <button
             className="studio-tool"
@@ -466,12 +476,14 @@ export default function CodeView({
           >
             <Palette size={15} /> Theme
           </button>
-          <button
-            className="studio-tool"
-            onClick={() => setPanel(panel === "history" ? null : "history")}
-          >
-            <History size={15} /> History
-          </button>
+          {!bare && (
+            <button
+              className="studio-tool"
+              onClick={() => setPanel(panel === "history" ? null : "history")}
+            >
+              <History size={15} /> History
+            </button>
+          )}
           <button
             className="studio-tool code-wide"
             onClick={() => fileInput.current?.click()}
@@ -533,13 +545,15 @@ export default function CodeView({
               </div>
             )}
           </div>
-          <button
-            className="studio-tool"
-            onClick={close}
-            aria-label="Close code view"
-          >
-            <X size={15} /> Close
-          </button>
+          {!bare && (
+            <button
+              className="studio-tool"
+              onClick={close}
+              aria-label="Close code view"
+            >
+              <X size={15} /> Close
+            </button>
+          )}
         </div>
         <input
           ref={fileInput}
