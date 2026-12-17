@@ -22,11 +22,12 @@ function memoryStore() {
       if (app.closedAt === null) throw Error('Live app');
       apps.set(app.id, { ...app, state: '{}' });
     },
-    save(app, state, now, finish=false) {
+    save(app, state, now, finish=false, track=true) {
       const current = apps.get(app.id);
       if (!current || current.grant !== app.grant || current.closedAt !== null ||
           current.deadline <= now || current.version !== app.version) return false;
-      apps.set(app.id, { ...current, version: app.version + 1, state });
+      apps.set(app.id, { ...current, version: app.version + 1, state,
+        ...(track ? { firstSave: current.firstSave ?? now, lastSave: now } : {}) });
       if(finish)this.close(app.id,now);
       return true;
     },

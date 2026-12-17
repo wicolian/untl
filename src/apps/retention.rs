@@ -137,6 +137,7 @@ pub fn erase(c: &Connection, user: i64, id: &str, version: i64, now: i64) -> Out
         params![id, user],
     )?;
     c.execute("DELETE FROM deployments WHERE id=?1", params![id])?;
+    c.execute("DELETE FROM app_saves WHERE app=?1", params![id])?;
     c.execute(
         "DELETE FROM custom_apps WHERE owner=?1 AND id=?2",
         params![user, id],
