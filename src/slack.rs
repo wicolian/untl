@@ -410,20 +410,23 @@ async fn build(
     let meta = db
         .transact(move |conn, _| context::describe(conn, user, &sel))
         .await?;
-    let (title, html, server) = if named_skill(&prompt)?.is_some() {
+    let (title, html, server, steps) = if named_skill(&prompt)?.is_some() {
         let ev = e.clone();
-        db.transact(move|conn,_|{
+        let (title, html, server, steps): (String, String, String, Option<String>) = db.transact(move|conn,_|{
             conn.query_row(
-                "SELECT title,html,COALESCE(server,'') FROM skills LEFT JOIN skill_actions USING(id)
-                 JOIN slack_skill_refs ON skill=skills.id WHERE team=? AND request=? AND owner=?",
-                params![ev.team,ev.request_id,user],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+                "SELECT s.title,s.html,COALESCE(a.server,''),t.steps FROM skills s LEFT JOIN skill_actions a USING(id)
+                 LEFT JOIN skill_steps t USING(id)
+                 JOIN slack_skill_refs ON skill=s.id WHERE team=? AND request=? AND owner=?",
+                params![ev.team,ev.request_id,user],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
             ).optional()?.ok_or_else(||Error::bad("That skill is no longer available. Make a new request."))
-        }).await?
+        }).await?;
+        (title, html, server, steps.and_then(|s| serde_json::from_str(&s).ok()))
     } else if booking(&prompt) {
         (
             "Seat booking".into(),
             include_str!("../web/src/starters/booking.html").into(),
             include_str!("../web/src/starters/booking-server.js").into(),
+            None,
         )
     } else {
         let draft = if std::env::var("UNTL_SLACK_INVOKE").as_deref() == Ok("1") {
@@ -435,7 +438,7 @@ async fn build(
             crate::receipts::record_json(db, user, Some(receipt)).await?;
         }
         let field = |k: &str| draft[k].as_str().unwrap_or_default().to_string();
-        (field("title"), field("html"), field("server"))
+        (field("title"), field("html"), field("server"), draft.get("steps").cloned())
     };
     let ev = e.clone();
     db.transact(move |conn, _| {
@@ -471,7 +474,7 @@ async fn build(
             deadline,
             selection: selected,
             draft_id: None,
-            steps: None,
+            steps,
             ai_limit: None,
         },
     )

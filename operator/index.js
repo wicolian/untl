@@ -69,6 +69,7 @@ function usesHostNexus(method, route, body) {
   if (method !== "POST") return false;
   if (route === "/api/plan" || route === "/api/guide") return true;
   if (/^\/api\/apps\/[0-9a-f]{64}\/(summary|question)$/.test(route)) return true;
+  if (route === "/api/steps/preview") return true;
   if (route === "/api/search/ask") return true;
   if (route === "/api/agent/apps") return true;
   if (route === "/api/generate")
@@ -610,20 +611,20 @@ async function reserveStep(mark, demo) {
     }
   }
 }
-function runStepBinary(step, kind, input) {
+function runStepBinary(step, steps, kind, input) {
   return readNexusKey().then((nexusKey) => {
     if (!nexusKey) return { ok: false, error: "AI steps are not available right now." };
     return new Promise((resolve) => {
       const env = { ...process.env, UNTL_FIREWORKS_KEY: nexusKey };
       const child = execFile(path.join(__dirname, "untl"), ["--step"], {
-        cwd: "/tmp", env, maxBuffer: 1024 * 1024, timeout: 45000,
+        cwd: "/tmp", env, maxBuffer: 1024 * 1024, timeout: 38000,
       }, (e, out) => {
         if (e) return resolve({ ok: false, error: "Nexus could not run this step. Try again in a moment." });
         try { resolve(JSON.parse(out)); }
         catch { resolve({ ok: false, error: "Nexus could not run this step. Try again in a moment." }); }
       });
       child.stdin.on("error", () => {});
-      child.stdin.end(JSON.stringify({ step, kind, input }));
+      child.stdin.end(JSON.stringify({ steps: steps || [step], step: step.name, kind, input }));
     });
   });
 }
@@ -659,7 +660,13 @@ async function stepRoute(event, host) {
     recordId: info.recordId ?? null, mark: info.mark ?? null, ok: false, error: errorMessage,
     model: "", tokens: 0, ms: 0, cost: 0, forV: info.forV ?? null, count: info.count || 0, report: null,
   }).catch(() => {});
-  const blocked = await reserveStep(info.workspace, info.demo);
+  let blocked;
+  try {
+    blocked = await reserveStep(info.workspace, info.demo);
+  } catch {
+    await endFailure("AI steps are not available right now.");
+    return error(503, "AI steps are not available right now.");
+  }
   if (blocked) {
     await endFailure("AI steps are not available right now.");
     if (blocked === "day")
@@ -668,7 +675,7 @@ async function stepRoute(event, host) {
       ? "This demo has used its AI steps for today."
       : "You have used today's AI steps. Try again tomorrow.");
   }
-  const reply = await runStepBinary(info.step, info.kind, info.input);
+  const reply = await runStepBinary(info.step, info.steps, info.kind, info.input);
   const ok = reply.ok === true;
   const errorMessage = ok ? null : (reply.error || "The AI reply did not match the required fields.");
   const report = ok ? { output: reply.output, at: Date.now(), count: info.count || 0 } : null;
@@ -682,6 +689,7 @@ async function stepRoute(event, host) {
       cost: reply.cost || 0, forV: info.forV ?? null, count: info.count || 0, report,
     });
   } catch {
+    await endFailure("AI steps are not available right now.");
     return error(503, "Could not save this step result. Try again in a moment.");
   }
   if (!end?.ok) return error(end?.status || 500, end?.error || "Could not save this step result.");

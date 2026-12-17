@@ -548,10 +548,10 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       if (method === 'GET') {
         const known = live.parseKnown(new URLSearchParams(event.rawQueryString || '').get('known') || '');
         const head = await store.liveHead(id) || live.emptyHead();
-        const totalPages = Math.ceil(head.seq / live.LIMITS.page);
+        const pageKeys = Object.keys(head.pageRevs || {}).map(Number).sort((a, b) => a - b);
         const pages = {};
         let more = false, returned = 0;
-        for (let page = 0; page < totalPages; page++) {
+        for (const page of pageKeys) {
           const rev = Number(head.pageRevs[page] || 0);
           if (known[page] === rev) continue;
           if (returned >= live.LIMITS.maxPages) { more = true; break; }
@@ -561,7 +561,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
           pages[page] = { rev, records };
           returned++;
         }
-        return json(200, { rev: head.rev, count: head.seq, limit: live.LIMITS.records, more, pages,
+        return json(200, { rev: head.rev, count: head.count ?? head.seq, limit: live.LIMITS.records, more, pages,
           steps: live.stepsSummary(app.steps || []),
           ai: { used: head.used, limit: app.aiLimit || live.LIMITS.aiDefault },
           reports: head.reports || {} });

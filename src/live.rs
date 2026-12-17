@@ -47,12 +47,23 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             PRIMARY KEY(app,page));
         CREATE TABLE IF NOT EXISTS live_claims(
             app TEXT NOT NULL, step TEXT NOT NULL, record TEXT NOT NULL, until INTEGER NOT NULL,
-            PRIMARY KEY(app,step,record));
+            mark TEXT NOT NULL DEFAULT '', PRIMARY KEY(app,step,record));
         CREATE TABLE IF NOT EXISTS live_rates(
             app TEXT NOT NULL, bucket TEXT NOT NULL, window INTEGER NOT NULL, count INTEGER NOT NULL,
             PRIMARY KEY(app,bucket,window));
         CREATE TABLE IF NOT EXISTS skill_steps(id TEXT PRIMARY KEY, steps TEXT NOT NULL);",
     )?;
+    let has_mark = conn
+        .prepare("PRAGMA table_info(live_claims)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == "mark");
+    if !has_mark {
+        conn.execute(
+            "ALTER TABLE live_claims ADD COLUMN mark TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -513,6 +524,7 @@ struct Claimed {
     input: Value,
     for_v: Value,
     count: usize,
+    mark: String,
 }
 
 async fn run_step(
@@ -523,6 +535,7 @@ async fn run_step(
     let name = body.step.clone();
     let record_id = body.id.clone();
     let record_id_for_claim = record_id.clone();
+    let mark = crate::model::token();
     let claimed = db
         .transact(move |conn, now| {
             let record_id = record_id_for_claim;
@@ -556,8 +569,8 @@ async fn run_step(
                     return Err(Error::conflict("This step is already running on this record."));
                 }
                 conn.execute(
-                    "INSERT INTO live_claims(app,step,record,until) VALUES(?1,?2,?3,?4)",
-                    params![app, name, id, now + CLAIM_MS],
+                    "INSERT INTO live_claims(app,step,record,until,mark) VALUES(?1,?2,?3,?4,?5)",
+                    params![app, name, id, now + CLAIM_MS, mark],
                 )?;
                 let for_v = record["v"].clone();
                 let mut ai = record["ai"].as_object().cloned().unwrap_or_default();
@@ -574,6 +587,7 @@ async fn run_step(
                     input,
                     for_v,
                     count: 1,
+                    mark,
                 })
             } else {
                 let records = all_records(conn, &app)?;
@@ -589,6 +603,7 @@ async fn run_step(
                     input,
                     for_v: Value::Null,
                     count,
+                    mark,
                 })
             }
         })
@@ -601,6 +616,7 @@ async fn run_step(
     let record_id = record_id.clone();
     let for_v = claimed.for_v.clone();
     let count = claimed.count;
+    let claim_mark = claimed.mark.clone();
     match claimed.step.kind.as_str() {
         "record" => {
             let id = record_id.ok_or_else(Error::internal)?;
@@ -647,6 +663,16 @@ async fn run_step(
             let reply = db
                 .transact(move |conn, now| {
                     let _ = active_app_by_id(conn, &app, now)?;
+                    let current_mark: Option<String> = conn
+                        .query_row(
+                            "SELECT mark FROM live_claims WHERE app=?1 AND step=?2 AND record=?3",
+                            params![app, step_name, id],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    if current_mark.as_deref() != Some(claim_mark.as_str()) {
+                        return Err(Error::conflict("This step is no longer running."));
+                    }
                     let (seq, record) = get_record(conn, &app, &id)?.ok_or_else(Error::gone)?;
                     let mut ai = record["ai"].as_object().cloned().unwrap_or_default();
                     ai.insert(step_name.clone(), entry);
@@ -655,8 +681,8 @@ async fn run_step(
                         params![Value::Object(ai).to_string(), app, id],
                     )?;
                     conn.execute(
-                        "DELETE FROM live_claims WHERE app=?1 AND step=?2 AND record=?3",
-                        params![app, step_name, id],
+                        "DELETE FROM live_claims WHERE app=?1 AND step=?2 AND record=?3 AND mark=?4",
+                        params![app, step_name, id, claim_mark],
                     )?;
                     conn.execute(
                         "UPDATE live_apps SET calls=calls+1, tokens=tokens+?1, cost=cost+?2, failed=failed+?3, used=MAX(0,used-?3) WHERE app=?4",

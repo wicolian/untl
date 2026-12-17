@@ -554,7 +554,7 @@ pub async fn run_model_at(
     key: &str,
 ) -> Result<StepResult, StepError> {
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(25))
+        .timeout(std::time::Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| StepError::Model {
@@ -565,6 +565,7 @@ pub async fn run_model_at(
             cost: None,
         })?;
     let started = std::time::Instant::now();
+    let deadline = started + std::time::Duration::from_secs(35);
     let system = system_prompt(step);
     let base_user = user_prompt(if all { "all" } else { "record" }, input);
     let mut tokens = 0u64;
@@ -582,14 +583,14 @@ pub async fn run_model_at(
         let body = json!({
             "model": "auto",
             "reasoning_effort": "none",
-            "max_tokens": if all { 1500 } else { 500 },
+            "max_tokens": if all { 2200 } else { 900 },
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user}
             ]
         });
-        let response = match engine::send_nexus_at_url(&client, url, key, &body).await {
+        let response = match engine::send_nexus_deadline_at(url, &client, key, &body, deadline).await {
             Ok(response) => response,
             Err(failure) => {
                 let message = match failure {
@@ -664,15 +665,26 @@ pub async fn stdin_mode() -> Result<(), Box<dyn std::error::Error>> {
     struct Input {
         step: Value,
         #[serde(default)]
+        steps: Option<Value>,
+        #[serde(default)]
         input: Value,
         #[serde(default)]
         kind: Option<String>,
     }
     let request: Input = serde_json::from_reader(std::io::stdin().lock())?;
     let all = request.kind.as_deref() == Some("all");
-    let steps = parse_optional(Some(&Value::Array(vec![request.step.clone()])))
-        .map_err(|_| "Invalid step definition")?;
-    let step = steps.first().ok_or("Invalid step definition")?;
+    let step = if let Some(all_steps) = &request.steps {
+        let list = parse_optional(Some(all_steps)).map_err(|_| "Invalid step definition")?;
+        let name = request.step.as_str().ok_or("Invalid step definition")?;
+        list.into_iter()
+            .find(|s| s.name == name)
+            .ok_or("Invalid step definition")?
+    } else {
+        let list = parse_optional(Some(&Value::Array(vec![request.step.clone()])))
+            .map_err(|_| "Invalid step definition")?;
+        list.into_iter().next().ok_or("Invalid step definition")?
+    };
+    let step = &step;
     let key = std::env::var("UNTL_FIREWORKS_KEY").unwrap_or_default();
     if key.trim().is_empty() {
         return Err("AI steps are not available on this server.".into());

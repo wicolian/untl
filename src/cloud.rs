@@ -187,12 +187,16 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
         .transact({
             let ident = id.to_string();
             move |conn, _| {
-                let steps: Option<String> = conn
-                    .query_row("SELECT steps FROM live_apps WHERE app=?1", [&ident], |r| {
-                        r.get(0)
-                    })
+                let row = conn
+                    .query_row(
+                        "SELECT COALESCE((SELECT steps FROM live_apps WHERE app=?1),''), html FROM custom_apps WHERE id=?1",
+                        [&ident],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                    )
                     .optional()?;
-                Ok(steps.is_some_and(|s| s != "[]" && !s.is_empty()))
+                Ok(row.is_some_and(|(steps, html)| {
+                    (steps != "[]" && !steps.is_empty()) || html.contains("untl.records")
+                }))
             }
         })
         .await?;
@@ -298,7 +302,9 @@ pub async fn proxy(
         409 => Err(Error::conflict(
             "A newer change is available. Reload the app.",
         )),
-        404 | 410 => Err(Error::gone()),
+        429 => Err(Error::throttled()),
+        404 => Err(Error::missing()),
+        410 => Err(Error::gone()),
         400 | 422 => Err(Error::bad(
             "The server rejected the action. Check the current state and try again.",
         )),

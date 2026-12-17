@@ -26,6 +26,22 @@ function dynamo(TableName) {
     const result = await client.send(new GetItemCommand({ TableName, Key: key(id), ConsistentRead: true }));
     return result.Item;
   }
+  async function transact(items, attempts = 4) {
+    for (let i = 0; i < attempts; i++) {
+      try {
+        await client.send(new TransactWriteItemsCommand({ TransactItems: items }));
+        return;
+      } catch (error) {
+        if (error.name === 'TransactionCanceledException' &&
+            (error.CancellationReasons || []).some(r => r?.Code === 'TransactionConflict') &&
+            i < attempts - 1) {
+          await new Promise(r => setTimeout(r, 20 * (i + 1)));
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
 
   return {
     async create(app) {
@@ -43,11 +59,9 @@ function dynamo(TableName) {
       const writes = [lookup, item].map(Item => ({
         Put: { TableName, Item, ConditionExpression: 'attribute_not_exists(id)' },
       }));
-      if (app.steps?.length) {
-        writes.push({ Put: { TableName, ConditionExpression: 'attribute_not_exists(id)',
-          Item: marshall({ id: 'recs:' + app.id, seq: 0, rev: 0, pageRevs: {}, bytes: 0,
-            used: 0, calls: 0, tokens: 0, cost: 0, failed: 0, reports: {}, claims: {}, purgeAt }) } });
-      }
+      writes.push({ Put: { TableName, ConditionExpression: 'attribute_not_exists(id)',
+        Item: marshall({ id: 'recs:' + app.id, seq: 0, count: 0, rev: 0, pageRevs: {}, bytes: 0,
+          used: 0, calls: 0, tokens: 0, cost: 0, failed: 0, reports: {}, claims: {}, purgeAt }) } });
       try {
         await client.send(new TransactWriteItemsCommand({ TransactItems: writes }));
         return true;
@@ -155,23 +169,23 @@ function dynamo(TableName) {
       await this.liveRate('rec', app.id, live.LIMITS.recordRate, now,
         'Too many record changes. Wait a few seconds and try again.');
       const head = await this.liveHead(app.id) || live.emptyHead();
-      if (head.seq >= live.LIMITS.records) throw live.fail(429, 'This app has reached its 2,000 record limit.', 'live_limit');
+      if ((head.count ?? head.seq) >= live.LIMITS.records) throw live.fail(429, 'This app has reached its 2,000 record limit.', 'live_limit');
       if (head.bytes + size > live.LIMITS.appBytes) throw live.fail(429, 'This app has reached its 3 MB record limit.', 'live_limit');
       const room = live.LIMITS.appBytes - size;
       let seq;
       try {
         const allocated = await client.send(new UpdateItemCommand({
           TableName, Key: key('recs:' + app.id),
-          ConditionExpression: 'attribute_exists(id) AND (attribute_not_exists(seq) OR seq < :limit) AND (attribute_not_exists(bytes) OR bytes <= :room)',
+          ConditionExpression: 'attribute_exists(id) AND (attribute_not_exists(seq) OR seq < :seqLimit) AND (attribute_not_exists(bytes) OR bytes <= :room)',
           UpdateExpression: 'SET seq = if_not_exists(seq, :zero) + :one',
-          ExpressionAttributeValues: marshall({ ':limit': live.LIMITS.records, ':room': room, ':zero': 0, ':one': 1 }),
+          ExpressionAttributeValues: marshall({ ':seqLimit': live.LIMITS.records * 2, ':room': room, ':zero': 0, ':one': 1 }),
           ReturnValues: 'ALL_NEW',
         }));
         seq = Number(unmarshall(allocated.Attributes).seq);
       } catch (error) {
         if (conditional(error)) {
           const fresh = await this.liveHead(app.id) || live.emptyHead();
-          if (fresh.seq >= live.LIMITS.records) throw live.fail(429, 'This app has reached its 2,000 record limit.', 'live_limit');
+          if ((fresh.count ?? fresh.seq) >= live.LIMITS.records) throw live.fail(429, 'This app has reached its 2,000 record limit.', 'live_limit');
           if (fresh.bytes + size > live.LIMITS.appBytes) throw live.fail(429, 'This app has reached its 3 MB record limit.', 'live_limit');
           throw live.fail(409, 'The app changed. Try again.');
         }
@@ -181,31 +195,40 @@ function dynamo(TableName) {
       const id = live.recordId(seq);
       const record = { id, at: now, updated: now, v: 1, fields, ai: {} };
       const purgeAt = app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400;
-      try {
-        await client.send(new TransactWriteItemsCommand({
-          TransactItems: [
-            { ConditionCheck: { TableName, Key: key(app.id),
-              ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
-              ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
-              ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
-            { Update: { TableName, Key: key('recs:' + app.id),
-              UpdateExpression: 'SET #rev = if_not_exists(#rev, :zero) + :one, #bytes = if_not_exists(#bytes, :zero) + :size, #pageRevs.#p = if_not_exists(#pageRevs.#p, :zero) + :one',
-              ExpressionAttributeNames: { '#rev': 'rev', '#bytes': 'bytes', '#pageRevs': 'pageRevs', '#p': String(page) },
-              ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':size': size }) } },
-            { Update: { TableName, Key: key('recs:' + app.id + ':' + page),
-              UpdateExpression: 'SET #records.#rid = :rec, purgeAt = :purge',
-              ExpressionAttributeNames: { '#records': 'records', '#rid': id },
-              ExpressionAttributeValues: marshall({ ':rec': record, ':purge': purgeAt }) } },
-          ],
-        }));
-      } catch (error) {
-        if (cancelled(error)) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const exists = (await this.livePage(app.id, page)) !== null;
+        const items = [
+          { ConditionCheck: { TableName, Key: key(app.id),
+            ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
+            ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
+            ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
+          { Update: { TableName, Key: key('recs:' + app.id),
+            ConditionExpression: 'attribute_not_exists(#count) OR #count < :limit',
+            UpdateExpression: 'SET #rev = if_not_exists(#rev, :zero) + :one, #bytes = if_not_exists(#bytes, :zero) + :size, #count = if_not_exists(#count, :zero) + :one, #pageRevs.#p = if_not_exists(#pageRevs.#p, :zero) + :one',
+            ExpressionAttributeNames: { '#rev': 'rev', '#bytes': 'bytes', '#count': 'count', '#pageRevs': 'pageRevs', '#p': String(page) },
+            ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':size': size, ':limit': live.LIMITS.records }) } },
+        ];
+        if (exists) {
+          items.push({ Update: { TableName, Key: key('recs:' + app.id + ':' + page),
+            UpdateExpression: 'SET #records.#rid = :rec, purgeAt = :purge',
+            ExpressionAttributeNames: { '#records': 'records', '#rid': id },
+            ExpressionAttributeValues: marshall({ ':rec': record, ':purge': purgeAt }) } });
+        } else {
+          items.push({ Put: { TableName, ConditionExpression: 'attribute_not_exists(id)',
+            Item: marshall({ id: 'recs:' + app.id + ':' + page, records: { [id]: record }, purgeAt }) } });
+        }
+        try {
+          await transact(items);
+          return record;
+        } catch (error) {
+          if (!cancelled(error)) throw error;
           if (reason(error, 0)) throw live.fail(410, 'This app has closed.');
+          if (reason(error, 1)) throw live.fail(429, 'This app has reached its 2,000 record limit.', 'live_limit');
+          if (reason(error, 2)) continue;
           throw live.fail(409, 'The app changed. Try again.');
         }
-        throw error;
       }
-      return record;
+      throw live.fail(409, 'The app changed. Try again.');
     },
 
     async liveUpdate(app, id, patch, now) {
@@ -220,28 +243,27 @@ function dynamo(TableName) {
         if (!record) throw live.fail(404, 'Record not found.');
         const merged = live.validateFields({ ...record.fields, ...patch });
         const delta = live.fieldBytes(merged) - live.fieldBytes(record.fields);
-        const updated = { ...record, fields: merged, updated: now, v: (record.v || 1) + 1 };
+        const nextV = (record.v || 1) + 1;
         const room = delta > 0 ? live.LIMITS.appBytes - delta : live.LIMITS.appBytes;
         try {
-          await client.send(new TransactWriteItemsCommand({
-            TransactItems: [
-              { ConditionCheck: { TableName, Key: key(app.id),
-                ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
-                ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
-                ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
-              { Update: { TableName, Key: key('recs:' + app.id + ':' + page),
-                ConditionExpression: 'attribute_exists(id) AND #records.#rid.#v = :v',
-                UpdateExpression: 'SET #records.#rid = :rec',
-                ExpressionAttributeNames: { '#records': 'records', '#rid': id, '#v': 'v' },
-                ExpressionAttributeValues: marshall({ ':v': record.v, ':rec': updated }) } },
-              { Update: { TableName, Key: key('recs:' + app.id),
-                ConditionExpression: 'attribute_not_exists(#bytes) OR #bytes <= :room',
-                UpdateExpression: 'SET #rev = if_not_exists(#rev, :zero) + :one, #bytes = if_not_exists(#bytes, :zero) + :delta, #pageRevs.#p = if_not_exists(#pageRevs.#p, :zero) + :one',
-                ExpressionAttributeNames: { '#rev': 'rev', '#bytes': 'bytes', '#pageRevs': 'pageRevs', '#p': String(page) },
-                ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':delta': delta, ':room': room }) } },
-            ],
-          }));
-          return updated;
+          await transact([
+            { ConditionCheck: { TableName, Key: key(app.id),
+              ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
+              ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
+              ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
+            { Update: { TableName, Key: key('recs:' + app.id + ':' + page),
+              ConditionExpression: 'attribute_exists(id) AND #records.#rid.#v = :v',
+              UpdateExpression: 'SET #records.#rid.#fields = :fields, #records.#rid.#updated = :now, #records.#rid.#v = :nextv',
+              ExpressionAttributeNames: { '#records': 'records', '#rid': id, '#fields': 'fields', '#updated': 'updated', '#v': 'v' },
+              ExpressionAttributeValues: marshall({ ':v': record.v, ':fields': merged, ':now': now, ':nextv': nextV }) } },
+            { Update: { TableName, Key: key('recs:' + app.id),
+              ConditionExpression: 'attribute_not_exists(#bytes) OR #bytes <= :room',
+              UpdateExpression: 'SET #rev = if_not_exists(#rev, :zero) + :one, #bytes = if_not_exists(#bytes, :zero) + :delta, #pageRevs.#p = if_not_exists(#pageRevs.#p, :zero) + :one',
+              ExpressionAttributeNames: { '#rev': 'rev', '#bytes': 'bytes', '#pageRevs': 'pageRevs', '#p': String(page) },
+              ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':delta': delta, ':room': room }) } },
+          ]);
+          const fresh = await this.livePage(app.id, page);
+          return fresh?.records?.[id] || { ...record, fields: merged, updated: now, v: nextV };
         } catch (error) {
           if (!cancelled(error)) throw error;
           if (reason(error, 0)) throw live.fail(410, 'This app has closed.');
@@ -261,7 +283,7 @@ function dynamo(TableName) {
       const head = await this.liveHead(app.id) || live.emptyHead();
       const limit = app.aiLimit || live.LIMITS.aiDefault;
       if (head.used >= limit) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
-      const base = { appId: app.id, step, workspace: app.workspace || null, demo: app.demo === true };
+      const base = { appId: app.id, step, steps, workspace: app.workspace || null, demo: app.demo === true };
       if (step.kind === 'record') {
         if (typeof recordId !== 'string' || !recordId) throw live.fail(400, 'Choose a record for this step.');
         const seq = live.seqOf(recordId);
@@ -274,24 +296,22 @@ function dynamo(TableName) {
         const claimKey = stepName + ':' + recordId;
         const claim = { u: now + live.LIMITS.claimMs, m: mark };
         try {
-          await client.send(new TransactWriteItemsCommand({
-            TransactItems: [
-              { ConditionCheck: { TableName, Key: key(app.id),
-                ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
-                ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
-                ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
-              { Update: { TableName, Key: key('recs:' + app.id),
-                ConditionExpression: '(attribute_not_exists(#used) OR #used < :limit) AND (attribute_not_exists(#claims.#k) OR #claims.#k.#u <= :now)',
-                UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :one, #rev = if_not_exists(#rev, :zero) + :one, #pageRevs.#p = if_not_exists(#pageRevs.#p, :zero) + :one, #claims.#k = :claim',
-                ExpressionAttributeNames: { '#used': 'used', '#rev': 'rev', '#pageRevs': 'pageRevs', '#p': String(page), '#claims': 'claims', '#k': claimKey, '#u': 'u' },
-                ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':limit': limit, ':now': now, ':claim': claim }) } },
-              { Update: { TableName, Key: key('recs:' + app.id + ':' + page),
-                ConditionExpression: 'attribute_exists(id) AND attribute_exists(#records.#rid)',
-                UpdateExpression: 'SET #records.#rid.#ai.#step = :running',
-                ExpressionAttributeNames: { '#records': 'records', '#rid': recordId, '#ai': 'ai', '#step': stepName },
-                ExpressionAttributeValues: marshall({ ':running': { status: 'running', forV } }) } },
-            ],
-          }));
+          await transact([
+            { ConditionCheck: { TableName, Key: key(app.id),
+              ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
+              ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
+              ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
+            { Update: { TableName, Key: key('recs:' + app.id),
+              ConditionExpression: '(attribute_not_exists(#used) OR #used < :limit) AND (attribute_not_exists(#claims.#k) OR #claims.#k.#u <= :now)',
+              UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :one, #rev = if_not_exists(#rev, :zero) + :one, #pageRevs.#p = if_not_exists(#pageRevs.#p, :zero) + :one, #claims.#k = :claim',
+              ExpressionAttributeNames: { '#used': 'used', '#rev': 'rev', '#pageRevs': 'pageRevs', '#p': String(page), '#claims': 'claims', '#k': claimKey, '#u': 'u' },
+              ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':limit': limit, ':now': now, ':claim': claim }) } },
+            { Update: { TableName, Key: key('recs:' + app.id + ':' + page),
+              ConditionExpression: 'attribute_exists(id) AND attribute_exists(#records.#rid)',
+              UpdateExpression: 'SET #records.#rid.#ai.#step = :running',
+              ExpressionAttributeNames: { '#records': 'records', '#rid': recordId, '#ai': 'ai', '#step': stepName },
+              ExpressionAttributeValues: marshall({ ':running': { status: 'running', forV } }) } },
+          ]);
         } catch (error) {
           if (!cancelled(error)) throw error;
           if (reason(error, 0)) throw live.fail(410, 'This app has closed.');
@@ -309,23 +329,22 @@ function dynamo(TableName) {
       const pairs = records.records.map(r => ({ fields: r.fields, ai: r.ai }));
       const reduced = live.allInput(step, pairs);
       try {
-        await client.send(new TransactWriteItemsCommand({
-          TransactItems: [
-            { ConditionCheck: { TableName, Key: key(app.id),
-              ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
-              ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
-              ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
-            { Update: { TableName, Key: key('recs:' + app.id),
-              ConditionExpression: 'attribute_not_exists(#used) OR #used < :limit',
-              UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :one, #rev = if_not_exists(#rev, :zero) + :one',
-              ExpressionAttributeNames: { '#used': 'used', '#rev': 'rev' },
-              ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':limit': limit }) } },
-          ],
-        }));
+        await transact([
+          { ConditionCheck: { TableName, Key: key(app.id),
+            ConditionExpression: '#grant = :grant AND #deadline > :now AND attribute_not_exists(#closed)',
+            ExpressionAttributeNames: { '#grant': 'grant', '#deadline': 'deadline', '#closed': 'closedAt' },
+            ExpressionAttributeValues: marshall({ ':grant': app.grant, ':now': now }) } },
+          { Update: { TableName, Key: key('recs:' + app.id),
+            ConditionExpression: 'attribute_not_exists(#used) OR #used < :limit',
+            UpdateExpression: 'SET #used = if_not_exists(#used, :zero) + :one, #rev = if_not_exists(#rev, :zero) + :one',
+            ExpressionAttributeNames: { '#used': 'used', '#rev': 'rev' },
+            ExpressionAttributeValues: marshall({ ':zero': 0, ':one': 1, ':limit': limit }) } },
+        ]);
       } catch (error) {
         if (!cancelled(error)) throw error;
         if (reason(error, 0)) throw live.fail(410, 'This app has closed.');
-        throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
+        if (reason(error, 1)) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
+        throw live.fail(409, 'The app changed. Try again.');
       }
       return { ...base, kind: 'all', input: reduced.input, count: reduced.count, forV: null, recordId: null, mark: null };
     },
@@ -344,7 +363,7 @@ function dynamo(TableName) {
             model: op.model || '', tokens, ms: Number(op.ms) || 0, forV: op.forV };
       const names = {
         '#used': 'used', '#tokens': 'tokens', '#calls': 'calls', '#cost': 'cost', '#failed': 'failed',
-        '#rev': 'rev', '#pageRevs': 'pageRevs',
+        '#rev': 'rev',
       };
       const values = { ':zero': 0, ':one': 1, ':usedDelta': usedDelta, ':tokens': tokens, ':cost': cost, ':fail': failed };
       let update = 'SET #used = if_not_exists(#used, :zero) + :usedDelta, #tokens = if_not_exists(#tokens, :zero) + :tokens, #calls = if_not_exists(#calls, :zero) + :one, #cost = if_not_exists(#cost, :zero) + :cost, #failed = if_not_exists(#failed, :zero) + :fail, #rev = if_not_exists(#rev, :zero) + :one';
@@ -361,6 +380,7 @@ function dynamo(TableName) {
         const page = live.pageOf(seq);
         const claimKey = op.step + ':' + op.recordId;
         names['#p'] = String(page);
+        names['#pageRevs'] = 'pageRevs';
         names['#claims'] = 'claims';
         names['#k'] = claimKey;
         names['#m'] = 'm';
@@ -387,7 +407,7 @@ function dynamo(TableName) {
           ExpressionAttributeNames: names, ExpressionAttributeValues: marshall(values) } });
       }
       try {
-        await client.send(new TransactWriteItemsCommand({ TransactItems: items }));
+        await transact(items);
       } catch (error) {
         if (!cancelled(error)) throw error;
         if (reason(error, 0)) throw live.fail(410, 'This app has closed.');

@@ -87,6 +87,7 @@ function memoryStore() {
       pageData.records[id] = record;
       pages.set(page, pageData);
       head.seq = seq;
+      head.count = (head.count || 0) + 1;
       head.rev += 1;
       head.bytes += size;
       head.pageRevs[page] = (head.pageRevs[page] || 0) + 1;
@@ -124,7 +125,7 @@ function memoryStore() {
       const head = headFor(app.id);
       const limit = current.aiLimit || live.LIMITS.aiDefault;
       if (head.used >= limit) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
-      const base = { appId: app.id, step, workspace: current.workspace || null, demo: current.demo === true };
+      const base = { appId: app.id, step, steps, workspace: current.workspace || null, demo: current.demo === true };
       if (step.kind === 'record') {
         if (typeof recordId !== 'string' || !recordId) throw live.fail(400, 'Choose a record for this step.');
         const seq = live.seqOf(recordId);

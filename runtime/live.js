@@ -170,7 +170,7 @@ function parseKnown(raw) {
 }
 
 function emptyHead() {
-  return { seq: 0, rev: 0, pageRevs: {}, bytes: 0, used: 0, calls: 0, tokens: 0, cost: 0, failed: 0, reports: {}, claims: {} };
+  return { seq: 0, count: 0, rev: 0, pageRevs: {}, bytes: 0, used: 0, calls: 0, tokens: 0, cost: 0, failed: 0, reports: {}, claims: {} };
 }
 
 function pageOf(seq) {
