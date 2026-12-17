@@ -110,6 +110,11 @@ export type Sketch = {
   file?: string;
   assistant?: import("./assistTypes").AssistantConfig;
   embed?: import("./assistTypes").EmbedConfig;
+  // What the builder says back, all optional: what it built, the services it
+  // still needs, and the parts of the request it cannot do.
+  plan?: string[];
+  needs?: { name: string; why: string }[];
+  cannot?: string[];
 };
 export type AppSummary = {
   deleteAfter?: number | null;

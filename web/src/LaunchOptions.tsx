@@ -95,10 +95,13 @@ export function LaunchSites({
   hosted,
   sites,
   onChange,
+  bare,
 }: {
   hosted: boolean;
   sites: string[];
   onChange: (sites: string[]) => void;
+  // Inside a closed section of the Publish panel: no summary of its own.
+  bare?: boolean;
 }) {
   const rows = sites.length ? sites : [""];
   const set = (index: number, value: string) =>
@@ -110,15 +113,8 @@ export function LaunchSites({
   const hasBad = rows.some(
     (value) => value.trim() !== "" && !originFromAddress(value, hosted),
   );
-  return (
-    <details
-      className="lo-sites"
-      onToggle={(e) => {
-        // Keep the plain error in view while an address needs fixing.
-        if (!e.currentTarget.open && hasBad) e.currentTarget.open = true;
-      }}
-    >
-      <summary>Show it inside another site</summary>
+  const body = (
+    <>
       {rows.map((value, index) => {
         const bad = value.trim() !== "" && !originFromAddress(value, hosted);
         return (
@@ -159,6 +155,27 @@ export function LaunchSites({
           Add a site
         </button>
       )}
+    </>
+  );
+  if (bare)
+    return (
+      <div className="lo-sites">
+        <p className="studio-note">
+          Sites that may show this app inside their pages.
+        </p>
+        {body}
+      </div>
+    );
+  return (
+    <details
+      className="lo-sites"
+      onToggle={(e) => {
+        // Keep the plain error in view while an address needs fixing.
+        if (!e.currentTarget.open && hasBad) e.currentTarget.open = true;
+      }}
+    >
+      <summary>Show it inside another site</summary>
+      {body}
     </details>
   );
 }

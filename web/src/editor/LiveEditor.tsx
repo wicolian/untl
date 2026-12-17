@@ -1,0 +1,1043 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
+import {
+  Code2,
+  ExternalLink,
+  FileText,
+  History,
+  Languages,
+  Layers3,
+  RefreshCw,
+  Rows3,
+  Square,
+} from "lucide-react";
+import { api, ApiError } from "../api";
+import { AccessManager } from "../Assignments";
+import { postBuild, type BuildStage } from "../build";
+import CodeView, { type ProjectVersion } from "../CodeView";
+import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
+import Frame from "../Frame";
+import { fileFromParts, parseAppFile, writeAppFile, type AppFile } from "../appFile";
+import { extractSteps, type StepDef } from "../liveTypes";
+import { NexusLimit, nexusLimit } from "../NexusLimit";
+import { plainFieldName } from "../readable";
+import { period } from "../Retention";
+import { SheetDelivery } from "../SheetDelivery";
+import type { OwnerRecordsData } from "../RecordsReport";
+import { clipUnits } from "../text";
+import type { AppRun, Sketch } from "../v2types";
+import { Composer, Conversation, type Progress, type Turn } from "./Conversation";
+import { EditorShell, type Device, type ViewTab } from "./EditorShell";
+import { hasServer, takePublished } from "./files";
+import { HistoryView } from "./HistoryView";
+import { LiveRecords } from "./LiveRecords";
+import { Modal } from "./Modal";
+import { MoreMenu, type MenuItem } from "./MoreMenu";
+import { SharePanel } from "./SharePanel";
+import { useSkillActions } from "./skill";
+import { useCodeGuard } from "./codeGuard";
+import { suggestFor } from "./suggest";
+import { endsLine } from "./PublishPanel";
+
+type Request = <T>(path: string, body?: unknown) => Promise<T>;
+
+const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
+// Version messages that describe how a version was made, not what was asked.
+const plainMessages: Record<string, string> = {
+  "From running app": "Published",
+  "Draft saved": "Saved the draft",
+  Generated: "Built the app",
+  Created: "Started the app",
+  "Code edit": "Saved a code edit",
+  "Theme edit": "Changed the theme",
+  "Imported file": "Imported a file",
+};
+
+export function endsIn(deadline: number, now = Date.now()) {
+  const left = deadline - now;
+  if (left <= 0) return "ending now";
+  const minutes = Math.round(left / 60000);
+  if (minutes < 60) return `ends in ${minutes} min`;
+  const hours = Math.round(left / 3600000);
+  if (hours < 48) return `ends in ${hours} h`;
+  return `ends in ${Math.round(left / 86400000)} days`;
+}
+
+function sketchFrom(file: string, app: AppRun): AppRun {
+  const parts = parseAppFile(file);
+  return {
+    ...app,
+    title: parts.title,
+    html: parts.html,
+    server: parts.server,
+    steps: parts.steps as StepDef[],
+    aiLimit: parts.aiLimit,
+    ...(parts.assistant ? { assistant: parts.assistant } : {}),
+    ...(parts.embed ? { embed: parts.embed } : {}),
+  };
+}
+
+// The owner's editor for a running or closed app. Guests never see this.
+export function LiveEditor({
+  app,
+  setApp,
+  load,
+  refresh,
+  back,
+  request,
+  path,
+  nexusEnabled,
+  evidence,
+  reuse,
+  again,
+  onUse,
+  ownerRecords,
+  tables,
+  tableNames,
+  newer,
+  updated,
+  onReloadUpdated,
+  message,
+  error,
+  fail,
+  liveFrame,
+  voiceSheet,
+}: {
+  app: AppRun;
+  setApp: Dispatch<SetStateAction<AppRun | undefined>>;
+  load: () => Promise<void>;
+  refresh?: () => Promise<void>;
+  back?: () => void;
+  request: Request;
+  path: string;
+  nexusEnabled: boolean;
+  evidence?: () => void;
+  reuse?: (app: AppRun) => void;
+  again?: (app: AppRun) => void;
+  onUse?: (id: string, again?: boolean) => void;
+  ownerRecords: OwnerRecordsData | null;
+  tables: { name: string; rows: Record<string, unknown>[] }[];
+  tableNames: string[];
+  newer: boolean;
+  updated: boolean;
+  onReloadUpdated: () => void;
+  message: string;
+  error: string;
+  fail: (message: string) => void;
+  liveFrame: ReactNode;
+  voiceSheet: ReactNode;
+}) {
+  const finished = !!app.closedAt;
+  const assigned = !!app.accessPlan;
+  const canChange = !finished && !assigned;
+  const origin = (app.guestOrigin || location.origin).replace(/\/+$/, "");
+  const url = app.token ? origin + "/a/" + app.token : "";
+  const external = origin !== location.origin;
+  const serverApp = app.serverEnabled ?? hasServer(app);
+  const [published] = useState(() => takePublished(app.id));
+  const [share, setShare] = useState(!!published);
+  const [tab, setTab] = useState<ViewTab>(finished ? "records" : "preview");
+  const [device, setDevice] = useState<Device>("desktop");
+  const [showApp, bumpApp] = useState(0);
+  const [closing, confirmClose] = useState(false);
+  const [closingBusy, setClosingBusy] = useState(false);
+  const [sheets, showSheets] = useState(false);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [table, chooseTable] = useState<number | null>(null);
+  const [tableName, setTableName] = useState("");
+  const [tableBusy, setTableBusy] = useState(false);
+  const [tableError, setTableError] = useState("");
+  // Project versions: the history behind chat changes and Update.
+  const [project, setProject] = useState<string | null>(app.project ?? null);
+  const [versions, setVersions] = useState<ProjectVersion[]>([]);
+  const [codeFile, setCodeFile] = useState<string | null>(null);
+  const [previewN, setPreviewN] = useState<number | null>(null);
+  const [previewFile, setPreviewFile] = useState<{ n: number; file: string } | null>(null);
+  const [revision, setRevision] = useState("");
+  const [title, setTitle] = useState(app.title);
+  const [run, setRun] = useState<{
+    label: string;
+    request: string;
+    step: BuildStage | "saving";
+    startedAt: number;
+    controller: AbortController;
+  } | null>(null);
+  const [clock, setClock] = useState(() => Date.now());
+  const [busy, setBusy] = useState("");
+  const [changeError, setChangeError] = useState("");
+  const [limit, setLimit] = useState("");
+  const [refused, setRefused] = useState<number | null>(null);
+  const [done, setDone] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const skill = useSkillActions(app, refresh);
+  const codeGuard = useCodeGuard();
+
+  useEffect(() => setTitle(app.title), [app.title]);
+  useEffect(() => {
+    if (!run) return;
+    const timer = window.setInterval(() => setClock(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [run]);
+  const runRef = useRef<AbortController | null>(null);
+  useEffect(() => () => runRef.current?.abort(), []);
+  useEffect(() => {
+    if (!done) return;
+    const t = window.setTimeout(() => setDone(""), 5000);
+    return () => window.clearTimeout(t);
+  }, [done]);
+
+  const loadVersions = useCallback(
+    async (id: string | null) => {
+      if (!id) return [];
+      try {
+        const reply = await request<{ versions: ProjectVersion[] }>(
+          "/api/projects/" + id,
+        );
+        setVersions(reply.versions);
+        return reply.versions;
+      } catch {
+        return [];
+      }
+    },
+    [request],
+  );
+  useEffect(() => {
+    void loadVersions(project);
+  }, [project, loadVersions]);
+
+  // The project behind a live app. Made on first need, never on open.
+  const ensureProject = useCallback(async () => {
+    const reply = await request<{
+      project: { id: string };
+      versions: ProjectVersion[];
+      file?: string | null;
+    }>("/api/apps/" + app.id + "/project", {});
+    setProject(reply.project.id);
+    setVersions(reply.versions);
+    return reply;
+  }, [app.id, request]);
+
+  const liveVersion = versions.find((v) => v.live);
+  const latest = versions[versions.length - 1];
+  const pendingN = canChange && latest && liveVersion && !latest.live ? latest.n : null;
+  const shownN = previewN ?? pendingN;
+
+  // The file shown in the preview when it is not the version guests see.
+  useEffect(() => {
+    if (!project || shownN === null || shownN === liveVersion?.n) {
+      setPreviewFile(null);
+      return;
+    }
+    if (previewFile?.n === shownN) return;
+    let live = true;
+    request<{ file: string }>("/api/projects/" + project + "/versions/" + shownN)
+      .then((r) => live && setPreviewFile({ n: shownN, file: r.file }))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, shownN, liveVersion?.n]);
+
+  // Code tab: the project file, made from the running app the first time.
+  useEffect(() => {
+    if (tab !== "code" || !canChange) return;
+    let live = true;
+    ensureProject()
+      .then(async (reply) => {
+        if (!live) return;
+        const last = reply.versions[reply.versions.length - 1];
+        if (last && !last.live) {
+          const r = await request<{ file: string }>(
+            "/api/projects/" + reply.project.id + "/versions/" + last.n,
+          );
+          if (live) setCodeFile(r.file);
+        } else setCodeFile(reply.file ?? null);
+      })
+      .catch(() => {
+        if (!live) return;
+        setCodeFile(
+          app.html.includes('id="untl-app"')
+            ? app.html
+            : fileFromParts({
+                title: app.title,
+                html: app.html,
+                server: app.server,
+                steps: app.steps?.length ? app.steps : extractSteps(app.html),
+                aiLimit: app.aiLimit,
+              }),
+        );
+      });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, canChange, app.id, app.release]);
+
+  async function baseFile(): Promise<{ project: string; file: string; parts: AppFile }> {
+    const reply = await ensureProject();
+    const last = reply.versions[reply.versions.length - 1];
+    let file = reply.file ?? "";
+    if (last && (!last.live || !file)) {
+      file = (
+        await request<{ file: string }>(
+          "/api/projects/" + reply.project.id + "/versions/" + last.n,
+        )
+      ).file;
+    }
+    return { project: reply.project.id, file, parts: parseAppFile(file) };
+  }
+
+  async function saveVersion(projectId: string, file: string, messageText: string, author: "You" | "Nexus") {
+    const reply = await request<{ version: ProjectVersion }>(
+      "/api/projects/" + projectId + "/versions",
+      { file, message: messageText.slice(0, 120), author },
+    );
+    await loadVersions(projectId);
+    setPreviewN(null);
+    setRefused(null);
+    setTab("preview");
+    bumpApp((n) => n + 1);
+    return reply.version;
+  }
+
+  // Ask for a change: build it, keep it as the newest version, show it. Guests
+  // keep the version they have until Update.
+  async function change(text: string, label = "Making the change") {
+    const ask = text.trim();
+    if (!ask || run || !canChange) return;
+    if (!nexusEnabled) {
+      setChangeError(
+        "Changing a live app by chat uses Nexus Auto, which is off on this server. Open Code to edit it by hand.",
+      );
+      return;
+    }
+    const controller = new AbortController();
+    runRef.current = controller;
+    const startedAt = Date.now();
+    setChangeError("");
+    setLimit("");
+    setDone("");
+    setRun({ label, request: ask, step: "sending", startedAt, controller });
+    try {
+      const base = await baseFile();
+      const response = await postBuild<Sketch>(
+        "/api/generate",
+        {
+          prompt: ask,
+          components: false,
+          previous: base.parts.html,
+          previousServer: base.parts.server,
+          ...(base.parts.steps.length ? { previousSteps: base.parts.steps } : {}),
+          selection: [],
+          repair: false,
+          provider: "nexus",
+          model: "",
+          key: "",
+        },
+        controller,
+        (step) => setRun((r) => (r && r.controller === controller ? { ...r, step } : r)),
+      );
+      setRun((r) => (r && r.controller === controller ? { ...r, step: "saving" } : r));
+      let made: AppFile;
+      if (typeof response.file === "string" && response.file) {
+        const p = parseAppFile(response.file);
+        made = {
+          ...p,
+          theme: p.theme ?? base.parts.theme,
+          assistant: p.assistant ?? base.parts.assistant,
+          embed: p.embed ?? base.parts.embed,
+          aiLimit: base.parts.aiLimit,
+        };
+      } else {
+        made = {
+          ...base.parts,
+          title: response.title?.trim() || base.parts.title,
+          html: response.html,
+          server: (response.server ?? base.parts.server) || "",
+          steps: response.steps?.length ? response.steps : base.parts.steps,
+        };
+      }
+      const file = fileFromParts(made);
+      const version = await saveVersion(base.project, file, ask, "Nexus");
+      setRevision((current) => (current.trim() === ask ? "" : current));
+      setDone(
+        `Version ${version.n} is ready (took ${Math.round((Date.now() - startedAt) / 1000)} s). Guests see it after you click Update.`,
+      );
+    } catch (e) {
+      const aborted =
+        e instanceof DOMException
+          ? e.name === "AbortError"
+          : (e as Error)?.name === "AbortError";
+      if (aborted) setChangeError("Stopped. Your request is still here.");
+      else {
+        const blocked = nexusLimit(e);
+        if (blocked) setLimit(blocked.message);
+        else setChangeError((e as Error).message + " Your request is still here.");
+      }
+    } finally {
+      setRun((r) => (r?.controller === controller ? null : r));
+      if (runRef.current === controller) runRef.current = null;
+    }
+  }
+
+  async function release(n: number) {
+    if (!project || busy) return;
+    setBusy("Updating…");
+    setChangeError("");
+    setRefused(null);
+    try {
+      await request("/api/apps/" + app.id + "/release", { project, version: n });
+      await load();
+      await loadVersions(project);
+      setPreviewN(null);
+      setDone(`Guests now see version ${n}.`);
+      void refresh?.().catch(() => {});
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 400 && /launch the new version/i.test(e.message))
+        setRefused(n);
+      else setChangeError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function restore(n: number) {
+    if (!project || busy) return;
+    setBusy("Restoring…");
+    setChangeError("");
+    try {
+      await request("/api/projects/" + project + "/restore", { n });
+      await loadVersions(project);
+      setPreviewN(null);
+      setTab("preview");
+      setDone(`Version ${n} is back as the newest version. Update to send it to guests.`);
+    } catch (e) {
+      setChangeError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function rename() {
+    const next = title.trim();
+    if (!next || next === app.title || !canChange) {
+      setTitle(app.title);
+      return;
+    }
+    try {
+      const base = await baseFile();
+      await saveVersion(base.project, fileFromParts({ ...base.parts, title: next }), "Renamed to " + next, "You");
+    } catch (e) {
+      setChangeError((e as Error).message);
+      setTitle(app.title);
+    }
+  }
+
+  async function publishAsNew(n: number) {
+    if (!project || !reuse) return;
+    try {
+      const r = await request<{ file: string }>("/api/projects/" + project + "/versions/" + n);
+      reuse(sketchFrom(r.file, app));
+    } catch (e) {
+      setChangeError((e as Error).message);
+    }
+  }
+
+  const turns: Turn[] = useMemo(() => {
+    if (!versions.length)
+      return [
+        {
+          id: "live",
+          answer: finished ? "Published. The app is closed now." : "Published.",
+          version: app.release || 1,
+          at: app.createdAt,
+          tag: finished ? undefined : "Guests see this",
+          tagLive: true,
+        },
+      ];
+    return versions.map((v) => {
+      const plain = plainMessages[v.message];
+      const restored = /^Restored version \d+/.test(v.message);
+      return {
+        id: String(v.n),
+        request: plain || restored ? undefined : v.message,
+        answer: plain ?? (restored ? v.message + "." : v.author === "Nexus" ? (v.n === versions[0].n ? "Built the app." : "Made the change.") : "Saved your change."),
+        version: v.n,
+        at: v.at,
+        meta: v.author === "Nexus" ? "Nexus Auto" : v.author,
+        tagLive: v.live,
+        tag: v.live
+          ? finished
+            ? "Last live version"
+            : "Guests see this"
+          : v.n === pendingN
+            ? "Not sent to guests yet"
+            : undefined,
+      };
+    });
+  }, [versions, finished, pendingN, app.release, app.createdAt]);
+
+  const progress: Progress | null = run
+    ? {
+        label: run.label,
+        seconds: Math.max(0, Math.floor((clock - run.startedAt) / 1000)),
+        onStop: () => run.controller.abort(),
+        steps: (
+          [
+            ["sending", "Sending your request"],
+            ["waiting", "Nexus Auto is writing the change"],
+            ["checking", "Checking the result"],
+            ["saving", "Saving it as a new version"],
+          ] as const
+        ).map(([, label], i, all) => {
+          const at = all.findIndex(([s]) => s === run.step);
+          return { label, state: i < at ? "done" : i === at ? "now" : "next" };
+        }),
+      }
+    : null;
+
+  // An app with a server action keeps records even before the first one.
+  const keeps =
+    !!(app.server || app.serverEnabled) || /\buntl\.save\b/.test(app.html || "");
+  const records = !finished && !assigned && !keeps && !ownerRecords && tables.length === 0 && !app.summary && !app.questions?.length
+    ? null
+    : ownerRecords
+      ? ownerRecords.records.length
+      : tables.reduce((n, t) => n + t.rows.length, 0);
+  const tabs: { id: ViewTab; count?: number }[] = [
+    ...(finished ? [] : [{ id: "preview" as const }]),
+    ...(records !== null || finished ? [{ id: "records" as const, count: records ?? 0 }] : []),
+    ...(canChange ? [{ id: "code" as const }] : []),
+    { id: "history" as const },
+  ];
+
+  const linkNote = assigned
+    ? "Only the people you chose can open it. They sign in first."
+    : external
+      ? "Anyone with the link. The link is public: people can open it and save answers until it ends."
+      : "Anyone with the link. Works for people who can reach this server.";
+  const verified = app.verification
+    ? ` ${app.verification.checks.length} ${app.verification.checks.length === 1 ? "view" : "views"} reviewed before launch${app.verification.checks.every((c) => c.compared) ? ", replay matched" : ""}.`
+    : "";
+  const endsText = finished
+    ? `Closed ${endsLine(app.closedAt!)}.`
+    : `Ends ${endsLine(app.deadline)}.${serverApp ? " Its server action decides what is saved." : ""}${verified}`;
+
+  const phoneTab = (id: ViewTab) => () => {
+    if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
+    setTab(id);
+    bumpApp((n) => n + 1);
+  };
+  const moreItems: MenuItem[] = [
+    ...(records !== null || finished
+      ? [{ label: "Records", icon: Rows3, onSelect: phoneTab("records"), phoneOnly: true }]
+      : []),
+    ...(canChange ? [{ label: "Code", icon: Code2, onSelect: phoneTab("code"), phoneOnly: true }] : []),
+    { label: "History", icon: History, onSelect: phoneTab("history"), phoneOnly: true },
+    ...(canChange && nexusEnabled
+      ? [
+          { heading: "Translate" },
+          ...translateLanguages.map((language) => ({
+            label: "Translate to " + language,
+            icon: Languages,
+            disabled: !!run,
+            onSelect: () =>
+              void change(
+                `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
+                `Translating to ${language}`,
+              ),
+          })),
+          { heading: "App" },
+        ]
+      : []),
+    ...(reuse ? [{ label: "Reuse as a new app", icon: Layers3, onSelect: () => reuse(app) }] : []),
+    ...(finished && again ? [{ label: "Run again", icon: RefreshCw, onSelect: () => again(app) }] : []),
+    ...skill.items,
+    { label: "Results report", icon: FileText, onSelect: () => window.open("#report/" + app.id, "_blank", "noopener") },
+    ...(finished && app.version > 0
+      ? [{ label: "Send to Sheets", icon: ExternalLink, onSelect: () => showSheets(true) }]
+      : []),
+    ...(evidence ? [{ label: "Evidence and charges", icon: FileText, onSelect: evidence }] : []),
+    ...(!finished ? [{ label: "Close app", icon: Square, danger: true, onSelect: () => confirmClose(true) }] : []),
+  ];
+
+  const primary = finished ? (
+    again ? (
+      <button type="button" className="u-primary ed-primary" onClick={() => again(app)}>
+        Run again
+      </button>
+    ) : null
+  ) : pendingN !== null ? (
+    <button
+      type="button"
+      className="u-primary ed-primary"
+      disabled={!!busy || !!run}
+      onClick={() => void release(pendingN)}
+    >
+      {busy === "Updating…" ? "Updating…" : "Update"}
+    </button>
+  ) : (
+    <div className="ed-publish">
+      <button
+        type="button"
+        className="u-primary ed-primary"
+        aria-expanded={share}
+        onClick={() => setShare((v) => !v)}
+      >
+        Share
+      </button>
+      {share && (
+        <SharePanel
+          onClose={() => setShare(false)}
+          url={assigned ? undefined : url}
+          justPublished={!!published}
+          autoCopied={published?.copied}
+          linkNote={linkNote}
+          ends={endsText}
+          embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
+          access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+          onCloseApp={() => {
+            setShare(false);
+            confirmClose(true);
+          }}
+        />
+      )}
+    </div>
+  );
+
+  const previewParsed = useMemo(() => {
+    if (!previewFile) return null;
+    try {
+      return parseAppFile(previewFile.file);
+    } catch {
+      return null;
+    }
+  }, [previewFile]);
+  const showingOther = shownN !== null && shownN !== liveVersion?.n && !finished;
+
+  const banner = (
+    <>
+      {changeError && (
+        <div className="ed-bar is-error" role="alert">
+          <span>{changeError}</span>
+          <button className="u-link" onClick={() => setChangeError("")}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="ed-bar is-error" role="alert">
+          <span>{error}</span>
+          <button className="u-link" onClick={() => fail("")}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {refused !== null && (
+        <div className="ed-bar is-warn" role="alert">
+          <span>
+            This change alters how the app saves, so it needs a new app. Guests
+            keep version {liveVersion?.n ?? 1} and its records.
+          </span>
+          {reuse && (
+            <button className="u-link" onClick={() => void publishAsNew(refused)}>
+              Publish as a new app
+            </button>
+          )}
+        </div>
+      )}
+      {updated && !finished && (
+        <div className="ed-bar" role="status">
+          <span>This app was updated.</span>
+          <button className="u-link" onClick={onReloadUpdated}>
+            Reload
+          </button>
+        </div>
+      )}
+      {newer && !finished && (
+        <div className="ed-bar" role="status">
+          <span>New answers came in. Reloading replaces anything typed here but not saved.</span>
+          <button className="u-link" onClick={() => void load()}>
+            Show latest
+          </button>
+        </div>
+      )}
+      {tab === "preview" && showingOther && refused === null && (
+        <div className="ed-bar is-pending" role="status">
+          <span>
+            {shownN === pendingN
+              ? `Previewing version ${shownN}. Guests still see version ${liveVersion?.n ?? 1}.`
+              : `Previewing version ${shownN}. Guests see version ${liveVersion?.n ?? 1}.`}
+          </span>
+          {shownN === pendingN ? (
+            <button
+              className="u-link"
+              disabled={!!busy || !!run}
+              onClick={() => void release(pendingN!)}
+            >
+              Update
+            </button>
+          ) : (
+            <span className="ed-bar-actions">
+              <button className="u-link" disabled={!!busy} onClick={() => void restore(shownN!)}>
+                Restore
+              </button>
+              <button className="u-link" onClick={() => setPreviewN(liveVersion?.n ?? null)}>
+                Show what guests see
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  let stage: ReactNode;
+  if (tab === "records")
+    stage = (
+      <LiveRecords
+        app={app}
+        setApp={setApp}
+        path={path}
+        request={request}
+        load={load}
+        refresh={refresh}
+        back={back}
+        ownerRecords={ownerRecords}
+        tables={tables}
+        tableNames={tableNames}
+        newer={newer}
+        nexusEnabled={nexusEnabled}
+        onUseTable={(i) => {
+          setTableName(clipUnits(app.title + " " + (tableNames[i] ?? "results"), 100));
+          setTableError("");
+          chooseTable(i);
+        }}
+        onSheets={() => showSheets(true)}
+        again={again}
+        onUse={onUse}
+      />
+    );
+  else if (tab === "history")
+    stage = (
+      <HistoryView
+        project={project}
+        versions={versions}
+        busy={!!busy || !!run}
+        onPreview={finished ? undefined : (n) => {
+          setPreviewN(n);
+          setTab("preview");
+        }}
+        onRestore={canChange ? (n) => void restore(n) : undefined}
+        onRelease={canChange ? (n) => void release(n) : undefined}
+      />
+    );
+  else if (tab === "code" && canChange)
+    stage =
+      codeFile === null ? (
+        <div className="ed-empty">
+          <strong>Opening the code…</strong>
+        </div>
+      ) : (
+        <CodeView
+          mode="app"
+          projectId={project}
+          appId={app.id}
+          appRelease={app.release}
+          initialFile={codeFile}
+          preview={(parsed) => {
+            const steps = (parsed.steps as StepDef[]).length
+              ? (parsed.steps as StepDef[])
+              : extractSteps(writeAppFile(parsed));
+            return (
+              <Frame
+                key={writeAppFile(parsed)}
+                scope={app}
+                initial={app.state}
+                html={writeAppFile(parsed)}
+                server={parsed.server.trim().length > 0}
+                records={
+                  steps.length
+                    ? {
+                        mode: "preview",
+                        initial: (ownerRecords?.records ?? []).slice(0, 50),
+                        steps,
+                        preview: (body) => api("/api/steps/preview", body),
+                      }
+                    : undefined
+                }
+              />
+            );
+          }}
+          onProject={(id) => setProject(id)}
+          onApply={() => void loadVersions(project)}
+          onReleased={async () => {
+            await load();
+            await loadVersions(project);
+          }}
+          onClose={() => {
+            setTab("preview");
+            void loadVersions(project);
+          }}
+          bare
+          onDirty={codeGuard.onDirty}
+        />
+      );
+  else if (showingOther && previewParsed) {
+    const steps = (previewParsed.steps as StepDef[]).length
+      ? (previewParsed.steps as StepDef[])
+      : extractSteps(writeAppFile(previewParsed));
+    stage = (
+      <Frame
+        key={"v" + shownN}
+        scope={app}
+        initial={app.state}
+        html={writeAppFile(previewParsed)}
+        server={previewParsed.server.trim().length > 0}
+        records={
+          steps.length
+            ? {
+                mode: "preview",
+                initial: (ownerRecords?.records ?? []).slice(0, 50),
+                steps,
+                preview: (body) => api("/api/steps/preview", body),
+              }
+            : undefined
+        }
+      />
+    );
+  } else if (showingOther)
+    stage = (
+      <div className="ed-empty">
+        <strong>Opening version {shownN}…</strong>
+      </div>
+    );
+  else stage = liveFrame;
+
+  const composerNote = finished
+    ? "This app is closed. Run it again to change it."
+    : assigned
+      ? "Apps for chosen people cannot change while live. Reuse it to make a changed copy."
+      : !nexusEnabled
+        ? "Chat changes use Nexus Auto, which is off here. Use Code to edit by hand."
+        : "Guests keep the version they have until you click Update.";
+
+  return (
+    <>
+      <EditorShell
+        label="App editor"
+        back={() => {
+          if (tab === "code" && !codeGuard.leave()) return;
+          back?.();
+        }}
+        backLabel="All apps"
+        title={title}
+        onTitle={canChange ? setTitle : undefined}
+        onTitleDone={() => void rename()}
+        titleReadOnly={!canChange}
+        state={finished ? "Closed" : "Live, " + endsIn(app.deadline, clock)}
+        tone={finished ? "closed" : "live"}
+        initialPane="app"
+        tabs={tabs}
+        tab={tab}
+        onTab={(t) => {
+          if (tab === "code" && t !== "code" && !codeGuard.leave()) return;
+          setTab(t);
+          if (t === "preview") setPreviewN(null);
+        }}
+        device={device}
+        onDevice={setDevice}
+        openHref={!finished && !assigned && url ? url : undefined}
+        primary={primary}
+        more={<MoreMenu items={moreItems} />}
+        showApp={showApp}
+        banner={banner}
+        chat={
+          <Conversation
+            turns={turns}
+            viewing={previewN !== null ? String(previewN) : pendingN !== null ? String(pendingN) : null}
+            latestId={turns[turns.length - 1]?.id ?? null}
+            onView={
+              finished
+                ? undefined
+                : (id) => {
+                    const n = Number(id);
+                    setTab("preview");
+                    bumpApp((x) => x + 1);
+                    if (id === "live" || n === liveVersion?.n) setPreviewN(liveVersion?.n ?? null);
+                    else setPreviewN(n);
+                  }
+            }
+            onRestore={canChange && project ? (id) => void restore(Number(id)) : undefined}
+            restoreDisabled={!!busy || !!run}
+            pending={run?.request}
+            progress={progress}
+            notes={
+              <>
+                {limit && (
+                  <NexusLimit
+                    message={`${limit} Your request is still here.`}
+                    offer={[]}
+                    onPath={() => {}}
+                    close={() => setLimit("")}
+                  />
+                )}
+                {done && (
+                  <p className="ed-note is-done" role="status">
+                    {done}
+                  </p>
+                )}
+                {message && !done && (
+                  <p className="ed-note" role="status">
+                    {message === "Saved"
+                      ? "Saved from the preview. It is a real record in Records."
+                      : message}
+                  </p>
+                )}
+              </>
+            }
+            suggestions={canChange && nexusEnabled ? suggestFor(app.html) : []}
+            onSuggest={(text) => {
+              setRevision(text);
+              window.requestAnimationFrame(() => input.current?.focus());
+            }}
+            composer={
+              <Composer
+                value={revision}
+                onChange={(v) => {
+                  setRevision(v);
+                  setChangeError("");
+                }}
+                onSend={() => void change(revision)}
+                onStop={() => run?.controller.abort()}
+                busy={!!run}
+                disabled={!canChange || !nexusEnabled}
+                placeholder={canChange ? "Ask for a change…" : "This app cannot change"}
+                inputRef={input}
+                note={composerNote}
+              />
+            }
+          />
+        }
+      >
+        {stage}
+      </EditorShell>
+      {skill.modal}
+      {voiceSheet}
+      {closing && (
+        <Modal title="Close this app?" close={() => confirmClose(false)}>
+          <p>
+            The link stops working.{" "}
+            {app.retentionDays
+              ? "Untl deletes the results " + period(app.retentionDays) + "."
+              : "The results stay here."}{" "}
+            Closing cannot be undone.
+          </p>
+          <div className="studio-footer">
+            <button className="u-link" onClick={() => confirmClose(false)}>
+              Cancel
+            </button>
+            <button
+              className="u-primary"
+              disabled={closingBusy}
+              onClick={async () => {
+                setClosingBusy(true);
+                try {
+                  const closed = await api<AppRun>(path + "/close", {});
+                  setApp(closed);
+                  setTab("records");
+                  await refresh?.();
+                } catch (e) {
+                  fail((e as Error).message);
+                } finally {
+                  setClosingBusy(false);
+                  confirmClose(false);
+                }
+              }}
+            >
+              {closingBusy ? "Closing…" : "Close and keep results"}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {finished && sheets && (
+        <Modal
+          title="Send to Google Sheets"
+          close={() => {
+            if (!sheetBusy) showSheets(false);
+          }}
+          busy={sheetBusy}
+        >
+          <SheetDelivery
+            id={app.id}
+            assigned={!!app.accessPlan}
+            busy={sheetBusy}
+            onBusy={setSheetBusy}
+          />
+        </Modal>
+      )}
+      {table !== null && tables[table] && (
+        <Modal title="Save results as data" close={() => chooseTable(null)}>
+          <p>
+            Only save fields you may reuse. You can pick fields before
+            attaching this source.
+          </p>
+          <label>
+            Source name
+            <input
+              maxLength={100}
+              value={tableName}
+              onChange={(e) => setTableName(e.target.value)}
+            />
+          </label>
+          <p className="studio-note">
+            Fields: {Object.keys(tables[table].rows[0]).map(plainFieldName).join(", ")}
+          </p>
+          {tableError && <p role="alert">{tableError}</p>}
+          <div className="studio-footer">
+            <button className="u-link" onClick={() => chooseTable(null)}>
+              Cancel
+            </button>
+            <button
+              disabled={tableBusy || !tableName.trim()}
+              className="u-primary"
+              onClick={async () => {
+                const t = tables[table];
+                setTableBusy(true);
+                try {
+                  const s = await api<{ id: string }>("/api/datasets", {
+                    name: tableName.trim(),
+                    description: "Saved results from " + app.title,
+                    provider: "result",
+                    origin: app.title,
+                    key: app.accessPlan && t.name === "inventory" ? "id" : "",
+                    fields: Object.keys(t.rows[0]),
+                    rows: t.rows,
+                  });
+                  await refresh?.();
+                  onUse?.(s.id);
+                } catch (e) {
+                  setTableError((e as Error).message);
+                } finally {
+                  setTableBusy(false);
+                }
+              }}
+            >
+              Save and use
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+

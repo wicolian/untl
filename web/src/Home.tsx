@@ -265,7 +265,11 @@ export function Home({
           disabled={!!busy}
           placeholder="Build a launch countdown with a checklist for the team…"
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) build();
+            // Enter sends, Shift+Enter adds a line, as in the editor chat.
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (prompt.trim()) build();
+            }
           }}
         />
         <div className="tools">
@@ -657,8 +661,10 @@ export function AppsPage({
               placeholder="Build a launch countdown with a checklist for the team…"
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey))
-                  onStartPrompt(prompt);
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (prompt.trim()) onStartPrompt(prompt);
+                }
               }}
             />
             <div className="tools">

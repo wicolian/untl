@@ -1,0 +1,265 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import {
+  ArrowLeft,
+  Code2,
+  ExternalLink,
+  Eye,
+  History,
+  MessageSquare,
+  Monitor,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Rows3,
+  Smartphone,
+} from "lucide-react";
+import "./editor.css";
+
+export type ViewTab = "preview" | "records" | "code" | "history";
+export type Device = "desktop" | "phone";
+export type StateTone = "draft" | "live" | "closed" | "busy";
+
+const tabIcons = { preview: Eye, records: Rows3, code: Code2, history: History };
+const tabNames = {
+  preview: "Preview",
+  records: "Records",
+  code: "Code",
+  history: "History",
+};
+
+// The full-window editor used for a new draft and for a running app: one top
+// bar, the conversation on the left, the app on the right. On a phone the
+// conversation and the app are two tabs at the bottom.
+export function EditorShell({
+  label,
+  back,
+  backLabel,
+  backDisabled,
+  title,
+  titleRef,
+  onTitle,
+  onTitleDone,
+  titleReadOnly,
+  state,
+  tone,
+  tabs,
+  tab,
+  onTab,
+  device,
+  onDevice,
+  openHref,
+  primary,
+  more,
+  chat,
+  banner,
+  showApp,
+  initialPane = "chat",
+  children,
+}: {
+  label: string;
+  back: () => void;
+  backLabel: string;
+  backDisabled?: boolean;
+  title: string;
+  titleRef?: RefObject<HTMLInputElement | null>;
+  onTitle?: (value: string) => void;
+  onTitleDone?: () => void;
+  titleReadOnly?: boolean;
+  state: string;
+  tone: StateTone;
+  tabs: { id: ViewTab; count?: number }[];
+  tab: ViewTab;
+  onTab: (tab: ViewTab) => void;
+  device: Device;
+  onDevice: (device: Device) => void;
+  openHref?: string;
+  primary: ReactNode;
+  more: ReactNode;
+  chat: ReactNode;
+  banner?: ReactNode;
+  // Changes each time the app should come to the front on a phone.
+  showApp?: number;
+  initialPane?: "chat" | "app";
+  children: ReactNode;
+}) {
+  const [chatOpen, setChatOpen] = useState(true);
+  const [pane, setPane] = useState<"chat" | "app">(initialPane);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    setPane("app");
+  }, [showApp]);
+  useEffect(() => {
+    // The editor covers the page; keep the page behind it from scrolling.
+    const html = document.documentElement;
+    const before = html.style.overflow;
+    html.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = before;
+    };
+  }, []);
+  return (
+    <section
+      className={
+        "ed" +
+        (chatOpen ? "" : " is-chat-hidden") +
+        (pane === "app" ? " is-pane-app" : " is-pane-chat")
+      }
+      aria-label={label}
+    >
+      <header className="ed-top">
+        <div className="ed-left">
+          <button
+            type="button"
+            className="ed-icon"
+            onClick={back}
+            disabled={backDisabled}
+            aria-label={backLabel}
+            title={backLabel}
+          >
+            <ArrowLeft size={18} />
+          </button>
+          <input
+            ref={titleRef}
+            className="ed-title"
+            aria-label="App name"
+            title={titleReadOnly ? title : "Rename"}
+            maxLength={100}
+            placeholder="App name"
+            value={title}
+            readOnly={titleReadOnly || !onTitle}
+            size={Math.max(6, Math.min(28, title.length + 1))}
+            onChange={(e) => onTitle?.(e.target.value)}
+            onBlur={() => onTitleDone?.()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            }}
+          />
+          <span className={"ed-state is-" + tone}>{state}</span>
+        </div>
+        <div className="ed-mid">
+          <button
+            type="button"
+            className="ed-icon ed-chat-toggle"
+            aria-pressed={!chatOpen}
+            aria-label={chatOpen ? "Hide chat" : "Show chat"}
+            title={chatOpen ? "Hide chat" : "Show chat"}
+            onClick={() => setChatOpen((v) => !v)}
+          >
+            {chatOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+          </button>
+          <div className="ed-tabs" role="tablist" aria-label="View">
+            {tabs.map((t) => {
+              const Icon = tabIcons[t.id];
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  // Code and History are the quiet ones: icons only when narrow.
+                  className={
+                    "ed-tab" +
+                    (t.id === "code" || t.id === "history" ? " is-quiet" : "")
+                  }
+                  aria-label={
+                    t.id === "code" || t.id === "history" ? tabNames[t.id] : undefined
+                  }
+                  title={tabNames[t.id]}
+                  onClick={() => onTab(t.id)}
+                >
+                  <Icon size={15} aria-hidden="true" />
+                  <span className="ed-tab-name">{tabNames[t.id]}</span>
+                  {t.count !== undefined && (
+                    <span className="ed-count">{t.count.toLocaleString()}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {tab === "preview" && (
+            <div className="ed-device" role="group" aria-label="Preview width">
+              <button
+                type="button"
+                className="ed-icon"
+                aria-pressed={device === "desktop"}
+                aria-label="Desktop width"
+                title="Desktop width"
+                onClick={() => onDevice("desktop")}
+              >
+                <Monitor size={16} />
+              </button>
+              <button
+                type="button"
+                className="ed-icon"
+                aria-pressed={device === "phone"}
+                aria-label="Phone width"
+                title="Phone width"
+                onClick={() => onDevice("phone")}
+              >
+                <Smartphone size={16} />
+              </button>
+            </div>
+          )}
+          {openHref && (
+            <a
+              className="ed-icon"
+              href={openHref}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open in a new tab"
+              title="Open in a new tab"
+            >
+              <ExternalLink size={16} />
+            </a>
+          )}
+        </div>
+        <div className="ed-right">
+          {more}
+          {primary}
+        </div>
+      </header>
+      <div className="ed-body">
+        <aside className="ed-chat" aria-label="Chat">
+          {chat}
+        </aside>
+        <div className="ed-main">
+          {banner}
+          <div
+            className={
+              "ed-stage is-" + tab + (tab === "preview" ? " is-" + device : "")
+            }
+          >
+            {children}
+          </div>
+        </div>
+      </div>
+      <nav className="ed-panes" aria-label="Show">
+        <button
+          type="button"
+          aria-pressed={pane === "chat"}
+          onClick={() => setPane("chat")}
+        >
+          <MessageSquare size={16} aria-hidden="true" />
+          Chat
+        </button>
+        <button
+          type="button"
+          aria-pressed={pane === "app"}
+          onClick={() => setPane("app")}
+        >
+          <Eye size={16} aria-hidden="true" />
+          App
+        </button>
+      </nav>
+    </section>
+  );
+}
