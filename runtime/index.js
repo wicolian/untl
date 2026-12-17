@@ -725,6 +725,10 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       if (http) return await guest(event);
       return { ok: true, result: await control(event) };
     } catch (error) {
+      // Names only: a message or a stack can hold what a guest typed.
+      if (!(error instanceof Failure) && !Number.isInteger(error?.status)) {
+        console.error('unexpected', error?.name, (error?.CancellationReasons || []).map(r => r?.Code).join(','));
+      }
       const { status, message } = error instanceof Failure ? error
         : Number.isInteger(error?.status) ? new Failure(error.status, error.message || 'Invalid request.')
         : new Failure(500, 'Service unavailable.');
