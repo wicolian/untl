@@ -34,6 +34,8 @@ function CopyLine({ value, label }: { value: string; label: string }) {
 
 type Hook = {
   enabled: boolean;
+  available?: boolean;
+  reason?: string;
   endpoint?: string;
   accepted?: string[];
   createdAt?: number;
@@ -77,16 +79,17 @@ function Webhook({ item }: { item: { id: string } }) {
     }
   }
   const endpoint = location.origin + (hook?.endpoint ?? "");
+  if (hook && hook.available === false) return null;
+  if (!hook && !error) return null;
   return (
     <details className="si-api">
       <summary>Signed webhook</summary>
       <p>
         A scoped receiver for one stand-in. Untl checks an HMAC-SHA256 signature
-        over the raw body and refuses timestamps older than ten minutes. A
-        redelivered event ID adds no second job.
+        over the timestamp and the raw body and refuses timestamps older than
+        ten minutes. A redelivered event ID adds no second job.
       </p>
       {error && <p role="alert">{error}</p>}
-      {!hook && !error && <p>Loading webhook…</p>}
       {hook?.enabled && (
         <>
           <label>
@@ -100,7 +103,7 @@ function Webhook({ item }: { item: { id: string } }) {
           </p>
           <strong>Send a signed event</strong>
           <pre>{`POST ${endpoint}
-X-Untl-Signature: sha256=<hex HMAC-SHA256(secret, rawBody)>
+X-Untl-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<rawBody>")>
 X-Untl-Timestamp: <unix milliseconds>
 
 {"type":"check","eventId":"pr-42","instruction":"optional","stop":false}`}</pre>
