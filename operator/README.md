@@ -34,7 +34,7 @@ The 24-hour demo workspace may use the host key with a durable allowance stored 
 
 Each attempt reserves its slot with one conditional DynamoDB transaction before the model call. The counters survive cold starts and concurrent calls cannot overspend them. When a limit is reached, Studio and the planner explain it plainly and offer paths that need no model call: saved skills, templates and Model keys. Self-hosted operators are unchanged: `UNTL_FIREWORKS_KEY` and `UNTL_PLAN_LIMIT` still apply per process.
 
-Signed-up hosted workspaces keep bring-your-own-key behaviour. Set `UNTL_NEXUS_ACCOUNTS=1` in the operator environment to let them use the host key under the shared daily ceiling. No other environment variable is required.
+Signed-up hosted workspaces keep bring-your-own-key behaviour. Set `UNTL_NEXUS_ACCOUNTS=1` in the operator environment (the Terraform studio Lambda environment sets it) to let them use the host key under a small per-account allowance: at most 20 Nexus Auto calls per account per UTC day, counted in the same conditional transaction as the shared daily ceiling under `nexus:account:<scope>:<day>` with a two-day TTL. When that limit is reached the operator returns 429 `nexus_limit_account` with a plain notice and the same no-model paths: saved skills, templates and Model keys. No other environment variable is required.
 
 To verify the allowance against an isolated AWS Emulator stack (the same setup as idle closeout, with `/untl/nexus-key` in SSM and `AWS_ENDPOINT_URL_SSM` pointing at the emulator):
 

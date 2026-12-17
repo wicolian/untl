@@ -14,6 +14,7 @@ export function nexusLimit(error: unknown) {
   if (
     error instanceof ApiError &&
     (error.code === "nexus_limit_workspace" ||
+      error.code === "nexus_limit_account" ||
       error.code === "nexus_limit_day")
   )
     return { message: error.message };
