@@ -1,8 +1,8 @@
-import { RetentionSettings } from "./Retention";
-import { EmbedGate, AuthorizeEmbed, approvalRoute } from "./Embed";
 import { plural } from "./plural";
 import { createRoot } from "react-dom/client";
 import {
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useRef,
@@ -44,22 +44,48 @@ import { Account, Brand, Theme, isDemo } from "./Account";
 import { draftManifest, parseManifest } from "./manifest";
 import { importTemplate, exportTemplate } from "./template";
 import { readProposal } from "./planner";
-import ImportSource from "./ImportSource";
-import LoadTemplate from "./LoadTemplate";
-import Room from "./Room";
-import GuestView from "./Guest";
-import Workflow from "./Workflow";
 import "./style.css";
-import Connections from "./Connections";
-import Standins from "./Standins";
-import AgentAccess from "./AgentAccess";
-import Slack from "./Slack";
-import { Studio, CustomList, CustomApp, Providers } from "./Studio";
-import ResultsReport from "./ResultsReport";
-import ResultsSearch from "./ResultsSearch";
 import { clearStoredDraft } from "./versions";
-import Nexus, { receiptLine } from "./Nexus";
+import { receiptLine } from "./receipt";
 import type { WorkspaceData, ProviderConfig, AppRun, Receipt } from "./v2types";
+
+const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
+const RetentionSettings = lazy(() =>
+  import("./Retention").then((m) => ({ default: m.RetentionSettings })),
+);
+const EmbedGate = lazy(() =>
+  import("./Embed").then((m) => ({ default: m.EmbedGate })),
+);
+const AuthorizeEmbed = lazy(() =>
+  import("./Embed").then((m) => ({ default: m.AuthorizeEmbed })),
+);
+const ImportSource = lazy(() => import("./ImportSource"));
+const LoadTemplate = lazy(() => import("./LoadTemplate"));
+const Room = lazy(() => import("./Room"));
+const GuestView = lazy(() => import("./Guest"));
+const Workflow = lazy(() => import("./Workflow"));
+const Connections = lazy(() => import("./Connections"));
+const Standins = lazy(() => import("./Standins"));
+const AgentAccess = lazy(() => import("./AgentAccess"));
+const Slack = lazy(() => import("./Slack"));
+const CustomList = lazy(() => import("./CustomList"));
+const Studio = lazy(() =>
+  import("./Studio").then((m) => ({ default: m.Studio })),
+);
+const CustomApp = lazy(() =>
+  import("./Studio").then((m) => ({ default: m.CustomApp })),
+);
+const Providers = lazy(() =>
+  import("./Studio").then((m) => ({ default: m.Providers })),
+);
+const ResultsReport = lazy(() => import("./ResultsReport"));
+const ResultsSearch = lazy(() => import("./ResultsSearch"));
+const Nexus = lazy(() => import("./Nexus"));
+const Loading = ({ label = "Opening…" }: { label?: string }) => (
+  <p className="studio-note" role="status">
+    {label}
+  </p>
+);
 
 const samples = [
   [
@@ -579,7 +605,9 @@ function Workspace({
         <button className="u-link" onClick={() => go("apps")}>
           Back to my workspace
         </button>
-        <CustomApp key={participant} id={participant} guest participant />
+        <Suspense fallback={<Loading label="Opening app…" />}>
+          <CustomApp key={participant} id={participant} guest participant />
+        </Suspense>
       </main>
     );
   return (
@@ -715,6 +743,7 @@ function Workspace({
             page === "create" || custom ? "stage studio-stage" : "stage"
           }
         >
+          <Suspense fallback={<Loading />}>
           {fetchError && (
             <div className="error" role="alert">
               {fetchError}
@@ -729,33 +758,39 @@ function Workspace({
           {agent && (
             <Dialog label="Agent access" close={() => showAgent(false)}>
               <h2>Agent access</h2>
-              <AgentAccess />
+              <Suspense fallback={<Loading />}>
+                <AgentAccess />
+              </Suspense>
             </Dialog>
           )}
           {settings && (
             <Dialog label="Model keys" close={() => showSettings(false)}>
               <h2>Model keys</h2>
-              <Providers
-                current={config}
-                enabled={!!extra?.enabled}
-                apply={(c) => {
-                  configure(c);
-                  showSettings(false);
-                }}
-              />
+              <Suspense fallback={<Loading />}>
+                <Providers
+                  current={config}
+                  enabled={!!extra?.enabled}
+                  apply={(c) => {
+                    configure(c);
+                    showSettings(false);
+                  }}
+                />
+              </Suspense>
             </Dialog>
           )}
           {slack && extra && (
             <Dialog label="Slack" close={() => showSlack(false)}>
               <h2>Slack</h2>
-              <Slack
-                context={extra}
-                refresh={reloadContext}
-                connect={() => {
-                  showSlack(false);
-                  go("data");
-                }}
-              />
+              <Suspense fallback={<Loading />}>
+                <Slack
+                  context={extra}
+                  refresh={reloadContext}
+                  connect={() => {
+                    showSlack(false);
+                    go("data");
+                  }}
+                />
+              </Suspense>
             </Dialog>
           )}
           {limit && (
@@ -1217,6 +1252,7 @@ function Workspace({
               )}
             </section>
           )}
+          </Suspense>
         </main>
       </div>
       {dialog && (
@@ -1262,15 +1298,17 @@ function Workspace({
               </div>
             </>
           ) : dialog === "load" ? (
-            <LoadTemplate
-              source={source}
-              onChoose={(raw) => {
-                type(raw);
-                setDialog(null);
-                fail("");
-                input.current?.focus();
-              }}
-            />
+            <Suspense fallback={<Loading />}>
+              <LoadTemplate
+                source={source}
+                onChoose={(raw) => {
+                  type(raw);
+                  setDialog(null);
+                  fail("");
+                  input.current?.focus();
+                }}
+              />
+            </Suspense>
           ) : dialog === "export" && plan ? (
             <>
               <h2>Reusable template</h2>
@@ -1300,17 +1338,19 @@ function Workspace({
               </button>
             </>
           ) : dialog === "import" ? (
-            <ImportSource
-              onImported={(s) => {
-                void refresh()
-                  .then(() => useSource(s))
-                  .catch((e) => fail(errMsg(e)));
-              }}
-              onCancel={() => {
-                loadAfterSelection.current = false;
-                setDialog(null);
-              }}
-            />
+            <Suspense fallback={<Loading />}>
+              <ImportSource
+                onImported={(s) => {
+                  void refresh()
+                    .then(() => useSource(s))
+                    .catch((e) => fail(errMsg(e)));
+                }}
+                onCancel={() => {
+                  loadAfterSelection.current = false;
+                  setDialog(null);
+                }}
+              />
+            </Suspense>
           ) : dialog === "source" ? (
             <>
               <h2>
@@ -1377,7 +1417,9 @@ function Workspace({
           ) : dialog === "workflow" && plan && source ? (
             <>
               <h2>Workflow</h2>
-              <Workflow manifest={plan} source={source} onChange={setPlan} />
+              <Suspense fallback={<Loading />}>
+                <Workflow manifest={plan} source={source} onChange={setPlan} />
+              </Suspense>
               <button className="u-primary" onClick={() => setDialog(null)}>
                 Back to plan
               </button>
@@ -1443,9 +1485,16 @@ function Root() {
   };
   if (!state) return <Account onReady={change} />;
   const consent = location.hash.match(approvalRoute)?.[1];
-  if (consent) return <AuthorizeEmbed id={consent} name={state.user.name} />;
+  if (consent)
+    return (
+      <Suspense fallback={<main className="zero">Opening…</main>}>
+        <AuthorizeEmbed id={consent} name={state.user.name} />
+      </Suspense>
+    );
   return (
-    <Workspace state={state} refresh={refresh} exit={() => change(null)} />
+    <Suspense fallback={<main className="zero">Opening workspace…</main>}>
+      <Workspace state={state} refresh={refresh} exit={() => change(null)} />
+    </Suspense>
   );
 }
 const embedded = location.pathname.match(/^\/embed\/([a-f0-9]{64})$/)?.[1];
@@ -1455,15 +1504,17 @@ document.documentElement.dataset.mode = embedded
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
 const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
 createRoot(document.getElementById("root")!).render(
-  embedded ? (
-    <EmbedGate id={embedded}>
-      {(send) => <CustomApp id={embedded} guest participant request={send} />}
-    </EmbedGate>
-  ) : shared ? (
-    <CustomApp guest id={shared} />
-  ) : token ? (
-    <GuestView token={token} />
-  ) : (
-    <Root />
-  ),
+  <Suspense fallback={<main className="zero">Opening app…</main>}>
+    {embedded ? (
+      <EmbedGate id={embedded}>
+        {(send) => <CustomApp id={embedded} guest participant request={send} />}
+      </EmbedGate>
+    ) : shared ? (
+      <CustomApp guest id={shared} />
+    ) : token ? (
+      <GuestView token={token} />
+    ) : (
+      <Root />
+    )}
+  </Suspense>,
 );

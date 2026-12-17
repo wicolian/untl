@@ -13,6 +13,7 @@ import {
   Eye,
 } from "lucide-react";
 import type { ContextData, Selection } from "./v2types";
+import "./studio.css";
 
 const PROVIDERS: Record<string, string> = {
   genie: "Databricks Genie",

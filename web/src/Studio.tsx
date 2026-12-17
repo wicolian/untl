@@ -75,7 +75,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
-import { receiptLine } from "./Nexus";
+import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit } from "./NexusLimit";
 import { AccessEditor, AccessManager, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
@@ -84,7 +84,6 @@ import { preview, resultTables } from "./projection";
 import { oversizedTables } from "./report";
 import type {
   AppRun,
-  AppSummary,
   AppSummaryNote,
   AppQuestionNote,
   WorkspaceData,
@@ -2423,43 +2422,6 @@ export function Studio({
         </Modal>
       )}
     </section>
-  );
-}
-
-export function CustomList({
-  apps,
-  open,
-}: {
-  apps: AppSummary[];
-  open: (id: string) => void;
-}) {
-  if (!apps.length) return null;
-  return (
-    <div className="run-list">
-      {apps.map((app) => (
-        <button key={app.id} onClick={() => open(app.id)}>
-          <span className="u-tile">
-            <Layers3 />
-          </span>
-          <span className="run-name">
-            {app.title}
-            <small>
-              {app.closedAt
-                ? "Closed " + date(app.closedAt)
-                : "Until " + date(app.deadline)}{" "}
-              ·{" "}
-              {app.deleteAfter
-                ? "Deletes " + date(app.deleteAfter)
-                : "View results"}
-            </small>
-          </span>
-          <span className={"tag " + (app.closedAt ? "closed" : "live")}>
-            {app.closedAt ? "Closed" : "Live"}
-          </span>
-          <ChevronRight size={16} />
-        </button>
-      ))}
-    </div>
   );
 }
 
