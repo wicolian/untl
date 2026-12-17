@@ -23,6 +23,25 @@ The package contains a static executable and the Node handler. It does not inclu
 
 The public endpoint does not expose the Slack bridge. The private bot service restricts requests to a designated user in a designated self-DM. The Rust relay invokes the studio through IAM. For natural language apps the relay asks for metadata, generates the draft through its local model connection and submits the draft after approval. The model key stays on the relay. Saved skills bypass generation.
 
+## Host Nexus key and demo allowance
+
+The hosted operator reads the host Nexus key once per cold start from the SSM SecureString parameter `/untl/nexus-key` and passes it only to the Rust process environment for that request. The key is never a Lambda environment variable, Terraform state, log line or workspace record. `infra/operator.tf` grants `ssm:GetParameter` on that parameter and `kms:Decrypt` through SSM for the default `alias/aws/ssm` key. Create the parameter outside Terraform, encrypted with the default key (or adjust the policy to the key you choose), before deploying this operator. The operator still runs without it: the demo then falls back to saved skills, templates and Model keys.
+
+The 24-hour demo workspace may use the host key with a durable allowance stored in the workspace table:
+
+- at most 5 Nexus Auto generations per demo workspace;
+- at most 150 Nexus Auto calls per UTC day across all hosted workspaces.
+
+Each attempt reserves its slot with one conditional DynamoDB transaction before the model call. The counters survive cold starts and concurrent calls cannot overspend them. When a limit is reached, Studio and the planner explain it plainly and offer paths that need no model call: saved skills, templates and Model keys. Self-hosted operators are unchanged: `UNTL_FIREWORKS_KEY` and `UNTL_PLAN_LIMIT` still apply per process.
+
+Signed-up hosted workspaces keep bring-your-own-key behaviour. Set `UNTL_NEXUS_ACCOUNTS=1` in the operator environment to let them use the host key under the shared daily ceiling. No other environment variable is required.
+
+To verify the allowance against an isolated AWS Emulator stack (the same setup as idle closeout, with `/untl/nexus-key` in SSM and `AWS_ENDPOINT_URL_SSM` pointing at the emulator):
+
+```sh
+node --test "$CHECKOUT/operator/verify-allowance.cjs"
+```
+
 ## Idle closeout
 
 Access ends at the deadline even when no browser is open. New hosted Studio launches and private Slack approvals write a retirement job in the same transaction as the workspace update. The queue holds only the opaque workspace key, deployment ID and due time. A single EventBridge rule invokes the operator every minute. The scheduler has permission to invoke that function only. There is no public retirement endpoint.

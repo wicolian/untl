@@ -1,0 +1,190 @@
+// Contract check for the durable hosted Nexus allowance. Runs the shipped
+// operator against an isolated AWS Emulator stack: the demo allowance lives in
+// DynamoDB, not process memory, and concurrent calls cannot overspend it.
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const { test } = require("node:test");
+const { createRequire } = require("node:module");
+const { resolve } = require("node:path");
+
+test("hosted Nexus allowance is durable per demo workspace and per UTC day", async (t) => {
+  const loopback = (name) => {
+    const url = new URL(process.env[name] || "");
+    assert.ok(["127.0.0.1", "localhost"].includes(url.hostname));
+    assert.equal(url.protocol, "https:");
+    return url;
+  };
+  const endpoint = loopback("AWS_ENDPOINT_URL_DYNAMODB");
+  loopback("AWS_ENDPOINT_URL_SSM");
+  const table = process.env.UNTL_WORKSPACES;
+  assert.ok(table && process.env.UNTL_RETIREMENTS);
+  const fromBundle = createRequire(resolve("index.js"));
+  const {
+    DynamoDBClient,
+    DeleteItemCommand,
+    GetItemCommand,
+    PutItemCommand,
+  } = fromBundle("@aws-sdk/client-dynamodb");
+  const { SSMClient, PutParameterCommand, DeleteParameterCommand } =
+    fromBundle("@aws-sdk/client-ssm");
+  const db = new DynamoDBClient({ endpoint: endpoint.origin });
+  const ssm = new SSMClient({
+    endpoint: process.env.AWS_ENDPOINT_URL_SSM,
+  });
+  const key = "untl-nexus-" + randomUUID();
+  const day = new Date().toISOString().slice(0, 10);
+  const dayKey = { id: { S: "nexus:day:" + day } };
+  await db.send(new DeleteItemCommand({ TableName: table, Key: dayKey }));
+  await ssm.send(
+    new PutParameterCommand({
+      Name: "/untl/nexus-key",
+      Value: key,
+      Type: "SecureString",
+      Overwrite: true,
+    }),
+  );
+  const logs = [];
+  for (const level of ["log", "info", "warn", "error"]) {
+    const original = console[level];
+    console[level] = (...parts) => {
+      logs.push(parts.join(" "));
+      original.apply(console, parts);
+    };
+    t.after(() => {
+      console[level] = original;
+    });
+  }
+  t.after(async () => {
+    await db.send(new DeleteItemCommand({ TableName: table, Key: dayKey }));
+    await ssm
+      .send(new DeleteParameterCommand({ Name: "/untl/nexus-key" }))
+      .catch(() => {});
+  });
+  let handler = fromBundle("./index.js").handler;
+  const coldStart = () => {
+    delete fromBundle.cache[resolve("index.js")];
+    return fromBundle("./index.js").handler;
+  };
+  const counters = async () => {
+    const item = (
+      await db.send(
+        new GetItemCommand({
+          TableName: table,
+          Key: dayKey,
+          ConsistentRead: true,
+        }),
+      )
+    ).Item;
+    return Number(item?.attempts?.N || 0);
+  };
+  async function account(domainName) {
+    let cookies = [];
+    return async function send(path, body) {
+      const response = await handler({
+        requestContext: {
+          domainName,
+          http: { method: body ? "POST" : "GET", sourceIp: randomUUID() },
+        },
+        rawPath: "/api/" + path,
+        cookies,
+        headers: { "content-type": "application/json" },
+        body: body ? JSON.stringify(body) : "",
+      });
+      if (response.cookies)
+        cookies = response.cookies.map((c) => c.split(";")[0]);
+      const text = response.body || "";
+      assert.ok(!text.includes(key), "a response must never carry the key");
+      return { status: response.statusCode, body: text ? JSON.parse(text) : {} };
+    };
+  }
+  // An empty prompt stops in validation after the allowance is reserved, so
+  // these calls exercise the durable counter without reaching a model.
+  const attempt = (send, extra = {}) =>
+    send("generate", {
+      prompt: "",
+      selection: [],
+      provider: "nexus",
+      model: "auto",
+      key: "",
+      ...extra,
+    });
+  const demoA = await account("demo.untl.fyi");
+  assert.equal((await demoA("demo", {})).status, 200);
+  assert.equal((await demoA("context")).body.enabled, true);
+  for (let i = 1; i <= 5; i++) {
+    const r = await attempt(demoA);
+    assert.equal(r.status, 400, `generation ${i} should be attempted`);
+  }
+  // A fresh cold start must still see the five used generations.
+  handler = coldStart();
+  const blocked = await attempt(demoA);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.code, "nexus_limit_workspace");
+  assert.match(blocked.body.error, /5 Nexus Auto generations/);
+  assert.equal(
+    (
+      await demoA("plan", {
+        prompt: "",
+        count: 1,
+        now: "2026-12-17T10:00",
+        weekday: "Thursday",
+      })
+    ).status,
+    429,
+  );
+  // The own-key path is not part of the Nexus allowance.
+  assert.equal(
+    (await attempt(demoA, { provider: "other", key: "own-key" })).status,
+    400,
+  );
+  // Another demo workspace still has its own allowance.
+  const demoB = await account("demo.untl.fyi");
+  assert.equal((await demoB("demo", {})).status, 200);
+  assert.equal((await attempt(demoB)).status, 400);
+  assert.equal(await counters(), 6);
+  // Signed-up workspaces keep BYOK behaviour unless the operator opts in.
+  const owner = await account("app.untl.fyi");
+  await owner("signup", {
+    email: randomUUID() + "@example.test",
+    password: randomUUID(),
+    name: "Test",
+  });
+  assert.equal((await owner("context")).body.enabled, false);
+  // A valid request stops at the missing host key, before any model call.
+  const disabled = await attempt(owner, { prompt: "Build a timer" });
+  assert.equal(disabled.status, 400);
+  assert.equal(
+    disabled.body.error,
+    "AI generation is disabled on this server.",
+  );
+  assert.equal(await counters(), 6);
+  process.env.UNTL_NEXUS_ACCOUNTS = "1";
+  t.after(() => delete process.env.UNTL_NEXUS_ACCOUNTS);
+  assert.equal((await owner("context")).body.enabled, true);
+  assert.equal((await attempt(owner)).status, 400);
+  assert.equal(await counters(), 7);
+  // At 149 calls, two simultaneous demo calls can only spend the last one.
+  await db.send(
+    new PutItemCommand({
+      TableName: table,
+      Item: { ...dayKey, attempts: { N: "149" }, purgeAt: { N: "9999999999" } },
+    }),
+  );
+  const demoC = await account("demo.untl.fyi");
+  assert.equal((await demoC("demo", {})).status, 200);
+  const raced = await Promise.all([attempt(demoC), attempt(demoC)]);
+  assert.deepEqual(
+    raced.map((r) => r.status).sort(),
+    [400, 429],
+  );
+  assert.equal(raced.find((r) => r.status === 429).body.code, "nexus_limit_day");
+  assert.equal(await counters(), 150);
+  const demoD = await account("demo.untl.fyi");
+  assert.equal((await demoD("demo", {})).status, 200);
+  const closed = await attempt(demoD);
+  assert.equal(closed.status, 429);
+  assert.equal(closed.body.code, "nexus_limit_day");
+  assert.equal(await counters(), 150);
+  assert.equal(process.env.UNTL_FIREWORKS_KEY, undefined);
+  assert.ok(!logs.join("\n").includes(key), "logs must never carry the key");
+});

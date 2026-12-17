@@ -8,6 +8,10 @@ const {
   TransactWriteItemsCommand,
   UpdateItemCommand,
 } = require("@aws-sdk/client-dynamodb");
+const {
+  SSMClient,
+  GetParameterCommand,
+} = require("@aws-sdk/client-ssm");
 const { createHash, randomBytes } = require("node:crypto");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
@@ -25,11 +29,111 @@ const headers = {
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
 };
-const error = (statusCode, message) => ({
+const error = (statusCode, message, code) => ({
   statusCode,
   headers,
-  body: JSON.stringify({ error: message }),
+  body: JSON.stringify(code ? { error: message, code } : { error: message }),
 });
+// The host Nexus key is read once per cold start from SSM and handed only to
+// the Rust process environment. It is never an env var, a log line or state.
+const ssm = new SSMClient({ maxAttempts: 2 });
+const NEXUS_PARAMETER = "/untl/nexus-key";
+const DEMO_GENERATIONS = 5;
+const DAILY_NEXUS_CALLS = 150;
+let nexusKey;
+function readNexusKey() {
+  if (!nexusKey)
+    nexusKey = ssm
+      .send(
+        new GetParameterCommand({
+          Name: NEXUS_PARAMETER,
+          WithDecryption: true,
+        }),
+      )
+      .then((r) => (r.Parameter?.Value || "").trim())
+      .catch((e) => {
+        console.error("Nexus key unavailable", e.name);
+        nexusKey = undefined;
+        return "";
+      });
+  return nexusKey;
+}
+readNexusKey();
+// Signed-up hosted workspaces bring their own key unless the operator opts in.
+const hostNexusForAccounts = () => process.env.UNTL_NEXUS_ACCOUNTS === "1";
+function usesHostNexus(method, route, body) {
+  if (method !== "POST") return false;
+  if (route === "/api/plan") return true;
+  if (route === "/api/generate")
+    return body.provider === "nexus" && !String(body.key || "").trim();
+  return false;
+}
+// Reserve one Nexus call atomically: the per-workspace allowance (demo only)
+// and the shared UTC daily ceiling are counted in DynamoDB, never in memory.
+async function reserveNexus(scope, demo, expires) {
+  const day = new Date().toISOString().slice(0, 10);
+  const midnight = Date.UTC(
+    Number(day.slice(0, 4)),
+    Number(day.slice(5, 7)) - 1,
+    Number(day.slice(8, 10)) + 1,
+  );
+  const now = Math.floor(Date.now() / 1000);
+  const items = [];
+  const labels = [];
+  if (demo) {
+    items.push({
+      Update: {
+        TableName,
+        Key: key("nexus:workspace:" + scope),
+        UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+        ConditionExpression:
+          "attribute_not_exists(attempts) OR attempts < :limit",
+        ExpressionAttributeValues: {
+          ":one": { N: "1" },
+          ":limit": { N: String(DEMO_GENERATIONS) },
+          ":ttl": { N: String(expires || now + 86400) },
+        },
+      },
+    });
+    labels.push("workspace");
+  }
+  items.push({
+    Update: {
+      TableName,
+      Key: key("nexus:day:" + day),
+      UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+      ConditionExpression: "attribute_not_exists(attempts) OR attempts < :limit",
+      ExpressionAttributeValues: {
+        ":one": { N: "1" },
+        ":limit": { N: String(DAILY_NEXUS_CALLS) },
+        ":ttl": { N: String(Math.floor(midnight / 1000) + 2 * 86400) },
+      },
+    },
+  });
+  labels.push("day");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await db.send(new TransactWriteItemsCommand({ TransactItems: items }));
+      return null;
+    } catch (e) {
+      if (e.name === "TransactionCanceledException") {
+        const reasons = e.CancellationReasons || [];
+        const hit = labels.find(
+          (label, i) => reasons[i]?.Code === "ConditionalCheckFailed" && label,
+        );
+        if (hit) return hit;
+        if (
+          attempt < 3 &&
+          reasons.some((r) => r?.Code === "TransactionConflict")
+        ) {
+          await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+          continue;
+        }
+      }
+      throw e;
+    }
+  }
+}
 const ttl = (at) => (at ? { purgeAt: { N: String(at) } } : {});
 async function get(id) {
   const r = await db.send(
@@ -140,32 +244,35 @@ async function save(scope, prior, bytes, expiry, lookups, retirement, archive) {
   await db.send(new TransactWriteItemsCommand({ TransactItems: changes }));
   return true;
 }
-function invoke(dir, request, mode = "--invoke") {
+function invoke(dir, request, mode = "--invoke", nexusKey = "") {
   return new Promise((resolve, reject) => {
+    const env = {
+      ...process.env,
+      ...(request.host === "app.untl.fyi"
+        ? {
+            UNTL_SLACK_BRIDGE_KEY: nonce(),
+            UNTL_SLACK_CONNECTED: "1",
+            UNTL_SLACK_PRIVATE_USER: request.pilot?.user || "private",
+            ...(request.pilot
+              ? {
+                  UNTL_SLACK_INVOKE: "1",
+                  UNTL_SLACK_TEAM: request.pilot.team,
+                  UNTL_SLACK_CHANNEL: request.pilot.channel,
+                }
+              : {}),
+          }
+        : {}),
+      UNTL_DB: path.join(dir, "account.db"),
+      UNTL_LICENSE_FILE: path.join(dir, "operator.license"),
+    };
+    if (nexusKey) env.UNTL_FIREWORKS_KEY = nexusKey;
+    else delete env.UNTL_FIREWORKS_KEY;
     const child = execFile(
       path.join(__dirname, "untl"),
       [mode],
       {
         cwd: dir,
-        env: {
-          ...process.env,
-          ...(request.host === "app.untl.fyi"
-            ? {
-                UNTL_SLACK_BRIDGE_KEY: nonce(),
-                UNTL_SLACK_CONNECTED: "1",
-                UNTL_SLACK_PRIVATE_USER: request.pilot?.user || "private",
-                ...(request.pilot
-                  ? {
-                      UNTL_SLACK_INVOKE: "1",
-                      UNTL_SLACK_TEAM: request.pilot.team,
-                      UNTL_SLACK_CHANNEL: request.pilot.channel,
-                    }
-                  : {}),
-              }
-            : {}),
-          UNTL_DB: path.join(dir, "account.db"),
-          UNTL_LICENSE_FILE: path.join(dir, "operator.license"),
-        },
+        env,
         maxBuffer: 5 * 1024 * 1024,
         timeout: 119000,
       },
@@ -447,6 +554,23 @@ async function route(event) {
   const license = await get("operator-license");
   if (!license?.value)
     return error(503, "Workspace service is not configured.");
+  let nexusKey = "";
+  if (demo || hostNexusForAccounts()) nexusKey = await readNexusKey();
+  if (nexusKey && usesHostNexus(method, route, body)) {
+    const blocked = await reserveNexus(scope, demo, expires);
+    if (blocked === "workspace")
+      return error(
+        429,
+        "This demo has used its 5 Nexus Auto generations. Start from a saved skill or template, or add your own model key.",
+        "nexus_limit_workspace",
+      );
+    if (blocked === "day")
+      return error(
+        429,
+        "Nexus Auto has reached its daily limit on this server. Start from a saved skill or template, or add your own model key.",
+        "nexus_limit_day",
+      );
+  }
   const dir = await mkdtemp("/tmp/untl-request-");
   try {
     await writeFile(path.join(dir, "operator.license"), license.value.S, {
@@ -454,15 +578,20 @@ async function route(event) {
     });
     if (bytes)
       await writeFile(path.join(dir, "account.db"), bytes, { mode: 0o600 });
-    const response = await invoke(dir, {
-      method,
-      pilot: pilot || null,
-      agent: product || agent,
-      path: start ? "/api/signup" : route,
-      host,
-      cookie: valid(session) && !guest ? "untl_session=" + session : "",
-      body: method === "POST" ? JSON.stringify(body) : "",
-    });
+    const response = await invoke(
+      dir,
+      {
+        method,
+        pilot: pilot || null,
+        agent: product || agent,
+        path: start ? "/api/signup" : route,
+        host,
+        cookie: valid(session) && !guest ? "untl_session=" + session : "",
+        body: method === "POST" ? JSON.stringify(body) : "",
+      },
+      "--invoke",
+      nexusKey,
+    );
     const changed = await readFile(path.join(dir, "account.db"));
     const out = { statusCode: response.status, headers, body: response.body };
     if (response.status >= 400) return out;
