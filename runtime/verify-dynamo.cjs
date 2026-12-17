@@ -1,5 +1,5 @@
 'use strict';
-// Release against a real DynamoDB engine. test.cjs uses the memory store, so it
+// Release and parallel writes against a real DynamoDB engine. test.cjs uses the memory store, so it
 // cannot see a condition that only DynamoDB rejects. Run it on loopback only:
 //   aws-emulator -p 9297 -t off -a off
 //   AWS_ENDPOINT_URL_DYNAMODB=https://127.0.0.1:9297 AWS_ACCESS_KEY_ID=emulator \
@@ -12,7 +12,7 @@ const { DynamoDBClient, CreateTableCommand, waitUntilTableExists } = require('@a
 const { dynamo } = require('./dynamo');
 const { createHandler } = require('./index');
 
-test('an open app takes the next release once, and a closed app takes none', async () => {
+async function openApp() {
   assert.equal(new URL(process.env.AWS_ENDPOINT_URL_DYNAMODB).hostname, '127.0.0.1');
   assert.equal(process.env.AWS_ACCESS_KEY_ID, 'emulator');
   const client = new DynamoDBClient({});
@@ -26,16 +26,44 @@ test('an open app takes the next release once, and a closed app takes none', asy
   const now = Date.now(), id = '1'.repeat(64);
   const run = createHandler(dynamo(TableName), () => now);
   const snapshot = title => ({ title, html: '<h1>' + title + '</h1>', data: {}, links: [] });
-  const release = n => run({ op: 'release', id, release: n, snapshot: snapshot('Version ' + (n + 1)), steps: [], aiLimit: 50 });
   const deployed = await run({ op: 'deploy', app: {
     id, token: '2'.repeat(64), ...snapshot('Version 1'), createdAt: now, deadline: now + 60000,
     version: 0, state: {}, server: '', steps: [], aiLimit: 50,
   } });
   assert.equal(deployed.ok, true, JSON.stringify(deployed));
+  return { run, id, snapshot };
+}
+
+test('an open app takes the next release once, and a closed app takes none', async () => {
+  const { run, id, snapshot } = await openApp();
+  const release = n => run({ op: 'release', id, release: n, snapshot: snapshot('Version ' + (n + 1)), steps: [], aiLimit: 50 });
 
   assert.deepEqual(await release(1), { ok: true, result: { release: 1 } });
   assert.equal((await release(1)).status, 409);
   assert.deepEqual(await release(2), { ok: true, result: { release: 2 } });
   assert.equal((await run({ op: 'close', id })).ok, true);
   assert.equal((await release(3)).ok, false);
+});
+
+test('a record is saved when DynamoDB says the app is busy with another write', async t => {
+  const { run } = await openApp();
+  const records = body => run({
+    version: '2.0', requestContext: { http: { method: body ? 'POST' : 'GET' } },
+    rawPath: '/api/share/' + '2'.repeat(64) + '/records', body: JSON.stringify(body),
+  });
+  // The emulator never refuses overlapping writes, so refuse two of each kind
+  // the way AWS does before letting them through.
+  const send = DynamoDBClient.prototype.send;
+  const refused = { UpdateItemCommand: 0, TransactWriteItemsCommand: 0 };
+  t.mock.method(DynamoDBClient.prototype, 'send', function (command) {
+    const name = command.constructor.name;
+    if (!(name in refused) || refused[name] >= 2) return send.call(this, command);
+    refused[name]++;
+    throw Object.assign(new Error('busy'), name === 'UpdateItemCommand'
+      ? { name: 'TransactionConflictException' }
+      : { name: 'TransactionCanceledException', CancellationReasons: [{ Code: 'TransactionConflict' }] });
+  });
+  assert.equal((await records({ fields: { title: 'soup' } })).statusCode, 200);
+  assert.deepEqual(refused, { UpdateItemCommand: 2, TransactWriteItemsCommand: 2 });
+  assert.equal(JSON.parse((await records()).body).count, 1);
 });

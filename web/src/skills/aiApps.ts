@@ -439,13 +439,16 @@ async function addPractice(){
  if(adding||running)return;
  adding=true;progressText='Adding practice data...';render();
  try{
-  for(var i=0;i<${reliefPractice.length};i++){
-   var p=${JSON.stringify(reliefPractice)}[i];
-   var fields={message:p[4],hint_place:p[1],hint_people:p[2],hint_need:p[3],reporter_name:p[0],status:'open',practice:true};
-   await R.add(fields,{auto:false});
-   progressText='Added '+(i+1)+' of ${reliefPractice.length} practice requests';
-   render();
+  var data=${JSON.stringify(reliefPractice)},next=0,added=0;
+  async function adder(){
+   while(next<data.length){
+    var p=data[next++];
+    await R.add({message:p[4],hint_place:p[1],hint_people:p[2],hint_need:p[3],reporter_name:p[0],status:'open',practice:true},{auto:false});
+    progressText='Added '+(++added)+' of '+data.length+' practice requests';
+    render();
+   }
   }
+  await Promise.all([adder(),adder(),adder(),adder()]);
   progressText='Practice data added. Run AI on all to triage them.';
  }catch(e){progressText='Could not add practice data: '+e.message}
  adding=false;render();
@@ -955,11 +958,15 @@ async function addPractice(){
  for(var i=0;i<records.length;i++){if(records[i].fields.code)taken[String(records[i].fields.code)]=1}
  try{
   var data=${JSON.stringify(bidPractice)};
-  for(var j=0;j<data.length;j++){
-   await R.add({offer:data[j],code:allocateCode(taken),practice:true},{auto:false});
-   progressText='Added '+(j+1)+' of '+data.length+' practice offers';
-   render();
+  var next=0,added=0;
+  async function adder(){
+   while(next<data.length){
+    await R.add({offer:data[next++],code:allocateCode(taken),practice:true},{auto:false});
+    progressText='Added '+(++added)+' of '+data.length+' practice offers';
+    render();
+   }
   }
+  await Promise.all([adder(),adder(),adder(),adder()]);
   progressText='Practice data added. Run AI on all to read the offers.';
  }catch(e){progressText='Could not add practice data: '+e.message}
  adding=false;render();
@@ -1506,11 +1513,16 @@ async function addPractice(){
  adding=true;progressText='Adding practice data...';render();
  try{
   var data=${JSON.stringify(supportPractice)};
-  for(var i=0;i<data.length;i++){
-   await R.add({customer:data[i][0],subject:data[i][1],message:data[i][2],status:'new',practice:true},{auto:false});
-   progressText='Added '+(i+1)+' of '+data.length+' practice tickets';
-   render();
+  var next=0,added=0;
+  async function adder(){
+   while(next<data.length){
+    var d=data[next++];
+    await R.add({customer:d[0],subject:d[1],message:d[2],status:'new',practice:true},{auto:false});
+    progressText='Added '+(++added)+' of '+data.length+' practice tickets';
+    render();
+   }
   }
+  await Promise.all([adder(),adder(),adder(),adder()]);
   progressText='Practice data added. Run AI on all to triage the tickets.';
  }catch(e){progressText='Could not add practice data: '+e.message}
  adding=false;render();
