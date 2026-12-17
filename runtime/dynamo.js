@@ -520,7 +520,7 @@ function dynamo(TableName) {
       };
     },
 
-    async release(app, snapshot, steps, aiLimit, assistant, embed, release, now) {
+    async release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks) {
       const sets = ['#snapshot = :snapshot', '#r = :release', 'steps = :steps', 'aiLimit = :aiLimit'];
       const removes = [];
       const names = { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' };
@@ -528,6 +528,16 @@ function dynamo(TableName) {
         ':null': null, ':now': now, ':old': Number(app.release) || 0,
         ':snapshot': snapshot, ':release': release, ':steps': steps, ':aiLimit': aiLimit,
       };
+      if (marks) {
+        if (marks.workspace !== undefined) {
+          names['#ws'] = 'workspace';
+          sets.push('#ws = :workspace');
+          values[':workspace'] = marks.workspace;
+        }
+        names['#demo'] = 'demo';
+        sets.push('#demo = :demo');
+        values[':demo'] = marks.demo === true;
+      }
       if (assistant) { sets.push('assistant = :assistant'); values[':assistant'] = assistant; }
       else removes.push('assistant');
       if (embed) { sets.push('embed = :embed'); values[':embed'] = embed; }

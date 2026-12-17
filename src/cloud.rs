@@ -16,6 +16,21 @@ pub fn origin() -> Option<String> {
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_end_matches('/').to_owned())
 }
+/// The workspace mark and demo flag sent with deploy and release, so the
+/// runtime applies the same daily AI limits from launch onwards.
+pub fn scope_marks_for(scope: &str) -> Option<Value> {
+    if scope.is_empty() {
+        return None;
+    }
+    use sha2::{Digest, Sha256};
+    let mark = format!("{:x}", Sha256::digest(scope.as_bytes()));
+    Some(json!({"workspace": mark, "demo": scope.starts_with("demo:")}))
+}
+pub fn scope_marks() -> Option<Value> {
+    std::env::var("UNTL_WORKSPACE_SCOPE")
+        .ok()
+        .and_then(|scope| scope_marks_for(&scope))
+}
 fn trusted(url: &str) -> Outcome<()> {
     let value = reqwest::Url::parse(url).map_err(|_| Error::internal())?;
     if value.scheme() != "https"
@@ -56,6 +71,25 @@ pub(crate) async fn call(body: Value) -> Outcome<Value> {
         return Err(Error::bad("The AWS runtime is offline."));
     }
     let reply = invoke("untl-runtime-v1", body).await?;
+    unpack(reply)
+}
+/// Release replies 409 when the release number moved on, not for an assignment change.
+pub(crate) async fn call_release(body: Value) -> Outcome<Value> {
+    if origin().is_none() {
+        return Err(Error::bad("The AWS runtime is offline."));
+    }
+    let reply = invoke("untl-runtime-v1", body).await?;
+    if reply["ok"] == true {
+        return Ok(reply["result"].clone());
+    }
+    if reply["status"].as_u64() == Some(409) {
+        return Err(match reply["error"].as_str() {
+            Some("Close this app and launch the new version.") => {
+                Error::conflict("Close this app and launch the new version.")
+            }
+            _ => Error::conflict("This app was updated already. Reload."),
+        });
+    }
     unpack(reply)
 }
 pub async fn invoke(function: &'static str, body: Value) -> Outcome<Value> {
@@ -133,13 +167,10 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
         )
     });
     obj.insert("server".into(), json!(server));
-    if let Ok(scope) = std::env::var("UNTL_WORKSPACE_SCOPE")
-        && !scope.is_empty()
-    {
-        use sha2::{Digest, Sha256};
-        let mark = format!("{:x}", Sha256::digest(scope.as_bytes()));
-        obj.insert("workspace".into(), json!(mark));
-        obj.insert("demo".into(), json!(scope.starts_with("demo:")));
+    if let Some(Value::Object(marks)) = scope_marks() {
+        for (key, value) in marks {
+            obj.insert(key, value);
+        }
     }
     if app.to_string().len() > 345_000 {
         return Err(Error::bad(

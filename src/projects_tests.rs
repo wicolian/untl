@@ -162,6 +162,24 @@ fn app_file_parse_write_is_stable_and_names_bad_keys() {
     assert_eq!(parts.server, "");
 }
 
+#[test]
+fn deploy_and_release_use_the_same_workspace_marks() {
+    use sha2::{Digest, Sha256};
+    let demo = crate::cloud::scope_marks_for("demo:abc").unwrap();
+    assert_eq!(
+        demo["workspace"],
+        format!("{:x}", Sha256::digest(b"demo:abc"))
+    );
+    assert_eq!(demo["demo"], true);
+    let account = crate::cloud::scope_marks_for("account:xyz").unwrap();
+    assert_eq!(
+        account["workspace"],
+        format!("{:x}", Sha256::digest(b"account:xyz"))
+    );
+    assert_eq!(account["demo"], false);
+    assert!(crate::cloud::scope_marks_for("").is_none());
+}
+
 #[tokio::test]
 async fn projects_are_owner_only_and_agent_push_needs_draft_permission() {
     let f = Fixture::new();

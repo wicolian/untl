@@ -238,6 +238,7 @@ async function serve(root, file, accept = '') {
 function ownerResult(app, withSaves = false) {
   const { state, version, closedAt, deadline } = app;
   return { state: JSON.parse(state), version, closedAt, deadline,
+    ...(app.release ? { release: Number(app.release) } : {}),
     ...(withSaves && app.firstSave ? { firstSave: app.firstSave } : {}),
     ...(withSaves && app.lastSave ? { lastSave: app.lastSave } : {}) };
 }
@@ -354,11 +355,21 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       if (event.assistant !== undefined && event.assistant !== null) assistant = live.validateAssistant(event.assistant);
       if (event.embed !== undefined && event.embed !== null) embed = live.validateEmbed(event.embed, true);
       let aiLimit = live.LIMITS.aiDefault;
+      let workspace = app.workspace;
+      if (event.workspace !== undefined) {
+        check(hex(event.workspace), 400);
+        workspace = event.workspace;
+      }
+      let demo = app.demo === true;
+      if (event.demo !== undefined) {
+        check(typeof event.demo === 'boolean', 400);
+        demo = demo || event.demo;
+      }
       const usesAi = steps.length > 0 || !!assistant;
       if (usesAi) {
         const raw = event.aiLimit === undefined ? live.LIMITS.aiDefault : event.aiLimit;
         check(live.LIMITS.aiLimits.includes(raw), 400, 'Choose an AI step limit of 50, 200 or 1000.');
-        aiLimit = app.demo === true ? Math.min(raw, 60) : raw;
+        aiLimit = demo ? Math.min(raw, 60) : raw;
       }
       const next = { ...snapshot, title: event.snapshot.title, html: guestHtml(event.snapshot.html), server: newServer };
       if (event.snapshot.theme !== undefined && event.snapshot.theme !== null) next.theme = event.snapshot.theme;
@@ -366,7 +377,10 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       delete next.verification;
       delete next.assistant;
       delete next.embed;
-      const updated = await store.release(app, JSON.stringify(next), steps, aiLimit, assistant, embed, event.release, clock());
+      const text = JSON.stringify(next);
+      encodeState(JSON.parse(app.state), text);
+      const updated = await store.release(app, text, steps, aiLimit, assistant, embed, event.release, clock(),
+        usesAi ? { workspace, demo } : undefined);
       check(updated, 409, 'This app was updated already. Reload.');
       return { release: event.release };
     }

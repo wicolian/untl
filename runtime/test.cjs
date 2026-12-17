@@ -887,6 +887,32 @@ ${server}
   assert.equal(JSON.stringify(after).includes('SECRET_'), false);
 });
 
+test('release stores workspace and demo so daily AI limits apply after an AI-free launch', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const mark = 'b'.repeat(64);
+  const live = liveApp({ steps: undefined, aiLimit: undefined, workspace: undefined, demo: undefined });
+  assert.equal((await run({ op: 'deploy', app: live })).ok, true);
+  assert.equal(store.read(live.id).workspace, undefined);
+  const released = await run({
+    op: 'release', id: live.id, release: 1,
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: '' },
+    steps: [liveStep], aiLimit: 200, workspace: mark, demo: true,
+  });
+  assert.equal(released.ok, true, JSON.stringify(released));
+  const records = '/api/share/' + live.token + '/records';
+  assert.equal(body(await run(liveHttp(records))).ai.limit, 60);
+  const stored = store.read(live.id);
+  assert.equal(stored.workspace, mark);
+  assert.equal(stored.demo, true);
+  const added = body(await run(liveHttp(records, { fields: { title: 'soup' } })));
+  const begun = await run({ op: 'step-begin', token: live.token, step: 'triage', id: added.record.id });
+  assert.equal(begun.ok, true, JSON.stringify(begun));
+  assert.equal(begun.result.workspace, mark);
+  assert.equal(begun.result.demo, true);
+});
+
 test('assistant and embed: framing only for listed origins, embed script, assist counters', async () => {
   const store = memoryStore();
   let now = start;

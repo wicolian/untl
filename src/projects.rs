@@ -586,7 +586,7 @@ async fn release_app(
         })
         .await?;
     if hosted {
-        crate::cloud::call(json!({
+        let mut body = json!({
             "op": "release",
             "id": target,
             "snapshot": snapshot_patch,
@@ -595,8 +595,13 @@ async fn release_app(
             "assistant": assistant_value,
             "embed": embed_value,
             "release": release,
-        }))
-        .await?;
+        });
+        if let (Some(Value::Object(marks)), Some(obj)) = (crate::cloud::scope_marks(), body.as_object_mut()) {
+            for (key, value) in marks {
+                obj.insert(key, value);
+            }
+        }
+        crate::cloud::call_release(body).await?;
         let version = input.version;
         let mark_project = project_id.clone();
         let mark_app = target.clone();
