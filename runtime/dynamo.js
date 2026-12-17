@@ -432,7 +432,11 @@ function dynamo(TableName) {
       if (head.used >= limit) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
       const steps = live.validateSteps(app.steps || []);
       const all = await this.liveRecords(app.id);
-      const input = live.assistInput(all.records, steps);
+      let state = null;
+      try { state = JSON.parse(app.state); } catch { state = null; }
+      let snapshot = {};
+      try { snapshot = JSON.parse(app.snapshot) || {}; } catch { snapshot = {}; }
+      const input = live.assistInput(all.records, steps, state, snapshot.data, snapshot.links);
       try {
         await transact([
           { ConditionCheck: { TableName, Key: key(app.id),
@@ -454,7 +458,8 @@ function dynamo(TableName) {
       let title = '';
       try { title = JSON.parse(app.snapshot).title || ''; } catch { title = ''; }
       return { appId: app.id, title, assistant, steps, records: input.records, total: input.total,
-        truncated: input.truncated, fields: input.fields, question, turns,
+        truncated: input.truncated, fields: input.fields, answers: input.answers,
+        tables: input.tables, links: input.links, question, turns,
         workspace: app.workspace || null, demo: app.demo === true };
     },
 

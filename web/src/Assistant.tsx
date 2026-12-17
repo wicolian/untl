@@ -342,18 +342,27 @@ export function AssistantPanel({
                   <p className="as-answer">{message.text}</p>
                   {message.sources.length > 0 && (
                     <div className="as-sources">
-                      <span>From records</span>
-                      {message.sources.map((id) => (
-                        <button
-                          key={id}
-                          type="button"
-                          className="as-source"
-                          aria-expanded={openSource === id}
-                          onClick={() => void showSource(id)}
-                        >
-                          {id}
-                        </button>
-                      ))}
+                      <span>Sources</span>
+                      {message.sources.map((id) =>
+                        /^r\d+$/.test(id) ? (
+                          <button
+                            key={id}
+                            type="button"
+                            className="as-source"
+                            aria-expanded={openSource === id}
+                            onClick={() => void showSource(id)}
+                          >
+                            {id}
+                          </button>
+                        ) : (
+                          <span
+                            key={id}
+                            className="as-source as-source-label"
+                          >
+                            {id}
+                          </span>
+                        ),
+                      )}
                     </div>
                   )}
                   {openSource &&

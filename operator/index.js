@@ -769,7 +769,9 @@ function runAssistBinary(info) {
       child.stdin.end(JSON.stringify({
         title: info.title || "", assistant: info.assistant, steps: info.steps || [],
         records: info.records || [], fields: info.fields || [], total: info.total || 0,
-        truncated: info.truncated === true, question: info.question, turns: info.turns || [],
+        truncated: info.truncated === true, answers: info.answers ?? null,
+        tables: info.tables || [], links: info.links || [],
+        question: info.question, turns: info.turns || [],
       }));
     });
   });

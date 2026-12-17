@@ -199,13 +199,18 @@ function memoryStore() {
       if (head.used >= limit) throw live.fail(429, 'This app has reached its AI step limit.', 'live_ai_limit');
       const steps = live.validateSteps(current.steps || []);
       const records = store.liveRecords(app.id).records;
-      const input = live.assistInput(records, steps);
+      let state = null;
+      try { state = JSON.parse(current.state); } catch { state = null; }
+      let snapshot = {};
+      try { snapshot = JSON.parse(current.snapshot) || {}; } catch { snapshot = {}; }
+      const input = live.assistInput(records, steps, state, snapshot.data, snapshot.links);
       head.used += 1;
       head.rev += 1;
       let title = '';
       try { title = JSON.parse(current.snapshot).title || ''; } catch { title = ''; }
       return { appId: app.id, title, assistant, steps, records: input.records, total: input.total,
-        truncated: input.truncated, fields: input.fields, question, turns,
+        truncated: input.truncated, fields: input.fields, answers: input.answers,
+        tables: input.tables, links: input.links, question, turns,
         workspace: current.workspace || null, demo: current.demo === true };
     },
     liveAssistEnd(op) {

@@ -142,6 +142,13 @@
 .as-source[aria-expanded="true"] {
   border-color: var(--accent);
 }
+.as-source-label {
+  cursor: default;
+  color: var(--body);
+}
+.as-source-label:hover {
+  border-color: var(--line);
+}
 .as-record {
   padding: 8px 10px;
   border: 1px solid var(--line);
