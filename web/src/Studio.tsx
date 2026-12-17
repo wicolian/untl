@@ -24,6 +24,15 @@ import {
 import { hostOrigin, type EmbedRequest } from "./Embed";
 import { plural } from "./plural";
 import { postBuild, type BuildStage } from "./build";
+import { VersionPanel } from "./Versions";
+import {
+  claimStoredDraft,
+  clearStoredDraft,
+  MAX_VERSIONS,
+  newVersionId,
+  saveStoredDraft,
+  type DraftVersion,
+} from "./versions";
 import {
   useMemo,
   useCallback,
@@ -73,6 +82,8 @@ import Frame from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
 import { oversizedTables } from "./report";
+import RunAgainNote from "./RunAgainNote";
+import { reusePlan, reuseSelection } from "./reuse";
 import type {
   AppRun,
   AppSummary,
@@ -570,7 +581,9 @@ type Props = {
   sales?: boolean;
   followUp?: boolean;
   reuse?: AppRun;
+  again?: AppRun;
   launch: (app: AppRun) => void;
+  owner?: string;
 };
 const starterPrompts: {
   label: string;
@@ -615,21 +628,38 @@ export function Studio({
   sales,
   followUp,
   reuse,
+  again,
   launch,
+  owner,
 }: Props) {
-  const [prompt, write] = useState(initialPrompt),
-    [revision, edit] = useState("");
-  const [draft, update] = useState<Sketch | null>(
-    reuse
+  const reusedDraft: Sketch | null =
+    (reuse ?? again)
       ? {
-          title: reuse.title,
-          html: reuse.html,
-          server: reuse.server ?? "",
-          model: "Saved skill",
+          title: (reuse ?? again)!.title,
+          html: (reuse ?? again)!.html,
+          server: (reuse ?? again)!.server ?? "",
+          model: reuse ? "Saved skill" : "Reused app",
           tokens: 0,
         }
-      : null,
+      : null;
+  const [prompt, write] = useState(initialPrompt),
+    [revision, edit] = useState("");
+  const [draft, update] = useState<Sketch | null>(() => reusedDraft);
+  const [draftVersions, setDraftVersions] = useState<DraftVersion[]>(() =>
+    reusedDraft
+      ? [
+          {
+            id: newVersionId(),
+            sketch: reusedDraft,
+            label: "Reused app",
+            at: Date.now(),
+          },
+        ]
+      : [],
   );
+  const [viewing, setViewing] = useState<number | null>(null);
+  const ownerKey = owner || "local";
+  const reuseUntouched = useRef(!!reusedDraft);
   const [components, compose] = useState(false);
   const [snapshot, mount] = useState<Snapshot>(empty);
   const [advice, advise] = useState<{
@@ -663,9 +693,11 @@ export function Studio({
       ),
     );
   }
-  const [selection, select] = useState<Selection[]>(
-    seed ? [{ id: seed, fields: [] }] : [],
-  );
+  const [selection, select] = useState<Selection[]>(() => {
+    if (seed) return [{ id: seed, fields: [] }];
+    if (again) return reuseSelection(again, context.datasets);
+    return [];
+  });
   const [pending, pick] = useState(selection);
   const [modal, open] = useState<
     "scope" | "publish" | "source" | "layout" | "stock" | null
@@ -673,8 +705,29 @@ export function Studio({
   const [error, fail] = useState(""),
     [limit, setLimit] = useState(""),
     [busy, work] = useState("");
-  const [deadline, until] = useState(local(Date.now() + 86400000));
+  const [deadline, until] = useState(() =>
+    local(
+      Date.now() +
+        (again
+          ? Math.min(
+              365 * 86400000,
+              Math.max(3600000, again.deadline - again.createdAt),
+            )
+          : 86400000),
+    ),
+  );
   const [frame, reset] = useState(0);
+  useEffect(() => {
+    if (!again) return;
+    try {
+      acceptSnapshot(preview(context, selection), selection);
+    } catch {
+      /* keep the preview empty when the saved data cannot be matched */
+    }
+    reset((x) => x + 1);
+    // Only the first open of a reused app fills the preview.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [code, setCode] = useState("");
   const [serverCode, setServerCode] = useState("");
   const [removing, remove] = useState("");
@@ -764,6 +817,58 @@ export function Studio({
     [],
   );
   const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const saved = claimStoredDraft(ownerKey);
+    if (!saved || reuse || seed || followUp || again) return;
+    const list = saved.versions.slice(-MAX_VERSIONS);
+    setDraftVersions(
+      list.map((version, index) =>
+        index === list.length - 1
+          ? { ...version, sketch: saved.draft }
+          : version,
+      ),
+    );
+    update(saved.draft);
+    if (saved.selection.length) {
+      select(saved.selection);
+      pick(saved.selection);
+      try {
+        mount(preview(context, saved.selection));
+      } catch {
+        // The dataset may have changed since the draft was saved.
+      }
+    }
+    if (Object.keys(saved.productVersions).length)
+      setVersions(saved.productVersions);
+    reset((x) => x + 1);
+    // Each owner restores at most once per page load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!draft || !draftVersions.length) return;
+    setDraftVersions((prev) => {
+      const last = prev[prev.length - 1];
+      if (!last) return prev;
+      const sketch = last.sketch;
+      if (
+        sketch.title === draft.title &&
+        sketch.html === draft.html &&
+        (sketch.server ?? "") === (draft.server ?? "")
+      )
+        return prev;
+      return [...prev.slice(0, -1), { ...last, sketch: draft }];
+    });
+  }, [draft, draftVersions.length]);
+  useEffect(() => {
+    if (reuseUntouched.current) return;
+    if (!draftVersions.length || !draft) return;
+    const list = draftVersions.map((version, index) =>
+      index === draftVersions.length - 1
+        ? { ...version, sketch: draft }
+        : version,
+    );
+    saveStoredDraft(ownerKey, list, draft, selection, versions);
+  }, [draftVersions, draft, ownerKey, selection, versions]);
   const active = providers[config.provider];
   const fieldCount = selection.reduce((acc, s) => acc + s.fields.length, 0);
   const needsKey =
@@ -815,13 +920,16 @@ export function Studio({
         const name = Object.keys(snap.data)[0];
         if (!snap.data[name]?.length)
           throw Error("Sync some records before building a preview.");
-        start({
-          title: (name + " preview").slice(0, 100),
-          html: salesHTML,
-          server: salesServer,
-          model: "Sales preview",
-          tokens: 0,
-        });
+        start(
+          {
+            title: (name + " preview").slice(0, 100),
+            html: salesHTML,
+            server: salesServer,
+            model: "Sales preview",
+            tokens: 0,
+          },
+          "Sales preview",
+        );
       }
       setOutdated(false);
       acceptSnapshot(snap, valid);
@@ -834,10 +942,17 @@ export function Studio({
       fail((e as Error).message);
     }
   }
-  function start(s: Sketch, keepPrevious = true) {
+  function start(s: Sketch, label = "Draft", keepPrevious = true) {
     remember(keepPrevious ? draft : null);
+    reuseUntouched.current = false;
     clearFault();
     update(s);
+    setDraftVersions((prev) =>
+      [...prev, { id: newVersionId(), sketch: s, label, at: Date.now() }].slice(
+        -MAX_VERSIONS,
+      ),
+    );
+    setViewing(null);
     reset((x) => x + 1);
     fail("");
     setLimit("");
@@ -880,6 +995,7 @@ export function Studio({
           receipt: saved.receipt,
           agentDraftId: saved.id,
         },
+        "Drafted by an agent",
         false,
       );
       edit("");
@@ -956,13 +1072,21 @@ export function Studio({
       }
       acceptSnapshot(snap, selection);
       const ms = response.receipt?.ms;
-      start({
-        ...response,
-        ...(draft?.agentDraftId
-          ? { agentDraftId: draft.agentDraftId }
-          : {}),
-        server: checkServer(response.server ?? draft?.server ?? ""),
-      });
+      const versionLabel = repair
+        ? "Fixed"
+        : request?.label
+          ? request.label.replace(/^Translating/, "Translated")
+          : draft
+            ? "Revised"
+            : "Built";
+      start(
+        {
+          ...response,
+          ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
+          server: checkServer(response.server ?? draft?.server ?? ""),
+        },
+        versionLabel,
+      );
       edit((current) =>
         submittedRevision !== null && current === submittedRevision
           ? ""
@@ -1001,12 +1125,16 @@ export function Studio({
       work("");
     }
   }
+  const againPlan = useMemo(() => (again ? reusePlan(again) : null), [again]);
+  const noAccessLeft = !!againPlan && againPlan.assignments.length === 0;
   const [access, setAccess] = useState<{
     plan: AccessPlan | null;
     valid: boolean;
-  }>({ plan: null, valid: true });
-  const [embedHost, setEmbedHost] = useState("");
-  const [site, setSite] = useState(false);
+  }>(() => ({ plan: againPlan, valid: true }));
+  const [embedHost, setEmbedHost] = useState(() => again?.embedOrigin ?? "");
+  const [site, setSite] = useState(
+    () => !!againPlan && again?.customDomain === true,
+  );
   const [allowPublic, confirmPublic] = useState(false);
   const editAccess = useCallback((plan: AccessPlan | null, valid: boolean) => {
     setAccess({ plan, valid });
@@ -1064,6 +1192,20 @@ export function Studio({
   const [trial, test] = useState<Candidate>();
   const requiresTest =
     context.runtime === "aws" && (!!draft?.server?.trim() || customDomain);
+  function clearSavedDraft() {
+    update(null);
+    setDraftVersions([]);
+    setViewing(null);
+    remember(null);
+    setDone(null);
+    setCancelled("");
+    reuseUntouched.current = false;
+    clearStoredDraft(ownerKey);
+  }
+  function finishLaunch(app: AppRun) {
+    clearSavedDraft();
+    launch(app);
+  }
   async function publish(preview = false) {
     if (!draft || busy || !canLaunch) return;
     work("Launching…");
@@ -1123,7 +1265,7 @@ export function Studio({
         test(candidate);
         return;
       }
-      launch(await api<AppRun>("/api/apps", candidate));
+      finishLaunch(await api<AppRun>("/api/apps", candidate));
     } catch (e) {
       if (
         e instanceof ApiError &&
@@ -1135,6 +1277,24 @@ export function Studio({
     } finally {
       work("");
     }
+  }
+  const latestVersion = draftVersions.length - 1;
+  const viewingOlder = viewing !== null && viewing < latestVersion && !!draft;
+  const shown: Sketch = viewingOlder
+    ? (draftVersions[viewing]?.sketch ?? draft!)
+    : draft!;
+  function keepVersion(index: number) {
+    const chosen = draftVersions[index];
+    if (!chosen || busy) return;
+    reuseUntouched.current = false;
+    update(chosen.sketch);
+    setDraftVersions(draftVersions.slice(0, index + 1));
+    setViewing(null);
+    remember(null);
+    clearFault();
+    reset((x) => x + 1);
+    setDone(null);
+    setCancelled("");
   }
   const alert = error && (
     <div role="alert" className="error">
@@ -1397,7 +1557,10 @@ export function Studio({
                 onClick={() => {
                   try {
                     acceptSnapshot(preview(context, selection), selection);
-                    start({ ...s, model: "Built-in skill", tokens: 0 });
+                    start(
+                      { ...s, model: "Built-in skill", tokens: 0 },
+                      s.title,
+                    );
                   } catch (e) {
                     fail((e as Error).message);
                   }
@@ -1464,13 +1627,16 @@ export function Studio({
                           server?: string;
                         }>("/api/skills/" + s.id);
                         acceptSnapshot(preview(context, selection), selection);
-                        start({
-                          title: saved.title,
-                          html: saved.html,
-                          server: checkServer(saved.server),
-                          model: "Saved skill",
-                          tokens: 0,
-                        });
+                        start(
+                          {
+                            title: saved.title,
+                            html: saved.html,
+                            server: checkServer(saved.server),
+                            model: "Saved skill",
+                            tokens: 0,
+                          },
+                          "Saved skill",
+                        );
                       } catch (e) {
                         fail((e as Error).message);
                       } finally {
@@ -1552,6 +1718,11 @@ export function Studio({
                 fail("");
                 setDone(null);
                 setCancelled("");
+                setDraftVersions([]);
+                setViewing(null);
+                remember(null);
+                if (!reuseUntouched.current) clearStoredDraft(ownerKey);
+                reuseUntouched.current = false;
               }}
               disabled={!!busy}
             >
@@ -1561,9 +1732,12 @@ export function Studio({
               className="studio-title"
               maxLength={100}
               aria-label="App name"
-              value={draft.title}
+              title={viewingOlder ? undefined : "Click to edit the app name"}
+              placeholder="App name"
+              value={shown.title}
+              readOnly={viewingOlder}
               onChange={(e) => {
-                update({ ...draft, title: e.target.value });
+                if (!viewingOlder) update({ ...draft, title: e.target.value });
                 setDone(null);
                 setCancelled("");
               }}
@@ -1572,7 +1746,7 @@ export function Studio({
               className="u-icon"
               title="View and edit HTML"
               aria-label="App source"
-              disabled={!!busy}
+              disabled={!!busy || viewingOlder}
               onClick={() => {
                 setCode(draft.html);
                 setServerCode(draft.server ?? "");
@@ -1586,10 +1760,14 @@ export function Studio({
               onClick={() => {
                 fail("");
                 try {
+                  if (againPlan && !launchSelection.length)
+                    throw Error(
+                      "The assigned data for this app is missing from this workspace. Attach data again before launching.",
+                    );
                   if (stock) {
                     if (context.runtime !== "aws")
                       throw Error(
-                        "Connect the cloud runtime before launching a count.",
+                        "Stock count needs the hosted Untl server. Build a custom app instead.",
                       );
                     if (draft.server?.trim() !== stockServer)
                       throw Error(
@@ -1605,18 +1783,26 @@ export function Studio({
                       context.runtime !== "aws"
                     )
                       throw Error(
-                        "Connect the cloud runtime before launching a review.",
+                        "Review layouts need the hosted Untl server. Build a custom app instead.",
                       );
-                  }
+                  } else if (
+                    draft.server?.trim() &&
+                    context.runtime !== "aws"
+                  )
+                    throw Error(
+                      "This app needs the hosted Untl server to run its server action. Build a browser-only app or use the hosted server.",
+                    );
                 } catch (e) {
                   fail((e as Error).message);
                   return;
                 }
-                editAccess(null, true);
+                if (!again) editAccess(null, true);
                 confirmPublic(false);
                 open("publish");
               }}
-              disabled={!draft.title.trim() || !!busy || !!fault}
+              disabled={
+                !draft.title.trim() || !!busy || !!fault || viewingOlder
+              }
             >
               Launch <ArrowRight size={16} />
             </button>
@@ -1625,7 +1811,7 @@ export function Studio({
             <span>
               Preview · changes here are temporary
               {draft.agentDraftId && <> · Drafted by an agent</>}
-              {hasServer(draft) && (
+              {hasServer(shown) && (
                 <>
                   {" "}
                   · <Server size={13} /> Server action runs after launch
@@ -1633,12 +1819,42 @@ export function Studio({
               )}
             </span>
             <span>
-              {draft.receipt
-                ? receiptLine(draft.receipt)
-                : `${draft.model} · ${plural(draft.tokens, "token")}`}
+              {shown.receipt
+                ? receiptLine(shown.receipt)
+                : `${shown.model} · ${plural(shown.tokens, "token")}`}
             </span>
           </div>
-          {buildRun && draft ? (
+          {again && <RunAgainNote app={again} datasets={context.datasets} />}
+          {againPlan && !launchSelection.length && (
+            <p className="studio-warning">
+              The assigned data for this app is missing from this workspace.
+              Attach data again before launching.
+            </p>
+          )}
+          {noAccessLeft &&
+            access.plan !== null &&
+            (!access.valid || access.plan.assignments.length === 0) && (
+              <p className="studio-warning">
+                Nobody from last time still has access. Choose people before
+                launching.
+              </p>
+            )}
+          {draftVersions.length > 1 ? (
+            <VersionPanel
+              versions={draftVersions}
+              draft={draft}
+              viewing={viewing}
+              disabled={!!busy || !!buildRun}
+              onView={(index) => {
+                if (!busy) setViewing(index);
+              }}
+              onKeep={keepVersion}
+              onLatest={() => {
+                if (!busy) setViewing(null);
+              }}
+            />
+          ) : null}
+          {buildRun && draft && !viewingOlder ? (
             <BuildProgress
               label={buildRun.label}
               provider={buildRun.provider}
@@ -1648,18 +1864,18 @@ export function Studio({
               cancel={() => buildRun.controller.abort()}
             />
           ) : null}
-          {done && !busy && !buildRun ? (
+          {done && !busy && !buildRun && !viewingOlder ? (
             <p className="studio-build-note is-done" role="status">
               <Check size={13} aria-hidden="true" />
               {done.label} in {(done.ms / 1000).toFixed(1)} s
             </p>
           ) : null}
-          {cancelled && !busy && !buildRun ? (
+          {cancelled && !busy && !buildRun && !viewingOlder ? (
             <p className="studio-build-note" role="status">
               {cancelled}
             </p>
           ) : null}
-          {fault && (
+          {fault && !viewingOlder && (
             <div className="studio-line studio-warning">
               <span>This app hit an error: {appError}</span>
               <button
@@ -1677,165 +1893,191 @@ export function Studio({
           )}
           <Frame
             onFault={(info, message) => {
+              if (viewingOlder) return;
               markFault(info);
               markAppError(message || info);
             }}
-            html={draft.html}
+            html={shown.html}
             scope={snapshot}
-            server={hasServer(draft)}
-            key={frame}
+            server={hasServer(shown)}
+            key={
+              frame +
+              ":" +
+              (viewingOlder ? draftVersions[viewing!]?.id : "latest")
+            }
           />
-          <div className="studio-revise">
-            <div className="studio-controls">
-              {before && (
-                <button
-                  className="u-link"
-                  disabled={!!busy}
-                  onClick={() => {
-                    update(before);
-                    remember(null);
-                    clearFault();
-                    reset((s) => s + 1);
-                    setDone(null);
-                    setCancelled("");
-                  }}
-                >
-                  Undo change
-                </button>
-              )}
-              {stock ? (
-                <button className="studio-tool" onClick={() => open("stock")}>
-                  Map inventory
-                </button>
-              ) : (
-                scopeBtn
-              )}
-              {!stock && providerBtn}
-              {layout && (
-                <label className="rg-theme">
-                  Theme
-                  <select
-                    value={layout.theme}
-                    aria-label="App theme"
-                    onChange={(e) => {
-                      const next = parseSpec({
-                        ...layout,
-                        theme: e.target.value,
-                      });
-                      start({
-                        ...draft,
-                        html: packSpec(next),
-                        model: "Local edit",
-                        tokens: 0,
-                      });
-                    }}
-                  >
-                    <option value="forest">Forest</option>
-                    <option value="ink">Ink</option>
-                    <option value="cobalt">Cobalt</option>
-                  </select>
-                </label>
-              )}
-              <SaveSkill app={draft} refresh={refresh} />
-            </div>
-            {stock ? (
+          {viewingOlder ? (
+            <div className="studio-revise studio-revise-view">
               <small>
-                This count uses the built-in rules. Reviewers see only assigned
-                items. Use Map inventory to change the data.
+                Viewing version {viewing! + 1}. Keep this version to revise,
+                save or launch it.
               </small>
-            ) : (
-              <>
-                {" "}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void build();
-                  }}
-                >
-                  <input
-                    aria-label="Request changes"
-                    placeholder="Ask for a change…"
-                    maxLength={4000}
-                    value={revision}
-                    onChange={(e) => {
-                      edit(e.target.value);
+            </div>
+          ) : (
+            <div className="studio-revise">
+              <div className="studio-controls">
+                {before && (
+                  <button
+                    className="u-link"
+                    disabled={!!busy}
+                    onClick={() => {
+                      reuseUntouched.current = false;
+                      if (draftVersions.length >= 2) {
+                        update(draftVersions[draftVersions.length - 2].sketch);
+                        setDraftVersions((list) => list.slice(0, -1));
+                        setViewing(null);
+                        remember(null);
+                      } else if (before) {
+                        update(before);
+                        remember(null);
+                      }
+                      clearFault();
+                      reset((s) => s + 1);
+                      setDone(null);
                       setCancelled("");
                     }}
-                    disabled={!!busy && !buildRun}
-                  />
-                  <button
-                    className="u-primary"
-                    disabled={!revision.trim() || !!busy}
                   >
-                    {busy || "Revise"}
+                    Undo change
                   </button>
-                </form>
-                {context.enabled && (
-                  <div
-                    className="studio-translate"
-                    ref={translateRef}
-                    onKeyDown={moveTranslate}
-                  >
-                    <button
-                      ref={translateBtn}
-                      type="button"
-                      className="studio-tool"
-                      aria-haspopup="menu"
-                      aria-expanded={translating}
-                      disabled={!!busy}
-                      onClick={() => {
-                        const opening = !translating;
-                        translateMenu(opening);
-                        if (opening)
-                          window.requestAnimationFrame(() =>
-                            translateRef.current
-                              ?.querySelector<HTMLButtonElement>(
-                                '[role="menuitem"]:not(:disabled)',
-                              )
-                              ?.focus(),
-                          );
+                )}
+                {stock ? (
+                  <button className="studio-tool" onClick={() => open("stock")}>
+                    Map inventory
+                  </button>
+                ) : (
+                  scopeBtn
+                )}
+                {!stock && providerBtn}
+                {layout && (
+                  <label className="rg-theme">
+                    Theme
+                    <select
+                      value={layout.theme}
+                      aria-label="App theme"
+                      onChange={(e) => {
+                        const next = parseSpec({
+                          ...layout,
+                          theme: e.target.value,
+                        });
+                        start(
+                          {
+                            ...draft,
+                            html: packSpec(next),
+                            model: "Local edit",
+                            tokens: 0,
+                          },
+                          "Theme change",
+                        );
                       }}
                     >
-                      <Languages size={15} />
-                      Translate
-                      <ChevronDown size={13} />
-                    </button>
-                    {translating && (
-                      <div
-                        className="studio-translate-menu"
-                        role="menu"
-                        aria-label="Translate to"
-                      >
-                        {translateLanguages.map((language) => (
-                          <button
-                            key={language}
-                            type="button"
-                            role="menuitem"
-                            disabled={!!busy}
-                            onClick={() => {
-                              translateMenu(false);
-                              translateReturn.current = true;
-                              void build(false, {
-                                text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
-                                nexus: true,
-                                label: `Translating to ${language}`,
-                              });
-                            }}
-                          >
-                            {language}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                      <option value="forest">Forest</option>
+                      <option value="ink">Ink</option>
+                      <option value="cobalt">Cobalt</option>
+                    </select>
+                  </label>
                 )}
+                <SaveSkill app={draft} refresh={refresh} />
+              </div>
+              {stock ? (
                 <small>
-                  Revisions send the current code, schema and your change
-                  request to the selected provider.
+                  This count uses the built-in rules. Reviewers see only
+                  assigned items. Use Map inventory to change the data.
                 </small>
-              </>
-            )}
-          </div>
+              ) : (
+                <>
+                  {" "}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void build();
+                    }}
+                  >
+                    <input
+                      aria-label="Request changes"
+                      placeholder="Ask for a change…"
+                      maxLength={4000}
+                      value={revision}
+                      onChange={(e) => {
+                        edit(e.target.value);
+                        setCancelled("");
+                      }}
+                      disabled={!!busy && !buildRun}
+                    />
+                    <button
+                      className="u-primary"
+                      disabled={!revision.trim() || !!busy}
+                    >
+                      {busy || "Revise"}
+                    </button>
+                  </form>
+                  {context.enabled && (
+                    <div
+                      className="studio-translate"
+                      ref={translateRef}
+                      onKeyDown={moveTranslate}
+                    >
+                      <button
+                        ref={translateBtn}
+                        type="button"
+                        className="studio-tool"
+                        aria-haspopup="menu"
+                        aria-expanded={translating}
+                        disabled={!!busy}
+                        onClick={() => {
+                          const opening = !translating;
+                          translateMenu(opening);
+                          if (opening)
+                            window.requestAnimationFrame(() =>
+                              translateRef.current
+                                ?.querySelector<HTMLButtonElement>(
+                                  '[role="menuitem"]:not(:disabled)',
+                                )
+                                ?.focus(),
+                            );
+                        }}
+                      >
+                        <Languages size={15} />
+                        Translate
+                        <ChevronDown size={13} />
+                      </button>
+                      {translating && (
+                        <div
+                          className="studio-translate-menu"
+                          role="menu"
+                          aria-label="Translate to"
+                        >
+                          {translateLanguages.map((language) => (
+                            <button
+                              key={language}
+                              type="button"
+                              role="menuitem"
+                              disabled={!!busy}
+                              onClick={() => {
+                                translateMenu(false);
+                                translateReturn.current = true;
+                                void build(false, {
+                                  text: `Translate every visible label, button, placeholder and message to ${language}; keep the code, ids, data keys and behaviour unchanged.`,
+                                  nexus: true,
+                                  label: `Translating to ${language}`,
+                                });
+                              }}
+                            >
+                              {language}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <small>
+                    Revisions send this app, the names and structure of any
+                    attached data, and your change request to{" "}
+                    {config.provider === "nexus" ? "Nexus Auto" : active}.
+                  </small>
+                </>
+              )}
+            </div>
+          )}
         </>
       )}
       {modal === "scope" && (
@@ -1893,7 +2135,7 @@ export function Studio({
           provider={active}
           canRepair={!layout && !stock && !needsKey}
           onBack={() => test(undefined)}
-          launch={launch}
+          launch={finishLaunch}
         />
       )}
       {modal === "publish" && draft && (
@@ -1905,9 +2147,18 @@ export function Studio({
               context={context}
               selection={launchSelection}
               deadline={+new Date(deadline)}
+              initial={access.plan ?? undefined}
               onChange={editAccess}
             />
           )}
+          {noAccessLeft &&
+            access.plan !== null &&
+            (!access.valid || access.plan.assignments.length === 0) && (
+              <p className="studio-warning">
+                Nobody from last time still has access. Choose people before
+                launching.
+              </p>
+            )}
           {hasData && access.plan && location.hostname !== "demo.untl.fyi" && (
             <>
               <div
@@ -1981,9 +2232,9 @@ export function Studio({
           ) : context.runtime === "aws" ? (
             <div className="studio-warning studio-reach">
               <strong>Public link on the internet.</strong> Anyone who gets the
-              link can open this app without signing in, read the attached
-              fields and change its shared state until access ends. Do not
-              attach personal, customer or secret data.
+              link can open this app without signing in, see the attached data
+              and change the saved answers until access ends. Do not attach
+              personal, customer or secret data.
               {hasData && (
                 <label className="public-consent">
                   <input
@@ -1998,16 +2249,15 @@ export function Studio({
             </div>
           ) : (
             <p>
-              Private preview link. It works only for people who can reach this
-              server. They can read the attached snapshot and edit the shared
-              app state.
+              Private link. It works for people who can reach this server. They
+              can see the data you attached and change the saved answers.
             </p>
           )}
           <p>
-            Closing the app, or reaching the end time, revokes access and keeps
-            the final state here. Data a guest already saw cannot be recalled.
+            Closing the app, or reaching the end time, stops the link and keeps
+            the final answers here. Data a guest already saw cannot be recalled.
             {hasServer(draft) &&
-              " The server action runs on the host for every guest action and decides what is saved."}
+              " The app's server action runs on the host for every guest action and decides what is saved."}
           </p>
           <div className="studio-summary">
             {launchSelection.length
@@ -2035,8 +2285,8 @@ export function Studio({
             </p>
           ) : null}
           <p>
-            Preview edits are discarded. Use only data you can share and code
-            you trust.
+            Changes made in the preview are not saved. Use only data you can
+            share and apps you trust.
           </p>
           {alert}
           <div className="studio-footer">
@@ -2099,13 +2349,16 @@ export function Studio({
               select(scope);
               pick(scope);
               setOutdated(false);
-              start({
-                title: "Stock count",
-                html: stockHtml(spec),
-                server: stockServer,
-                model: "Stock count",
-                tokens: 0,
-              });
+              start(
+                {
+                  title: "Stock count",
+                  html: stockHtml(spec),
+                  server: stockServer,
+                  model: "Stock count",
+                  tokens: 0,
+                },
+                "Stock count",
+              );
             }}
           />
         </Modal>
@@ -2129,13 +2382,16 @@ export function Studio({
               write("");
               setCode("");
               setServerCode("");
-              start({
-                title: spec.title,
-                html: packSpec(spec),
-                server: reviewAction(spec),
-                model: "Imported layout",
-                tokens: 0,
-              });
+              start(
+                {
+                  title: spec.title,
+                  html: packSpec(spec),
+                  server: reviewAction(spec),
+                  model: "Imported layout",
+                  tokens: 0,
+                },
+                "Imported layout",
+              );
             }}
           />
         </Modal>
@@ -2240,16 +2496,19 @@ export function Studio({
                           serverCode.trim() ? serverCode : input.server,
                         );
                   acceptSnapshot(preview(context, selection), selection);
-                  start({
-                    title: input.title.slice(0, 100),
-                    html: input.html.trim(),
-                    server,
-                    ...(draft?.agentDraftId
-                      ? { agentDraftId: draft.agentDraftId }
-                      : {}),
-                    model: "Local skill",
-                    tokens: 0,
-                  });
+                  start(
+                    {
+                      title: input.title.slice(0, 100),
+                      html: input.html.trim(),
+                      server,
+                      ...(draft?.agentDraftId && !code.trim().startsWith("{")
+                        ? { agentDraftId: draft.agentDraftId }
+                        : {}),
+                      model: "Local skill",
+                      tokens: 0,
+                    },
+                    "Local skill",
+                  );
                 } catch (e) {
                   fail((e as Error).message);
                 }
@@ -2311,6 +2570,7 @@ type RunProps = {
   nexusEnabled?: boolean;
   onAddKey?: () => void;
   reuse?: (app: AppRun) => void;
+  again?: (app: AppRun) => void;
   onUse?: (id: string, again?: boolean) => void;
 };
 export function CustomApp({
@@ -2323,6 +2583,7 @@ export function CustomApp({
   nexusEnabled = false,
   onAddKey,
   reuse,
+  again,
   onUse,
 }: RunProps) {
   const [sheets, showSheets] = useState(false),
@@ -2656,17 +2917,23 @@ export function CustomApp({
           </span>
         )}
         <span role="status">
-          {message ||
-            (app.accessPlan
-              ? "Assigned access"
-              : app.version + (app.version === 1 ? " save" : " saves"))}
+          {newer && !finished
+            ? "New version ready"
+            : message ||
+              (app.accessPlan
+                ? "Assigned access"
+                : app.version === 0
+                  ? finished
+                    ? "No saves"
+                    : "No saves yet"
+                  : app.version + (app.version === 1 ? " save" : " saves"))}
         </span>
       </div>
       {!guest && !finished && !app.accessPlan && (
         <p className={external ? "studio-warning studio-reach" : "studio-note"}>
           {external
-            ? "Public link. Anyone who has it can open this app on the internet without signing in, and change its shared state until access ends."
-            : "Private preview link. It works only for people who can reach this server."}
+            ? "Public link. Anyone who has it can open this app on the internet without signing in, and change the saved answers until access ends."
+            : "Private link. It works for people who can reach this server."}
           {serverApp &&
             " Guest actions go through the server action, which decides what is saved."}
         </p>
@@ -2678,9 +2945,11 @@ export function CustomApp({
       )}
       {newer && !finished && (
         <p role="status" className="studio-warning">
-          Another viewer saved changes. Reloading will replace your local edits.{" "}
+          {guest
+            ? "Another viewer saved changes. Reloading will replace your local edits."
+            : "A newer version is ready. Reload to see the latest answers. Reloading replaces anything you typed here but did not save."}{" "}
           <button className="u-link" onClick={load}>
-            Reload app
+            {guest ? "Reload app" : "Show latest"}
           </button>
         </p>
       )}
@@ -2826,7 +3095,10 @@ export function CustomApp({
                 {app.questions && app.questions.length > 0 && (
                   <div className="studio-ask-answers">
                     {app.questions.map((item, i) => (
-                      <div className="studio-summary-text" key={item.at + "-" + i}>
+                      <div
+                        className="studio-summary-text"
+                        key={item.at + "-" + i}
+                      >
                         <strong>{item.question}</strong>
                         <p>{item.answer}</p>
                         {item.capped && (
@@ -2906,6 +3178,12 @@ export function CustomApp({
               <button className="studio-tool" onClick={() => showSheets(true)}>
                 <ExternalLink />
                 Send to Sheets
+              </button>
+            )}
+            {finished && (
+              <button className="studio-tool" onClick={() => again?.(app)}>
+                <RefreshCw />
+                Run again
               </button>
             )}
             <button className="studio-tool" onClick={() => reuse?.(app)}>
