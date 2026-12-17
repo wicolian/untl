@@ -1697,6 +1697,8 @@ export function Studio({
               className="studio-title"
               maxLength={100}
               aria-label="App name"
+              title="Click to edit the app name"
+              placeholder="App name"
               value={shown.title}
               readOnly={viewingOlder}
               onChange={(e) => {
@@ -2880,9 +2882,13 @@ export function CustomApp({
         )}
         <span role="status">
           {message ||
-            (app.accessPlan
-              ? "Assigned access"
-              : app.version + (app.version === 1 ? " save" : " saves"))}
+            (newer && !finished
+              ? guest
+                ? "New version available"
+                : "New saves to load"
+              : app.accessPlan
+                ? "Assigned access"
+                : app.version + (app.version === 1 ? " save" : " saves"))}
         </span>
       </div>
       {!guest && !finished && !app.accessPlan && (
