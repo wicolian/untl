@@ -229,7 +229,7 @@ export default function StandinCompare({
               </dd>
             </div>
             <div>
-              <dt>Model calls</dt>
+              <dt>Model calls recorded</dt>
               <dd>
                 {c.modelCalls} {c.modelCalls === 1 ? "call" : "calls"}
                 <small>
@@ -289,7 +289,9 @@ export default function StandinCompare({
           </dl>
           <details className="si-api">
             <summary>
-              Runs behind these counts ({data.rows.length})
+              {data.rows.length < c.runs
+                ? `Latest ${data.rows.length} of ${c.runs} runs`
+                : `Runs behind these counts (${c.runs})`}
             </summary>
             {data.rows.map((r) => (
               <div className="si-entry" key={r.eventId}>
