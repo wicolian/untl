@@ -1,6 +1,6 @@
 # Generator evaluation: generator-round3-v5-new-normal-1
 
-Re-scored from the saved HTML of docs/eval/generator-round3-new-normal-1.json without generating again, using checker version 5 (version 5: input type before label, prefilled dates left alone, and one form fill and submit after the first click). Method: 36 prompts through a local Untl server with Nexus Auto, 2 generations at a time, each launched and opened at 390x844 wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.
+Re-scored from the saved HTML of docs/eval/generator-round3-new-normal-1.json without generating again, using checker version 5 (input type before label, prefilled dates left alone, and one form fill and submit after the first click). No generation ran; prompt text, times, tokens and costs below are from the original run. Each app was launched on a local server and opened at 390x844 wide with agent-browser. Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.
 
 Checks (version 5):
 - `jsError`: No uncaught JavaScript error in the app frame or host page while loading, using the main action or reloading.

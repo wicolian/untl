@@ -256,6 +256,7 @@ function parseArgs(argv) {
     rescore: "",
     legacyV4: false,
   };
+  let outGiven = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -266,7 +267,10 @@ function parseArgs(argv) {
     if (a === "--base") opts.base = next().replace(/\/+$/, "");
     else if (a === "--hosted-base") opts.hostedBase = next().replace(/\/+$/, "");
     else if (a === "--mode") opts.mode = next();
-    else if (a === "--out") opts.out = next();
+    else if (a === "--out") {
+      opts.out = next();
+      outGiven = true;
+    }
     else if (a === "--prompts") opts.prompts = next();
     else if (a === "--extra-prompts") opts.extraPrompts = next();
     else if (a === "--only") opts.only = next();
@@ -285,7 +289,10 @@ function parseArgs(argv) {
       process.exit(0);
     } else throw new Error(`Unknown option ${a}`);
   }
-  if (opts.rescore) return opts;
+  if (opts.rescore) {
+    if (!outGiven) throw new Error("--rescore needs --out with a new file path");
+    return opts;
+  }
   if (opts.mode !== "normal" && opts.mode !== "hosted") {
     throw new Error("--mode must be normal or hosted");
   }
@@ -607,6 +614,7 @@ const INSPECT_EXPR = `(() => {
   const inputs = [...document.querySelectorAll("input, textarea, select")].map((el, i) => ({
     i, id: el.id || "", tag: el.tagName.toLowerCase(), type: (el.getAttribute("type") || "").toLowerCase(),
     name: el.getAttribute("name") || "", label: el.getAttribute("aria-label") || "",
+    labelText: ((el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].textContent) || el.getAttribute("placeholder") || el.getAttribute("name") || "") + "").replace(/\s+/g, " ").trim(),
     value: el.value || "", checked: !!el.checked, disabled: !!el.disabled, visible: vis(el),
     required: !!el.required, min: el.getAttribute("min") || "", max: el.getAttribute("max") || "",
   }));
@@ -792,28 +800,74 @@ function fillableInputs(inspect) {
   );
 }
 const DATE_TYPES = ["date", "time", "datetime-local", "month", "week"];
-const SEGMENTED = /^(month|day|year|hours?|minutes?|am\/pm)\s+\1$/i;
+const SEGMENT_TOKENS = /^(month|day|year|week|hours?|minutes?|am\/pm)$/i;
+const SEGMENTED = /^(month|day|year|week|hours?|minutes?|am\/pm)\s+\1$/i;
 const SEGMENTED_V4 = /^(month|day|year|hours|minutes|am\/pm)\b/i;
 
 async function fillFields(cdp, frameSession, session, inspect, { legacy = false, onlyEmpty = false, notes = [] } = {}) {
   let touched = 0;
+  // Version 4 took its control list before filling date inputs; keep that for
+  // the legacy comparison.
+  let snap = legacy ? agentJson(session, ["snapshot", "-i"]) : null;
   const dateFill = await cdp.eval(frameSession, dateFillExpr());
   touched += dateFill.touched;
   notes.push(...dateFill.notes);
-  const snap = agentJson(session, ["snapshot", "-i"]);
+  if (!snap) snap = agentJson(session, ["snapshot", "-i"]);
   const controls = parseSnapshot(snap.data.snapshot || "");
-  const segmented = legacy ? SEGMENTED_V4 : SEGMENTED;
   const inputs = fillableInputs(inspect);
+  // A date or time input exposes spinbuttons for its segments. Labeled ones
+  // show duplicated names ("Month Month"); unlabeled ones show single tokens
+  // ("Month"). Count the segments from the DOM inputs and only treat that many
+  // spinbuttons as segments, so a real number field named Minutes stays a field.
+  const SEGMENT_COUNT = { date: 3, time: 3, "datetime-local": 6, month: 2, week: 2 };
+  const dateSegments = ((inspect && inspect.inputs) || [])
+    .filter((el) => el.visible && !el.disabled && el.tag === "input" && SEGMENT_COUNT[el.type])
+    .reduce((n, el) => n + SEGMENT_COUNT[el.type], 0);
+  const labelTexts = inputs.map((el) => norm(el.labelText).toLowerCase()).filter(Boolean);
+  const looksReal = (name) => {
+    const n = norm(name).toLowerCase();
+    return labelTexts.some((t) => n === t || (t.length >= 3 && (n.startsWith(t) || t.startsWith(n))));
+  };
+  const segmentSet = new Set();
+  if (!legacy) {
+    const dup = controls.filter((c) => SEGMENTED.test(c.name));
+    dup.forEach((c) => segmentSet.add(c));
+    let remaining = Math.max(0, dateSegments - dup.length);
+    for (const c of controls) {
+      if (remaining <= 0) break;
+      if (segmentSet.has(c) || c.role !== "spinbutton" || !SEGMENT_TOKENS.test(c.name.trim())) continue;
+      if (looksReal(c.name)) continue;
+      segmentSet.add(c);
+      remaining--;
+    }
+  }
+  const isSegment = (c) => (legacy ? SEGMENTED_V4.test(c.name) : segmentSet.has(c));
+  const active = controls.filter(
+    (c) =>
+      ["textbox", "spinbutton"].includes(c.role) &&
+      !c.disabled &&
+      !isSegment(c) &&
+      !/search|filter/i.test(c.name),
+  );
+  const matched = new Map();
+  const used = new Set();
+  if (!legacy) {
+    for (const c of active) {
+      const key = norm(c.name).toLowerCase();
+      const i = inputs.findIndex((el, idx) => !used.has(idx) && key && norm(el.labelText).toLowerCase() === key);
+      if (i >= 0) {
+        used.add(i);
+        matched.set(c, inputs[i]);
+      }
+    }
+    const restC = active.filter((c) => !matched.has(c));
+    const restI = inputs.filter((_, i) => !used.has(i));
+    if (restC.length === restI.length) restC.forEach((c, k) => matched.set(c, restI[k]));
+  }
   let filled = 0;
-  let inputIndex = 0;
-  for (const c of controls) {
-    if (!["textbox", "searchbox", "spinbutton"].includes(c.role) || c.disabled) continue;
-    if (segmented.test(c.name)) continue;
-    if (c.role === "searchbox") continue;
-    const input = legacy ? null : inputs[inputIndex];
-    inputIndex++;
-    if (/search|filter/i.test(c.name)) continue;
+  for (const c of active) {
     if (filled >= 24) break;
+    const input = legacy ? null : matched.get(c) || null;
     // Date and time inputs are filled by dateFillExpr; never type into their
     // segments, and leave prefilled ones alone.
     if (!legacy && input && DATE_TYPES.includes(input.type)) continue;
@@ -1122,40 +1176,76 @@ export async function checkApp(opts, result, app, cdpUrl) {
     let openedForm = false;
     if (!isSaved() && !opts.legacyV4 && button) {
       const freshInspect = await cdp.eval(frameSession, INSPECT_EXPR);
+      const all = freshInspect.inputs || [];
+      const emptyRequired = all.some(
+        (el) =>
+          el.visible &&
+          !el.disabled &&
+          el.required &&
+          (el.tag === "select"
+            ? el.value === ""
+            : el.type === "checkbox"
+              ? !el.checked
+              : el.type === "radio"
+                ? !all.some((x) => x.name === el.name && x.checked)
+                : String(el.value || "") === ""),
+      );
       const beforeFields = fillableInputs(actionInspect);
       const afterFields = fillableInputs(freshInspect);
-      const emptyRequired = afterFields.some((el) => el.required && String(el.value || "") === "");
       const newEmpty =
         afterFields.length > beforeFields.length &&
         afterFields.some((el) => String(el.value || "") === "");
       if (emptyRequired || newEmpty) {
+        const markIdx = [
+          ...new Set([
+            ...afterFields.filter((el) => String(el.value || "") === "").map((el) => el.i),
+            ...all
+              .filter(
+                (el) =>
+                  el.visible &&
+                  !el.disabled &&
+                  el.required &&
+                  (el.tag === "select" ? el.value === "" : el.type === "checkbox" ? !el.checked : String(el.value || "") === ""),
+              )
+              .map((el) => el.i),
+          ]),
+        ];
+        await cdp.eval(
+          frameSession,
+          `(() => { const els = [...document.querySelectorAll("input, textarea, select")]; for (const i of ${JSON.stringify(markIdx)}) { if (els[i]) els[i].setAttribute("data-untl-form", "1"); } return true; })()`,
+        );
         const formFill = await fillFields(cdp, frameSession, session, freshInspect, {
           onlyEmpty: true,
           notes,
         });
         touched += formFill.touched;
-        const freshControls = parseSnapshot(agentJson(session, ["snapshot", "-i"]).data.snapshot || "");
-        const key = (c) => `${c.role}:${c.name}`;
-        const beforeCounts = new Map();
-        for (const c of preClickControls || []) beforeCounts.set(key(c), (beforeCounts.get(key(c)) || 0) + 1);
-        const seen = new Map();
-        const newButtons = [];
-        for (const c of freshControls) {
-          if (c.role !== "button" || c.disabled) continue;
-          const n = (seen.get(key(c)) || 0) + 1;
-          seen.set(key(c), n);
-          if (n > (beforeCounts.get(key(c)) || 0) && c.name.trim() && !SECONDARY.test(c.name)) newButtons.push(c);
-        }
-        const submit =
-          newButtons.find((c) => PRIMARY.test(c.name)) ||
-          newButtons[newButtons.length - 1] ||
-          null;
-        if (formFill.filled > 0 && submit) {
-          notes.push(`form: filled ${formFill.filled} field(s), clicked "${submit.name || submit.role}"`);
-          if (click(submit)) {
-            openedForm = true;
-            await waitForSave(5000);
-          }
+        const submitName = await cdp.eval(
+          frameSession,
+          `(() => {
+            const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+            const P = new RegExp(${JSON.stringify(PRIMARY.source)}, "i");
+            const S = new RegExp(${JSON.stringify(SECONDARY.source)}, "i");
+            const marked = [...document.querySelectorAll("[data-untl-form]")];
+            const clear = () => marked.forEach((m) => m.removeAttribute("data-untl-form"));
+            if (!marked.length) return "";
+            const name = (b) => ((b.getAttribute("aria-label") || b.textContent || "") + "").replace(/\s+/g, " ").trim();
+            let node = marked[0].parentElement;
+            while (node && node !== document.documentElement) {
+              const btns = [...node.querySelectorAll("button")].filter((b) => vis(b) && !b.disabled);
+              const pick = btns.find((b) => P.test(name(b)) && !S.test(name(b))) || btns.find((b) => name(b) && !S.test(name(b)));
+              if (pick) { const n = name(pick); pick.click(); clear(); return n; }
+              node = node.parentElement;
+            }
+            clear();
+            return "";
+          })()`,
+        );
+        if (formFill.touched > 0 && submitName) {
+          clickedName = clickedName ? `${clickedName}, "${submitName}"` : submitName;
+          touched++;
+          notes.push(`form: filled ${formFill.touched} field(s), clicked "${submitName}"`);
+          openedForm = true;
+          await waitForSave(5000);
         }
       }
     }
@@ -1549,12 +1639,15 @@ function renderMarkdown(doc) {
     doc.method.mode === "hosted"
       ? `Hosted mode: generation used a local server started with UNTL_GUEST_ORIGIN=https://run.untl.fyi at ${doc.method.hostedBase} so the hosted instructions applied; apps were launched and checked on the normal local server (${doc.method.base}); replies with a server action ran through the repository local sandbox (runtime/sandbox.js and rehearse.js) behind the page's untl.run calls. Nothing was launched to AWS and run.untl.fyi was never called.`
       : "Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.";
-  const rescoreLine = doc.method.rescoredFrom
-    ? `Re-scored from the saved HTML of ${doc.method.rescoredFrom} without generating again, using checker version ${doc.checksVersion}${doc.method.checker === "v4" ? " (the version 4 rules kept for comparison)" : " (version 5: input type before label, prefilled dates left alone, and one form fill and submit after the first click)"}. `
-    : "";
-  lines.push(
-    `${rescoreLine}Method: ${doc.prompts.length} prompts through a local Untl server with Nexus Auto, ${doc.method.concurrency} generations at a time, each launched and opened at ${doc.method.viewport} wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. ${modeLine}`,
-  );
+  if (doc.method.rescoredFrom) {
+    lines.push(
+      `Re-scored from the saved HTML of ${doc.method.rescoredFrom} without generating again, using checker version ${doc.checksVersion}${doc.method.checker === "v4" ? " (the version 4 rules kept for comparison)" : " (input type before label, prefilled dates left alone, and one form fill and submit after the first click)"}. No generation ran; prompt text, times, tokens and costs below are from the original run. Each app was launched on a local server and opened at ${doc.method.viewport} wide with agent-browser. ${modeLine}`,
+    );
+  } else {
+    lines.push(
+      `Method: ${doc.prompts.length} prompts through a local Untl server with Nexus Auto, ${doc.method.concurrency} generations at a time, each launched and opened at ${doc.method.viewport} wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. ${modeLine}`,
+    );
+  }
   lines.push("");
   lines.push(
     doc.method.rescoredFrom
@@ -1675,6 +1768,13 @@ async function rescoreOne(opts, result, launched, hosted) {
 
 async function runRescore(opts, input, runner) {
   if (!Array.isArray(input.results)) throw new Error("Rescore file has no results");
+  const outName = opts.out.split("/").pop();
+  if (/^generator-round3-(old|new)-(normal|hosted)-\d$/.test(outName)) {
+    throw new Error("Refusing to overwrite published round three results; choose a new --out path");
+  }
+  if (opts.legacyV4 && /-v5-/.test(outName)) {
+    throw new Error("Refusing to write legacy version 4 results into a version 5 file");
+  }
   await checkServer(opts.base);
   const cookie = await signup(opts.base);
   const { data: context } = await api(opts.base, "/api/context", { cookie });
@@ -1685,7 +1785,7 @@ async function runRescore(opts, input, runner) {
   const version = opts.legacyV4 ? LEGACY_CHECKS_VERSION : CHECKS_VERSION;
   const checker = opts.legacyV4 ? "v4" : "v5";
   let doc = null;
-  if (existsSync(opts.out + ".json") && !opts.force) {
+  if (existsSync(opts.out + ".json")) {
     try {
       doc = JSON.parse(readFileSync(opts.out + ".json", "utf8"));
     } catch {

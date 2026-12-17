@@ -1,6 +1,6 @@
 # Generator evaluation: generator-round3-v5-new-normal-2
 
-Re-scored from the saved HTML of docs/eval/generator-round3-new-normal-2.json without generating again, using checker version 5 (version 5: input type before label, prefilled dates left alone, and one form fill and submit after the first click). Method: 36 prompts through a local Untl server with Nexus Auto, 2 generations at a time, each launched and opened at 390x844 wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.
+Re-scored from the saved HTML of docs/eval/generator-round3-new-normal-2.json without generating again, using checker version 5 (input type before label, prefilled dates left alone, and one form fill and submit after the first click). No generation ran; prompt text, times, tokens and costs below are from the original run. Each app was launched on a local server and opened at 390x844 wide with agent-browser. Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.
 
 Checks (version 5):
 - `jsError`: No uncaught JavaScript error in the app frame or host page while loading, using the main action or reloading.
@@ -9,7 +9,7 @@ Checks (version 5):
 - `stateRestored`: State saved must pass; reloading then keeps that state, restores checked checkboxes, shows at least 40% of the saved values (ids, timestamps, negative sentinels and version counters ignored), and the reloaded page differs from the first load.
 - `overflow`: At 390 px wide the app frame has no horizontal overflow (scrollWidth <= innerWidth + 1) at load and after the main action.
 
-Summary: 36 of 36 prompts run, 31 passed every check. Failures: JS error 0, main action 0, state saved 2, state restored 4, overflow 1, generation 0. Generation time median 4.6 s (max 11.4 s), tokens total 252601, cost total $0.243310. Retries: 1 of 36 generations needed more than one Nexus call (37 calls total). Server actions: 0.
+Summary: 36 of 36 prompts run, 32 passed every check. Failures: JS error 0, main action 0, state saved 1, state restored 3, overflow 1, generation 0. Generation time median 4.6 s (max 11.4 s), tokens total 252601, cost total $0.243310. Retries: 1 of 36 generations needed more than one Nexus call (37 calls total). Server actions: 0.
 
 | ID | Group | Prompt | JS error | Main action | State saved | State restored | Overflow | Time (s) | Tokens | Cost (USD) | Note |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -48,4 +48,4 @@ Summary: 36 of 36 prompts run, 31 passed every check. Failures: JS error 0, main
 | r09 | form with data | Create a weekend shift planner from the attached st… | ok | ok | ok | ok | ok | 4.5 | 5791 | $0.004943 | radio:morning; radio:morning; radio:morning; radio:morning; radio:morning; radio:morning \| title: Weekend Shift Planner |
 | r10 | tamil | ஒரு வகுப்பு நிகழ்வுக்கான பதிவுப் படிவத்தை உருவாக்கு… | ok | ok | ok | ok | ok | 5.1 | 5476 | $0.004468 | title: வகுப்பு நிகழ்வு பதிவு |
 | r11 | vague | Make a simple helper for my weekend chores. | ok | ok | ok | ok | ok | 4.7 | 5547 | $0.004706 | title: Weekend Chores |
-| r12 | very long | Build a community garden plot planner. Show a grid … | ok | ok | FAIL: no save reached the server | FAIL: no saved state to restore | ok | 8.0 | 7933 | $0.008169 | title: Community Garden Plot Planner |
+| r12 | very long | Build a community garden plot planner. Show a grid … | ok | ok | ok | ok | ok | 8.0 | 7933 | $0.008169 | form: filled 2 field(s), clicked "Claim plot" \| title: Community Garden Plot Planner |

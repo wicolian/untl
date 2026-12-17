@@ -21,10 +21,10 @@
     "extraPromptsFile": "scripts/eval-prompts-round2.json",
     "rescoredFrom": "docs/eval/generator-round3-old-normal-2.json",
     "checker": "v5",
-    "rescoredAt": "2026-12-17T15:27:05.096Z"
+    "rescoredAt": "2026-12-17T15:51:34.022Z"
   },
-  "startedAt": "2026-12-17T15:27:05.096Z",
-  "updatedAt": "2026-12-17T15:29:54.138Z",
+  "startedAt": "2026-12-17T15:51:34.023Z",
+  "updatedAt": "2026-12-17T16:08:17.734Z",
   "prompts": [
     {
       "id": "p01",
@@ -297,7 +297,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:12.343Z"
+      "rescoredAt": "2026-12-17T16:05:28.357Z"
     },
     {
       "id": "p02",
@@ -358,7 +358,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:16.584Z"
+      "rescoredAt": "2026-12-17T16:05:32.759Z"
     },
     {
       "id": "p03",
@@ -421,7 +421,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:22.030Z"
+      "rescoredAt": "2026-12-17T16:05:36.495Z"
     },
     {
       "id": "p04",
@@ -484,7 +484,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:26.528Z"
+      "rescoredAt": "2026-12-17T16:05:40.328Z"
     },
     {
       "id": "p05",
@@ -549,7 +549,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:32.294Z"
+      "rescoredAt": "2026-12-17T16:05:44.239Z"
     },
     {
       "id": "p06",
@@ -613,7 +613,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:36.029Z"
+      "rescoredAt": "2026-12-17T16:05:49.339Z"
     },
     {
       "id": "p07",
@@ -674,7 +674,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:40.734Z"
+      "rescoredAt": "2026-12-17T16:05:53.479Z"
     },
     {
       "id": "p08",
@@ -735,7 +735,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:46.845Z"
+      "rescoredAt": "2026-12-17T16:05:59.348Z"
     },
     {
       "id": "p09",
@@ -796,7 +796,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:52.814Z"
+      "rescoredAt": "2026-12-17T16:06:03.601Z"
     },
     {
       "id": "p10",
@@ -857,7 +857,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:27:56.911Z"
+      "rescoredAt": "2026-12-17T16:06:09.331Z"
     },
     {
       "id": "p11",
@@ -921,7 +921,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:00.762Z"
+      "rescoredAt": "2026-12-17T16:06:13.223Z"
     },
     {
       "id": "p12",
@@ -984,7 +984,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:04.929Z"
+      "rescoredAt": "2026-12-17T16:06:17.045Z"
     },
     {
       "id": "p13",
@@ -1045,7 +1045,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:08.740Z"
+      "rescoredAt": "2026-12-17T16:06:20.991Z"
     },
     {
       "id": "p14",
@@ -1108,7 +1108,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:12.642Z"
+      "rescoredAt": "2026-12-17T16:06:25.010Z"
     },
     {
       "id": "p15",
@@ -1169,7 +1169,7 @@
       "pass": false,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:16.458Z"
+      "rescoredAt": "2026-12-17T16:06:28.698Z"
     },
     {
       "id": "p16",
@@ -1230,7 +1230,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:20.513Z"
+      "rescoredAt": "2026-12-17T16:06:32.460Z"
     },
     {
       "id": "p17",
@@ -1293,7 +1293,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:25.860Z"
+      "rescoredAt": "2026-12-17T16:06:38.815Z"
     },
     {
       "id": "p18",
@@ -1354,7 +1354,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:30.573Z"
+      "rescoredAt": "2026-12-17T16:06:43.416Z"
     },
     {
       "id": "p19",
@@ -1417,7 +1417,7 @@
       "pass": false,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:36.017Z"
+      "rescoredAt": "2026-12-17T16:06:49.177Z"
     },
     {
       "id": "p20",
@@ -1480,7 +1480,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:40.408Z"
+      "rescoredAt": "2026-12-17T16:06:55.140Z"
     },
     {
       "id": "p21",
@@ -1518,7 +1518,7 @@
       "checks": {
         "stateSaved": {
           "ok": true,
-          "detail": "version 2 -> 3"
+          "detail": "version 1 -> 3"
         },
         "mainAction": {
           "ok": true,
@@ -1540,13 +1540,13 @@
       "notes": [
         "select:owner=Alex",
         "select:priority=high",
-        "select:select=xmxrps8c6nl3kj",
+        "select:select=xmxrr5g35aatji",
         "checkbox:Mark \"Create accounts and tools access\" done"
       ],
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:44.271Z"
+      "rescoredAt": "2026-12-17T16:07:00.829Z"
     },
     {
       "id": "p22",
@@ -1607,7 +1607,7 @@
       "pass": false,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:50.218Z"
+      "rescoredAt": "2026-12-17T16:07:06.334Z"
     },
     {
       "id": "p23",
@@ -1671,7 +1671,7 @@
       "pass": false,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:54.223Z"
+      "rescoredAt": "2026-12-17T16:07:12.499Z"
     },
     {
       "id": "p24",
@@ -1734,7 +1734,7 @@
       "pass": false,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:28:58.406Z"
+      "rescoredAt": "2026-12-17T16:07:16.563Z"
     },
     {
       "id": "r01",
@@ -1797,7 +1797,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:02.547Z"
+      "rescoredAt": "2026-12-17T16:07:20.266Z"
     },
     {
       "id": "r02",
@@ -1858,7 +1858,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:06.421Z"
+      "rescoredAt": "2026-12-17T16:07:24.228Z"
     },
     {
       "id": "r03",
@@ -1922,7 +1922,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:10.991Z"
+      "rescoredAt": "2026-12-17T16:07:29.054Z"
     },
     {
       "id": "r04",
@@ -1983,7 +1983,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:15.583Z"
+      "rescoredAt": "2026-12-17T16:07:35.011Z"
     },
     {
       "id": "r05",
@@ -2044,7 +2044,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:19.969Z"
+      "rescoredAt": "2026-12-17T16:07:39.228Z"
     },
     {
       "id": "r06",
@@ -2109,7 +2109,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:24.082Z"
+      "rescoredAt": "2026-12-17T16:07:43.145Z"
     },
     {
       "id": "r07",
@@ -2170,7 +2170,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:28.648Z"
+      "rescoredAt": "2026-12-17T16:07:49.858Z"
     },
     {
       "id": "r08",
@@ -2231,7 +2231,7 @@
       "pass": false,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:32.854Z"
+      "rescoredAt": "2026-12-17T16:07:55.869Z"
     },
     {
       "id": "r09",
@@ -2292,7 +2292,7 @@
       "pass": false,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:42.103Z"
+      "rescoredAt": "2026-12-17T16:08:06.538Z"
     },
     {
       "id": "r10",
@@ -2353,7 +2353,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:45.808Z"
+      "rescoredAt": "2026-12-17T16:08:10.169Z"
     },
     {
       "id": "r11",
@@ -2416,7 +2416,7 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:49.657Z"
+      "rescoredAt": "2026-12-17T16:08:13.655Z"
     },
     {
       "id": "r12",
@@ -2477,8 +2477,8 @@
       "pass": true,
       "error": null,
       "checkerVersion": 5,
-      "rescoredAt": "2026-12-17T15:29:53.995Z"
+      "rescoredAt": "2026-12-17T16:08:17.701Z"
     }
   ],
-  "finishedAt": "2026-12-17T15:29:54.138Z"
+  "finishedAt": "2026-12-17T16:08:17.734Z"
 }

@@ -1,6 +1,6 @@
 # Generator evaluation: generator-round3-v5-old-normal-2
 
-Re-scored from the saved HTML of docs/eval/generator-round3-old-normal-2.json without generating again, using checker version 5 (version 5: input type before label, prefilled dates left alone, and one form fill and submit after the first click). Method: 36 prompts through a local Untl server with Nexus Auto, 2 generations at a time, each launched and opened at 390x844 wide with agent-browser. Fresh workspace account per run, 7 day access deadline, no attached data except prompts marked with a dataset. Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.
+Re-scored from the saved HTML of docs/eval/generator-round3-old-normal-2.json without generating again, using checker version 5 (input type before label, prefilled dates left alone, and one form fill and submit after the first click). No generation ran; prompt text, times, tokens and costs below are from the original run. Each app was launched on a local server and opened at 390x844 wide with agent-browser. Normal mode: no UNTL_GUEST_ORIGIN on the server, so no server action extension was used.
 
 Checks (version 5):
 - `jsError`: No uncaught JavaScript error in the app frame or host page while loading, using the main action or reloading.
@@ -33,7 +33,7 @@ Summary: 36 of 36 prompts run, 29 passed every check. Failures: JS error 0, main
 | p18 | form with data | Create a stock count form using the attached items.… | ok | ok | ok | ok | ok | 6.1 | 7286 | $0.007259 | title: Stock Count |
 | p19 | tamil | ஒரு அலுவலக மதிய உணவுக்கான வாக்கெடுப்பை உருவாக்குங்க… | ok | ok | FAIL: no save reached the server | FAIL: no saved state to restore | ok | 5.6 | 5787 | $0.005047 | radio:சோறு + சாம்பார் \| title: அலுவலக மதிய உணவு வாக்கெடுப்பு |
 | p20 | tamil | இன்றைய வேலைகளுக்கான சரிபார்ப்பு பட்டியலை உருவாக்குங… | ok | ok | ok | ok | ok | 3.4 | 6457 | $0.006018 | checkbox:காலைக் கூட்டத்திற்கான குறிப்புகளைத் தயார் செய் \| title: இன்றைய வேலைப் பட்டியல் |
-| p21 | vague | Make something useful for a small team. | ok | ok | ok | ok | ok | 6.3 | 10202 | $0.011770 | select:owner=Alex; select:priority=high; select:select=xmxrps8c6nl3kj; checkbox:Mark "Create accounts and tools access"… |
+| p21 | vague | Make something useful for a small team. | ok | ok | ok | ok | ok | 6.3 | 10202 | $0.011770 | select:owner=Alex; select:priority=high; select:select=xmxrr5g35aatji; checkbox:Mark "Create accounts and tools access"… |
 | p22 | vague | A little tool for my shop. | ok | ok | FAIL: no save reached the server | FAIL: no saved state to restore | ok | 8.0 | 9045 | $0.010036 | title: Shop Counter |
 | p23 | very long | Build a workshop registration manager for a communi… | ok | ok | ok | ok | FAIL: after action: scrollWidth 453 > 368 | 5.9 | 9686 | $0.010712 | select:session=afternoon; checkbox:veg \| title: Coding Day — Workshop Registration |
 | p24 | very long | Build a personal reading tracker. People add a book… | ok | ok | ok | FAIL: reloaded page looks like the first load | ok | 9.6 | 9072 | $0.009944 | select:status=reading \| title: Reading Tracker |

@@ -68,7 +68,7 @@ A first start was stopped after a few apps because the local test servers ran fr
 
 ### Re-scoring with checker version 5 (17 Dec 2026)
 
-The checker was corrected after we saw the round three results, so the version 5 numbers below are shown next to the published version 4 numbers, never in place of them. Three causes were confirmed on the saved HTML: the checker overwrote date segments with `5` (and skipped a real field named Minutes), it filled a Tamil email field with plain text because it trusted the label over the input type, and it stopped when the first primary click only opened a form with required fields. Version 5 uses the input type first (email, tel, url, number with min and max, date), leaves prefilled date inputs alone, and fills and submits once when the first click opens a form with empty required fields. The check definitions did not change.
+The checker was corrected after we saw the round three results, so the version 5 numbers below are shown next to the published version 4 numbers, never in place of them. Three causes were confirmed on the saved HTML: the checker overwrote date segments with `5` (and skipped a real field named Minutes), it filled a Tamil email field with plain text because it trusted the label over the input type, and it stopped when the first primary click only opened a form with required fields. Version 5 uses the input type first (email, tel, url, number with min and max, date), leaves prefilled date and time inputs alone (including unlabeled segments), and fills and submits once when the first click opens a form with empty required fields. The check definitions did not change.
 
 We added `--rescore FILE` to `scripts/eval-generator.mjs`: it launches the saved HTML from a finished run on a local server and checks it without generating again. `--legacy-v4` keeps the old version 4 behaviour for comparison. All eight round three files were re-scored both ways; the version 4 control matched the published version 4 results on all eight files.
 
@@ -77,14 +77,14 @@ We added `--rescore FILE` to `scripts/eval-generator.mjs`: it launches the saved
 | Old normal, run 1 | 26 | 29 |
 | Old normal, run 2 | 26 | 29 |
 | New normal, run 1 | 28 | 31 |
-| New normal, run 2 | 29 | 31 |
+| New normal, run 2 | 29 | 32 |
 | Old hosted, run 1 | 26 | 28 |
 | Old hosted, run 2 | 25 | 28 |
 | New hosted, run 1 | 30 | 33 |
 | New hosted, run 2 | 28 | 31 |
-| All 288 | 218 (76%) | 240 (83%) |
+| All 288 | 218 (76%) | 241 (84%) |
 
-Version 5 changed 22 apps from fail to pass and no app from pass to fail. The three hand checks from fail to pass (new normal run 1 r07 reading log, old hosted run 1 r10 Tamil sign-up, new normal run 1 r12 garden planner) and three that pass in both (old normal run 1 p01, p03, p07) saved and restored correctly when filled by hand in a browser. Per-prompt version 5 files are named `generator-round3-v5-*.json` and `.md` next to the version 4 files. The version 4 files are unchanged.
+Version 5 changed 23 apps from fail to pass and no app from pass to fail. The three hand checks from fail to pass (new normal run 1 r07 reading log, old hosted run 1 r10 Tamil sign-up, new normal run 1 r12 garden planner) and three that pass in both (old normal run 1 p01, p03, p07) saved and restored correctly when filled by hand in a browser. Per-prompt version 5 files are named `generator-round3-v5-*.json` and `.md` next to the version 4 files. The version 4 files are unchanged.
 
 ## First-seconds check and automatic fix
 
