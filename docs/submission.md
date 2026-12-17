@@ -28,4 +28,4 @@ Nexus Auto open + closed. By default, every planner, generator, repair and layou
 
 ## AI-assistance disclosure
 
-Most of the application was written with AI coding agents (Codex, Claude and Fireworks Nexus Auto) working under human direction and review; the final receipts, hosted allowance and documentation work was done by a Claude Code agent routed through Nexus Auto. Verification (tests, clippy, web build and browser checks) was run as part of each change. The Nexus usage figures in the README (about 580 calls, 41.95M tokens for Dec 16 to 17, Pro pass meter under 1% used) come from the Fireworks Nexus dashboard and were not estimated.
+Most of the application was written with AI coding agents (Codex, Claude and Fireworks Nexus Auto) working under human direction and review; the final receipts, hosted allowance and documentation work was done by a Claude Code agent routed through Nexus Auto. Verification (tests, clippy, web build and browser checks) was run as part of each change. The token total and the pass meter come from the Fireworks Nexus dashboard; the call count comes from the agent's session logs. None were estimated.
