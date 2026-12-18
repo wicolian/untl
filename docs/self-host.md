@@ -6,7 +6,7 @@ Untl ships as one container image (linux/amd64 and linux/arm64) with two roles:
 
 | Role | What it runs | Network |
 | --- | --- | --- |
-| `server` | The Untl server (Rust), the web app, SQLite storage, guest links | Your users reach it; it reaches the model provider |
+| `server` | The Untl server (Rust), the web app, SQLite storage, guest links, app server functions (QuickJS, one process per call) | Your users reach it; it reaches the model provider |
 | `sandbox` | The app build sandbox (`sandbox/server.mjs`): type check and bundle of generated code | Only the server reaches it; it reaches nothing |
 
 ```
@@ -172,6 +172,7 @@ kubectl -n untl scale deploy/untl --replicas=1
 | `UNTL_SANDBOX_URL` | server | unset (Compose and Helm set it) | Sandbox service base URL |
 | `UNTL_DB` | server | `/data/state.sqlite3` | SQLite file |
 | `UNTL_ADDR`, `UNTL_ALLOW_REMOTE` | server | `0.0.0.0:4317`, `1` | Listen address; `UNTL_ALLOW_REMOTE=1` allows a non-loopback address (the image sets it; a plain binary still refuses) |
+| `UNTL_SANDBOX_CLI`, `UNTL_RUNTIME_CLI` | server | `/app/sandbox/cli.mjs`, `/app/runtime/fnrun.mjs` | Local build runner (used only without `UNTL_SANDBOX_URL`) and the app function runner |
 | `UNTL_SANDBOX_CONCURRENCY` | sandbox | 1 | Builds at a time |
 | `UNTL_SANDBOX_QUEUE` | sandbox | 8 | Builds waiting before a busy reply |
 | `UNTL_SANDBOX_TIMEOUT_MS` | sandbox | 55000 | Deadline per build |
