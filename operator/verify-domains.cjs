@@ -6,11 +6,11 @@
 // now is finished later. Run: node --test verify-domains.cjs
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { finish } = require("./domains.js");
+const { finish, CERTS_PER_SCOPE, CERTS_PER_ACCOUNT } = require("./domains.js");
 
 function fakes() {
   const records = new Map(), domains = new Map(), deleted = [], pendingHosts = new Map();
-  const certs = new Map();
+  const certs = new Map(), spent = new Map();
   const dns = { txt: new Map(), cname: new Map() };
   let busy = 0;
   const aws = {
@@ -34,6 +34,12 @@ function fakes() {
     async deleteMapping(host, id) { deleted.push("mapping:" + id); const d = domains.get(host); d.maps = d.maps.filter((m) => m.id !== id); },
   };
   const store = {
+    async spend(bucket, limit) {
+      const n = spent.get(bucket) || 0;
+      if (n >= limit) return false;
+      spent.set(bucket, n + 1);
+      return true;
+    },
     async get(host) { return records.get(host) || null; },
     async put(host, record) { records.set(host, { ...record }); },
     async drop(host) { records.delete(host); },
@@ -108,6 +114,23 @@ test("an address with an HTTPS setup Untl did not make is refused and never touc
   f.domains.get(own).maps.push({ id: "theirs", api: "api9" });
   await finish({ host: own, removed: true, released: true }, ctx);
   assert.deepEqual(f.domains.get(own).maps, [{ id: "theirs", api: "api9" }]);
+  assert.ok(f.certs.has("arn:cert:" + own), "the kept domain keeps its certificate");
+});
+
+test("new certificates are limited per workspace and for the whole account", async () => {
+  const f = fakes();
+  const proven = (n, scope) => [{ ...site, host: `h${n}.${scope}.example.test`, active: true },
+    { scope, store: f.store, aws: f.aws, apiId: "api1", resolve: f.resolve }];
+  for (let n = 0; n < CERTS_PER_SCOPE; n++) await finish(...proven(n, "ws-a"));
+  assert.equal(f.aws.requested, CERTS_PER_SCOPE);
+  const capped = await finish(...proven(CERTS_PER_SCOPE, "ws-a"));
+  assert.equal(capped.status, "failed");
+  assert.equal(f.aws.requested, CERTS_PER_SCOPE, "the workspace limit stops the request");
+  // Many workspaces together stop at the account limit.
+  for (let w = 0; f.aws.requested < CERTS_PER_ACCOUNT; w++) await finish(...proven(0, "ws-" + w + "x"));
+  const over = await finish(...proven(0, "ws-last"));
+  assert.equal(over.status, "failed");
+  assert.equal(f.aws.requested, CERTS_PER_ACCOUNT);
 });
 
 test("a removal AWS refuses for now stays pending and finishes on the next request", async () => {

@@ -15,13 +15,19 @@
 // refused, and its mappings are never touched.
 
 const { promises: dnsPromises } = require("node:dns");
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
 
 const FAILED = new Set(["FAILED", "VALIDATION_TIMED_OUT", "REVOKED", "EXPIRED", "INACTIVE"]);
 const recordId = (host) => "sitedomain:" + host;
 const pendingId = (scope) => "sitepending:" + scope;
 const TAG = "untl:site";
 const inUse = (error) => error?.name === "ResourceInUseException" || error?.name === "ConflictException";
+// New certificates a day, per workspace and for the whole AWS account, so
+// attach and detach loops cannot use up the account's yearly ACM quota.
+const CERTS_PER_SCOPE = 10;
+const CERTS_PER_ACCOUNT = 50;
+const DAY_MS = 24 * 3600 * 1000;
+const CAPPED = "Untl has reached today's limit for new HTTPS certificates. Select Check again tomorrow.";
 
 function sdk(region = process.env.AWS_REGION || "us-east-1") {
   const acm = require("@aws-sdk/client-acm");
@@ -31,7 +37,9 @@ function sdk(region = process.env.AWS_REGION || "us-east-1") {
   const missing = (error) => error?.name === "NotFoundException" || error?.name === "ResourceNotFoundException";
   return {
     async requestCertificate(host) {
-      const token = createHash("sha256").update(host).digest("hex").slice(0, 32);
+      // A new token per attempt: ACM returns the same certificate for a
+      // token reused within an hour, even one that was deleted meanwhile.
+      const token = createHash("sha256").update(host + ":" + randomBytes(16).toString("hex")).digest("hex").slice(0, 32);
       const out = await certs.send(new acm.RequestCertificateCommand({
         DomainName: host, ValidationMethod: "DNS", IdempotencyToken: token, Tags: [{ Key: TAG, Value: host }],
       }));
@@ -117,6 +125,21 @@ async function found(kind, name, want, resolve = dnsPromises) {
 function dynamoStore(db, TableName, key) {
   const { GetItemCommand, PutItemCommand, DeleteItemCommand, UpdateItemCommand } = require("@aws-sdk/client-dynamodb");
   return {
+    // One more use of a daily allowance, or false when it is used up.
+    async spend(bucket, limit, now) {
+      const day = Math.floor(now / DAY_MS);
+      try {
+        await db.send(new UpdateItemCommand({ TableName, Key: key(`certday:${bucket}:${day}`),
+          UpdateExpression: "SET purgeAt = :ttl ADD n :one",
+          ConditionExpression: "attribute_not_exists(n) OR n < :limit",
+          ExpressionAttributeValues: { ":one": { N: "1" }, ":limit": { N: String(limit) },
+            ":ttl": { N: String(Math.floor(now / 1000) + 2 * 86400) } } }));
+        return true;
+      } catch (error) {
+        if (error?.name === "ConditionalCheckFailedException") return false;
+        throw error;
+      }
+    },
     async get(host) {
       const out = await db.send(new GetItemCommand({ TableName, Key: key(recordId(host)), ConsistentRead: true }));
       const item = out.Item;
@@ -153,14 +176,17 @@ async function takeDown(host, held, { scope, store, aws, apiId }) {
     await store.put(host, { ...held, removing: true });
     await store.pend(scope, host, true);
     const domain = await aws.getDomain(host);
+    let kept = false;
     if (domain && domain.tag === host) {
       for (const mapping of await aws.mappings(host)) {
         if (mapping.api === apiId) await aws.deleteMapping(host, mapping.id);
       }
       if ((await aws.mappings(host)).length === 0) await aws.deleteDomain(host);
-      else console.warn("Untl site domain kept: other mappings", JSON.stringify({ host }));
+      else kept = true;
     }
-    if (held.certArn) await aws.deleteCertificate(held.certArn);
+    // A kept domain still uses its certificate, so the certificate stays too.
+    if (kept) console.warn("Untl site domain kept with its certificate: other mappings", JSON.stringify({ host }));
+    else if (held.certArn) await aws.deleteCertificate(held.certArn);
     await store.drop(host);
     await store.pend(scope, host, false);
     return true;
@@ -215,6 +241,12 @@ async function finish(site, ctx) {
   let certArn = held?.certArn || "";
   let cert = certArn ? await aws.describeCertificate(certArn) : null;
   if (!cert || cert.domain !== host || FAILED.has(cert.status)) {
+    const now = (ctx.clock || Date.now)();
+    if (!(await store.spend("scope:" + scope, CERTS_PER_SCOPE, now)) ||
+        !(await store.spend("account", CERTS_PER_ACCOUNT, now))) {
+      console.warn("Untl site certificate limit", JSON.stringify({ host }));
+      return { ...site, status: "failed", records, message: CAPPED };
+    }
     if (cert && FAILED.has(cert.status)) {
       try { await aws.deleteCertificate(certArn); } catch (error) { if (!inUse(error)) throw error; }
     }
@@ -243,4 +275,4 @@ async function finish(site, ctx) {
   return { ...site, status, records };
 }
 
-module.exports = { finish, sdk, dynamoStore, found };
+module.exports = { finish, sdk, dynamoStore, found, CERTS_PER_SCOPE, CERTS_PER_ACCOUNT };
