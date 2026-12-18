@@ -1352,12 +1352,12 @@ test('a claim made in between does not force the real owner to change DNS', asyn
   assert.equal((await run({ op: 'site', id, host, method: 'verify' })).result.active, true);
 });
 
-test('sign-in email has a daily cap per app and host', async () => {
+test('sign-in email has a daily cap per app and host that only people who may sign in use up', async () => {
   const { run, connect, sent } = siteHarness();
   const { DAILY_SENDS } = require(process.env.RUNTIME_TEST_ROOT + '/site.js');
   await run({ op: 'deploy', app: { ...app, deadline: start + 3 * 86400_000 } });
   const host = 'f.example.org';
-  await connect(id, host, { mode: 'open' });
+  await connect(id, host, { mode: 'domain', domain: 'example.com' });
   const from = (n, email) => {
     const event = http('/api/site/signin/start', { email });
     event.requestContext.domainName = host;
@@ -1365,16 +1365,48 @@ test('sign-in email has a daily cap per app and host', async () => {
     event.headers = { origin: 'https://' + host, 'content-type': 'application/json' };
     return run(event);
   };
+  // Strangers cannot use up the day: their emails send nothing and count for nothing.
+  for (let n = 0; n < DAILY_SENDS + 50; n++) assert.deepEqual(body(await from(n, `x${n}@stranger.test`)), { sent: true });
+  assert.equal(sent.length, 0);
   for (let n = 0; n < DAILY_SENDS; n++) body(await from(n, `p${n}@example.com`));
-  body(await from(9999, 'last@example.com'), 429);
   assert.equal(sent.length, DAILY_SENDS);
+  // At the cap nothing is sent, and the answer is the one everyone gets.
+  assert.deepEqual(body(await from(9999, 'last@example.com')), { sent: true });
+  assert.equal(sent.length, DAILY_SENDS);
+});
+
+test('twenty wrong codes a day stop every code for that email, with the same answer', async () => {
+  const { run, on, connect, sent, advance } = siteHarness();
+  const { DAILY_FAILS, CODE_TRIES } = require(process.env.RUNTIME_TEST_ROOT + '/site.js');
+  await run({ op: 'deploy', app: { ...app, deadline: start + 3 * 86400_000 } });
+  const host = 'h.example.org', email = 'ana@example.com';
+  await connect(id, host, { mode: 'emails', emails: [email] });
+  const wrong = code => String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+  const refused = { error: 'That code is not valid. Check it or ask for a new code.' };
+  let failed = 0;
+  for (let round = 0; failed < DAILY_FAILS; round++) {
+    advance(start + round * 11 * 60 * 1000);
+    body(await on(host, '/api/site/signin/start', { email }));
+    const code = sent.pop().code;
+    for (let i = 0; i < CODE_TRIES && failed < DAILY_FAILS; i++, failed++) {
+      assert.deepEqual(body(await on(host, '/api/site/signin/check', { email, code: wrong(code) }), 400), refused);
+    }
+  }
+  advance(start + 6 * 3600_000);
+  body(await on(host, '/api/site/signin/start', { email }));
+  const right = sent.pop().code;
+  assert.deepEqual(body(await on(host, '/api/site/signin/check', { email, code: right }), 400), refused);
+  // The next day the email signs in again.
+  advance(start + 86400_000 + 60_000);
+  body(await on(host, '/api/site/signin/start', { email }));
+  assert.ok(body(await on(host, '/api/site/signin/check', { email, code: sent.pop().code })).user.id);
 });
 
 test('the start answer takes the same time and status whether or not the email may sign in', async () => {
   const proofs = new Map();
   const store = memoryStore();
-  let ready = true;
-  const mail = async () => {};
+  let ready = true, slow = false;
+  const mail = async () => { if (slow) await new Promise(resolve => setTimeout(resolve, 400)); };
   mail.ready = () => ready;
   const run = createHandler(store, () => start, undefined, async host => proofs.get(host) || null, mail, 60);
   await run({ op: 'deploy', app });
@@ -1393,6 +1425,13 @@ test('the start answer takes the same time and status whether or not the email m
     const began = Date.now();
     assert.deepEqual(body(await ask(email)), { sent: true });
     assert.ok(Date.now() - began >= 55, email);
+  }
+  // A slow sender does not make the answer late: it comes at the fixed time.
+  slow = true;
+  for (const email of ['ana@example.com', 'eve@example.com']) {
+    const began = Date.now();
+    assert.deepEqual(body(await ask(email)), { sent: true });
+    assert.ok(Date.now() - began < 300, email);
   }
   // No sender at all: everyone gets the same refusal.
   ready = false;

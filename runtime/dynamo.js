@@ -999,6 +999,14 @@ function dynamo(TableName) {
         throw error;
       }
     },
+    // How many uses a window has had, without spending one.
+    async siteRateUsed(bucket, windowMs, now) {
+      const window = Math.floor(now / windowMs);
+      const out = await client.send(new GetItemCommand({
+        TableName, Key: key('siterate:' + digest(bucket) + ':' + window), ConsistentRead: true,
+      }));
+      return Number(out.Item?.n?.N || 0);
+    },
   };
 }
 

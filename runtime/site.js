@@ -17,11 +17,16 @@ const TOKEN = /^[0-9a-f]{64}$/;
 const CODE = /^[0-9]{6}$/;
 // Daily sign-in emails per app and per host, on top of the per-IP and
 // per-email limits, so the shared sender cannot be used to flood people.
+// Only emails that may sign in count, so strangers cannot use it up.
 const DAILY_SENDS = 500;
 const DAY_MS = 24 * 3600 * 1000;
-// Every start answer takes at least this long, so whether an email may sign
-// in (and so waits for the sender) cannot be read from the time it takes.
-const START_PAD_MS = 1500;
+// Wrong codes per app and email in a day. After that every code is refused
+// with the same answer as a wrong one, so a listed email cannot be guessed.
+const DAILY_FAILS = 20;
+// Every accepted start answers this long after it arrived, above the slowest
+// store write and send, so whether an email may sign in (and so waits for
+// the sender) cannot be read from the time it takes.
+const START_PAD_MS = 3000;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 function domainName(value) {
@@ -115,38 +120,47 @@ function createSite({ store, clock, mail, pad = START_PAD_MS }) {
   // The answer is the same whether or not the email may sign in, so the page
   // never tells a stranger who is on the list.
   async function start(event, entry, body) {
+    const began = Date.now();
     const email = emailOf(body?.email);
     if (!email) return { status: 400, body: { error: 'Enter a valid email address.' } };
     if (await limited(`start-ip:${entry.host}:${sourceOf(event)}`, 30, 3600_000) ||
-        await limited(`start-mail:${entry.app}:${email}`, 5, CODE_MS) ||
-        await limited(`start-app:${entry.app}`, DAILY_SENDS, DAY_MS) ||
-        await limited(`start-host:${entry.host}`, DAILY_SENDS, DAY_MS)) {
+        await limited(`start-mail:${entry.app}:${email}`, 5, CODE_MS)) {
       return { status: 429, body: { error: 'Too many requests. Wait a few minutes, then try again.' } };
     }
     if (mail.ready && !mail.ready()) {
       return { status: 503, body: { error: 'Sign-in email is not set up for this site yet.' } };
     }
-    const began = Date.now();
-    const result = await send(entry, email);
-    const left = pad - (Date.now() - began);
-    if (left > 0) await new Promise(resolve => setTimeout(resolve, left));
-    return result;
+    const work = send(entry, email).catch(error => {
+      console.warn('Untl site code not sent', JSON.stringify({ host: entry.host, error: error?.name }));
+    });
+    if (pad > 0) {
+      // Answer at the fixed time even if the send is slower than that.
+      const at = began + pad;
+      await Promise.race([work, new Promise(resolve => setTimeout(resolve, Math.max(0, at - Date.now())))]);
+      const left = at - Date.now();
+      if (left > 0) await new Promise(resolve => setTimeout(resolve, left));
+      else console.warn('Untl site start passed its fixed time', JSON.stringify({ host: entry.host }));
+    } else {
+      await work;
+    }
+    return { status: 200, body: { sent: true } };
   }
 
   async function send(entry, email) {
-    if (allows(entry.plan, email)) {
-      const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-      const salt = randomBytes(16).toString('hex');
-      await store.siteCodeSet(entry.app, email, salt, codeHash(entry.app, email, salt, code), clock() + CODE_MS);
-      try {
-        await mail({ host: entry.host, email, code });
-      } catch (error) {
-        // Same answer as for anyone else: a failed send must not tell a
-        // stranger that this email may sign in. The person asks again.
-        console.warn('Untl site code not sent', JSON.stringify({ host: entry.host, error: error?.name }));
-      }
+    if (!allows(entry.plan, email)) return;
+    // The daily caps count only people who may sign in. At the cap nothing
+    // is sent, and the answer is the same as for anyone else.
+    if (await limited(`start-app:${entry.app}`, DAILY_SENDS, DAY_MS) ||
+        await limited(`start-host:${entry.host}`, DAILY_SENDS, DAY_MS)) {
+      console.warn('Untl site daily sign-in email limit', JSON.stringify({ host: entry.host }));
+      return;
     }
-    return { status: 200, body: { sent: true } };
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const salt = randomBytes(16).toString('hex');
+    await store.siteCodeSet(entry.app, email, salt, codeHash(entry.app, email, salt, code), clock() + CODE_MS);
+    // A failed send throws to start, which logs it and answers as for anyone
+    // else: it must not tell a stranger that this email may sign in.
+    await mail({ host: entry.host, email, code });
   }
 
   // Expired, used up, wrong and never requested all read the same.
@@ -161,11 +175,14 @@ function createSite({ store, clock, mail, pad = START_PAD_MS }) {
     }
     const refused = { status: 400, body: { error: 'That code is not valid. Check it or ask for a new code.' } };
     const now = clock();
+    const fails = `check-fail:${entry.app}:${email}`;
+    if (await store.siteRateUsed(fails, DAY_MS, now) >= DAILY_FAILS) return refused;
+    const wrong = async () => { await store.siteRate(fails, DAILY_FAILS, DAY_MS, now); return refused; };
     const stored = await store.siteCodeTry(entry.app, email, CODE_TRIES, now);
     // The store spends the try atomically; check its answer here as well.
     if (!stored || !(stored.tries <= CODE_TRIES) || !(stored.expires > now) ||
-        !sameHash(codeHash(entry.app, email, stored.salt, code), stored.hash)) return refused;
-    if (!allows(entry.plan, email) || !(await store.siteCodeUse(entry.app, email, stored.hash))) return refused;
+        !sameHash(codeHash(entry.app, email, stored.salt, code), stored.hash)) return wrong();
+    if (!allows(entry.plan, email) || !(await store.siteCodeUse(entry.app, email, stored.hash))) return wrong();
     const user = await store.siteUserEnsure(entry.app, email, now);
     const token = randomBytes(32).toString('hex');
     await store.siteSessionSet(sha256(token), {
@@ -198,5 +215,5 @@ function createSite({ store, clock, mail, pad = START_PAD_MS }) {
 
 module.exports = {
   createSite, planOf, emailOf, allows, sameOrigin, readCookie, COOKIE, CODE_MS, CODE_TRIES, SESSION_MS,
-  DAILY_SENDS, START_PAD_MS,
+  DAILY_SENDS, DAILY_FAILS, START_PAD_MS,
 };

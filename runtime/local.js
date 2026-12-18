@@ -348,6 +348,9 @@ function memoryStore() {
       siteRates.set(name, count);
       return count <= limit;
     },
+    async siteRateUsed(bucket, windowMs, now) {
+      return siteRates.get(bucket + ':' + Math.floor(now / windowMs)) || 0;
+    },
     // Hands: the owner's private settings for an app's tools, never served to a guest.
     handsGet(appId) { return hands.get(appId) || null; },
     handsSet(appId, text) { hands.set(appId, text); },
