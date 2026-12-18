@@ -3,9 +3,31 @@ variable "operator_archive" {
   description = "Path to the packaged hosted operator. This bundle has no license or private signing material."
 }
 
+variable "protected_domain_names" {
+  type        = list(string)
+  default     = []
+  description = "API Gateway custom domain names in this account that the hosted operator must never change, tag or delete. Set them in a local tfvars file outside the repository."
+}
+
+variable "protected_certificate_arns" {
+  type        = list(string)
+  default     = []
+  description = "ACM certificate ARNs in this account that the hosted operator must never tag, untag or delete. Set them in a local tfvars file outside the repository."
+}
+
 locals {
   operator = "untl-studio-v1"
   sandbox  = "untl-sandbox-v1"
+  # API Gateway authorizes TagResource and UntagResource on
+  # /tags/<URL-encoded resource ARN>. Both hex cases are listed, because IAM
+  # matches the resource ARN case-sensitively.
+  protected_domain_arns = [for name in var.protected_domain_names : "arn:aws:apigateway:us-east-1::/domainnames/${name}"]
+  protected_domain_resources = distinct(flatten([for i, name in var.protected_domain_names : [
+    "arn:aws:apigateway:us-east-1::/domainnames/${name}",
+    "arn:aws:apigateway:us-east-1::/domainnames/${name}/*",
+    "arn:aws:apigateway:us-east-1::/tags/${urlencode(local.protected_domain_arns[i])}",
+    "arn:aws:apigateway:us-east-1::/tags/${lower(urlencode(local.protected_domain_arns[i]))}",
+  ]]))
 }
 
 resource "aws_dynamodb_table" "studio" {
@@ -102,6 +124,14 @@ resource "aws_iam_role_policy" "studio" {
       # Never Untl's own certificates (app, run, demo), whatever tag they get.
       length(aws_acm_certificate.guest) == 0 ? [] : [
         { Action = ["acm:AddTagsToCertificate", "acm:DeleteCertificate"], Effect = "Deny", Resource = [for cert in aws_acm_certificate.guest : cert.arn] }
+      ],
+      # Other projects' domains and certificates in this account, listed in a
+      # local tfvars file: never changed, tagged or deleted, whatever tag they get.
+      length(var.protected_domain_names) == 0 ? [] : [
+        { Action = ["apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"], Effect = "Deny", Resource = local.protected_domain_resources }
+      ],
+      length(var.protected_certificate_arns) == 0 ? [] : [
+        { Action = ["acm:AddTagsToCertificate", "acm:DeleteCertificate", "acm:RemoveTagsFromCertificate"], Effect = "Deny", Resource = var.protected_certificate_arns }
     ])
   })
 }

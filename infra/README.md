@@ -35,6 +35,23 @@ export UNTL_GUEST_ORIGIN="$(terraform -chdir=infra output -raw guest_origin)"
 
 The operator needs permission to invoke only `untl-runtime-v1` in us-east-1. Start it with the matching AWS identity and guest origin. Keep deployment rights separate. With no guest origin, the web server supports local HTML apps only. Keep the operator and database running to collect closed results. See [Slack setup](../slack/README.md) for the optional bot.
 
+### Other projects in the same account
+
+The hosted operator creates and deletes API Gateway custom domains and ACM certificates for owners' own subdomains. It may delete only what carries its `untl:site` tag. Because tagging at create time cannot be limited to new resources, list every other project's custom domain names and certificate ARNs in this account. The role policy then denies any change, tag, untag or delete on them, whatever tag they get.
+
+| Variable | Type | Denied actions |
+| --- | --- | --- |
+| `protected_domain_names` | list of domain names | `apigateway:POST`, `PUT`, `PATCH`, `DELETE` on the domain, its paths (API mappings) and its tags path |
+| `protected_certificate_arns` | list of certificate ARNs | `acm:AddTagsToCertificate`, `acm:DeleteCertificate`, `acm:RemoveTagsFromCertificate` |
+
+Both default to empty, and an empty list adds no statement. Untl's own names (`untl.fyi` and its subdomains) and the guest certificates are always denied. Keep the values in a tfvars file in the state directory, never in the repository, and pass it to every plan:
+
+```sh
+terraform -chdir=infra plan -var-file="$state_dir/protected.tfvars" -out="$state_dir/runtime.tfplan"
+```
+
+The file sets `protected_domain_names = ["<domain>", ...]` and `protected_certificate_arns = ["<certificate ARN>", ...]`.
+
 ## Build sandbox
 
 The [build sandbox](../docs/sandbox.md) is a separate Terraform root, `infra/sandbox`, with its own state file next to this stack's, so the main deploy and its plan check are untouched. It owns an ECR repository (`untl-sandbox-v1`, immutable tags, last 5 images kept, readable only by Lambda for this function), the Lambda function `untl-sandbox-v1` from that image (arm64, 3008 MB, 60 s, 10 reserved concurrent executions), its log group (7 days) and a role that can write those logs and nothing else. A resource policy lets only the hosted Studio role `untl-studio-v1` invoke it; that role's boundary already allows Lambda invoke, so this stack needs no change.
