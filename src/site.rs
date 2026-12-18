@@ -38,6 +38,9 @@ const DOMAIN_LIMIT: i64 = 3;
 const ATTACH_LIMIT: i64 = 10;
 // Sign-in starts per app and per host a day, on top of per-IP and per-email.
 const DAILY_STARTS: i64 = 500;
+/// Wrong codes per app and email in a day; after that every code is refused
+/// with the same answer as a wrong one.
+const DAILY_FAILS: i64 = 20;
 const DAY_MS: i64 = 86_400_000;
 // How often a served host checks its TXT proof again, and how long it keeps
 // serving when DNS cannot answer.
@@ -219,35 +222,54 @@ async fn txt(name: &str) -> Result<Vec<String>, ()> {
     Ok(FAKE_TXT.with(|m| m.borrow().get(name).cloned().unwrap_or_default()))
 }
 
-/// One TXT query over UDP to the system resolver (or UNTL_DNS=ip[:port]).
+/// The resolvers to ask, in order: UNTL_DNS (ip[:port], comma separated) or
+/// every `nameserver` line of resolv.conf. A scoped IPv6 address
+/// (fe80::1%eth0) keeps its interface.
+#[cfg_attr(test, allow(dead_code))]
+fn nameservers(setting: Option<&str>, resolv: &str) -> Vec<std::net::SocketAddr> {
+    use std::net::{IpAddr, SocketAddr, SocketAddrV6};
+    let one = |raw: &str| -> Option<SocketAddr> {
+        let raw = raw.trim();
+        if let Ok(addr) = raw.parse::<SocketAddr>() {
+            return Some(addr);
+        }
+        let (ip, scope) = match raw.split_once('%') {
+            Some((ip, zone)) => {
+                let scope = zone.parse::<u32>().ok().or_else(|| {
+                    std::fs::read_to_string(format!("/sys/class/net/{zone}/ifindex"))
+                        .ok()?
+                        .trim()
+                        .parse()
+                        .ok()
+                })?;
+                (ip, scope)
+            }
+            None => (raw, 0),
+        };
+        match ip.parse::<IpAddr>().ok()? {
+            IpAddr::V4(v4) if scope == 0 => Some(SocketAddr::from((v4, 53))),
+            IpAddr::V6(v6) => Some(SocketAddr::V6(SocketAddrV6::new(v6, 53, 0, scope))),
+            _ => None,
+        }
+    };
+    match setting {
+        Some(list) => list.split(',').filter_map(one).collect(),
+        None => resolv
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("nameserver"))
+            .filter_map(one)
+            .take(3)
+            .collect(),
+    }
+}
+
+/// One TXT query to each resolver in turn until one answers. A truncated UDP
+/// answer is asked again over TCP. Every resolver failing is an error.
 #[cfg(not(test))]
 async fn txt(name: &str) -> Result<Vec<String>, ()> {
     use rand_core::RngCore;
-    let server = std::env::var("UNTL_DNS")
-        .ok()
-        .or_else(|| {
-            std::fs::read_to_string("/etc/resolv.conf")
-                .ok()?
-                .lines()
-                .find_map(|l| {
-                    l.trim()
-                        .strip_prefix("nameserver")
-                        .map(|v| v.trim().to_owned())
-                })
-        })
-        .ok_or(())?;
-    let addr: std::net::SocketAddr = server
-        .parse()
-        .or_else(|_| format!("{server}:53").parse())
-        .or_else(|_| format!("[{server}]:53").parse())
-        .map_err(|_| ())?;
-    let socket = tokio::net::UdpSocket::bind(if addr.is_ipv4() {
-        "0.0.0.0:0"
-    } else {
-        "[::]:0"
-    })
-    .await
-    .map_err(|_| ())?;
+    let setting = std::env::var("UNTL_DNS").ok();
+    let resolv = std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
     let mut id = [0u8; 2];
     rand_core::OsRng.fill_bytes(&mut id);
     let mut query = id.to_vec();
@@ -262,18 +284,67 @@ async fn txt(name: &str) -> Result<Vec<String>, ()> {
     }
     query.extend_from_slice(&[0, 0, 16, 0, 1]);
     query.extend_from_slice(&[0, 0, 41, 16, 0, 0, 0, 0, 0, 0, 0]);
-    socket.send_to(&query, addr).await.map_err(|_| ())?;
-    let mut buf = [0u8; 4096];
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-    loop {
-        let (len, from) = tokio::time::timeout_at(deadline, socket.recv_from(&mut buf))
-            .await
-            .map_err(|_| ())?
-            .map_err(|_| ())?;
-        if from == addr && len >= 12 && buf[..2] == id {
-            return parse_txt(&buf[..len]);
+    for addr in nameservers(setting.as_deref(), &resolv) {
+        let wait = std::time::Duration::from_secs(2);
+        let Ok(Ok(answer)) = tokio::time::timeout(wait, ask_udp(addr, &query, id)).await else {
+            continue;
+        };
+        let answer = if answer.get(2).is_some_and(|b| b & 0x02 != 0) {
+            match tokio::time::timeout(wait, ask_tcp(addr, &query, id)).await {
+                Ok(Ok(full)) => full,
+                _ => continue,
+            }
+        } else {
+            answer
+        };
+        if let Ok(values) = parse_txt(&answer) {
+            return Ok(values);
         }
     }
+    Err(())
+}
+
+#[cfg(not(test))]
+async fn ask_udp(
+    addr: std::net::SocketAddr,
+    query: &[u8],
+    id: [u8; 2],
+) -> std::io::Result<Vec<u8>> {
+    let socket = tokio::net::UdpSocket::bind(if addr.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    })
+    .await?;
+    socket.send_to(query, addr).await?;
+    let mut buf = [0u8; 4096];
+    loop {
+        let (len, from) = socket.recv_from(&mut buf).await?;
+        if from == addr && len >= 12 && buf[..2] == id {
+            return Ok(buf[..len].to_vec());
+        }
+    }
+}
+
+#[cfg(not(test))]
+async fn ask_tcp(
+    addr: std::net::SocketAddr,
+    query: &[u8],
+    id: [u8; 2],
+) -> std::io::Result<Vec<u8>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await?;
+    let mut framed = (query.len() as u16).to_be_bytes().to_vec();
+    framed.extend_from_slice(query);
+    stream.write_all(&framed).await?;
+    let mut size = [0u8; 2];
+    stream.read_exact(&mut size).await?;
+    let mut answer = vec![0u8; u16::from_be_bytes(size) as usize];
+    stream.read_exact(&mut answer).await?;
+    if answer.len() < 12 || answer[..2] != id {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(answer)
 }
 
 /// The TXT strings in a DNS answer. Truncated or failed answers are errors;
@@ -348,6 +419,31 @@ pub fn summary(conn: &Connection, app: &str) -> Outcome<Option<Value>> {
         }))
 }
 
+#[cfg(test)]
+type FakeRuntime = Box<dyn Fn(&Value) -> Value>;
+#[cfg(test)]
+thread_local! {
+    /// Set by a test to run `change` the hosted way, with this as the runtime.
+    pub(crate) static FAKE_RUNTIME: std::cell::RefCell<Option<FakeRuntime>> =
+        std::cell::RefCell::new(None);
+}
+
+fn hosted_runtime() -> bool {
+    #[cfg(test)]
+    if FAKE_RUNTIME.with(|f| f.borrow().is_some()) {
+        return true;
+    }
+    !api::own_server()
+}
+
+async fn runtime_site(body: Value) -> Outcome<Value> {
+    #[cfg(test)]
+    if let Some(reply) = FAKE_RUNTIME.with(|f| f.borrow().as_ref().map(|run| run(&body))) {
+        return Ok(reply);
+    }
+    crate::cloud::invoke("untl-runtime-v1", body).await
+}
+
 pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange) -> Outcome<Value> {
     if !matches!(
         change.method.as_str(),
@@ -373,10 +469,12 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         "attach" | "signin" => sign_in_plan(change.sign_in.as_ref().unwrap_or(&Value::Null))?,
         _ => Value::Null,
     };
-    let local = api::own_server();
+    let local = !hosted_runtime();
     let (method, key, wanted) = (change.method.clone(), id.clone(), host.clone());
     // Owner, app and limits first. Nothing is created when any check fails.
-    db.transact(move |conn, now| {
+    // The answer says whether this is a new address for the app, which
+    // counts toward the daily connect limit once it succeeds.
+    let fresh = db.transact(move |conn, now| {
         let user = api::owner(conn, &h)?;
         let held: Option<(String, i64)> = conn
             .query_row(
@@ -401,13 +499,13 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
             if held.as_ref().is_some_and(|(app, _)| *app != key) {
                 return Err(Error::missing());
             }
-            return Ok(());
+            return Ok(false);
         }
         if method == "status" {
             if held.as_ref().is_none_or(|(app, _)| *app != key) {
                 return Err(Error::missing());
             }
-            return Ok(());
+            return Ok(false);
         }
         let assigned =
             serde_json::from_str::<Value>(&snapshot).is_ok_and(|s| s["accessPlan"].is_object());
@@ -443,7 +541,7 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
             if held.is_none() {
                 return Err(Error::missing());
             }
-            return Ok(());
+            return Ok(false);
         }
         let current: Option<String> = conn
             .query_row("SELECT host FROM site_domains WHERE app=?1", [&key], |r| {
@@ -455,7 +553,8 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
                 "Remove this app's current address before you connect another.",
             ));
         }
-        if held.as_ref().is_none_or(|(app, _)| *app != key) {
+        let fresh = held.as_ref().is_none_or(|(app, _)| *app != key);
+        if fresh {
             let count: i64 = conn.query_row(
                 "SELECT COUNT(*) FROM site_domains WHERE owner=?1",
                 [user],
@@ -479,7 +578,7 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
                 ));
             }
         }
-        Ok(())
+        Ok(fresh)
     })
     .await?;
 
@@ -586,11 +685,8 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
     } else {
         change.method.as_str()
     };
-    let reply = crate::cloud::invoke(
-        "untl-runtime-v1",
-        json!({"op":"site","id":id,"host":host,"method":op,"plan":plan}),
-    )
-    .await?;
+    let reply =
+        runtime_site(json!({"op":"site","id":id,"host":host,"method":op,"plan":plan})).await?;
     // The runtime no longer gives this app the address (another app proved it
     // in DNS): drop the row here, so it shows as lost and stops counting.
     if reply["ok"] != true
@@ -639,6 +735,14 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
                      ON CONFLICT(host) DO UPDATE SET sign_in=excluded.sign_in",
                     params![host2, key, user, now, stored["plan"].to_string()],
                 )?;
+                // Each new address may request a certificate, so it counts
+                // toward the daily limit here as on an own server.
+                if method == "attach" && fresh {
+                    conn.execute(
+                        "INSERT INTO site_attaches(owner,at) VALUES(?1,?2)",
+                        params![user, now],
+                    )?;
+                }
             }
             _ => {}
         }
@@ -878,6 +982,21 @@ fn allow(bucket: String, now: i64, limit: i64, window_ms: i64) -> bool {
     entry.1 <= limit
 }
 
+/// How many uses a bucket has had in this window, without spending one.
+fn used(bucket: &str, now: i64, window_ms: i64) -> i64 {
+    let window = now / window_ms;
+    RATES
+        .lock()
+        .ok()
+        .and_then(|rates| {
+            rates
+                .get(bucket)
+                .filter(|(w, _)| *w == window)
+                .map(|(_, n)| *n)
+        })
+        .unwrap_or(0)
+}
+
 /// The address the owner's proxy saw: the last X-Forwarded-For hop, which the
 /// proxy appended. Earlier hops come from the client and are never trusted.
 fn client_ip(h: &HeaderMap) -> String {
@@ -947,8 +1066,6 @@ async fn start(
         let email = email_address(&body.email).ok_or_else(|| Error::bad("Enter a valid email address."))?;
         if !allow(format!("start-ip:{}:{}", site.host, client_ip(&h)), now, 30, 3_600_000)
             || !allow(format!("start-mail:{}:{email}", site.app), now, 5, CODE_MS)
-            || !allow(format!("start-app:{}", site.app), now, DAILY_STARTS, DAY_MS)
-            || !allow(format!("start-host:{}", site.host), now, DAILY_STARTS, DAY_MS)
         {
             return Err(Error::throttled());
         }
@@ -956,6 +1073,14 @@ async fn start(
         // in. Without a sender (the normal own-server case) that holds too: no
         // code is made for anyone, and the console says why.
         if !sign_in_allows(&site.plan, &email) {
+            return Ok(Json(json!({"sent":true})));
+        }
+        // The daily caps count only people who may sign in, so strangers
+        // cannot use them up. At the cap nothing is sent, same answer.
+        if !allow(format!("start-app:{}", site.app), now, DAILY_STARTS, DAY_MS)
+            || !allow(format!("start-host:{}", site.host), now, DAILY_STARTS, DAY_MS)
+        {
+            eprintln!("untl site {}: daily sign-in limit reached, no code sent", site.host);
             return Ok(Json(json!({"sent":true})));
         }
         if !printing {
@@ -1040,7 +1165,12 @@ async fn check(
             let Some(email) = email.filter(|_| shaped) else {
                 return Ok(None);
             };
+            let fails = format!("check-fail:{}:{email}", site.app);
+            if used(&fails, now, DAY_MS) >= DAILY_FAILS {
+                return Ok(None);
+            }
             if !use_code(conn, &site.app, &email, code, now)? || !sign_in_allows(&site.plan, &email) {
+                allow(fails, now, DAILY_FAILS, DAY_MS);
                 return Ok(None);
             }
             let id: String = conn
@@ -1579,6 +1709,134 @@ mod tests {
         assert!(
             view.get("site").is_none_or(Value::is_null),
             "the old app no longer holds it"
+        );
+    }
+
+    #[test]
+    fn resolvers_come_in_order_and_keep_an_ipv6_scope() {
+        let resolv = "# comment\nnameserver 10.0.0.2\nnameserver fe80::1%1\nnameserver 2001:db8::53\nnameserver 10.0.0.9\n";
+        let found: Vec<String> = nameservers(None, resolv)
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        assert_eq!(
+            found,
+            ["10.0.0.2:53", "[fe80::1%1]:53", "[2001:db8::53]:53"]
+        );
+        let set: Vec<String> = nameservers(Some("127.0.0.1:5354, ::1"), "")
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        assert_eq!(set, ["127.0.0.1:5354", "[::1]:53"]);
+    }
+
+    #[tokio::test]
+    async fn hosted_connects_count_toward_the_daily_limit() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        // The runtime answers every attach and detach the way it does when
+        // DNS proves the host; only the Studio side is under test here.
+        FAKE_RUNTIME.with(|r| {
+            *r.borrow_mut() = Some(Box::new(|body: &Value| {
+                if body["method"] == "detach" {
+                    return json!({"ok":true,"result":{"removed":true,"released":true}});
+                }
+                json!({"ok":true,"result":{"plan":body["plan"],"active":true,
+                    "txt":{"name":format!("_untl.{}", body["host"].as_str().unwrap()),"value":"v"}}})
+            }))
+        });
+        for n in 0..ATTACH_LIMIT {
+            let host = format!("h{n}.example.test");
+            let attach = json!({"method":"attach","hostname":host,"signIn":{"mode":"open"}});
+            assert_eq!(domain(&f, &owner, &a, attach).await.0, 200);
+            let detach = json!({"method":"detach","hostname":host});
+            assert_eq!(domain(&f, &owner, &a, detach).await.0, 200);
+        }
+        let attach =
+            json!({"method":"attach","hostname":"last.example.test","signIn":{"mode":"open"}});
+        let (code, view) = domain(&f, &owner, &a, attach).await;
+        FAKE_RUNTIME.with(|r| *r.borrow_mut() = None);
+        assert_eq!(code, 429, "{view}");
+    }
+
+    #[tokio::test]
+    async fn strangers_cannot_use_up_the_daily_sign_in_limit() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let host = "cap.example.test";
+        connect(
+            &f,
+            &owner,
+            &a,
+            host,
+            json!({"mode":"domain","domain":"example.test"}),
+        )
+        .await;
+        let start = |n: i64, email: String| {
+            Request::builder()
+                .method("POST")
+                .uri("/api/site/signin/start")
+                .header("host", host)
+                .header("origin", format!("http://{host}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-forwarded-for", format!("198.51.100.{}", n % 200))
+                .body(Body::from(json!({ "email": email }).to_string()))
+                .unwrap()
+        };
+        for n in 0..DAILY_STARTS + 1 {
+            let req = start(n, format!("x{n}@stranger.test"));
+            assert_eq!(f.app.clone().oneshot(req).await.unwrap().status(), 200);
+        }
+        // People who may sign in still get the normal answer, also past the cap.
+        for n in 0..DAILY_STARTS + 1 {
+            let req = start(n, format!("p{n}@example.test"));
+            assert_eq!(f.app.clone().oneshot(req).await.unwrap().status(), 200);
+        }
+    }
+
+    #[tokio::test]
+    async fn twenty_wrong_codes_a_day_stop_every_code_for_that_email() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let (host, email) = ("guess.example.test", "guessed@example.test");
+        connect(
+            &f,
+            &owner,
+            &a,
+            host,
+            json!({"mode":"emails","emails":[email]}),
+        )
+        .await;
+        let check = |code: &str| json!({"email":email,"code":code});
+        for n in 0..DAILY_FAILS {
+            if n % CODE_TRIES == 0 {
+                known_code(&f, &a, email).await;
+            }
+            let (code, body, _) = call(
+                &f,
+                host,
+                "POST",
+                "/api/site/signin/check",
+                "",
+                Some(check("000000")),
+            )
+            .await;
+            assert_eq!(code, 400, "{body}");
+        }
+        known_code(&f, &a, email).await;
+        let (code, body, cookie) = call(
+            &f,
+            host,
+            "POST",
+            "/api/site/signin/check",
+            "",
+            Some(check("123456")),
+        )
+        .await;
+        assert_eq!((code, cookie.as_str()), (400, ""), "{body}");
+        assert_eq!(
+            body["error"],
+            "That code is not valid. Check it or ask for a new code."
         );
     }
 
