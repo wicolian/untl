@@ -174,6 +174,10 @@ export type AppRun = AppSummary &
     };
     embedOrigin?: string;
     customDomain?: boolean;
+    // The signed-in person, on the app's own subdomain only.
+    user?: { id: string; email: string };
+    // Owner reads only: the app's own subdomain, when one is connected.
+    site?: { host: string; plan: import("./CustomDomain").SitePlan };
     accessPlan?: import("./Assignments").AccessPlan;
     // Owner reads only. Guests get serverEnabled, never the source.
     server?: string;

@@ -17,6 +17,7 @@ export function SharePanel({
   deadline,
   onSaveEnds,
   embed,
+  domain,
   access,
   onCloseApp,
 }: {
@@ -30,6 +31,7 @@ export function SharePanel({
   deadline?: number;
   onSaveEnds?: (deadline: number) => Promise<void>;
   embed?: ReactNode;
+  domain?: ReactNode;
   access?: ReactNode;
   onCloseApp?: () => void;
 }) {
@@ -174,6 +176,7 @@ export function SharePanel({
       )}
       <div className="ed-folds">
         {embed && <Fold title="Embed in a website">{embed}</Fold>}
+        {domain && <Fold title="Domain and sign-in">{domain}</Fold>}
         {access && (
           <Fold title="Who can open it" open={!url}>
             {access}

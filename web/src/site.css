@@ -1,0 +1,86 @@
+/* Sign-in for an app on its owner's own subdomain. One card, one action. */
+.site-gate {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--paper);
+}
+.site-card {
+  width: min(100%, 380px);
+  padding: 28px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--soft);
+}
+.site-card h1 {
+  margin: 2px 0 20px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.site-eyebrow {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.site-card form {
+  display: grid;
+  gap: 12px;
+}
+.site-label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--body);
+}
+.site-label input {
+  font: inherit;
+  font-size: 15px;
+  color: var(--ink);
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-height: 44px;
+}
+.site-label input[inputmode="numeric"] {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3em;
+}
+.site-label input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.site-card .u-primary {
+  min-height: 44px;
+  justify-content: center;
+}
+.site-hint,
+.site-card p[role="alert"] {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--body);
+}
+.site-card p[role="alert"] {
+  color: var(--danger);
+}
+.site-again {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.site-bar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: var(--body);
+  border-bottom: 1px solid var(--line);
+}
