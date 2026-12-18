@@ -131,7 +131,7 @@ function validateSteps(value) {
 // Tools an app may use. Same table and rules as src/tools.rs.
 const TOOLS = {
   'github.pulls': { kind: 'feed', params: [], gives: ['number', 'title', 'author', 'url', 'branch', 'draft', 'updated_at',
-    'head_sha', 'additions', 'deletions', 'changed_files', 'labels'] },
+    'head_sha', 'additions', 'deletions', 'changed_files', 'labels', 'review_requested', 'mentioned'] },
   'github.issues': { kind: 'feed', params: [], gives: ['number', 'title', 'author', 'url', 'body', 'labels', 'updated_at'] },
   'github.pull': { kind: 'read', params: ['number'] },
   'notes.read': { kind: 'read', params: [] },

@@ -19,6 +19,14 @@ export type AiResult = Readonly<{
   error?: string;
 }>;
 
+/** The result of a write action (`act`) on one record. */
+export type ActionDone = Readonly<{
+  status: "running" | "done" | "failed";
+  at?: number;
+  url?: string;
+  error?: string;
+}>;
+
 /** A live record. `at` and `updated` are milliseconds since 1970. */
 export type UntlRecord<F extends Fields = Fields> = Readonly<{
   id: string;
@@ -27,6 +35,17 @@ export type UntlRecord<F extends Fields = Fields> = Readonly<{
   v: number;
   fields: Readonly<F>;
   ai?: Readonly<Record<string, AiResult>>;
+  done?: Readonly<Record<string, ActionDone>>;
+}>;
+
+/** One outside connection as the page may know it. Labels only, never tokens. */
+export type ConnectionInfo = Readonly<{ status: string; label: string }>;
+
+/** The connection statuses of this app: "connected", "public" or "missing". */
+export type Connections = Readonly<{
+  github: ConnectionInfo;
+  slack: ConnectionInfo;
+  notes: ConnectionInfo;
 }>;
 
 /** The output of an "all" step, by step name. */
@@ -70,6 +89,9 @@ export type UntlBridge = {
   save(next: Record<string, unknown>): Promise<Record<string, unknown>>;
   run(input: Record<string, unknown>): Promise<unknown>;
   readonly records?: RecordsBridge;
+  readonly connections?: Connections;
+  act?(action: string, id: string): Promise<UntlRecord>;
+  connect?(name: string): void;
   ask?(question: string): Promise<{ answer: string; actions: AssistAction[] }>;
   listen?(): Promise<{ text: string; language: string }>;
 };
@@ -274,6 +296,50 @@ export function useRecords<F extends Fields = Fields>() {
     reports: records.reports(),
     ai: records.ai(),
   } as const;
+}
+
+// ---------------------------------------------------------------- connections and actions
+
+const MISSING: ConnectionInfo = Object.freeze({ status: "missing", label: "" });
+
+/** Connection statuses of this app. Labels only, never tokens or ids. */
+export function connections(): Connections {
+  const c = bridge()?.connections;
+  return {
+    github: c?.github ?? MISSING,
+    slack: c?.slack ?? MISSING,
+    notes: c?.notes ?? MISSING,
+  } as Connections;
+}
+
+/** Connection statuses as React state, redrawn when the host sends new ones. */
+export function useConnections(): Connections {
+  const [state, setState] = useState<Connections>(() => connections());
+  const available = recordsAvailable();
+  useEffect(() => {
+    if (!available) return;
+    const refresh = () => setState(connections());
+    const stop = records.onChange(refresh);
+    void records.ready().then(refresh);
+    return stop;
+  }, [available]);
+  return state;
+}
+
+/** Ask the host to open the connect panel for "github", "notes" and so on. */
+export function connect(name: string): void {
+  bridge()?.connect?.(name);
+}
+
+/**
+ * Run a write action from src/untl.json on one record, such as posting a review.
+ * The host shows what will be posted and where, outside the page, and posts only
+ * after the owner confirms. Guests get "Only the app's owner can do this."
+ */
+export async function act(action: string, id: string): Promise<UntlRecord> {
+  const b = bridge();
+  if (!b?.act) throw new Error("Posting is not available here.");
+  return b.act(action, id);
 }
 
 // ---------------------------------------------------------------- assistant and voice
