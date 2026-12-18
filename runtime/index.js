@@ -12,11 +12,22 @@ const { reduce, preflight } = require('./sandbox');
 const live = require('./live');
 const { guestHtml } = require('./appfile');
 const tablesLib = require('./tables');
+const siteLib = require('./site');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 const identity = value => hex(value) && value === value.toLowerCase();
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const epoch = value => Number.isSafeInteger(value) && value >= 0;
+// A connected site host: a dedicated public subdomain, never an Untl name.
+const siteHost = host => typeof host === 'string' && domain.hostname('https://' + host) === host &&
+  host !== 'untl.fyi' && !host.endsWith('.untl.fyi');
+// The signed-in person on a connected host is set here, never by the caller:
+// a `_untlUser` key in any guest input is removed.
+function withUser(input, user) {
+  if (!Object.hasOwn(input, '_untlUser') && !user) return input;
+  const { _untlUser, ...rest } = input;
+  return user ? { ...rest, _untlUser: { id: user.id, email: user.email } } : rest;
+}
 const grantKey = token => 'grant:' + createHash('sha256').update(token).digest('hex');
 const headers = {
   'cache-control': 'no-store',
@@ -38,9 +49,9 @@ function active(app, grant, now) {
   check(app && app.grant === grant && app.closedAt === null && app.deadline > now,
     410, 'This app has closed.');
 }
-function json(statusCode, value) {
+function json(statusCode, value, cookie) {
   return { statusCode, headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
-    body: JSON.stringify(value) };
+    ...(cookie ? { cookies: [cookie] } : {}), body: JSON.stringify(value) };
 }
 
 // Reject numeric overflow and bound nesting before serialization in the host.
@@ -294,7 +305,18 @@ function assignment(app, member, now) {
 
 const conflict = 'Another viewer saved changes. Reload before editing.';
 
-function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup) {
+// Local development prints the code instead of sending it. Nothing else does.
+function defaultMail(message) {
+  if (process.env.UNTL_SITE_PRINT === '1' && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    console.log(`Untl site ${message.host}: sign-in code for ${message.email} is ${message.code}`);
+    return Promise.resolve();
+  }
+  return require('./ses').sendCode(message);
+}
+
+function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup,
+  mail = defaultMail) {
+  const people = siteLib.createSite({ store, clock, mail });
   async function proofFor(host) {
     try {
       return await lookup(host);
@@ -333,18 +355,186 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     return { active: archive.domain.active };
   }
 
-  async function site(host) {
-    let proof;
-    try { proof = await lookup(host); }
-    catch (error) {
-      if (error instanceof domain.DnsUnavailable) return domain.unavailable(true);
-      throw error;
+  async function site(host, known) {
+    let proof = known;
+    if (proof === undefined) {
+      try { proof = await lookup(host); }
+      catch (error) {
+        if (error instanceof domain.DnsUnavailable) return domain.unavailable(true);
+        throw error;
+      }
     }
     const app = proof && await store.read(proof.id);
     if (!domain.matches(app, proof, clock())) return domain.unavailable();
     const snapshot = JSON.parse(app.snapshot);
     if (!snapshot.customDomain || domain.hostname(snapshot.embedOrigin) !== host) return domain.unavailable();
     return domain.page(app.id);
+  }
+
+  const taken = 'This address is connected to another app. Its owner must disconnect it first.';
+  function siteView(entry) {
+    return { host: entry.host, active: entry.active, plan: entry.plan,
+      txt: { name: '_untl.' + entry.host, value: 'untl-site-v1=' + entry.app + '.' + entry.nonce } };
+  }
+  const liveApp = app => !!app && app.closedAt === null && app.deadline > clock();
+  const pendingUntil = () => Math.ceil(clock() / 1000) + 3 * 86400;
+
+  // The owner side of a connected host, called by the operator only. Studio
+  // has already checked that the caller owns this app.
+  async function siteOp(event) {
+    check(hex(event.id) && siteHost(event.host) &&
+      ['attach', 'signin', 'verify', 'status', 'detach'].includes(event.method), 400, 'Invalid request.');
+    const host = event.host;
+    const entry = await store.siteHostGet(host);
+    if (event.method === 'detach') {
+      // Removing the entry stops the host at once: no page, no API, no session.
+      if (entry && entry.app === event.id) await store.siteHostDrop(host, event.id);
+      return { removed: true };
+    }
+    const app = await store.read(event.id);
+    check(liveApp(app), 410, 'This app has closed.');
+    check(!app.grant.startsWith('private:'), 400, 'Apps for chosen people use their reviewed address.');
+    if (event.method === 'attach') {
+      const plan = siteLib.planOf(event.plan);
+      check(plan, 400, 'Choose who can sign in.');
+      if (entry && entry.app === event.id) {
+        const next = { ...entry, plan };
+        check(await store.siteHostPut(next, entry, next.active ? undefined : pendingUntil()), 409, conflict);
+        return siteView(next);
+      }
+      if (entry && liveApp(await store.read(entry.app))) {
+        // A live holder keeps the host once proven, or while its TXT proof is
+        // in DNS. An unproven claim cannot block the real domain owner.
+        check(!entry.active, 409, taken);
+        const proof = await proofFor(host);
+        check(!(proof && proof.id === entry.app && proof.nonce === entry.nonce), 409, taken);
+      }
+      const next = { host, app: event.id, nonce: randomBytes(16).toString('hex'), plan, active: false,
+        created: clock() };
+      check(await store.siteHostPut(next, entry, pendingUntil()), 409, taken);
+      return siteView(next);
+    }
+    check(entry && entry.app === event.id, 404, 'This address is not connected to this app.');
+    if (event.method === 'signin') {
+      const plan = siteLib.planOf(event.plan);
+      check(plan, 400, 'Choose who can sign in.');
+      const next = { ...entry, plan };
+      check(await store.siteHostPut(next, entry, next.active ? undefined : pendingUntil()), 409, conflict);
+      return siteView(next);
+    }
+    if (event.method === 'verify' && !entry.active) {
+      const proof = await proofFor(host);
+      if (proof && proof.id === entry.app && proof.nonce === entry.nonce) {
+        const next = { ...entry, active: true };
+        check(await store.siteHostPut(next, entry), 409, conflict);
+        return siteView(next);
+      }
+    }
+    return siteView(entry);
+  }
+
+  function siteBody(event) {
+    check(typeof event.body === 'string' && event.body.length <= 180_000, 413, 'Request too large.');
+    const bytes = Buffer.from(event.body, event.isBase64Encoded ? 'base64' : 'utf8');
+    check(bytes.length <= 132_000, 413, 'Request too large.');
+    let body;
+    try {
+      body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch {
+      throw new Failure(400, 'Invalid JSON.');
+    }
+    check(object(body), 400, 'Invalid request.');
+    return body;
+  }
+  const reply = result => json(result.status, result.body, result.cookie);
+
+  // Everything a connected host serves: its page and assets, sign-in, and the
+  // app API for signed-in people. Any other path on the host is a 404, so the
+  // owner API and other apps are never reachable from it.
+  async function siteServe(entry, event, method, route) {
+    const host = entry.host;
+    const accept = event.headers?.['accept-encoding'] || '';
+    const matches = proof => !!proof && proof.id === entry.app && proof.nonce === entry.nonce;
+    if (route === '/' || route === '/index.html') {
+      check(method === 'GET', 405, 'Method not allowed.');
+      let proof;
+      try { proof = await lookup(host); }
+      catch (error) {
+        if (error instanceof domain.DnsUnavailable) return domain.unavailable(true);
+        throw error;
+      }
+      // The TXT record moved on (to an assigned app, say): that flow decides.
+      if (!matches(proof)) return { fallback: proof };
+      if (!liveApp(await store.read(entry.app))) return domain.unavailable();
+      const response = await serve(root, '/index.html');
+      response.body = response.body.replace('</head>', '<meta name="untl-site" content="1"></head>');
+      return response;
+    }
+    if (asset.test(route)) {
+      check(method === 'GET', 405, 'Method not allowed.');
+      return serve(root, route, accept);
+    }
+    const tableMatch = /^\/api\/site\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
+    const known = ['/api/site/me', '/api/site/signin/start', '/api/site/signin/check', '/api/site/signout',
+      '/api/site/app', '/api/site/app/status', '/api/site/app/action'];
+    check(known.includes(route) || tableMatch, 404, 'Route not found.');
+    if (method === 'POST') check(siteLib.sameOrigin(event, host), 403, 'Open this page from its own address.');
+    else check(method === 'GET', 405, 'Method not allowed.');
+    const app = await store.read(entry.app);
+    check(liveApp(app), 410, 'This app has closed.');
+    const snapshot = JSON.parse(app.snapshot);
+    if (route === '/api/site/me') {
+      check(method === 'GET', 405, 'Method not allowed.');
+      return json(200, { title: snapshot.title, user: await people.viewer(event, entry),
+        ...(entry.plan.mode === 'domain' ? { domain: entry.plan.domain } : {}) });
+    }
+    if (route === '/api/site/signin/start') return reply(await people.start(event, entry, siteBody(event)));
+    if (route === '/api/site/signin/check') {
+      // A session is only made while the TXT proof still names this app.
+      check(matches(await proofFor(host)), 404, 'Route not found.');
+      return reply(await people.check(event, entry, siteBody(event)));
+    }
+    if (route === '/api/site/signout') return reply(await people.signOut(event));
+    const user = await people.viewer(event, entry);
+    check(user, 401, 'Sign in to continue.');
+    const grant = app.grant + ':site:' + user.id;
+    if (tableMatch) {
+      const [, kind, name] = tableMatch;
+      check(kind === 'tables' ? method === 'GET' : method === 'POST', 405, 'Method not allowed.');
+      const schema = tablesLib.parseSchema(snapshot.tables);
+      if (kind === 'tables') return json(200, { rows: await store.tableList(app, schema, name, clock()) });
+      const input = withUser(fnBody(event), user);
+      const functions = tablesLib.parseFunctions(snapshot.functions);
+      return json(200, { output: await store.tableFn(app, schema, functions, name, input, false, clock()) });
+    }
+    const { title, html, createdAt, data, links, server } = snapshot;
+    const current = JSON.parse(app.state);
+    if (route === '/api/site/app/status') {
+      check(method === 'GET', 405, 'Method not allowed.');
+      return json(200, { closed: false, version: app.version, deadline: app.deadline,
+        ...(app.release ? { release: app.release } : {}) });
+    }
+    if (method === 'GET') {
+      check(route === '/api/site/app', 405, 'Method not allowed.');
+      return json(200, { id: app.id, title, html, createdAt, data, links, state: current, deadline: app.deadline,
+        version: app.version, closedAt: null, serverEnabled: !!server, user,
+        ...(snapshot.tables ? { tables: true } : {}),
+        ...(app.release ? { release: app.release } : {}) });
+    }
+    const action = route === '/api/site/app/action';
+    check(action || !server, 403, 'Use an action to update this app.');
+    const body = requestBody(event, action ? 'input' : 'state');
+    check(body.version === app.version, 409, conflict);
+    const { state, output } = await update(app.id, grant, server, body, current, data, links, false, user);
+    const text = encodeState(state, app.snapshot);
+    const now = clock();
+    check(liveApp(app), 410, 'This app has closed.');
+    if (!await store.save(app, text, now)) {
+      check(liveApp(await store.read(app.id)), 410, 'This app has closed.');
+      throw new Failure(409, conflict);
+    }
+    const version = app.version + 1;
+    return json(200, action ? { state, version, output } : { version });
   }
 
   async function control(event) {
@@ -565,6 +755,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(updated, 409, 'This app was updated already. Reload.');
       return ownerResult(await store.read(app.id), event.withSaves === true);
     }
+    if (event.op === 'site') return siteOp(event);
     check(['read', 'close', 'participant', 'access', 'domain', 'purge'].includes(event.op) && hex(event.id));
     if (event.op === 'participant') {
       check(identity(event.member) && ['read', 'status', 'save', 'action', 'embed'].includes(event.method));
@@ -678,11 +869,11 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     throw new Failure(409, conflict);
   }
 
-  async function update(id, grant, server, body, current, data, links, preview = false) {
+  async function update(id, grant, server, body, current, data, links, preview = false, user = null) {
     let state = body.state, output;
     if (body.input) {
       // One-time proofs are hashed at the runtime boundary. The reducer never receives the raw code.
-      let input = body.input;
+      let input = withUser(body.input, user);
       if (Object.hasOwn(input, '_untlProof')) {
         const code = input._untlProof;
         check(typeof code === 'string' && /^[a-f0-9]{32}$/.test(code), 400, 'Use a 32-character cancellation code.');
@@ -706,6 +897,14 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const host = event.requestContext.domainName;
     if (host && !['app.untl.fyi','demo.untl.fyi','run.untl.fyi'].includes(host) &&
         !/^[a-z0-9-]+[.]execute-api[.][a-z0-9-]+[.]amazonaws[.]com$/.test(host)) {
+      // A connected site answers only once its owner proved the TXT record.
+      // A pending claim never hides an assigned app's reviewed address.
+      const entry = siteHost(host) && await store.siteHostGet(host);
+      if (entry?.active) {
+        const served = await siteServe(entry, event, method, route);
+        if (served.fallback === undefined) return served;
+        return site(host, served.fallback);
+      }
       check(method === 'GET' && route === '/' && domain.hostname('https://' + host) === host, 404);
       return site(host);
     }
@@ -782,7 +981,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       if (kind === 'tables') {
         return json(200, { rows: await store.tableList(app, schema, name, clock()) });
       }
-      const input = fnBody(event);
+      const input = withUser(fnBody(event), null);
       const functions = tablesLib.parseFunctions(snapshot.functions);
       const output = await store.tableFn(app, schema, functions, name, input, false, clock());
       return json(200, { output });

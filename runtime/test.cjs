@@ -1187,3 +1187,129 @@ test('database, API and Jira actions never run by themselves', () => {
       /always wait for the owner's confirm/, tool);
   }
 });
+
+// Connected sites: a link app on the owner's own host, with email sign-in.
+function siteHarness() {
+  let now = start;
+  const proofs = new Map(), sent = [];
+  const store = memoryStore();
+  const run = createHandler(store, () => now, undefined, async host => proofs.get(host) || null,
+    async message => { sent.push(message); });
+  const on = (host, rawPath, payload, cookie) => {
+    const event = http(rawPath, payload);
+    event.requestContext.domainName = host;
+    event.requestContext.http.sourceIp = '203.0.113.9';
+    event.headers = { origin: 'https://' + host, 'content-type': 'application/json' };
+    if (cookie) event.cookies = [cookie];
+    return run(event);
+  };
+  // Connect and prove a host, the way the operator does it for the owner.
+  const connect = async (appId, host, plan) => {
+    const view = (await run({ op: 'site', id: appId, host, method: 'attach', plan })).result;
+    const [pid, nonce] = view.txt.value.slice('untl-site-v1='.length).split('.');
+    proofs.set(host, { id: pid, nonce });
+    assert.equal((await run({ op: 'site', id: appId, host, method: 'verify' })).result.active, true);
+  };
+  const signIn = async (host, email) => {
+    body(await on(host, '/api/site/signin/start', { email }));
+    const code = sent.filter(m => m.host === host && m.email === email).pop().code;
+    const result = await on(host, '/api/site/signin/check', { email, code });
+    body(result);
+    return result.cookies[0].split(';')[0];
+  };
+  return { run, store, on, connect, signIn, sent, proofs, advance: time => { now = time; } };
+}
+
+test('a connected host serves only after its TXT proof, and never an unknown host or other routes', async () => {
+  const { run, on, connect, proofs } = siteHarness();
+  await run({ op: 'deploy', app });
+  const host = 'support.example.org';
+  body(await on('unknown.example.org', '/api/site/me'), 404);
+  const view = (await run({ op: 'site', id, host, method: 'attach', plan: { mode: 'open' } })).result;
+  assert.equal(view.active, false);
+  // Claimed but not proven: the host is still unknown.
+  body(await on(host, '/api/site/me'), 404);
+  assert.equal((await run({ op: 'site', id, host, method: 'verify' })).result.active, false);
+  proofs.set(host, { id, nonce: 'f'.repeat(32) });
+  assert.equal((await run({ op: 'site', id, host, method: 'verify' })).result.active, false);
+  proofs.delete(host);
+  await connect(id, host, { mode: 'open' });
+  assert.equal(body(await on(host, '/api/site/me')).user, null);
+  for (const path of ['/api/apps', '/a/' + token, share, '/api/site/other']) {
+    assert.equal((await on(host, path)).statusCode, 404);
+  }
+  // Removing the host stops it at once.
+  await run({ op: 'site', id, host, method: 'detach' });
+  body(await on(host, '/api/site/me'), 404);
+});
+
+test('a session from one app and host opens nothing on another, and ends with its connection', async () => {
+  const { run, on, connect, signIn } = siteHarness();
+  const other = { ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Other' };
+  await run({ op: 'deploy', app });
+  await run({ op: 'deploy', app: other });
+  await connect(id, 'a.example.org', { mode: 'open' });
+  await connect(other.id, 'b.example.org', { mode: 'open' });
+  const cookie = await signIn('a.example.org', 'ana@example.com');
+  assert.equal(body(await on('a.example.org', '/api/site/app', null, cookie)).title, 'Poll');
+  body(await on('b.example.org', '/api/site/app', null, cookie), 401);
+  body(await on('b.example.org', '/api/site/app', { state: { x: 1 }, version: 0 }, cookie), 401);
+  body(await on('a.example.org', '/api/site/app'), 401);
+  // A sign-in post from another page is refused.
+  const forged = http('/api/site/signin/start', { email: 'ana@example.com' });
+  forged.requestContext.domainName = 'a.example.org';
+  forged.headers = { origin: 'https://evil.example', 'content-type': 'application/json' };
+  body(await run(forged), 403);
+  // Reconnecting the same host makes a new connection: the old cookie is dead.
+  await run({ op: 'site', id, host: 'a.example.org', method: 'detach' });
+  await connect(id, 'a.example.org', { mode: 'open' });
+  body(await on('a.example.org', '/api/site/app', null, cookie), 401);
+});
+
+test('a sign-in code expires after ten minutes and allows five tries', async () => {
+  const { run, on, connect, sent, advance } = siteHarness();
+  await run({ op: 'deploy', app: { ...app, deadline: start + 3600_000 } });
+  const host = 'c.example.org', email = 'ana@example.com';
+  await connect(id, host, { mode: 'open' });
+  const wrong = code => String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+  body(await on(host, '/api/site/signin/start', { email }));
+  let code = sent.pop().code;
+  for (let i = 0; i < 5; i++) body(await on(host, '/api/site/signin/check', { email, code: wrong(code) }), 400);
+  body(await on(host, '/api/site/signin/check', { email, code }), 400);
+  body(await on(host, '/api/site/signin/start', { email }));
+  code = sent.pop().code;
+  advance(start + 10 * 60 * 1000);
+  body(await on(host, '/api/site/signin/check', { email, code }), 400);
+  body(await on(host, '/api/site/signin/start', { email }));
+  code = sent.pop().code;
+  assert.ok(body(await on(host, '/api/site/signin/check', { email, code })).user.id);
+});
+
+test('listed emails and an email domain sign in only those people, with the same answer for others', async () => {
+  const { run, on, connect, signIn, sent } = siteHarness();
+  await run({ op: 'deploy', app });
+  await connect(id, 'd.example.org', { mode: 'emails', emails: ['Ana@Example.com'] });
+  const outsider = await on('d.example.org', '/api/site/signin/start', { email: 'eve@example.com' });
+  assert.deepEqual(body(outsider), { sent: true });
+  assert.equal(sent.length, 0);
+  body(await on('d.example.org', '/api/site/signin/check', { email: 'eve@example.com', code: '123456' }), 400);
+  const cookie = await signIn('d.example.org', 'ana@example.com');
+  body(await on('d.example.org', '/api/site/app', null, cookie));
+  // Taking a person off the list ends their session.
+  await run({ op: 'site', id, host: 'd.example.org', method: 'signin', plan: { mode: 'domain', domain: 'corp.example' } });
+  body(await on('d.example.org', '/api/site/app', null, cookie), 401);
+  body(await on('d.example.org', '/api/site/signin/start', { email: 'ana@corp.example.evil.io' }));
+  assert.equal(sent.length, 1);
+});
+
+test('the app learns the signed-in person from the host, and a link guest cannot claim one', async () => {
+  const { run, on, connect, signIn } = siteHarness();
+  await run({ op: 'deploy', app: { ...app, server: 'function handle(input,state){return {state:{who:input._untlUser||null},output:null}}' } });
+  await connect(id, 'e.example.org', { mode: 'open' });
+  const forged = { id: 'x', email: 'boss@example.com' };
+  body(await run(http(share + '/action', { input: { _untlUser: forged }, version: 0 })));
+  assert.equal((await run(read)).result.state.who, null);
+  const cookie = await signIn('e.example.org', 'ana@example.com');
+  const result = body(await on('e.example.org', '/api/site/app/action', { input: { _untlUser: forged }, version: 1 }, cookie));
+  assert.equal(result.state.who.email, 'ana@example.com');
+});

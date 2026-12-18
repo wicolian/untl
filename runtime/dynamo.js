@@ -4,12 +4,14 @@ const {
   DynamoDBClient, GetItemCommand, BatchGetItemCommand, TransactWriteItemsCommand, UpdateItemCommand,
   DeleteItemCommand, PutItemCommand,
 } = require('@aws-sdk/client-dynamodb');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const live = require('./live');
 const tablesLib = require('./tables');
 
 const { marshall, unmarshall } = require('@aws-sdk/util-dynamodb');
 const key = id => ({ id: { S: id } });
+const digest = value => createHash('sha256').update(value).digest('hex');
+const siteCodeKey = (app, email) => 'sitecode:' + app + ':' + digest(email);
 const conditional = error => error.name === 'ConditionalCheckFailedException';
 
 function record(item) {
@@ -858,6 +860,135 @@ function dynamo(TableName) {
           ExpressionAttributeNames: { '#n': 'attempts' },
           ExpressionAttributeValues: marshall({
             ':limit': 30, ':one': 1, ':ttl': (window + 2) * 10,
+          }),
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
+
+    // --- custom site hosts and their end users (see site.js) ---
+    // One item per hostname. Its nonce goes in the TXT proof and in every
+    // session, so a removed or reconnected host never honours an old cookie.
+    async siteHostGet(host) {
+      const item = await get('sitehost:' + host);
+      if (!item) return null;
+      const value = unmarshall(item);
+      return { host: value.host, app: value.app, nonce: value.nonce, plan: value.plan,
+        active: value.active === true, created: value.created };
+    },
+    // Write a host entry. `expected` is null for a new host, or the entry read
+    // before, so two owners racing for one host cannot both win.
+    async siteHostPut(entry, expected, purgeAt) {
+      const item = { id: 'sitehost:' + entry.host, ...entry, ...(purgeAt ? { purgeAt } : {}) };
+      try {
+        await client.send(new PutItemCommand({
+          TableName, Item: marshall(item),
+          ...(expected
+            ? { ConditionExpression: '#app = :app AND #nonce = :nonce',
+              ExpressionAttributeNames: { '#app': 'app', '#nonce': 'nonce' },
+              ExpressionAttributeValues: marshall({ ':app': expected.app, ':nonce': expected.nonce }) }
+            : { ConditionExpression: 'attribute_not_exists(id)' }),
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
+    async siteHostDrop(host, app) {
+      try {
+        await client.send(new DeleteItemCommand({
+          TableName, Key: key('sitehost:' + host),
+          ConditionExpression: '#app = :app',
+          ExpressionAttributeNames: { '#app': 'app' },
+          ExpressionAttributeValues: marshall({ ':app': app }),
+        }));
+      } catch (error) {
+        if (!conditional(error)) throw error;
+      }
+    },
+    // One code per app and email; a new request replaces the old one.
+    async siteCodeSet(app, email, salt, hash, expires) {
+      await client.send(new PutItemCommand({ TableName, Item: marshall({
+        id: siteCodeKey(app, email), salt, hash, tries: 0, expires,
+        purgeAt: Math.ceil(expires / 1000) + 60,
+      }) }));
+    },
+    // Spend one try before the compare, atomically, so parallel guesses
+    // cannot share a try. Null when the code is missing, used up or expired.
+    async siteCodeTry(app, email, limit, now) {
+      try {
+        const result = await client.send(new UpdateItemCommand({
+          TableName, Key: key(siteCodeKey(app, email)),
+          ConditionExpression: 'attribute_exists(id) AND tries < :limit AND expires > :now',
+          UpdateExpression: 'ADD tries :one',
+          ExpressionAttributeValues: marshall({ ':limit': limit, ':now': now, ':one': 1 }),
+          ReturnValues: 'ALL_NEW',
+        }));
+        const value = unmarshall(result.Attributes);
+        return { salt: value.salt, hash: value.hash, tries: Number(value.tries), expires: Number(value.expires) };
+      } catch (error) {
+        if (conditional(error)) return null;
+        throw error;
+      }
+    },
+    // Use a code once: only the caller that deletes this exact hash wins.
+    async siteCodeUse(app, email, hash) {
+      try {
+        await client.send(new DeleteItemCommand({
+          TableName, Key: key(siteCodeKey(app, email)),
+          ConditionExpression: '#hash = :hash',
+          ExpressionAttributeNames: { '#hash': 'hash' },
+          ExpressionAttributeValues: marshall({ ':hash': hash }),
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
+    // A stable id per app and email, made on the first sign-in.
+    async siteUserEnsure(app, email, now) {
+      const id = 'siteuser:' + app + ':' + digest(email);
+      const user = randomBytes(16).toString('hex');
+      const result = await client.send(new UpdateItemCommand({
+        TableName, Key: key(id),
+        UpdateExpression: 'SET #user = if_not_exists(#user, :user), #first = if_not_exists(#first, :now), #last = :now',
+        ExpressionAttributeNames: { '#user': 'user', '#first': 'first', '#last': 'last' },
+        ExpressionAttributeValues: marshall({ ':user': user, ':now': now }),
+        ReturnValues: 'ALL_NEW',
+      }));
+      return unmarshall(result.Attributes).user;
+    },
+    // Sessions are keyed by a hash of the cookie value, never the value.
+    async siteSessionSet(hash, session) {
+      await client.send(new PutItemCommand({ TableName, Item: marshall({
+        id: 'sitesess:' + hash, ...session, purgeAt: Math.ceil(session.expires / 1000),
+      }) }));
+    },
+    async siteSessionGet(hash) {
+      const item = await get('sitesess:' + hash);
+      if (!item) return null;
+      const { app, host, nonce, user, email, expires } = unmarshall(item);
+      return { app, host, nonce, user, email, expires };
+    },
+    async siteSessionDrop(hash) {
+      await client.send(new DeleteItemCommand({ TableName, Key: key('sitesess:' + hash) }));
+    },
+    // Fixed-window counter for the sign-in flow.
+    async siteRate(bucket, limit, windowMs, now) {
+      const window = Math.floor(now / windowMs);
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key('siterate:' + digest(bucket) + ':' + window),
+          ConditionExpression: 'attribute_not_exists(#n) OR #n < :limit',
+          UpdateExpression: 'SET purgeAt = :ttl ADD #n :one',
+          ExpressionAttributeNames: { '#n': 'n' },
+          ExpressionAttributeValues: marshall({
+            ':limit': limit, ':one': 1, ':ttl': Math.ceil(((window + 2) * windowMs) / 1000),
           }),
         }));
         return true;

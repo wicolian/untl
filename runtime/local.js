@@ -1,6 +1,7 @@
 'use strict';
 
 // Offline only. Neither this file nor its store is included in the Lambda zip.
+const { randomBytes } = require('node:crypto');
 const live = require('./live');
 const tables = require('./tables');
 function memoryStore() {
@@ -8,6 +9,8 @@ function memoryStore() {
   const liveHeads = new Map(), livePages = new Map(), liveRates = new Map();
   const tableRows = new Map(), tableSeqs = new Map();
   const hands = new Map(), handWrites = new Map();
+  const siteHosts = new Map(), siteCodes = new Map(), siteUsers = new Map(), siteSessions = new Map(),
+    siteRates = new Map();
   function activeApp(appId, grant, now) {
     const current = apps.get(appId);
     if (!current || (grant !== undefined && current.grant !== grant) ||
@@ -294,6 +297,55 @@ function memoryStore() {
       livePages.delete(app.id);
       tableRows.delete(app.id);
       tableSeqs.delete(app.id);
+    },
+    // Custom site hosts and their end users, the same contract as dynamo.js.
+    async siteHostGet(host) {
+      const entry = siteHosts.get(host);
+      return entry ? { ...entry } : null;
+    },
+    async siteHostPut(entry, expected) {
+      const current = siteHosts.get(entry.host);
+      if (expected ? !current || current.app !== expected.app || current.nonce !== expected.nonce : current) {
+        return false;
+      }
+      siteHosts.set(entry.host, { ...entry });
+      return true;
+    },
+    async siteHostDrop(host, app) {
+      if (siteHosts.get(host)?.app === app) siteHosts.delete(host);
+    },
+    async siteCodeSet(app, email, salt, hash, expires) {
+      siteCodes.set(app + ':' + email, { salt, hash, tries: 0, expires });
+    },
+    async siteCodeTry(app, email, limit, now) {
+      const code = siteCodes.get(app + ':' + email);
+      if (!code || code.tries >= limit || code.expires <= now) return null;
+      code.tries += 1;
+      return { ...code };
+    },
+    async siteCodeUse(app, email, hash) {
+      const code = siteCodes.get(app + ':' + email);
+      if (!code || code.hash !== hash) return false;
+      siteCodes.delete(app + ':' + email);
+      return true;
+    },
+    async siteUserEnsure(app, email, now) {
+      const name = app + ':' + email;
+      if (!siteUsers.has(name)) siteUsers.set(name, { user: randomBytes(16).toString('hex'), first: now });
+      siteUsers.get(name).last = now;
+      return siteUsers.get(name).user;
+    },
+    async siteSessionSet(hash, session) { siteSessions.set(hash, { ...session }); },
+    async siteSessionGet(hash) {
+      const session = siteSessions.get(hash);
+      return session ? { ...session } : null;
+    },
+    async siteSessionDrop(hash) { siteSessions.delete(hash); },
+    async siteRate(bucket, limit, windowMs, now) {
+      const name = bucket + ':' + Math.floor(now / windowMs);
+      const count = (siteRates.get(name) || 0) + 1;
+      siteRates.set(name, count);
+      return count <= limit;
     },
     // Hands: the owner's private settings for an app's tools, never served to a guest.
     handsGet(appId) { return hands.get(appId) || null; },
