@@ -4,7 +4,8 @@
 // the runtime keeps the mapping and serves the host only after the TXT proof
 // matches; the operator adds the certificate and the API Gateway mapping.
 // On an own server (self-hosted, behind the owner's proxy) the mapping is a
-// row here and this server serves the host itself, with no AWS call.
+// row here and this server serves the host itself, with no AWS call, but only
+// once the same TXT proof is in DNS, and only while it stays there.
 //
 // End users sign in with an email and a six-digit code. A session is bound to
 // one app, one host and one connection, and the app sees the person's stable
@@ -12,7 +13,7 @@
 use crate::{
     api::{self, Error, Outcome},
     db::Database,
-    model::token,
+    model::{now as clock, token},
 };
 use axum::{
     Json, Router,
@@ -33,14 +34,26 @@ const CODE_MS: i64 = 10 * 60 * 1000;
 const CODE_TRIES: i64 = 5;
 const SESSION_MS: i64 = 7 * 24 * 3600 * 1000;
 const DOMAIN_LIMIT: i64 = 3;
+// Connects per workspace a day. Each hosted connect can end in a certificate.
+const ATTACH_LIMIT: i64 = 10;
+// Sign-in starts per app and per host a day, on top of per-IP and per-email.
+const DAILY_STARTS: i64 = 500;
+const DAY_MS: i64 = 86_400_000;
+// How often a served host checks its TXT proof again, and how long it keeps
+// serving when DNS cannot answer.
+const RECHECK_MS: i64 = 10 * 60 * 1000;
+const STALE_MS: i64 = 3_600_000;
 const PLAN_EMAILS: usize = 200;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS site_domains (
         host TEXT PRIMARY KEY, app TEXT NOT NULL UNIQUE, owner INTEGER NOT NULL REFERENCES owners(id),
-        created INTEGER NOT NULL, nonce TEXT NOT NULL, sign_in TEXT NOT NULL);
+        created INTEGER NOT NULL, nonce TEXT NOT NULL, sign_in TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 0, checked INTEGER NOT NULL DEFAULT 0, conn TEXT NOT NULL DEFAULT '');
         CREATE INDEX IF NOT EXISTS site_domains_owner ON site_domains(owner);
+        CREATE TABLE IF NOT EXISTS site_attaches (owner INTEGER NOT NULL, at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS site_attaches_owner ON site_attaches(owner, at);
         CREATE TABLE IF NOT EXISTS site_users (
         app TEXT NOT NULL, email TEXT NOT NULL, id TEXT NOT NULL,
         first INTEGER NOT NULL, last INTEGER NOT NULL, PRIMARY KEY(app,email));
@@ -166,10 +179,159 @@ pub struct SiteChange {
     sign_in: Option<Value>,
 }
 
-/// What Studio shows for a connected address. Hosted, the operator adds the
-/// certificate and routing records and the final status.
-fn local_view(host: &str, plan: &Value) -> Value {
-    json!({"site":{"host":host,"plan":plan,"status":"live","local":true,"records":[]}})
+/// What Studio shows for an address on an own server: the TXT record to add,
+/// and "live" once this server found it.
+fn local_view(host: &str, app: &str, nonce: &str, plan: &Value, active: bool) -> Value {
+    json!({"site":{"host":host,"appId":app,"plan":plan,"active":active,"local":true,
+        "status": if active { "live" } else { "dns" },
+        "records":[{"type":"TXT","name":format!("_untl.{host}"),
+            "value":format!("untl-site-v1={app}.{nonce}"),"found":active}]}})
+}
+
+// --- The TXT proof, read from DNS ---
+
+/// The one `untl-site-v1=<app>.<nonce>` value at `_untl.<host>`. Err when DNS
+/// cannot answer, so callers fail closed. None when there is no single value.
+async fn proof(host: &str) -> Result<Option<(String, String)>, ()> {
+    let values = txt(&format!("_untl.{host}")).await?;
+    let found: Vec<&str> = values
+        .iter()
+        .filter_map(|v| v.trim().strip_prefix("untl-site-v1="))
+        .collect();
+    let hex = |v: &str| (32..=64).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit());
+    Ok(match found.as_slice() {
+        [one] => one
+            .split_once('.')
+            .filter(|(app, nonce)| hex(app) && hex(nonce))
+            .map(|(app, nonce)| (app.to_ascii_lowercase(), nonce.to_ascii_lowercase())),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FAKE_TXT: std::cell::RefCell<HashMap<String, Vec<String>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+#[cfg(test)]
+async fn txt(name: &str) -> Result<Vec<String>, ()> {
+    Ok(FAKE_TXT.with(|m| m.borrow().get(name).cloned().unwrap_or_default()))
+}
+
+/// One TXT query over UDP to the system resolver (or UNTL_DNS=ip[:port]).
+#[cfg(not(test))]
+async fn txt(name: &str) -> Result<Vec<String>, ()> {
+    use rand_core::RngCore;
+    let server = std::env::var("UNTL_DNS")
+        .ok()
+        .or_else(|| {
+            std::fs::read_to_string("/etc/resolv.conf")
+                .ok()?
+                .lines()
+                .find_map(|l| {
+                    l.trim()
+                        .strip_prefix("nameserver")
+                        .map(|v| v.trim().to_owned())
+                })
+        })
+        .ok_or(())?;
+    let addr: std::net::SocketAddr = server
+        .parse()
+        .or_else(|_| format!("{server}:53").parse())
+        .or_else(|_| format!("[{server}]:53").parse())
+        .map_err(|_| ())?;
+    let socket = tokio::net::UdpSocket::bind(if addr.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    })
+    .await
+    .map_err(|_| ())?;
+    let mut id = [0u8; 2];
+    rand_core::OsRng.fill_bytes(&mut id);
+    let mut query = id.to_vec();
+    // One question and one EDNS record, so answers up to 4 KB arrive whole.
+    query.extend_from_slice(&[1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
+    for label in name.trim_end_matches('.').split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return Err(());
+        }
+        query.push(label.len() as u8);
+        query.extend_from_slice(label.as_bytes());
+    }
+    query.extend_from_slice(&[0, 0, 16, 0, 1]);
+    query.extend_from_slice(&[0, 0, 41, 16, 0, 0, 0, 0, 0, 0, 0]);
+    socket.send_to(&query, addr).await.map_err(|_| ())?;
+    let mut buf = [0u8; 4096];
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let (len, from) = tokio::time::timeout_at(deadline, socket.recv_from(&mut buf))
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
+        if from == addr && len >= 12 && buf[..2] == id {
+            return parse_txt(&buf[..len]);
+        }
+    }
+}
+
+/// The TXT strings in a DNS answer. Truncated or failed answers are errors;
+/// a name that does not exist has no values.
+#[cfg_attr(test, allow(dead_code))]
+fn parse_txt(m: &[u8]) -> Result<Vec<String>, ()> {
+    let flags = u16::from_be_bytes([m[2], m[3]]);
+    if flags & 0x0200 != 0 {
+        return Err(());
+    }
+    match flags & 0xf {
+        0 => {}
+        3 => return Ok(Vec::new()),
+        _ => return Err(()),
+    }
+    let skip = |mut at: usize| -> Result<usize, ()> {
+        loop {
+            let len = *m.get(at).ok_or(())? as usize;
+            if len == 0 {
+                return Ok(at + 1);
+            }
+            if len & 0xc0 == 0xc0 {
+                return Ok(at + 2);
+            }
+            at += 1 + len;
+        }
+    };
+    let mut at = skip(12)? + 4;
+    let mut out = Vec::new();
+    for _ in 0..u16::from_be_bytes([m[6], m[7]]) {
+        at = skip(at)?;
+        let head = m.get(at..at + 10).ok_or(())?;
+        let size = u16::from_be_bytes([head[8], head[9]]) as usize;
+        let data = m.get(at + 10..at + 10 + size).ok_or(())?;
+        at += 10 + size;
+        if u16::from_be_bytes([head[0], head[1]]) != 16 {
+            continue;
+        }
+        let (mut text, mut i) = (Vec::new(), 0);
+        while i < data.len() {
+            let n = data[i] as usize;
+            text.extend_from_slice(data.get(i + 1..i + 1 + n).ok_or(())?);
+            i += 1 + n;
+        }
+        out.push(String::from_utf8_lossy(&text).into_owned());
+    }
+    Ok(out)
+}
+
+fn app_live(conn: &Connection, app: &str, now: i64) -> Outcome<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM custom_apps WHERE id=?1 AND closed IS NULL AND deadline>?2 AND access IS NOT NULL",
+            params![app, now],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
 /// The owner's address for one app, if any, for the app's owner view.
@@ -233,7 +395,15 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         let Some((access, snapshot, closed, deadline)) = row else {
             return Err(Error::missing());
         };
-        if method == "detach" || method == "status" {
+        if method == "detach" {
+            // Detach again is allowed, so a removal that AWS left half done
+            // can be finished. Another app's address is never this app's.
+            if held.as_ref().is_some_and(|(app, _)| *app != key) {
+                return Err(Error::missing());
+            }
+            return Ok(());
+        }
+        if method == "status" {
             if held.as_ref().is_none_or(|(app, _)| *app != key) {
                 return Err(Error::missing());
             }
@@ -259,7 +429,10 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
                 "This app runs on the cloud runtime. Connect its address from the hosted Studio.",
             ));
         }
-        if let Some((app, _)) = &held
+        // Hosted, the rows here are this workspace's own. On an own server DNS
+        // decides between apps below, after the TXT lookup.
+        if !local
+            && let Some((app, _)) = &held
             && *app != key
         {
             return Err(Error::conflict(
@@ -282,7 +455,7 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
                 "Remove this app's current address before you connect another.",
             ));
         }
-        if held.is_none() {
+        if held.as_ref().is_none_or(|(app, _)| *app != key) {
             let count: i64 = conn.query_row(
                 "SELECT COUNT(*) FROM site_domains WHERE owner=?1",
                 [user],
@@ -294,22 +467,80 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
                     "site_domain_limit",
                 ));
             }
+            let today: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM site_attaches WHERE owner=?1 AND at>?2",
+                params![user, now - DAY_MS],
+                |r| r.get(0),
+            )?;
+            if today >= ATTACH_LIMIT {
+                return Err(Error::limit(
+                    "You connected 10 addresses today. Try again tomorrow.",
+                    "site_attach_limit",
+                ));
+            }
         }
         Ok(())
     })
     .await?;
 
     if local {
+        // The same TXT proof as hosted: nothing on this server serves a name
+        // until DNS names this app. A lookup that fails leaves things as they are.
+        let found = if matches!(change.method.as_str(), "attach" | "status") {
+            Some(proof(&host).await)
+        } else {
+            None
+        };
         let (method, key, host, plan) = (change.method, id, host, plan);
         return db
             .transact(move |conn, now| {
                 let user = app_owner(conn, &key)?;
+                let row: Option<(String, String, bool)> = conn
+                    .query_row(
+                        "SELECT app,nonce,active FROM site_domains WHERE host=?1",
+                        [&host],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                let mine = row.as_ref().is_some_and(|(app, ..)| *app == key);
                 match method.as_str() {
-                    "attach" => {
+                    "attach" if mine => {
                         conn.execute(
-                            "INSERT INTO site_domains(host,app,owner,created,nonce,sign_in) VALUES(?1,?2,?3,?4,?5,?6)
-                             ON CONFLICT(host) DO UPDATE SET sign_in=excluded.sign_in",
-                            params![host, key, user, now, token(), plan.to_string()],
+                            "UPDATE site_domains SET sign_in=?1 WHERE host=?2 AND app=?3",
+                            params![plan.to_string(), host, key],
+                        )?;
+                    }
+                    "attach" => {
+                        let found = match found {
+                            Some(Ok(found)) => found,
+                            Some(Err(())) if row.is_some() => return Err(Error::site_unavailable()),
+                            _ => None,
+                        };
+                        // While DNS names another live app, the name is taken.
+                        // A holder whose record left DNS cannot block its owner.
+                        if let Some((other, _)) = &found
+                            && *other != key
+                            && app_live(conn, other, now)?
+                        {
+                            return Err(Error::conflict(
+                                "This address is connected to another app. Its owner must remove it first.",
+                            ));
+                        }
+                        // DNS already naming this app proves it now, and keeps
+                        // its value, so a claim made in between changes nothing.
+                        let (nonce, active) = match found {
+                            Some((app, nonce)) if app == key => (nonce, true),
+                            _ => (token(), false),
+                        };
+                        release(conn, &host)?;
+                        conn.execute(
+                            "INSERT INTO site_domains(host,app,owner,created,nonce,sign_in,active,checked,conn)
+                             VALUES(?1,?2,?3,?4,?5,?6,?7,?4,?8)",
+                            params![host, key, user, now, nonce, plan.to_string(), active, token()],
+                        )?;
+                        conn.execute(
+                            "INSERT INTO site_attaches(owner,at) VALUES(?1,?2)",
+                            params![user, now],
                         )?;
                     }
                     "signin" => {
@@ -318,18 +549,32 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
                             params![plan.to_string(), host, key],
                         )?;
                     }
+                    "status" => {
+                        if let Some(Ok(Some((app, nonce)))) = &found
+                            && mine
+                            && *app == key
+                            && row.as_ref().is_some_and(|(_, n, _)| n == nonce)
+                        {
+                            conn.execute(
+                                "UPDATE site_domains SET active=1,checked=?1 WHERE host=?2 AND app=?3",
+                                params![now, host, key],
+                            )?;
+                        }
+                    }
                     "detach" => {
-                        release(conn, &host)?;
+                        if mine {
+                            release(conn, &host)?;
+                        }
                         return Ok(json!({"site":{"host":host,"removed":true}}));
                     }
                     _ => {}
                 }
-                let plan: String = conn.query_row(
-                    "SELECT sign_in FROM site_domains WHERE host=?1",
-                    [&host],
-                    |r| r.get(0),
+                let (nonce, plan, active): (String, String, bool) = conn.query_row(
+                    "SELECT nonce,sign_in,active FROM site_domains WHERE host=?1 AND app=?2",
+                    params![host, key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )?;
-                Ok(local_view(&host, &serde_json::from_str(&plan)?))
+                Ok(local_view(&host, &key, &nonce, &serde_json::from_str(&plan)?, active))
             })
             .await;
     }
@@ -346,6 +591,26 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         json!({"op":"site","id":id,"host":host,"method":op,"plan":plan}),
     )
     .await?;
+    // The runtime no longer gives this app the address (another app proved it
+    // in DNS): drop the row here, so it shows as lost and stops counting.
+    if reply["ok"] != true
+        && reply["status"].as_u64() == Some(404)
+        && matches!(change.method.as_str(), "status" | "signin")
+    {
+        let (key, lost) = (id.clone(), host.clone());
+        db.transact(move |conn, _| {
+            conn.execute("DELETE FROM site_sessions WHERE host=?1", [&lost])?;
+            conn.execute(
+                "DELETE FROM site_domains WHERE host=?1 AND app=?2",
+                params![lost, key],
+            )?;
+            Ok(())
+        })
+        .await?;
+        return Ok(
+            json!({"site":{"host":host,"appId":id,"status":"lost","lost":true,"records":[]}}),
+        );
+    }
     if reply["ok"] != true {
         return Err(match reply["status"].as_u64() {
             Some(409) => {
@@ -381,7 +646,8 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
     })
     .await?;
     if change.method == "detach" {
-        return Ok(json!({"site":{"host":host,"removed":true,"appId":id}}));
+        let released = result.get("released").cloned().unwrap_or(json!(true));
+        return Ok(json!({"site":{"host":host,"removed":true,"appId":id,"released":released}}));
     }
     let txt = &result["txt"];
     Ok(json!({"site":{
@@ -413,7 +679,11 @@ fn release(conn: &Connection, host: &str) -> Outcome<()> {
 pub struct Site {
     host: String,
     app: String,
+    /// The connection id sessions bind to: new on every connect.
     nonce: String,
+    /// The value the TXT record must keep naming.
+    dns: String,
+    checked: i64,
     plan: Value,
 }
 
@@ -426,23 +696,20 @@ fn request_host(h: &HeaderMap) -> Option<String> {
 fn site_row(conn: &Connection, host: &str) -> Outcome<Option<Site>> {
     Ok(conn
         .query_row(
-            "SELECT app,nonce,sign_in FROM site_domains WHERE host=?1 AND nonce<>''",
+            "SELECT app,conn,sign_in,nonce,checked FROM site_domains WHERE host=?1 AND active=1 AND conn<>''",
             [host],
             |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
+                Ok(Site {
+                    host: host.to_owned(),
+                    app: r.get(0)?,
+                    nonce: r.get(1)?,
+                    plan: serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or(Value::Null),
+                    dns: r.get(3)?,
+                    checked: r.get(4)?,
+                })
             },
         )
-        .optional()?
-        .map(|(app, nonce, plan)| Site {
-            host: host.to_owned(),
-            app,
-            nonce,
-            plan: serde_json::from_str(&plan).unwrap_or(Value::Null),
-        }))
+        .optional()?)
 }
 
 /// The connected site for this request's Host, on an own server only. The
@@ -452,10 +719,47 @@ pub async fn mapped(db: &Database, h: &HeaderMap) -> Option<Site> {
         return None;
     }
     let host = request_host(h)?;
-    db.transact(move |conn, _| site_row(conn, &host))
+    let name = host.clone();
+    let site = db
+        .transact(move |conn, _| site_row(conn, &name))
         .await
         .ok()
-        .flatten()
+        .flatten()?;
+    let now = clock();
+    if now - site.checked < RECHECK_MS {
+        return Some(site);
+    }
+    // Every few minutes the host checks DNS again. Once the TXT record stops
+    // naming this app, the host stops serving it and its sessions end.
+    let (app, dns) = (site.app.clone(), site.dns.clone());
+    match proof(&host).await {
+        Ok(Some((a, n))) if a == app && n == dns => {
+            let _ = db
+                .transact(move |conn, now| {
+                    conn.execute(
+                        "UPDATE site_domains SET checked=?1 WHERE host=?2 AND app=?3",
+                        params![now, host, app],
+                    )?;
+                    Ok(())
+                })
+                .await;
+            Some(site)
+        }
+        Ok(_) => {
+            let _ = db
+                .transact(move |conn, _| {
+                    conn.execute(
+                        "UPDATE site_domains SET active=0 WHERE host=?1 AND app=?2",
+                        params![host, app],
+                    )?;
+                    conn.execute("DELETE FROM site_sessions WHERE host=?1", [&host])?;
+                    Ok(())
+                })
+                .await;
+            None
+        }
+        Err(()) => (now - site.checked < STALE_MS).then_some(site),
+    }
 }
 
 /// Paths a connected host serves. Everything else on it is a 404, so the
@@ -574,11 +878,16 @@ fn allow(bucket: String, now: i64, limit: i64, window_ms: i64) -> bool {
     entry.1 <= limit
 }
 
+/// The address the owner's proxy saw: the last X-Forwarded-For hop, which the
+/// proxy appended. Earlier hops come from the client and are never trusted.
 fn client_ip(h: &HeaderMap) -> String {
-    h.get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_owned())
+    h.get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .rfind(|v| !v.is_empty())
+        .map(str::to_owned)
         .unwrap_or_else(|| "direct".to_owned())
 }
 
@@ -638,19 +947,20 @@ async fn start(
         let email = email_address(&body.email).ok_or_else(|| Error::bad("Enter a valid email address."))?;
         if !allow(format!("start-ip:{}:{}", site.host, client_ip(&h)), now, 30, 3_600_000)
             || !allow(format!("start-mail:{}:{email}", site.app), now, 5, CODE_MS)
+            || !allow(format!("start-app:{}", site.app), now, DAILY_STARTS, DAY_MS)
+            || !allow(format!("start-host:{}", site.host), now, DAILY_STARTS, DAY_MS)
         {
             return Err(Error::throttled());
         }
-        // Everyone gets the same answer, so the page never tells who may sign in.
+        // Everyone gets the same answer, so the page never tells who may sign
+        // in. Without a sender (the normal own-server case) that holds too: no
+        // code is made for anyone, and the console says why.
         if !sign_in_allows(&site.plan, &email) {
             return Ok(Json(json!({"sent":true})));
         }
         if !printing {
-            return Err(Error::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "This server cannot send sign-in email.",
-                None,
-            ));
+            eprintln!("untl site {}: no mail sender on this server, no code sent", site.host);
+            return Ok(Json(json!({"sent":true})));
         }
         use rand_core::RngCore;
         let mut bytes = [0u8; 4];
@@ -993,17 +1303,32 @@ mod tests {
         (f, owner)
     }
 
+    async fn domain(f: &Fixture, owner: &str, app: &str, body: Value) -> (u16, Value) {
+        let path = format!("/api/apps/{app}/domain");
+        let (code, view, _) = call(f, "studio.local.test", "POST", &path, owner, Some(body)).await;
+        (code, view)
+    }
+
+    fn dns(host: &str, values: &[&str]) {
+        FAKE_TXT.with(|m| {
+            m.borrow_mut().insert(
+                format!("_untl.{host}"),
+                values.iter().map(|v| v.to_string()).collect(),
+            )
+        });
+    }
+
+    /// Connect, put the TXT value Studio shows into DNS, then check: live.
     async fn connect(f: &Fixture, owner: &str, app: &str, host: &str, plan: Value) {
         let body = json!({"method":"attach","hostname":host,"signIn":plan});
-        let (code, view, _) = call(
-            f,
-            "studio.local.test",
-            "POST",
-            &format!("/api/apps/{app}/domain"),
-            owner,
-            Some(body),
-        )
-        .await;
+        let (code, view) = domain(f, owner, app, body).await;
+        assert_eq!(code, 200, "{view}");
+        dns(
+            host,
+            &[view["site"]["records"][0]["value"].as_str().unwrap()],
+        );
+        let status = json!({"method":"status","hostname":host});
+        let (code, view) = domain(f, owner, app, status).await;
         assert_eq!(code, 200, "{view}");
         assert_eq!(view["site"]["status"], "live");
     }
@@ -1190,5 +1515,107 @@ mod tests {
         let (code, _, cookie) =
             call(&f, host, "POST", "/api/site/signin/check", "", Some(check)).await;
         assert_eq!((code, cookie.as_str()), (400, ""));
+    }
+
+    #[tokio::test]
+    async fn an_own_server_serves_a_host_only_while_dns_names_the_app() {
+        let (f, owner) = fixture().await;
+        let (a, b) = ("a".repeat(32), "b".repeat(32));
+        let host = "proof.example.test";
+        let attach = json!({"method":"attach","hostname":host,"signIn":{"mode":"open"}});
+        let (code, view) = domain(&f, &owner, &a, attach.clone()).await;
+        assert_eq!((code, view["site"]["status"].as_str()), (200, Some("dns")));
+        // Claimed but not proven: the host is still unknown here.
+        assert_eq!(call(&f, host, "GET", "/api/site/me", "", None).await.0, 404);
+        dns(host, &[&format!("untl-site-v1={a}.{}", "f".repeat(32))]);
+        let status = json!({"method":"status","hostname":host});
+        assert_eq!(
+            domain(&f, &owner, &a, status.clone()).await.1["site"]["status"],
+            "dns"
+        );
+        dns(
+            host,
+            &[view["site"]["records"][0]["value"].as_str().unwrap()],
+        );
+        assert_eq!(
+            domain(&f, &owner, &a, status).await.1["site"]["status"],
+            "live"
+        );
+        assert_eq!(call(&f, host, "GET", "/api/site/me", "", None).await.0, 200);
+        // While DNS names app A, app B cannot take the name.
+        assert_eq!(domain(&f, &owner, &b, attach.clone()).await.0, 409);
+        // The record leaves DNS: at the next check the host stops serving.
+        dns(host, &[]);
+        let stale = host.to_owned();
+        f.db.transact(move |conn, _| {
+            conn.execute("UPDATE site_domains SET checked=0 WHERE host=?1", [&stale])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(call(&f, host, "GET", "/api/site/me", "", None).await.0, 404);
+        // Now the name is free, and the app DNS names takes it over at once.
+        dns(host, &[&format!("untl-site-v1={b}.{}", "c".repeat(32))]);
+        let (code, view) = domain(&f, &owner, &b, attach).await;
+        assert_eq!(
+            (code, view["site"]["status"].as_str()),
+            (200, Some("live")),
+            "{view}"
+        );
+        assert_eq!(
+            view["site"]["records"][0]["value"],
+            format!("untl-site-v1={b}.{}", "c".repeat(32))
+        );
+        let (code, view, _) = call(
+            &f,
+            "studio.local.test",
+            "GET",
+            &format!("/api/apps/{a}"),
+            &owner,
+            None,
+        )
+        .await;
+        assert_eq!(code, 200);
+        assert!(
+            view.get("site").is_none_or(Value::is_null),
+            "the old app no longer holds it"
+        );
+    }
+
+    #[tokio::test]
+    async fn connects_are_limited_per_day_and_the_proxy_hop_is_the_address() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        for n in 0..ATTACH_LIMIT {
+            let host = format!("n{n}.example.test");
+            let attach = json!({"method":"attach","hostname":host,"signIn":{"mode":"open"}});
+            assert_eq!(domain(&f, &owner, &a, attach).await.0, 200);
+            let detach = json!({"method":"detach","hostname":host});
+            assert_eq!(domain(&f, &owner, &a, detach).await.0, 200);
+        }
+        let attach =
+            json!({"method":"attach","hostname":"last.example.test","signIn":{"mode":"open"}});
+        assert_eq!(domain(&f, &owner, &a, attach).await.0, 429);
+        // A client cannot dodge the per-address limit by writing its own
+        // X-Forwarded-For: the proxy's last hop counts.
+        let (f, owner) = fixture().await;
+        let host = "ip.example.test";
+        connect(&f, &owner, &a, host, json!({"mode":"open"})).await;
+        let mut last = 0;
+        for n in 0..31 {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/api/site/signin/start")
+                .header("host", host)
+                .header("origin", format!("http://{host}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-forwarded-for", format!("198.51.100.{n}, 10.0.0.1"))
+                .body(Body::from(
+                    json!({"email":format!("p{n}@example.test")}).to_string(),
+                ))
+                .unwrap();
+            last = f.app.clone().oneshot(req).await.unwrap().status().as_u16();
+        }
+        assert_eq!(last, 429);
     }
 }
