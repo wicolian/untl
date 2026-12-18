@@ -22,7 +22,9 @@ pub fn template(path: &str) -> Option<&'static str> {
 }
 
 pub fn locked(path: &str) -> bool {
-    path == "src/lib/untl.ts" || path.starts_with("src/components/ui/")
+    path == "src/lib/untl.ts"
+        || path.starts_with("src/components/ui/")
+        || path.starts_with("src/kit/")
 }
 
 /// The plain reason a path may not be written, or nothing when it may.

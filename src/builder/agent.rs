@@ -318,7 +318,7 @@ fn receipt(reply: &Reply) -> Value {
 
 fn kind(name: &str) -> &'static str {
     match name {
-        "list_files" | "read_file" => "read",
+        "list_files" | "read_file" | "find_components" | "read_component" => "read",
         "write_file" | "edit_file" | "delete_file" => "write",
         "build" => "build",
         _ => "finish",
@@ -329,6 +329,7 @@ fn label(name: &str, path: Option<&str>, project: &Project) -> Option<String> {
     let path = path.map(|p| clip(p, 120)).unwrap_or_default();
     Some(match name {
         "list_files" => "Looking at the files".into(),
+        "find_components" | "read_component" => "Choosing components".into(),
         "read_file" => format!("Reading {path}"),
         "write_file" if project.files.contains_key(&path) => format!("Rewriting {path}"),
         "write_file" => format!("Writing {path}"),
@@ -372,6 +373,14 @@ impl Run<'_> {
         let label = label(&call.name, Some(&path), &self.project).unwrap_or_default();
         let result: Result<String, String> = match call.name.as_str() {
             "list_files" => Ok(self.project.list()),
+            "find_components" => {
+                let tags: Vec<String> = arguments["tags"]
+                    .as_array()
+                    .map(|t| t.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                    .unwrap_or_default();
+                Ok(super::kit::find(field("query"), &tags))
+            }
+            "read_component" => super::kit::read(field("name")),
             "read_file" => self.project.read(&path).map(|text| {
                 if text.len() > MAX_READ {
                     let end = (0..=MAX_READ).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0);

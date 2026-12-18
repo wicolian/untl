@@ -5,6 +5,7 @@
 mod agent;
 mod files;
 mod honest;
+pub mod kit;
 pub mod hosted;
 mod nexus;
 mod prompt;
