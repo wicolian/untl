@@ -129,17 +129,29 @@ function validateSteps(value) {
 }
 
 // Tools an app may use. Same table and rules as src/tools.rs.
+const ARGS = ['arg1', 'arg2', 'arg3', 'arg4'];
 const TOOLS = {
   'github.pulls': { kind: 'feed', params: [], gives: ['number', 'title', 'author', 'url', 'branch', 'draft', 'updated_at',
     'head_sha', 'additions', 'deletions', 'changed_files', 'labels', 'review_requested', 'mentioned'] },
   'github.issues': { kind: 'feed', params: [], gives: ['number', 'title', 'author', 'url', 'body', 'labels', 'updated_at'] },
+  'postgres.query': { kind: 'feed', params: ['sql'], optional: ARGS, gives: ['*'] },
+  'http.fetch': { kind: 'feed', params: ['endpoint'], optional: ARGS, gives: ['*'] },
+  'jira.issues': { kind: 'feed', params: ['jql'], gives: ['key', 'id', 'summary', 'status', 'assignee', 'reporter',
+    'priority', 'issue_type', 'labels', 'created', 'updated', 'url'] },
   'github.pull': { kind: 'read', params: ['number'] },
   'notes.read': { kind: 'read', params: [] },
   'list.rows': { kind: 'read', params: ['list'] },
   'slack.messages': { kind: 'read', params: ['query'] },
+  'postgres.read': { kind: 'read', params: ['sql'], optional: ARGS },
+  'http.read': { kind: 'read', params: ['endpoint'], optional: ARGS },
   'github.review': { kind: 'write', params: ['number', 'verdict', 'body'] },
   'github.comment': { kind: 'write', params: ['number', 'body'] },
   'slack.post': { kind: 'write', params: ['text'] },
+  'postgres.write': { kind: 'write', params: ['sql'], optional: ARGS },
+  'http.send': { kind: 'write', params: ['endpoint'], optional: ARGS },
+  'jira.create': { kind: 'write', params: ['project', 'summary', 'description'], optional: ['issuetype'] },
+  'jira.comment': { kind: 'write', params: ['issue', 'body'] },
+  'jira.transition': { kind: 'write', params: ['issue', 'transition'] },
 };
 
 function verdictWord(text) {
@@ -156,10 +168,10 @@ function validateWith(value, tool, steps) {
   const spec = TOOLS[tool];
   const out = {};
   for (const [param, text] of Object.entries(value)) {
-    if (!spec.params.includes(param)) throw fail(400, "A tool's with names a parameter the tool does not take.");
+    if (!spec.params.includes(param) && !(spec.optional || []).includes(param)) throw fail(400, "A tool's with names a parameter the tool does not take.");
     if (typeof text !== 'string') throw fail(400, 'A tool parameter must be a field name, step.output or =text.');
     if (text.startsWith('=')) {
-      if ([...text].length > 201 || /[\u0000-\u001f\u007f]/.test(text)) throw fail(400, 'A fixed tool value must be at most 200 plain characters.');
+      if ([...text].length > 2001 || /[\u0000-\u001f\u007f]/.test(text)) throw fail(400, 'A fixed tool value must be at most 2000 plain characters.');
     } else if (text.includes('.')) {
       const i = text.indexOf('.');
       const earlier = steps.find(s => s.name === text.slice(0, i));
@@ -170,6 +182,14 @@ function validateWith(value, tool, steps) {
     out[param] = text;
   }
   if (spec.params.some(p => !Object.hasOwn(out, p))) throw fail(400, 'A tool is missing a parameter in with.');
+  for (let i = 2; i <= 4; i++) {
+    if (Object.hasOwn(out, 'arg' + i) && !Object.hasOwn(out, 'arg' + (i - 1)))
+      throw fail(400, 'Tool arguments must run from arg1 upward with no gaps.');
+  }
+  for (const param of ['sql', 'endpoint', 'jql']) {
+    if (Object.hasOwn(out, param) && !out[param].startsWith('='))
+      throw fail(400, 'A query, endpoint or JQL value must be fixed text starting with =.');
+  }
   if (out.number !== undefined && (out.number.startsWith('=') || out.number.includes('.')))
     throw fail(400, 'A pull request number must come from a record field.');
   if (out.verdict !== undefined) {
@@ -194,7 +214,7 @@ function validateUses(value, steps) {
   for (const item of value) {
     if (!isObject(item)) throw fail(400, 'Each tool a step uses must be an object.');
     if (Object.keys(item).some(k => !['tool', 'with'].includes(k))) throw fail(400, 'A tool a step uses has an unknown field.');
-    if (TOOLS[item.tool]?.kind !== 'read') throw fail(400, 'A step can only use read tools: github.pull, notes.read, list.rows, slack.messages.');
+    if (TOOLS[item.tool]?.kind !== 'read') throw fail(400, 'A step can only use read tools: github.pull, notes.read, list.rows, slack.messages, postgres.read, http.read.');
     const use = { tool: item.tool, with: validateWith(item.with, item.tool, steps) };
     if (out.some(u => u.tool === use.tool && JSON.stringify(u.with) === JSON.stringify(use.with))) throw fail(400, 'A step uses the same tool twice.');
     out.push(use);
@@ -214,15 +234,19 @@ function validateFeeds(value) {
     if (out.some(f => f.name === item.name)) throw fail(400, 'Feed names must be unique.');
     if (typeof item.label !== 'string' || !item.label.trim() || [...item.label.trim()].length > 40) throw fail(400, 'A feed label must be 1 to 40 characters.');
     const tool = TOOLS[item.tool];
-    if (tool?.kind !== 'feed') throw fail(400, 'A feed tool must be github.pulls or github.issues.');
-    validateWith(item.with, item.tool, []);
-    if (item.key !== undefined && item.key !== null && !tool.gives.includes(item.key)) throw fail(400, 'A feed key must be a field the feed gives, such as number.');
+    if (tool?.kind !== 'feed') throw fail(400, 'A feed tool must be github.pulls, github.issues, postgres.query, http.fetch or jira.issues.');
+    const with_ = validateWith(item.with, item.tool, []);
+    if (Object.values(with_).some(v => !v.startsWith('='))) throw fail(400, "A feed's with values must be fixed text starting with =.");
+    if (item.key !== undefined && item.key !== null &&
+        !(tool.gives.includes('*') ? ident(item.key, 64) : tool.gives.includes(item.key))) {
+      throw fail(400, 'A feed key must be a field the feed gives, such as number.');
+    }
     let every = LIMITS.everyDefault;
     if (item.every !== undefined && item.every !== null) {
       if (!Number.isInteger(item.every) || item.every < LIMITS.everyMin || item.every > LIMITS.everyMax) throw fail(400, "A feed's every must be 60 to 3600 seconds.");
       every = item.every;
     }
-    const feed = { name: item.name, label: item.label.trim(), tool: item.tool, with: {}, every };
+    const feed = { name: item.name, label: item.label.trim(), tool: item.tool, with: with_, every };
     if (item.key !== undefined && item.key !== null) feed.key = item.key;
     out.push(feed);
   }
@@ -240,7 +264,7 @@ function validateActions(value, steps) {
     if (!ident(item.name, 24)) throw fail(400, 'An action name must be lowercase letters, digits or underscores.');
     if (out.some(a => a.name === item.name)) throw fail(400, 'Action names must be unique.');
     if (typeof item.label !== 'string' || !item.label.trim() || [...item.label.trim()].length > 40) throw fail(400, 'An action label must be 1 to 40 characters.');
-    if (TOOLS[item.tool]?.kind !== 'write') throw fail(400, 'An action tool must be github.review, github.comment or slack.post.');
+    if (TOOLS[item.tool]?.kind !== 'write') throw fail(400, 'An action tool must be github.review, github.comment, slack.post, postgres.write, http.send, jira.create, jira.comment or jira.transition.');
     if (item.mode !== undefined && item.mode !== 'ask' && item.mode !== 'auto') throw fail(400, 'An action mode must be ask or auto.');
     out.push({ name: item.name, label: item.label.trim(), tool: item.tool,
       with: validateWith(item.with, item.tool, steps), mode: item.mode || 'ask' });

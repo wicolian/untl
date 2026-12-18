@@ -1133,3 +1133,41 @@ test('app tables and server functions run in QuickJS with rules, owner checks an
   for (let i = 0; i < tables.LIMITS.rows; i++) engine.insert('notes', { text: 'x' });
   assert.throws(() => engine.insert('notes', { text: 'y' }), /2,000 row limit/);
 });
+
+test('connector tools: fixed SQL and JQL, literal feed values, read and write kinds', () => {
+  const live = require('./live');
+  const steps = [{ name: 'note', label: 'Note', kind: 'record', auto: false, instruction: 'Read it.',
+    input: ['customer_id'], output: { summary: 'text' },
+    use: [{ tool: 'postgres.read', with: { sql: '=SELECT note FROM customers WHERE id = $1', arg1: 'customer_id' } }] }];
+  const parsed = live.validateSteps(steps);
+  assert.equal(parsed[0].use[0].tool, 'postgres.read');
+  // SQL that is not fixed text, a gap in the arguments, and a write tool as a read are refused.
+  const bad = (use) => [{ ...steps[0], use: [use] }];
+  assert.throws(() => live.validateSteps(bad({ tool: 'postgres.read', with: { sql: 'customer_id' } })));
+  assert.throws(() => live.validateSteps(bad({ tool: 'http.read', with: { endpoint: '=orders', arg2: 'x' } })));
+  assert.throws(() => live.validateSteps(bad({ tool: 'postgres.write', with: { sql: '=DELETE FROM t' } })));
+  // Feeds: a SQL query with fixed args, a JQL search, and any column as key.
+  const feeds = live.validateFeeds([
+    { name: 'top', label: 'Top customers', tool: 'postgres.query',
+      with: { sql: '=SELECT name, sum(total) AS revenue FROM orders GROUP BY name', arg1: '=2026-12-01' }, key: 'name', every: 300 },
+    { name: 'support', label: 'Support', tool: 'jira.issues', with: { jql: '=project = SUP' }, key: 'key' },
+  ]);
+  assert.equal(feeds[0].key, 'name');
+  assert.equal(feeds[1].tool, 'jira.issues');
+  assert.throws(() => live.validateFeeds([{ name: 'a', label: 'A', tool: 'postgres.query', with: { sql: '=SELECT 1', arg1: 'customer_id' } }]));
+  assert.throws(() => live.validateFeeds([{ name: 'a', label: 'A', tool: 'jira.issues', with: { jql: 'query' } }]));
+  // Actions: SQL writes, HTTP sends and Jira calls, with fixed SQL or endpoint names.
+  const actions = live.validateActions([
+    { name: 'save_note', label: 'Save note', tool: 'postgres.write',
+      with: { sql: '=INSERT INTO notes (customer, note) VALUES ($1, $2)', arg1: 'customer_id', arg2: 'note.summary' }, mode: 'ask' },
+    { name: 'file_it', label: 'File it', tool: 'jira.create',
+      with: { project: '=SUP', summary: 'note.summary', description: 'note.summary', issuetype: '=Task' } },
+    { name: 'comment', label: 'Comment', tool: 'jira.comment', with: { issue: 'issue', body: 'note.summary' } },
+    { name: 'close', label: 'Close', tool: 'jira.transition', with: { issue: 'issue', transition: '=Done' } },
+  ], parsed);
+  assert.equal(actions.length, 4);
+  const sent = live.validateActions([{ name: 'flag', label: 'Flag', tool: 'http.send', with: { endpoint: '=flag', arg1: 'customer_id' } }], parsed);
+  assert.equal(sent[0].tool, 'http.send');
+  assert.throws(() => live.validateActions([{ name: 'x', label: 'X', tool: 'postgres.read', with: { sql: '=SELECT 1' } }], parsed));
+  assert.throws(() => live.validateActions([{ name: 'x', label: 'X', tool: 'http.send', with: { endpoint: 'flag' } }], parsed));
+});
