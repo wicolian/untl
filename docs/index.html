@@ -6,14 +6,14 @@
     <title>Untl | Permanent intelligence. Temporary software.</title>
     <meta
       name="description"
-      content="Launch a temporary team app or connect a stand-in when a tool goes offline. Set the finish line, keep the results and reuse what works."
+      content="Connect your data once. Untl turns it into one business map. Build temporary apps on the map, ship them where users work, and keep the results."
     />
     <meta name="theme-color" content="#fafbfc" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath fill='%232b55fb' fill-rule='evenodd' d='M2 2h32v6L23 18l11 10v6H2v-6l11-10L2 8Zm8 5 8 7 8-7ZM10 29h16l-8-7Z'/%3E%3C/svg%3E"
     />
-    <link rel="stylesheet" href="./site.css?v=2" />
+    <link rel="stylesheet" href="./site.css?v=3" />
     <link rel="canonical" href="https://untl.fyi/" />
     <meta
       property="og:title"
@@ -21,7 +21,7 @@
     />
     <meta
       property="og:description"
-      content="One workspace for your tools, models and permissions. AI builds a temporary app for each job and saves the results when it ends."
+      content="Connect your data once. Untl turns it into one business map. Build temporary apps on the map, ship them where users work, and keep the results."
     />
     <meta property="og:url" content="https://untl.fyi/" />
     <meta property="og:type" content="website" />
@@ -31,7 +31,7 @@
       content="Untl and the three layers of a temporary app"
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <script defer src="./site.js?v=3"></script>
+    <script defer src="./site.js?v=4"></script>
   </head>
   <body>
     <svg
@@ -149,6 +149,57 @@
           <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
           <path d="M12 12V8" />
         </symbol>
+        <symbol id="database" viewBox="0 0 24 24">
+          <ellipse cx="12" cy="5" rx="9" ry="3" />
+          <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5" />
+          <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3" />
+        </symbol>
+        <symbol id="globe" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M2 12h20" />
+          <path
+            d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
+          />
+        </symbol>
+        <symbol id="ticket" viewBox="0 0 24 24">
+          <path
+            d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"
+          />
+          <path d="M13 5v2" />
+          <path d="M13 17v2" />
+          <path d="M13 11v2" />
+        </symbol>
+        <symbol id="hash" viewBox="0 0 24 24">
+          <line x1="4" x2="20" y1="9" y2="9" />
+          <line x1="4" x2="20" y1="15" y2="15" />
+          <line x1="10" x2="8" y1="3" y2="21" />
+          <line x1="16" x2="14" y1="3" y2="21" />
+        </symbol>
+        <symbol id="mic" viewBox="0 0 24 24">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          <line x1="12" x2="12" y1="19" y2="22" />
+          <line x1="8" x2="16" y1="22" y2="22" />
+        </symbol>
+        <symbol id="lock" viewBox="0 0 24 24">
+          <rect width="18" height="11" x="3" y="11" rx="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        </symbol>
+        <symbol id="zap" viewBox="0 0 24 24">
+          <path
+            d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
+          />
+        </symbol>
+        <symbol id="user" viewBox="0 0 24 24">
+          <circle cx="12" cy="8" r="5" />
+          <path d="M20 21a8 8 0 0 0-16 0" />
+        </symbol>
+        <symbol id="receipt" viewBox="0 0 24 24">
+          <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+          <path d="M8 7h8" />
+          <path d="M8 11h8" />
+          <path d="M8 15h5" />
+        </symbol>
       </defs>
     </svg>
     <header class="wrap row" id="top">
@@ -156,7 +207,7 @@
         ><svg aria-hidden="true"><use href="#mark" /></svg>Untl</a
       >
       <nav aria-label="Main">
-        <a href="#how">The stack</a><a href="#examples">Use cases</a
+        <a href="#map">The map</a><a href="#apps">Temporary apps</a
         ><a href="#faq">FAQ</a>
         <a class="repo" href="https://github.com/wicolian/untl"
           ><img
@@ -183,8 +234,9 @@
             ><span>Temporary software<i>.</i></span>
           </h1>
           <p class="intro">
-            Launch an app for a short job or let an agent cover a missing tool.
-            Set the finish line. Keep the results. Reuse what works.
+            Connect your data once. Untl turns it into one business map of your
+            customers, orders, invoices and tickets. Then build temporary apps
+            on that map in minutes.
           </p>
           <div class="actions">
             <a class="cta" href="https://app.untl.fyi/"
@@ -195,8 +247,388 @@
             ></a>
           </div>
         </div>
+      </section>
+
+      <section id="map" aria-labelledby="map-title">
+        <div class="demo-head row">
+          <h2 id="map-title">One business map.</h2>
+          <span class="badge">Business map preview</span>
+        </div>
+        <p class="lead">
+          Connect each source once. Untl maps it into objects, properties and
+          links. You decide what people can see, what they can change, and
+          which actions they can run. Every app you build reads from this map
+          and writes back to it.
+        </p>
+        <figure class="map-figure" aria-labelledby="map-caption">
+          <!-- IMAGE SLOT: business-map-screenshot. When the product screenshot is ready, replace .map-stage with an <img src="./business-map.png" alt="Untl Business map showing objects, properties, links and actions" width="1200" height="600" />. -->
+          <div class="map-stage" id="map-stage">
+            <svg
+              class="map-lines"
+              viewBox="0 0 1200 600"
+              aria-hidden="true"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <g class="flow-in">
+                <path d="M200 69C226 69 226 140 250 140" />
+                <path d="M200 146C226 146 226 190 250 190" />
+                <path d="M200 223C226 223 226 240 250 240" />
+                <path d="M200 300C226 300 226 290 250 290" />
+                <path d="M200 377C226 377 226 340 250 340" />
+                <path class="coming" d="M200 454C226 454 226 390 250 390" />
+                <path class="coming" d="M200 531C226 531 226 440 250 440" />
+              </g>
+              <g class="flow-out">
+                <path d="M900 168C930 168 930 143 960 143" />
+                <path d="M900 283C930 283 930 253 960 253" />
+                <path d="M900 398C930 398 930 363 960 363" />
+              </g>
+              <g class="map-links-svg">
+                <path d="M495 168H655" />
+                <path d="M760 224V358" />
+                <path d="M390 224V358" />
+                <circle cx="495" cy="168" r="3" />
+                <circle cx="655" cy="168" r="3" />
+                <circle cx="760" cy="224" r="3" />
+                <circle cx="760" cy="358" r="3" />
+                <circle cx="390" cy="224" r="3" />
+                <circle cx="390" cy="358" r="3" />
+                <text class="link-label" x="575" y="157" text-anchor="middle">
+                  places
+                </text>
+                <text class="link-label" x="772" y="296">billed by</text>
+                <text class="link-label" x="402" y="296">opens</text>
+              </g>
+            </svg>
+            <div class="map-sources">
+              <span class="map-col-title">Sources</span>
+              <span class="src"
+                ><svg aria-hidden="true"><use href="#database" /></svg
+                >PostgreSQL</span
+              >
+              <span class="src"
+                ><svg aria-hidden="true"><use href="#globe" /></svg>HTTP
+                API</span
+              >
+              <span class="src"
+                ><svg aria-hidden="true"><use href="#ticket" /></svg>Jira</span
+              >
+              <span class="src"
+                ><img
+                  src="./marks/github.svg"
+                  class="logo github"
+                  alt=""
+                  width="16"
+                  height="16"
+                />GitHub</span
+              >
+              <span class="src"
+                ><img
+                  src="./marks/sheets.png"
+                  class="logo sheets"
+                  alt=""
+                  width="16"
+                  height="16"
+                />Google Sheets</span
+              >
+              <span class="src coming"
+                ><svg aria-hidden="true"><use href="#hash" /></svg>Slack<small
+                  >Coming</small
+                ></span
+              >
+              <span class="src coming"
+                ><svg aria-hidden="true"><use href="#mic" /></svg>Call
+                recordings<small>Coming</small></span
+              >
+            </div>
+            <div class="map-panel">
+              <span class="map-panel-title">Business map</span>
+              <div class="obj obj-customer">
+                <div class="obj-head">
+                  <svg aria-hidden="true"><use href="#user" /></svg>
+                  <strong>Customer</strong>
+                  <svg class="obj-lock" aria-label="Permissions set"
+                    ><use href="#lock" /></svg
+                  >
+                </div>
+                <div class="prop">
+                  <span>name</span><small>text</small>
+                </div>
+                <div class="prop">
+                  <span>plan</span><small>text</small>
+                </div>
+              </div>
+              <div class="obj obj-order">
+                <div class="obj-head">
+                  <svg aria-hidden="true"><use href="#box" /></svg>
+                  <strong>Order</strong>
+                  <svg class="obj-lock" aria-label="Permissions set"
+                    ><use href="#lock" /></svg
+                  >
+                </div>
+                <div class="prop">
+                  <span>id</span><small>key</small>
+                </div>
+                <div class="prop">
+                  <span>total</span><small>number</small>
+                </div>
+              </div>
+              <div class="obj obj-invoice">
+                <div class="obj-head">
+                  <svg aria-hidden="true"><use href="#receipt" /></svg>
+                  <strong>Invoice</strong>
+                  <svg class="obj-lock" aria-label="Permissions set"
+                    ><use href="#lock" /></svg
+                  >
+                </div>
+                <div class="prop">
+                  <span>due date</span><small>date</small>
+                </div>
+                <div class="prop">
+                  <span>amount</span><small>number</small>
+                </div>
+              </div>
+              <div class="obj obj-ticket">
+                <div class="obj-head">
+                  <svg aria-hidden="true"><use href="#ticket" /></svg>
+                  <strong>Ticket</strong>
+                  <svg class="obj-lock" aria-label="Permissions set"
+                    ><use href="#lock" /></svg
+                  >
+                </div>
+                <div class="prop">
+                  <span>priority</span><small>text</small>
+                </div>
+                <div class="prop">
+                  <span>owner</span><small>person</small>
+                </div>
+              </div>
+              <div class="map-actions">
+                <span class="map-col-title">Actions</span>
+                <span class="act"
+                  ><svg aria-hidden="true"><use href="#zap" /></svg>Approve
+                  order</span
+                >
+                <span class="act"
+                  ><svg aria-hidden="true"><use href="#zap" /></svg>Send
+                  invoice</span
+                >
+              </div>
+              <ul class="map-links-list">
+                <li>Customer places Order</li>
+                <li>Order is billed by Invoice</li>
+                <li>Customer opens Ticket</li>
+              </ul>
+            </div>
+            <div class="map-apps">
+              <span class="map-col-title">Temporary apps</span>
+              <div class="app-tile" data-app="0">
+                <div class="app-bar"><i></i><i></i><i></i></div>
+                <strong>Order review</strong>
+                <span>Sales checks new orders.</span>
+                <small>Closes today</small>
+              </div>
+              <div class="app-tile" data-app="1">
+                <div class="app-bar"><i></i><i></i><i></i></div>
+                <strong>Invoice chase</strong>
+                <span>Finance sends payment reminders.</span>
+                <small>Closes Friday</small>
+              </div>
+              <div class="app-tile" data-app="2">
+                <div class="app-bar"><i></i><i></i><i></i></div>
+                <strong>Ticket triage</strong>
+                <span>Support sorts new tickets.</span>
+                <small>Closes in 2 days</small>
+              </div>
+            </div>
+          </div>
+          <figcaption id="map-caption">
+            <strong>The map stays. Apps retire.</strong>
+            <span
+              >Sources flow into one business map. Each temporary app is built
+              on the map, then retires. Results stay in the workspace.
+              Confirmed actions write back to the source. Slack and call
+              recordings are coming.</span
+            >
+            <div class="map-controls">
+              <button
+                class="map-motion"
+                type="button"
+                aria-label="Pause app animation"
+              >
+                <svg aria-hidden="true" class="pause-icon">
+                  <use href="#pause" /></svg
+                ><svg aria-hidden="true" class="play-icon">
+                  <use href="#play" />
+                </svg>
+              </button>
+            </div>
+          </figcaption>
+        </figure>
+        <dl class="facets">
+          <div>
+            <dt>Objects</dt>
+            <dd>
+              Customer, Order, Invoice, Ticket. Each one is a real record from
+              your sources.
+            </dd>
+          </div>
+          <div>
+            <dt>Properties</dt>
+            <dd>
+              The fields on each object, such as name, status and due date.
+            </dd>
+          </div>
+          <div>
+            <dt>Links</dt>
+            <dd>
+              How objects connect. A customer places an order. An order is
+              billed by an invoice.
+            </dd>
+          </div>
+          <div>
+            <dt>Actions</dt>
+            <dd>
+              What people may do, such as approve an order or send an invoice.
+            </dd>
+          </div>
+          <div>
+            <dt>Permissions</dt>
+            <dd>Who can see each object and who can change it.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section id="examples" aria-labelledby="demo-title">
+        <div class="demo-head row">
+          <h2 id="demo-title">Build any number of temporary apps.</h2>
+          <span class="badge">Example, sample data</span>
+        </div>
+        <p class="lead">
+          Describe a job. Untl builds a temporary app on the map in minutes.
+          People use it for one job. When it ends, the results stay in the
+          workspace and can become a source for the next app.
+        </p>
+        <noscript
+          >Enable JavaScript to step through the three sample apps.</noscript
+        >
+        <div class="demo">
+          <div class="workspace">
+            <div class="tabs" role="group" aria-label="Choose a use case">
+              <button aria-pressed="true">
+                <svg aria-hidden="true"><use href="#git-pull-request" /></svg>PR
+                reviewer<small>On recovery</small>
+              </button>
+              <button aria-pressed="false">
+                <svg aria-hidden="true"><use href="#calendar-check-2" /></svg
+                >Event check-in<small>1 day</small>
+              </button>
+              <button aria-pressed="false">
+                <svg aria-hidden="true">
+                  <use href="#chart-no-axes-column-increasing" /></svg
+                >Migration tracker<small>48 hrs</small>
+              </button>
+            </div>
+            <section class="shared" aria-label="Permanent workspace">
+              <h3>
+                <svg aria-hidden="true"><use href="#layers" /></svg>Shared
+                workspace
+              </h3>
+              <dl>
+                <dt>Connected tools</dt>
+                <dd class="products">
+                  <span
+                    ><img
+                      src="./marks/github.svg"
+                      class="logo github"
+                      alt=""
+                      width="20"
+                      height="20" />GitHub</span
+                  ><span
+                    ><img
+                      src="./marks/linear.svg"
+                      class="logo linear"
+                      alt=""
+                      width="20"
+                      height="20" />Linear</span
+                  ><span
+                    ><img
+                      src="./marks/sheets.png"
+                      class="logo sheets"
+                      alt=""
+                      width="20"
+                      height="20" />Sheets</span
+                  >
+                </dd>
+                <dt>AI gateway</dt>
+                <dd class="products">
+                  <span
+                    ><img
+                      src="./marks/fireworks.svg"
+                      class="logo fireworks"
+                      alt=""
+                      width="20"
+                      height="20" />Fireworks AI</span
+                  ><small>BYOK</small>
+                </dd>
+                <dt>Project budget</dt>
+                <dd>$20 per app</dd>
+              </dl>
+            </section>
+          </div>
+          <div class="scene">
+            <p class="quote"></p>
+            <div class="steps" role="group" aria-label="App lifecycle">
+              <button aria-pressed="true">01 Build</button
+              ><button aria-pressed="false">02 Run</button
+              ><button aria-pressed="false">03 Retire</button>
+            </div>
+            <div aria-live="polite" aria-atomic="true">
+              <p id="result"></p>
+              <dl class="runtime">
+                <dt>Workspace</dt>
+                <dd id="context-state"></dd>
+                <dt>AI harness</dt>
+                <dd id="harness-state"></dd>
+                <dt>Infrastructure</dt>
+                <dd id="infra-state"></dd>
+              </dl>
+            </div>
+            <div class="usage">
+              <div class="row">
+                <span>Sample AI spend</span><span id="spend"></span>
+              </div>
+              <meter
+                id="budget"
+                aria-label="Sample AI spend in dollars"
+                min="0"
+                max="20"
+                value="0"
+              ></meter>
+            </div>
+            <div class="finish">
+              <button id="next" class="cta">
+                <span>Build reviewer</span
+                ><svg><use href="#arrow-right" /></svg></button
+              ><a id="output" hidden download
+                ><svg aria-hidden="true"><use href="#download" /></svg>Sample
+                CSV</a
+              >
+            </div>
+          </div>
+        </div>
+        <div class="flow-note">
+          <h3>Apps read the map. Results return to it.</h3>
+          <p>
+            Data an app creates stays in your workspace. Use it as a source for
+            the next app. When an app proposes a change to a source system, the
+            owner sees the exact write and confirms it. Postgres, HTTP APIs,
+            Jira and GitHub support confirmed actions.
+          </p>
+        </div>
         <figure
           id="how"
+          class="stack-figure"
           aria-label="Explore the three layers behind a temporary app"
         >
           <div class="visual">
@@ -413,134 +845,106 @@
           </figcaption>
         </figure>
       </section>
-      <section id="examples" aria-labelledby="demo-title">
-        <div class="demo-head row">
-          <h2 id="demo-title">One workspace. Three jobs.</h2>
-          <span class="badge">Example · Sample data</span>
-        </div>
-        <noscript
-          >Enable JavaScript to step through the three sample apps.</noscript
-        >
-        <div class="demo">
-          <div class="workspace">
-            <div class="tabs" role="group" aria-label="Choose a use case">
-              <button aria-pressed="true">
-                <svg aria-hidden="true"><use href="#git-pull-request" /></svg>PR
-                reviewer<small>On recovery</small>
-              </button>
-              <button aria-pressed="false">
-                <svg aria-hidden="true"><use href="#calendar-check-2" /></svg
-                >Event check-in<small>1 day</small>
-              </button>
-              <button aria-pressed="false">
-                <svg aria-hidden="true">
-                  <use href="#chart-no-axes-column-increasing" /></svg
-                >Migration tracker<small>48 hrs</small>
-              </button>
-            </div>
-            <section class="shared" aria-label="Permanent workspace">
-              <h3>
-                <svg aria-hidden="true"><use href="#layers" /></svg>Shared
-                workspace
-              </h3>
-              <dl>
-                <dt>Connected tools</dt>
-                <dd class="products">
-                  <span
-                    ><img
-                      src="./marks/github.svg"
-                      class="logo github"
-                      alt=""
-                      width="20"
-                      height="20"
-                    />GitHub</span
-                  ><span
-                    ><img
-                      src="./marks/linear.svg"
-                      class="logo linear"
-                      alt=""
-                      width="20"
-                      height="20"
-                    />Linear</span
-                  ><span
-                    ><img
-                      src="./marks/sheets.png"
-                      class="logo sheets"
-                      alt=""
-                      width="20"
-                      height="20"
-                    />Sheets</span
-                  >
-                </dd>
-                <dt>AI gateway</dt>
-                <dd class="products">
-                  <span
-                    ><img
-                      src="./marks/fireworks.svg"
-                      class="logo fireworks"
-                      alt=""
-                      width="20"
-                      height="20"
-                    />Fireworks AI</span
-                  ><small>BYOK</small>
-                </dd>
-                <dt>Project budget</dt>
-                <dd>$20 per app</dd>
-              </dl>
-            </section>
+
+      <section id="ship" aria-labelledby="ship-title">
+        <div class="ship-grid">
+          <div>
+            <h2 id="ship-title">Ship each app where its users are.</h2>
+            <p class="lead">
+              An app can live inside your own product, on its own address, or
+              in the hands of your agents.
+            </p>
           </div>
-          <div class="scene">
-            <p class="quote"></p>
-            <div class="steps" role="group" aria-label="App lifecycle">
-              <button aria-pressed="true">01 Build</button
-              ><button aria-pressed="false">02 Run</button
-              ><button aria-pressed="false">03 Retire</button>
-            </div>
-            <div aria-live="polite" aria-atomic="true">
-              <p id="result"></p>
-              <dl class="runtime">
-                <dt>Workspace</dt>
-                <dd id="context-state"></dd>
-                <dt>AI harness</dt>
-                <dd id="harness-state"></dd>
-                <dt>Infrastructure</dt>
-                <dd id="infra-state"></dd>
-              </dl>
-            </div>
-            <div class="usage">
-              <div class="row">
-                <span>Sample AI spend</span><span id="spend"></span>
+          <div class="ship-list">
+            <div class="ship-row">
+              <div class="ship-head">
+                <h3>Embed in your product</h3>
+                <span class="tag available">Available</span>
               </div>
-              <meter
-                id="budget"
-                aria-label="Sample AI spend in dollars"
-                min="0"
-                max="20"
-                value="0"
-              ></meter>
+              <p>
+                Put an app inside your own site with one script tag. List the
+                sites that may show it. People use the app inside the page,
+                with an inline view or a chat button.
+              </p>
+              <pre class="cmd" tabindex="0" aria-label="Embed script"><code>&lt;script src="https://run.untl.fyi/embed.js"
+  data-app="APP_TOKEN" data-mode="inline" async&gt;&lt;/script&gt;</code></pre>
             </div>
-            <div class="finish">
-              <button id="next" class="cta">
-                <span>Build reviewer</span
-                ><svg><use href="#arrow-right" /></svg></button
-              ><a id="output" hidden download
-                ><svg aria-hidden="true"><use href="#download" /></svg>Sample
-                CSV</a
-              >
+            <div class="ship-row">
+              <div class="ship-head">
+                <h3>Your own subdomain</h3>
+                <span class="tag coming">Coming</span>
+              </div>
+              <p>
+                Host an app on your own subdomain with end-user sign-in. This
+                is being built and is not available yet.
+              </p>
+            </div>
+            <div class="ship-row">
+              <div class="ship-head">
+                <h3>Agents and Claude</h3>
+                <span class="tag available">Available</span>
+              </div>
+              <p>
+                Point Claude or your own agent at the workspace with a
+                short-lived token. An agent can draft apps, read results and
+                push code versions. It cannot launch an app. You review and
+                launch.
+              </p>
             </div>
           </div>
         </div>
       </section>
+
+      <section id="self-host" aria-labelledby="self-host-title">
+        <div class="ship-grid">
+          <div>
+            <h2 id="self-host-title">It runs in your cloud.</h2>
+            <p class="lead">
+              Run Untl on one image in your own cloud or data centre with
+              Docker Compose or Helm. Your workspaces, apps and results stay on
+              your servers.
+            </p>
+          </div>
+          <div class="self-host-body">
+            <p>
+              The only traffic that leaves your network is the model call that
+              builds or edits an app, to the provider you choose. A signed
+              commercial license is required.
+            </p>
+            <pre class="cmd" tabindex="0" aria-label="Self-host commands"><code>docker compose up -d --build
+helm install untl deploy/helm/untl -n untl</code></pre>
+            <a
+              class="doc-link"
+              href="https://github.com/wicolian/untl/blob/main/docs/self-host.md"
+              >Read the self-host guide
+              <svg aria-hidden="true"><use href="#arrow-up-right" /></svg
+            ></a>
+          </div>
+        </div>
+      </section>
+
       <section id="faq">
         <h2>FAQ</h2>
         <div>
+          <details>
+            <summary>What is a business map?</summary>
+            <p>A business map is one view of your data as objects, properties, links, actions and permissions. Untl reads the objects from the sources you connect, such as Customer, Order, Invoice and Ticket. It shows how they link, which actions people may run, and who may see or change each object. The Business map page is in preview.</p>
+          </details>
+          <details>
+            <summary>Which sources can I connect?</summary>
+            <p>You can connect PostgreSQL, an internal HTTP API, Jira, GitHub and Google Sheets. You can also import CSV or JSON, and connect Databricks Genie and Snowflake views. Slack as a source and call recordings are coming.</p>
+          </details>
+          <details>
+            <summary>Do apps write back to my sources?</summary>
+            <p>Yes, when the owner confirms the action. Postgres, HTTP API, Jira and GitHub connections support write actions. Untl shows the exact change before it runs, and only the signed-in owner can confirm it. Guests cannot post. Other sources are read only and keep a snapshot.</p>
+          </details>
           <details>
             <summary>What is a stand-in?</summary>
             <p>When a tool goes offline or reaches its limit, another agent can cover the job. Give it a slot, a deadline and an optional run target. Untl records each result once. You can hand the work back early and keep the scorecard.</p>
           </details>
           <details>
             <summary>Can I connect my coding agent?</summary>
-            <p>Yes. Create a short-lived token in Stand-ins, then connect the command-line tool or MCP server. Your agent does the work and reports the outcome. You decide when the original service takes over.</p>
+            <p>Yes. Create a short-lived token in Stand-ins, then connect the command-line tool or MCP server. With app drafting turned on, your agent can draft apps, read results and push code versions. It cannot launch an app. You decide when to launch or retire it.</p>
           </details>
           <details>
             <summary>Which models can I use?</summary>
@@ -552,7 +956,7 @@
           </details>
           <details>
             <summary>Who can see the data?</summary>
-            <p>Anyone with a custom app link can see the fields and rows you attach. Use data all participants can share. When the link expires, access ends and the organizer keeps the results.</p>
+            <p>Each launch asks you to approve the fields and the people who can use the app. Anyone with a shared app link can see the fields and rows you attach, so use data all participants can share. When the link expires, access ends and the organizer keeps the results.</p>
           </details>
           <details>
             <summary>How do I try it?</summary>
@@ -560,7 +964,7 @@
           </details>
           <details>
             <summary>Can I self-host Untl?</summary>
-            <p>The source is available on GitHub. A self-hosted operator requires a signed commercial license.</p>
+            <p>Yes. Run one image with Docker Compose or Helm in your own cloud. The source is available on GitHub. A self-hosted operator requires a signed commercial license.</p>
           </details>
         </div>
       </section>

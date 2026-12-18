@@ -89,18 +89,18 @@ const cases = [
 // Example costs and context for the three simulated jobs. No provider calls are made.
 const projects = [
   {
-    context: "GitHub · Web team’s review rules",
-    output: "GitHub · Review comments and report",
+    context: "GitHub, Web team’s review rules",
+    output: "GitHub, Review comments and report",
     spend: [0.42, 2.38, 2.45],
   },
   {
-    context: "Sheets · Guest list and volunteer roles",
-    output: "Sheets · Attendance report for the organizer",
+    context: "Sheets, Guest list and volunteer roles",
+    output: "Sheets, Attendance report for the organizer",
     spend: [0.28, 0.74, 0.8],
   },
   {
-    context: "Linear · Account IDs and team roles",
-    output: "Linear · Migration report and 2 issues",
+    context: "Linear, Account IDs and team roles",
+    output: "Linear, Migration report and 2 issues",
     spend: [0.65, 11.36, 11.84],
   },
 ];
@@ -399,4 +399,52 @@ function showChange(target) {
     ],
     { duration: 320, easing: "cubic-bezier(.22,.7,.2,1)" },
   );
+}
+
+// Business map: temporary apps appear and fade while the map stays.
+const mapStage = one("#map-stage");
+if (mapStage) {
+  const tiles = all(".app-tile");
+  const mapMotion = one(".map-motion");
+  let appIndex = 0,
+    appTimer = 0,
+    appPaused = false,
+    appVisible = true;
+  function paintApp() {
+    tiles.forEach((tile, i) => tile.classList.toggle("live", i === appIndex));
+  }
+  function syncApps() {
+    clearInterval(appTimer);
+    appTimer = 0;
+    const still = reducedMotion.matches;
+    mapStage.classList.toggle("still", still);
+    mapStage.classList.toggle("paused", appPaused);
+    if (mapMotion) {
+      mapMotion.hidden = still;
+      mapMotion.setAttribute(
+        "aria-label",
+        appPaused ? "Play app animation" : "Pause app animation",
+      );
+    }
+    paintApp();
+    if (still) return;
+    if (!appPaused && appVisible && !document.hidden) {
+      appTimer = setInterval(() => {
+        appIndex = (appIndex + 1) % tiles.length;
+        paintApp();
+      }, 2600);
+    }
+  }
+  if (mapMotion)
+    mapMotion.onclick = () => {
+      appPaused = !appPaused;
+      syncApps();
+    };
+  document.addEventListener("visibilitychange", syncApps);
+  reducedMotion.addEventListener("change", syncApps);
+  new IntersectionObserver(([entry]) => {
+    appVisible = entry.isIntersecting;
+    syncApps();
+  }).observe(mapStage);
+  syncApps();
 }
