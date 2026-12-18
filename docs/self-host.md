@@ -182,6 +182,7 @@ kubectl -n untl scale deploy/untl --replicas=1
 | `UNTL_PLAN_LIMIT` | server | 20 (Compose and Helm set 200) | Model calls per server start |
 | `UNTL_SANDBOX_URL` | server | unset (Compose and Helm set it) | Sandbox service base URL |
 | `UNTL_DB` | server | `/data/state.sqlite3` | SQLite file |
+| `UNTL_CONNECTORS_KEY` | server | unset | 64 hexadecimal characters that seal saved connection secrets (Postgres, HTTP APIs, Jira). Unset, the server makes `connectors.key` next to `UNTL_DB` on the data volume: back it up with the database, since saved connections cannot be opened without it |
 | `UNTL_ADDR`, `UNTL_ALLOW_REMOTE` | server | `0.0.0.0:4317`, `1` | Listen address; `UNTL_ALLOW_REMOTE=1` allows a non-loopback address (the image sets it; a plain binary still refuses) |
 | `UNTL_SANDBOX_CLI`, `UNTL_RUNTIME_CLI` | server | `/app/sandbox/cli.mjs`, `/app/runtime/fnrun.mjs` | Local build runner (used only without `UNTL_SANDBOX_URL`) and the app function runner |
 | `UNTL_SANDBOX_CONCURRENCY` | sandbox | 1 | Builds at a time |

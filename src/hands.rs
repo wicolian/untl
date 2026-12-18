@@ -5,6 +5,7 @@
 //! written to a record or given to the model.
 use crate::{
     api::{Error, Outcome, owner},
+    connectors::{self, CError, Conns},
     db::Database,
     github::{self, Access, GhError},
     steps::{self, Step},
@@ -20,7 +21,7 @@ use axum::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 pub const DRAFT: &str = "draft";
@@ -48,6 +49,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             status TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
             PRIMARY KEY(app,action,record,head));",
     )?;
+    crate::connectors::init(conn)?;
     Ok(())
 }
 
@@ -189,6 +191,12 @@ fn app_tools(conn: &Connection, app: &str, steps: &[Step]) -> Outcome<AppTools> 
     })
 }
 
+/// True when the signed-in caller owns this app.
+pub fn is_owner(conn: &Connection, app: &str, h: &HeaderMap) -> Outcome<bool> {
+    let Ok(user) = owner(conn, h) else { return Ok(false) };
+    Ok(app_owner(conn, app)? == Some(user))
+}
+
 fn app_owner(conn: &Connection, app: &str) -> Outcome<Option<i64>> {
     Ok(conn
         .query_row("SELECT owner FROM custom_apps WHERE id=?1", [app], |r| r.get(0))
@@ -221,6 +229,15 @@ pub struct Ctx {
     lists: HashMap<String, Value>,
     /// The connected GitHub login, for review requests and @-mentions.
     login: String,
+    /// The workspace's own connections, decrypted. Never sent to a page.
+    conns: Conns,
+    /// True when this step runs for a hosted app without the workspace database.
+    hosted: bool,
+    /// The workspace owner, for the limit on concurrent connector calls.
+    owner: i64,
+    /// False when a failure lands in a record guests can read: connector
+    /// errors are then one plain sentence without detail.
+    detail: bool,
 }
 
 fn load_ctx(conn: &Connection, owner: i64, scope: &str, lists: &[String]) -> Outcome<Ctx> {
@@ -245,6 +262,10 @@ fn load_ctx(conn: &Connection, owner: i64, scope: &str, lists: &[String]) -> Out
         notes: notes_of(conn, owner)?,
         lists: found,
         login: link.map(|l| l.1).unwrap_or_default(),
+        conns: Conns::load(conn, owner)?,
+        hosted: hosted(conn, scope)?,
+        owner,
+        detail: true,
     })
 }
 
@@ -301,6 +322,44 @@ async fn github_for(ctx: &Ctx, write: bool) -> Result<(Access, String), String> 
     Err(CONNECT_GITHUB.into())
 }
 
+// ---------- connector tools ----------
+
+/// The plain sentence when a connection is missing or out of reach.
+fn conn_error(ctx: &Ctx, kind: &str) -> String {
+    let name = match kind {
+        "postgres" => "Postgres",
+        "http" => "the HTTP API",
+        _ => "Jira",
+    };
+    if ctx.hosted {
+        format!("This hosted app's steps cannot reach {name}. Connect it and run the app on your own Untl server.")
+    } else {
+        format!("Connect {name} in Connections to use this tool.")
+    }
+}
+
+fn conn_err(e: CError) -> GhError {
+    match e {
+        CError::Refused(m) => GhError::Refused(m),
+        CError::Unreachable => GhError::Unknown("The service did not answer. Check whether it ran before trying again.".into()),
+    }
+}
+
+/// A connector read's failure: the full sentence for the owner, one plain
+/// sentence where guests can read it.
+fn read_error(ctx: &Ctx, name: &str, e: CError) -> String {
+    if ctx.detail {
+        e.message()
+    } else {
+        format!("This step could not read {name}. The app's owner can run the step in the editor to see why.")
+    }
+}
+
+/// arg1 to arg4 in order, from a step's or action's resolved values.
+fn args_of(values: &BTreeMap<String, Value>) -> Vec<Value> {
+    ["arg1", "arg2", "arg3", "arg4"].iter().filter_map(|k| values.get(*k).cloned()).collect()
+}
+
 // ---------- read tools before a step ----------
 
 fn source_value(source: &Source, fields: &Value, ai: &Value) -> Value {
@@ -355,6 +414,22 @@ pub async fn gather(ctx: &Ctx, step: &Step, fields: &Value, ai: &Value) -> Resul
             "slack.messages" => {
                 out.push_str(&steps::tool_block("slack.messages", "(Slack is not connected for this app.)"));
             }
+            "postgres.read" => {
+                let pg = ctx.conns.pg.as_ref().ok_or_else(|| conn_error(ctx, "postgres"))?;
+                let sql = arg("sql").as_str().unwrap_or("").to_string();
+                let args = ["arg1", "arg2", "arg3", "arg4"].iter().filter_map(|k| use_.with.get(*k).map(|s| source_value(s, fields, ai))).collect::<Vec<_>>();
+                let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
+                let text = connectors::pg_text(pg, &sql, &args).await.map_err(|e| read_error(ctx, "Postgres", e))?;
+                out.push_str(&steps::tool_block("postgres.read", &text));
+            }
+            "http.read" => {
+                let http = ctx.conns.http.as_ref().ok_or_else(|| conn_error(ctx, "http"))?;
+                let endpoint = arg("endpoint").as_str().unwrap_or("").to_string();
+                let args = ["arg1", "arg2", "arg3", "arg4"].iter().filter_map(|k| use_.with.get(*k).map(|s| source_value(s, fields, ai))).collect::<Vec<_>>();
+                let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
+                let text = connectors::http_read(http, &endpoint, &args).await.map_err(|e| read_error(ctx, "the HTTP API", e))?;
+                out.push_str(&steps::tool_block("http.read", &text));
+            }
             _ => return Err("This step uses a tool this server does not have.".into()),
         }
     }
@@ -369,7 +444,10 @@ pub fn ctx_for_app(conn: &Connection, app: &str, step: &Step) -> Outcome<Option<
     let Some(owner) = app_owner(conn, app)? else {
         return Ok(None);
     };
-    load_ctx(conn, owner, app, &list_names(step)).map(Some)
+    let mut ctx = load_ctx(conn, owner, app, &list_names(step))?;
+    // A live app's step result is stored on a record anyone with the link sees.
+    ctx.detail = false;
+    Ok(Some(ctx))
 }
 
 pub fn ctx_for_draft(conn: &Connection, owner: i64, step: &Step) -> Outcome<Ctx> {
@@ -400,6 +478,8 @@ fn hosted_value(conn: &Connection, owner: i64, app: &str, steps: &[Step]) -> Out
 /// The context a hosted step gets from the runtime.
 pub fn ctx_from_hosted(v: &Value) -> Ctx {
     let lists = v["lists"].as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    // No connector secrets travel with a hosted step: the runtime copy holds
+    // the GitHub binding and notes only, so connector tools say so plainly.
     Ctx {
         binding: Binding {
             github_mode: v["github"]["mode"].as_str().unwrap_or("").to_string(),
@@ -410,6 +490,10 @@ pub fn ctx_from_hosted(v: &Value) -> Ctx {
         notes: v["notes"].as_str().unwrap_or("").to_string(),
         lists,
         login: String::new(),
+        conns: Conns::default(),
+        hosted: true,
+        owner: 0,
+        detail: false,
     }
 }
 
@@ -482,13 +566,42 @@ fn release_sync(app: &str) {
 }
 
 async fn feed_rows(ctx: &Ctx, feed: &Feed, known: &HashMap<i64, (String, Value)>) -> Result<Vec<Value>, String> {
-    let (access, repo) = github_for(ctx, false).await?;
-    let rows = match feed.tool.as_str() {
-        "github.pulls" => github::pulls(&access, &repo, known, &ctx.login).await,
-        "github.issues" => github::issues(&access, &repo).await,
-        _ => return Err("This feed uses a tool this server does not have.".into()),
+    let literal = |name: &str| -> Result<String, String> {
+        match feed.with.get(name) {
+            Some(Source::Literal(l)) => Ok(l.clone()),
+            _ => Err("A feed's with values must be fixed text starting with =.".into()),
+        }
     };
-    rows.map_err(|e| explain(ctx, &repo, e))
+    let args = ["arg1", "arg2", "arg3", "arg4"].iter().filter_map(|k| feed.with.get(*k).map(|s| match s {
+        Source::Literal(l) => json!(l),
+        _ => Value::Null,
+    })).collect::<Vec<_>>();
+    match feed.tool.as_str() {
+        "github.pulls" | "github.issues" => {
+            let (access, repo) = github_for(ctx, false).await?;
+            let rows = match feed.tool.as_str() {
+                "github.pulls" => github::pulls(&access, &repo, known, &ctx.login).await,
+                _ => github::issues(&access, &repo).await,
+            };
+            rows.map_err(|e| explain(ctx, &repo, e))
+        }
+        "postgres.query" => {
+            let pg = ctx.conns.pg.as_ref().ok_or_else(|| conn_error(ctx, "postgres"))?;
+            let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
+            connectors::pg_rows(pg, &literal("sql")?, &args).await.map_err(|e| e.message())
+        }
+        "http.fetch" => {
+            let http = ctx.conns.http.as_ref().ok_or_else(|| conn_error(ctx, "http"))?;
+            let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
+            connectors::http_rows(http, &literal("endpoint")?, &args).await.map_err(|e| e.message())
+        }
+        "jira.issues" => {
+            let jira = ctx.conns.jira.as_ref().ok_or_else(|| conn_error(ctx, "jira"))?;
+            let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
+            connectors::jira_issues(jira, &literal("jql")?).await.map_err(|e| e.message())
+        }
+        _ => Err("This feed uses a tool this server does not have.".into()),
+    }
 }
 
 /// Rows for a draft preview: real data, nothing stored.
@@ -714,7 +827,7 @@ pub async fn run_auto(db: &Database, app: &str, records: &[String]) {
             let _ = crate::live::run_step_for_app(db, app, step, id).await;
         }
         for action in &auto_actions {
-            let _ = act(db, app, action, id, None).await;
+            let _ = act(db, app, action, id, None, None).await;
         }
     }
 }
@@ -748,7 +861,7 @@ pub async fn task() -> Result<(), Box<dyn std::error::Error>> {
             let (Some(app), Some(action), Some(record)) = (item["app"].as_str(), item["action"].as_str(), item["record"].as_str()) else {
                 continue;
             };
-            let outcome = act(&db, app, action, record, None).await;
+            let outcome = act(&db, app, action, record, None, None).await;
             done.push(json!({"app": app, "action": action, "record": record, "ok": outcome.is_ok()}));
         }
         println!("{}", json!({"done": done}));
@@ -842,11 +955,17 @@ struct Resolved {
     verdict: Option<&'static str>,
     body: String,
     head: String,
+    /// Every parameter of the action, resolved against the record.
+    values: BTreeMap<String, Value>,
 }
 
 /// Resolve an action against a record: values, the reviewed head, and refusals.
 fn resolve(action: &Action, fields: &Value, ai: &Value) -> Result<Resolved, String> {
-    let value = |name: &str| action.with.get(name).map(|s| source_value(s, fields, ai)).unwrap_or(Value::Null);
+    let mut values = BTreeMap::new();
+    for (name, source) in &action.with {
+        values.insert(name.clone(), source_value(source, fields, ai));
+    }
+    let value = |name: &str| values.get(name).cloned().unwrap_or(Value::Null);
     // Every step this action reads must have finished on this record.
     let mut head = String::new();
     for source in action.with.values() {
@@ -860,9 +979,10 @@ fn resolve(action: &Action, fields: &Value, ai: &Value) -> Result<Resolved, Stri
             }
         }
     }
+    let github = action.tool.starts_with("github.");
     let number = match action.with.get("number") {
-        Some(_) => Some(number_of(&value("number")).ok_or("This record has no pull request number.")?),
-        None => None,
+        Some(_) if github => Some(number_of(&value("number")).ok_or("This record has no pull request number.")?),
+        _ => None,
     };
     if number.is_some() && action.tool.starts_with("github.review") {
         let now_head = fields["head_sha"].as_str().unwrap_or("");
@@ -874,43 +994,102 @@ fn resolve(action: &Action, fields: &Value, ai: &Value) -> Result<Resolved, Stri
         }
     }
     let verdict = match action.with.get("verdict") {
-        Some(_) => Some(tools::verdict_word(value("verdict").as_str().unwrap_or("")).ok_or("The review has no verdict.")?),
-        None => None,
+        Some(_) if github => Some(tools::verdict_word(value("verdict").as_str().unwrap_or("")).ok_or("The review has no verdict.")?),
+        _ => None,
     };
-    let body_key = if action.tool == "slack.post" { "text" } else { "body" };
+    let body_key = match action.tool.as_str() {
+        "slack.post" => "text",
+        "postgres.write" => "sql",
+        "http.send" => "endpoint",
+        "jira.create" => "summary",
+        "jira.transition" => "transition",
+        _ => "body",
+    };
     let body = value(body_key).as_str().unwrap_or("").trim().to_string();
     if body.is_empty() && verdict != Some("APPROVE") {
         return Err("There is nothing to post yet.".into());
     }
-    Ok(Resolved { tool: action.tool.clone(), number, verdict, body: body.chars().take(60_000).collect(), head })
+    Ok(Resolved { tool: action.tool.clone(), number, verdict, body: body.chars().take(60_000).collect(), head, values })
 }
+
+/// A short fingerprint of exactly what an action sends: its tool, its text
+/// and every resolved value. The dry run gives it to the confirm panel; a
+/// confirm that carries it runs only when nothing changed since.
+fn check_of(r: &Resolved) -> String {
+    use sha2::{Digest, Sha256};
+    let text = json!({"tool": r.tool, "body": r.body, "values": r.values, "head": r.head, "number": r.number, "verdict": r.verdict}).to_string();
+    Sha256::digest(text.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The "head" part of an action's write key. A database, API or Jira write
+/// has no pull request head, so it is keyed on what it sends: the same values
+/// run once, and new values on the same record can run again.
+fn write_head(r: &Resolved) -> String {
+    if tools::connector_write(&r.tool) {
+        format!("v:{}", check_of(r))
+    } else if r.head.is_empty() {
+        "-".to_string()
+    } else {
+        r.head.clone()
+    }
+}
+
+const CHANGED: &str = "What this action sends changed after you looked. Look at it again before confirming.";
 
 fn footer(body: &str) -> String {
     format!("{body}\n\n<sub>Posted by an Untl app.</sub>")
 }
 
 async fn perform(ctx: &Ctx, r: &Resolved) -> Result<String, GhError> {
-    let (access, repo) = github_for(ctx, true).await.map_err(GhError::Refused)?;
-    let number = r.number.ok_or_else(|| GhError::Refused("This record has no pull request number.".into()))?;
+    let args = args_of(&r.values);
+    let _slot = if tools::connector_write(&r.tool) {
+        Some(connectors::permit(ctx.owner).await.map_err(conn_err)?)
+    } else {
+        None
+    };
     match r.tool.as_str() {
-        "github.review" => {
-            let (now_head, open) = github::head_of(&access, &repo, number).await?;
-            if !open {
-                return Err(GhError::Refused("This pull request is closed.".into()));
+        "github.review" | "github.comment" => {
+            let (access, repo) = github_for(ctx, true).await.map_err(GhError::Refused)?;
+            let number = r.number.ok_or_else(|| GhError::Refused("This record has no pull request number.".into()))?;
+            if r.tool == "github.review" {
+                let (now_head, open) = github::head_of(&access, &repo, number).await?;
+                if !open {
+                    return Err(GhError::Refused("This pull request is closed.".into()));
+                }
+                if now_head != r.head {
+                    return Err(GhError::Refused("This pull request changed. Review again.".into()));
+                }
+                github::review(&access, &repo, number, r.verdict.unwrap_or("COMMENT"), &footer(&r.body), &r.head).await
+            } else {
+                github::comment(&access, &repo, number, &footer(&r.body)).await
             }
-            if now_head != r.head {
-                return Err(GhError::Refused("This pull request changed. Review again.".into()));
-            }
-            github::review(&access, &repo, number, r.verdict.unwrap_or("COMMENT"), &footer(&r.body), &r.head).await
         }
-        "github.comment" => github::comment(&access, &repo, number, &footer(&r.body)).await,
-        _ => Err(GhError::Refused("Slack posting is not connected for this app.".into())),
+        "slack.post" => Err(GhError::Refused("Slack posting is not connected for this app.".into())),
+        "postgres.write" => {
+            let pg = ctx.conns.pg.as_ref().ok_or_else(|| GhError::Refused(conn_error(ctx, "postgres")))?;
+            connectors::pg_write(pg, &r.body, &args).await.map(|_| String::new()).map_err(conn_err)
+        }
+        "http.send" => {
+            let http = ctx.conns.http.as_ref().ok_or_else(|| GhError::Refused(conn_error(ctx, "http")))?;
+            connectors::http_send(http, &r.body, &args).await.map(|_| String::new()).map_err(conn_err)
+        }
+        "jira.create" | "jira.comment" | "jira.transition" => {
+            let jira = ctx.conns.jira.as_ref().ok_or_else(|| GhError::Refused(conn_error(ctx, "jira")))?;
+            let s = |k: &str| r.values.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            match r.tool.as_str() {
+                "jira.create" => connectors::jira_create(jira, &s("project"), &s("issuetype"), &s("summary"), &s("description")).await,
+                "jira.comment" => connectors::jira_comment(jira, &s("issue"), &s("body")).await,
+                _ => connectors::jira_transition(jira, &s("issue"), &s("transition")).await,
+            }
+            .map_err(conn_err)
+        }
+        _ => Err(GhError::Refused("This action is not connected for this app.".into())),
     }
 }
 
 /// Run one action on one live record. `user` is Some for an owner click,
 /// None for an auto action the owner set. Guests never reach this.
-pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Option<i64>) -> Outcome<Value> {
+pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Option<i64>, check: Option<&str>) -> Outcome<Value> {
     let app_id = app.to_string();
     let name_ = name.to_string();
     let (action, ctx, remote) = db
@@ -932,12 +1111,18 @@ pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Optio
             if user.is_none() && !(action.auto && load_binding(conn, owner_id, &app)?.auto.contains(&action.name)) {
                 return Err(Error::bad("Only the owner can run this action."));
             }
+            if user.is_none() && tools::connector_write(&action.tool) {
+                return Err(Error::bad(tools::CONNECTOR_AUTO));
+            }
             Ok((action, load_ctx(conn, owner_id, &app, &[])?, hosted(conn, &app)?))
         })
         .await?;
     let (fields, ai, _) = record_now(db, app, record, remote).await?;
     let resolved = resolve(&action, &fields, &ai).map_err(Error::bad_text)?;
-    let key_head = if resolved.head.is_empty() { "-".to_string() } else { resolved.head.clone() };
+    if check.is_some_and(|c| c != check_of(&resolved)) {
+        return Err(Error::conflict(CHANGED));
+    }
+    let key_head = write_head(&resolved);
     let write_key = format!("{name}:{record}:{key_head}");
     // The key is stored before the call, so a second click cannot post twice.
     if remote {
@@ -975,6 +1160,7 @@ pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Optio
             "unknown",
             json!({"status": "failed", "at": now, "error": "GitHub did not answer. Check the pull request before trying again."}),
         ),
+        Err(GhError::Unknown(m)) => ("unknown", json!({"status": "failed", "at": now, "error": m})),
     };
     if remote {
         let reply = crate::cloud::call(json!({"op": "hands-done", "id": app, "rid": record, "action": name, "key": write_key,
@@ -998,8 +1184,8 @@ pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Optio
 
 fn refuse_held(held: Option<&str>) -> Outcome<()> {
     match held {
-        Some("done") => Err(Error::conflict("This was already posted for this version of the pull request.")),
-        Some(_) => Err(Error::conflict("This is already being posted, or GitHub did not confirm it. Check GitHub before trying again.")),
+        Some("done") => Err(Error::conflict("This action already ran for this version of the record.")),
+        Some(_) => Err(Error::conflict("This action is already running, or the service did not confirm it. Check there before trying again.")),
         None => Ok(()),
     }
 }
@@ -1012,13 +1198,17 @@ struct ActBody {
     /// Only say what would be posted and where; post nothing.
     #[serde(default)]
     dry: bool,
+    /// The fingerprint the dry run gave. When sent, the action runs only if
+    /// the record still resolves to exactly the values the owner saw.
+    #[serde(default)]
+    check: Option<String>,
 }
 
 async fn act_route(State(db): State<Database>, h: HeaderMap, Path(app): Path<String>, Json(body): Json<ActBody>) -> Outcome<Json<Value>> {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     if body.dry {
         let (action, ident) = (body.action.clone(), app.clone());
-        let (found, binding, remote) = db
+        let (found, binding, conns, remote) = db
             .transact(move |conn, now| {
                 let app = crate::live::active_app_id(conn, &ident, now)?;
                 if app_owner(conn, &app)? != Some(user) {
@@ -1030,13 +1220,13 @@ async fn act_route(State(db): State<Database>, h: HeaderMap, Path(app): Path<Str
                     .into_iter()
                     .find(|a| a.name == action)
                     .ok_or_else(|| Error::bad("This action is not in the app."))?;
-                Ok((found, load_binding(conn, user, &app)?, hosted(conn, &app)?))
+                Ok((found, load_binding(conn, user, &app)?, Conns::load(conn, user)?, hosted(conn, &app)?))
             })
             .await?;
         let (fields, ai, _) = record_now(&db, &app, &body.id, remote).await?;
-        return Ok(Json(describe(&found, &fields, &ai, &binding)));
+        return Ok(Json(describe(&found, &fields, &ai, &binding, &conns)));
     }
-    act(&db, &app, &body.action, &body.id, Some(user)).await.map(Json)
+    act(&db, &app, &body.action, &body.id, Some(user), body.check.as_deref()).await.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -1050,6 +1240,8 @@ struct PreviewAct {
     ai: Value,
     #[serde(default)]
     dry: bool,
+    #[serde(default)]
+    check: Option<String>,
 }
 
 /// An action from the draft preview: real, owner only, once per pull request version.
@@ -1064,13 +1256,17 @@ async fn preview_act(State(db): State<Database>, h: HeaderMap, Json(body): Json<
         return db
             .transact(move |conn, _| {
                 let user = owner(conn, &h)?;
-                Ok(Json(describe(&action, &body.fields, &body.ai, &load_binding(conn, user, DRAFT)?)))
+                let conns = Conns::load(conn, user)?;
+                Ok(Json(describe(&action, &body.fields, &body.ai, &load_binding(conn, user, DRAFT)?, &conns)))
             })
             .await;
     }
     let resolved = resolve(&action, &body.fields, &body.ai).map_err(Error::bad_text)?;
+    if body.check.as_deref().is_some_and(|c| c != check_of(&resolved)) {
+        return Err(Error::conflict(CHANGED));
+    }
     let number = resolved.number.unwrap_or(0);
-    let head = if resolved.head.is_empty() { "-".to_string() } else { resolved.head.clone() };
+    let head = write_head(&resolved);
     let name = action.name.clone();
     let (ctx, scope) = db
         .transact(move |conn, now| {
@@ -1086,7 +1282,7 @@ async fn preview_act(State(db): State<Database>, h: HeaderMap, Json(body): Json<
                 )
                 .optional()?;
             if matches!(existing.as_deref(), Some("done" | "running" | "unknown")) {
-                return Err(Error::conflict("This was already posted for this version of the pull request."));
+                return Err(Error::conflict("This action already ran for this version of the record."));
             }
             conn.execute(
                 "INSERT INTO hand_writes(app,action,record,head,status,at) VALUES(?1,?2,?3,?4,'running',?5)
@@ -1098,12 +1294,13 @@ async fn preview_act(State(db): State<Database>, h: HeaderMap, Json(body): Json<
         .await?;
     let outcome = perform(&ctx, &resolved).await;
     let name = action.name.clone();
-    let head = if resolved.head.is_empty() { "-".to_string() } else { resolved.head.clone() };
+    let head = write_head(&resolved);
     db.transact(move |conn, now| {
         let (status, entry) = match &outcome {
             Ok(url) => ("done", json!({"status": "done", "at": now, "url": url})),
             Err(GhError::Refused(m)) => ("failed", json!({"status": "failed", "at": now, "error": m})),
             Err(GhError::Unreachable) => ("unknown", json!({"status": "failed", "at": now, "error": "GitHub did not answer. Check the pull request before trying again."})),
+            Err(GhError::Unknown(m)) => ("unknown", json!({"status": "failed", "at": now, "error": m})),
         };
         conn.execute(
             "UPDATE hand_writes SET status=?1, url=?2, at=?3 WHERE app=?4 AND action=?5 AND record=?6 AND head=?7",
@@ -1115,14 +1312,64 @@ async fn preview_act(State(db): State<Database>, h: HeaderMap, Json(body): Json<
 }
 
 /// What an action will post and where, for the host's confirm panel.
-pub fn describe(action: &Action, fields: &Value, ai: &Value, binding: &Binding) -> Value {
+pub fn describe(action: &Action, fields: &Value, ai: &Value, binding: &Binding, conns: &Conns) -> Value {
     match resolve(action, fields, ai) {
-        Ok(r) => json!({
-            "ok": true, "label": action.label, "tool": r.tool,
-            "where": match r.number { Some(n) => format!("{}#{n}", binding.repo), None => binding.slack_channel.clone() },
-            "verdict": r.verdict, "body": r.body,
-        }),
+        Ok(r) => match action_preview(&r, binding, conns) {
+            Ok((where_, body)) => json!({
+                "ok": true, "label": action.label, "tool": r.tool,
+                "where": where_, "verdict": r.verdict, "body": body, "check": check_of(&r),
+            }),
+            Err(e) => json!({"ok": false, "error": e}),
+        },
         Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+/// The confirm panel's text: exactly what will be sent, and where.
+fn action_preview(r: &Resolved, binding: &Binding, conns: &Conns) -> Result<(String, String), String> {
+    let args = args_of(&r.values);
+    let args_text = if args.is_empty() {
+        String::new()
+    } else {
+        format!("\nParameters: {}", serde_json::to_string(&args).unwrap_or_default())
+    };
+    let field = |k: &str| r.values.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    match r.tool.as_str() {
+        "github.review" | "github.comment" => Ok((
+            match r.number {
+                Some(n) => format!("{}#{n}", binding.repo),
+                None => binding.slack_channel.clone(),
+            },
+            r.body.clone(),
+        )),
+        "slack.post" => Ok((binding.slack_channel.clone(), r.body.clone())),
+        "postgres.write" => {
+            let pg = conns.pg.as_ref().ok_or("Connect Postgres in Connections first.")?;
+            Ok((pg.label(), format!("{}{args_text}", r.body)))
+        }
+        "http.send" => {
+            let http = conns.http.as_ref().ok_or("Connect the HTTP API in Connections first.")?;
+            let (label, _, _) = connectors::http_request(http, &r.body, &args).map_err(|e| e.message())?;
+            Ok((label, format!("Endpoint: {}{args_text}", r.body)))
+        }
+        "jira.create" => {
+            let jira = conns.jira.as_ref().ok_or("Connect Jira in Connections first.")?;
+            let kind = if field("issuetype").trim().is_empty() { "Task".to_string() } else { field("issuetype").trim().to_string() };
+            Ok((
+                jira.host(),
+                format!("Project {} · {kind}\n\n{}\n\n{}", field("project"), field("summary"), field("description")),
+            ))
+        }
+        "jira.comment" => {
+            let jira = conns.jira.as_ref().ok_or("Connect Jira in Connections first.")?;
+            Ok((format!("{} · {}", jira.host(), field("issue")), r.body.clone()))
+        }
+        "jira.transition" => {
+            let jira = conns.jira.as_ref().ok_or("Connect Jira in Connections first.")?;
+            let issue = field("issue");
+            Ok((format!("{} · {issue}", jira.host()), format!("Move {issue} to {}.", r.body)))
+        }
+        _ => Ok((binding.repo.clone(), r.body.clone())),
     }
 }
 
@@ -1151,6 +1398,7 @@ async fn connections(State(db): State<Database>, h: HeaderMap, Query(q): Query<H
             (None, true) => String::new(),
         };
         let notes = notes_of(conn, user)?;
+        let conns = connectors::status(conn, user)?;
         // Actions the file lets run by themselves; the owner turns each one on here.
         let automatic: Vec<Value> = if scope == DRAFT {
             Vec::new()
@@ -1169,6 +1417,9 @@ async fn connections(State(db): State<Database>, h: HeaderMap, Query(q): Query<H
                        "account": link.as_ref().map(|l| l.2.clone()), "app": app.is_some()},
             "slack": {"status": if binding.slack_channel.is_empty() { "missing" } else { "connected" }, "label": binding.slack_channel},
             "notes": {"status": if notes.trim().is_empty() { "missing" } else { "connected" }, "label": format!("{} characters", notes.chars().count())},
+            "postgres": conns["postgres"].clone(),
+            "http": conns["http"].clone(),
+            "jira": conns["jira"].clone(),
             "binding": binding_value(&binding),
         })))
     })
@@ -1383,14 +1634,21 @@ pub fn page_connections(conn: &Connection, app: &str) -> Outcome<Value> {
     let Some(owner) = app_owner(conn, app)? else { return Ok(json!({})) };
     let binding = load_binding(conn, owner, app)?;
     let linked = link_of(conn, owner)?.is_some() || github::dev_token().is_some();
-    Ok(json!({
+    let mut out = json!({
         "github": {
             "status": if binding.repo.is_empty() { "missing" } else if binding.github_mode == "public" { "public" } else if linked { "connected" } else { "missing" },
             "label": binding.repo,
         },
         "slack": {"status": "missing", "label": ""},
         "notes": {"status": if notes_of(conn, owner)?.trim().is_empty() { "missing" } else { "connected" }, "label": "Company notes"},
-    }))
+    });
+    // Anyone with the link reads this: connected or missing only, never the
+    // database host, API address or Jira site.
+    let conns = connectors::status(conn, owner)?;
+    for key in ["postgres", "http", "jira"] {
+        out[key] = json!({"status": conns[key]["status"].clone(), "label": ""});
+    }
+    Ok(out)
 }
 
 /// Every GitHub installation linked in this workspace.
@@ -1455,9 +1713,83 @@ async fn hook(State(db): State<Database>, h: HeaderMap, body: axum::body::Bytes)
     (StatusCode::ACCEPTED, "ok").into_response()
 }
 
+// ---------- connector settings ----------
+
+fn is_remove(body: &Value) -> bool {
+    body.get("remove").and_then(Value::as_bool) == Some(true)
+}
+
+/// Save the Postgres connection: verify it reaches a database and keep only
+/// table and column names in the clear metadata.
+async fn put_postgres(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    if is_remove(&body) {
+        return db
+            .transact(move |conn, now| connectors::remove(conn, user, "postgres").map(|_| Json(json!({"ok": true, "at": now}))))
+            .await;
+    }
+    let config = connectors::parse_pg(&body)?;
+    connectors::ready()?;
+    let _slot = connectors::permit(user).await.map_err(|e| Error::bad_text(e.message()))?;
+    let schema = connectors::check_pg(&config).await?;
+    let (body_value, meta) = (connectors::pg_body(&config), connectors::pg_meta(&config, schema));
+    let tables = meta["schema"].as_array().map(Vec::len).unwrap_or(0);
+    let label = meta["label"].clone();
+    db.transact(move |conn, now| connectors::save(conn, user, "postgres", &body_value, &meta, now)).await?;
+    Ok(Json(json!({"ok": true, "label": label, "tables": tables})))
+}
+
+/// The declared endpoints of the HTTP API connection (names, methods, paths
+/// and parameters; never the secret), so the panel can show them.
+async fn http_endpoints(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
+    db.transact(move |conn, _| {
+        let user = owner(conn, &h)?;
+        let meta = connectors::meta_of(conn, user, "http")?;
+        let list = meta.map(|m| m["endpoints"].clone()).unwrap_or_else(|| json!([]));
+        Ok(Json(json!({"endpoints": list})))
+    })
+    .await
+}
+
+async fn put_http(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    if is_remove(&body) {
+        return db
+            .transact(move |conn, now| connectors::remove(conn, user, "http").map(|_| Json(json!({"ok": true, "at": now}))))
+            .await;
+    }
+    let config = connectors::parse_http(&body)?;
+    connectors::ready()?;
+    let (body_value, meta) = (connectors::http_body(&config), connectors::http_meta(&config));
+    let label = meta["label"].clone();
+    db.transact(move |conn, now| connectors::save(conn, user, "http", &body_value, &meta, now)).await?;
+    Ok(Json(json!({"ok": true, "label": label})))
+}
+
+async fn put_jira(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    if is_remove(&body) {
+        return db
+            .transact(move |conn, now| connectors::remove(conn, user, "jira").map(|_| Json(json!({"ok": true, "at": now}))))
+            .await;
+    }
+    let config = connectors::parse_jira(&body)?;
+    connectors::ready()?;
+    let _slot = connectors::permit(user).await.map_err(|e| Error::bad_text(e.message()))?;
+    connectors::check_jira(&config).await?;
+    let (body_value, meta) = (connectors::jira_body(&config), connectors::jira_meta(&config));
+    let label = meta["label"].clone();
+    db.transact(move |conn, now| connectors::save(conn, user, "jira", &body_value, &meta, now)).await?;
+    Ok(Json(json!({"ok": true, "label": label})))
+}
+
 pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/connections", get(connections).put(put_binding).post(put_binding))
+        .route("/api/connections/postgres", post(put_postgres))
+        .route("/api/connections/http", post(put_http))
+        .route("/api/connections/http/endpoints", get(http_endpoints))
+        .route("/api/connections/jira", post(put_jira))
         .route("/api/connections/notes", get(get_notes).put(put_notes).post(put_notes))
         .route("/api/connections/github/install", post(install))
         .route("/api/connections/github/callback", get(callback))

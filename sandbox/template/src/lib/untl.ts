@@ -46,6 +46,9 @@ export type Connections = Readonly<{
   github: ConnectionInfo;
   slack: ConnectionInfo;
   notes: ConnectionInfo;
+  postgres: ConnectionInfo;
+  http: ConnectionInfo;
+  jira: ConnectionInfo;
 }>;
 
 /** The output of an "all" step, by step name. */
@@ -397,6 +400,9 @@ export function connections(): Connections {
     github: c?.github ?? MISSING,
     slack: c?.slack ?? MISSING,
     notes: c?.notes ?? MISSING,
+    postgres: c?.postgres ?? MISSING,
+    http: c?.http ?? MISSING,
+    jira: c?.jira ?? MISSING,
   } as Connections;
 }
 
@@ -414,7 +420,7 @@ export function useConnections(): Connections {
   return state;
 }
 
-/** Ask the host to open the connect panel for "github", "notes" and so on. */
+/** Ask the host to open the connect panel for "github", "postgres", "http", "jira" or "notes". */
 export function connect(name: string): void {
   bridge()?.connect?.(name);
 }

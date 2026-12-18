@@ -27,9 +27,9 @@ export type AppFile = {
   theme: Theme | null;
   assistant: Assistant | null;
   embed: Embed | null;
-  /** Feeds the host fills by itself (github.pulls, github.issues). */
+  /** Feeds the host fills by itself (github.pulls, github.issues, postgres.query, http.fetch, jira.issues). */
   feeds?: unknown[];
-  /** Write actions the owner allows (github.review, github.comment, slack.post). */
+  /** Write actions the owner allows (github.review, github.comment, slack.post, postgres.write, http.send, jira.create, jira.comment, jira.transition). */
   actions?: unknown[];
   /** Typed app tables declared in the settings block. */
   tables?: Record<string, unknown>;

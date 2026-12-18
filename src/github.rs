@@ -22,6 +22,8 @@ pub enum GhError {
     Refused(String),
     /// GitHub could not be reached or answered strangely. A write may or may not have happened.
     Unreachable,
+    /// Another connection could not be reached or answered strangely. A write may or may not have happened.
+    Unknown(String),
 }
 
 impl GhError {
@@ -29,6 +31,7 @@ impl GhError {
         match self {
             GhError::Refused(m) => m.clone(),
             GhError::Unreachable => "GitHub did not answer. Try again in a moment.".into(),
+            GhError::Unknown(m) => m.clone(),
         }
     }
 }
