@@ -82,7 +82,7 @@ resource "aws_iam_role_policy" "runtime" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      { Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Effect = "Allow", Resource = aws_dynamodb_table.apps.arn },
+      { Action = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Effect = "Allow", Resource = aws_dynamodb_table.apps.arn },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.runtime.arn}:*" }
     ]
   })
