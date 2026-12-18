@@ -81,7 +81,7 @@ fn multipart(boundary: &str, content_type: &str, bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len() + 512);
     out.extend_from_slice(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"model_id\"\r\n\r\nscribe_v3\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"timestamps_granularity\"\r\n\r\nnone\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.webm\"\r\nContent-Type: {content_type}\r\n\r\n"
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"model_id\"\r\n\r\nscribe_v3\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"timestamps_granularity\"\r\n\r\nnone\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"tag_audio_events\"\r\n\r\nfalse\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.webm\"\r\nContent-Type: {content_type}\r\n\r\n"
         )
         .as_bytes(),
     );
