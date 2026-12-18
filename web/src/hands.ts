@@ -78,10 +78,26 @@ function panel(title: string, build: (body: HTMLElement) => void, confirm: strin
   });
 }
 
+const WHAT: Record<string, string> = {
+  "github.review": "Review on GitHub",
+  "github.comment": "Comment on GitHub",
+  "slack.post": "Slack message",
+  "postgres.write": "Database change",
+  "http.send": "API call",
+  "jira.create": "New Jira issue",
+  "jira.comment": "Jira comment",
+  "jira.transition": "Jira status change",
+};
+
+const CONFIRM: Record<string, string> = {
+  "postgres.write": "Run",
+  "http.send": "Send",
+};
+
 /** Show exactly what will be posted and where; the person confirms here, never in the frame. */
 async function confirmPost(d: Described): Promise<boolean> {
   if (!d.ok) throw new Error(d.error);
-  const what = d.tool === "github.review" ? "Review on GitHub" : d.tool === "github.comment" ? "Comment on GitHub" : "Slack message";
+  const what = WHAT[d.tool] || "Message";
   return panel(
     d.label,
     (body) => {
@@ -96,7 +112,7 @@ async function confirmPost(d: Described): Promise<boolean> {
         ),
       );
     },
-    d.tool === "github.review" && d.verdict ? `Post: ${VERDICT[d.verdict] || d.verdict}` : "Post",
+    d.tool === "github.review" && d.verdict ? `Post: ${VERDICT[d.verdict] || d.verdict}` : CONFIRM[d.tool] || "Post",
   );
 }
 
@@ -104,16 +120,21 @@ const cancelled = (): never => {
   throw new Error("Not posted.");
 };
 
-/** The connect panel: repository, company notes, and the GitHub app link. */
+/** The connect panel: GitHub, the company's own Postgres, HTTP APIs, Jira and notes. */
 export async function openConnect(scope: string) {
+  type Endpoint = { name: string; method: string; path: string; params: string[] };
   type State = {
     github: { status: string; label: string; login?: string | null; app: boolean };
+    postgres: { status: string; label: string };
+    http: { status: string; label: string };
+    jira: { status: string; label: string };
     binding: { github?: { mode: string; repo: string } };
     automatic?: { name: string; label: string; on: boolean }[];
   };
-  const [state, notes] = await Promise.all([
+  const [state, notes, endpoints] = await Promise.all([
     api<State>(`/api/connections?scope=${encodeURIComponent(scope)}`),
     api<{ notes: string }>("/api/connections/notes"),
+    api<{ endpoints: Endpoint[] }>("/api/connections/http/endpoints").catch(() => ({ endpoints: [] as Endpoint[] })),
   ]);
   // A linked installation that cannot see the chosen repository is said plainly.
   const chosen = state.binding.github?.mode === "app" ? state.binding.github.repo : "";
@@ -141,6 +162,45 @@ export async function openConnect(scope: string) {
   const text = el("textarea", "font:inherit;min-height:120px;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px");
   text.value = notes.notes;
   text.placeholder = "Customers, how each uses the product, rules for reviews.";
+  // Postgres: the connection string is sent once to the server and stored encrypted.
+  const statusRow = (name: string, s: { status: string; label: string }) => {
+    const line = el("div", "display:flex;gap:8px;align-items:center;flex-wrap:wrap");
+    line.append(el("span", "", s.status === "connected" ? `${name}: connected (${s.label})` : `${name}: not connected`));
+    return line;
+  };
+  const pg = el("input", "font:inherit;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px");
+  pg.type = "password";
+  pg.placeholder = "postgres://user:password@host:5432/database";
+  pg.autocomplete = "off";
+  // The HTTP API: base address, one header secret, and the endpoints apps may call.
+  const httpUrl = el("input", "font:inherit;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px;width:100%");
+  httpUrl.placeholder = "https://api.example.com";
+  const httpHeader = el("input", "font:inherit;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px");
+  httpHeader.value = "Authorization";
+  const httpSecret = el("input", "font:inherit;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px;width:100%");
+  httpSecret.type = "password";
+  httpSecret.placeholder = "Bearer the-api-key";
+  httpSecret.autocomplete = "off";
+  const httpInternal = el("input", "");
+  httpInternal.type = "checkbox";
+  const httpLines = el(
+    "textarea",
+    "font:inherit;min-height:96px;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px",
+  );
+  httpLines.value = endpoints.endpoints
+    .map((e) => `${e.name} ${e.method} ${e.path}${e.params.length ? ` [${e.params.join(", ")}]` : ""}`)
+    .join("\n");
+  httpLines.placeholder = "orders GET /v1/orders/{customer} [customer, limit]\nflag POST /v1/flag/{customer} [customer, note]";
+  // Jira: site, email and API token.
+  const jiraSite = el("input", "font:inherit;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px;width:100%");
+  jiraSite.placeholder = "https://yourteam.atlassian.net";
+  const jiraEmail = el("input", "font:inherit;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px;width:100%");
+  jiraEmail.placeholder = "you@company.com";
+  jiraEmail.type = "email";
+  const jiraToken = el("input", "font:inherit;padding:8px;border:1px solid var(--line,#d4d4d8);border-radius:8px;width:100%");
+  jiraToken.type = "password";
+  jiraToken.placeholder = "API token from id.atlassian.com";
+  jiraToken.autocomplete = "off";
   // Actions the app file allows to run by themselves stay off until the owner turns them on.
   const automatic = (state.automatic ?? []).map((a) => {
     const box = el("input", "");
@@ -151,6 +211,11 @@ export async function openConnect(scope: string) {
     row.append(box, el("span", "", `${a.label}: post by itself when a review finishes`));
     return { box, row };
   });
+  const row = (label: string, node: HTMLElement) => {
+    const line = el("div", "display:grid;gap:4px");
+    line.append(el("label", "font-weight:600", label), node);
+    return line;
+  };
   const saved = await panel(
     "Connections",
     (body) => {
@@ -189,8 +254,17 @@ export async function openConnect(scope: string) {
         };
         gh.append(link);
       }
-      body.append(gh, el("label", "font-weight:600", "Repository"), repo, mode);
-      body.append(el("label", "font-weight:600", "Company notes"), text);
+      body.append(gh, row("Repository", repo), row("GitHub mode", mode));
+      body.append(statusRow("Postgres", state.postgres));
+      body.append(row("Postgres connection string (read only, writes need an action)", pg));
+      body.append(statusRow("HTTP API", state.http));
+      const internalLine = el("label", "display:flex;gap:8px;align-items:center");
+      internalLine.append(httpInternal, el("span", "", "This API is on our own network (internal addresses allowed, never cloud metadata)"));
+      body.append(row("Base address", httpUrl), row("Header name", httpHeader), row("Header secret", httpSecret), internalLine);
+      body.append(row("Endpoints (one per line)", httpLines));
+      body.append(statusRow("Jira", state.jira));
+      body.append(row("Jira site", jiraSite), row("Email", jiraEmail), row("API token", jiraToken));
+      body.append(row("Company notes", text));
       if (automatic.length) {
         body.append(el("label", "font-weight:600", "Without asking"));
         for (const a of automatic) body.append(a.row);
@@ -199,11 +273,34 @@ export async function openConnect(scope: string) {
     "Save",
   );
   if (!saved) return;
-  await api(`/api/connections?scope=${encodeURIComponent(scope)}`, {
-    github: repo.value.trim() ? { mode: mode.value, repo: repo.value.trim() } : null,
-    auto: automatic.filter((a) => a.box.checked).map((a) => a.box.value),
-  });
-  await api("/api/connections/notes", { notes: text.value });
+  try {
+    await api(`/api/connections?scope=${encodeURIComponent(scope)}`, {
+      github: repo.value.trim() ? { mode: mode.value, repo: repo.value.trim() } : null,
+      auto: automatic.filter((a) => a.box.checked).map((a) => a.box.value),
+    });
+    if (pg.value.trim()) await api("/api/connections/postgres", { url: pg.value.trim() });
+    const parsed: Endpoint[] = [];
+    for (const line of httpLines.value.split("\n")) {
+      const parts = line.trim().split(/\s+/);
+      if (!parts[0]) continue;
+      const params = (line.match(/\[([^\]]*)\]/)?.[1] ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+      parsed.push({ name: parts[0], method: (parts[1] ?? "GET").toUpperCase(), path: parts[2] ?? "/", params });
+    }
+    if (httpUrl.value.trim())
+      await api("/api/connections/http", {
+        url: httpUrl.value.trim(),
+        header: httpHeader.value.trim(),
+        secret: httpSecret.value.trim(),
+        internal: httpInternal.checked,
+        endpoints: parsed,
+      });
+    if (jiraSite.value.trim() && jiraEmail.value.trim() && jiraToken.value.trim())
+      await api("/api/connections/jira", { site: jiraSite.value.trim(), email: jiraEmail.value.trim(), token: jiraToken.value.trim() });
+    await api("/api/connections/notes", { notes: text.value });
+  } catch (error) {
+    notice(error instanceof Error ? error.message : "Some connections could not be saved.", scope);
+    throw error;
+  }
 }
 
 /** A bar on the host page when GitHub cannot be read, with the button that fixes it. */
@@ -228,7 +325,8 @@ function notice(text: string, scope: string) {
   document.body.append(bar);
 }
 
-const needsConnect = (text: string) => /Connect GitHub|Untl GitHub app cannot see|Choose a GitHub repository/.test(text);
+const needsConnect = (text: string) =>
+  /Connect GitHub|Untl GitHub app cannot see|Choose a GitHub repository|Connect Postgres|Connect the HTTP API|Connect Jira/.test(text);
 
 function hasHands(file: AppFile) {
   return !!(file.feeds?.length || file.actions?.length);

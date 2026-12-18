@@ -664,6 +664,8 @@ export function Studio({
       embed,
       tables: file?.tables,
       functions: file?.functions,
+      feeds: file?.feeds,
+      actions: file?.actions,
     });
   };
   const saveProjectFile = async (
