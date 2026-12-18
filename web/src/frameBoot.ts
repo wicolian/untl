@@ -93,8 +93,16 @@ export function documentFor(
  send('run',bytes,{resolve,reject,run:true});
  });
  const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;
- const handsApi=recordsOn?{act(action,id){if(typeof action!=='string'||!action)return Promise.reject(untlError('Name the action to run.'));if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record for this action.'));touchRecords();return recCall({op:'act',action:action,rid:id})},get connections(){touchRecords();return recConnections},connect(name){if(typeof name!=='string'||!name)return;post({kind:'records',op:'connect',name:name})}}:{};
- Object.defineProperty(window,'untl',{value:Object.freeze(Object.assign({data:freeze(data),links:freeze(links),get state(){return current},server,save,run},recordsApi?{get records(){touchRecords();return recordsObject}}:{},handsApi,assistOn?{ask}:{},listenOn?{listen}:{}))});
+ const bridgeObj={data:freeze(data),links:freeze(links),get state(){return current},server,save,run};
+ if(recordsApi)Object.defineProperty(bridgeObj,'records',{enumerable:true,get(){touchRecords();return recordsObject}});
+ if(recordsOn){
+  bridgeObj.act=function(action,id){if(typeof action!=='string'||!action)return Promise.reject(untlError('Name the action to run.'));if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record for this action.'));touchRecords();return recCall({op:'act',action:action,rid:id})};
+  Object.defineProperty(bridgeObj,'connections',{enumerable:true,get(){touchRecords();return recConnections}});
+  bridgeObj.connect=function(name){if(typeof name!=='string'||!name)return;post({kind:'records',op:'connect',name:name})};
+ }
+ if(assistOn)bridgeObj.ask=ask;
+ if(listenOn)bridgeObj.listen=listen;
+ Object.defineProperty(window,'untl',{value:Object.freeze(bridgeObj)});
  const clip=(v,n)=>{let s='';try{s=string(v==null?'':v)}catch{s=''}return from(s).slice(0,n).join('')};
  let failed=null, sent=false, interacted=false;
  const started=Date.now();
