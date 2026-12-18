@@ -1,0 +1,75 @@
+# Untl self-host with Docker Compose. See docs/self-host.md.
+#
+#   cp deploy/docker/env.example .env      # then set UNTL_LICENSE_PATH and (optional) UNTL_FIREWORKS_KEY
+#   docker compose up -d --build
+#   open http://localhost:4317             # the first account you create is the owner
+#
+# Two containers from one image: `untl` (server, web app, SQLite in the `untl-data` volume) and
+# `sandbox` (builds apps). The sandbox sits on an internal network with no route out, holds no
+# secrets, and has a read-only root filesystem, CPU, memory and process limits.
+name: untl
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  untl:
+    <<: *hardening
+    build: .
+    image: ${UNTL_IMAGE:-untl-selfhost:local}
+    command: ["server"]
+    ports:
+      - "${UNTL_BIND:-127.0.0.1}:${UNTL_PORT:-4317}:4317"
+    environment:
+      UNTL_SANDBOX_URL: http://sandbox:8080
+      UNTL_LICENSE_FILE: /run/secrets/untl-license
+      # Optional. Nexus Auto (Fireworks) key for the app builder and planner. Leave empty to use
+      # saved skills, templates and a model key set in the UI (Model keys) instead.
+      UNTL_FIREWORKS_KEY: ${UNTL_FIREWORKS_KEY:-}
+      UNTL_PLAN_LIMIT: ${UNTL_PLAN_LIMIT:-200}
+    secrets:
+      - untl-license
+    volumes:
+      - untl-data:/data
+    tmpfs:
+      - /tmp:size=256m
+    networks: [edge, builds]
+    depends_on:
+      sandbox:
+        condition: service_healthy
+    mem_limit: ${UNTL_MEMORY:-1g}
+    pids_limit: 256
+
+  sandbox:
+    <<: *hardening
+    image: ${UNTL_IMAGE:-untl-selfhost:local}
+    command: ["sandbox"]
+    # No secrets and no inherited environment: only the runner's own limits.
+    environment:
+      UNTL_SANDBOX_CONCURRENCY: ${UNTL_SANDBOX_CONCURRENCY:-1}
+      UNTL_SANDBOX_TIMEOUT_MS: "55000"
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    networks: [builds]
+    mem_limit: ${UNTL_SANDBOX_MEMORY:-2g}
+    cpus: ${UNTL_SANDBOX_CPUS:-2}
+    pids_limit: 512
+    # Optional stronger isolation: install gVisor on the host and uncomment.
+    # runtime: runsc
+
+secrets:
+  untl-license:
+    file: ${UNTL_LICENSE_PATH:-./untl.license}
+
+volumes:
+  untl-data:
+
+networks:
+  edge: {}
+  # internal: true gives the sandbox no route outside this network, so a build cannot reach
+  # the internet, the host network or the cloud metadata endpoint.
+  builds:
+    internal: true
