@@ -11,9 +11,7 @@ use rand_core::RngCore;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::net::IpAddr;
-use std::path::PathBuf;
-#[cfg(test)]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_postgres::types::{IsNull, ToSql, Type};
 use tokio_postgres::types::private::BytesMut;
@@ -26,6 +24,8 @@ const MAX_ENDPOINTS: usize = 20;
 const MAX_PARAMS: usize = 8;
 pub const MAX_ROWS: usize = 200;
 const MAX_PG_TEXT: usize = 40_000;
+/// The most a Postgres read sends back, measured by the database itself.
+const MAX_PG_BYTES: usize = 1_000_000;
 const MAX_HTTP_TEXT: usize = 40_000;
 pub const MAX_HTTP_BYTES: usize = 1_000_000;
 const MAX_HTTP_REPLY_TEXT: usize = 400;
@@ -57,6 +57,30 @@ impl CError {
     }
 }
 
+// ---------- one owner's calls at a time ----------
+
+/// At most this many connector calls run at once for one workspace owner.
+pub const MAX_CALLS_PER_OWNER: usize = 3;
+const CALL_WAIT_SECS: u64 = 20;
+type Gates = Mutex<Option<std::collections::HashMap<i64, Arc<tokio::sync::Semaphore>>>>;
+static CALLS: Gates = Mutex::new(None);
+
+/// A slot for one connector call by `owner`. Waits a little for a slot, then
+/// refuses, so one workspace cannot hold this server's connections.
+pub async fn permit(owner: i64) -> Result<tokio::sync::OwnedSemaphorePermit, CError> {
+    let gate = CALLS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .entry(owner)
+        .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(MAX_CALLS_PER_OWNER)))
+        .clone();
+    match tokio::time::timeout(Duration::from_secs(CALL_WAIT_SECS), gate.acquire_owned()).await {
+        Ok(Ok(slot)) => Ok(slot),
+        _ => Err(CError::refused("Too many connection calls are running for this workspace. Try again in a moment.")),
+    }
+}
+
 // ---------- encrypted storage ----------
 
 #[cfg(test)]
@@ -67,7 +91,7 @@ fn hex(data: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     (0..text.len() / 2)
@@ -75,7 +99,6 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-#[cfg(not(test))]
 fn decode_key(text: &str) -> Outcome<[u8; 32]> {
     let bytes = unhex(text.trim()).filter(|b| b.len() == 32)
         .ok_or_else(|| Error::bad("UNTL_CONNECTORS_KEY must be 64 hexadecimal characters."))?;
@@ -84,8 +107,18 @@ fn decode_key(text: &str) -> Outcome<[u8; 32]> {
     Ok(key)
 }
 
+/// True on the hosted service: an operator invocation (`--invoke`, `--hands`)
+/// or a server with a guest runtime origin. A hosted request runs in a fresh
+/// folder, so nothing written next to its database outlives the request.
+pub fn hosted_server() -> bool {
+    matches!(std::env::args().nth(1).as_deref(), Some("--invoke" | "--hands")) || crate::cloud::origin().is_some()
+}
+
+pub const KEY_MISSING: &str = "Connections are not available on this server yet: its operator has not set the encryption key for connection secrets (UNTL_CONNECTORS_KEY).";
+
 #[cfg(not(test))]
-fn key_path() -> PathBuf {
+fn key_path() -> std::path::PathBuf {
+    use std::path::PathBuf;
     let dir = std::env::var_os("UNTL_DB")
         .map(PathBuf::from)
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
@@ -94,40 +127,58 @@ fn key_path() -> PathBuf {
     dir.join("connectors.key")
 }
 
+/// The key from UNTL_CONNECTORS_KEY, or else from the key file at `path`.
+/// A hosted server never makes a key file: its folder is gone after the
+/// request, and every secret sealed with that key would be lost with it.
+fn key_from(env: Option<String>, hosted: bool, path: &std::path::Path) -> Outcome<[u8; 32]> {
+    if let Some(text) = env.filter(|t| !t.trim().is_empty()) {
+        return decode_key(&text);
+    }
+    if hosted {
+        return Err(Error::bad(KEY_MISSING));
+    }
+    if let Ok(text) = std::fs::read_to_string(path) {
+        return decode_key(&text);
+    }
+    let mut made = [0u8; 32];
+    rand_core::OsRng.fill_bytes(&mut made);
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
+    }
+    // create_new: when two requests race, one makes the file and the other
+    // reads the key it wrote, so both seal with the same key.
+    match OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
+        Ok(mut file) => {
+            use std::io::Write;
+            file.write_all(hex(&made).as_bytes())
+                .and_then(|_| file.sync_all())
+                .map_err(|_| Error::bad("Could not create the key file for connection secrets."))?;
+            Ok(made)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            for _ in 0..50 {
+                if let Ok(text) = std::fs::read_to_string(path)
+                    && text.trim().len() == 64
+                {
+                    return decode_key(&text);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(Error::bad("Could not read the key file for connection secrets."))
+        }
+        Err(_) => Err(Error::bad("Could not create the key file for connection secrets.")),
+    }
+}
+
 /// The key for connection secrets: UNTL_CONNECTORS_KEY when set, otherwise a
-/// key file next to the database. Tests use a per-process random key.
+/// key file next to the database (never on the hosted service). Tests use a
+/// per-process random key.
 fn key() -> Outcome<[u8; 32]> {
     #[cfg(not(test))]
     {
-        if let Ok(text) = std::env::var("UNTL_CONNECTORS_KEY") {
-            if !text.trim().is_empty() {
-                return decode_key(&text);
-            }
-        }
-        let path = key_path();
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            return decode_key(&text);
-        }
-        let mut made = [0u8; 32];
-        rand_core::OsRng.fill_bytes(&mut made);
-        use std::fs::OpenOptions;
-        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
-        }
-        OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .and_then(|mut file| {
-                use std::io::Write;
-                file.write_all(hex(&made).as_bytes())?;
-                file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            })
-            .map_err(|_| Error::bad("Could not create the key file for connection secrets."))?;
-        Ok(made)
+        key_from(std::env::var("UNTL_CONNECTORS_KEY").ok(), hosted_server(), &key_path())
     }
     #[cfg(test)]
     {
@@ -139,6 +190,11 @@ fn key() -> Outcome<[u8; 32]> {
         }
         Ok(slot.unwrap())
     }
+}
+
+/// Refuse early, before any live check, when secrets could not be kept.
+pub fn ready() -> Outcome<()> {
+    key().map(|_| ())
 }
 
 fn less_safe_key() -> Outcome<LessSafeKey> {
@@ -317,11 +373,15 @@ pub struct Conns {
 }
 
 impl Conns {
+    /// A connection that cannot be opened (no key on this server, a changed
+    /// key, a damaged row) counts as not connected: it never fails the
+    /// request that only wanted GitHub, notes or another connection.
     pub fn load(conn: &Connection, owner: i64) -> Outcome<Conns> {
+        let one = |kind: &str| load(conn, owner, kind).ok().flatten();
         Ok(Conns {
-            pg: load(conn, owner, "postgres")?.map(|v| parse_pg(&v)).transpose()?,
-            http: load(conn, owner, "http")?.map(|v| parse_http(&v)).transpose()?,
-            jira: load(conn, owner, "jira")?.map(|v| parse_jira(&v)).transpose()?,
+            pg: one("postgres").and_then(|v| parse_pg(&v).ok()),
+            http: one("http").and_then(|v| parse_http(&v).ok()),
+            jira: one("jira").and_then(|v| parse_jira(&v).ok()),
         })
     }
 }
@@ -386,15 +446,15 @@ fn placeholders(path: &str) -> Vec<String> {
     let bytes = path.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'{' {
-            if let Some(end) = path[i..].find('}') {
-                let name = &path[i + 1..i + end];
-                if !name.is_empty() {
-                    out.push(name.to_string());
-                }
-                i += end + 1;
-                continue;
+        if bytes[i] == b'{'
+            && let Some(end) = path[i..].find('}')
+        {
+            let name = &path[i + 1..i + end];
+            if !name.is_empty() {
+                out.push(name.to_string());
             }
+            i += end + 1;
+            continue;
         }
         i += 1;
     }
@@ -655,11 +715,16 @@ pub async fn check_jira(c: &JiraConfig) -> Outcome<()> {
 // ---------- SQL guard ----------
 
 /// The words and semicolons of a statement outside quotes and comments, so a
-/// guard cannot be fooled by text in strings. None when a quote or comment
-/// never closes.
-fn skeleton(sql: &str) -> Option<(Vec<String>, Vec<usize>)> {
+/// guard cannot be fooled by text in strings, and the double-quoted
+/// identifiers (lowercased), since a quoted name can still call a function.
+/// None when a quote or comment never closes.
+type Skeleton = (Vec<String>, Vec<usize>, Vec<String>);
+
+fn skeleton(sql: &str) -> Option<Skeleton> {
     let mut words = Vec::new();
     let mut semis = Vec::new();
+    let mut quoted = Vec::new();
+    let mut quoted_word = String::new();
     let mut word = String::new();
     let mut chars = sql.chars().peekable();
     let mut quote: Option<char> = None;
@@ -689,6 +754,11 @@ fn skeleton(sql: &str) -> Option<(Vec<String>, Vec<usize>)> {
                 Some(q) => {
                     if c == q {
                         quote = None;
+                        if q == '"' {
+                            quoted.push(std::mem::take(&mut quoted_word).to_lowercase());
+                        }
+                    } else if q == '"' {
+                        quoted_word.push(c);
                     }
                 }
                 None => match c {
@@ -721,7 +791,21 @@ fn skeleton(sql: &str) -> Option<(Vec<String>, Vec<usize>)> {
         return None;
     }
     close_word(&mut word, &mut words);
-    Some((words, semis))
+    Some((words, semis, quoted))
+}
+
+/// Functions a read must never call, even inside a read-only transaction:
+/// they reach another server, stop other sessions or touch server files.
+fn banned_function(name: &str) -> bool {
+    name.starts_with("dblink")
+        || matches!(name, "pg_terminate_backend" | "pg_cancel_backend" | "loread" | "lowrite")
+        || name.starts_with("lo_")
+}
+
+/// The statement without a trailing semicolon, so it can be wrapped.
+fn without_semicolon(sql: &str) -> &str {
+    let text = sql.trim();
+    text.strip_suffix(';').map(str::trim_end).unwrap_or(text)
 }
 
 const DDL: [&str; 11] = [
@@ -737,7 +821,7 @@ pub fn guard_read(sql: &str) -> Result<(), CError> {
     if text.chars().count() > MAX_SQL {
         return Err(CError::refused("Keep the query under 4000 characters."));
     }
-    let Some((words, semis)) = skeleton(text) else {
+    let Some((words, semis, quoted)) = skeleton(text) else {
         return Err(CError::refused("The query has a quote or comment that never closes."));
     };
     // A trailing semicolon is fine; anything else is a second statement.
@@ -762,6 +846,11 @@ pub fn guard_read(sql: &str) -> Result<(), CError> {
             "This connection reads only. Write to the database through an action the owner confirms.",
         ));
     }
+    if words.iter().chain(quoted.iter()).any(|w| banned_function(w)) {
+        return Err(CError::refused(
+            "This query calls a function apps may not use (dblink, large objects, or stopping other sessions).",
+        ));
+    }
     Ok(())
 }
 
@@ -774,7 +863,7 @@ pub fn guard_write(sql: &str) -> Result<(), CError> {
     if text.chars().count() > MAX_SQL {
         return Err(CError::refused("Keep the statement under 4000 characters."));
     }
-    let Some((words, semis)) = skeleton(text) else {
+    let Some((words, semis, _)) = skeleton(text) else {
         return Err(CError::refused("The statement has a quote or comment that never closes."));
     };
     let trimmed_end = text.trim_end();
@@ -790,13 +879,7 @@ pub fn guard_write(sql: &str) -> Result<(), CError> {
         "insert" => "insert",
         "update" => "update",
         "delete" => "delete",
-        "with" => {
-            if words.iter().any(|w| matches!(w.as_str(), "insert" | "update" | "delete")) {
-                "with"
-            } else {
-                return Err(CError::refused("Only INSERT, UPDATE and DELETE can run in a write action."));
-            }
-        }
+        "with" if words.iter().any(|w| matches!(w.as_str(), "insert" | "update" | "delete")) => "with",
         _ => return Err(CError::refused("Only INSERT, UPDATE and DELETE can run in a write action.")),
     };
     // Schema changes stay with the database owner. A statement that starts with
@@ -812,10 +895,90 @@ pub fn guard_write(sql: &str) -> Result<(), CError> {
 
 // ---------- Postgres ----------
 
+const PG_CONNECT_FAILED: &str =
+    "Could not connect to the database. Check the connection string and that the database is reachable from this server.";
+
+fn loopback_name(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The settings to connect with. With no sslmode in the string, TLS is
+/// required, except for a database on this machine.
 fn pg_client_config(cfg: &PgConfig) -> Result<tokio_postgres::Config, CError> {
-    cfg.url
+    let mut config = cfg
+        .url
         .parse::<tokio_postgres::Config>()
-        .map_err(|_| CError::refused("The Postgres connection string could not be read. Connect it again in Connections."))
+        .map_err(|_| CError::refused("The Postgres connection string could not be read. Connect it again in Connections."))?;
+    let named = reqwest::Url::parse(&cfg.url)
+        .map(|u| u.query_pairs().any(|(k, _)| k.eq_ignore_ascii_case("sslmode")))
+        .unwrap_or_else(|_| cfg.url.to_ascii_lowercase().contains("sslmode="));
+    let local = config.get_hosts().iter().all(|h| match h {
+        tokio_postgres::config::Host::Tcp(name) => loopback_name(name),
+        _ => true,
+    });
+    if !named && !local {
+        config.ssl_mode(tokio_postgres::config::SslMode::Require);
+    }
+    Ok(config)
+}
+
+/// Whether a connection may reach private addresses: only when the owner
+/// asked for it (`wanted`) and this is not the hosted service.
+pub fn internal_allowed(wanted: bool) -> bool {
+    wanted && !hosted_server()
+}
+
+fn blocked_text(what: &str, host: &str, reason: &str) -> String {
+    if reason == "cloud metadata" {
+        format!("The {what} address {host} is a cloud metadata address and can never be reached.")
+    } else {
+        format!("The {what} address {host} is a {reason} address, and this server may reach only public addresses for it.")
+    }
+}
+
+/// Resolve a host, refuse it when any address is blocked, and give the first
+/// address so the caller connects to exactly what was checked.
+async fn checked_addr(what: &str, host: &str, port: u16, internal: bool) -> Result<std::net::SocketAddr, CError> {
+    let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| CError::refused(format!("The {what} host {host} did not resolve.")))?
+        .collect();
+    for addr in &addrs {
+        if let Some(reason) = ip_blocked(&addr.ip(), internal) {
+            return Err(CError::refused(blocked_text(what, host, reason)));
+        }
+    }
+    addrs
+        .first()
+        .copied()
+        .ok_or_else(|| CError::refused(format!("The {what} host {host} did not resolve to an address.")))
+}
+
+/// Check the database host against the address block list and pin the
+/// address that was checked, so a second lookup cannot point elsewhere.
+async fn pg_pin(config: &mut tokio_postgres::Config, internal: bool) -> Result<(), CError> {
+    let hosts = config.get_hosts().to_vec();
+    if hosts.len() > 1 {
+        return Err(CError::refused("Connect one database host, not a list."));
+    }
+    let given = config.get_hostaddrs().to_vec();
+    for ip in &given {
+        if let Some(reason) = ip_blocked(ip, internal) {
+            return Err(CError::refused(blocked_text("database", &ip.to_string(), reason)));
+        }
+    }
+    match hosts.first() {
+        Some(tokio_postgres::config::Host::Tcp(name)) if given.is_empty() => {
+            let port = config.get_ports().first().copied().unwrap_or(5432);
+            let addr = checked_addr("database", name, port, internal).await?;
+            config.hostaddr(addr.ip());
+            Ok(())
+        }
+        Some(tokio_postgres::config::Host::Tcp(_)) | None => Ok(()),
+        // A local socket is this machine: never on the hosted service.
+        Some(_) if internal => Ok(()),
+        Some(_) => Err(CError::refused("This server cannot use a local database socket. Use the database's host name.")),
+    }
 }
 
 fn make_tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect, CError> {
@@ -831,24 +994,26 @@ fn make_tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect, CError> {
 }
 
 async fn pg_connect(cfg: &PgConfig) -> Result<tokio_postgres::Client, CError> {
-    let config = pg_client_config(cfg)?;
+    pg_connect_as(cfg, !hosted_server()).await
+}
+
+/// Connect with `internal` saying whether private addresses are allowed.
+/// Every failure to connect reads the same, so the answer never tells what
+/// listens at an address.
+async fn pg_connect_as(cfg: &PgConfig, internal: bool) -> Result<tokio_postgres::Client, CError> {
+    let mut config = pg_client_config(cfg)?;
     let use_tls = config.get_ssl_mode() != tokio_postgres::config::SslMode::Disable;
-    let connect_error = |e: &tokio_postgres::Error| {
-        CError::refused(format!(
-            "Postgres did not connect: {}. Check the connection string and that the database is reachable from this server.",
-            pg_error_text(e)
-        ))
-    };
     let work = async {
+        pg_pin(&mut config, internal).await?;
         if use_tls {
             let tls = make_tls()?;
-            let (client, connection) = config.connect(tls).await.map_err(|e| connect_error(&e))?;
+            let (client, connection) = config.connect(tls).await.map_err(|_| CError::refused(PG_CONNECT_FAILED))?;
             tokio::spawn(async move {
                 let _ = connection.await;
             });
             Ok(client)
         } else {
-            let (client, connection) = config.connect(tokio_postgres::NoTls).await.map_err(|e| connect_error(&e))?;
+            let (client, connection) = config.connect(tokio_postgres::NoTls).await.map_err(|_| CError::refused(PG_CONNECT_FAILED))?;
             tokio::spawn(async move {
                 let _ = connection.await;
             });
@@ -856,23 +1021,24 @@ async fn pg_connect(cfg: &PgConfig) -> Result<tokio_postgres::Client, CError> {
         }
     };
     match tokio::time::timeout(Duration::from_secs(PG_TIMEOUT_SECS), work).await {
-        Ok(Ok(client)) => Ok(client),
-        Ok(Err(e)) => Err(e),
-        Err(_) => Err(CError::refused("Postgres did not answer in time. Check that the database is reachable from this server.")),
+        Ok(result) => result,
+        Err(_) => Err(CError::refused(PG_CONNECT_FAILED)),
     }
 }
 
-fn pg_error_text(e: &tokio_postgres::Error) -> String {
-    let text = e.to_string();
-    text.chars().filter(|c| !c.is_control()).take(200).collect()
+/// The database's own one-line message, without the detail lines that can
+/// quote row values.
+fn pg_db_message(e: &tokio_postgres::Error) -> Option<String> {
+    e.as_db_error().map(|d| d.message().chars().filter(|c| !c.is_control()).take(300).collect())
 }
 
 fn pg_query_error(e: tokio_postgres::Error) -> CError {
-    let text: String = e.to_string().chars().filter(|c| !c.is_control()).take(300).collect();
-    if text.contains("statement timeout") || text.contains("canceling statement") {
-        CError::refused("The query ran out of time. Make it smaller or add an index.")
-    } else {
-        CError::refused(format!("The query failed: {text}"))
+    if e.code() == Some(&tokio_postgres::error::SqlState::QUERY_CANCELED) {
+        return CError::refused("The query ran out of time. Make it smaller or add an index.");
+    }
+    match pg_db_message(&e) {
+        Some(text) => CError::refused(format!("The query failed: {text}")),
+        None => CError::refused("The query failed. Check the connection and try again."),
     }
 }
 
@@ -1032,12 +1198,15 @@ async fn pg_query_json(cfg: &PgConfig, sql: &str, args: &[Value], read_only: boo
         .read_only(read_only)
         .start()
         .await
-        .map_err(|e| CError::refused(format!("Postgres refused the transaction: {}", pg_error_text(&e))))?;
+        .map_err(|_| CError::refused("Postgres refused to start a read."))?;
     tx.batch_execute(&format!("SET LOCAL statement_timeout = {PG_STATEMENT_MS}"))
         .await
-        .map_err(|e| CError::refused(format!("Postgres refused the timeout setting: {}", pg_error_text(&e))))?;
+        .map_err(|_| CError::refused("Postgres refused the time limit for the query."))?;
+    // The database measures the answer and sends at most MAX_PG_BYTES of it:
+    // a larger answer comes back as NULL and is refused here.
     let wrapped = format!(
-        "SELECT COALESCE(json_agg(row_to_json(_q)), '[]'::json)::text FROM (SELECT * FROM ({sql}) AS _s LIMIT {}) AS _q",
+        "SELECT CASE WHEN octet_length(_t) <= {MAX_PG_BYTES} THEN _t END FROM (SELECT COALESCE(json_agg(row_to_json(_q)), '[]'::json)::text AS _t FROM (SELECT * FROM ({}) AS _s LIMIT {}) AS _q) AS _w",
+        without_semicolon(sql),
         cap + 1
     );
     let stmt = tx.prepare(&wrapped).await.map_err(pg_query_error)?;
@@ -1047,7 +1216,13 @@ async fn pg_query_json(cfg: &PgConfig, sql: &str, args: &[Value], read_only: boo
         .await
         .map_err(|_| CError::refused("The query ran out of time. Make it smaller or add an index."))?
         .map_err(pg_query_error)?;
-    let text: String = rows.first().map(|r| r.get(0)).unwrap_or_else(|| "[]".into());
+    let text: Option<String> = rows.first().map(|r| r.get(0)).unwrap_or_else(|| Some("[]".into()));
+    let text = text.ok_or_else(|| {
+        CError::refused(format!(
+            "The query's answer is larger than {} KB. Select fewer rows or shorter columns.",
+            MAX_PG_BYTES / 1000
+        ))
+    })?;
     let list: Value = serde_json::from_str(&text).map_err(|_| CError::refused("Postgres returned rows this tool could not read."))?;
     Ok(list.as_array().cloned().unwrap_or_default())
 }
@@ -1099,10 +1274,10 @@ pub async fn pg_text(cfg: &PgConfig, sql: &str, args: &[Value]) -> Result<String
 pub async fn pg_write(cfg: &PgConfig, sql: &str, args: &[Value]) -> Result<String, CError> {
     guard_write(sql)?;
     let mut client = pg_connect(cfg).await?;
-    let tx = client.build_transaction().start().await.map_err(|e| CError::refused(format!("Postgres refused the transaction: {}", pg_error_text(&e))))?;
+    let tx = client.build_transaction().start().await.map_err(|_| CError::refused("Postgres refused to start the write."))?;
     tx.batch_execute(&format!("SET LOCAL statement_timeout = {PG_STATEMENT_MS}"))
         .await
-        .map_err(|e| CError::refused(format!("Postgres refused the timeout setting: {}", pg_error_text(&e))))?;
+        .map_err(|_| CError::refused("Postgres refused the time limit for the statement."))?;
     let stmt = tx.prepare(sql).await.map_err(pg_query_error)?;
     let owned = pg_params(&stmt, args).map_err(CError::refused)?;
     let refs: Vec<&(dyn ToSql + Sync)> = owned.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
@@ -1110,14 +1285,13 @@ pub async fn pg_write(cfg: &PgConfig, sql: &str, args: &[Value]) -> Result<Strin
         .await
         .map_err(|_| CError::refused("The statement ran out of time. It may or may not have run. Check the database before trying again."))?
         .map_err(|e| {
-            let text = pg_error_text(&e);
-            if text.contains("read-only") {
+            if e.code() == Some(&tokio_postgres::error::SqlState::READ_ONLY_SQL_TRANSACTION) {
                 CError::refused("The database refused the write. Give the connection's user INSERT, UPDATE or DELETE rights, or use an action the database allows.")
             } else {
                 pg_query_error(e)
             }
         })?;
-    tx.commit().await.map_err(|e| CError::refused(format!("Postgres did not confirm the write: {}", pg_error_text(&e))))?;
+    tx.commit().await.map_err(|_| CError::refused("Postgres did not confirm the write. Check the database before trying again."))?;
     Ok(format!("{changed} rows changed"))
 }
 
@@ -1130,6 +1304,20 @@ pub fn ip_blocked(ip: &IpAddr, internal: bool) -> Option<&'static str> {
         && let Some(v4) = v6.to_ipv4_mapped()
     {
         return ip_blocked(&IpAddr::V4(v4), internal);
+    }
+    // NAT64 (64:ff9b::/96) and 6to4 (2002::/16) carry an IPv4 address that
+    // a gateway reaches for us: judge that address.
+    if let IpAddr::V6(v6) = ip {
+        let s = v6.segments();
+        let o = v6.octets();
+        if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+            let v4 = std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15]);
+            return ip_blocked(&IpAddr::V4(v4), internal);
+        }
+        if s[0] == 0x2002 {
+            let v4 = std::net::Ipv4Addr::new(o[2], o[3], o[4], o[5]);
+            return ip_blocked(&IpAddr::V4(v4), internal);
+        }
     }
     let v6 = match ip {
         IpAddr::V6(v6) => Some(*v6),
@@ -1165,6 +1353,9 @@ pub fn ip_blocked(ip: &IpAddr, internal: bool) -> Option<&'static str> {
             if o[0] == 100 && (64..128).contains(&o[1]) {
                 return Some("shared");
             }
+            if (o[0] == 198 && (o[1] == 18 || o[1] == 19)) || (o[0] == 192 && o[1] == 0 && o[2] == 0) {
+                return Some("reserved");
+            }
             if o[0] >= 224 {
                 return Some("reserved");
             }
@@ -1190,6 +1381,10 @@ pub fn ip_blocked(ip: &IpAddr, internal: bool) -> Option<&'static str> {
             if (s[0] & 0xff00) == 0xff00 {
                 return Some("reserved");
             }
+            // Local-use NAT64 (64:ff9b:1::/48) maps addresses of its own network.
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001 {
+                return Some("private");
+            }
             None
         }
     }
@@ -1198,7 +1393,8 @@ pub fn ip_blocked(ip: &IpAddr, internal: bool) -> Option<&'static str> {
 fn percent(value: &str) -> String {
     let mut out = String::new();
     for b in value.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+        // Dots are encoded too, so a value can never be a `.` or `..` segment.
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'~') {
             out.push(*b as char);
         } else {
             out.push_str(&format!("%{b:02X}"));
@@ -1231,6 +1427,9 @@ pub fn http_request(cfg: &HttpConfig, endpoint: &str, args: &[Value]) -> Result<
     let values: Vec<String> = args.iter().map(arg_text).collect::<Result<_, _>>()?;
     let mut path = found.path.clone();
     for (name, value) in found.params.iter().zip(&values) {
+        if matches!(value.trim(), "." | "..") && found.path.contains(&format!("{{{name}}}")) {
+            return Err(CError::refused("A path parameter cannot be . or .."));
+        }
         path = path.replace(&format!("{{{name}}}"), &percent(value));
     }
     if path.contains('{') || path.contains('}') {
@@ -1283,30 +1482,17 @@ async fn http_fetch(cfg: &HttpConfig, endpoint: &str, args: &[Value], write: boo
         return Err(CError::refused("A GET endpoint cannot be a write action."));
     }
     let (label, query, body) = http_request(cfg, endpoint, args)?;
-    let url = reqwest::Url::parse(&label.split_once(' ').map(|(_, u)| u).unwrap_or(""))
+    let url = reqwest::Url::parse(label.split_once(' ').map(|(_, u)| u).unwrap_or(""))
         .map_err(|_| CError::refused("The endpoint address could not be read."))?;
     let host = url.host_str().unwrap_or_default().to_string();
     let port = url.port_or_known_default().unwrap_or(443);
-    let addrs = tokio::net::lookup_host((host.as_str(), port))
-        .await
-        .map_err(|_| CError::refused(format!("The API host {host} did not resolve.")))?;
-    let mut allowed = None;
-    for addr in addrs {
-        if let Some(reason) = ip_blocked(&addr.ip(), cfg.internal) {
-            let plain = if reason == "cloud metadata" {
-                format!("The API address {host} is a {reason} address and can never be called.")
-            } else {
-                format!(
-                    "The API address {host} is a {reason} address. This connection is not marked internal, so it can reach only public addresses. Mark it internal in Connections only for an API on your own network."
-                )
-            };
-            return Err(CError::refused(plain));
-        }
-        allowed = allowed.or(Some(addr));
-    }
-    let Some(addr) = allowed else {
-        return Err(CError::refused(format!("The API host {host} did not resolve to an address.")));
-    };
+    let internal = internal_allowed(cfg.internal);
+    let addr = checked_addr("API", host.trim_matches(['[', ']']), port, internal).await.map_err(|e| match e {
+        CError::Refused(m) if !cfg.internal && !hosted_server() && m.contains("only public addresses") => CError::refused(format!(
+            "{m} This connection is not marked internal. Mark it internal in Connections only for an API on your own network."
+        )),
+        other => other,
+    })?;
     let mut target = url.clone();
     if let Some(query) = query {
         target.set_query(Some(&query));
@@ -1412,14 +1598,22 @@ fn jira_base(cfg: &JiraConfig) -> String {
 }
 
 async fn jira_request(cfg: &JiraConfig, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value, CError> {
+    let base = jira_base(cfg);
+    let parsed = reqwest::Url::parse(&base).map_err(|_| CError::refused("The Jira site address could not be read."))?;
+    let host = parsed.host_str().unwrap_or_default().trim_matches(['[', ']']).to_string();
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    // The site is checked against the address block list and pinned, like an
+    // HTTP API that is not marked internal on the hosted service.
+    let addr = checked_addr("Jira", &host, port, internal_allowed(true)).await?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(JIRA_TIMEOUT_SECS))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("untl-apps")
+        .resolve(&host, addr)
         .build()
         .map_err(|_| CError::Unreachable)?;
     let mut request = client
-        .request(method, format!("{}{path}", jira_base(cfg)))
+        .request(method, format!("{base}{path}"))
         .header("accept", "application/json")
         .header("authorization", cfg.auth());
     if let Some(body) = body {
@@ -1861,6 +2055,95 @@ mod tests {
         let err = jira_comment(&cfg, "SUP", "x").await.unwrap_err();
         assert!(err.message().contains("KEY-123"), "{}", err.message());
         set_test_jira(None);
+    }
+
+    #[test]
+    fn a_hosted_server_never_makes_its_own_key() {
+        let dir = std::env::temp_dir().join(format!("untl-key-{}", crate::model::token()));
+        let path = dir.join("connectors.key");
+        // Hosted with no UNTL_CONNECTORS_KEY: refused, and no key file is left
+        // behind in a folder that disappears with the request.
+        let err = key_from(None, true, &path).unwrap_err();
+        assert_eq!(err.message(), KEY_MISSING);
+        assert!(!path.exists());
+        // The configured key works on the hosted service.
+        let given = "ab".repeat(32);
+        assert_eq!(key_from(Some(given.clone()), true, &path).unwrap(), [0xab; 32]);
+        // A local server makes the file once; a second call reads the same key.
+        let first = key_from(None, false, &path).unwrap();
+        assert_eq!(key_from(None, false, &path).unwrap(), first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn wrapped_addresses_database_hosts_and_dot_paths_are_refused() {
+        let at = |s: &str| s.parse::<IpAddr>().unwrap();
+        // NAT64 and 6to4 carry an IPv4 address: it is judged as that address.
+        for ip in ["64:ff9b::7f00:1", "64:ff9b::a00:1", "2002:7f00:1::", "2002:c0a8:101::", "198.18.0.1", "198.19.255.1", "192.0.0.8"] {
+            assert!(ip_blocked(&at(ip), false).is_some(), "{ip} was allowed externally");
+        }
+        for ip in ["64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::"] {
+            assert_eq!(ip_blocked(&at(ip), true), Some("cloud metadata"), "{ip}");
+        }
+        assert!(ip_blocked(&at("64:ff9b::808:808"), false).is_none());
+        // A database host is checked before any connection: metadata never,
+        // private space only where private addresses are allowed.
+        let err = pg_connect_as(&pg("postgres://u:p@169.254.169.254:5432/db"), true).await.unwrap_err();
+        assert!(err.message().contains("cloud metadata"), "{}", err.message());
+        let err = pg_connect_as(&pg("postgres://u:p@127.0.0.1:1/db"), false).await.unwrap_err();
+        assert!(err.message().contains("only public addresses"), "{}", err.message());
+        // A refused connection reads the same whatever answered.
+        let err = pg_connect_as(&pg("postgres://u:p@127.0.0.1:1/db"), true).await.unwrap_err();
+        assert_eq!(err.message(), PG_CONNECT_FAILED);
+        // No TLS setting given: required, except on this machine.
+        let remote = pg_client_config(&pg("postgres://u:p@db.example.com/db")).unwrap();
+        assert_eq!(remote.get_ssl_mode(), tokio_postgres::config::SslMode::Require);
+        let local = pg_client_config(&pg("postgres://u:p@localhost/db")).unwrap();
+        assert_ne!(local.get_ssl_mode(), tokio_postgres::config::SslMode::Require);
+        let chosen = pg_client_config(&pg("postgres://u:p@db.example.com/db?sslmode=disable")).unwrap();
+        assert_eq!(chosen.get_ssl_mode(), tokio_postgres::config::SslMode::Disable);
+        // A path parameter can never climb out of the declared path.
+        let cfg = http_cfg("https://api.example.com", false);
+        for value in ["..", ".", " .. "] {
+            assert!(http_request(&cfg, "orders", &[json!(value)]).is_err(), "{value:?} was accepted");
+        }
+        let (label, _, _) = http_request(&cfg, "orders", &[json!("a.b/../c")]).unwrap();
+        assert!(label.ends_with("/v1/orders/a%2Eb%2F%2E%2E%2Fc"), "{label}");
+    }
+
+    #[test]
+    fn the_read_guard_refuses_functions_that_reach_outside_the_query() {
+        for bad in [
+            "SELECT dblink_exec('host=10.0.0.1', 'DROP TABLE t')",
+            "SELECT * FROM dblink('host=x', 'select 1') AS t(a int)",
+            "SELECT pg_terminate_backend(42)",
+            "SELECT pg_cancel_backend(pid) FROM pg_stat_activity",
+            "SELECT lo_import('/etc/passwd')",
+            "SELECT \"dblink_exec\"('host=x', 'x')",
+            "SELECT public.\"PG_TERMINATE_BACKEND\"(1)",
+        ] {
+            assert!(guard_read(bad).is_err(), "{bad} passed the read guard");
+        }
+        // A trailing semicolon is fine and is dropped before the query is wrapped.
+        assert_eq!(without_semicolon("SELECT 1 ;  "), "SELECT 1");
+        assert_eq!(without_semicolon("SELECT ';'"), "SELECT ';'");
+    }
+
+    /// Runs only when UNTL_TEST_PG names a live database (see below): a read
+    /// with a trailing semicolon works, and an answer over the byte cap is
+    /// refused by the database before it is sent.
+    #[tokio::test]
+    async fn a_live_postgres_takes_a_semicolon_and_caps_the_answer() {
+        let Ok(url) = std::env::var("UNTL_TEST_PG") else {
+            return;
+        };
+        let cfg = pg(&url);
+        let rows = pg_rows(&cfg, "SELECT 1 AS one;", &[]).await.unwrap();
+        assert_eq!(rows[0]["one"], json!(1));
+        let err = pg_rows(&cfg, "SELECT repeat('x', 10000) AS big FROM generate_series(1, 150)", &[]).await.unwrap_err();
+        assert!(err.message().contains("larger than"), "{}", err.message());
+        let err = pg_rows(&cfg, "SELECT 1/0 AS boom", &[]).await.unwrap_err();
+        assert_eq!(err.message(), "The query failed: division by zero");
     }
 
     /// Runs only when UNTL_TEST_PG names a live database, such as the throwaway

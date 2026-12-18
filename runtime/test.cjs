@@ -1171,3 +1171,19 @@ test('connector tools: fixed SQL and JQL, literal feed values, read and write ki
   assert.throws(() => live.validateActions([{ name: 'x', label: 'X', tool: 'postgres.read', with: { sql: '=SELECT 1' } }], parsed));
   assert.throws(() => live.validateActions([{ name: 'x', label: 'X', tool: 'http.send', with: { endpoint: 'flag' } }], parsed));
 });
+
+test('database, API and Jira actions never run by themselves', () => {
+  const live = require('./live');
+  const steps = live.validateSteps([{ name: 'note', label: 'Note', kind: 'record', auto: false, instruction: 'Read it.',
+    input: ['customer', 'issue'], output: { summary: 'text' } }]);
+  for (const [tool, with_] of [
+    ['postgres.write', { sql: '=DELETE FROM t WHERE id = $1', arg1: 'customer' }],
+    ['http.send', { endpoint: '=flag', arg1: 'customer' }],
+    ['jira.create', { project: '=SUP', summary: 'note.summary', description: 'note.summary' }],
+    ['jira.comment', { issue: 'issue', body: 'note.summary' }],
+    ['jira.transition', { issue: 'issue', transition: '=Done' }],
+  ]) {
+    assert.throws(() => live.validateActions([{ name: 'w', label: 'W', tool, with: with_, mode: 'auto' }], steps),
+      /always wait for the owner's confirm/, tool);
+  }
+});

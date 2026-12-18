@@ -6,7 +6,7 @@ import type { FrameHands, RecordDone } from "./liveRecords";
 import type { LiveRecord, StepDef } from "./liveTypes";
 
 type Described =
-  | { ok: true; label: string; tool: string; where: string; verdict?: string | null; body: string }
+  | { ok: true; label: string; tool: string; where: string; verdict?: string | null; body: string; check?: string }
   | { ok: false; error: string };
 
 const VERDICT: Record<string, string> = {
@@ -359,7 +359,9 @@ export function previewHands(file: AppFile, onConnected?: () => void): FrameHand
       };
       const d = await api<Described>("/api/hands/preview/act", { ...body, dry: true });
       if (!(await confirmPost(d))) return cancelled();
-      const reply = await api<{ done: RecordDone }>("/api/hands/preview/act", body);
+      // The fingerprint of what the owner saw: the server refuses if it changed.
+      const check = d.ok ? d.check : undefined;
+      const reply = await api<{ done: RecordDone }>("/api/hands/preview/act", { ...body, check });
       return reply.done;
     },
   };
@@ -379,7 +381,8 @@ export function liveHands(appId: string, owner: boolean, onConnected?: () => voi
     act: async (action, record) => {
       const d = await api<Described>(`/api/apps/${appId}/act`, { action, id: record.id, dry: true });
       if (!(await confirmPost(d))) return cancelled();
-      const reply = await api<{ record: LiveRecord }>(`/api/apps/${appId}/act`, { action, id: record.id });
+      const check = d.ok ? d.check : undefined;
+      const reply = await api<{ record: LiveRecord }>(`/api/apps/${appId}/act`, { action, id: record.id, check });
       return reply.record?.done?.[action] || { status: "failed", error: "No result came back." };
     },
   };

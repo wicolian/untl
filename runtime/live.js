@@ -130,6 +130,8 @@ function validateSteps(value) {
 
 // Tools an app may use. Same table and rules as src/tools.rs.
 const ARGS = ['arg1', 'arg2', 'arg3', 'arg4'];
+// Writes to the company's own systems never run by themselves.
+const CONNECTOR_WRITES = ['postgres.write', 'http.send', 'jira.create', 'jira.comment', 'jira.transition'];
 const TOOLS = {
   'github.pulls': { kind: 'feed', params: [], gives: ['number', 'title', 'author', 'url', 'branch', 'draft', 'updated_at',
     'head_sha', 'additions', 'deletions', 'changed_files', 'labels', 'review_requested', 'mentioned'] },
@@ -266,6 +268,8 @@ function validateActions(value, steps) {
     if (typeof item.label !== 'string' || !item.label.trim() || [...item.label.trim()].length > 40) throw fail(400, 'An action label must be 1 to 40 characters.');
     if (TOOLS[item.tool]?.kind !== 'write') throw fail(400, 'An action tool must be github.review, github.comment, slack.post, postgres.write, http.send, jira.create, jira.comment or jira.transition.');
     if (item.mode !== undefined && item.mode !== 'ask' && item.mode !== 'auto') throw fail(400, 'An action mode must be ask or auto.');
+    if (item.mode === 'auto' && CONNECTOR_WRITES.includes(item.tool))
+      throw fail(400, "Database, API and Jira actions always wait for the owner's confirm. Use mode ask.");
     out.push({ name: item.name, label: item.label.trim(), tool: item.tool,
       with: validateWith(item.with, item.tool, steps), mode: item.mode || 'ask' });
   }

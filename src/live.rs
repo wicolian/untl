@@ -642,17 +642,23 @@ struct Claimed {
 }
 
 enum Target {
-    Token(String),
+    /// A share link, with the caller's headers: only the app's owner may run
+    /// a step that reads the company's own systems from here.
+    Token(String, HeaderMap),
     App(String),
 }
 
 async fn run_step(
     State(db): State<Database>,
     Path(token): Path<String>,
+    h: HeaderMap,
     Json(body): Json<StepBody>,
 ) -> Outcome<Json<Value>> {
-    run_step_inner(db, Target::Token(token), body).await
+    run_step_inner(db, Target::Token(token, h), body).await
 }
+
+pub const GUEST_CONNECTOR_STEP: &str =
+    "This step reads the app owner's own database or API, so only the owner can run it.";
 
 async fn run_step_inner(db: Database, target: Target, body: StepBody) -> Outcome<Json<Value>> {
     let name = body.step.clone();
@@ -663,7 +669,7 @@ async fn run_step_inner(db: Database, target: Target, body: StepBody) -> Outcome
         .transact(move |conn, now| {
             let record_id = record_id_for_claim;
             let app = match &target {
-                Target::Token(token) => active_app(conn, token, now)?,
+                Target::Token(token, _) => active_app(conn, token, now)?,
                 Target::App(id) => active_app_by_id(conn, id, now)?,
             };
             let row = live_row(conn, &app, false)?;
@@ -673,6 +679,15 @@ async fn run_step_inner(db: Database, target: Target, body: StepBody) -> Outcome
                 .find(|s| s.name == name)
                 .cloned()
                 .ok_or_else(|| Error::bad("This step is not in the app."))?;
+            // A guest cannot choose what the owner's database or API is asked:
+            // a step with a connector read runs only for the owner, a feed or
+            // an automatic run on the server. Refused before any AI budget.
+            if let Target::Token(_, h) = &target
+                && step.uses.iter().any(|u| crate::tools::connector_read(&u.tool))
+                && !crate::hands::is_owner(conn, &app, h)?
+            {
+                return Err(Error::forbidden(GUEST_CONNECTOR_STEP));
+            }
             rate(conn, &app, "steps", STEP_RATE, now, "Too many AI step calls. Wait a few seconds and try again.")?;
             if row.used >= row.ai_limit {
                 return Err(Error::limit("This app has reached its AI step limit.", "live_ai_limit"));

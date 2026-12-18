@@ -191,6 +191,12 @@ fn app_tools(conn: &Connection, app: &str, steps: &[Step]) -> Outcome<AppTools> 
     })
 }
 
+/// True when the signed-in caller owns this app.
+pub fn is_owner(conn: &Connection, app: &str, h: &HeaderMap) -> Outcome<bool> {
+    let Ok(user) = owner(conn, h) else { return Ok(false) };
+    Ok(app_owner(conn, app)? == Some(user))
+}
+
 fn app_owner(conn: &Connection, app: &str) -> Outcome<Option<i64>> {
     Ok(conn
         .query_row("SELECT owner FROM custom_apps WHERE id=?1", [app], |r| r.get(0))
@@ -227,6 +233,11 @@ pub struct Ctx {
     conns: Conns,
     /// True when this step runs for a hosted app without the workspace database.
     hosted: bool,
+    /// The workspace owner, for the limit on concurrent connector calls.
+    owner: i64,
+    /// False when a failure lands in a record guests can read: connector
+    /// errors are then one plain sentence without detail.
+    detail: bool,
 }
 
 fn load_ctx(conn: &Connection, owner: i64, scope: &str, lists: &[String]) -> Outcome<Ctx> {
@@ -253,6 +264,8 @@ fn load_ctx(conn: &Connection, owner: i64, scope: &str, lists: &[String]) -> Out
         login: link.map(|l| l.1).unwrap_or_default(),
         conns: Conns::load(conn, owner)?,
         hosted: hosted(conn, scope)?,
+        owner,
+        detail: true,
     })
 }
 
@@ -332,6 +345,16 @@ fn conn_err(e: CError) -> GhError {
     }
 }
 
+/// A connector read's failure: the full sentence for the owner, one plain
+/// sentence where guests can read it.
+fn read_error(ctx: &Ctx, name: &str, e: CError) -> String {
+    if ctx.detail {
+        e.message()
+    } else {
+        format!("This step could not read {name}. The app's owner can run the step in the editor to see why.")
+    }
+}
+
 /// arg1 to arg4 in order, from a step's or action's resolved values.
 fn args_of(values: &BTreeMap<String, Value>) -> Vec<Value> {
     ["arg1", "arg2", "arg3", "arg4"].iter().filter_map(|k| values.get(*k).cloned()).collect()
@@ -395,14 +418,16 @@ pub async fn gather(ctx: &Ctx, step: &Step, fields: &Value, ai: &Value) -> Resul
                 let pg = ctx.conns.pg.as_ref().ok_or_else(|| conn_error(ctx, "postgres"))?;
                 let sql = arg("sql").as_str().unwrap_or("").to_string();
                 let args = ["arg1", "arg2", "arg3", "arg4"].iter().filter_map(|k| use_.with.get(*k).map(|s| source_value(s, fields, ai))).collect::<Vec<_>>();
-                let text = connectors::pg_text(pg, &sql, &args).await.map_err(|e| e.message())?;
+                let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
+                let text = connectors::pg_text(pg, &sql, &args).await.map_err(|e| read_error(ctx, "Postgres", e))?;
                 out.push_str(&steps::tool_block("postgres.read", &text));
             }
             "http.read" => {
                 let http = ctx.conns.http.as_ref().ok_or_else(|| conn_error(ctx, "http"))?;
                 let endpoint = arg("endpoint").as_str().unwrap_or("").to_string();
                 let args = ["arg1", "arg2", "arg3", "arg4"].iter().filter_map(|k| use_.with.get(*k).map(|s| source_value(s, fields, ai))).collect::<Vec<_>>();
-                let text = connectors::http_read(http, &endpoint, &args).await.map_err(|e| e.message())?;
+                let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
+                let text = connectors::http_read(http, &endpoint, &args).await.map_err(|e| read_error(ctx, "the HTTP API", e))?;
                 out.push_str(&steps::tool_block("http.read", &text));
             }
             _ => return Err("This step uses a tool this server does not have.".into()),
@@ -419,7 +444,10 @@ pub fn ctx_for_app(conn: &Connection, app: &str, step: &Step) -> Outcome<Option<
     let Some(owner) = app_owner(conn, app)? else {
         return Ok(None);
     };
-    load_ctx(conn, owner, app, &list_names(step)).map(Some)
+    let mut ctx = load_ctx(conn, owner, app, &list_names(step))?;
+    // A live app's step result is stored on a record anyone with the link sees.
+    ctx.detail = false;
+    Ok(Some(ctx))
 }
 
 pub fn ctx_for_draft(conn: &Connection, owner: i64, step: &Step) -> Outcome<Ctx> {
@@ -464,6 +492,8 @@ pub fn ctx_from_hosted(v: &Value) -> Ctx {
         login: String::new(),
         conns: Conns::default(),
         hosted: true,
+        owner: 0,
+        detail: false,
     }
 }
 
@@ -557,14 +587,17 @@ async fn feed_rows(ctx: &Ctx, feed: &Feed, known: &HashMap<i64, (String, Value)>
         }
         "postgres.query" => {
             let pg = ctx.conns.pg.as_ref().ok_or_else(|| conn_error(ctx, "postgres"))?;
+            let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
             connectors::pg_rows(pg, &literal("sql")?, &args).await.map_err(|e| e.message())
         }
         "http.fetch" => {
             let http = ctx.conns.http.as_ref().ok_or_else(|| conn_error(ctx, "http"))?;
+            let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
             connectors::http_rows(http, &literal("endpoint")?, &args).await.map_err(|e| e.message())
         }
         "jira.issues" => {
             let jira = ctx.conns.jira.as_ref().ok_or_else(|| conn_error(ctx, "jira"))?;
+            let _slot = connectors::permit(ctx.owner).await.map_err(|e| e.message())?;
             connectors::jira_issues(jira, &literal("jql")?).await.map_err(|e| e.message())
         }
         _ => Err("This feed uses a tool this server does not have.".into()),
@@ -794,7 +827,7 @@ pub async fn run_auto(db: &Database, app: &str, records: &[String]) {
             let _ = crate::live::run_step_for_app(db, app, step, id).await;
         }
         for action in &auto_actions {
-            let _ = act(db, app, action, id, None).await;
+            let _ = act(db, app, action, id, None, None).await;
         }
     }
 }
@@ -828,7 +861,7 @@ pub async fn task() -> Result<(), Box<dyn std::error::Error>> {
             let (Some(app), Some(action), Some(record)) = (item["app"].as_str(), item["action"].as_str(), item["record"].as_str()) else {
                 continue;
             };
-            let outcome = act(&db, app, action, record, None).await;
+            let outcome = act(&db, app, action, record, None, None).await;
             done.push(json!({"app": app, "action": action, "record": record, "ok": outcome.is_ok()}));
         }
         println!("{}", json!({"done": done}));
@@ -979,12 +1012,41 @@ fn resolve(action: &Action, fields: &Value, ai: &Value) -> Result<Resolved, Stri
     Ok(Resolved { tool: action.tool.clone(), number, verdict, body: body.chars().take(60_000).collect(), head, values })
 }
 
+/// A short fingerprint of exactly what an action sends: its tool, its text
+/// and every resolved value. The dry run gives it to the confirm panel; a
+/// confirm that carries it runs only when nothing changed since.
+fn check_of(r: &Resolved) -> String {
+    use sha2::{Digest, Sha256};
+    let text = json!({"tool": r.tool, "body": r.body, "values": r.values, "head": r.head, "number": r.number, "verdict": r.verdict}).to_string();
+    Sha256::digest(text.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The "head" part of an action's write key. A database, API or Jira write
+/// has no pull request head, so it is keyed on what it sends: the same values
+/// run once, and new values on the same record can run again.
+fn write_head(r: &Resolved) -> String {
+    if tools::connector_write(&r.tool) {
+        format!("v:{}", check_of(r))
+    } else if r.head.is_empty() {
+        "-".to_string()
+    } else {
+        r.head.clone()
+    }
+}
+
+const CHANGED: &str = "What this action sends changed after you looked. Look at it again before confirming.";
+
 fn footer(body: &str) -> String {
     format!("{body}\n\n<sub>Posted by an Untl app.</sub>")
 }
 
 async fn perform(ctx: &Ctx, r: &Resolved) -> Result<String, GhError> {
     let args = args_of(&r.values);
+    let _slot = if tools::connector_write(&r.tool) {
+        Some(connectors::permit(ctx.owner).await.map_err(conn_err)?)
+    } else {
+        None
+    };
     match r.tool.as_str() {
         "github.review" | "github.comment" => {
             let (access, repo) = github_for(ctx, true).await.map_err(GhError::Refused)?;
@@ -1027,7 +1089,7 @@ async fn perform(ctx: &Ctx, r: &Resolved) -> Result<String, GhError> {
 
 /// Run one action on one live record. `user` is Some for an owner click,
 /// None for an auto action the owner set. Guests never reach this.
-pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Option<i64>) -> Outcome<Value> {
+pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Option<i64>, check: Option<&str>) -> Outcome<Value> {
     let app_id = app.to_string();
     let name_ = name.to_string();
     let (action, ctx, remote) = db
@@ -1049,12 +1111,18 @@ pub async fn act(db: &Database, app: &str, name: &str, record: &str, user: Optio
             if user.is_none() && !(action.auto && load_binding(conn, owner_id, &app)?.auto.contains(&action.name)) {
                 return Err(Error::bad("Only the owner can run this action."));
             }
+            if user.is_none() && tools::connector_write(&action.tool) {
+                return Err(Error::bad(tools::CONNECTOR_AUTO));
+            }
             Ok((action, load_ctx(conn, owner_id, &app, &[])?, hosted(conn, &app)?))
         })
         .await?;
     let (fields, ai, _) = record_now(db, app, record, remote).await?;
     let resolved = resolve(&action, &fields, &ai).map_err(Error::bad_text)?;
-    let key_head = if resolved.head.is_empty() { "-".to_string() } else { resolved.head.clone() };
+    if check.is_some_and(|c| c != check_of(&resolved)) {
+        return Err(Error::conflict(CHANGED));
+    }
+    let key_head = write_head(&resolved);
     let write_key = format!("{name}:{record}:{key_head}");
     // The key is stored before the call, so a second click cannot post twice.
     if remote {
@@ -1130,6 +1198,10 @@ struct ActBody {
     /// Only say what would be posted and where; post nothing.
     #[serde(default)]
     dry: bool,
+    /// The fingerprint the dry run gave. When sent, the action runs only if
+    /// the record still resolves to exactly the values the owner saw.
+    #[serde(default)]
+    check: Option<String>,
 }
 
 async fn act_route(State(db): State<Database>, h: HeaderMap, Path(app): Path<String>, Json(body): Json<ActBody>) -> Outcome<Json<Value>> {
@@ -1154,7 +1226,7 @@ async fn act_route(State(db): State<Database>, h: HeaderMap, Path(app): Path<Str
         let (fields, ai, _) = record_now(&db, &app, &body.id, remote).await?;
         return Ok(Json(describe(&found, &fields, &ai, &binding, &conns)));
     }
-    act(&db, &app, &body.action, &body.id, Some(user)).await.map(Json)
+    act(&db, &app, &body.action, &body.id, Some(user), body.check.as_deref()).await.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -1168,6 +1240,8 @@ struct PreviewAct {
     ai: Value,
     #[serde(default)]
     dry: bool,
+    #[serde(default)]
+    check: Option<String>,
 }
 
 /// An action from the draft preview: real, owner only, once per pull request version.
@@ -1188,8 +1262,11 @@ async fn preview_act(State(db): State<Database>, h: HeaderMap, Json(body): Json<
             .await;
     }
     let resolved = resolve(&action, &body.fields, &body.ai).map_err(Error::bad_text)?;
+    if body.check.as_deref().is_some_and(|c| c != check_of(&resolved)) {
+        return Err(Error::conflict(CHANGED));
+    }
     let number = resolved.number.unwrap_or(0);
-    let head = if resolved.head.is_empty() { "-".to_string() } else { resolved.head.clone() };
+    let head = write_head(&resolved);
     let name = action.name.clone();
     let (ctx, scope) = db
         .transact(move |conn, now| {
@@ -1217,7 +1294,7 @@ async fn preview_act(State(db): State<Database>, h: HeaderMap, Json(body): Json<
         .await?;
     let outcome = perform(&ctx, &resolved).await;
     let name = action.name.clone();
-    let head = if resolved.head.is_empty() { "-".to_string() } else { resolved.head.clone() };
+    let head = write_head(&resolved);
     db.transact(move |conn, now| {
         let (status, entry) = match &outcome {
             Ok(url) => ("done", json!({"status": "done", "at": now, "url": url})),
@@ -1240,7 +1317,7 @@ pub fn describe(action: &Action, fields: &Value, ai: &Value, binding: &Binding, 
         Ok(r) => match action_preview(&r, binding, conns) {
             Ok((where_, body)) => json!({
                 "ok": true, "label": action.label, "tool": r.tool,
-                "where": where_, "verdict": r.verdict, "body": body,
+                "where": where_, "verdict": r.verdict, "body": body, "check": check_of(&r),
             }),
             Err(e) => json!({"ok": false, "error": e}),
         },
@@ -1565,9 +1642,11 @@ pub fn page_connections(conn: &Connection, app: &str) -> Outcome<Value> {
         "slack": {"status": "missing", "label": ""},
         "notes": {"status": if notes_of(conn, owner)?.trim().is_empty() { "missing" } else { "connected" }, "label": "Company notes"},
     });
+    // Anyone with the link reads this: connected or missing only, never the
+    // database host, API address or Jira site.
     let conns = connectors::status(conn, owner)?;
     for key in ["postgres", "http", "jira"] {
-        out[key] = conns[key].clone();
+        out[key] = json!({"status": conns[key]["status"].clone(), "label": ""});
     }
     Ok(out)
 }
@@ -1650,6 +1729,8 @@ async fn put_postgres(State(db): State<Database>, h: HeaderMap, Json(body): Json
             .await;
     }
     let config = connectors::parse_pg(&body)?;
+    connectors::ready()?;
+    let _slot = connectors::permit(user).await.map_err(|e| Error::bad_text(e.message()))?;
     let schema = connectors::check_pg(&config).await?;
     let (body_value, meta) = (connectors::pg_body(&config), connectors::pg_meta(&config, schema));
     let tables = meta["schema"].as_array().map(Vec::len).unwrap_or(0);
@@ -1678,6 +1759,7 @@ async fn put_http(State(db): State<Database>, h: HeaderMap, Json(body): Json<Val
             .await;
     }
     let config = connectors::parse_http(&body)?;
+    connectors::ready()?;
     let (body_value, meta) = (connectors::http_body(&config), connectors::http_meta(&config));
     let label = meta["label"].clone();
     db.transact(move |conn, now| connectors::save(conn, user, "http", &body_value, &meta, now)).await?;
@@ -1692,6 +1774,8 @@ async fn put_jira(State(db): State<Database>, h: HeaderMap, Json(body): Json<Val
             .await;
     }
     let config = connectors::parse_jira(&body)?;
+    connectors::ready()?;
+    let _slot = connectors::permit(user).await.map_err(|e| Error::bad_text(e.message()))?;
     connectors::check_jira(&config).await?;
     let (body_value, meta) = (connectors::jira_body(&config), connectors::jira_meta(&config));
     let label = meta["label"].clone();

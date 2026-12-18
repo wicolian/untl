@@ -353,7 +353,7 @@ async fn connector_secrets_stay_on_the_server_and_only_the_owner_writes() {
     // The builder sees table and column names and declared endpoints, never secrets.
     let brief = f
         .db
-        .transact(move |conn, _| Ok(crate::connectors::builder_text(conn, owner_id)?))
+        .transact(move |conn, _| crate::connectors::builder_text(conn, owner_id))
         .await
         .unwrap();
     assert!(brief.contains("public.customers (id, name)"), "{brief}");
@@ -408,4 +408,121 @@ async fn connector_secrets_stay_on_the_server_and_only_the_owner_writes() {
     // A second click does not send it twice.
     let (code, _) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act.clone()).await;
     assert_eq!(code, 409);
+}
+
+#[tokio::test]
+async fn guests_cannot_steer_connector_reads_and_a_confirm_holds_the_values_seen() {
+    let _lock = crate::live_tests::MODEL_LOCK.lock().await;
+    let reads = Arc::new(AtomicUsize::new(0));
+    let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (r, s) = (reads.clone(), sent.clone());
+    let api = Router::new()
+        .route(
+            "/v1/orders/{customer}",
+            get(move |axum::extract::Path(customer): axum::extract::Path<String>| {
+                let r = r.clone();
+                async move {
+                    r.fetch_add(1, Ordering::SeqCst);
+                    Json(json!([{"id": 1, "customer": customer}]))
+                }
+            }),
+        )
+        .route(
+            "/v1/flag/{customer}",
+            post(move |axum::extract::Path(customer): axum::extract::Path<String>| {
+                let s = s.clone();
+                async move {
+                    s.lock().unwrap().push(customer);
+                    Json(json!({"ok": true}))
+                }
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    steps::set_test_key(Some("synthetic"));
+    steps::set_test_endpoint(Some(&fake_model().await));
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    let (code, saved) = call(
+        &f.app,
+        &owner,
+        "/api/connections/http",
+        json!({
+            "url": url, "header": "X-Api-Key", "secret": "SECRET-API-KEY", "internal": true,
+            "endpoints": [
+                {"name": "orders", "method": "GET", "path": "/v1/orders/{customer}", "params": ["customer"]},
+                {"name": "flag", "method": "POST", "path": "/v1/flag/{customer}", "params": ["customer", "note"]}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(code, 200, "{saved}");
+    let settings = json!({
+        "untl": 1, "title": "Accounts",
+        "steps": [{"name":"look","label":"Look","kind":"record","auto":false,
+            "use":[{"tool":"http.read","with":{"endpoint":"=orders","arg1":"customer"}}],
+            "instruction":"Summarize the orders.","input":["customer"],"output":{"summary":"text"}}],
+        "actions": [{"name":"flag","label":"Flag customer","tool":"http.send",
+            "with":{"endpoint":"=flag","arg1":"customer","arg2":"=call them"},"mode":"ask"}]
+    });
+    let file = format!(
+        "<!doctype html><html><head><script type=\"application/json\" id=\"untl-app\">\n{}\n</script><title>Accounts</title></head><body><script>untl.records</script></body></html>",
+        serde_json::to_string_pretty(&settings).unwrap()
+    );
+    let (code, app) = call(&f.app, &owner, "/api/apps", json!({"title":"Accounts","html":file,"file":file,"selection":[],"deadline":now()+600_000})).await;
+    assert_eq!(code, 200, "{app}");
+    let id = app["id"].as_str().unwrap().to_string();
+    let token = app["token"].as_str().unwrap().to_string();
+    let (code, added) = call(&f.app, "", &format!("/api/share/{token}/records"), json!({"fields": {"customer": "acme"}})).await;
+    assert_eq!(code, 200, "{added}");
+    let rid = added["record"]["id"].as_str().unwrap().to_string();
+
+    // A guest cannot run a step that asks the owner's API: refused before any call.
+    let (code, out) = call(&f.app, "", &format!("/api/steps/{token}"), json!({"step": "look", "id": rid})).await;
+    assert_eq!(code, 403, "{out}");
+    assert_eq!(out["error"], json!(crate::live::GUEST_CONNECTOR_STEP));
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    // The owner runs it from the same link.
+    let (code, out) = call(&f.app, &owner, &format!("/api/steps/{token}"), json!({"step": "look", "id": rid})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    // Guests see that the API is connected, never where it is.
+    let (_, poll) = call(&f.app, "", &format!("/api/share/{token}/records"), Value::Null).await;
+    assert_eq!(poll["connections"]["http"], json!({"status": "connected", "label": ""}), "{poll}");
+    assert!(!poll.to_string().contains("127.0.0.1"), "{poll}");
+
+    // The owner looks at the action, then a guest changes the record: the
+    // confirm for what the owner saw does not send the new values.
+    let act = |extra: Value| {
+        let mut body = json!({"action": "flag", "id": rid});
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        body
+    };
+    let (code, seen) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act(json!({"dry": true}))).await;
+    assert_eq!(code, 200, "{seen}");
+    let check_acme = seen["check"].as_str().unwrap().to_string();
+    let (code, _) = call(&f.app, "", &format!("/api/share/{token}/records/{rid}"), json!({"fields": {"customer": "globex"}})).await;
+    assert_eq!(code, 200);
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act(json!({"check": check_acme}))).await;
+    assert_eq!(code, 409, "{out}");
+    assert!(sent.lock().unwrap().is_empty());
+    // Looked at again, it sends; the same values do not send twice.
+    let (_, seen) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act(json!({"dry": true}))).await;
+    let check_globex = seen["check"].as_str().unwrap().to_string();
+    assert_ne!(check_globex, check_acme);
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act(json!({"check": check_globex}))).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["record"]["done"]["flag"]["status"], json!("done"));
+    let (code, _) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act(json!({"check": check_globex}))).await;
+    assert_eq!(code, 409);
+    // New values on the same record are a new write, not "already ran".
+    let (code, _) = call(&f.app, "", &format!("/api/share/{token}/records/{rid}"), json!({"fields": {"customer": "initech"}})).await;
+    assert_eq!(code, 200);
+    let (_, seen) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act(json!({"dry": true}))).await;
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act(json!({"check": seen["check"].clone()}))).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(sent.lock().unwrap().as_slice(), &["globex".to_string(), "initech".to_string()]);
 }

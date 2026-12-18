@@ -488,6 +488,7 @@ pub fn parse_actions(value: Option<&Value>, steps: &[crate::steps::Step]) -> Out
         let with = parse_with(obj.get("with"), tool, &outputs)?;
         let auto = match obj.get("mode").map(|m| m.as_str()) {
             None | Some(Some("ask")) => false,
+            Some(Some("auto")) if connector_write(tool.name) => return Err(bad(CONNECTOR_AUTO)),
             Some(Some("auto")) => true,
             _ => return Err(bad("An action mode must be ask or auto.")),
         };
@@ -495,6 +496,20 @@ pub fn parse_actions(value: Option<&Value>, steps: &[crate::steps::Step]) -> Out
     }
     Ok(out)
 }
+
+/// Writes to the company's own database, API or Jira. They always wait for
+/// the owner's confirm: never mode auto.
+pub fn connector_write(tool: &str) -> bool {
+    matches!(tool, "postgres.write" | "http.send" | "jira.create" | "jira.comment" | "jira.transition")
+}
+
+/// Reads of the company's own systems in a step. Only the app's owner (or the
+/// server itself) runs them; a guest's step that uses one is refused.
+pub fn connector_read(tool: &str) -> bool {
+    matches!(tool, "postgres.read" | "http.read") || (tool.starts_with("jira.") && self::tool(tool).is_some_and(|t| t.kind == Kind::Read))
+}
+
+pub const CONNECTOR_AUTO: &str = "Database, API and Jira actions always wait for the owner's confirm. Use mode ask.";
 
 pub fn feeds_to_value(feeds: &[Feed]) -> Value {
     Value::Array(feeds.iter().map(Feed::to_value).collect())
@@ -635,5 +650,24 @@ mod tests {
         assert!(parse_feeds(Some(&jira_feed)).is_ok());
         let jql_from_field = json!([{"name":"sup","label":"Support","tool":"jira.issues","with":{"jql":"query"}}]);
         assert!(parse_feeds(Some(&jql_from_field)).is_err());
+    }
+
+    #[test]
+    fn database_api_and_jira_writes_never_run_by_themselves() {
+        let steps = crate::steps::parse_optional(Some(&json!([{
+            "name": "note", "label": "Note", "kind": "record", "auto": false,
+            "instruction": "Read it.", "input": ["customer", "issue"], "output": {"summary": "text"}
+        }]))).unwrap();
+        for (tool, with) in [
+            ("postgres.write", json!({"sql": "=DELETE FROM t WHERE id = $1", "arg1": "customer"})),
+            ("http.send", json!({"endpoint": "=flag", "arg1": "customer"})),
+            ("jira.create", json!({"project": "=SUP", "summary": "note.summary", "description": "note.summary"})),
+            ("jira.comment", json!({"issue": "issue", "body": "note.summary"})),
+            ("jira.transition", json!({"issue": "issue", "transition": "=Done"})),
+        ] {
+            let action = json!([{"name": "w", "label": "W", "tool": tool, "with": with, "mode": "auto"}]);
+            let err = parse_actions(Some(&action), &steps).unwrap_err();
+            assert_eq!(err.message(), CONNECTOR_AUTO, "{tool}");
+        }
     }
 }
