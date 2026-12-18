@@ -37,20 +37,25 @@ The operator needs permission to invoke only `untl-runtime-v1` in us-east-1. Sta
 
 ### Other projects in the same account
 
-The hosted operator creates and deletes API Gateway custom domains and ACM certificates for owners' own subdomains. It may delete only what carries its `untl:site` tag. Because tagging at create time cannot be limited to new resources, list every other project's custom domain names and certificate ARNs in this account. The role policy then denies any change, tag, untag or delete on them, whatever tag they get.
+The hosted operator creates and deletes API Gateway custom domains and ACM certificates for owners' own subdomains. It may delete only what carries its `untl:site` tag. Both variables below are required and may not be empty, so every plan names what the role must never touch. The role policy denies any change, tag, untag or delete on them, whatever tag they get.
 
 | Variable | Type | Denied actions |
 | --- | --- | --- |
-| `protected_domain_names` | list of domain names | `apigateway:POST`, `PUT`, `PATCH`, `DELETE` on the domain, its paths (API mappings) and its tags path |
-| `protected_certificate_arns` | list of certificate ARNs | `acm:AddTagsToCertificate`, `acm:DeleteCertificate`, `acm:RemoveTagsFromCertificate` |
+| `protected_domain_names` | list of exact domain names | `apigateway:POST`, `PUT`, `PATCH`, `DELETE` on the domain, its paths (API mappings) and its tags path |
+| `protected_certificate_arns` | list of us-east-1 certificate ARNs | `acm:AddTagsToCertificate`, `acm:DeleteCertificate`, `acm:RemoveTagsFromCertificate` |
 
-Both default to empty, and an empty list adds no statement. Untl's own names (`untl.fyi` and its subdomains) and the guest certificates are always denied. Keep the values in a tfvars file in the state directory, never in the repository, and pass it to every plan:
+Untl's own names (`untl.fyi` and its subdomains) and the guest certificates are always denied as well. If the account holds no other project, list Untl's own app domain and certificate. Keep the values in a tfvars file in the state directory, never in the repository, and pass it to every plan:
 
 ```sh
 terraform -chdir=infra plan -var-file="$state_dir/protected.tfvars" -out="$state_dir/runtime.tfplan"
 ```
 
 The file sets `protected_domain_names = ["<domain>", ...]` and `protected_certificate_arns = ["<certificate ARN>", ...]`.
+
+**Residual risk.** A domain or certificate in this account that is not on these lists is protected by the operator code only, not by IAM:
+
+- ACM authorizes the tags on `RequestCertificate` as `acm:AddTagsToCertificate`, and IAM cannot limit that action to new certificates. So the role could, in principle, tag another unlisted certificate `untl:site` and then delete it. ACM refuses to delete a certificate that a load balancer, CloudFront or API Gateway still uses, so the exposure is an unlisted certificate that nothing uses. The operator code never calls `AddTagsToCertificate` by itself, and only deletes the certificate ARN it stored for a host it set up.
+- API Gateway: tagging an existing domain (`TagResource`) also needs `apigateway:PATCH`, which the role never has, so it cannot tag and then delete an unlisted domain. Creating a domain needs `POST` and `PUT` with the `untl:site` tag.
 
 ## Build sandbox
 

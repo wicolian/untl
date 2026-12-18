@@ -3,16 +3,24 @@ variable "operator_archive" {
   description = "Path to the packaged hosted operator. This bundle has no license or private signing material."
 }
 
+# Required, never empty: every deploy has to name what the operator must not
+# touch. Anything not listed is protected by the operator code only.
 variable "protected_domain_names" {
   type        = list(string)
-  default     = []
   description = "API Gateway custom domain names in this account that the hosted operator must never change, tag or delete. Set them in a local tfvars file outside the repository."
+  validation {
+    condition     = length(var.protected_domain_names) > 0 && alltrue([for name in var.protected_domain_names : can(regex("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$", name))])
+    error_message = "List at least one exact lowercase domain name (no wildcards) for protected_domain_names."
+  }
 }
 
 variable "protected_certificate_arns" {
   type        = list(string)
-  default     = []
   description = "ACM certificate ARNs in this account that the hosted operator must never tag, untag or delete. Set them in a local tfvars file outside the repository."
+  validation {
+    condition     = length(var.protected_certificate_arns) > 0 && alltrue([for arn in var.protected_certificate_arns : can(regex("^arn:aws:acm:us-east-1:[0-9]{12}:certificate/[0-9a-f-]+$", arn))])
+    error_message = "List at least one us-east-1 ACM certificate ARN for protected_certificate_arns."
+  }
 }
 
 locals {
@@ -78,9 +86,16 @@ resource "aws_iam_role_policy" "studio" {
       # An owner's own subdomain: one DNS-validated certificate per host.
       # Everything this flow creates carries the tag untl:site=<host>, and it
       # may delete only what carries that tag. RequestCertificate has no
-      # resource-level permission; tagging at request time is authorized as
-      # AddTagsToCertificate, so that action is allowed with the same tag only.
-      { Action = ["acm:RequestCertificate", "acm:AddTagsToCertificate"], Effect = "Allow", Resource = "*", Condition = {
+      # resource-level permission; ACM authorizes the tags on a request as
+      # AddTagsToCertificate too, so that action is allowed with the same tag
+      # only, on certificates in this account and region. IAM cannot limit it
+      # to new certificates: see "Residual risk" in infra/README.md.
+      { Action = ["acm:RequestCertificate"], Effect = "Allow", Resource = "*", Condition = {
+        Null                        = { "aws:RequestTag/untl:site" = "false" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["untl:site"] }
+        StringEquals                = { "acm:ValidationMethod" = "DNS" }
+      } },
+      { Action = ["acm:AddTagsToCertificate"], Effect = "Allow", Resource = "arn:aws:acm:us-east-1:${var.account}:certificate/*", Condition = {
         Null                        = { "aws:RequestTag/untl:site" = "false" }
         "ForAllValues:StringEquals" = { "aws:TagKeys" = ["untl:site"] }
       } },
@@ -91,13 +106,16 @@ resource "aws_iam_role_policy" "studio" {
       # The host's API Gateway custom domain and its mapping onto this API.
       # API Gateway v2 uses the apigateway HTTP-verb actions on path ARNs. An
       # API mapping inherits its domain's tags for these conditions.
+      # CreateDomainName is authorized as POST and PUT (PUT covers its tags).
+      # Tagging an existing domain (TagResource) also needs PATCH, which this
+      # role never has, so it cannot tag and then delete another domain.
       { Action = ["apigateway:GET"], Effect = "Allow", Resource = [
         "arn:aws:apigateway:us-east-1::/domainnames",
         "arn:aws:apigateway:us-east-1::/domainnames/*",
         "arn:aws:apigateway:us-east-1::/domainnames/*/apimappings",
         "arn:aws:apigateway:us-east-1::/domainnames/*/apimappings/*",
       ] },
-      { Action = ["apigateway:POST"], Effect = "Allow", Resource = [
+      { Action = ["apigateway:POST", "apigateway:PUT"], Effect = "Allow", Resource = [
         "arn:aws:apigateway:us-east-1::/domainnames",
         "arn:aws:apigateway:us-east-1::/tags/*",
         ], Condition = {
@@ -127,11 +145,9 @@ resource "aws_iam_role_policy" "studio" {
       ],
       # Other projects' domains and certificates in this account, listed in a
       # local tfvars file: never changed, tagged or deleted, whatever tag they get.
-      length(var.protected_domain_names) == 0 ? [] : [
-        { Action = ["apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"], Effect = "Deny", Resource = local.protected_domain_resources }
-      ],
-      length(var.protected_certificate_arns) == 0 ? [] : [
-        { Action = ["acm:AddTagsToCertificate", "acm:DeleteCertificate", "acm:RemoveTagsFromCertificate"], Effect = "Deny", Resource = var.protected_certificate_arns }
+      [
+        { Action = ["apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"], Effect = "Deny", Resource = local.protected_domain_resources },
+        { Action = ["acm:AddTagsToCertificate", "acm:DeleteCertificate", "acm:RemoveTagsFromCertificate"], Effect = "Deny", Resource = var.protected_certificate_arns },
     ])
   })
 }
