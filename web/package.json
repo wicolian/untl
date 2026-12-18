@@ -8,6 +8,7 @@
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
+    "@xyflow/react": "13.1.0",
     "lucide-react": "1.93.0",
     "papaparse": "5.7.2",
     "react": "19.3.1",

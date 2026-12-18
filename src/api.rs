@@ -133,6 +133,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::forward::routes())
         .merge(crate::records::routes())
         .merge(crate::tables::routes())
+        .merge(crate::map::routes())
         .merge(crate::referral::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))

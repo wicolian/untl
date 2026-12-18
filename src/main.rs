@@ -27,6 +27,7 @@ mod license;
 mod live;
 mod limited;
 mod live_queries;
+mod map;
 mod model;
 mod pairing;
 mod participant_agents;

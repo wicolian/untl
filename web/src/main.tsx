@@ -26,6 +26,7 @@ import {
   KeyRound,
   LayoutGrid,
   Menu,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
@@ -102,6 +103,7 @@ const ResultsSearch = lazy(() => import("./ResultsSearch"));
 const Recurring = lazy(() => import("./Recurring"));
 const Nexus = lazy(() => import("./Nexus"));
 const Evidence = lazy(() => import("./Evidence"));
+const BusinessMap = lazy(() => import("./BusinessMap"));
 const Loading = ({ label = "Opening…" }: { label?: string }) => (
   <p className="studio-note" role="status">
     {label}
@@ -740,6 +742,14 @@ function Workspace({
             <LayoutTemplate />
             <span className="side-label">Templates</span>
           </button>
+          <button
+            className={page === "map" || page.startsWith("map/") ? "active" : ""}
+            onClick={() => go("map")}
+            title="Business map"
+          >
+            <Network />
+            <span className="side-label">Business map</span>
+          </button>
         </nav>
         {recent.length > 0 && (
           <div className="recent">
@@ -790,7 +800,11 @@ function Workspace({
         </header>
         <main
           className={
-            page === "create" || custom ? "stage studio-stage" : "stage"
+            page === "create" || custom
+              ? "stage studio-stage"
+              : page === "map" || page.startsWith("map/")
+                ? "stage map-stage"
+                : "stage"
           }
         >
           <Suspense fallback={<Loading />}>
@@ -1018,6 +1032,13 @@ function Workspace({
                 </div>
               )}
             </section>
+          ) : page === "map" || page.startsWith("map/") ? (
+            <BusinessMap
+              object={page.startsWith("map/") ? page.slice(4) : ""}
+              onPick={(id) => go(id ? "map/" + id : "map")}
+              onOpenApp={(id) => go("app/" + id)}
+              onBuild={() => studio()}
+            />
           ) : page === "templates" ? (
             <TemplatesPage
               onOpen={openTemplate}
