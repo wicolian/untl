@@ -63,6 +63,7 @@ The same function, `runSandbox(request)` in `sandbox/run.mjs`, runs in both plac
 | AWS | Invoke Lambda `untl-sandbox-v1` (us-east-1) synchronously with the request as the payload; the payload returned is the response. Only the hosted Studio role (`untl-studio-v1`) may invoke it. |
 | Box, tests, local operator | `import { runSandbox } from "./sandbox/run.mjs"`, or `node sandbox/cli.mjs < request.json` which prints the response JSON. |
 | Either | `import { sandbox } from "./sandbox/client.mjs"`: invokes the Lambda when `UNTL_SANDBOX_FUNCTION` is set (needs `@aws-sdk/client-lambda` where it runs), otherwise runs locally. |
+| Self-host | Set `UNTL_SANDBOX_URL` on the server to the sandbox service (`node sandbox/server.mjs`, or the Untl image with the `sandbox` role): `POST /build` with the request, the reply is the response. The service runs this same `runSandbox`. See [Self-host](self-host.md). |
 | Docker, no AWS | `docker build -t untl-sandbox-v1 sandbox`, `docker run -p 127.0.0.1:9000:8080 --read-only --tmpfs /tmp:exec untl-sandbox-v1`, then POST the request to `http://127.0.0.1:9000/2015-03-31/functions/function/invocations`. Same image as the Lambda. |
 
 The local runner needs `npm ci` once in `sandbox/template` (Node 22.12 or newer).
