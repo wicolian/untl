@@ -2,15 +2,19 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
 import { AgentSteps, WorkLog } from "../AgentSteps";
 import type { AgentStep } from "../agentBuild";
+import { Markdown } from "./Markdown";
 
 export type Turn = {
   id: string;
   // What the person asked for. Missing for versions that came from a button.
   request?: string;
-  // One short answer: what changed.
+  // One short answer: what changed. Empty for a question-only turn.
   answer: string;
+  // Markdown answer to a question, shown as an assistant message.
+  markdown?: string;
   detail?: string;
-  version: number;
+  // Missing on a question-only turn, which has no version.
+  version?: number;
   at: number;
   // Quiet line: who ran it, which model, seconds, tokens.
   meta?: string;
@@ -101,8 +105,11 @@ export function Conversation({
       <div className="ed-log" ref={list} aria-live="polite">
         {turns.length === 0 && !pending && empty}
         {turns.map((turn) => {
+          const isQuestion = turn.version === undefined;
           const isViewed =
-            viewing === turn.id || (viewing === null && turn.id === latestId);
+            !isQuestion &&
+            (viewing === turn.id ||
+              (viewing === null && turn.id === latestId));
           const plan = lines(turn.plan, 5);
           const cannot = lines(turn.cannot, 3);
           // Needs matter for the version in use, not for old ones.
@@ -115,51 +122,70 @@ export function Conversation({
           return (
             <div className="ed-turn" key={turn.id}>
               {turn.request && <p className="ed-ask">{turn.request}</p>}
-              <div
-                className={"ed-answer" + (isViewed ? " is-viewed" : "")}
-              >
-                <button
-                  type="button"
-                  className="ed-answer-main"
-                  disabled={!onView}
-                  aria-pressed={isViewed}
-                  onClick={() => onView?.(turn.id)}
-                  title={isViewed ? "In the preview" : "Preview this version"}
-                >
-                  <span className="ed-answer-text">{turn.answer}</span>
-                  {plan.length > 0 ? (
-                    <span className="ed-plan">
-                      {plan.map((line, i) => (
-                        <span key={i}>{line}</span>
-                      ))}
-                    </span>
-                  ) : (
-                    turn.detail && (
-                      <span className="ed-answer-detail">{turn.detail}</span>
-                    )
-                  )}
+              {isQuestion ? (
+                <div className="ed-answer ed-answer-message">
+                  <Markdown text={turn.markdown ?? turn.answer} />
                   <span className="ed-answer-head">
-                    <strong>Version {turn.version}</strong>
+                    {turn.meta && <strong>{turn.meta}</strong>}
                     <span>{clock(turn.at)}</span>
-                    {turn.tag && (
-                      <span className={"ed-tag" + (turn.tagLive ? " is-live" : "")}>
-                        {turn.tag}
-                      </span>
-                    )}
                   </span>
-                  {turn.meta && <span className="ed-meta">{turn.meta}</span>}
-                </button>
-                {onRestore && turn.id !== latestId && isViewed && (
-                  <button
-                    type="button"
-                    className="ed-restore"
-                    disabled={restoreDisabled}
-                    onClick={() => onRestore(turn.id)}
+                </div>
+              ) : (
+                <>
+                  {turn.markdown && (
+                    <div className="ed-answer ed-answer-message">
+                      <Markdown text={turn.markdown} />
+                    </div>
+                  )}
+                  <div
+                    className={"ed-answer" + (isViewed ? " is-viewed" : "")}
                   >
-                    Restore this version
-                  </button>
-                )}
-              </div>
+                    <button
+                      type="button"
+                      className="ed-answer-main"
+                      disabled={!onView}
+                      aria-pressed={isViewed}
+                      onClick={() => onView?.(turn.id)}
+                      title={isViewed ? "In the preview" : "Preview this version"}
+                    >
+                      <span className="ed-answer-text">{turn.answer}</span>
+                      {plan.length > 0 ? (
+                        <span className="ed-plan">
+                          {plan.map((line, i) => (
+                            <span key={i}>{line}</span>
+                          ))}
+                        </span>
+                      ) : (
+                        turn.detail && (
+                          <span className="ed-answer-detail">{turn.detail}</span>
+                        )
+                      )}
+                      <span className="ed-answer-head">
+                        <strong>Version {turn.version}</strong>
+                        <span>{clock(turn.at)}</span>
+                        {turn.tag && (
+                          <span
+                            className={"ed-tag" + (turn.tagLive ? " is-live" : "")}
+                          >
+                            {turn.tag}
+                          </span>
+                        )}
+                      </span>
+                      {turn.meta && <span className="ed-meta">{turn.meta}</span>}
+                    </button>
+                    {onRestore && turn.id !== latestId && isViewed && (
+                      <button
+                        type="button"
+                        className="ed-restore"
+                        disabled={restoreDisabled}
+                        onClick={() => onRestore(turn.id)}
+                      >
+                        Restore this version
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
               {!!turn.work?.length && (
                 <WorkLog steps={turn.work} ms={turn.workMs} />
               )}

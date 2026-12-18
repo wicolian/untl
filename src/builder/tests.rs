@@ -219,3 +219,58 @@ async fn a_build_belongs_to_the_account_that_started_it() {
     let start = json!({"prompt": "Show me", "project": one["project"]});
     assert_eq!(f.call(&ben, "/api/builds", start).await.0, 404);
 }
+
+#[tokio::test]
+async fn a_question_makes_no_version_and_a_mixed_turn_keeps_its_answer() {
+    let f = Fixture::new();
+    let me = f.signup("ann").await;
+    let (one, _) = f.turn(&me, None, "Make a thing", APP).await;
+    let id = one["project"].as_str().unwrap().to_owned();
+    async fn ask(f: &Fixture, cookie: &str, prompt: &str, project: Option<String>) -> Prepared {
+        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new() };
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+        f.db.transact(move |conn, _| prepare(conn, &h, input)).await.unwrap()
+    }
+    // A pure question: the model reads, writes nothing, builds nothing, and answers.
+    let prepared = ask(&f, &me, "How does it work?", Some(id.clone())).await;
+    let user = prepared.owner;
+    let (endpoint, _) = nexus(json!([
+        ["read_file", {"path": "src/App.tsx"}],
+        ["finish", {"summary": "Answered.", "answer": "## How it works\n\nIt runs in **your browser**.", "needs": []}]
+    ]))
+    .await;
+    let ending = work_at(prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &passing()).await;
+    assert!(ending.ok, "{}", ending.message);
+    assert_eq!(ending.builds, 0, "a question must not run a build");
+    assert!(ending.file.is_empty());
+    let saved = store(&f.db, user, Some(id.clone()), "How does it work?", ending).await.unwrap();
+    assert!(saved.get("version").is_none(), "a question must not make a version");
+    let shown = f.call(&me, &format!("/api/projects/{id}"), Value::Null).await.1;
+    assert_eq!(shown["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["messages"][0]["question"], "How does it work?");
+    assert!(shown["messages"][0]["answer"].as_str().unwrap().contains("your browser"));
+
+    // The next turn sees the answered question in its history.
+    let (two, asked) = f.turn(&me, Some(id.clone()), "Make it blue", &APP.replace("One", "Zebra")).await;
+    assert_eq!(two["version"]["n"], 2);
+    let asked = asked[0]["messages"].to_string();
+    assert!(asked.contains("How does it work?") && asked.contains("Answered:"));
+
+    // A mixed turn: an explanation and a change together keep both.
+    let prepared = ask(&f, &me, "Explain and change", Some(id.clone())).await;
+    let user = prepared.owner;
+    let (endpoint, _) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": APP.replace("One", "Mixed")}],
+        ["build", {}],
+        ["finish", {"summary": "Changed the text.", "answer": "It now says Mixed.", "needs": []}]
+    ]))
+    .await;
+    let ending = work_at(prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &passing()).await;
+    assert!(ending.ok, "{}", ending.message);
+    let saved = store(&f.db, user, Some(id.clone()), "Explain and change", ending).await.unwrap();
+    assert_eq!(saved["version"]["n"], 3);
+    assert_eq!(saved["answer"], "It now says Mixed.");
+    let shown = f.call(&me, &format!("/api/projects/{id}"), Value::Null).await.1;
+    assert_eq!(shown["versions"][2]["said"]["answer"], "It now says Mixed.");
+}

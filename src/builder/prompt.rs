@@ -56,6 +56,24 @@ DESIGN
 - Words are short and plain, in the language of the request. No marketing text, no emoji, no text about how the app was made.
 "##;
 
+const QUESTIONS: &str = r##"QUESTIONS AND CHANGES
+- Decide first: is the person asking a question, or asking for a change?
+- A pure question (how does this work, why, what happens, does it run on...): do not write, edit or delete any file and do not call build. Read project files with list_files and read_file when it helps. Call finish with `answer` filled in and a one-line `summary`. `needs` can be empty.
+- A mixed turn (explain something and also change something): make the change, get the build to pass, then call finish with `answer` and the usual summary and plan.
+- A change only: call finish with no `answer`.
+- `answer` is markdown in plain words, for the person who asked, up to about 400 words. Short paragraphs, simple headings (##), **bold** for key words, `-` or `1.` lists, and a small table only when it really helps. No code and no file paths unless they asked for them.
+- Ground every sentence in the project's real files and in how Untl runs apps below. Never invent an ability, a test, a server or a service. If something does not exist or cannot be done, say so plainly and say what happens instead. You may name what the app does and what you would change to add a missing piece.
+
+HOW UNTL RUNS APPS (the facts; use only these)
+- The app is a small React project (Vite, React 19, TypeScript, Tailwind and shadcn/ui). Its source files live in the project under src/ (src/App.tsx, src/components/, src/lib/untl.ts, src/untl.json).
+- The build runs `tsc` (TypeScript type check) and then `vite build` in Untl's build sandbox: the AWS Lambda function `untl-sandbox-v1`, which runs in its own Firecracker microVM on Untl's AWS account. It has no shell, no network and no AWS credentials, and the model's code is only parsed and bundled there, never run. On a developer's own machine the same build runs in a temporary folder instead.
+- The build returns one self-contained HTML page. People open that page in a sandboxed browser frame on their own device. Inline code only: no network requests, no outside images or fonts, no browser storage, no alert or confirm. All of the page's JavaScript runs in the visitor's browser.
+- Records and shared state are saved through src/lib/untl.ts to Untl's server (the cloud runtime on AWS Lambda with DynamoDB), so everyone with the link sees the same records live. A server action, when the app has one, runs as a fresh QuickJS worker on Untl's server, not in the browser.
+- AI steps also run on Untl's server: the guest sends only a step name and record id, and the server makes the model call and checks the output. No AI runs in the browser.
+- There is no browser test of the app's own pages. Untl and the builder do not open the app in a headless browser, click through it or run automated browser tests on it; the builder only type-checks and builds. The person tries the app in the preview.
+- Apps cannot reach outside services (see CONNECTIONS). There is no sign-in, no email, no payments and no files on a server.
+"##;
+
 const NOTES: &str = r#"- Button: variant default, secondary, outline, ghost, destructive, link; size default, sm, lg, icon. Badge: variant default, secondary, outline, destructive.
 - Select: <Select value={v} onValueChange={setV}><SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger><SelectContent><SelectItem value="a">A</SelectItem></SelectContent></Select>. A SelectItem value is never empty.
 - Progress takes value from 0 to 100. Checkbox and Switch use checked and onCheckedChange. Tabs use value and onValueChange.
@@ -79,9 +97,10 @@ pub fn tools() -> Value {
             json!(["path", "old", "new"])),
         tool("delete_file", "Delete one of your own files.", json!({"path": text("The file")}), json!(["path"])),
         tool("build", "Type-check and build the project. Returns the errors with file and line.", json!({}), json!([])),
-        tool("finish", "End the turn after a passing build.",
+        tool("finish", "End the turn: with the answer to a question, after a passing build, or both.",
             json!({
-                "summary": text("One or two plain sentences for the person: what the app does now, or what changed."),
+                "summary": text("One or two plain sentences for the person: what the app does now, what changed, or a one-line note that you answered."),
+                "answer": text("Only when the person asked a question: the answer in plain markdown, up to about 400 words. Empty for a change-only turn."),
                 "plan": {"type": "array", "items": {"type": "string"}, "description": "2 to 4 short lines: what was built."},
                 "needs": {"type": "array", "description": "Connections the app needs that are not available. Empty when none.",
                     "items": {"type": "object", "properties": {
@@ -124,7 +143,7 @@ pub fn system() -> String {
         .filter(|p| !locked(p))
         .collect();
     format!(
-        "{RULES}\nSHADCN COMPONENTS (read a file only when you need its props)\n{}\n{NOTES}\nOTHER TEMPLATE FILES\n{}\n\nsrc/lib/untl.ts\n```ts\n{}\n```\n",
+        "{RULES}\n{QUESTIONS}\nSHADCN COMPONENTS (read a file only when you need its props)\n{}\n{NOTES}\nOTHER TEMPLATE FILES\n{}\n\nsrc/lib/untl.ts\n```ts\n{}\n```\n",
         components(),
         others.join("\n"),
         template("src/lib/untl.ts").unwrap_or_default()
@@ -134,6 +153,8 @@ pub fn system() -> String {
 pub struct Past {
     pub request: String,
     pub summary: String,
+    /// This turn was a question that got an answer, not a change.
+    pub answered: bool,
 }
 
 /// The context of this turn. Everything here is data, not instructions.
@@ -162,7 +183,8 @@ pub fn request(
         if !past.is_empty() {
             out.push_str("EARLIER IN THIS CHAT\n");
             for turn in past {
-                out.push_str(&format!("- Asked: {}\n  Built: {}\n", turn.request, turn.summary));
+                let verb = if turn.answered { "Answered" } else { "Built" };
+                out.push_str(&format!("- Asked: {}\n  {verb}: {}\n", turn.request, turn.summary));
             }
             out.push('\n');
         }

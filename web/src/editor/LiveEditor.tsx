@@ -27,7 +27,12 @@ import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
 import Frame from "../Frame";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile } from "../appFile";
 import { extractSteps, usesRecords, type StepDef } from "../liveTypes";
-import { isProject, runAgentBuild, type AgentStep } from "../agentBuild";
+import {
+  isProject,
+  runAgentBuild,
+  type AgentStep,
+  type ProjectMessage,
+} from "../agentBuild";
 import { NexusLimit, nexusLimit } from "../NexusLimit";
 import { plainFieldName } from "../readable";
 import { period } from "../Retention";
@@ -159,6 +164,7 @@ export function LiveEditor({
   // Project versions: the history behind chat changes and Update.
   const [project, setProject] = useState<string | null>(app.project ?? null);
   const [versions, setVersions] = useState<ProjectVersion[]>([]);
+  const [messages, setMessages] = useState<ProjectMessage[]>([]);
   const [codeFile, setCodeFile] = useState<string | null>(null);
   const [previewN, setPreviewN] = useState<number | null>(null);
   const [previewFile, setPreviewFile] = useState<{ n: number; file: string } | null>(null);
@@ -200,10 +206,12 @@ export function LiveEditor({
     async (id: string | null) => {
       if (!id) return [];
       try {
-        const reply = await request<{ versions: ProjectVersion[] }>(
-          "/api/projects/" + id,
-        );
+        const reply = await request<{
+          versions: ProjectVersion[];
+          messages?: ProjectMessage[];
+        }>("/api/projects/" + id);
         setVersions(reply.versions);
+        setMessages(reply.messages ?? []);
         return reply.versions;
       } catch {
         return [];
@@ -220,10 +228,12 @@ export function LiveEditor({
     const reply = await request<{
       project: { id: string };
       versions: ProjectVersion[];
+      messages?: ProjectMessage[];
       file?: string | null;
     }>("/api/apps/" + app.id + "/project", {});
     setProject(reply.project.id);
     setVersions(reply.versions);
+    setMessages(reply.messages ?? []);
     return reply;
   }, [app.id, request]);
 
@@ -343,11 +353,17 @@ export function LiveEditor({
             r && r.controller === controller ? { ...r, work: steps } : r,
           );
         show([]);
-        await runAgentBuild(
+        const built = await runAgentBuild(
           { prompt: ask, selection: [], project: base.project },
           controller.signal,
           show,
         );
+        // A pure question: no version was made. Show the saved answer in chat.
+        if (!built.sketch) {
+          setRevision((current) => (current.trim() === ask ? "" : current));
+          await loadVersions(base.project);
+          return;
+        }
         const now = (await ensureProject()).versions;
         setPreviewN(null);
         setRefused(null);
@@ -487,7 +503,7 @@ export function LiveEditor({
   }
 
   const turns: Turn[] = useMemo(() => {
-    if (!versions.length)
+    if (!versions.length && !messages.length)
       return [
         {
           id: "live",
@@ -498,13 +514,14 @@ export function LiveEditor({
           tagLive: true,
         },
       ];
-    return versions.map((v) => {
+    const versionTurns = versions.map((v) => {
       const plain = plainMessages[v.message];
       const restored = /^Restored version \d+/.test(v.message);
-      return {
+      const turn: Turn = {
         id: String(v.n),
         request: plain || restored ? undefined : v.message,
         answer: plain ?? (restored ? undefined : v.said?.summary) ?? (restored ? v.message + "." : v.author === "Nexus" ? (v.n === versions[0].n ? "Built the app." : "Made the change.") : "Saved your change."),
+        markdown: v.said?.answer || undefined,
         version: v.n,
         at: v.at,
         meta: v.author === "Nexus" ? "Nexus Auto" : v.author,
@@ -520,8 +537,28 @@ export function LiveEditor({
             ? "Not sent to guests yet"
             : undefined,
       };
+      return { at: v.at, order: 0, turn };
     });
-  }, [versions, finished, pendingN, app.release, app.createdAt]);
+    const messageTurns = messages.map((m) => ({
+      at: m.at,
+      order: 1,
+      turn: {
+        id: "m" + m.id,
+        request: m.question,
+        answer: "",
+        markdown: m.answer,
+        at: m.at,
+        meta: !m.author || m.author === "Nexus" ? "Nexus Auto" : m.author,
+      } as Turn,
+    }));
+    return [...versionTurns, ...messageTurns]
+      .sort((a, b) => a.at - b.at || a.order - b.order)
+      .map((item) => item.turn);
+  }, [versions, messages, finished, pendingN, app.release, app.createdAt]);
+  const latestVersionId =
+    [...turns].reverse().find((t) => t.version !== undefined)?.id ??
+    turns[turns.length - 1]?.id ??
+    null;
 
   const progress: Progress | null = run
     ? {
@@ -905,7 +942,7 @@ export function LiveEditor({
           <Conversation
             turns={turns}
             viewing={previewN !== null ? String(previewN) : pendingN !== null ? String(pendingN) : null}
-            latestId={turns[turns.length - 1]?.id ?? null}
+            latestId={latestVersionId}
             onView={
               finished
                 ? undefined
@@ -961,7 +998,9 @@ export function LiveEditor({
                 onStop={() => run?.controller.abort()}
                 busy={!!run}
                 disabled={!canChange || !nexusEnabled}
-                placeholder={canChange ? "Ask for a change…" : "This app cannot change"}
+                placeholder={
+                  canChange ? "Ask a question or request a change…" : "This app cannot change"
+                }
                 inputRef={input}
                 note={composerNote}
               />

@@ -85,6 +85,9 @@ pub struct Prepared {
 struct Turn {
     request: String,
     summary: String,
+    /// This turn was a question that got an answer, not a change.
+    #[serde(default)]
+    answered: bool,
 }
 
 /// How a build ended. `ok` false carries only `message` and the calls it made.
@@ -98,6 +101,8 @@ pub struct Ending {
     files: Files,
     one_page: bool,
     summary: String,
+    /// Markdown answer to a question, empty for a change-only turn.
+    answer: String,
     plan: Vec<String>,
     needs: Value,
     cannot: Vec<String>,
@@ -117,6 +122,8 @@ struct Source {
     prompt: String,
     #[serde(default)]
     summary: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    answer: String,
     #[serde(default)]
     plan: Vec<String>,
     #[serde(default)]
@@ -201,17 +208,35 @@ fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> 
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
+        let mut timed: Vec<(i64, Turn)> = Vec::new();
         for (i, source) in sources.iter().enumerate() {
             let Ok(source) = serde_json::from_str::<Source>(source) else { continue };
             if i == 0 {
                 files = source.files;
             }
             if !source.prompt.is_empty() {
-                past.push(Turn { request: source.prompt, summary: source.summary });
+                let at: i64 = conn
+                    .query_row(
+                        "SELECT at FROM project_versions WHERE project=?1 ORDER BY n DESC LIMIT 1 OFFSET ?2",
+                        params![id, i as i64],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or_default();
+                timed.push((at, Turn { request: source.prompt, summary: source.summary, answered: false }));
             }
         }
-        past.reverse();
-        past = still_true(past);
+        for message in crate::projects::message_rows(conn, id)?.into_iter().rev().take(PAST_TURNS) {
+            let question = message["question"].as_str().unwrap_or_default().to_owned();
+            let answer = message["answer"].as_str().unwrap_or_default().to_owned();
+            if question.is_empty() {
+                continue;
+            }
+            let summary: String = answer.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+            timed.push((message["at"].as_i64().unwrap_or_default(), Turn { request: question, summary, answered: true }));
+        }
+        timed.sort_by_key(|(at, _)| *at);
+        let keep = timed.len().saturating_sub(PAST_TURNS);
+        past = still_true(timed.into_iter().skip(keep).map(|(_, turn)| turn).collect());
         match last {
             Some((file, false)) if files.is_empty() && file.contains(agent::MARK) => {
                 return Err(Error::bad(
@@ -296,7 +321,7 @@ async fn work_at(
         past: prepared
             .past
             .into_iter()
-            .map(|t| prompt::Past { request: t.request, summary: t.summary })
+            .map(|t| prompt::Past { request: t.request, summary: t.summary, answered: t.answered })
             .collect(),
         files: prepared.files,
         notes: prepared.notes,
@@ -317,11 +342,16 @@ async fn work_at(
     let ms = |from: Instant| from.elapsed().as_millis() as u64;
     let failed = match ran {
         Ok(done) => {
+            let (file, files) = match done.built {
+                Some(built) => (built.file, built.files),
+                None => (String::new(), Files::default()),
+            };
             return Ending {
                 ok: true,
-                file: done.built.file,
-                files: done.built.files,
+                file,
+                files,
                 summary: done.summary,
+                answer: done.answer,
                 plan: done.plan,
                 needs: done.needs,
                 cannot: done.cannot,
@@ -390,6 +420,33 @@ pub async fn store(
     if !ending.ok {
         return Err(Error::bad_text(ending.message));
     }
+    // A pure question makes no version: keep it as a chat message on the project.
+    if ending.file.is_empty() {
+        let Some(id) = project.filter(|id| !id.is_empty()) else {
+            return Err(Error::bad("Open an app or a draft first, then ask your question."));
+        };
+        let question = prompt.to_owned();
+        let answer = ending.answer.clone();
+        let saved = db
+            .transact(move |conn, now| {
+                let user_row = crate::projects::project_row(conn, user, &id)?;
+                let message = crate::projects::insert_message(conn, &id, &question, &answer, "Nexus", now)?;
+                Ok(json!({"project": id, "title": user_row["title"], "message": message}))
+            })
+            .await?;
+        let mut result = saved;
+        result["summary"] = json!(ending.summary);
+        result["answer"] = json!(ending.answer);
+        result["plan"] = json!([]);
+        result["needs"] = json!([]);
+        result["cannot"] = json!([]);
+        result["onePage"] = json!(false);
+        result["receipt"] = ending.receipt;
+        result["calls"] = json!(ending.calls);
+        result["builds"] = json!(ending.builds);
+        result["ms"] = json!(ending.ms);
+        return Ok(result);
+    }
     let source = (!ending.one_page)
         .then(|| {
             serde_json::to_string(&Source {
@@ -397,6 +454,7 @@ pub async fn store(
                 page: String::new(),
                 prompt: prompt.chars().take(1000).collect(),
                 summary: ending.summary.clone(),
+                answer: ending.answer.clone(),
                 plan: ending.plan.clone(),
                 needs: ending.needs.clone(),
                 cannot: ending.cannot.clone(),
@@ -427,6 +485,7 @@ pub async fn store(
         .await?;
     let mut result = saved;
     result["summary"] = json!(ending.summary);
+    result["answer"] = json!(ending.answer);
     result["plan"] = json!(ending.plan);
     result["needs"] = if ending.needs.is_array() { ending.needs } else { json!([]) };
     result["cannot"] = json!(ending.cannot);

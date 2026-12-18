@@ -36,7 +36,12 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             parent TEXT NOT NULL, message TEXT NOT NULL, author TEXT NOT NULL,
             at INTEGER NOT NULL, size INTEGER NOT NULL, released INTEGER NOT NULL DEFAULT 0,
             file TEXT NOT NULL, PRIMARY KEY(project,n));
-        CREATE INDEX IF NOT EXISTS project_by_owner ON projects(owner,updated);",
+        CREATE INDEX IF NOT EXISTS project_by_owner ON projects(owner,updated);
+        CREATE TABLE IF NOT EXISTS project_messages(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL,
+            at INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL,
+            author TEXT NOT NULL DEFAULT 'Nexus');
+        CREATE INDEX IF NOT EXISTS project_messages_by_project ON project_messages(project,at);",
     )?;
     add_column(conn, "custom_apps", "release", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(conn, "custom_apps", "project", "TEXT")?;
@@ -159,7 +164,8 @@ fn version_rows(conn: &Connection, id: &str) -> Outcome<Vec<Value>> {
         "SELECT v.n,v.id,v.parent,v.message,v.author,v.at,v.size,v.released,(v.n = p.live),
                 CASE WHEN v.author='Nexus' AND v.source IS NOT NULL THEN json_object(
                     'summary',json_extract(v.source,'$.summary'),'plan',json_extract(v.source,'$.plan'),
-                    'needs',json_extract(v.source,'$.needs'),'cannot',json_extract(v.source,'$.cannot')) END
+                    'needs',json_extract(v.source,'$.needs'),'cannot',json_extract(v.source,'$.cannot'),
+                    'answer',json_extract(v.source,'$.answer')) END
          FROM project_versions v JOIN projects p ON p.id=v.project
          WHERE v.project=?1 ORDER BY v.n ASC",
     )?;
@@ -181,6 +187,53 @@ fn version_rows(conn: &Connection, id: &str) -> Outcome<Vec<Value>> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// Chat turns that were only a question and an answer, with no version.
+pub(crate) fn message_rows(conn: &Connection, project: &str) -> Outcome<Vec<Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT id,at,question,answer,author FROM project_messages WHERE project=?1 ORDER BY at ASC, id ASC",
+    )?;
+    let rows = stmt
+        .query_map([project], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "at": r.get::<_, i64>(1)?,
+                "question": r.get::<_, String>(2)?,
+                "answer": r.get::<_, String>(3)?,
+                "author": r.get::<_, String>(4)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Save a question and its answer as a chat message on the project. No version is made.
+pub(crate) fn insert_message(
+    conn: &Connection,
+    project: &str,
+    question: &str,
+    answer: &str,
+    author: &str,
+    now: i64,
+) -> Outcome<Value> {
+    let question: String = question.trim().chars().take(1000).collect();
+    let answer: String = answer.trim().chars().take(6000).collect();
+    if answer.is_empty() {
+        return Err(Error::bad("The answer came back empty. Try asking again."));
+    }
+    conn.execute(
+        "INSERT INTO project_messages(project,at,question,answer,author) VALUES(?1,?2,?3,?4,?5)",
+        params![project, now, question, answer, author],
+    )?;
+    let id = conn.last_insert_rowid();
+    conn.execute(
+        "DELETE FROM project_messages WHERE project=?1 AND id NOT IN
+            (SELECT id FROM project_messages WHERE project=?1 ORDER BY at DESC, id DESC LIMIT 60)",
+        [project],
+    )?;
+    conn.execute("UPDATE projects SET updated=?1 WHERE id=?2", params![now, project])?;
+    Ok(json!({"id": id, "at": now, "question": question, "answer": answer, "author": author}))
 }
 
 pub(crate) fn insert_version(
@@ -493,6 +546,7 @@ pub(crate) fn new_built(
             .optional()?;
         let Some(oldest) = oldest else { break };
         conn.execute("DELETE FROM project_versions WHERE project=?1", [&oldest])?;
+        conn.execute("DELETE FROM project_messages WHERE project=?1", [&oldest])?;
         conn.execute(
             "DELETE FROM projects WHERE id=?1 AND owner=?2",
             params![oldest, user],
@@ -545,7 +599,8 @@ async fn show(
         let user = owner(conn, &h)?;
         let project = project_row(conn, user, &id)?;
         let versions = version_rows(conn, &id)?;
-        Ok(Json(json!({"project": project, "versions": versions})))
+        let messages = message_rows(conn, &id)?;
+        Ok(Json(json!({"project": project, "versions": versions, "messages": messages})))
     })
     .await
 }
@@ -789,6 +844,7 @@ async fn app_project(
             return Ok(Json(json!({
                 "project": project_row(conn, user, &project)?,
                 "versions": version_rows(conn, &project)?,
+                "messages": message_rows(conn, &project)?,
                 "file": live_file(conn, &project)?,
             })));
         }
@@ -855,6 +911,7 @@ async fn app_project(
         Ok(Json(json!({
             "project": project_row(conn, user, &project_id)?,
             "versions": version_rows(conn, &project_id)?,
+            "messages": message_rows(conn, &project_id)?,
             "file": file,
         })))
     })
