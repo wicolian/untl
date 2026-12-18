@@ -116,6 +116,8 @@ export type Sketch = {
   needs?: { name: string; why: string }[];
   cannot?: string[];
   summary?: string;
+  // Markdown answer when the turn also asked a question.
+  answer?: string;
   // The builder's steps, when it built a project.
   work?: import("./agentBuild").AgentStep[];
 };

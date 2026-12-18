@@ -48,8 +48,11 @@ pub struct Built {
 }
 
 pub struct Done {
-    pub built: Built,
+    /// None when this turn was a pure question and made no version.
+    pub built: Option<Built>,
     pub summary: String,
+    /// Markdown answer to a question, empty when the person only asked for a change.
+    pub answer: String,
     pub plan: Vec<String>,
     pub needs: Value,
     pub cannot: Vec<String>,
@@ -90,6 +93,8 @@ impl Steps {
 
 struct Run<'a> {
     project: Project,
+    /// The files the turn started from, so a question turn can leave them alone.
+    start: Files,
     sandbox: &'a Sandbox,
     steps: Steps,
     last: Option<Built>,
@@ -122,6 +127,7 @@ pub async fn run(
             &job.prompt, &job.metadata, &job.connections, &job.past, &job.files, &job.notes)}),
     ];
     let mut run = Run {
+        start: job.files.clone(),
         project: Project::new(job.files),
         sandbox,
         steps,
@@ -193,10 +199,7 @@ pub async fn run(
             let mut text = match run.tool(call, step, cut, &job.missing, &job.prompt).await {
                 Ran::Text(text) => text,
                 Ran::Finish(arguments) => {
-                    if let Some(built) = run.last.take() {
-                        return Ok(done(built, &arguments, calls, run.builds));
-                    }
-                    "Call build first.".into()
+                    return Ok(done(run.last.take(), &arguments, calls, run.builds));
                 }
                 Ran::Down(message) => {
                     return Err(Failed { message, calls });
@@ -226,7 +229,7 @@ pub async fn run(
                 "The app builds. The builder stopped before its final check, so try it before you share it."
             };
             let arguments = json!({"summary": summary, "needs": []});
-            Ok(done(built, &arguments, calls, run.builds))
+            Ok(done(Some(built), &arguments, calls, run.builds))
         }
         None => Err(Failed {
             message: format!("{stop} The project does not build yet. Try again, or ask for a smaller first version."),
@@ -235,7 +238,7 @@ pub async fn run(
     }
 }
 
-fn done(built: Built, arguments: &Value, calls: Vec<Value>, builds: usize) -> Done {
+fn done(built: Option<Built>, arguments: &Value, calls: Vec<Value>, builds: usize) -> Done {
     let lines = |key: &str, max: usize| -> Vec<String> {
         arguments[key]
             .as_array()
@@ -259,8 +262,13 @@ fn done(built: Built, arguments: &Value, calls: Vec<Value>, builds: usize) -> Do
         .take(5)
         .collect();
     let summary = clip(arguments["summary"].as_str().unwrap_or_default(), 400);
+    let fallback = match &built {
+        Some(b) => format!("{} is ready.", b.parts.title),
+        None => "Answered your question.".into(),
+    };
     Done {
-        summary: if summary.is_empty() { format!("{} is ready.", built.parts.title) } else { summary },
+        summary: if summary.is_empty() { fallback } else { summary },
+        answer: tidy_answer(arguments["answer"].as_str().unwrap_or_default()),
         plan: lines("plan", 5),
         needs: json!(needs),
         cannot: lines("cannot", 5),
@@ -268,6 +276,19 @@ fn done(built: Built, arguments: &Value, calls: Vec<Value>, builds: usize) -> Do
         calls,
         builds,
     }
+}
+
+/// Keep markdown line breaks; only trim the edges and cap the length.
+fn tidy_answer(text: &str) -> String {
+    let text = text.trim();
+    if text.chars().count() <= 6000 {
+        return text.to_owned();
+    }
+    text.chars().take(6000).collect::<String>().trim_end().to_owned()
+}
+
+fn words(text: &str) -> usize {
+    text.split_whitespace().count()
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -485,9 +506,27 @@ impl Run<'_> {
         request: &str,
     ) -> Ran {
         let id = step.unwrap_or_else(|| self.steps.add("finish", "run", "Checking the result", ""));
+        let answer = arguments["answer"].as_str().unwrap_or_default().trim().to_owned();
+        if words(&answer) > 450 {
+            self.steps.send(id, "finish", "fail", "The answer is too long", "");
+            return Ran::Text("The answer is too long. Keep it to about 400 words and call finish again.".into());
+        }
+        let unchanged = self.project.files == self.start;
+        // A pure question: answer it and make no version, no files, no build.
+        if !answer.is_empty() && unchanged && !self.project.files.is_empty() {
+            self.steps.send(id, "finish", "ok", "Answered", "");
+            return Ran::Finish(arguments);
+        }
         if self.project.files.is_empty() {
             self.steps.send(id, "finish", "fail", "Nothing is written yet", "");
             return Ran::Text("Nothing is written yet. Write the app first.".into());
+        }
+        if unchanged {
+            self.steps.send(id, "finish", "fail", "Nothing changed", "");
+            return Ran::Text(
+                "Nothing changed. If the person asked a question, put the answer in finish.answer. Otherwise make the change first."
+                    .into(),
+            );
         }
         if self.tried.as_ref().is_none_or(|(files, _)| *files != self.project.files)
             && let Err(message) = self.build(None).await

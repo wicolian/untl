@@ -150,6 +150,10 @@ pub fn erase(c: &Connection, user: i64, id: &str, version: i64, now: i64) -> Out
             [&project],
         )?;
         c.execute(
+            "DELETE FROM project_messages WHERE project=?1",
+            [&project],
+        )?;
+        c.execute(
             "DELETE FROM projects WHERE id=?1 AND owner=?2",
             params![project, user],
         )?;

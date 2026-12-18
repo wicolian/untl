@@ -1293,3 +1293,99 @@
     padding: 16px;
   }
 }
+
+/* Readable markdown answers in chat. */
+.ed-answer-message {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  gap: 6px;
+}
+.ed-markdown {
+  color: var(--ink);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ed-markdown > :first-child {
+  margin-top: 0;
+}
+.ed-markdown > :last-child {
+  margin-bottom: 0;
+}
+.ed-markdown p {
+  margin: 0 0 8px;
+  color: var(--body);
+}
+.ed-markdown h3 {
+  margin: 12px 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ed-markdown h4 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ed-markdown ul,
+.ed-markdown ol {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  color: var(--body);
+}
+.ed-markdown li {
+  margin: 2px 0;
+}
+.ed-markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--well);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.ed-markdown pre {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  overflow-x: auto;
+}
+.ed-markdown pre code {
+  padding: 0;
+  background: none;
+}
+.ed-markdown blockquote {
+  margin: 0 0 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  color: var(--body);
+}
+.ed-markdown a {
+  color: var(--accent);
+}
+.ed-md-table {
+  margin: 0 0 8px;
+  overflow-x: auto;
+}
+.ed-markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12.5px;
+}
+.ed-markdown th,
+.ed-markdown td {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  color: var(--body);
+}
+.ed-markdown th {
+  color: var(--ink);
+  font-weight: 560;
+  background: var(--well);
+}

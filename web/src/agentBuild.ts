@@ -20,17 +20,30 @@ type BuildReply = {
   error?: string;
   result?: {
     project: string;
-    version: { n: number };
-    summary: string;
-    plan: string[];
+    // Missing on a pure question turn: it made no version.
+    version?: { n: number } | null;
+    summary?: string;
+    answer?: string;
+    plan?: string[];
     needs: { name: string; why: string }[];
     cannot: string[];
     receipt: Receipt | null;
+    message?: ProjectMessage;
   };
+};
+
+// A question and its answer saved in the project's chat with no version.
+export type ProjectMessage = {
+  id: number;
+  at: number;
+  question: string;
+  answer: string;
+  author?: string;
 };
 
 export type VersionSource = {
   summary?: string;
+  answer?: string;
   plan?: string[];
   needs?: { name: string; why: string }[];
   cannot?: string[];
@@ -52,7 +65,7 @@ export async function runAgentBuild(
   },
   signal: AbortSignal,
   onSteps: (steps: AgentStep[]) => void,
-): Promise<{ sketch: Sketch; project: string }> {
+): Promise<{ sketch?: Sketch; project: string; answer?: string }> {
   const stopped = () => new DOMException("Aborted", "AbortError");
   if (signal.aborted) throw stopped();
   const { id } = await api<BuildReply>("/api/builds", {
@@ -101,12 +114,20 @@ export async function runAgentBuild(
           400,
         );
       const r = reply.result;
+      // A pure question made no version: the answer is saved on the project.
+      if (!r.version) {
+        return {
+          project: r.project,
+          answer: r.answer ?? r.message?.answer ?? "",
+        };
+      }
       const saved = await api<{ file: string }>(
         `/api/projects/${r.project}/versions/${r.version.n}`,
       );
       const parts = parseAppFile(saved.file);
       return {
         project: r.project,
+        answer: r.answer || undefined,
         sketch: {
           title: parts.title,
           html: parts.html,
@@ -120,6 +141,7 @@ export async function runAgentBuild(
           tokens: r.receipt?.tokens ?? 0,
           receipt: r.receipt ?? undefined,
           summary: r.summary,
+          answer: r.answer || undefined,
           plan: r.plan,
           needs: r.needs,
           cannot: r.cannot,

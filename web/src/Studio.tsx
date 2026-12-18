@@ -608,6 +608,9 @@ export function Studio({
       : [],
   );
   const [viewing, setViewing] = useState<number | null>(null);
+  const [answers, setAnswers] = useState<
+    { id: string; request: string; answer: string; at: number }[]
+  >([]);
   const [projectId, setProjectId] = useState<string | null>(null);
   const projectRef = useRef<string | null>(null);
   const lastProjectFile = useRef<string>("");
@@ -1326,7 +1329,7 @@ export function Studio({
       await flushSaves();
       const snap = preview(context, selection);
       if (viaAgent) {
-        const sketch = await buildProject(
+        const built = await buildProject(
           repair ? "Fix the error shown when the app ran." : text,
           controller,
           repair ? text : undefined,
@@ -1337,6 +1340,23 @@ export function Studio({
                 : run,
             ),
         );
+        // A pure question made no version: keep the answer in the chat.
+        if (!built.sketch) {
+          if (built.answer) {
+            setAnswers((list) => [
+              ...list,
+              {
+                id: "answer-" + Date.now(),
+                request: text,
+                answer: built.answer!,
+                at: Date.now(),
+              },
+            ]);
+          }
+          if (!request) edit("");
+          return;
+        }
+        const sketch = built.sketch;
         acceptSnapshot(snap, selection);
         setTab("preview");
         const verb = repair ? "Fixed" : draft ? "Revised" : "Built";
@@ -1523,7 +1543,7 @@ export function Studio({
     controller: AbortController,
     fault: string | undefined,
     onSteps: (steps: AgentStep[]) => void,
-  ): Promise<Sketch> {
+  ): Promise<{ sketch?: Sketch; answer?: string }> {
     const file = draft ? draftFileOf(draft) : "";
     const project = draft
       ? (projectRef.current ?? (await ensureProject(file)))
@@ -1537,15 +1557,17 @@ export function Studio({
     );
     projectRef.current = built.project;
     setProjectId(built.project);
+    const made = built.sketch;
+    if (!made) return { answer: built.answer ?? "" };
     const sketch: Sketch = {
-      ...built.sketch,
+      ...made,
       ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
-      server: checkServer(built.sketch.server || draft?.server || ""),
+      server: checkServer(made.server || draft?.server || ""),
       ...(draft?.embed ? { embed: draft.embed } : {}),
     };
-    if (sketch.server === (built.sketch.server ?? "") && !draft?.embed)
+    if (sketch.server === (made.server ?? "") && !draft?.embed)
       lastProjectFile.current = draftFileOf(sketch);
-    return sketch;
+    return { sketch };
   }
   function finalFailure(
     versionId: string,
@@ -1583,13 +1605,15 @@ export function Studio({
     });
     try {
       if (a.token === "project") {
-        const sketch = await buildProject(
+        const fixed = await buildProject(
           "Fix the error shown when the app ran.",
           controller,
           failure.info,
           () => {},
         );
         if (autoSeq.current !== a.seq) return;
+        if (!fixed.sketch) return;
+        const sketch = fixed.sketch;
         const repairedId = start(sketch, "Fixed");
         applyAuto({
           phase: "fixing",
@@ -1835,6 +1859,7 @@ export function Studio({
     stopAuto();
     update(null);
     setDraftVersions([]);
+    setAnswers([]);
     setViewing(null);
     remember(null);
     setDone(null);
@@ -2128,33 +2153,48 @@ export function Studio({
     setDone(null);
     setCancelled("");
   }
-  const turns: Turn[] = useMemo(
-    () =>
-      draftVersions.map((v, i) => {
-        const prev = draftVersions[i - 1];
-        const s = v.sketch;
-        return {
-          id: v.id,
-          request: v.request,
-          answer: (byBuilder(v.label) && s.summary) || versionAnswer(v.label),
-          work: byBuilder(v.label) ? s.work : undefined,
-          workMs: s.receipt?.ms,
-          detail: prev ? describeChanges(prev.sketch, s)[0] : undefined,
-          version: i + 1,
-          at: v.at,
-          // Quiet line: model, tokens, seconds. Cost lives in Evidence and charges.
-          meta: s.receipt
-            ? receiptLine({ ...s.receipt, costUsd: undefined })
-            : s.tokens
-              ? `${s.model} · ${plural(s.tokens, "token")}`
-              : s.model,
-          plan: s.plan,
-          needs: s.needs,
-          cannot: s.cannot,
-        };
-      }),
-    [draftVersions],
-  );
+  const turns: Turn[] = useMemo(() => {
+    const versionTurns = draftVersions.map((v, i) => {
+      const prev = draftVersions[i - 1];
+      const s = v.sketch;
+      const turn: Turn = {
+        id: v.id,
+        request: v.request,
+        answer: (byBuilder(v.label) && s.summary) || versionAnswer(v.label),
+        markdown: s.answer || undefined,
+        work: byBuilder(v.label) ? s.work : undefined,
+        workMs: s.receipt?.ms,
+        detail: prev ? describeChanges(prev.sketch, s)[0] : undefined,
+        version: i + 1,
+        at: v.at,
+        // Quiet line: model, tokens, seconds. Cost lives in Evidence and charges.
+        meta: s.receipt
+          ? receiptLine({ ...s.receipt, costUsd: undefined })
+          : s.tokens
+            ? `${s.model} · ${plural(s.tokens, "token")}`
+            : s.model,
+        plan: s.plan,
+        needs: s.needs,
+        cannot: s.cannot,
+      };
+      return { at: v.at, order: 0, turn };
+    });
+    const answerTurns = answers.map((a) => ({
+      at: a.at,
+      order: 1,
+      turn: {
+        id: a.id,
+        request: a.request,
+        answer: "",
+        markdown: a.answer,
+        at: a.at,
+        meta: "Nexus Auto",
+      } as Turn,
+    }));
+    return [...versionTurns, ...answerTurns]
+      .sort((x, y) => x.at - y.at || x.order - y.order)
+      .map((item) => item.turn);
+  }, [draftVersions, answers]);
   const phoneTab = (id: ViewTab) => () => {
     if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
     setTab(id);
@@ -2666,7 +2706,7 @@ export function Studio({
                   ? "Stock counts use built-in rules"
                   : viewingOlder
                     ? "Restore this version to change it"
-                    : "Ask for a change…"
+                    : "Ask a question or request a change…"
               }
               inputRef={revisionRef}
               tools={
