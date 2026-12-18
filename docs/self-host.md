@@ -74,8 +74,19 @@ helm install untl deploy/helm/untl -n untl \
   --set license.existingSecret=untl-license \
   --set modelKey.existingSecret=untl-model \
   --set ingress.enabled=true --set ingress.className=nginx \
-  --set ingress.host=untl.example.com --set ingress.tls.enabled=true --set ingress.tls.secretName=untl-tls
+  --set ingress.host=untl.example.com --set ingress.tls.enabled=true --set ingress.tls.secretName=untl-tls \
+  --set-string 'ingress.annotations.nginx\.ingress\.kubernetes\.io/proxy-body-size=8m' \
+  --set 'extraEnv[0].name=UNTL_SIGNUP_DOMAINS' --set 'extraEnv[0].value=example.com'
 ```
+
+Sign-up: the image sets `UNTL_SIGNUP=first`, so only the first account can sign up. Others need an
+email domain in `UNTL_SIGNUP_DOMAINS` (comma list), or `UNTL_SIGNUP=open`. Every account can spend the
+server's model key, so on a public ingress also put an authenticating proxy in front (for example
+oauth2-proxy). Do not set `UNTL_TAILNET_LOGIN` here: it trusts a header any client can send once the
+server listens beyond loopback, so the server refuses to start with it.
+
+The nginx `proxy-body-size` annotation matters: the ingress-nginx default (1 MB) refuses larger app
+imports and edits, which Untl accepts up to 8 MB.
 
 Main values (`deploy/helm/untl/values.yaml`):
 
@@ -92,7 +103,7 @@ Main values (`deploy/helm/untl/values.yaml`):
 | `networkPolicy.enabled` | `true` | Sandbox: no egress, ingress only from the server |
 | `server.egress.restrict`, `server.egress.httpsCidrs` | `false` | Limit the server to DNS, the sandbox and HTTPS to these ranges |
 
-The server runs as one replica with the `Recreate` strategy because SQLite lives on one volume. NetworkPolicy needs a CNI that enforces it (Calico, Cilium, GKE Dataplane V2, AKS with Azure or Calico policy, kind 0.24+).
+The server runs as one replica with the `Recreate` strategy because SQLite lives on one volume. NetworkPolicy needs a CNI that enforces it (Calico, Cilium, GKE Dataplane V2, AKS with Azure or Calico policy, kind 0.24+). Without one (for example EKS VPC CNI without the network policy agent) the sandbox can reach the network. `helm install` prints a one-line check; run it. On top of that, a sandbox `runtimeClassName` such as `gvisor` is recommended.
 
 Without an ingress: `kubectl -n untl port-forward svc/untl 4317:80` and open http://localhost:4317.
 

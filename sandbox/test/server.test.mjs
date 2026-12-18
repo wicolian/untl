@@ -63,3 +63,31 @@ test("builds run one at a time by default", async () => {
     await close();
   }
 });
+
+test("a caller that gives up while queued is dropped and its build never runs", { timeout: 5000 }, async () => {
+  let calls = 0;
+  let finishFirst;
+  const { base, close } = await serve(async (request) => {
+    calls += 1;
+    if (calls === 1) await new Promise((r) => (finishFirst = r));
+    return { ok: true, command: request.command, exitCode: 0, durationMs: 1, diagnostics: [], log: "" };
+  });
+  try {
+    const body = JSON.stringify({ files: {}, command: "build" });
+    const first = fetch(`${base}/build`, { method: "POST", body }).then((r) => r.json());
+    while (calls === 0) await new Promise((r) => setTimeout(r, 5));
+    const gaveUp = new AbortController();
+    const second = fetch(`${base}/build`, { method: "POST", body, signal: gaveUp.signal }).catch(() => "aborted");
+    while ((await (await fetch(`${base}/health`)).json()).waiting === 0) await new Promise((r) => setTimeout(r, 5));
+    gaveUp.abort();
+    await second;
+    while ((await (await fetch(`${base}/health`)).json()).waiting !== 0) await new Promise((r) => setTimeout(r, 5));
+    finishFirst();
+    assert.equal((await first).ok, true);
+    const third = await (await fetch(`${base}/build`, { method: "POST", body })).json();
+    assert.equal(third.ok, true);
+    assert.equal(calls, 2);
+  } finally {
+    await close();
+  }
+});

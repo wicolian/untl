@@ -2,7 +2,8 @@
 #
 #   cp deploy/docker/env.example .env      # then set UNTL_LICENSE_PATH and (optional) UNTL_FIREWORKS_KEY
 #   docker compose up -d --build
-#   open http://localhost:4317             # the first account you create is the owner
+#   open http://localhost:4317             # the first account is the owner; sign-up then closes
+#                                          # (UNTL_SIGNUP_DOMAINS=example.com lets your domain join)
 #
 # Two containers from one image: `untl` (server, web app, SQLite in the `untl-data` volume) and
 # `sandbox` (builds apps). The sandbox sits on an internal network with no route out, holds no
@@ -29,6 +30,8 @@ services:
       # Optional. Nexus Auto (Fireworks) key for the app builder and planner. Leave empty to use
       # saved skills, templates and a model key set in the UI (Model keys) instead.
       UNTL_FIREWORKS_KEY: ${UNTL_FIREWORKS_KEY:-}
+      # Optional. Email domains that may sign up after the first (owner) account, comma separated.
+      UNTL_SIGNUP_DOMAINS: ${UNTL_SIGNUP_DOMAINS:-}
       UNTL_PLAN_LIMIT: ${UNTL_PLAN_LIMIT:-200}
     secrets:
       - untl-license
@@ -62,7 +65,7 @@ services:
 
 secrets:
   untl-license:
-    file: ${UNTL_LICENSE_PATH:-./untl.license}
+    file: ${UNTL_LICENSE_PATH:?set UNTL_LICENSE_PATH in .env}
 
 volumes:
   untl-data:

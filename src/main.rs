@@ -80,6 +80,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !address.ip().is_loopback() && !remote {
         return Err("UNTL_ADDR must be a loopback socket address".into());
     }
+    // UNTL_TAILNET_LOGIN trusts the Tailscale-User-Login header, which only
+    // Tailscale Serve on the same host can set. A remote bind lets any client send it.
+    if remote && std::env::var_os("UNTL_TAILNET_LOGIN").is_some() {
+        return Err("UNTL_TAILNET_LOGIN needs a loopback UNTL_ADDR behind Tailscale Serve; unset it when UNTL_ALLOW_REMOTE=1".into());
+    }
     let database = db::Database::open(
         std::env::var_os("UNTL_DB")
             .map(Into::into)

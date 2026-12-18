@@ -9,8 +9,8 @@
 # Roles: `server` (default) runs Untl on :4317, `sandbox` runs the build sandbox on :8080.
 # No license, model key or database is baked in.
 
-ARG NODE_IMAGE=node:24-bookworm-slim
-ARG RUST_IMAGE=rust:1-bookworm
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
+ARG RUST_IMAGE=rust:1-bookworm@sha256:348bbd81d9ca743b08e1093f830fb4c0460cedbf34e99689bb8f68872a33efd8
 
 FROM ${NODE_IMAGE} AS web
 WORKDIR /src/web
@@ -67,6 +67,7 @@ RUN echo '{"files":{},"command":"build"}' | node /app/sandbox/cli.mjs | node -e 
 RUN echo '{"code":"function (input) { return { sum: input.a + input.b }; }","input":{"a":2,"b":3}}' | node /app/runtime/fnrun.mjs | tee /dev/stderr | grep -q '"sum":5'
 ENV UNTL_ADDR=0.0.0.0:4317 \
     UNTL_ALLOW_REMOTE=1 \
+    UNTL_SIGNUP=first \
     UNTL_DB=/data/state.sqlite3 \
     UNTL_SANDBOX_CLI=/app/sandbox/cli.mjs \
     UNTL_RUNTIME_CLI=/app/runtime/fnrun.mjs \

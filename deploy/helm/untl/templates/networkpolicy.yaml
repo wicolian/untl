@@ -1,3 +1,6 @@
+{{- if and .Values.server.egress.restrict (not .Values.networkPolicy.enabled) }}
+{{- fail "server.egress.restrict=true needs networkPolicy.enabled=true: the server egress policy is a NetworkPolicy." }}
+{{- end }}
 {{- if .Values.networkPolicy.enabled }}
 # The build sandbox: no egress at all (not even DNS), ingress only from the Untl server on 8080.
 apiVersion: networking.k8s.io/v1

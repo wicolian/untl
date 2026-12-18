@@ -111,16 +111,29 @@ async fn remote(url: &str, request: &Value) -> Result<Value, String> {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(down)?;
-    let response = client
+    let mut response = client
         .post(format!("{url}/build"))
         .json(request)
         .send()
         .await
         .map_err(down)?;
-    response
-        .json::<Value>()
-        .await
-        .map_err(|_| "The build sandbox sent an unreadable reply.".to_owned())
+    let unreadable = || "The build sandbox sent an unreadable reply.".to_owned();
+    if !response.status().is_success() {
+        return Err("The build sandbox is not available.".to_owned());
+    }
+    // Same ceiling as the Lambda reply, so a broken or hostile sandbox cannot fill this server's memory.
+    const REPLY_MAX: usize = 8 * 1024 * 1024;
+    if response.content_length().is_some_and(|n| n as usize > REPLY_MAX) {
+        return Err(unreadable());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| unreadable())? {
+        if body.len() + chunk.len() > REPLY_MAX {
+            return Err(unreadable());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice::<Value>(&body).map_err(|_| unreadable())
 }
 
 async fn local(cli: &PathBuf, request: &Value) -> Result<Value, String> {

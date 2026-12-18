@@ -22,18 +22,30 @@ const BODY_MAX = 6 * 1024 * 1024;
 let running = 0;
 const waiting = [];
 
-function slot() {
+// A caller that gives up (the server waits about 60 s) closes its connection. Its place in the
+// queue is dropped then, so builds nobody will read do not hold the sandbox for later callers.
+function slot(res) {
   if (running < concurrency) {
     running += 1;
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
   if (waiting.length >= queueMax) return null;
-  return new Promise((resolve) => waiting.push(resolve));
+  return new Promise((resolve) => {
+    const waiter = { resolve };
+    waiting.push(waiter);
+    res.on("close", () => {
+      const at = waiting.indexOf(waiter);
+      if (at !== -1) {
+        waiting.splice(at, 1);
+        resolve(false);
+      }
+    });
+  });
 }
 
 function release() {
   const next = waiting.shift();
-  if (next) next();
+  if (next) next.resolve(true);
   else running -= 1;
 }
 
@@ -75,9 +87,13 @@ export function createSandboxServer(options = {}) {
       request = null;
     }
     const command = typeof request?.command === "string" ? request.command : "";
-    const turn = slot();
+    const turn = slot(res);
     if (!turn) return send(res, 200, failure(command, "The build sandbox is busy. Try again in a moment."));
-    await turn;
+    if (!(await turn)) return; // the caller left while queued; it never held a slot
+    if (res.destroyed) {
+      release();
+      return;
+    }
     const started = Date.now();
     let reply;
     try {
