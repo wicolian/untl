@@ -204,11 +204,12 @@ type SiteRecord = {
 type SiteView = {
   host: string;
   plan?: SitePlan;
-  status?: "dns" | "issuing" | "live" | "failed" | "error";
+  status?: "dns" | "issuing" | "live" | "failed" | "error" | "lost";
   records?: SiteRecord[];
   local?: boolean;
   message?: string;
   removed?: boolean;
+  cleanup?: "pending";
 };
 const STATUS: Record<string, string> = {
   dns: "Waiting for DNS",
@@ -343,7 +344,16 @@ export function SiteDomain({
       if (method === "detach") {
         setView(null);
         setConfirm(false);
-        setNote("Address removed. It stopped serving at once. You can delete its DNS records.");
+        setNote(
+          reply.site.cleanup === "pending"
+            ? "Address removed. It stopped serving at once. Untl finishes removing its certificate on your next change. You can delete its DNS records."
+            : "Address removed. It stopped serving at once. You can delete its DNS records.",
+        );
+      } else if (reply.site.status === "lost") {
+        setView(null);
+        setNote(
+          "Another app proved " + reply.site.host + " in DNS, so it no longer serves this app.",
+        );
       } else {
         setView(reply.site);
         if (reply.site.plan) setPlan(reply.site.plan);
@@ -412,8 +422,9 @@ export function SiteDomain({
       </div>
       {view.local ? (
         <p>
-          This server answers for this address now. Point the name at this
-          server through your own proxy, with HTTPS.
+          {live
+            ? "This server answers for this address. Keep the TXT record: the server checks it every few minutes."
+            : "Add this record at your DNS provider, then select Check status. Point the name at this server through your own proxy, with HTTPS."}
         </p>
       ) : (
         !live &&
@@ -449,7 +460,7 @@ export function SiteDomain({
         </div>
       )}
       {view.message && <p role="alert">{view.message}</p>}
-      {status === "failed" && (
+      {status === "failed" && !view.message && (
         <p role="alert">
           The certificate could not be issued. Check the records, then select
           Check status to request a new one.

@@ -3488,7 +3488,7 @@ export function CustomApp({
   );
   const writePath = participant || site ? path : "/api/share/" + token;
   const save = async (state: SharedState) => {
-    if (!app || finished || !token) throw Error("This app has closed.");
+    if (!app || finished || !(site || token)) throw Error("This app has closed.");
     if (app.serverEnabled ?? hasServer(app))
       throw Error("This app saves through its server action.");
     try {
@@ -3518,7 +3518,7 @@ export function CustomApp({
   // The host runs the app's server action. A version conflict means someone
   // else acted first: read the latest version and send the same input once more.
   const run = async (input: Record<string, unknown>) => {
-    if (!app || finished || !token) throw Error("This app has closed.");
+    if (!app || finished || !(site || token)) throw Error("This app has closed.");
     const send = (version: number) =>
       request<ActionResult>(writePath + "/action", {
         input,
