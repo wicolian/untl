@@ -916,3 +916,27 @@ fn a_page_comes_back_byte_for_byte_from_its_file() {
         assert_eq!(appfile::write(&back), file);
     }
 }
+
+#[tokio::test]
+async fn the_business_map_is_owner_only_and_shows_only_the_callers_apps() {
+    let f = Fixture::new();
+    let (code, out, _) = call(&f.app, "", "/api/map", Value::Null).await;
+    assert_eq!(code, 401, "{out}");
+    assert!(out.get("apps").is_none());
+    let mine = signup(&f.app, "mapowner").await;
+    let other = signup(&f.app, "mapother").await;
+    let with_tables = |title: &str, table: &str| {
+        let mut parts = appfile::parse(&sample_file(title, "<h1>x</h1>")).unwrap();
+        parts.tables = json!({table: {"columns": {"name": {"type": "text", "required": true}}}});
+        appfile::write(&parts)
+    };
+    ok(&f.app, &mine, "/api/projects", json!({"title": "Hiring", "file": with_tables("Hiring", "candidates")})).await;
+    ok(&f.app, &other, "/api/projects", json!({"title": "Payroll", "file": with_tables("Payroll", "salaries")})).await;
+    let map = ok(&f.app, &mine, "/api/map", Value::Null).await;
+    let names: Vec<&str> = map["objects"].as_array().unwrap().iter().filter_map(|o| o["name"].as_str()).collect();
+    assert_eq!(names, vec!["candidates"]);
+    assert_eq!(map["apps"].as_array().unwrap().len(), 1);
+    assert_eq!(map["apps"][0]["title"], "Hiring");
+    let theirs = ok(&f.app, &other, "/api/map", Value::Null).await;
+    assert!(!theirs.to_string().contains("candidates"));
+}
