@@ -876,7 +876,7 @@ function dynamo(TableName) {
       const item = await get('sitehost:' + host);
       if (!item) return null;
       const value = unmarshall(item);
-      return { host: value.host, app: value.app, nonce: value.nonce, plan: value.plan,
+      return { host: value.host, app: value.app, nonce: value.nonce, conn: value.conn, plan: value.plan,
         active: value.active === true, created: value.created };
     },
     // Write a host entry. `expected` is null for a new host, or the entry read
@@ -887,9 +887,11 @@ function dynamo(TableName) {
         await client.send(new PutItemCommand({
           TableName, Item: marshall(item),
           ...(expected
-            ? { ConditionExpression: '#app = :app AND #nonce = :nonce',
-              ExpressionAttributeNames: { '#app': 'app', '#nonce': 'nonce' },
-              ExpressionAttributeValues: marshall({ ':app': expected.app, ':nonce': expected.nonce }) }
+            ? { ConditionExpression: '#app = :app AND #nonce = :nonce AND ' +
+                (expected.conn ? '#conn = :conn' : 'attribute_not_exists(#conn)'),
+              ExpressionAttributeNames: { '#app': 'app', '#nonce': 'nonce', '#conn': 'conn' },
+              ExpressionAttributeValues: marshall({ ':app': expected.app, ':nonce': expected.nonce,
+                ...(expected.conn ? { ':conn': expected.conn } : {}) }) }
             : { ConditionExpression: 'attribute_not_exists(id)' }),
         }));
         return true;

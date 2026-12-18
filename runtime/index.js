@@ -313,10 +313,12 @@ function defaultMail(message) {
   }
   return require('./ses').sendCode(message);
 }
+defaultMail.ready = () => (process.env.UNTL_SITE_PRINT === '1' && !process.env.AWS_LAMBDA_FUNCTION_NAME) ||
+  require('./ses').ready();
 
 function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup,
-  mail = defaultMail) {
-  const people = siteLib.createSite({ store, clock, mail });
+  mail = defaultMail, pad = siteLib.START_PAD_MS) {
+  const people = siteLib.createSite({ store, clock, mail, pad });
   async function proofFor(host) {
     try {
       return await lookup(host);
@@ -388,8 +390,10 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const entry = await store.siteHostGet(host);
     if (event.method === 'detach') {
       // Removing the entry stops the host at once: no page, no API, no session.
-      if (entry && entry.app === event.id) await store.siteHostDrop(host, event.id);
-      return { removed: true };
+      // `released` tells the operator whether this app really held the host.
+      const released = !!entry && entry.app === event.id;
+      if (released) await store.siteHostDrop(host, event.id);
+      return { removed: true, released };
     }
     const app = await store.read(event.id);
     check(liveApp(app), 410, 'This app has closed.');
@@ -402,14 +406,17 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         check(await store.siteHostPut(next, entry, next.active ? undefined : pendingUntil()), 409, conflict);
         return siteView(next);
       }
-      if (entry && liveApp(await store.read(entry.app))) {
-        // A live holder keeps the host once proven, or while its TXT proof is
-        // in DNS. An unproven claim cannot block the real domain owner.
-        check(!entry.active, 409, taken);
-        const proof = await proofFor(host);
-        check(!(proof && proof.id === entry.app && proof.nonce === entry.nonce), 409, taken);
-      }
-      const next = { host, app: event.id, nonce: randomBytes(16).toString('hex'), plan, active: false,
+      // DNS decides who holds a name. While the TXT record names another live
+      // app (a connected site or an assigned app's reviewed address), the
+      // host is taken. A holder whose record is gone from DNS, or a claim
+      // nobody proved, cannot block the real domain owner.
+      const proof = await proofFor(host);
+      if (proof && proof.id !== event.id) check(!liveApp(await store.read(proof.id)), 409, taken);
+      // When DNS already names this app, keep that value, so a claim made in
+      // between by someone else does not force a DNS change.
+      const nonce = proof && proof.id === event.id && /^[0-9a-f]{32}$/.test(proof.nonce)
+        ? proof.nonce : randomBytes(16).toString('hex');
+      const next = { host, app: event.id, nonce, conn: randomBytes(16).toString('hex'), plan, active: false,
         created: clock() };
       check(await store.siteHostPut(next, entry, pendingUntil()), 409, taken);
       return siteView(next);
@@ -478,6 +485,9 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const known = ['/api/site/me', '/api/site/signin/start', '/api/site/signin/check', '/api/site/signout',
       '/api/site/app', '/api/site/app/status', '/api/site/app/action'];
     check(known.includes(route) || tableMatch, 404, 'Route not found.');
+    // Every API call checks DNS again: once the TXT record stops naming this
+    // app and connection, the host stops answering for it.
+    check(matches(await proofFor(host)), 404, 'Route not found.');
     if (method === 'POST') check(siteLib.sameOrigin(event, host), 403, 'Open this page from its own address.');
     else check(method === 'GET', 405, 'Method not allowed.');
     const app = await store.read(entry.app);
@@ -489,11 +499,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         ...(entry.plan.mode === 'domain' ? { domain: entry.plan.domain } : {}) });
     }
     if (route === '/api/site/signin/start') return reply(await people.start(event, entry, siteBody(event)));
-    if (route === '/api/site/signin/check') {
-      // A session is only made while the TXT proof still names this app.
-      check(matches(await proofFor(host)), 404, 'Route not found.');
-      return reply(await people.check(event, entry, siteBody(event)));
-    }
+    if (route === '/api/site/signin/check') return reply(await people.check(event, entry, siteBody(event)));
     if (route === '/api/site/signout') return reply(await people.signOut(event));
     const user = await people.viewer(event, entry);
     check(user, 401, 'Sign in to continue.');

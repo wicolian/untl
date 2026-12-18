@@ -15,6 +15,13 @@ const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const LOCAL = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}$/;
 const TOKEN = /^[0-9a-f]{64}$/;
 const CODE = /^[0-9]{6}$/;
+// Daily sign-in emails per app and per host, on top of the per-IP and
+// per-email limits, so the shared sender cannot be used to flood people.
+const DAILY_SENDS = 500;
+const DAY_MS = 24 * 3600 * 1000;
+// Every start answer takes at least this long, so whether an email may sign
+// in (and so waits for the sender) cannot be read from the time it takes.
+const START_PAD_MS = 1500;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
 function domainName(value) {
@@ -97,8 +104,11 @@ function sameHash(a, b) {
   return left.length === 32 && right.length === 32 && timingSafeEqual(left, right);
 }
 
-// `entry` is the live host entry { host, app, nonce, plan }.
-function createSite({ store, clock, mail }) {
+// `entry` is the live host entry { host, app, nonce, conn, plan }. `nonce` is
+// the DNS proof value; `conn` is new on every connect, and sessions bind to
+// it, so reconnecting ends every session even when DNS keeps its value.
+const connOf = entry => entry.conn || entry.nonce;
+function createSite({ store, clock, mail, pad = START_PAD_MS }) {
   const sourceOf = event => event.requestContext?.http?.sourceIp || 'unknown';
   const limited = async (bucket, limit, windowMs) => !(await store.siteRate(bucket, limit, windowMs, clock()));
 
@@ -108,17 +118,32 @@ function createSite({ store, clock, mail }) {
     const email = emailOf(body?.email);
     if (!email) return { status: 400, body: { error: 'Enter a valid email address.' } };
     if (await limited(`start-ip:${entry.host}:${sourceOf(event)}`, 30, 3600_000) ||
-        await limited(`start-mail:${entry.app}:${email}`, 5, CODE_MS)) {
+        await limited(`start-mail:${entry.app}:${email}`, 5, CODE_MS) ||
+        await limited(`start-app:${entry.app}`, DAILY_SENDS, DAY_MS) ||
+        await limited(`start-host:${entry.host}`, DAILY_SENDS, DAY_MS)) {
       return { status: 429, body: { error: 'Too many requests. Wait a few minutes, then try again.' } };
     }
+    if (mail.ready && !mail.ready()) {
+      return { status: 503, body: { error: 'Sign-in email is not set up for this site yet.' } };
+    }
+    const began = Date.now();
+    const result = await send(entry, email);
+    const left = pad - (Date.now() - began);
+    if (left > 0) await new Promise(resolve => setTimeout(resolve, left));
+    return result;
+  }
+
+  async function send(entry, email) {
     if (allows(entry.plan, email)) {
       const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
       const salt = randomBytes(16).toString('hex');
       await store.siteCodeSet(entry.app, email, salt, codeHash(entry.app, email, salt, code), clock() + CODE_MS);
       try {
         await mail({ host: entry.host, email, code });
-      } catch {
-        return { status: 503, body: { error: 'The email could not be sent. Try again in a moment.' } };
+      } catch (error) {
+        // Same answer as for anyone else: a failed send must not tell a
+        // stranger that this email may sign in. The person asks again.
+        console.warn('Untl site code not sent', JSON.stringify({ host: entry.host, error: error?.name }));
       }
     }
     return { status: 200, body: { sent: true } };
@@ -144,7 +169,7 @@ function createSite({ store, clock, mail }) {
     const user = await store.siteUserEnsure(entry.app, email, now);
     const token = randomBytes(32).toString('hex');
     await store.siteSessionSet(sha256(token), {
-      app: entry.app, host: entry.host, nonce: entry.nonce, user, email, expires: now + SESSION_MS,
+      app: entry.app, host: entry.host, nonce: connOf(entry), user, email, expires: now + SESSION_MS,
     });
     return { status: 200, body: { user: { id: user, email } }, cookie: cookie(token, SESSION_MS / 1000) };
   }
@@ -162,7 +187,7 @@ function createSite({ store, clock, mail }) {
     if (!token) return null;
     const session = await store.siteSessionGet(sha256(token));
     if (!session || session.app !== entry.app || session.host !== entry.host ||
-        session.nonce !== entry.nonce || !(session.expires > clock()) || !allows(entry.plan, session.email)) {
+        session.nonce !== connOf(entry) || !(session.expires > clock()) || !allows(entry.plan, session.email)) {
       return null;
     }
     return { id: session.user, email: session.email };
@@ -173,4 +198,5 @@ function createSite({ store, clock, mail }) {
 
 module.exports = {
   createSite, planOf, emailOf, allows, sameOrigin, readCookie, COOKIE, CODE_MS, CODE_TRIES, SESSION_MS,
+  DAILY_SENDS, START_PAD_MS,
 };

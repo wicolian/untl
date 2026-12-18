@@ -305,7 +305,8 @@ function memoryStore() {
     },
     async siteHostPut(entry, expected) {
       const current = siteHosts.get(entry.host);
-      if (expected ? !current || current.app !== expected.app || current.nonce !== expected.nonce : current) {
+      if (expected ? !current || current.app !== expected.app || current.nonce !== expected.nonce ||
+          current.conn !== expected.conn : current) {
         return false;
       }
       siteHosts.set(entry.host, { ...entry });

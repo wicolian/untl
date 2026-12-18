@@ -1194,7 +1194,7 @@ function siteHarness() {
   const proofs = new Map(), sent = [];
   const store = memoryStore();
   const run = createHandler(store, () => now, undefined, async host => proofs.get(host) || null,
-    async message => { sent.push(message); });
+    async message => { sent.push(message); }, 0);
   const on = (host, rawPath, payload, cookie) => {
     const event = http(rawPath, payload);
     event.requestContext.domainName = host;
@@ -1312,4 +1312,89 @@ test('the app learns the signed-in person from the host, and a link guest cannot
   const cookie = await signIn('e.example.org', 'ana@example.com');
   const result = body(await on('e.example.org', '/api/site/app/action', { input: { _untlUser: forged }, version: 1 }, cookie));
   assert.equal(result.state.who.email, 'ana@example.com');
+});
+
+test('DNS decides who holds a host: a name another live app proves is refused, a lapsed one can be taken', async () => {
+  const { run, on, connect, proofs } = siteHarness();
+  const other = { ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Other' };
+  await run({ op: 'deploy', app });
+  await run({ op: 'deploy', app: other });
+  const host = 'portal.example.org';
+  // The TXT record names another live app (a reviewed address, say): taken.
+  proofs.set(host, { id: other.id, nonce: 'a'.repeat(32) });
+  assert.equal((await run({ op: 'site', id, host, method: 'attach', plan: { mode: 'open' } })).status, 409);
+  proofs.delete(host);
+  await connect(other.id, host, { mode: 'open' });
+  assert.equal((await run({ op: 'site', id, host, method: 'attach', plan: { mode: 'open' } })).status, 409);
+  body(await on(host, '/api/site/me'));
+  // The record moves away: the proven holder stops answering at once on its
+  // API, and the name is free for whoever proves it next.
+  proofs.delete(host);
+  body(await on(host, '/api/site/me'), 404);
+  const view = (await run({ op: 'site', id, host, method: 'attach', plan: { mode: 'open' } })).result;
+  assert.equal(view.active, false);
+});
+
+test('a claim made in between does not force the real owner to change DNS', async () => {
+  const { run, proofs } = siteHarness();
+  const other = { ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Other' };
+  await run({ op: 'deploy', app });
+  await run({ op: 'deploy', app: other });
+  const host = 'help.example.org';
+  const mine = (await run({ op: 'site', id, host, method: 'attach', plan: { mode: 'open' } })).result;
+  // Someone else claims the name before the owner's TXT record is live.
+  await run({ op: 'site', id: other.id, host, method: 'attach', plan: { mode: 'open' } });
+  // The owner's record goes live with the value Studio showed first.
+  const [, nonce] = mine.txt.value.slice('untl-site-v1='.length).split('.');
+  proofs.set(host, { id, nonce });
+  const again = (await run({ op: 'site', id, host, method: 'attach', plan: { mode: 'open' } })).result;
+  assert.equal(again.txt.value, mine.txt.value);
+  assert.equal((await run({ op: 'site', id, host, method: 'verify' })).result.active, true);
+});
+
+test('sign-in email has a daily cap per app and host', async () => {
+  const { run, connect, sent } = siteHarness();
+  const { DAILY_SENDS } = require(process.env.RUNTIME_TEST_ROOT + '/site.js');
+  await run({ op: 'deploy', app: { ...app, deadline: start + 3 * 86400_000 } });
+  const host = 'f.example.org';
+  await connect(id, host, { mode: 'open' });
+  const from = (n, email) => {
+    const event = http('/api/site/signin/start', { email });
+    event.requestContext.domainName = host;
+    event.requestContext.http.sourceIp = '198.51.100.' + (n % 250);
+    event.headers = { origin: 'https://' + host, 'content-type': 'application/json' };
+    return run(event);
+  };
+  for (let n = 0; n < DAILY_SENDS; n++) body(await from(n, `p${n}@example.com`));
+  body(await from(9999, 'last@example.com'), 429);
+  assert.equal(sent.length, DAILY_SENDS);
+});
+
+test('the start answer takes the same time and status whether or not the email may sign in', async () => {
+  const proofs = new Map();
+  const store = memoryStore();
+  let ready = true;
+  const mail = async () => {};
+  mail.ready = () => ready;
+  const run = createHandler(store, () => start, undefined, async host => proofs.get(host) || null, mail, 60);
+  await run({ op: 'deploy', app });
+  const host = 'g.example.org';
+  const view = (await run({ op: 'site', id, host, method: 'attach', plan: { mode: 'emails', emails: ['ana@example.com'] } })).result;
+  const [, nonce] = view.txt.value.slice('untl-site-v1='.length).split('.');
+  proofs.set(host, { id, nonce });
+  await run({ op: 'site', id, host, method: 'verify' });
+  const ask = email => {
+    const event = http('/api/site/signin/start', { email });
+    event.requestContext.domainName = host;
+    event.headers = { origin: 'https://' + host, 'content-type': 'application/json' };
+    return run(event);
+  };
+  for (const email of ['ana@example.com', 'eve@example.com']) {
+    const began = Date.now();
+    assert.deepEqual(body(await ask(email)), { sent: true });
+    assert.ok(Date.now() - began >= 55, email);
+  }
+  // No sender at all: everyone gets the same refusal.
+  ready = false;
+  for (const email of ['ana@example.com', 'eve@example.com']) assert.equal((await ask(email)).statusCode, 503);
 });
