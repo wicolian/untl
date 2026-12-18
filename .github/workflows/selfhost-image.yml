@@ -1,0 +1,65 @@
+# Builds the self-host image on native amd64 and arm64 runners and lints the Helm chart.
+# Nothing is pushed to any registry.
+name: Self-host image
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yaml
+      - deploy/**
+      - sandbox/**
+      - src/**
+      - web/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/selfhost-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build linux/${{ matrix.arch }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          push: false
+          load: true
+          tags: untl:ci
+      - name: Sandbox role answers a build
+        run: |
+          docker run -d --name sandbox --read-only --tmpfs /tmp --cap-drop ALL -p 127.0.0.1:8080:8080 untl:ci sandbox
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/health && break; sleep 1; done
+          curl -fsS -X POST http://127.0.0.1:8080/build -d '{"files":{},"command":"build"}' | python3 -c 'import sys,json;r=json.load(sys.stdin);print(r["ok"],r["exitCode"],r.get("bytes"));sys.exit(0 if r["ok"] else 1)'
+      - name: Server role refuses to start without a license
+        run: |
+          if docker run --rm --read-only untl:ci server; then echo "started without a license"; exit 1; fi
+
+  chart:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/untl --set license.existingSecret=untl-license
+      - run: helm template untl deploy/helm/untl --set license.existingSecret=untl-license --set ingress.enabled=true --set server.egress.restrict=true > /dev/null
+      - name: Missing license is a clear error
+        run: |
+          if helm template untl deploy/helm/untl 2>err.txt; then exit 1; fi
+          grep -q "signed license" err.txt
