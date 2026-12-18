@@ -1,0 +1,79 @@
+# Untl Helm values. See docs/self-host.md.
+
+image:
+  repository: untl
+  tag: local
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Signed Untl license. Either name an existing Secret (key `license`) or paste the file here.
+license:
+  existingSecret: ""
+  key: license
+  value: ""
+
+# Optional Nexus Auto (Fireworks) key for the app builder. Either an existing Secret or a value.
+# Empty: templates, saved skills and keys set in the UI under Model keys still work.
+modelKey:
+  existingSecret: ""
+  key: fireworks-key
+  value: ""
+# Model calls allowed per server start.
+planLimit: 200
+
+# Extra environment for the server (not the sandbox), for example UNTL_GUEST_ORIGIN.
+extraEnv: []
+
+server:
+  # SQLite on a ReadWriteOnce volume: exactly one replica, replaced with Recreate.
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  podSecurityContext: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  # Limit server egress (model calls) with a NetworkPolicy. Off: the server may reach any address.
+  egress:
+    restrict: false
+    # Allowed when restrict is true: DNS to kube-system and HTTPS to these CIDRs.
+    httpsCidrs: ["0.0.0.0/0"]
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  existingClaim: ""
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  host: untl.example.com
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: untl-tls
+
+sandbox:
+  replicas: 1
+  # Builds at a time per sandbox pod.
+  concurrency: 1
+  timeoutMs: 55000
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { cpu: "2", memory: 2Gi }
+  tmpSize: 1Gi
+  # Optional stronger isolation, for example gvisor (RuntimeClass `gvisor` with handler runsc).
+  runtimeClassName: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# NetworkPolicy: the sandbox accepts traffic only from the Untl server and sends nothing out.
+networkPolicy:
+  enabled: true
