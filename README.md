@@ -68,6 +68,17 @@ cargo run --locked
 
 Open `http://127.0.0.1:4317` and create an account. Each local account owns one workspace; the Rust server serves the React client and stores SQLite state, with no default user or bundled credentials. Set `UNTL_FIREWORKS_KEY` for local Nexus; `UNTL_PLAN_LIMIT` defaults to 20 attempts per process. See [Run locally](docs/run-locally.md) and [Hosted Studio](operator/README.md).
 
+## Self-host in your own cloud
+
+One image runs Untl on GCP, Azure, on-prem Kubernetes or a single VM, with the build sandbox in its own container that has no network access. With a license file:
+
+```sh
+cp deploy/docker/env.example .env   # set UNTL_LICENSE_PATH, optionally UNTL_FIREWORKS_KEY
+docker compose up -d --build
+```
+
+Open `http://localhost:4317`. Kubernetes uses the Helm chart in `deploy/helm/untl`. See [Self-host](docs/self-host.md) for the security model, upgrade and backup.
+
 ## Agents quick start
 
 Agents can reserve stand-ins or draft apps. Drafting is off by default and an agent can never launch. In Studio open **Stand-ins → Connect an agent**, tick **Let this agent draft apps**, create a 24-hour token, and keep it out of prompts, files and version control.

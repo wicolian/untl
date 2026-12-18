@@ -1,0 +1,22 @@
+Untl is starting. One server pod (SQLite on {{ if .Values.persistence.enabled }}a PersistentVolumeClaim{{ else }}an emptyDir: data is lost on restart{{ end }}) and {{ .Values.sandbox.replicas }} build sandbox pod(s).
+
+{{- if .Values.ingress.enabled }}
+Open {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}
+{{- else }}
+Try it without an ingress:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "untl.fullname" . }} 4317:{{ .Values.service.port }}
+  open http://localhost:4317
+{{- end }}
+
+The first account you create is the owner. Sign-up then closes. To let your team join, set
+UNTL_SIGNUP_DOMAINS=your-company.com in extraEnv. Keep Untl behind your company's network,
+VPN or an authenticating proxy too (docs/self-host.md).
+{{- if .Values.networkPolicy.enabled }}
+
+The sandbox has no network only if your CNI enforces NetworkPolicy. Check it (this must fail):
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "untl.fullname" . }}-sandbox -- node -e "fetch('https://example.com').then(()=>{console.log('OPEN: egress not blocked');process.exit(1)},()=>console.log('blocked'))"
+{{- end }}
+{{- if not (or .Values.modelKey.existingSecret .Values.modelKey.value) }}
+
+No model key is set: the app builder needs modelKey, or set a key in the UI under Model keys.
+{{- end }}

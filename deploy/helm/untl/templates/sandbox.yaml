@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "untl.fullname" . }}-sandbox
+  labels: {{- include "untl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandbox
+spec:
+  replicas: {{ .Values.sandbox.replicas }}
+  selector:
+    matchLabels: {{- include "untl.selector" . | nindent 6 }}
+      app.kubernetes.io/component: sandbox
+  template:
+    metadata:
+      labels: {{- include "untl.selector" . | nindent 8 }}
+        app.kubernetes.io/component: sandbox
+    spec:
+      # The sandbox needs no Kubernetes API, no service links and no secrets.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.sandbox.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: sandbox
+          image: {{ include "untl.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["sandbox"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: UNTL_SANDBOX_CONCURRENCY
+              value: {{ .Values.sandbox.concurrency | quote }}
+            - name: UNTL_SANDBOX_TIMEOUT_MS
+              value: {{ .Values.sandbox.timeoutMs | quote }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources: {{- toYaml .Values.sandbox.resources | nindent 12 }}
+          securityContext: {{- include "untl.containerSecurity" . | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.sandbox.tmpSize }}
+      {{- with .Values.sandbox.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.sandbox.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.sandbox.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

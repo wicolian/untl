@@ -74,8 +74,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let address = std::env::var("UNTL_ADDR").unwrap_or_else(|_| "127.0.0.1:4317".into());
     let address: std::net::SocketAddr = address.parse()?;
-    if !address.ip().is_loopback() {
+    // A container publishes its port through its own network boundary (compose
+    // port mapping, a Kubernetes Service), so the image opts in to a wider bind.
+    let remote = std::env::var("UNTL_ALLOW_REMOTE").is_ok_and(|v| v == "1");
+    if !address.ip().is_loopback() && !remote {
         return Err("UNTL_ADDR must be a loopback socket address".into());
+    }
+    // UNTL_TAILNET_LOGIN trusts the Tailscale-User-Login header, which only
+    // Tailscale Serve on the same host can set. A remote bind lets any client send it.
+    if remote && std::env::var_os("UNTL_TAILNET_LOGIN").is_some() {
+        return Err("UNTL_TAILNET_LOGIN needs a loopback UNTL_ADDR behind Tailscale Serve; unset it when UNTL_ALLOW_REMOTE=1".into());
     }
     let database = db::Database::open(
         std::env::var_os("UNTL_DB")

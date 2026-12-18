@@ -356,6 +356,45 @@ struct Login {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Empty {}
+/// Who may create a new account. UNTL_SIGNUP: "open" (default, hosted and
+/// local) or "first" (only the first account; the self-host image sets this).
+/// UNTL_SIGNUP_DOMAINS: comma list of email domains that may always sign up.
+pub(crate) fn signup_allowed(owners: i64, email: &str) -> bool {
+    signup_policy(
+        owners,
+        email,
+        std::env::var("UNTL_SIGNUP").ok().as_deref(),
+        std::env::var("UNTL_SIGNUP_DOMAINS").ok().as_deref(),
+    )
+}
+fn signup_policy(owners: i64, email: &str, mode: Option<&str>, domains: Option<&str>) -> bool {
+    let domain = email.rsplit_once('@').map(|(_, d)| d.trim().to_ascii_lowercase()).unwrap_or_default();
+    let listed = domains.is_some_and(|list| {
+        list.split(',')
+            .map(|d| d.trim().trim_start_matches('@').to_ascii_lowercase())
+            .any(|d| !d.is_empty() && d == domain)
+    });
+    if listed {
+        return true;
+    }
+    match mode.map(str::trim) {
+        Some("first") => owners == 0,
+        Some("closed") => false,
+        _ => true,
+    }
+}
+#[cfg(test)]
+#[test]
+fn signup_policy_closes_after_the_owner_unless_the_domain_is_listed() {
+    // Hosted and local runs leave UNTL_SIGNUP unset: sign-up stays open.
+    assert!(signup_policy(5, "a@x.com", None, None));
+    // The self-host image: only the first account, then listed domains only.
+    assert!(signup_policy(0, "owner@corp.com", Some("first"), None));
+    assert!(!signup_policy(1, "stranger@gmail.com", Some("first"), None));
+    assert!(signup_policy(1, "dev@corp.com", Some("first"), Some(" @Corp.com, other.org")));
+    assert!(!signup_policy(1, "dev@corp.com.evil.io", Some("first"), Some("corp.com")));
+    assert!(!signup_policy(0, "a@x.com", Some("closed"), None));
+}
 async fn signup(
     State(db): State<Database>,
     h: HeaderMap,
@@ -437,6 +476,14 @@ async fn authenticate(
             let owner = if let Some(id) = id {
                 id
             } else {
+                let owners: i64 = db.query_row("SELECT COUNT(*) FROM owners", [], |r| r.get(0))?;
+                if !signup_allowed(owners, &email) {
+                    return Err(Error::new(
+                        StatusCode::FORBIDDEN,
+                        "Sign-up is closed on this server. Ask the server owner to set UNTL_SIGNUP_DOMAINS or UNTL_SIGNUP=open.",
+                        Some("SIGNUP_CLOSED"),
+                    ));
+                }
                 let inserted = db.execute(
                     "INSERT INTO owners(name,email,hash) VALUES(?1,?2,?3)
                  ON CONFLICT(email) DO NOTHING",

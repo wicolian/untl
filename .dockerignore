@@ -1,0 +1,27 @@
+# Keep the build context small and free of secrets.
+**/node_modules
+**/dist
+target
+.git
+.untl
+.env
+.env.*
+*.license
+*.pem
+*.key
+*.sqlite*
+*.zip
+docs/*
+!docs/fonts
+infra
+operator
+runtime/test.cjs
+runtime/verify-*.cjs
+runtime/*.py
+slack/*
+!slack/manifest.json
+agent
+sdk
+scripts
+templates
+deploy/helm

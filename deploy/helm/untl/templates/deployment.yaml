@@ -1,0 +1,97 @@
+{{- if not (or .Values.license.existingSecret .Values.license.value) }}
+{{- fail "Set license.existingSecret or license.value: Untl does not start without a signed license." }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "untl.fullname" . }}
+  labels: {{- include "untl.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {{- include "untl.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels: {{- include "untl.selector" . | nindent 8 }}
+        app.kubernetes.io/component: server
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 10001
+        {{- with .Values.server.podSecurityContext }}{{ toYaml . | nindent 8 }}{{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: untl
+          image: {{ include "untl.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["server"]
+          ports:
+            - name: http
+              containerPort: 4317
+          env:
+            - name: UNTL_SANDBOX_URL
+              value: http://{{ include "untl.fullname" . }}-sandbox:8080
+            - name: UNTL_LICENSE_FILE
+              value: /run/secrets/untl/license
+            - name: UNTL_PLAN_LIMIT
+              value: {{ .Values.planLimit | quote }}
+            {{- if or .Values.modelKey.existingSecret .Values.modelKey.value }}
+            - name: UNTL_FIREWORKS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "untl.modelSecret" . }}
+                  key: {{ .Values.modelKey.key }}
+            {{- end }}
+            {{- with .Values.extraEnv }}{{ toYaml . | nindent 12 }}{{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: license
+              mountPath: /run/secrets/untl
+              readOnly: true
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/health, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources: {{- toYaml .Values.server.resources | nindent 12 }}
+          securityContext: {{- include "untl.containerSecurity" . | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "untl.fullname" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+        - name: license
+          secret:
+            secretName: {{ include "untl.licenseSecret" . }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.license.key }}
+                path: license
+      {{- with .Values.server.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.server.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}

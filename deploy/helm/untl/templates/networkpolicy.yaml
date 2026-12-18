@@ -1,0 +1,61 @@
+{{- if and .Values.server.egress.restrict (not .Values.networkPolicy.enabled) }}
+{{- fail "server.egress.restrict=true needs networkPolicy.enabled=true: the server egress policy is a NetworkPolicy." }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+# The build sandbox: no egress at all (not even DNS), ingress only from the Untl server on 8080.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "untl.fullname" . }}-sandbox
+  labels: {{- include "untl.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "untl.selector" . | nindent 6 }}
+      app.kubernetes.io/component: sandbox
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "untl.selector" . | nindent 14 }}
+              app.kubernetes.io/component: server
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress: []
+{{- if .Values.server.egress.restrict }}
+---
+# The server: DNS, HTTPS to the listed ranges (model calls) and the sandbox. Nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "untl.fullname" . }}-server-egress
+  labels: {{- include "untl.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "untl.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - podSelector:
+            matchLabels: {{- include "untl.selector" . | nindent 14 }}
+              app.kubernetes.io/component: sandbox
+      ports:
+        - { port: 8080, protocol: TCP }
+    - to:
+        {{- range .Values.server.egress.httpsCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - { port: 443, protocol: TCP }
+{{- end }}
+{{- end }}

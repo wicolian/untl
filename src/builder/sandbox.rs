@@ -1,5 +1,7 @@
 //! One call to the build sandbox (docs/sandbox.md): the Lambda microVM when
-//! `UNTL_SANDBOX_FUNCTION` is set, otherwise the local runner with the same reply.
+//! `UNTL_SANDBOX_FUNCTION` is set, a separate sandbox container when
+//! `UNTL_SANDBOX_URL` is set (self-host, docs/self-host.md), otherwise the
+//! local runner with the same reply.
 use super::files::Files;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -42,6 +44,8 @@ pub type FakeBuild = dyn Fn(&Files) -> Result<Reply, String> + Send + Sync;
 #[derive(Clone)]
 pub enum Sandbox {
     Lambda(String),
+    /// Base URL of `sandbox/server.mjs`, for example `http://sandbox:8080`.
+    Http(String),
     Local(PathBuf),
     #[cfg(test)]
     Fake(std::sync::Arc<FakeBuild>),
@@ -51,11 +55,16 @@ impl Sandbox {
     pub fn configured() -> Self {
         match std::env::var("UNTL_SANDBOX_FUNCTION") {
             Ok(name) if !name.trim().is_empty() => Self::Lambda(name.trim().to_owned()),
-            _ => Self::Local(
+            _ => match std::env::var("UNTL_SANDBOX_URL") {
+                Ok(url) if !url.trim().is_empty() => {
+                    Self::Http(url.trim().trim_end_matches('/').to_owned())
+                }
+                _ => Self::Local(
                 std::env::var_os("UNTL_SANDBOX_CLI")
                     .map(PathBuf::from)
                     .unwrap_or_else(|| "sandbox/cli.mjs".into()),
-            ),
+                ),
+            },
         }
     }
 
@@ -79,6 +88,7 @@ impl Sandbox {
             Self::Lambda(name) => crate::cloud::call_function(name, request, WAIT)
                 .await
                 .map_err(|e| e.message().to_owned())?,
+            Self::Http(url) => remote(url, &request).await?,
             Self::Local(cli) => local(cli, &request).await?,
         };
         let reply: Reply = serde_json::from_value(reply)
@@ -90,6 +100,40 @@ impl Sandbox {
         }
         Ok(reply)
     }
+}
+
+/// The sandbox container answers every request with the contract reply, a
+/// refusal included; only a transport failure is an `Err`.
+async fn remote(url: &str, request: &Value) -> Result<Value, String> {
+    let down = |_| "The build sandbox is not available.".to_owned();
+    let client = reqwest::Client::builder()
+        .timeout(WAIT + Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(down)?;
+    let mut response = client
+        .post(format!("{url}/build"))
+        .json(request)
+        .send()
+        .await
+        .map_err(down)?;
+    let unreadable = || "The build sandbox sent an unreadable reply.".to_owned();
+    if !response.status().is_success() {
+        return Err("The build sandbox is not available.".to_owned());
+    }
+    // Same ceiling as the Lambda reply, so a broken or hostile sandbox cannot fill this server's memory.
+    const REPLY_MAX: usize = 8 * 1024 * 1024;
+    if response.content_length().is_some_and(|n| n as usize > REPLY_MAX) {
+        return Err(unreadable());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| unreadable())? {
+        if body.len() + chunk.len() > REPLY_MAX {
+            return Err(unreadable());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice::<Value>(&body).map_err(|_| unreadable())
 }
 
 async fn local(cli: &PathBuf, request: &Value) -> Result<Value, String> {
@@ -119,4 +163,43 @@ async fn local(cli: &PathBuf, request: &Value) -> Result<Value, String> {
     let out = out.map_err(down)?;
     serde_json::from_slice(&out.stdout)
         .map_err(|_| "The build sandbox sent an unreadable reply.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sandbox container that echoes the file count back, so the request
+    /// shape and the reply parsing are both checked over real HTTP.
+    #[tokio::test]
+    async fn http_sandbox_posts_the_request_and_reads_the_reply() {
+        use axum::{Json, Router, routing::post};
+        let app = Router::new().route(
+            "/build",
+            post(|Json(body): Json<Value>| async move {
+                let files = body["files"].as_object().map_or(0, |f| f.len());
+                Json(json!({
+                    "ok": body["command"] == "build",
+                    "command": body["command"],
+                    "exitCode": 0,
+                    "diagnostics": [],
+                    "log": format!("{files} files"),
+                    "html": "<!doctype html>",
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let sandbox = Sandbox::Http(format!("http://{address}"));
+        assert!(sandbox.installed());
+        let mut files = Files::new();
+        files.insert("src/App.tsx".into(), "export default function App() {}".into());
+        let reply = sandbox.build(&files).await.unwrap();
+        assert!(reply.ok);
+        assert_eq!(reply.log, "1 files");
+        assert_eq!(reply.html.as_deref(), Some("<!doctype html>"));
+        let gone = Sandbox::Http("http://127.0.0.1:9".into());
+        assert_eq!(gone.build(&files).await.unwrap_err(), "The build sandbox is not available.");
+    }
 }
