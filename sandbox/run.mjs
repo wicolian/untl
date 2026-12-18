@@ -26,7 +26,7 @@ export const COMMANDS = Object.freeze(["build", "typecheck"]);
 export const EXTENSIONS = Object.freeze([".ts", ".tsx", ".css", ".json", ".svg"]);
 // The page and the bridge wrapper are part of the contract with Untl, so the agent cannot
 // change them. Everything outside src/ is refused by the path rule.
-export const LOCKED = Object.freeze([/^src\/components\/ui\//, /^src\/lib\/untl\.ts$/]);
+export const LOCKED = Object.freeze([/^src\/components\/ui\//, /^src\/components\/blocks\//, /^src\/lib\/untl\.ts$/]);
 const TEMPLATE_ENTRIES = ["index.html", "package.json", "tsconfig.json", "vite.config.ts", "components.json", "src"];
 
 /** Why a path is refused, or null when it may be written. */
@@ -40,7 +40,7 @@ export function pathProblem(path) {
   if (parts.some((p) => p === "" || p === "." || p === ".."))
     return "The path has an empty, '.' or '..' part.";
   if (LOCKED.some((re) => re.test(path)))
-    return "This file is locked: src/components/ui/** and src/lib/untl.ts cannot change. Add a new file under src/components/ instead.";
+    return "This file is locked: src/components/ui/**, src/components/blocks/** and src/lib/untl.ts cannot change. Add a new file under src/components/ instead.";
   const ext = EXTENSIONS.find((e) => path.endsWith(e));
   if (!ext || path.length === ext.length) return `Use one of these file types: ${EXTENSIONS.join(" ")}.`;
   return null;
