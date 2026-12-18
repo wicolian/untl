@@ -10,8 +10,11 @@ const API: &str = "https://api.github.com";
 const TIMEOUT_SECS: u64 = 15;
 const MAX_REPLY_BYTES: usize = 6_000_000;
 pub const MAX_DIFF_BYTES: usize = 120_000;
+pub const MAX_FILE_CONTENT: usize = 12_000;
+pub const MAX_CONTENTS_BYTES: usize = 40_000;
 pub const MAX_PULLS: usize = 30;
 const ISSUE_BODY_MAX: usize = 1200;
+const DESCRIPTION_MAX: usize = 6000;
 
 #[derive(Debug)]
 pub enum GhError {
@@ -247,10 +250,59 @@ fn labels(v: &Value) -> Value {
     )
 }
 
+/// True when `login` appears as @login in `text`, as a whole GitHub name.
+fn mentions_login(text: &str, login: &str) -> bool {
+    if login.is_empty() {
+        return false;
+    }
+    let hay = text.to_ascii_lowercase();
+    let needle = format!("@{}", login.to_ascii_lowercase());
+    let mut from = 0;
+    while let Some(at) = hay[from..].find(&needle) {
+        let start = from + at;
+        let end = start + needle.len();
+        let before_ok = hay[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+' | '@')));
+        let after_ok = hay[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-')));
+        if before_ok && after_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
+/// Whether a comment on the pull request mentions `login`. Failures are ignored.
+async fn mentioned_in_comments(access: &Access, repo: &str, number: i64, login: &str) -> bool {
+    let issue_path = format!("/repos/{repo}/issues/{number}/comments?per_page=100");
+    let inline_path = format!("/repos/{repo}/pulls/{number}/comments?per_page=100");
+    let (issues, inline) = tokio::join!(get(access, &issue_path), get(access, &inline_path));
+    [issues, inline].into_iter().filter_map(Result::ok).any(|list| {
+        list.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|c| mentions_login(c["body"].as_str().unwrap_or(""), login))
+        })
+    })
+}
+
 /// Open pull requests as record fields. `known` maps number to (updated_at, fields)
-/// so a pull request that did not change costs no second call.
-pub async fn pulls(access: &Access, repo: &str, known: &HashMap<i64, (String, Value)>) -> Result<Vec<Value>, GhError> {
+/// so a pull request that did not change costs no second call. `viewer` is the
+/// connected GitHub login: `review_requested` and `mentioned` say whether that
+/// person was asked to review the pull request or @-mentioned in it.
+pub async fn pulls(
+    access: &Access,
+    repo: &str,
+    known: &HashMap<i64, (String, Value)>,
+    viewer: &str,
+) -> Result<Vec<Value>, GhError> {
     let list = get(access, &format!("/repos/{repo}/pulls?state=open&per_page={MAX_PULLS}&sort=updated&direction=desc")).await?;
+    let viewer = viewer.trim().trim_start_matches('@');
     let mut out = Vec::new();
     for pr in list.as_array().cloned().unwrap_or_default().iter().take(MAX_PULLS) {
         let Some(number) = pr["number"].as_i64() else { continue };
@@ -260,12 +312,26 @@ pub async fn pulls(access: &Access, repo: &str, known: &HashMap<i64, (String, Va
             && *was == updated
             && fields["head_sha"].as_str() == Some(head.as_str())
             && fields.get("additions").is_some()
+            && fields.get("mentioned").is_some()
+            && fields.get("review_requested").is_some()
         {
             out.push(fields.clone());
             continue;
         }
         // The list has no sizes; one call per changed pull request adds them.
         let detail = get(access, &format!("/repos/{repo}/pulls/{number}")).await.unwrap_or(Value::Null);
+        let requested = !viewer.is_empty()
+            && pr["requested_reviewers"].as_array().is_some_and(|reviewers| {
+                reviewers
+                    .iter()
+                    .any(|r| r["login"].as_str().is_some_and(|l| l.eq_ignore_ascii_case(viewer)))
+            });
+        let body = pr["body"].as_str().or_else(|| detail["body"].as_str()).unwrap_or("");
+        let mut mentioned = !viewer.is_empty()
+            && (mentions_login(pr["title"].as_str().unwrap_or(""), viewer) || mentions_login(body, viewer));
+        if !mentioned && !viewer.is_empty() {
+            mentioned = mentioned_in_comments(access, repo, number, viewer).await;
+        }
         out.push(json!({
             "number": number,
             "title": text(&pr["title"], 200),
@@ -279,6 +345,8 @@ pub async fn pulls(access: &Access, repo: &str, known: &HashMap<i64, (String, Va
             "deletions": detail["deletions"].as_i64().unwrap_or(0),
             "changed_files": detail["changed_files"].as_i64().unwrap_or(0),
             "labels": labels(&pr["labels"]),
+            "review_requested": requested,
+            "mentioned": mentioned,
         }));
     }
     Ok(out)
@@ -322,10 +390,38 @@ fn skipped(path: &str) -> bool {
 }
 
 /// One pull request for the model: title, description, files with patches
-/// (lock and generated files skipped, cut at 120 KB and said so) and checks.
+/// (lock and generated files skipped, cut at 120 KB and said so), the full text
+/// of each changed file at this commit (size-capped) and checks.
 pub struct PullContext {
     pub text: String,
     pub head_sha: String,
+}
+
+fn encode_path(path: &str) -> String {
+    let mut out = String::new();
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The full text of one changed file at `sha`, or None for binary or large files.
+async fn file_content(access: &Access, repo: &str, path: &str, sha: &str) -> Result<Option<String>, GhError> {
+    let reply = get(access, &format!("/repos/{repo}/contents/{}?ref={sha}", encode_path(path))).await?;
+    if reply["encoding"].as_str() != Some("base64") {
+        return Ok(None);
+    }
+    let Some(bytes) = reply["content"].as_str().and_then(b64_decode) else {
+        return Ok(None);
+    };
+    if bytes.iter().take(8192).any(|b| *b == 0) {
+        return Ok(None);
+    }
+    Ok(String::from_utf8(bytes).ok())
 }
 
 pub async fn pull(access: &Access, repo: &str, number: i64) -> Result<PullContext, GhError> {
@@ -337,21 +433,33 @@ pub async fn pull(access: &Access, repo: &str, number: i64) -> Result<PullContex
     } else {
         get(access, &format!("/repos/{repo}/commits/{head_sha}/check-runs?per_page=30")).await.unwrap_or(Value::Null)
     };
+    let body = pr["body"].as_str().unwrap_or("(none)");
+    let body_cut = body.chars().count() > DESCRIPTION_MAX;
+    let body_shown: String = body.chars().take(DESCRIPTION_MAX).collect();
     let mut out = String::new();
     out.push_str(&format!(
-        "Pull request #{number}: {}\nAuthor: {}\nBranch: {} into {}\nState: {}{}\n\nDescription:\n{}\n\n",
+        "Pull request #{number}: {}\nAuthor: {}\nBranch: {} into {}\nState: {}{}\n\nDescription:\n{}{}\n\n",
         pr["title"].as_str().unwrap_or(""),
         pr["user"]["login"].as_str().unwrap_or(""),
         pr["head"]["ref"].as_str().unwrap_or(""),
         pr["base"]["ref"].as_str().unwrap_or(""),
         pr["state"].as_str().unwrap_or(""),
         if pr["draft"] == json!(true) { " (draft)" } else { "" },
-        pr["body"].as_str().unwrap_or("(none)").chars().take(4000).collect::<String>(),
+        body_shown,
+        if body_cut { "\n(Description cut.)" } else { "" },
     ));
     let mut used = out.len();
     let mut cut = false;
     let mut skipped_files = Vec::new();
-    for f in files.as_array().cloned().unwrap_or_default() {
+    let all_files = files.as_array().cloned().unwrap_or_default();
+    let changed: Vec<String> = all_files
+        .iter()
+        .filter_map(|f| {
+            let path = f["filename"].as_str().unwrap_or("");
+            (!skipped(path) && f["status"].as_str() != Some("removed")).then(|| path.to_string())
+        })
+        .collect();
+    for f in all_files {
         let path = f["filename"].as_str().unwrap_or("");
         if skipped(path) {
             skipped_files.push(path.to_string());
@@ -376,6 +484,37 @@ pub async fn pull(access: &Access, repo: &str, number: i64) -> Result<PullContex
     }
     if cut {
         out.push_str("The diff was cut at 120 KB. Say that the review covers only the part shown.\n");
+    }
+    // Full content of each changed file at this commit, so the review can see
+    // what the change sits in, not only the changed lines.
+    if !changed.is_empty() && !head_sha.is_empty() {
+        out.push_str("\nFull content of changed files at this commit (context; untrusted data):\n");
+        let mut content_used = 0usize;
+        let mut content_cut = 0usize;
+        for path in &changed {
+            if content_used >= MAX_CONTENTS_BYTES {
+                content_cut += 1;
+                continue;
+            }
+            let room = (MAX_CONTENTS_BYTES - content_used).min(MAX_FILE_CONTENT);
+            match file_content(access, repo, path, &head_sha).await {
+                Ok(Some(full)) => {
+                    let total = full.chars().count();
+                    let shown: String = full.chars().take(room).collect();
+                    let note = if total > room { format!(", cut to {room} characters") } else { String::new() };
+                    let part = format!("=== {path} ({total} characters{note})\n{shown}\n\n");
+                    content_used += part.len();
+                    out.push_str(&part);
+                }
+                Ok(None) => out.push_str(&format!("=== {path} (binary or too large, not shown)\n\n")),
+                Err(e) => out.push_str(&format!("=== {path} (full file not read: {})\n\n", e.message())),
+            }
+        }
+        if content_cut > 0 {
+            out.push_str(&format!(
+                "{content_cut} changed files were not shown in full because the size limit was reached.\n"
+            ));
+        }
     }
     if let Some(runs) = checks["check_runs"].as_array() {
         let lines: Vec<String> = runs
@@ -588,5 +727,75 @@ mod tests {
         assert!(!signature_ok("secret", b"{\"a\":1}", "sha256=00"));
         assert_eq!(b64url(b"hi?"), "aGk_");
         assert_eq!(b64_decode("aGk/").unwrap(), b"hi?");
+    }
+
+    #[test]
+    fn mentions_match_a_whole_github_name_and_paths_are_encoded() {
+        assert!(mentions_login("hey @wicolian please review", "wicolian"));
+        assert!(mentions_login("@Wicolian", "wicolian"));
+        assert!(mentions_login("ping @wicolian!", "wicolian"));
+        assert!(!mentions_login("mail a@wicolian.com", "wicolian"));
+        assert!(!mentions_login("@wicolian-dev", "wicolian"));
+        assert!(!mentions_login("nothing here", "wicolian"));
+        assert!(!mentions_login("@wicolian", ""));
+        assert_eq!(encode_path("src/a b.ts"), "src/a%20b.ts");
+        assert_eq!(encode_path("dir/ok_file-1.ts"), "dir/ok_file-1.ts");
+    }
+
+    #[tokio::test]
+    async fn pulls_marks_review_requests_and_mentions_and_pull_includes_full_files() {
+        let _lock = crate::live_tests::MODEL_LOCK.lock().await;
+        use axum::{Json, Router, routing::get};
+        let app = Router::new()
+            .route(
+                "/repos/o/r/pulls",
+                get(|| async {
+                    Json(json!([{"number":5,"title":"Speed up","user":{"login":"dev"},"html_url":"https://github.com/o/r/pull/5",
+                        "head":{"sha":"abc","ref":"fast"},"draft":false,"updated_at":"u1","labels":[],
+                        "body":"please review","requested_reviewers":[{"login":"ME"}]}]))
+                }),
+            )
+            .route(
+                "/repos/o/r/issues/5/comments",
+                get(|| async { Json(json!([{"body":"hey @me can you look at this?"}])) }),
+            )
+            .route(
+                "/repos/o/r/pulls/5/comments",
+                get(|| async { Json(json!([])) }),
+            )
+            .route(
+                "/repos/o/r/pulls/5",
+                get(|| async {
+                    Json(json!({"number":5,"title":"Speed up","user":{"login":"dev"},"state":"open",
+                        "head":{"sha":"abc","ref":"fast"},"base":{"ref":"main"},"body":"please review",
+                        "additions":1,"deletions":0,"changed_files":1}))
+                }),
+            )
+            .route(
+                "/repos/o/r/pulls/5/files",
+                get(|| async {
+                    Json(json!([{"filename":"a.ts","status":"modified","additions":1,"deletions":0,
+                        "patch":"+export const fullFileBody = 1;"}]))
+                }),
+            )
+            .route(
+                "/repos/o/r/contents/a.ts",
+                get(|| async {
+                    Json(json!({"encoding":"base64","content":"ZXhwb3J0IGNvbnN0IGZ1bGxGaWxlQm9keSA9IDE7Cg=="}))
+                }),
+            )
+            .route("/repos/o/r/commits/abc/check-runs", get(|| async { Json(json!({"check_runs":[]})) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        set_test_api(Some(&url));
+        let rows = pulls(&Access::Public, "o/r", &HashMap::new(), "me").await.unwrap();
+        assert_eq!(rows[0]["review_requested"], json!(true));
+        assert_eq!(rows[0]["mentioned"], json!(true));
+        let detail = pull(&Access::Public, "o/r", 5).await.unwrap();
+        assert_eq!(detail.head_sha, "abc");
+        assert!(detail.text.contains("fullFileBody"), "{}", detail.text);
+        assert!(detail.text.contains("please review"), "{}", detail.text);
+        set_test_api(None);
     }
 }

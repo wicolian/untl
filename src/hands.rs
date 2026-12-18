@@ -219,6 +219,8 @@ pub struct Ctx {
     installation: Option<i64>,
     notes: String,
     lists: HashMap<String, Value>,
+    /// The connected GitHub login, for review requests and @-mentions.
+    login: String,
 }
 
 fn load_ctx(conn: &Connection, owner: i64, scope: &str, lists: &[String]) -> Outcome<Ctx> {
@@ -236,11 +238,13 @@ fn load_ctx(conn: &Connection, owner: i64, scope: &str, lists: &[String]) -> Out
             found.insert(name.clone(), body["rows"].clone());
         }
     }
+    let link = link_of(conn, owner)?;
     Ok(Ctx {
         binding: load_binding(conn, owner, scope)?,
-        installation: link_of(conn, owner)?.map(|l| l.0),
+        installation: link.as_ref().map(|l| l.0),
         notes: notes_of(conn, owner)?,
         lists: found,
+        login: link.map(|l| l.1).unwrap_or_default(),
     })
 }
 
@@ -405,6 +409,7 @@ pub fn ctx_from_hosted(v: &Value) -> Ctx {
         installation: v["installation"].as_i64(),
         notes: v["notes"].as_str().unwrap_or("").to_string(),
         lists,
+        login: String::new(),
     }
 }
 
@@ -479,7 +484,7 @@ fn release_sync(app: &str) {
 async fn feed_rows(ctx: &Ctx, feed: &Feed, known: &HashMap<i64, (String, Value)>) -> Result<Vec<Value>, String> {
     let (access, repo) = github_for(ctx, false).await?;
     let rows = match feed.tool.as_str() {
-        "github.pulls" => github::pulls(&access, &repo, known).await,
+        "github.pulls" => github::pulls(&access, &repo, known, &ctx.login).await,
         "github.issues" => github::issues(&access, &repo).await,
         _ => return Err("This feed uses a tool this server does not have.".into()),
     };

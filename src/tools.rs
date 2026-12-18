@@ -34,7 +34,7 @@ pub const TOOLS: &[Tool] = &[
         params: &[],
         gives: &[
             "number", "title", "author", "url", "branch", "draft", "updated_at", "head_sha",
-            "additions", "deletions", "changed_files", "labels",
+            "additions", "deletions", "changed_files", "labels", "review_requested", "mentioned",
         ],
     },
     Tool {

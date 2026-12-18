@@ -158,6 +158,7 @@ On a check-in page, a guest can tick consent and paste a forwarded message. Untl
 ## Apps that read GitHub and post reviews
 
 - An app file can list `feeds` (up to 3: `github.pulls`, `github.issues`) that fill records with real pull requests or issues, step `use` (up to 3 read tools: `github.pull`, `notes.read`, `list.rows`) run before the model, and `actions` (up to 4: `github.review`, `github.comment`) the owner can run on a record.
+- A `github.pulls` row also says `review_requested` (the connected GitHub user is a requested reviewer) and `mentioned` (the user is @-mentioned in the title, description or comments). `github.pull` gives the model the description, the diff, the full text of each changed file (12,000 characters per file, 40,000 in all) and check results.
 - Connect GitHub in the connect panel (`untl.connect("github")` or the app's settings): install the Untl GitHub App on the repositories you choose. Or name a public repository: it is read only and never posted to.
 - Each app keeps its own repository and your company notes; they are never in the file, the page or a record. GitHub tokens are made per call and never stored.
 - `untl.act(action, recordId)` shows what will be posted and where, outside the app, and posts only after you confirm. Guests cannot post. One post per pull request version; if the pull request changed since the review the app says "This pull request changed. Review again."
