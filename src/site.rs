@@ -194,6 +194,19 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         return Err(Error::bad("Choose Connect, Check, Save or Remove."));
     }
     let host = hostname(&change.hostname)?;
+    // A connected host shadows everything else on it, so never the Studio's
+    // own address: the one this request came to, or one the operator lists.
+    let studio_hosts = std::env::var("UNTL_STUDIO_HOSTS").unwrap_or_default();
+    if change.method == "attach"
+        && (request_host(&h).as_deref() == Some(host.as_str())
+            || studio_hosts
+                .split(',')
+                .any(|name| name.trim().eq_ignore_ascii_case(&host)))
+    {
+        return Err(Error::bad(
+            "Use a subdomain that only this app serves, not the Studio address.",
+        ));
+    }
     let plan = match change.method.as_str() {
         "attach" | "signin" => sign_in_plan(change.sign_in.as_ref().unwrap_or(&Value::Null))?,
         _ => Value::Null,
@@ -956,8 +969,15 @@ mod tests {
         };
         let signup =
             json!({"name":"owner","email":"owner@example.test","password":"test-password"});
-        let (code, _, owner) =
-            call(&f, "studio.test", "POST", "/api/signup", "", Some(signup)).await;
+        let (code, _, owner) = call(
+            &f,
+            "studio.local.test",
+            "POST",
+            "/api/signup",
+            "",
+            Some(signup),
+        )
+        .await;
         assert_eq!(code, 200);
         f.db.transact(|conn, now| {
             for (id, access) in [("a".repeat(32), "1".repeat(64)), ("b".repeat(32), "2".repeat(64))] {
@@ -977,7 +997,7 @@ mod tests {
         let body = json!({"method":"attach","hostname":host,"signIn":plan});
         let (code, view, _) = call(
             f,
-            "studio.test",
+            "studio.local.test",
             "POST",
             &format!("/api/apps/{app}/domain"),
             owner,
@@ -1022,6 +1042,12 @@ mod tests {
     async fn a_connected_host_serves_only_its_app_to_its_own_people() {
         let (f, owner) = fixture().await;
         let (a, b) = ("a".repeat(32), "b".repeat(32));
+        // The Studio's own address can never become an app's site.
+        let studio =
+            json!({"method":"attach","hostname":"studio.local.test","signIn":{"mode":"open"}});
+        let path = format!("/api/apps/{a}/domain");
+        let refused = call(&f, "studio.local.test", "POST", &path, &owner, Some(studio)).await;
+        assert_eq!(refused.0, 400, "{}", refused.1);
         // An unknown host has no site surface at all.
         assert_eq!(
             call(&f, "support.example.test", "GET", "/api/site/me", "", None)
@@ -1098,7 +1124,7 @@ mod tests {
         assert_eq!(
             call(
                 &f,
-                "studio.test",
+                "studio.local.test",
                 "POST",
                 &format!("/api/apps/{a}/domain"),
                 &owner,
