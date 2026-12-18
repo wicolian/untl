@@ -15,8 +15,9 @@ docs/*
 !docs/fonts
 infra
 operator
-runtime/*
-!runtime/stock-action.js
+runtime/test.cjs
+runtime/verify-*.cjs
+runtime/*.py
 slack/*
 !slack/manifest.json
 agent

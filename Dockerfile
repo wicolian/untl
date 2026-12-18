@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
-# Untl self-host image: the Rust server with the web app, SQLite storage and the build sandbox
-# runner, in one image for linux/amd64 and linux/arm64. See docs/self-host.md.
+# Untl self-host image: the Rust server with the web app, SQLite storage, the app runtime
+# (QuickJS for app server functions) and the build sandbox runner, in one image for
+# linux/amd64 and linux/arm64. See docs/self-host.md.
 #
 #   docker build -t untl:local .
 #   docker buildx build --platform linux/amd64,linux/arm64 -t untl:local .
@@ -28,6 +29,12 @@ COPY sandbox/template/package.json sandbox/template/package-lock.json ./
 RUN npm ci --no-audit --no-fund && npm cache clean --force
 COPY sandbox/template/ ./
 
+FROM ${NODE_IMAGE} AS runtime
+WORKDIR /src/runtime
+COPY runtime/package.json runtime/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY runtime/*.js runtime/*.mjs ./
+
 FROM ${RUST_IMAGE} AS server
 WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
@@ -51,14 +58,18 @@ WORKDIR /app
 COPY --from=server /out/untl /app/untl
 COPY --from=web /src/web/dist /app/web/dist
 COPY --from=template /src/sandbox/template /app/sandbox/template
+COPY --from=runtime /src/runtime /app/runtime
 COPY sandbox/run.mjs sandbox/pack.mjs sandbox/cli.mjs sandbox/server.mjs /app/sandbox/
 COPY deploy/docker/entrypoint.sh /app/entrypoint.sh
 # Fail the image build, not the first app build, if the template does not build here.
 RUN echo '{"files":{},"command":"build"}' | node /app/sandbox/cli.mjs | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8"));if(!r.ok){console.error(r.log);process.exit(1)}console.log("template builds:",r.bytes,"bytes")'
+# And that an app server function runs in QuickJS here.
+RUN echo '{"code":"function (input) { return { sum: input.a + input.b }; }","input":{"a":2,"b":3}}' | node /app/runtime/fnrun.mjs | tee /dev/stderr | grep -q '"sum":5'
 ENV UNTL_ADDR=0.0.0.0:4317 \
     UNTL_ALLOW_REMOTE=1 \
     UNTL_DB=/data/state.sqlite3 \
     UNTL_SANDBOX_CLI=/app/sandbox/cli.mjs \
+    UNTL_RUNTIME_CLI=/app/runtime/fnrun.mjs \
     UNTL_LICENSE_FILE=/run/secrets/untl-license \
     NODE_ENV=production
 USER 10001:10001
