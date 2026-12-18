@@ -11,7 +11,7 @@ pub const MAX_ACTIONS: usize = 4;
 pub const MIN_EVERY: i64 = 60;
 pub const MAX_EVERY: i64 = 3600;
 pub const DEFAULT_EVERY: i64 = 300;
-const MAX_LITERAL: usize = 200;
+const MAX_LITERAL: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -24,6 +24,8 @@ pub struct Tool {
     pub name: &'static str,
     pub kind: Kind,
     pub params: &'static [&'static str],
+    /// Parameters a use may leave out.
+    pub optional: &'static [&'static str],
     pub gives: &'static [&'static str],
 }
 
@@ -32,6 +34,7 @@ pub const TOOLS: &[Tool] = &[
         name: "github.pulls",
         kind: Kind::Feed,
         params: &[],
+        optional: &[],
         gives: &[
             "number", "title", "author", "url", "branch", "draft", "updated_at", "head_sha",
             "additions", "deletions", "changed_files", "labels", "review_requested", "mentioned",
@@ -41,48 +44,126 @@ pub const TOOLS: &[Tool] = &[
         name: "github.issues",
         kind: Kind::Feed,
         params: &[],
+        optional: &[],
         gives: &["number", "title", "author", "url", "body", "labels", "updated_at"],
     },
     Tool {
         name: "github.pull",
         kind: Kind::Read,
         params: &["number"],
+        optional: &[],
         gives: &[],
     },
     Tool {
         name: "notes.read",
         kind: Kind::Read,
         params: &[],
+        optional: &[],
         gives: &[],
     },
     Tool {
         name: "list.rows",
         kind: Kind::Read,
         params: &["list"],
+        optional: &[],
         gives: &[],
     },
     Tool {
         name: "slack.messages",
         kind: Kind::Read,
         params: &["query"],
+        optional: &[],
         gives: &[],
     },
     Tool {
         name: "github.review",
         kind: Kind::Write,
         params: &["number", "verdict", "body"],
+        optional: &[],
         gives: &[],
     },
     Tool {
         name: "github.comment",
         kind: Kind::Write,
         params: &["number", "body"],
+        optional: &[],
         gives: &[],
     },
     Tool {
         name: "slack.post",
         kind: Kind::Write,
         params: &["text"],
+        optional: &[],
+        gives: &[],
+    },
+    Tool {
+        name: "postgres.query",
+        kind: Kind::Feed,
+        params: &["sql"],
+        optional: &["arg1", "arg2", "arg3", "arg4"],
+        gives: &["*"],
+    },
+    Tool {
+        name: "postgres.read",
+        kind: Kind::Read,
+        params: &["sql"],
+        optional: &["arg1", "arg2", "arg3", "arg4"],
+        gives: &[],
+    },
+    Tool {
+        name: "postgres.write",
+        kind: Kind::Write,
+        params: &["sql"],
+        optional: &["arg1", "arg2", "arg3", "arg4"],
+        gives: &[],
+    },
+    Tool {
+        name: "http.fetch",
+        kind: Kind::Feed,
+        params: &["endpoint"],
+        optional: &["arg1", "arg2", "arg3", "arg4"],
+        gives: &["*"],
+    },
+    Tool {
+        name: "http.read",
+        kind: Kind::Read,
+        params: &["endpoint"],
+        optional: &["arg1", "arg2", "arg3", "arg4"],
+        gives: &[],
+    },
+    Tool {
+        name: "http.send",
+        kind: Kind::Write,
+        params: &["endpoint"],
+        optional: &["arg1", "arg2", "arg3", "arg4"],
+        gives: &[],
+    },
+    Tool {
+        name: "jira.issues",
+        kind: Kind::Feed,
+        params: &["jql"],
+        optional: &[],
+        gives: &["key", "id", "summary", "status", "assignee", "reporter", "priority", "issue_type", "labels", "created", "updated", "url"],
+    },
+    Tool {
+        name: "jira.create",
+        kind: Kind::Write,
+        params: &["project", "summary", "description"],
+        optional: &["issuetype"],
+        gives: &[],
+    },
+    Tool {
+        name: "jira.comment",
+        kind: Kind::Write,
+        params: &["issue", "body"],
+        optional: &[],
+        gives: &[],
+    },
+    Tool {
+        name: "jira.transition",
+        kind: Kind::Write,
+        params: &["issue", "transition"],
+        optional: &[],
         gives: &[],
     },
 ];
@@ -129,13 +210,15 @@ pub struct Feed {
     pub name: String,
     pub label: String,
     pub tool: String,
+    /// Fixed values a connector feed sends, such as a SQL query or JQL.
+    pub with: BTreeMap<String, Source>,
     pub key: Option<String>,
     pub every: i64,
 }
 
 impl Feed {
     pub fn to_value(&self) -> Value {
-        let mut v = json!({"name": self.name, "label": self.label, "tool": self.tool, "with": {}, "every": self.every});
+        let mut v = json!({"name": self.name, "label": self.label, "tool": self.tool, "with": with_value(&self.with), "every": self.every});
         if let Some(key) = &self.key {
             v["key"] = json!(key);
         }
@@ -220,7 +303,7 @@ fn parse_with(
     };
     let mut out = BTreeMap::new();
     for (param, raw) in obj {
-        if !tool.params.contains(&param.as_str()) {
+        if !tool.params.contains(&param.as_str()) && !tool.optional.contains(&param.as_str()) {
             return Err(bad("A tool's with names a parameter the tool does not take."));
         }
         let text = raw.as_str().ok_or_else(|| bad("A tool parameter must be a field name, step.output or =text."))?;
@@ -248,6 +331,21 @@ fn parse_with(
     for param in tool.params {
         if !out.contains_key(*param) {
             return Err(bad("A tool is missing a parameter in with."));
+        }
+    }
+    // Optional arguments run from arg1 upward with no gaps.
+    for i in 2..=4 {
+        if out.contains_key(&format!("arg{i}")) && !out.contains_key(&format!("arg{}", i - 1)) {
+            return Err(bad("Tool arguments must run from arg1 upward with no gaps."));
+        }
+    }
+    // SQL, endpoint names and JQL are fixed text the owner approved, never a
+    // record field or model output.
+    for param in ["sql", "endpoint", "jql"] {
+        if let Some(source) = out.get(param)
+            && !matches!(source, Source::Literal(_))
+        {
+            return Err(bad("A query, endpoint or JQL value must be fixed text starting with =."));
         }
     }
     // The pull request number always comes from the record, never from the model or a fixed value.
@@ -297,7 +395,7 @@ pub fn parse_uses(
         let name = obj.get("tool").and_then(Value::as_str).unwrap_or("");
         let tool = tool(name)
             .filter(|t| t.kind == Kind::Read)
-            .ok_or_else(|| bad("A step can only use read tools: github.pull, notes.read, list.rows, slack.messages."))?;
+            .ok_or_else(|| bad("A step can only use read tools: github.pull, notes.read, list.rows, slack.messages, postgres.read, http.read."))?;
         let with = parse_with(obj.get("with"), tool, earlier)?;
         if out.iter().any(|u: &Use| u.tool == tool.name && u.with == with) {
             return Err(bad("A step uses the same tool twice."));
@@ -333,10 +431,15 @@ pub fn parse_feeds(value: Option<&Value>) -> Outcome<Vec<Feed>> {
         let tool_name = obj.get("tool").and_then(Value::as_str).unwrap_or("");
         let tool = tool(tool_name)
             .filter(|t| t.kind == Kind::Feed)
-            .ok_or_else(|| bad("A feed tool must be github.pulls or github.issues."))?;
-        parse_with(obj.get("with"), tool, &[])?;
+            .ok_or_else(|| bad("A feed tool must be github.pulls, github.issues, postgres.query, http.fetch or jira.issues."))?;
+        let with = parse_with(obj.get("with"), tool, &[])?;
+        // A feed has no record behind it, so every value it sends is fixed text.
+        if with.values().any(|source| !matches!(source, Source::Literal(_))) {
+            return Err(bad("A feed's with values must be fixed text starting with =."));
+        }
         let key = match obj.get("key") {
             None | Some(Value::Null) => None,
+            Some(Value::String(k)) if tool.gives.contains(&"*") && ident(k, 64) => Some(k.clone()),
             Some(Value::String(k)) if tool.gives.contains(&k.as_str()) => Some(k.clone()),
             Some(_) => return Err(bad("A feed key must be a field the feed gives, such as number.")),
         };
@@ -347,7 +450,7 @@ pub fn parse_feeds(value: Option<&Value>) -> Outcome<Vec<Feed>> {
                 .filter(|n| (MIN_EVERY..=MAX_EVERY).contains(n))
                 .ok_or_else(|| bad("A feed's every must be 60 to 3600 seconds."))?,
         };
-        out.push(Feed { name, label, tool: tool.name.to_string(), key, every });
+        out.push(Feed { name, label, tool: tool.name.to_string(), with, key, every });
     }
     Ok(out)
 }
@@ -381,7 +484,7 @@ pub fn parse_actions(value: Option<&Value>, steps: &[crate::steps::Step]) -> Out
         let tool_name = obj.get("tool").and_then(Value::as_str).unwrap_or("");
         let tool = tool(tool_name)
             .filter(|t| t.kind == Kind::Write)
-            .ok_or_else(|| bad("An action tool must be github.review, github.comment or slack.post."))?;
+            .ok_or_else(|| bad("An action tool must be github.review, github.comment, slack.post, postgres.write, http.send, jira.create, jira.comment or jira.transition."))?;
         let with = parse_with(obj.get("with"), tool, &outputs)?;
         let auto = match obj.get("mode").map(|m| m.as_str()) {
             None | Some(Some("ask")) => false,
@@ -472,5 +575,65 @@ mod tests {
         assert!(parse_feeds(Some(&json!([{"name":"a","label":"A","tool":"github.pulls","every":30}]))).is_err());
         assert!(parse_feeds(Some(&json!([{"name":"a","label":"A","tool":"github.pull"}]))).is_err());
         assert_eq!(parse_feeds(Some(&json!([feed]))).unwrap()[0].every, DEFAULT_EVERY);
+    }
+
+    #[test]
+    fn connector_tools_parse_with_fixed_sql_and_literal_args() {
+        let steps = json!([{
+            "name": "note", "label": "Note", "kind": "record", "auto": false,
+            "use": [{"tool": "postgres.read", "with": {"sql": "=SELECT note FROM customers WHERE id = $1", "arg1": "customer_id"}}],
+            "instruction": "Read the note.", "input": ["customer_id"],
+            "output": {"summary": "text"}
+        }]);
+        let parsed = crate::steps::parse_optional(Some(&steps)).unwrap();
+        assert_eq!(parsed[0].uses.len(), 1);
+        // A query that is not fixed text is refused, and so is a wrong arg name.
+        let bad_sql = json!([{"name": "n", "label": "N", "kind": "record", "auto": false,
+            "use": [{"tool": "postgres.read", "with": {"sql": "some_field"}}],
+            "instruction": "Read.", "input": ["x"], "output": {"s": "text"}}]);
+        assert!(crate::steps::parse_optional(Some(&bad_sql)).is_err());
+        let bad_arg = json!([{"name": "n", "label": "N", "kind": "record", "auto": false,
+            "use": [{"tool": "http.read", "with": {"endpoint": "=orders", "arg9": "x"}}],
+            "instruction": "Read.", "input": ["x"], "output": {"s": "text"}}]);
+        assert!(crate::steps::parse_optional(Some(&bad_arg)).is_err());
+
+        // A SQL feed: fixed query, fixed args, any column as the key.
+        let feeds = json!([{"name":"top","label":"Top customers","tool":"postgres.query",
+            "with":{"sql":"=SELECT name, sum(total) AS revenue FROM orders WHERE created_at >= $1 GROUP BY name ORDER BY revenue DESC", "arg1":"=2026-12-01"},
+            "key":"name", "every":300}]);
+        let parsed = parse_feeds(Some(&feeds)).unwrap();
+        assert_eq!(parsed[0].key.as_deref(), Some("name"));
+        assert!(parse_feeds(Some(&json!([{"name":"top","label":"Top","tool":"postgres.query",
+            "with":{"sql":"=SELECT 1"}}]))).is_ok());
+        // A feed that reads a record field is refused: there is no record yet.
+        let field_feed = json!([{"name":"top","label":"Top","tool":"postgres.query",
+            "with":{"sql":"=SELECT 1", "arg1":"customer_id"}}]);
+        assert!(parse_feeds(Some(&field_feed)).is_err());
+        // A write action names its SQL and can take record fields as arguments.
+        let actions = json!([
+            {"name":"save_note","label":"Save note","tool":"postgres.write",
+             "with":{"sql":"=INSERT INTO notes (customer, note) VALUES ($1, $2)", "arg1":"customer", "arg2":"note.summary"}, "mode":"ask"},
+            {"name":"file_it","label":"File it","tool":"jira.create",
+             "with":{"project":"=SUP", "summary":"note.summary", "description":"note.summary", "issuetype":"=Task"}},
+            {"name":"comment","label":"Comment","tool":"jira.comment","with":{"issue":"issue", "body":"note.summary"}},
+            {"name":"close","label":"Close","tool":"jira.transition","with":{"issue":"issue", "transition":"=Done"}}
+        ]);
+        let steps_all = json!([{
+            "name": "note", "label": "Note", "kind": "record", "auto": false,
+            "instruction": "Read it.", "input": ["customer", "issue"],
+            "output": {"summary": "text"}
+        }]);
+        let parsed = parse_actions(Some(&actions), &crate::steps::parse_optional(Some(&steps_all)).unwrap()).unwrap();
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(parsed[1].with.get("project").and_then(|s| match s { Source::Literal(l) => Some(l.as_str()), _ => None }), Some("SUP"));
+        let http_action = json!([{"name":"flag","label":"Flag","tool":"http.send","with":{"endpoint":"=flag", "arg1":"customer", "arg2":"note.summary"}}]);
+        assert!(parse_actions(Some(&http_action), &crate::steps::parse_optional(Some(&steps_all)).unwrap()).is_ok());
+        // Reading through a write tool, or writing through a read tool, is refused.
+        let read_tool = json!([{"name":"x","label":"X","tool":"postgres.read","with":{"sql":"=SELECT 1"}}]);
+        assert!(parse_actions(Some(&read_tool), &[]).is_err());
+        let jira_feed = json!([{"name":"sup","label":"Support","tool":"jira.issues","with":{"jql":"=project = SUP AND status != Done"},"key":"key"}]);
+        assert!(parse_feeds(Some(&jira_feed)).is_ok());
+        let jql_from_field = json!([{"name":"sup","label":"Support","tool":"jira.issues","with":{"jql":"query"}}]);
+        assert!(parse_feeds(Some(&jql_from_field)).is_err());
     }
 }

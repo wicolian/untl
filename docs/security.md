@@ -33,6 +33,16 @@ A sandboxed browser frame renders the HTML, CSS and client JavaScript. It receiv
 
 UNTL_ADDR can override the loopback listener. UNTL_DB sets the private SQLite file, default .untl/state.sqlite3. UNTL_TAILNET_LOGIN optionally restricts access to an identity supplied by a trusted Tailscale Serve proxy. Do not expose the listener directly. Registration lacks email verification, password recovery, organization membership and public abuse controls. Keep it private.
 
+## Connections to your own systems
+
+Connections let an app read and write the company's own Postgres database, internal HTTP APIs and Jira (Cloud, API token). The owner sets each one up in Connections; app pages, guests and records never receive a connection string, header secret or API token.
+
+- Secrets are encrypted at rest with AES-256-GCM. The key comes from UNTL_CONNECTORS_KEY (64 hex characters) when set, otherwise from a `connectors.key` file next to the database, created readable only by its owner. Keep both private and back them up with the database: without the key, saved connections cannot be decrypted.
+- Postgres reads run inside a read-only transaction with a 5 second statement timeout, one SELECT statement, at most 200 rows, and only `$1`-style parameters. Writes (INSERT, UPDATE, DELETE; UPDATE and DELETE need WHERE) run only through an owner-confirmed action that shows the exact SQL and values first. Apps see table and column names, never rows, in the builder prompt.
+- HTTP API calls reach only the endpoints the owner declared, with a fixed header secret. Addresses on localhost, private, link-local, shared and reserved ranges are refused unless the owner marks the connection internal; the cloud metadata addresses 169.254.169.254, 169.254.170.2 and fd00:ec2::254 are always refused. Responses are capped at 1 MB and 10 seconds, with no redirects.
+- Jira uses the site's REST API v3 with the owner's email and API token, capped at 2 MB and 15 seconds.
+- On a hosted deployment the operator Lambda must be able to reach the customer's database or API network. No hosted egress change ships with this; hosted apps' read steps do not receive connector secrets, so connector read tools run only on a self-hosted or local server.
+
 ## Limits and cost
 
 Hosted Studio and the guest runtime share one AWS account per stack. Current limits:

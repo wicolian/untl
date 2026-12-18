@@ -141,6 +141,18 @@ pub fn tools() -> Value {
     ])
 }
 
+/// How a company's own database, internal HTTP APIs and Jira work in apps, in
+/// every request. The CONNECTIONS state above says which are connected here.
+const CONNECTORS: &str = r##"DATA CONNECTIONS IN APPS (the company's own Postgres, HTTP APIs and Jira)
+- They work through src/untl.json, the same three shapes as GitHub: feeds fill live records, a step's "use" reads on the server before the model runs, and actions write after the owner confirms. No connection string, secret or token is ever in the page or the file. The owner connects each one in Connections.
+- Postgres. A feed runs one saved parameterized SELECT on a schedule: {"name":"top","label":"Top customers","tool":"postgres.query","with":{"sql":"=SELECT c.name, sum(o.total) AS revenue FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.created_at >= $1 GROUP BY c.name ORDER BY revenue DESC","arg1":"=2026-12-01"},"key":"name","every":300}. "with" values are fixed text starting with =; parameters are $1..$4 in the SQL with arg1..arg4 in that order. Each row's fields are the query's column names (lowercase them with AS), so write AS name in the SQL to get a field named name. Only SELECT (or WITH ... SELECT), one statement, at most 200 rows, a 5 second timeout. A read step uses {"tool":"postgres.read","with":{"sql":"=SELECT note FROM customers WHERE id = $1","arg1":"customer_id"}}; its rows go to the model as untrusted data, never to the page. A write action is {"name":"save_note","label":"Save note","tool":"postgres.write","with":{"sql":"=INSERT INTO notes (customer, note) VALUES ($1, $2)","arg1":"customer_id","arg2":"note.summary"},"mode":"ask"}: INSERT, UPDATE or DELETE only, UPDATE and DELETE need a WHERE clause, and the owner sees the exact SQL and values before confirming. Never build SQL from what a person typed: fixed SQL plus parameters only.
+- HTTP API. The owner declares endpoints (method, path template, allowed parameters) in Connections. A feed is {"tool":"http.fetch","with":{"endpoint":"=orders","arg1":"=acme","arg2":"=10"}} and a read step is {"tool":"http.read","with":{"endpoint":"=orders","arg1":"customer_id"}}: arg1..arg4 fill the path's {name} placeholders first, then the rest become query parameters (GET) or a JSON body (POST, PUT, PATCH). The answer must be JSON; an array of objects becomes the rows. Only GET endpoints can feed or be read; a POST/PUT/PATCH/DELETE endpoint is a write action with tool "http.send", owner-confirmed.
+- Jira. A feed is {"name":"support","label":"Support queue","tool":"jira.issues","with":{"jql":"=project = SUP AND status != Done ORDER BY created DESC"},"key":"key","every":300}; each row gives key, summary, status, assignee, reporter, priority, issue_type, labels, created, updated and url. Actions: {"tool":"jira.create","with":{"project":"=SUP","summary":"note.summary","description":"note.summary","issuetype":"=Task"}}, {"tool":"jira.comment","with":{"issue":"issue","body":"note.summary"}} and {"tool":"jira.transition","with":{"issue":"issue","transition":"=Done"}} (a status name such as =Done, or a step's list of options). All owner-confirmed, once per record version.
+- Page: use useRecords for feed rows and useConnections() for {github, slack, notes, postgres, http, jira} statuses ("connected" or "missing"). When a connection the app needs is "missing", show one calm sentence and a Connect card whose button calls connect("postgres"), connect("http") or connect("jira"); the owner finishes it in the panel that opens. Never invent rows from the database, an API or Jira: with no connection the empty state explains what the owner connects. Build the real flow anyway, exactly like the GitHub rule.
+- The builder sees table and column names for Postgres (listed in the CONNECTIONS state above), never rows, like attached datasets. Use only those tables and columns, compute everything from the real fields, and convert values safely (Number(v), String(v ?? "")).
+
+"##;
+
 /// The same for every request, so Nexus can reuse it from its cache.
 pub fn system() -> String {
     let others: Vec<&str> = TEMPLATE
@@ -197,6 +209,7 @@ pub fn request(
     }
     out.push_str(&format!("CONNECTIONS\n{connections}\n\n"));
     out.push_str(GITHUB);
+    out.push_str(CONNECTORS);
     if files.is_empty() {
         out.push_str("This is a new project: src/App.tsx is only a small example. Replace it.\n\n");
     } else {

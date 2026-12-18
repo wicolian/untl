@@ -10,6 +10,7 @@ mod assignments;
 mod checks;
 mod cloud;
 mod connect;
+mod connectors;
 mod context;
 mod db;
 mod duration;
