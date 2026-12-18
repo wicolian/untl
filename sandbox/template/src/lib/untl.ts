@@ -80,6 +80,15 @@ type RecordsBridge = {
   readonly ai: AiAllowance;
 };
 
+/** One row of an app table. `id` is set by the server; other keys are the table's columns. */
+export type TableRow = Readonly<{ id: string } & Record<string, Json>>;
+
+/** This app's tables and server functions. Writes only happen through call(). */
+export type TablesBridge = {
+  read(name: string): Promise<readonly TableRow[]>;
+  call(name: string, input: Record<string, unknown>): Promise<unknown>;
+};
+
 /** The bridge exactly as the host defines it on window.untl. */
 export type UntlBridge = {
   readonly data: Readonly<Record<string, readonly Row[]>>;
@@ -89,6 +98,7 @@ export type UntlBridge = {
   save(next: Record<string, unknown>): Promise<Record<string, unknown>>;
   run(input: Record<string, unknown>): Promise<unknown>;
   readonly records?: RecordsBridge;
+  readonly tables?: TablesBridge;
   readonly connections?: Connections;
   act?(action: string, id: string): Promise<UntlRecord>;
   connect?(name: string): void;
@@ -296,6 +306,84 @@ export function useRecords<F extends Fields = Fields>() {
     reports: records.reports(),
     ai: records.ai(),
   } as const;
+}
+
+// ---------------------------------------------------------------- app tables and server functions
+
+/** True when this app has server tables and functions (only after launch). */
+export function tablesAvailable(): boolean {
+  return !!bridge()?.tables;
+}
+
+function tablesApi(): TablesBridge {
+  const t = bridge()?.tables;
+  if (!t) throw new Error("Launch the app to load its tables and server functions.");
+  return t;
+}
+
+/** Read every row of one table, oldest first. */
+export async function readTable<T extends TableRow = TableRow>(name: string): Promise<readonly T[]> {
+  if (typeof name !== "string" || !name) throw new Error("Name the table to read.");
+  return (await tablesApi().read(name)) as readonly T[];
+}
+
+/**
+ * Call one server function from src/untl.json with a plain object input. The function runs
+ * on the server with its own transaction and enforces the app's rules. Resolves with its
+ * JSON result; rejects with the plain message it threw.
+ */
+export async function call<O = unknown>(fn: string, input: Record<string, unknown> = {}): Promise<O> {
+  if (typeof fn !== "string" || !fn) throw new Error("Name the server function to call.");
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw new Error("Function input must be a plain object.");
+  return (await tablesApi().call(fn, input)) as O;
+}
+
+/**
+ * Rows of one app table as React state, refreshed every 2 seconds and after refresh().
+ * In the editor preview there are no rows yet (available is false, ready is true).
+ * Call refresh() after a successful call() when you want the change at once.
+ */
+export function useTable<T extends TableRow = TableRow>(name: string) {
+  const available = tablesAvailable();
+  const [rows, setRows] = useState<readonly T[]>([]);
+  const [ready, setReady] = useState(!available);
+  const [error, setError] = useState<string | null>(null);
+  const live = useRef(true);
+  const refresh = useCallback(async () => {
+    if (!tablesAvailable()) return;
+    try {
+      const next = (await readTable<T>(name)) as readonly T[];
+      if (!live.current) return;
+      setRows(next);
+      setError(null);
+    } catch (e) {
+      if (!live.current) return;
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (live.current) setReady(true);
+    }
+  }, [name]);
+  useEffect(() => {
+    live.current = true;
+    if (!available) {
+      setRows([]);
+      setReady(true);
+      return () => {
+        live.current = false;
+      };
+    }
+    setReady(false);
+    void refresh();
+    const timer = setInterval(() => {
+      void refresh();
+    }, 2000);
+    return () => {
+      live.current = false;
+      clearInterval(timer);
+    };
+  }, [available, refresh]);
+  return { rows, ready, available, error, refresh } as const;
 }
 
 // ---------------------------------------------------------------- connections and actions

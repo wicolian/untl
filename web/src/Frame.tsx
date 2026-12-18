@@ -17,6 +17,12 @@ import type { SharedState, Snapshot } from "./v2types";
 
 export const RUN_IN_PREVIEW = "Launch to run this server action.";
 
+/** Live tables and server functions for the frame. Missing in the editor preview. */
+export type FrameData = {
+  read(table: string): Promise<readonly Record<string, unknown>[]>;
+  call(fn: string, input: Record<string, unknown>): Promise<unknown>;
+};
+
 function plainObject(bytes: string, limit: number, label: string) {
   if (utf8Size(bytes) > limit) throw Error(label + " is too large.");
   const value = JSON.parse(bytes);
@@ -53,6 +59,7 @@ function DocumentFrame({
   check = false,
   onChecked,
   records,
+  data,
   onAsk,
   onListen,
   assist,
@@ -76,6 +83,8 @@ function DocumentFrame({
   onChecked?: (result: CheckResult) => void;
   // Records and AI steps bridge. Missing for apps that do not use records.
   records?: FrameRecords;
+  // App tables and server functions. Missing in preview and for apps without them.
+  data?: FrameData;
   // The app's assistant, called from window.untl.ask inside the sandbox.
   onAsk?: (question: string) => Promise<{ answer: string; actions: unknown[] }>;
   // Voice input, called from window.untl.listen inside the sandbox.
@@ -96,6 +105,8 @@ function DocumentFrame({
   checked.current = onChecked;
   const recordsCfg = useRef(records);
   recordsCfg.current = records;
+  const dataCfg = useRef(data);
+  dataCfg.current = data;
   const askCfg = useRef(onAsk);
   askCfg.current = onAsk;
   const listenCfg = useRef(onListen);
@@ -119,6 +130,7 @@ function DocumentFrame({
         state: initial,
         server,
         records: !!recordsCfg.current,
+        tables: !!dataCfg.current,
         assist: !!assistOn.current,
         listen: !!listenCfg.current,
         grow: !!onHeightRef.current,
@@ -173,6 +185,52 @@ function DocumentFrame({
           if (m.op === "use" && m.id === undefined) controller.markUsed();
           else if (m.op === "connect" && typeof m.name === "string") controller.connect(m.name);
           else if (typeof m.id === "string") controller.handle(m);
+          return;
+        }
+        if (
+          m &&
+          typeof m === "object" &&
+          (m.kind === "table" || m.kind === "call")
+        ) {
+          const kind = m.kind;
+          const reply = (error?: string, payload?: Record<string, unknown>) =>
+            port?.postMessage({ id: m.id, kind, error, ...payload });
+          try {
+            if (!dataCfg.current)
+              throw Error(
+                kind === "call"
+                  ? "Launch the app to run its server functions."
+                  : "Launch the app to load its tables.",
+              );
+            if (kind === "table") {
+              if (m.op !== "read" || typeof m.table !== "string")
+                throw Error("Name the table to read.");
+              const rows = await dataCfg.current.read(m.table);
+              reply(undefined, { rows });
+            } else {
+              if (m.op !== "call" || typeof m.fn !== "string")
+                throw Error("Name the server function to call.");
+              let input: unknown = {};
+              try {
+                input = typeof m.input === "string" ? JSON.parse(m.input) : m.input;
+              } catch {
+                throw Error("Function input must be plain JSON.");
+              }
+              if (!input || typeof input !== "object" || Array.isArray(input))
+                throw Error("Function input must be a plain object.");
+              const output = await dataCfg.current.call(
+                m.fn,
+                input as Record<string, unknown>,
+              );
+              reply(undefined, { output: output === undefined ? null : output });
+            }
+          } catch (err) {
+            reply(
+              err instanceof Error && err.message
+                ? err.message
+                : "The server could not complete this request.",
+            );
+          }
           return;
         }
         if (

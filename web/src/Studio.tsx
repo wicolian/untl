@@ -662,6 +662,8 @@ export function Studio({
       theme: file?.theme,
       assistant,
       embed,
+      tables: file?.tables,
+      functions: file?.functions,
     });
   };
   const saveProjectFile = async (
@@ -3608,6 +3610,33 @@ export function CustomApp({
               request,
               steps: app.steps?.length ? app.steps : extractSteps(app.html),
               ...liveHands(app.id, !guest),
+            }
+          : undefined
+      }
+      data={
+        token
+          ? {
+              read: async (table: string) =>
+                (
+                  await request<{ rows: Record<string, unknown>[] }>(
+                    (guest
+                      ? "/api/share/" + encodeURIComponent(token)
+                      : "/api/apps/" + encodeURIComponent(app.id)) +
+                      "/tables/" +
+                      encodeURIComponent(table),
+                  )
+                ).rows,
+              call: async (fn: string, input: Record<string, unknown>) =>
+                (
+                  await request<{ output: unknown }>(
+                    (guest
+                      ? "/api/share/" + encodeURIComponent(token)
+                      : "/api/apps/" + encodeURIComponent(app.id)) +
+                      "/fn/" +
+                      encodeURIComponent(fn),
+                    { input },
+                  )
+                ).output,
             }
           : undefined
       }

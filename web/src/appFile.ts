@@ -31,6 +31,10 @@ export type AppFile = {
   feeds?: unknown[];
   /** Write actions the owner allows (github.review, github.comment, slack.post). */
   actions?: unknown[];
+  /** Typed app tables declared in the settings block. */
+  tables?: Record<string, unknown>;
+  /** Server functions declared in the settings block. */
+  functions?: Record<string, unknown>;
 };
 
 export const MAX_FILE_BYTES = 345000;
@@ -324,6 +328,8 @@ export function parseAppFile(text: string): AppFile {
     "embed",
     "feeds",
     "actions",
+    "tables",
+    "functions",
   ];
   for (const key of Object.keys(value))
     if (!allowed.includes(key))
@@ -362,6 +368,18 @@ export function parseAppFile(text: string): AppFile {
       : parseEmbed(value.embed);
   const feeds = validateList(value.feeds, "feeds", 3);
   const actions = validateList(value.actions, "actions", 4);
+  const tables =
+    value.tables === undefined || value.tables === null
+      ? undefined
+      : isObject(value.tables)
+        ? value.tables
+        : fail("tables must be an object of table names with columns and indexes.");
+  const functions =
+    value.functions === undefined || value.functions === null
+      ? undefined
+      : isObject(value.functions)
+        ? value.functions
+        : fail("functions must be an object of function names.");
   return {
     title: value.title.trim(),
     html,
@@ -373,6 +391,8 @@ export function parseAppFile(text: string): AppFile {
     embed,
     ...(feeds.length ? { feeds } : {}),
     ...(actions.length ? { actions } : {}),
+    ...(tables ? { tables } : {}),
+    ...(functions ? { functions } : {}),
   };
 }
 
@@ -415,6 +435,9 @@ export function writeAppFile(parts: AppFile): string {
   // Old files stay the same: the new keys appear only when used.
   if (parts.feeds?.length) settings.feeds = parts.feeds;
   if (parts.actions?.length) settings.actions = parts.actions;
+  if (parts.tables && Object.keys(parts.tables).length) settings.tables = parts.tables;
+  if (parts.functions && Object.keys(parts.functions).length)
+    settings.functions = parts.functions;
   const pretty = JSON.stringify(settings, null, 2)
     .replace(/<\/script/gi, "<\\/script");
   const block = `${APP_OPEN}\n${pretty}\n</script>`;
@@ -452,6 +475,8 @@ export function fileFromParts(parts: {
   embed?: Embed | null;
   feeds?: unknown[];
   actions?: unknown[];
+  tables?: Record<string, unknown>;
+  functions?: Record<string, unknown>;
 }): string {
   return writeAppFile({
     title: parts.title,
@@ -464,6 +489,8 @@ export function fileFromParts(parts: {
     embed: parts.embed ?? null,
     feeds: parts.feeds ?? [],
     actions: parts.actions ?? [],
+    tables: parts.tables,
+    functions: parts.functions,
   });
 }
 

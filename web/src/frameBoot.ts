@@ -12,7 +12,7 @@ export const MAX_INPUT = 32000;
 // Only pass an explicit data projection into the frame. No cookies, links, keys or host requests.
 export function documentFor(
   html: string,
-  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; assist?: boolean; listen?: boolean; grow?: boolean },
+  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; tables?: boolean; assist?: boolean; listen?: boolean; grow?: boolean },
   check: boolean,
 ) {
   const encoded = JSON.stringify(JSON.stringify({ ...initial, check })).replaceAll(
@@ -25,7 +25,7 @@ export function documentFor(
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">${themeStyle}
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
- const {data,links,state,server,check,records:recordsOn,assist:assistOn,listen:listenOn,grow}=JSON.parse(${encoded});
+ const {data,links,state,server,check,records:recordsOn,tables:tablesOn,assist:assistOn,listen:listenOn,grow}=JSON.parse(${encoded});
  const from=Array.from, string=String, later=setTimeout;
  function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v)}return v}
  let current=state;
@@ -70,6 +70,8 @@ export function documentFor(
  port.onmessage=({data:m})=>{
  if(m&&m.push==='records'){recUpdate(m);return}
  if(m&&m.kind==='records'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.report!==undefined?m.report:m.record));return}
+ if(m&&m.kind==='table'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(Array.isArray(m.rows)?m.rows:[]));return}
+ if(m&&m.kind==='call'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.output===undefined?null:m.output));return}
  if(m&&m.kind==='assist'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(m);return}
  if(m&&m.kind==='listen'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(m);return}
  const req=pending.get(m&&m.id); if(!req)return;pending.delete(m.id);
@@ -92,9 +94,17 @@ export function documentFor(
  if(server)startupWrite();
  send('run',bytes,{resolve,reject,run:true});
  });
+ const tableCall=(kind,payload)=>new Promise((resolve,reject)=>{
+  const id='tb'+(++recSeq); recPending.set(id,{resolve,reject});
+  post(Object.assign({id:id,kind:kind},payload));
+  later(()=>{if(recPending.delete(id))reject(untlError('The server did not answer. Try again.'))},20000);
+ });
+ const tablesApi=tablesOn?{read(name){if(typeof name!=='string'||!name)return Promise.reject(untlError('Name the table to read.'));return tableCall('table',{op:'read',table:name})},call(fn,input){if(typeof fn!=='string'||!fn)return Promise.reject(untlError('Name the server function to call.'));if(!input||typeof input!=='object'||Array.isArray(input))return Promise.reject(untlError('Function input must be a plain object.'));let bytes;try{bytes=JSON.stringify(input)}catch{return Promise.reject(untlError('Function input must be plain JSON.'))}if(!bytes||new TextEncoder().encode(bytes).length>32000)return Promise.reject(untlError('Keep function input under 32 KB.'));return tableCall('call',{op:'call',fn:fn,input:bytes})}}:undefined;
+ const tablesObject=tablesApi?Object.freeze(tablesApi):undefined;
  const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;
  const bridgeObj={data:freeze(data),links:freeze(links),get state(){return current},server,save,run};
  if(recordsApi)Object.defineProperty(bridgeObj,'records',{enumerable:true,get(){touchRecords();return recordsObject}});
+ if(tablesApi)Object.defineProperty(bridgeObj,'tables',{enumerable:true,get(){return tablesObject}});
  if(recordsOn){
   bridgeObj.act=function(action,id){if(typeof action!=='string'||!action)return Promise.reject(untlError('Name the action to run.'));if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record for this action.'));touchRecords();return recCall({op:'act',action:action,rid:id})};
   Object.defineProperty(bridgeObj,'connections',{enumerable:true,get(){touchRecords();return recConnections}});

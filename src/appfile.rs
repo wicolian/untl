@@ -49,6 +49,10 @@ pub struct Parts {
     pub feeds: Value,
     /// Write actions. Null or an empty list means none.
     pub actions: Value,
+    /// Typed app tables declared in the settings block. Null means none.
+    pub tables: Value,
+    /// Server functions declared in the settings block. Null means none.
+    pub functions: Value,
 }
 
 fn bad(message: String) -> Error {
@@ -238,7 +242,7 @@ pub fn parse(text: &str) -> Outcome<Parts> {
             "The untl-app block must be a JSON object with untl and title.".into(),
         ));
     };
-    const ALLOWED: &str = "untl, title, theme, steps, aiLimit, assistant, embed, feeds, actions";
+    const ALLOWED: &str = "untl, title, theme, steps, aiLimit, assistant, embed, feeds, actions, tables, functions";
     for key in map.keys() {
         if !ALLOWED.split(", ").any(|item| item == key) {
             return Err(bad(format!(
@@ -291,6 +295,8 @@ pub fn parse(text: &str) -> Outcome<Parts> {
     let hosted = crate::cloud::origin().is_some();
     let embed = crate::assist::parse_embed(map.get("embed"), hosted)?;
     let (feeds, actions) = crate::tools::canonical(map.get("feeds"), map.get("actions"), &steps)?;
+    let tables = crate::tables::parse_tables(map.get("tables"))?;
+    let functions = crate::tables::parse_functions(map.get("functions"))?;
     Ok(Parts {
         title,
         html,
@@ -302,6 +308,8 @@ pub fn parse(text: &str) -> Outcome<Parts> {
         embed,
         feeds,
         actions,
+        tables,
+        functions,
     })
 }
 
@@ -381,6 +389,11 @@ pub fn write(parts: &Parts) -> String {
     // Old files stay byte for byte: the new keys appear only when used.
     for (key, value) in [("feeds", &parts.feeds), ("actions", &parts.actions)] {
         if value.as_array().is_some_and(|items| !items.is_empty()) {
+            settings.insert(key.into(), value.clone());
+        }
+    }
+    for (key, value) in [("tables", &parts.tables), ("functions", &parts.functions)] {
+        if value.is_object() {
             settings.insert(key.into(), value.clone());
         }
     }
