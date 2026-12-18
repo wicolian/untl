@@ -142,7 +142,7 @@ pub fn parse_tables(value: Option<&Value>) -> Outcome<Value> {
     // table names are known.
     let mut names: Vec<String> = map.keys().cloned().collect();
     names.sort();
-    let mut parsed: Vec<(String, Vec<Column>, Vec<String>, Vec<(usize, String)>)> = Vec::new();
+    let mut parsed: Vec<ParsedTable> = Vec::new();
     for name in &names {
         if !valid_name(name) {
             return Err(bad(format!(
@@ -463,7 +463,13 @@ fn present(table: &Table, id: &str, stored: &Map<String, Value>) -> Value {
     Value::Object(out)
 }
 
-fn rows_of(conn: &Connection, app: &str, table: &str) -> Outcome<Vec<(String, i64, Map<String, Value>)>> {
+/// One stored row: its id, insert order and column values.
+type StoredRow = (String, i64, Map<String, Value>);
+
+/// A table during schema parsing: name, columns, indexes and ref targets.
+type ParsedTable = (String, Vec<Column>, Vec<String>, Vec<(usize, String)>);
+
+fn rows_of(conn: &Connection, app: &str, table: &str) -> Outcome<Vec<StoredRow>> {
     let mut stmt = conn.prepare(
         "SELECT id,seq,data FROM app_rows WHERE app=?1 AND tbl=?2 ORDER BY seq ASC",
     )?;
@@ -1152,6 +1158,7 @@ fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, messag
 
 /// Run one server function inside the caller's SQLite transaction. Every db
 /// call it makes runs on this app's rows only; an error rolls back all writes.
+#[allow(clippy::too_many_arguments)]
 pub fn call_function(
     conn: &Connection,
     app: &str,
@@ -1211,11 +1218,7 @@ pub fn call_function(
                 return Ok(value);
             }
             let text = message["error"].as_str().unwrap_or("The function failed.");
-            return if message["kind"].as_str() == Some("user") {
-                Err(bad(text.chars().take(300).collect::<String>()))
-            } else {
-                Err(bad(text.chars().take(300).collect::<String>()))
-            };
+            return Err(bad(text.chars().take(300).collect::<String>()));
         }
         let op = message["op"].as_str().unwrap_or_default().to_owned();
         let args = message.get("args").cloned().unwrap_or(Value::Null);
