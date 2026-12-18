@@ -123,6 +123,38 @@ function readGithubApp() {
       });
   return githubCache;
 }
+// The key that seals workspace connection secrets (Postgres, HTTP APIs,
+// Jira). Each request runs in a fresh folder, so the key cannot live next to
+// the database: it is read from SSM for the routes that use connections and
+// handed only to the Rust process environment, like the GitHub App. Without
+// it, saving a connection is refused with a plain message and saved
+// connections read as not connected.
+const CONNECTORS_PARAMETER = "/untl/connectors-key";
+let connectorsCache;
+let connectorsRetry = 0;
+function readConnectorsKey() {
+  if (Date.now() < connectorsRetry) return Promise.resolve("");
+  if (!connectorsCache)
+    connectorsCache = Promise.resolve()
+      .then(() => {
+        const { SSMClient, GetParameterCommand } = require("@aws-sdk/client-ssm");
+        return new SSMClient({ maxAttempts: 2 }).send(
+          new GetParameterCommand({ Name: CONNECTORS_PARAMETER, WithDecryption: true }),
+        );
+      })
+      .then((r) => {
+        const text = (r.Parameter?.Value || "").trim();
+        if (!/^[0-9a-fA-F]{64}$/.test(text)) throw Object.assign(Error("bad key"), { name: "InvalidKey" });
+        return text;
+      })
+      .catch((e) => {
+        console.error("Connectors key unavailable", e.name);
+        connectorsCache = undefined;
+        connectorsRetry = Date.now() + 300000;
+        return "";
+      });
+  return connectorsCache;
+}
 // Routes that read GitHub or post to it.
 const usesGithub = (route) =>
   /^\/api\/(?:connections(?:\/|$)|hands\/|steps\/preview$|apps\/[0-9a-f]{64}(?:\/feeds\/sync|\/act)?$|apps$)/.test(route || "");
@@ -572,6 +604,8 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     else delete env.UNTL_BUILD_PREPARE;
     if (nexus.github) env.UNTL_GITHUB_APP = nexus.github;
     else delete env.UNTL_GITHUB_APP;
+    if (nexus.connectors) env.UNTL_CONNECTORS_KEY = nexus.connectors;
+    else delete env.UNTL_CONNECTORS_KEY;
     delete env.UNTL_GITHUB_TOKEN;
     const child = execFile(
       path.join(__dirname, "untl"),
@@ -1105,7 +1139,8 @@ async function handsTask(event, context) {
     try {
       await writeFile(path.join(dir, "operator.license"), license, { mode: 0o600 });
       if (bytes) await writeFile(path.join(dir, "account.db"), bytes, { mode: 0o600 });
-      const reply = await invoke(dir, request, "--hands", { github: githubApp, scope });
+      const connectors = await readConnectorsKey();
+      const reply = await invoke(dir, request, "--hands", { github: githubApp, scope, connectors });
       const changed = await readFile(path.join(dir, "account.db"));
       if (keep && !bytes?.equals(changed))
         await save(scope, meta, changed, Number(meta.purgeAt?.N || 0), [], null, null);
@@ -1452,6 +1487,8 @@ async function route(event) {
     )
       voiceOn = !!(await readVoiceKey());
     const githubApp = usesGithub(route) ? await readGithubApp() : "";
+    // Connections are read and saved on the same routes as GitHub.
+    const connectorsKey = usesGithub(route) ? await readConnectorsKey() : "";
     const query = githubReturn ? String(event.rawQueryString || "").slice(0, 2000) : "";
     const response = await invoke(
       dir,
@@ -1473,6 +1510,7 @@ async function route(event) {
         scope,
         voice: voiceOn,
         github: githubApp,
+        connectors: connectorsKey,
       },
     );
     const changed = await readFile(path.join(dir, "account.db"));

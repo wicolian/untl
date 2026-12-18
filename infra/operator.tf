@@ -50,7 +50,9 @@ resource "aws_iam_role_policy" "studio" {
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = aws_lambda_function.runtime.arn },
       # App builds call the build sandbox (infra/sandbox). The background build job uses the self-invoke above.
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:${local.sandbox}" },
-      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = ["arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key", "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/voice-key"] }
+      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = ["arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key", "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/voice-key"] },
+      # Seals workspace connection secrets (Postgres, HTTP APIs, Jira). A SecureString made outside Terraform, like the keys above.
+      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/connectors-key" }
     ]
   })
 }
