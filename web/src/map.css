@@ -19,8 +19,8 @@
 }
 
 .stage.map-stage {
-  width: min(1320px, 100% - 48px);
-  margin: 28px auto 48px;
+  width: min(1600px, 100% - 40px);
+  margin: 16px auto 16px;
 }
 .bm {
   display: flex;
@@ -491,6 +491,9 @@ button.bm-chipnode:hover {
 .bm-fm-field.read {
   border-color: color-mix(in srgb, var(--bm-src) 45%, var(--line));
 }
+.bm-fm-field.gap {
+  visibility: hidden;
+}
 
 /* empty */
 .bm-empty {
@@ -566,7 +569,7 @@ button.bm-chipnode:hover {
 /* workspace canvas (React Flow) */
 .mg {
   position: relative;
-  height: max(560px, calc(100dvh - 236px));
+  height: max(520px, calc(100dvh - 206px));
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
@@ -605,7 +608,7 @@ button.bm-chipnode:hover {
   transition: opacity 0.14s;
 }
 .mg .react-flow__node.dim {
-  opacity: 0.28;
+  opacity: 0.18;
 }
 .mg .react-flow__edge-textbg {
   fill: var(--panel);
@@ -613,7 +616,7 @@ button.bm-chipnode:hover {
 }
 .mg .react-flow__edge-text {
   fill: var(--ink);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 
@@ -628,7 +631,7 @@ button.bm-chipnode:hover {
   transition: opacity 0.14s;
 }
 .mg-edge.dim {
-  opacity: 0.08;
+  opacity: 0.05;
 }
 .mg-edge.on {
   opacity: 1;
@@ -659,18 +662,18 @@ button.bm-chipnode:hover {
   fill: var(--bm-obj);
 }
 
-/* legend */
+/* legend, in the page head */
 .mg-legend {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex-shrink: 0;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
-  box-shadow: var(--soft);
   color: var(--body);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .mg-legend > div {
   display: flex;
@@ -705,7 +708,6 @@ button.bm-chipnode:hover {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  width: 224px;
   pointer-events: none;
 }
 .mg-zone div {
@@ -715,22 +717,23 @@ button.bm-chipnode:hover {
 .mg-zone span {
   display: grid;
   place-items: center;
+  flex-shrink: 0;
   width: 20px;
   height: 20px;
   border-radius: 50%;
   background: var(--ink);
   color: var(--paper);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   margin-top: 1px;
 }
 .mg-zone strong {
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: -0.01em;
 }
 .mg-zone small {
   color: var(--quiet);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* nodes */
@@ -740,7 +743,7 @@ button.bm-chipnode:hover {
   background: var(--panel);
   box-shadow: var(--soft);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 .mg-node:hover {
@@ -750,9 +753,9 @@ button.bm-chipnode:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 212px;
-  height: 52px;
-  padding: 0 12px 0 10px;
+  width: 168px;
+  height: 56px;
+  padding: 0 10px;
 }
 .mg-source.missing {
   border-style: dashed;
@@ -788,7 +791,7 @@ button.bm-chipnode:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 570;
   letter-spacing: -0.01em;
 }
@@ -797,7 +800,7 @@ button.bm-chipnode:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--quiet);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .mg-text small.live {
   color: var(--green);
@@ -809,10 +812,10 @@ button.bm-chipnode:hover {
   padding-bottom: 8px;
 }
 .mg-object {
-  width: 224px;
+  width: 188px;
 }
 .mg-app {
-  width: 256px;
+  width: 196px;
   border-style: dashed;
   border-color: color-mix(in srgb, var(--quiet) 70%, transparent);
   box-shadow: none;
@@ -821,21 +824,27 @@ button.bm-chipnode:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 46px;
+  height: 52px;
   padding: 0 10px;
   border-bottom: 1px solid var(--line);
 }
 .mg-app .mg-head {
-  height: 54px;
+  height: 56px;
+}
+.mg-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 .mg-badge {
-  margin-left: auto;
-  padding: 1px 7px;
+  padding: 0 6px;
   border-radius: 999px;
   background: var(--bm-obj-tint);
   color: var(--bm-obj);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 560;
+  line-height: 18px;
   white-space: nowrap;
 }
 .mg-node ul {
@@ -847,18 +856,18 @@ button.bm-chipnode:hover {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 24px;
-  padding: 0 12px;
-  font-size: 12px;
+  gap: 7px;
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12.5px;
 }
 .mg-node li > i {
-  width: 11px;
+  width: 12px;
   flex-shrink: 0;
 }
 .mg-node li code {
   font-family: Mono, ui-monospace, monospace;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--body);
 }
 .mg-node li span {
@@ -870,7 +879,7 @@ button.bm-chipnode:hover {
 .mg-node li small {
   margin-left: auto;
   color: var(--quiet);
-  font-size: 11px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 .mg-key {
@@ -886,10 +895,10 @@ button.bm-chipnode:hover {
   flex-shrink: 0;
 }
 .mg-more {
-  height: 24px;
-  padding: 4px 12px 0;
+  height: 26px;
+  padding: 5px 10px 0;
   color: var(--quiet);
-  font-size: 11.5px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

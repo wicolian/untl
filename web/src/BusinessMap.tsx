@@ -28,7 +28,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "./api";
-import MapGraph from "./MapGraph";
+import MapGraph, { MapLegend } from "./MapGraph";
 import "./map.css";
 
 type FieldType = "text" | "number" | "yesno" | "date" | "ref" | "field";
@@ -492,11 +492,12 @@ function Workspace({
             Apps are temporary. The map stays.
           </p>
         </div>
+        <MapLegend />
       </header>
       <MapGraph data={data} onPick={onPick} onOpenApp={onOpenApp} dark={dark} />
       <p className="bm-foot">
         Choose a business object to see its properties, links, actions and who
-        can see or change it. Drag to move, scroll to zoom.
+        can see or change it. Drag the canvas to move, scroll to zoom.
       </p>
     </section>
   );
@@ -573,6 +574,14 @@ function ObjectPage({
       .getElementById("bm-" + s.toLowerCase())
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  // Other apps that keep an object with this name, and the name they use.
+  const alsoIn = words([
+    ...new Set(
+      sharedWith.map((id) =>
+        name(id) === object.name ? where(id) : `${where(id)} (as ${name(id)})`,
+      ),
+    ),
+  ]);
   const primary = isList
     ? object.fields.find((f) => f.unique)?.name
     : "id";
@@ -663,7 +672,7 @@ function ObjectPage({
             <dt>Status</dt>
             <dd>
               {isList ? (
-                <span className="bm-chip keep">Kept</span>
+                <span className="bm-chip keep">Stays when apps close</span>
               ) : (
                 app && (
                   <span className={"bm-chip " + app.status}>
@@ -680,19 +689,17 @@ function ObjectPage({
             </dd>
           </div>
           <div>
-            <dt>API name</dt>
+            <dt>Name in code</dt>
             <dd>
               <code>{object.name}</code>
             </dd>
           </div>
-          <div>
-            <dt>Also named</dt>
-            <dd>
-              {sharedWith.length
-                ? words(sharedWith.map((id) => `${name(id)} in ${where(id)}`))
-                : "Nowhere else"}
-            </dd>
-          </div>
+          {sharedWith.length > 0 && (
+            <div>
+              <dt>Also in</dt>
+              <dd>{alsoIn}</dd>
+            </div>
+          )}
         </dl>
 
         <div className="bm-pair">
@@ -966,7 +973,7 @@ function LinkGraph({
       </div>
       <div className="bm-links-col">
         {out.map((l) => chip("out:" + l.id + l.label, l.id, "by " + l.label, 2))}
-        {shared.map((id) => chip("same:" + id, id, "Same name in " + where(id), 2))}
+        {shared.map((id) => chip("same:" + id, id, "Also in " + where(id), 2))}
       </div>
     </div>
   );
@@ -981,16 +988,21 @@ function FieldMap({
   readers: { r: { app: string; fields: string[] }; a: MapApp }[];
 }) {
   const root = useRef<HTMLDivElement>(null);
+  // One row per list field. Each app column keeps the same rows, so a line
+  // runs straight along its row from one reader to the next and never
+  // passes under another field.
   const pairs = useMemo(
     () =>
-      readers.flatMap(({ r, a }) =>
-        r.fields.map((f) => ({
-          from: "f:" + f,
-          to: `r:${a.id}:${f}`,
-          tone: "src" as const,
-        })),
-      ),
-    [readers],
+      object.fields.flatMap((f) => {
+        const stops = [
+          "f:" + f.name,
+          ...readers
+            .filter(({ r }) => r.fields.includes(f.name))
+            .map(({ a }) => `r:${a.id}:${f.name}`),
+        ];
+        return stops.slice(1).map((to, i) => ({ from: stops[i], to, tone: "src" as const }));
+      }),
+    [object, readers],
   );
   const { edges, size, register } = useEdges(root, pairs);
   const read = new Set(readers.flatMap((x) => x.r.fields));
@@ -1020,16 +1032,22 @@ function FieldMap({
         {readers.map(({ r, a }, i) => (
           <div className="bm-fm-col" key={a.id}>
             <small>{a.title}</small>
-            {r.fields.map((f) => (
-              <span
-                key={f}
-                ref={register(`r:${a.id}:${f}`)}
-                data-col={i + 1}
-                className="bm-fm-field read"
-              >
-                <code>{f}</code>
-              </span>
-            ))}
+            {object.fields.map(({ name: f }) =>
+              r.fields.includes(f) ? (
+                <span
+                  key={f}
+                  ref={register(`r:${a.id}:${f}`)}
+                  data-col={i + 1}
+                  className="bm-fm-field read"
+                >
+                  <code>{f}</code>
+                </span>
+              ) : (
+                <span key={f} className="bm-fm-field gap" aria-hidden="true">
+                  <code>{f}</code>
+                </span>
+              ),
+            )}
           </div>
         ))}
         {readers.length === 0 && (
