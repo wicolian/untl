@@ -27,8 +27,8 @@ test("every catalog import path exists and every vendored file is in the catalog
 });
 
 test("the kit is locked for the agent and vendored code may not reach outside", () => {
-  assert.match(pathProblem("src/components/blocks/charts.tsx"), /locked/);
-  assert.match(pathProblem("src/components/blocks/new.tsx"), /locked/);
+  assert.match(pathProblem("src/kit/charts.tsx"), /locked/);
+  assert.match(pathProblem("src/kit/new.tsx"), /locked/);
   assert.equal(pathProblem("src/components/Chart.tsx"), null);
   assert.deepEqual(fileProblems("a.tsx", "// see https://example.com\nexport const a = 1;"), []);
   for (const bad of ["fetch('/x')", "localStorage.x = 1", "eval('1')", "new Function('x')", "import('x')", "<img src=\"https://x\" />"])

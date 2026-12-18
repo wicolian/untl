@@ -21,7 +21,7 @@ This contract is fixed. Lane B (the agent loop) depends on it. Change it only wi
 | --- | --- |
 | `files` | Object of path to UTF-8 text. Each file is written over a fresh copy of the template; template files you do not send stay as they are. |
 | path | Relative, starts with `src/`, uses `/`, no `..`, `.`, empty segment, backslash or control character, at most 200 characters. Extension one of `.ts .tsx .css .json .svg`. |
-| locked | `src/components/ui/**`, `src/components/blocks/**` and `src/lib/untl.ts` are refused. Everything outside `src/` is refused too, which covers `package.json`, `vite.config.ts`, `tsconfig*.json` and `index.html`. New files elsewhere under `src/components/` are fine. |
+| locked | `src/components/ui/**`, `src/kit/**` and `src/lib/untl.ts` are refused. Everything outside `src/` is refused too, which covers `package.json`, `vite.config.ts`, `tsconfig*.json` and `index.html`. New files elsewhere under `src/components/` are fine. |
 | size | At most 200 files and 2 MB (2,097,152 bytes) of UTF-8 in all. |
 | `command` | `"typecheck"` runs `tsc --noEmit`. `"build"` runs the type check and then, only if it passes, `vite build`. Nothing else. |
 
@@ -83,7 +83,7 @@ src/app.json             optional: {"title": "..."} becomes the page <title>
 src/lib/utils.ts         cn()
 src/lib/untl.ts          locked: typed access to window.untl
 src/components/ui/*.tsx  locked: the shadcn/ui set (45 components, new-york, neutral)
-src/components/blocks/** locked: the Untl design kit (layout, states, SVG charts, stat card) and Hairline UI blocks
+src/kit/**               locked: the Untl design kit (layout, states, SVG charts, stat card) and Hairline UI blocks
 src/components/*.tsx     the agent's own components
 ```
 

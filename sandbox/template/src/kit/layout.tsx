@@ -46,8 +46,8 @@ export function Section({ title, count, description, actions, children, classNam
 }
 
 const TONES = {
-  success: "bg-success",
-  warning: "bg-warning",
+  success: "bg-[var(--success)]",
+  warning: "bg-[var(--warning)]",
   danger: "bg-destructive",
   primary: "bg-primary",
   neutral: "bg-muted-foreground/50",

@@ -1,6 +1,6 @@
 {
   "AppHeader": {
-    "file": "src/components/blocks/layout.tsx",
+    "file": "src/kit/layout.tsx",
     "exports": [
       "AppHeader",
       "PageBody"
@@ -20,7 +20,7 @@
     "source": "untl"
   },
   "Section": {
-    "file": "src/components/blocks/layout.tsx",
+    "file": "src/kit/layout.tsx",
     "exports": [
       "Section"
     ],
@@ -38,7 +38,7 @@
     "source": "untl"
   },
   "ListDetail": {
-    "file": "src/components/blocks/layout.tsx",
+    "file": "src/kit/layout.tsx",
     "exports": [
       "ListDetail"
     ],
@@ -57,7 +57,7 @@
     "source": "untl"
   },
   "StatusDot": {
-    "file": "src/components/blocks/layout.tsx",
+    "file": "src/kit/layout.tsx",
     "exports": [
       "StatusDot"
     ],
@@ -75,7 +75,7 @@
     "source": "untl"
   },
   "StatCard": {
-    "file": "src/components/blocks/stat-card.tsx",
+    "file": "src/kit/stat-card.tsx",
     "exports": [
       "StatCard"
     ],
@@ -95,7 +95,7 @@
     "source": "untl"
   },
   "BarChart": {
-    "file": "src/components/blocks/charts.tsx",
+    "file": "src/kit/charts.tsx",
     "exports": [
       "BarChart"
     ],
@@ -113,7 +113,7 @@
     "source": "untl"
   },
   "LineChart": {
-    "file": "src/components/blocks/charts.tsx",
+    "file": "src/kit/charts.tsx",
     "exports": [
       "LineChart"
     ],
@@ -129,7 +129,7 @@
     "source": "untl"
   },
   "DonutChart": {
-    "file": "src/components/blocks/charts.tsx",
+    "file": "src/kit/charts.tsx",
     "exports": [
       "DonutChart"
     ],
@@ -145,7 +145,7 @@
     "source": "untl"
   },
   "Sparkline": {
-    "file": "src/components/blocks/charts.tsx",
+    "file": "src/kit/charts.tsx",
     "exports": [
       "Sparkline"
     ],
@@ -160,7 +160,7 @@
     "source": "untl"
   },
   "ListSkeleton": {
-    "file": "src/components/blocks/states.tsx",
+    "file": "src/kit/states.tsx",
     "exports": [
       "ListSkeleton",
       "DashboardSkeleton"
@@ -176,7 +176,7 @@
     "source": "untl"
   },
   "ErrorState": {
-    "file": "src/components/blocks/states.tsx",
+    "file": "src/kit/states.tsx",
     "exports": [
       "ErrorState"
     ],
@@ -191,7 +191,7 @@
     "source": "untl"
   },
   "NumberRoll": {
-    "file": "src/components/blocks/hairline/number-roll.tsx",
+    "file": "src/kit/hairline/number-roll.tsx",
     "exports": [
       "NumberRoll"
     ],
@@ -209,7 +209,7 @@
     "license": "MIT"
   },
   "TextMorph": {
-    "file": "src/components/blocks/hairline/text-morph.tsx",
+    "file": "src/kit/hairline/text-morph.tsx",
     "exports": [
       "TextMorph"
     ],
@@ -225,7 +225,7 @@
     "license": "MIT"
   },
   "Pace": {
-    "file": "src/components/blocks/hairline/pace.tsx",
+    "file": "src/kit/hairline/pace.tsx",
     "exports": [
       "Pace"
     ],
@@ -233,7 +233,7 @@
     "props": "days ({key, label, tick?, value?}[] for every day of the period; value only for days so far), target, title?, period?, format?, color?",
     "example": [
       "<Pace title=\"Sales this month\" period=\"December\" target={50000}",
-      "  days={days.map((d) => ({ key: d.iso, label: d.label, tick: d.day, value: d.total }))}",
+      "  days={days.map((d) => ({ key: d.iso, label: d.label, tick: String(d.day), value: d.total }))}",
       "  format={{ style: \"currency\", currency: \"USD\", maximumFractionDigits: 0 }} />"
     ],
     "tags": [
@@ -245,7 +245,7 @@
     "license": "MIT"
   },
   "ShareBar": {
-    "file": "src/components/blocks/hairline/share-bar.tsx",
+    "file": "src/kit/hairline/share-bar.tsx",
     "exports": [
       "ShareBar"
     ],
@@ -264,7 +264,7 @@
     "license": "MIT"
   },
   "CompareBars": {
-    "file": "src/components/blocks/hairline/compare-bars.tsx",
+    "file": "src/kit/hairline/compare-bars.tsx",
     "exports": [
       "CompareBars"
     ],
@@ -889,7 +889,7 @@
     "source": "shadcn"
   },
   "DotMeter": {
-    "file": "src/components/blocks/hairline/dot-meter.tsx",
+    "file": "src/kit/hairline/dot-meter.tsx",
     "exports": [
       "DotMeter"
     ],

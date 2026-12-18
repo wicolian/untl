@@ -222,7 +222,7 @@ export function LineChart({
   return (
     <div ref={ref} className={cn("relative w-full", className)}>
       {width > 0 && (
-        <svg width={width} height={height} className="block touch-pan-y overflow-visible" onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setHover(null)}>
+        <svg width={width} height={height} className="block touch-pan-y overflow-visible" onPointerMove={pick} onPointerDown={pick} onPointerLeave={(e) => e.pointerType === "mouse" && setHover(null)}>
           <defs>
             {s.map((k, j) => (
               <linearGradient key={k.key} id={`${uid}-${j}`} x1="0" x2="0" y1="0" y2="1">

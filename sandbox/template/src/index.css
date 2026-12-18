@@ -7,6 +7,8 @@
  * Untl sets --untl-accent, --untl-background, --untl-surface, --untl-text, --untl-radius and
  * --untl-font on :root from the app theme. Every shadcn colour is derived from them, so the
  * theme panel in Studio recolours the whole app. The values after the comma are the defaults.
+ * The kit's own colours (success, warning, chart-1 to 5, sidebar) and dark mode live in the
+ * locked src/kit/kit.css, which main.tsx loads first; the @theme lines below name them for Tailwind.
  */
 :root {
   --background: var(--untl-background, #ffffff);
@@ -27,43 +29,8 @@
   --border: color-mix(in oklab, var(--foreground) 14%, var(--background));
   --input: color-mix(in oklab, var(--foreground) 18%, var(--background));
   --ring: color-mix(in oklab, var(--primary) 55%, var(--background));
-  --success: oklch(0.56 0.13 155);
-  --warning: oklch(0.68 0.15 65);
-  --chart-1: var(--primary);
-  --chart-2: oklch(0.62 0.13 250);
-  --chart-3: oklch(0.72 0.14 75);
-  --chart-4: oklch(0.63 0.15 15);
-  --chart-5: oklch(0.6 0.1 190);
-  --sidebar: color-mix(in oklab, var(--foreground) 2.5%, var(--background));
-  --sidebar-foreground: var(--foreground);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: color-mix(in oklab, var(--foreground) 7%, var(--background));
-  --sidebar-accent-foreground: var(--foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
   --radius: var(--untl-radius, 12px);
   --font: var(--untl-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
-  color-scheme: light;
-}
-
-/*
- * Dark mode: src/main.tsx adds .dark to <html> when the device prefers dark. The app keeps its
- * accent, radius and font; the neutral surfaces switch, and every derived colour above follows.
- */
-.dark {
-  --background: oklch(0.16 0.004 286);
-  --foreground: oklch(0.96 0.003 286);
-  --card: oklch(0.2 0.005 286);
-  --popover: oklch(0.22 0.005 286);
-  --primary: color-mix(in oklab, var(--untl-accent, #1c5a43) 82%, white);
-  --border: color-mix(in oklab, var(--foreground) 12%, var(--background));
-  --input: color-mix(in oklab, var(--foreground) 16%, var(--background));
-  --destructive: oklch(0.65 0.19 25);
-  --success: oklch(0.72 0.14 155);
-  --warning: oklch(0.8 0.14 75);
-  --sidebar: oklch(0.18 0.004 286);
-  color-scheme: dark;
 }
 
 @theme inline {

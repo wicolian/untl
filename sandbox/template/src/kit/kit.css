@@ -1,0 +1,52 @@
+/*
+ * Untl kit colours and dark mode. Locked: the builder cannot change this file, so the kit keeps
+ * working when an app rewrites src/index.css. Everything is derived from the shadcn tokens in
+ * src/index.css, which are derived from the Untl theme.
+ */
+:root {
+  --success: oklch(0.56 0.13 155);
+  --warning: oklch(0.68 0.15 65);
+  --chart-1: var(--primary, #1c5a43);
+  --chart-2: oklch(0.62 0.13 250);
+  --chart-3: oklch(0.72 0.14 75);
+  --chart-4: oklch(0.63 0.15 15);
+  --chart-5: oklch(0.6 0.1 190);
+  --sidebar: color-mix(in oklab, var(--foreground) 2.5%, var(--background));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: color-mix(in oklab, var(--foreground) 7%, var(--background));
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  color-scheme: light;
+}
+
+/*
+ * Dark mode: src/main.tsx adds .dark to <html> when the device prefers dark and the theme uses the
+ * plain white background. The app keeps its accent, radius and font; the neutral surfaces switch
+ * and every colour derived from them follows. :root.dark outranks :root in src/index.css.
+ */
+:root.dark {
+  --background: oklch(0.16 0.004 286);
+  --foreground: oklch(0.96 0.003 286);
+  --card: oklch(0.2 0.005 286);
+  --popover: oklch(0.22 0.005 286);
+  --border: color-mix(in oklab, var(--foreground) 12%, var(--background));
+  --input: color-mix(in oklab, var(--foreground) 16%, var(--background));
+  --destructive: oklch(0.65 0.19 25);
+  --success: oklch(0.72 0.14 155);
+  --warning: oklch(0.8 0.14 75);
+  --sidebar: oklch(0.18 0.004 286);
+  color-scheme: dark;
+}
+
+/* Hairline number-roll: places sliding open and folding away. */
+@keyframes ui-col-in {
+  from { max-width: 0; opacity: 0; }
+  to { max-width: 1em; opacity: 1; }
+}
+@keyframes ui-col-out {
+  from { max-width: 1em; opacity: 1; }
+  to { max-width: 0; opacity: 0; }
+}

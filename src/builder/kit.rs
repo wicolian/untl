@@ -35,17 +35,18 @@ const ALSO: &[(&str, &str)] = &[
 
 fn words(text: &str) -> Vec<String> {
     let lower = text.to_lowercase();
-    let mut out: Vec<String> = lower
+    let raw: Vec<&str> = lower
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 1 && !STOP.contains(w))
-        .map(|w| w.strip_suffix('s').filter(|s| s.len() > 2).unwrap_or(w).to_owned())
         .collect();
-    let extra: Vec<String> = out
+    // Synonyms match the word as typed and without a plural s ("status", "charts").
+    let mut out: Vec<String> = raw
         .iter()
-        .filter_map(|w| ALSO.iter().find(|(k, _)| k == w).map(|(_, v)| *v))
+        .flat_map(|w| [*w, w.strip_suffix('s').unwrap_or(w)])
+        .flat_map(|w| ALSO.iter().find(|(k, _)| *k == w).map(|(_, v)| *v))
         .flat_map(|v| v.split(' ').map(str::to_owned))
         .collect();
-    out.extend(extra);
+    out.extend(raw.iter().map(|w| w.strip_suffix('s').filter(|s| s.len() > 2).unwrap_or(w).to_owned()));
     out.sort();
     out.dedup();
     out
@@ -149,12 +150,13 @@ mod tests {
         assert!(CATALOG.len() > 40, "catalog.json did not load");
         let dash = find("dashboard with revenue chart and stat cards", &[]);
         assert!(dash.contains("StatCard") && dash.contains("BarChart"), "{dash}");
-        assert!(dash.contains("from \"@/components/blocks/"), "{dash}");
+        assert!(dash.contains("from \"@/kit/"), "{dash}");
         let forms = find("pick a day", &["form".into()]);
         assert!(forms.starts_with("Calendar"), "{forms}");
         assert!(!find("chart", &["form".into()]).contains("BarChart"));
         assert!(find("zzzz", &[]).starts_with("Nothing matched"));
-        assert!(read("statcard").unwrap().contains("src/components/blocks/stat-card.tsx"));
+        assert!(find("status", &[]).starts_with("StatusDot"), "{}", find("status", &[]));
+        assert!(read("statcard").unwrap().contains("src/kit/stat-card.tsx"));
         assert!(read("NoSuchThing").is_err());
         // Every entry points at a template file the agent cannot write.
         for e in CATALOG.iter() {

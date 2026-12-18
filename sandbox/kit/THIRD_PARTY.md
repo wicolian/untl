@@ -6,7 +6,7 @@ Add more with `node sandbox/scripts/add-component.mjs`, which appends a line her
 | Code | Where | Licence | Copyright |
 | --- | --- | --- | --- |
 | shadcn/ui (new-york, neutral) | `src/components/ui/*.tsx` | MIT | (c) 2023 shadcn |
-| Hairline UI free registry components: number-roll, text-morph, pace, share-bar, compare-bars, dot-meter | `src/components/blocks/hairline/*.tsx` | MIT (hairlineui.com/license, section 6: everything served from hairlineui.com/r) | (c) 2026 Hairline UI |
+| Hairline UI free registry components: number-roll, text-morph, pace, share-bar, compare-bars, dot-meter | `src/kit/hairline/*.tsx` | MIT (hairlineui.com/license, section 6: everything served from hairlineui.com/r) | (c) 2026 Hairline UI |
 
 npm packages the template installs (licences ship in `node_modules`): radix-ui (MIT), cmdk (MIT), vaul (MIT),
 react-day-picker (MIT), date-fns (MIT), input-otp (MIT), sonner (MIT), lucide-react (ISC), class-variance-authority

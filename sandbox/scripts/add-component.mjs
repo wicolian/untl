@@ -6,7 +6,7 @@
 //     --example '<Pace days={days} target={100} />'
 //
 // shadcn's own items (a plain name such as "slider", or @shadcn/slider) go to src/components/ui/;
-// any other registry goes to src/components/blocks/<registry>/. Items this one depends on by URL
+// any other registry goes to src/kit/<registry>/. Items this one depends on by URL
 // are vendored next to it. The script refuses an item that:
 //   - needs an npm package the template does not have (adding a package is its own reviewed change),
 //   - reaches the network or storage, runs code from text, or plays sound,
@@ -22,7 +22,8 @@ import { LICENSES, TAGS, TEMPLATE, ENTRIES, build, CATALOG } from "./catalog.mjs
 const MAX_FILE = 40 * 1024;
 /** Things an app file must never do: the Untl frame has no network or storage, and nothing runs text as code. */
 export const FORBIDDEN = [
-  [/\bfetch\s*\(/, "calls fetch"],
+  [/\bfetch\b/, "calls fetch"],
+  [/\[\s*["'`](?:fetch|eval|open|Function)["'`]\s*\]|window\.open\b|\.src\s*=/, "reaches outside the page"],
   [/\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b|sendBeacon/, "opens a network connection"],
   [/\beval\s*\(|\bnew\s+Function\s*\(/, "runs text as code"],
   [/\bimport\s*\(/, "loads code at run time"],
@@ -35,9 +36,9 @@ export const FORBIDDEN = [
 export function fileProblems(path, text) {
   const out = [];
   if (Buffer.byteLength(text) > MAX_FILE) out.push(`${path} is over 40 KB`);
-  // Licence headers and doc comments may name a URL; code may not.
-  const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-  for (const [re, why] of FORBIDDEN) if (re.test(code)) out.push(`${path} ${why}`);
+  // The whole text is checked, comments included: stripping comments with a pattern can be
+  // fooled by a string that looks like one. A comment that trips a check is read by a person.
+  for (const [re, why] of FORBIDDEN) if (re.test(text)) out.push(`${path} ${why}`);
   return out;
 }
 
@@ -45,6 +46,14 @@ const arg = (name) => {
   const at = process.argv.indexOf("--" + name);
   return at > 0 ? process.argv[at + 1] : undefined;
 };
+
+/** A registry css object ({"@keyframes x": {"from": {...}}}) as CSS text. */
+function toCss(rule, body) {
+  const inner = Object.entries(body)
+    .map(([k, v]) => (typeof v === "object" ? toCss(k, v) : `  ${k}: ${v};`))
+    .join("\n");
+  return `${rule} {\n${inner}\n}`;
+}
 
 function view(item) {
   const out = execFileSync("npx", ["-y", "shadcn@latest", "view", item], { cwd: TEMPLATE, encoding: "utf8", maxBuffer: 20e6 });
@@ -66,12 +75,13 @@ function main() {
   if (tags.some((t) => !TAGS.includes(t))) throw Error(`tags must be some of ${TAGS.join(", ")}`);
   const shadcn = !item.startsWith("@") || item.startsWith("@shadcn/");
   const registry = shadcn ? "shadcn" : item.slice(1).split("/")[0];
-  const folder = shadcn ? "src/components/ui" : `src/components/blocks/${registry}`;
+  const folder = shadcn ? "src/components/ui" : `src/kit/${registry}`;
   const pkg = JSON.parse(readFileSync(join(TEMPLATE, "package.json"), "utf8"));
   const installed = new Set(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }));
 
   const problems = [];
   const files = new Map();
+  const css = [];
   let license = arg("license");
   const seen = new Set();
   const visit = (ref) => {
@@ -88,6 +98,8 @@ function main() {
       else if (!existsSync(join(TEMPLATE, "src/components/ui", dep.replace(/^@shadcn\//, "") + ".tsx")))
         problems.push(`needs the shadcn component ${dep}: add it first`);
     }
+    if (Object.keys(it.cssVars ?? {}).length || it.tailwind) problems.push(`${ref} sets theme variables: map them onto the kit tokens by hand`);
+    css.push(...Object.entries(it.css ?? {}).map(([rule, body]) => toCss(rule, body)));
     for (const f of it.files ?? []) {
       const target = `${folder}/${basename(f.target || f.path)}`;
       if (!/\.tsx?$/.test(target)) {
@@ -116,6 +128,11 @@ function main() {
     writeFileSync(join(TEMPLATE, path), text);
     console.log("wrote", path);
   }
+  // Keyframes and rules the item ships go into the locked kit stylesheet, once.
+  const sheet = join(TEMPLATE, "src/kit/kit.css");
+  const now = readFileSync(sheet, "utf8");
+  const add = css.filter((block) => !now.includes(block.split("{")[0].trim()));
+  if (add.length) writeFileSync(sheet, `${now.trimEnd()}\n\n/* ${item} */\n${add.join("\n")}\n`);
   execFileSync("npx", ["tsc", "--noEmit", "-p", "."], { cwd: TEMPLATE, stdio: "inherit" });
 
   const entries = JSON.parse(readFileSync(ENTRIES, "utf8"));

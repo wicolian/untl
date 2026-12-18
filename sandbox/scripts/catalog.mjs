@@ -12,7 +12,7 @@ export const TEMPLATE = join(sandbox, "template");
 export const ENTRIES = join(sandbox, "kit", "entries.json");
 export const CATALOG = join(TEMPLATE, "catalog.json");
 /** Folders whose files are locked for the agent and must each have a catalog entry. */
-export const KIT_DIRS = ["src/components/ui", "src/components/blocks"];
+export const KIT_DIRS = ["src/components/ui", "src/kit"];
 export const TAGS = ["layout", "data", "form", "chart", "motion", "feedback", "overlay", "navigation"];
 /** Licences a vendored file may carry. */
 export const LICENSES = ["MIT", "Apache-2.0", "ISC", "BSD-3-Clause", "Untl"];

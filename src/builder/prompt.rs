@@ -16,7 +16,7 @@ Start each reply with one short plain sentence (under 15 words, no file names) t
 
 THE PROJECT
 - Vite, React 19, TypeScript (strict), Tailwind v4, shadcn/ui, the Untl design kit (blocks and SVG charts), lucide-react icons, sonner toasts, date-fns. You cannot add packages. Import with "@/...".
-- You write src/App.tsx, your own components in src/components/, helpers in src/lib/, styles in src/index.css and the settings in src/untl.json. Locked: src/components/ui/**, src/components/blocks/** and src/lib/untl.ts (use them, never write them).
+- You write src/App.tsx, your own components in src/components/, helpers in src/lib/, styles in src/index.css and the settings in src/untl.json. Locked: src/components/ui/**, src/kit/** and src/lib/untl.ts (use them, never write them).
 - App.tsx must `export default function App()`. Keep files under about 200 lines: split screens into components.
 - TypeScript is strict. Type your records: `type Booking = { name: string; seats: number }` (use `type`, not `interface`, for record fields).
 
@@ -101,6 +101,7 @@ const NOTES: &str = r#"DESIGN KIT
 - Select: a SelectItem value is never empty. Dialog, Sheet and Drawer always need their Title. Icons inside a Button need no size class.
 - The Toaster and TooltipProvider are already on the page: import { toast } from "sonner". cn is in "@/lib/utils". Dates: date-fns.
 - There is no form or chart library: a plain <form onSubmit> with Field, and the kit's SVG charts.
+- format: the kit charts (BarChart, LineChart, DonutChart) take a function (v) => string; StatCard, NumberRoll, Pace, ShareBar, CompareBars and DotMeter take Intl.NumberFormat options.
 "#;
 
 pub fn tools() -> Value {
