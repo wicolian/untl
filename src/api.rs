@@ -135,6 +135,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::tables::routes())
         .merge(crate::map::routes())
         .merge(crate::referral::routes())
+        .merge(crate::site::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -176,7 +177,7 @@ fn same_origin(h: &HeaderMap) -> bool {
     }
     true
 }
-fn secure(h: &HeaderMap) -> bool {
+pub(crate) fn secure(h: &HeaderMap) -> bool {
     header(h, "x-forwarded-proto") == Some("https")
         || header(h, "origin").is_some_and(|s| s.starts_with("https://"))
         || header(h, "host").is_some_and(|s| {
@@ -192,7 +193,15 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
         login.is_empty() || header(req.headers(), "tailscale-user-login") != Some(login.as_str())
     });
     let bridge = path == "/api/slack";
-    let mut response = if bridge && !crate::slack::authorized(req.headers()) {
+    // A host the owner connected to an app serves that app's page and
+    // sign-in only. No other host has a site surface.
+    let site = crate::site::mapped(&db, req.headers()).await;
+    let site_page = site.is_some() && (path == "/" || path == "/index.html");
+    let mut response = if (site.is_some() && !crate::site::allowed_path(&path))
+        || (site.is_none() && path.starts_with("/api/site/"))
+    {
+        Error::missing().into_response()
+    } else if bridge && !crate::slack::authorized(req.headers()) {
         Error::new(StatusCode::FORBIDDEN,
             "Slack bridge authorization required.",
             None,
@@ -226,6 +235,17 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
             None,
         )
         .into_response();
+    }
+    if site_page && response.status().is_success() {
+        let (parts, body) = response.into_parts();
+        response = match axum::body::to_bytes(body, 4 * 1024 * 1024).await {
+            Ok(bytes) => {
+                let mut parts = parts;
+                parts.headers.remove(header::CONTENT_LENGTH);
+                Response::from_parts(parts, axum::body::Body::from(crate::site::mark_page(&bytes)))
+            }
+            Err(_) => Error::internal().into_response(),
+        };
     }
     let cache = if !api && response.status().is_success() && path.starts_with("/assets/") {
         "public, max-age=31536000, immutable"

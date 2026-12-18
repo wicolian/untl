@@ -3274,11 +3274,14 @@ type RunProps = {
   reuse?: (app: AppRun) => void;
   again?: (app: AppRun) => void;
   onUse?: (id: string, again?: boolean) => void;
+  // The app on its owner's own subdomain, for a signed-in person.
+  site?: boolean;
 };
 export function CustomApp({
   id,
   guest,
   participant,
+  site,
   request = api,
   back,
   refresh,
@@ -3335,7 +3338,9 @@ export function CustomApp({
       window.removeEventListener("resize", send);
     };
   }, [guest]);
-  const path = participant
+  const path = site
+    ? "/api/site/app"
+    : participant
     ? "/api/participate/" + id
     : guest
       ? "/api/share/" + id
@@ -3477,13 +3482,13 @@ export function CustomApp({
     request,
     updated,
   ]);
-  const token = guest ? id : app?.token;
+  const token = site ? undefined : guest ? id : app?.token;
   const voiceListen = useListen(
     app?.voice && token ? "/api/voice/" + token : "",
   );
-  const writePath = participant ? path : "/api/share/" + token;
+  const writePath = participant || site ? path : "/api/share/" + token;
   const save = async (state: SharedState) => {
-    if (!app || finished || !token) throw Error("This app has closed.");
+    if (!app || finished || !(site || token)) throw Error("This app has closed.");
     if (app.serverEnabled ?? hasServer(app))
       throw Error("This app saves through its server action.");
     try {
@@ -3513,7 +3518,7 @@ export function CustomApp({
   // The host runs the app's server action. A version conflict means someone
   // else acted first: read the latest version and send the same input once more.
   const run = async (input: Record<string, unknown>) => {
-    if (!app || finished || !token) throw Error("This app has closed.");
+    if (!app || finished || !(site || token)) throw Error("This app has closed.");
     const send = (version: number) =>
       request<ActionResult>(writePath + "/action", {
         input,
@@ -3615,8 +3620,25 @@ export function CustomApp({
             }
           : undefined
       }
+      user={site ? app.user : undefined}
       data={
-        token
+        site
+          ? {
+              read: async (table: string) =>
+                (
+                  await request<{ rows: Record<string, unknown>[] }>(
+                    "/api/site/tables/" + encodeURIComponent(table),
+                  )
+                ).rows,
+              call: async (fn: string, input: Record<string, unknown>) =>
+                (
+                  await request<{ output: unknown }>(
+                    "/api/site/fn/" + encodeURIComponent(fn),
+                    { input },
+                  )
+                ).output,
+            }
+          : token
           ? {
               read: async (table: string) =>
                 (

@@ -24,6 +24,7 @@ import { AccessManager } from "../Assignments";
 import { postBuild, type BuildStage } from "../build";
 import CodeView, { type ProjectVersion } from "../CodeView";
 import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
+import { SiteDomain } from "../CustomDomain";
 import Frame from "../Frame";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile } from "../appFile";
 import { extractSteps, usesRecords, type StepDef } from "../liveTypes";
@@ -681,6 +682,7 @@ export function LiveEditor({
           deadline={app.deadline}
           onSaveEnds={assigned ? undefined : changeEnds}
           embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
+          domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
           access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
           onCloseApp={() => {
             setShare(false);

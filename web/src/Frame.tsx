@@ -64,6 +64,7 @@ function DocumentFrame({
   onListen,
   assist,
   onHeight,
+  user,
   height,
 }: {
   onFault?: (info: string, message: string) => void;
@@ -92,6 +93,8 @@ function DocumentFrame({
   assist?: boolean;
   // The sandbox reports its content height so an embedded host can follow it.
   onHeight?: (height: number) => void;
+  // The signed-in person on the app's own subdomain, shown as untl.user.
+  user?: { id: string; email: string } | null;
   height?: number;
 }) {
   const el = useRef<HTMLIFrameElement>(null);
@@ -134,6 +137,7 @@ function DocumentFrame({
         assist: !!assistOn.current,
         listen: !!listenCfg.current,
         grow: !!onHeightRef.current,
+        user: user || null,
       },
       check,
     ),

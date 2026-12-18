@@ -21,6 +21,17 @@ variable "emulator" {
     error_message = "Use the loopback-only AWS Emulator endpoint."
   }
 }
+# Sign-in codes on an owner's own subdomain are emailed from this address, on
+# the verified SES identity below (for example no-reply@untl.fyi on untl.fyi).
+# Empty by default: hosted sign-in then answers that email is not set up.
+variable "site_from" {
+  type    = string
+  default = ""
+}
+variable "site_email_identity" {
+  type    = string
+  default = "untl.fyi"
+}
 provider "aws" {
   region                      = "us-east-1"
   allowed_account_ids         = [var.account]
@@ -83,7 +94,10 @@ resource "aws_iam_role_policy" "runtime" {
     Version = "2012-10-17"
     Statement = [
       { Action = ["dynamodb:GetItem", "dynamodb:BatchGetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Effect = "Allow", Resource = aws_dynamodb_table.apps.arn },
-      { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.runtime.arn}:*" }
+      { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.runtime.arn}:*" },
+      # End-user sign-in codes on an owner's own subdomain leave by email,
+      # only from the one verified sending identity.
+      { Action = ["ses:SendEmail"], Effect = "Allow", Resource = "arn:aws:ses:us-east-1:${var.account}:identity/${var.site_email_identity}" }
     ]
   })
 }
@@ -98,7 +112,10 @@ resource "aws_lambda_function" "runtime" {
   timeout                        = 10
   memory_size                    = 1024
   reserved_concurrent_executions = 100
-  environment { variables = { UNTL_TABLE = aws_dynamodb_table.apps.name } }
+  environment { variables = {
+    UNTL_TABLE     = aws_dynamodb_table.apps.name
+    UNTL_SITE_FROM = var.site_from
+  } }
   depends_on = [aws_iam_role_policy.runtime]
 }
 resource "aws_apigatewayv2_api" "guest" {

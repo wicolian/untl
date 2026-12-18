@@ -92,6 +92,9 @@ const Slack = lazy(() => import("./Slack"));
 const Studio = lazy(() =>
   import("./Studio").then((m) => ({ default: m.Studio })),
 );
+const SitePage = lazy(() =>
+  import("./Site").then((m) => ({ default: m.SitePage })),
+);
 const CustomApp = lazy(() =>
   import("./Studio").then((m) => ({ default: m.CustomApp })),
 );
@@ -1673,12 +1676,16 @@ const limited = location.pathname.match(/^\/l\/([a-f0-9]{64})\/?$/)?.[1];
 const record = location.pathname.match(/^\/r\/([a-f0-9]{64})\/?$/)?.[1];
 const ownRecord = location.pathname.match(/^\/record\/([a-f0-9]{64})\/?$/)?.[1];
 const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
+// The server marks the page when this host is an app's own subdomain.
+const siteHost = !!document.querySelector('meta[name="untl-site"]');
 trackTypedText();
 window.addEventListener("vite:preloadError", () => recoverPreloadFailure());
 createRoot(document.getElementById("root")!).render(
   <ScreenBoundary>
     <Suspense fallback={<main className="zero">Opening app…</main>}>
-      {embedded ? (
+      {siteHost ? (
+        <SitePage />
+      ) : embedded ? (
         <EmbedGate id={embedded}>
           {(send) => (
             <CustomApp id={embedded} guest participant request={send} />

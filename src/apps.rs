@@ -39,6 +39,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::plans::init(conn)?;
     crate::autofix::init(conn)?;
     crate::limited::init(conn)?;
+    crate::site::init(conn)?;
     crate::reminders::init(conn)?;
     crate::forward::init(conn)?;
     crate::records::init(conn)?;
@@ -464,7 +465,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     }
     saved
 }
-fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
+pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     let predicate = if user.is_some() {
         "owner=?1 AND id=?2"
     } else {
@@ -493,6 +494,9 @@ fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         value["release"] = json!(release);
     }
     if user.is_some() {
+        if let Some(site) = crate::site::summary(conn, key)? {
+            value["site"] = site;
+        }
         value["project"] = json!(r.get::<_, Option<String>>(11)?);
         value["retentionDays"] = json!(retention::days(conn, key)?);
         value["deleteAfter"] = json!(retention::due(conn, key)?);
@@ -571,12 +575,25 @@ struct DomainChange {
     method: String,
     nonce: String,
 }
+/// One path for both kinds of address: the reviewed address of an app for
+/// chosen people (method and nonce), and an owner's own subdomain for a link
+/// app with end-user sign-in (method and hostname).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DomainRequest {
+    Reviewed(DomainChange),
+    Site(crate::site::SiteChange),
+}
 async fn change_domain(
     State(db): State<Database>,
     h: HeaderMap,
     Path(id): Path<String>,
-    Json(change): Json<DomainChange>,
+    Json(change): Json<DomainRequest>,
 ) -> Reply {
+    let change = match change {
+        DomainRequest::Reviewed(change) => change,
+        DomainRequest::Site(change) => return crate::site::change(&db, h, id, change).await.map(Json),
+    };
     if !matches!(change.method.as_str(), "verify" | "detach")
         || change.nonce.len() != 32
         || !change.nonce.bytes().all(|b| b.is_ascii_hexdigit())

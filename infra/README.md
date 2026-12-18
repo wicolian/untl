@@ -35,6 +35,28 @@ export UNTL_GUEST_ORIGIN="$(terraform -chdir=infra output -raw guest_origin)"
 
 The operator needs permission to invoke only `untl-runtime-v1` in us-east-1. Start it with the matching AWS identity and guest origin. Keep deployment rights separate. With no guest origin, the web server supports local HTML apps only. Keep the operator and database running to collect closed results. See [Slack setup](../slack/README.md) for the optional bot.
 
+### Other projects in the same account
+
+The hosted operator creates and deletes API Gateway custom domains and ACM certificates for owners' own subdomains. It may delete only what carries its `untl:site` tag. Both variables below are required and may not be empty, so every plan names what the role must never touch. The role policy denies any change, tag, untag or delete on them, whatever tag they get.
+
+| Variable | Type | Denied actions |
+| --- | --- | --- |
+| `protected_domain_names` | list of exact domain names | `apigateway:POST`, `PUT`, `PATCH`, `DELETE` on the domain, its paths (API mappings) and its tags path |
+| `protected_certificate_arns` | list of us-east-1 certificate ARNs | `acm:AddTagsToCertificate`, `acm:DeleteCertificate`, `acm:RemoveTagsFromCertificate` |
+
+Untl's own names (`untl.fyi` and its subdomains) and the guest certificates are always denied as well. If the account holds no other project, list Untl's own app domain and certificate. Keep the values in a tfvars file in the state directory, never in the repository, and pass it to every plan:
+
+```sh
+terraform -chdir=infra plan -var-file="$state_dir/protected.tfvars" -out="$state_dir/runtime.tfplan"
+```
+
+The file sets `protected_domain_names = ["<domain>", ...]` and `protected_certificate_arns = ["<certificate ARN>", ...]`.
+
+**Residual risk.** A domain or certificate in this account that is not on these lists is protected by the operator code only, not by IAM:
+
+- ACM authorizes the tags on `RequestCertificate` as `acm:AddTagsToCertificate`, and IAM cannot limit that action to new certificates. So the role could, in principle, tag another unlisted certificate `untl:site` and then delete it. ACM refuses to delete a certificate that a load balancer, CloudFront or API Gateway still uses, so the exposure is an unlisted certificate that nothing uses. The operator code never calls `AddTagsToCertificate` by itself, and only deletes the certificate ARN it stored for a host it set up.
+- API Gateway: tagging an existing domain (`TagResource`) also needs `apigateway:PATCH`, which the role never has, so it cannot tag and then delete an unlisted domain. Creating a domain needs `POST` and `PUT` with the `untl:site` tag.
+
 ## Build sandbox
 
 The [build sandbox](../docs/sandbox.md) is a separate Terraform root, `infra/sandbox`, with its own state file next to this stack's, so the main deploy and its plan check are untouched. It owns an ECR repository (`untl-sandbox-v1`, immutable tags, last 5 images kept, readable only by Lambda for this function), the Lambda function `untl-sandbox-v1` from that image (arm64, 3008 MB, 60 s, 10 reserved concurrent executions), its log group (7 days) and a role that can write those logs and nothing else. A resource policy lets only the hosted Studio role `untl-studio-v1` invoke it; that role's boundary already allows Lambda invoke, so this stack needs no change.

@@ -41,6 +41,7 @@ mod reminders;
 mod scope;
 mod search;
 mod sheets;
+mod site;
 mod slack;
 mod standins;
 mod steps;

@@ -3,9 +3,39 @@ variable "operator_archive" {
   description = "Path to the packaged hosted operator. This bundle has no license or private signing material."
 }
 
+# Required, never empty: every deploy has to name what the operator must not
+# touch. Anything not listed is protected by the operator code only.
+variable "protected_domain_names" {
+  type        = list(string)
+  description = "API Gateway custom domain names in this account that the hosted operator must never change, tag or delete. Set them in a local tfvars file outside the repository."
+  validation {
+    condition     = length(var.protected_domain_names) > 0 && alltrue([for name in var.protected_domain_names : can(regex("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$", name))])
+    error_message = "List at least one exact lowercase domain name (no wildcards) for protected_domain_names."
+  }
+}
+
+variable "protected_certificate_arns" {
+  type        = list(string)
+  description = "ACM certificate ARNs in this account that the hosted operator must never tag, untag or delete. Set them in a local tfvars file outside the repository."
+  validation {
+    condition     = length(var.protected_certificate_arns) > 0 && alltrue([for arn in var.protected_certificate_arns : can(regex("^arn:aws:acm:us-east-1:[0-9]{12}:certificate/[0-9a-f-]+$", arn))])
+    error_message = "List at least one us-east-1 ACM certificate ARN for protected_certificate_arns."
+  }
+}
+
 locals {
   operator = "untl-studio-v1"
   sandbox  = "untl-sandbox-v1"
+  # API Gateway authorizes TagResource and UntagResource on
+  # /tags/<URL-encoded resource ARN>. Both hex cases are listed, because IAM
+  # matches the resource ARN case-sensitively.
+  protected_domain_arns = [for name in var.protected_domain_names : "arn:aws:apigateway:us-east-1::/domainnames/${name}"]
+  protected_domain_resources = distinct(flatten([for i, name in var.protected_domain_names : [
+    "arn:aws:apigateway:us-east-1::/domainnames/${name}",
+    "arn:aws:apigateway:us-east-1::/domainnames/${name}/*",
+    "arn:aws:apigateway:us-east-1::/tags/${urlencode(local.protected_domain_arns[i])}",
+    "arn:aws:apigateway:us-east-1::/tags/${lower(urlencode(local.protected_domain_arns[i]))}",
+  ]]))
 }
 
 resource "aws_dynamodb_table" "studio" {
@@ -41,7 +71,7 @@ resource "aws_iam_role_policy" "studio" {
   role = aws_iam_role.studio.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:${local.operator}" },
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/github-app" },
       { Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Effect = "Allow", Resource = aws_dynamodb_table.studio.arn },
@@ -52,8 +82,73 @@ resource "aws_iam_role_policy" "studio" {
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:${local.sandbox}" },
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = ["arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key", "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/voice-key"] },
       # Seals workspace connection secrets (Postgres, HTTP APIs, Jira). A SecureString made outside Terraform, like the keys above.
-      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/connectors-key" }
-    ]
+      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/connectors-key" },
+      # An owner's own subdomain: one DNS-validated certificate per host.
+      # Everything this flow creates carries the tag untl:site=<host>, and it
+      # may delete only what carries that tag. RequestCertificate has no
+      # resource-level permission; ACM authorizes the tags on a request as
+      # AddTagsToCertificate too, so that action is allowed with the same tag
+      # only, on certificates in this account and region. IAM cannot limit it
+      # to new certificates: see "Residual risk" in infra/README.md.
+      { Action = ["acm:RequestCertificate"], Effect = "Allow", Resource = "*", Condition = {
+        Null                        = { "aws:RequestTag/untl:site" = "false" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["untl:site"] }
+        StringEquals                = { "acm:ValidationMethod" = "DNS" }
+      } },
+      { Action = ["acm:AddTagsToCertificate"], Effect = "Allow", Resource = "arn:aws:acm:us-east-1:${var.account}:certificate/*", Condition = {
+        Null                        = { "aws:RequestTag/untl:site" = "false" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["untl:site"] }
+      } },
+      { Action = ["acm:DescribeCertificate"], Effect = "Allow", Resource = "arn:aws:acm:us-east-1:${var.account}:certificate/*" },
+      { Action = ["acm:DeleteCertificate"], Effect = "Allow", Resource = "arn:aws:acm:us-east-1:${var.account}:certificate/*", Condition = {
+        Null = { "aws:ResourceTag/untl:site" = "false" }
+      } },
+      # The host's API Gateway custom domain and its mapping onto this API.
+      # API Gateway v2 uses the apigateway HTTP-verb actions on path ARNs. An
+      # API mapping inherits its domain's tags for these conditions.
+      # CreateDomainName is authorized as POST and PUT (PUT covers its tags).
+      # Tagging an existing domain (TagResource) also needs PATCH, which this
+      # role never has, so it cannot tag and then delete another domain.
+      { Action = ["apigateway:GET"], Effect = "Allow", Resource = [
+        "arn:aws:apigateway:us-east-1::/domainnames",
+        "arn:aws:apigateway:us-east-1::/domainnames/*",
+        "arn:aws:apigateway:us-east-1::/domainnames/*/apimappings",
+        "arn:aws:apigateway:us-east-1::/domainnames/*/apimappings/*",
+      ] },
+      { Action = ["apigateway:POST", "apigateway:PUT"], Effect = "Allow", Resource = [
+        "arn:aws:apigateway:us-east-1::/domainnames",
+        "arn:aws:apigateway:us-east-1::/tags/*",
+        ], Condition = {
+        Null                        = { "aws:RequestTag/untl:site" = "false" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["untl:site"] }
+      } },
+      { Action = ["apigateway:POST", "apigateway:DELETE"], Effect = "Allow", Resource = [
+        "arn:aws:apigateway:us-east-1::/domainnames/*/apimappings",
+        "arn:aws:apigateway:us-east-1::/domainnames/*/apimappings/*",
+        ], Condition = {
+        Null = { "aws:ResourceTag/untl:site" = "false" }
+      } },
+      { Action = ["apigateway:DELETE"], Effect = "Allow", Resource = "arn:aws:apigateway:us-east-1::/domainnames/*", Condition = {
+        Null = { "aws:ResourceTag/untl:site" = "false" }
+      } },
+      # Never Untl's own names (app, run, demo), whatever a request says.
+      { Action = ["apigateway:POST", "apigateway:DELETE", "apigateway:PATCH", "apigateway:PUT"], Effect = "Deny", Resource = [
+        "arn:aws:apigateway:us-east-1::/domainnames/untl.fyi",
+        "arn:aws:apigateway:us-east-1::/domainnames/*.untl.fyi",
+        "arn:aws:apigateway:us-east-1::/domainnames/untl.fyi/*",
+        "arn:aws:apigateway:us-east-1::/domainnames/*.untl.fyi/*",
+      ] }
+      ],
+      # Never Untl's own certificates (app, run, demo), whatever tag they get.
+      length(aws_acm_certificate.guest) == 0 ? [] : [
+        { Action = ["acm:AddTagsToCertificate", "acm:DeleteCertificate"], Effect = "Deny", Resource = [for cert in aws_acm_certificate.guest : cert.arn] }
+      ],
+      # Other projects' domains and certificates in this account, listed in a
+      # local tfvars file: never changed, tagged or deleted, whatever tag they get.
+      [
+        { Action = ["apigateway:POST", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"], Effect = "Deny", Resource = local.protected_domain_resources },
+        { Action = ["acm:AddTagsToCertificate", "acm:DeleteCertificate", "acm:RemoveTagsFromCertificate"], Effect = "Deny", Resource = var.protected_certificate_arns },
+    ])
   })
 }
 resource "aws_lambda_function" "studio" {
@@ -74,6 +169,8 @@ resource "aws_lambda_function" "studio" {
       UNTL_GUEST_ORIGIN     = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
       UNTL_NEXUS_ACCOUNTS   = "1"
       UNTL_SANDBOX_FUNCTION = local.sandbox
+      # Custom site domains map their host onto this API and its default stage.
+      UNTL_API_ID = aws_apigatewayv2_api.guest.id
     }
   }
   depends_on = [aws_iam_role_policy.studio]
@@ -95,6 +192,13 @@ resource "aws_lambda_permission" "studio" {
 resource "aws_apigatewayv2_route" "share" {
   api_id    = aws_apigatewayv2_api.guest.id
   route_key = "ANY /api/share/{proxy+}"
+  target    = "integrations/${aws_apigatewayv2_integration.guest.id}"
+}
+# End-user sign-in on a connected host runs on the guest runtime, never on
+# the studio handler. Unknown hosts are refused there regardless.
+resource "aws_apigatewayv2_route" "site" {
+  api_id    = aws_apigatewayv2_api.guest.id
+  route_key = "ANY /api/site/{proxy+}"
   target    = "integrations/${aws_apigatewayv2_integration.guest.id}"
 }
 resource "aws_apigatewayv2_route" "studio" {
