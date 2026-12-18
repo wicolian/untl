@@ -14,6 +14,7 @@ const https = require("node:https");
 const billing = require("./billing.js");
 const voice = require("./voice.js");
 const github = require("./github.js");
+const domains = require("./domains.js");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
 const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
@@ -971,6 +972,10 @@ async function voiceRoute(event, host) {
     now: () => Date.now(),
   });
 }
+// An owner's own subdomain: Rust checks and records, then the operator adds
+// the certificate and the API Gateway mapping.
+const DOMAIN_ROUTE = /^\/api\/apps\/[0-9a-f]{64}\/domain$/;
+
 const queue = process.env.UNTL_RETIREMENTS;
 const minuteKey = (ms) => String(ms).padStart(16, "0");
 function queueItem(scope, id, deadline, at = deadline, archive = false) {
@@ -1518,6 +1523,24 @@ async function route(event) {
       headers: response.html ? { ...headers, "content-type": "text/html; charset=utf-8" } : headers,
       body: response.body };
     if (response.status >= 400) return out;
+    if (method === "POST" && DOMAIN_ROUTE.test(route)) {
+      // Rust and the runtime have checked and recorded the host. The AWS
+      // part runs here, and the workspace database is saved below as usual.
+      let site = null;
+      try { site = JSON.parse(response.body)?.site; } catch { site = null; }
+      if (site && typeof site.host === "string" && /^[a-z0-9.-]{4,245}$/.test(site.host)) {
+        let view;
+        try {
+          view = await domains.finish(site, { scope, store: domains.dynamoStore(db, TableName, key),
+            aws: domains.sdk(), apiId: process.env.UNTL_API_ID || "" });
+        } catch (failure) {
+          console.warn("Untl site domain step failed", JSON.stringify({ host: site.host, error: failure?.name }));
+          view = site.removed ? site : { ...site, status: "error",
+            message: "AWS could not finish this step. Select Check again in a minute." };
+        }
+        out.body = JSON.stringify({ site: view });
+      }
+    }
     if (building) {
       const started = await builds.start({
         scope,

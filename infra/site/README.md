@@ -42,3 +42,19 @@ terraform -chdir=infra/site apply "$site_dir/site.plan"
 Choose **Disconnect** first. This rotates the challenge and invalidates existing site sessions. It leaves ordinary assigned links available. Removing DNS alone can take time because resolvers cache answers. Remove the old TXT value. For managed DNS, remove the proof input and review a new plan for the single TXT removal. To transfer a hostname, keep the TLS mapping, launch a newly reviewed app for the same host and verify its fresh TXT value. To retire a hostname, remove external records and review removal of only that site's resources using its own state. Do not remove a shared validation record. Closing or expiring an app stops site access independently of DNS.
 
 The app checks the exact host and current TXT answer on site entry, session creation and embedded requests. DNS unavailability can interrupt a session. A successful rehearsal covers the assigned data and action, while TLS and DNS require a live site check after setup.
+
+# Put a link app on the owner's own subdomain, with sign-in
+
+This second shape uses the same TXT record (`_untl.<host>` = `untl-site-v1=<app>.<nonce>`) and the same certificate and routing parts as above, but the operator Lambda creates them, so no Terraform root per host is needed.
+
+## Workspace owner
+
+1. Open a running link app, choose **Share → Domain and sign-in**, enter the subdomain and choose who can sign in: anyone with an email, listed emails, or one email domain. A workspace can connect 3 addresses, one per app.
+2. Add the records the panel shows at your DNS provider: the TXT record, the certificate CNAME, and after the certificate is issued the CNAME that sends visitors to Untl. Choose **Check status** until it says **Live**.
+3. People on the address sign in with a 6-digit code sent to their email. The Untl link keeps working without sign-in. **Remove address** stops the host at once and signs everyone out of it.
+
+## Operator, once
+
+- Set `site_from` (for example `no-reply@untl.fyi`) and `site_email_identity` (the verified SES identity, for example `untl.fyi`). Verify that identity in SES in us-east-1 and request SES production access. Without `site_from`, sign-in answers that email is not set up. In the SES sandbox, codes reach verified addresses only.
+- The studio role gets `acm:RequestCertificate` (no resource-level permission exists), `acm:DescribeCertificate` and `acm:DeleteCertificate` on certificates in this account, and `apigateway:GET|POST|DELETE` on `/domainnames` paths, with an explicit deny on `untl.fyi` names. The runtime role gets `ses:SendEmail` on the one identity.
+- Own server (self-hosted): the address is served by the Rust server behind your own proxy, with no AWS call. Codes are printed to the server console only when `UNTL_SITE_PRINT=1`, for local testing; there is no mail sender on an own server yet.

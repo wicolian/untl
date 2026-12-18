@@ -52,7 +52,26 @@ resource "aws_iam_role_policy" "studio" {
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:${local.sandbox}" },
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = ["arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key", "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/voice-key"] },
       # Seals workspace connection secrets (Postgres, HTTP APIs, Jira). A SecureString made outside Terraform, like the keys above.
-      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/connectors-key" }
+      { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/connectors-key" },
+      # An owner's own subdomain: one DNS-validated certificate per host.
+      # RequestCertificate has no resource-level permission in IAM.
+      { Action = ["acm:RequestCertificate"], Effect = "Allow", Resource = "*" },
+      { Action = ["acm:DescribeCertificate", "acm:DeleteCertificate"], Effect = "Allow", Resource = "arn:aws:acm:us-east-1:${var.account}:certificate/*" },
+      # The host's API Gateway custom domain and its mapping onto this API.
+      # API Gateway v2 uses the apigateway HTTP-verb actions on path ARNs.
+      { Action = ["apigateway:GET", "apigateway:POST", "apigateway:DELETE"], Effect = "Allow", Resource = [
+        "arn:aws:apigateway:us-east-1::/domainnames",
+        "arn:aws:apigateway:us-east-1::/domainnames/*",
+        "arn:aws:apigateway:us-east-1::/domainnames/*/apimappings",
+        "arn:aws:apigateway:us-east-1::/domainnames/*/apimappings/*",
+      ] },
+      # Never Untl's own names (app, run, demo), whatever a request says.
+      { Action = ["apigateway:POST", "apigateway:DELETE", "apigateway:PATCH", "apigateway:PUT"], Effect = "Deny", Resource = [
+        "arn:aws:apigateway:us-east-1::/domainnames/untl.fyi",
+        "arn:aws:apigateway:us-east-1::/domainnames/*.untl.fyi",
+        "arn:aws:apigateway:us-east-1::/domainnames/untl.fyi/*",
+        "arn:aws:apigateway:us-east-1::/domainnames/*.untl.fyi/*",
+      ] }
     ]
   })
 }
@@ -74,6 +93,8 @@ resource "aws_lambda_function" "studio" {
       UNTL_GUEST_ORIGIN     = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
       UNTL_NEXUS_ACCOUNTS   = "1"
       UNTL_SANDBOX_FUNCTION = local.sandbox
+      # Custom site domains map their host onto this API and its default stage.
+      UNTL_API_ID = aws_apigatewayv2_api.guest.id
     }
   }
   depends_on = [aws_iam_role_policy.studio]
@@ -95,6 +116,13 @@ resource "aws_lambda_permission" "studio" {
 resource "aws_apigatewayv2_route" "share" {
   api_id    = aws_apigatewayv2_api.guest.id
   route_key = "ANY /api/share/{proxy+}"
+  target    = "integrations/${aws_apigatewayv2_integration.guest.id}"
+}
+# End-user sign-in on a connected host runs on the guest runtime, never on
+# the studio handler. Unknown hosts are refused there regardless.
+resource "aws_apigatewayv2_route" "site" {
+  api_id    = aws_apigatewayv2_api.guest.id
+  route_key = "ANY /api/site/{proxy+}"
   target    = "integrations/${aws_apigatewayv2_integration.guest.id}"
 }
 resource "aws_apigatewayv2_route" "studio" {
