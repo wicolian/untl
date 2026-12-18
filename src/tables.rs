@@ -1100,6 +1100,11 @@ pub fn preflight(functions: &Functions) -> Outcome<()> {
     if functions.is_empty() {
         return Ok(());
     }
+    // Hosted: the runtime Lambda owns QuickJS and checks every function on
+    // deploy and release (runtime/index.js), so the studio does not run it.
+    if std::env::args().nth(1).as_deref() == Some("--invoke") || crate::cloud::origin().is_some() {
+        return Ok(());
+    }
     let codes: Vec<&str> = functions.items.iter().map(|f| f.code.as_str()).collect();
     let (mut child, rx, _stdin) = spawn_node(&json!({"preflight": codes}))?;
     let reply = match rx.recv_timeout(FUNCTION_WAIT) {
