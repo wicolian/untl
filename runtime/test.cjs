@@ -1056,3 +1056,80 @@ test('feed rows, tool steps and write keys stay with the operator; a guest sees 
   const guestSet = await run(liveHttp('/api/share/' + live.token + '/hands', { hands: {} }));
   assert.notEqual(guestSet.statusCode, 200);
 });
+
+test('app tables and server functions run in QuickJS with rules, owner checks and app isolation', async () => {
+  const tables = require('./tables');
+  const schema = {
+    products: { columns: {
+      name: { type: 'text', required: true },
+      sku: { type: 'text', unique: true },
+      stock: { type: 'number', required: true },
+    }, indexes: ['sku'] },
+    orders: { columns: {
+      product: { type: 'ref', table: 'products', required: true },
+      qty: { type: 'number', required: true },
+    } },
+  };
+  const functions = {
+    add_product: { code: "function (input, db) { return db.insert('products', input); }" },
+    place_order: { code: "function (input, db) { const p = db.get('products', input.product); if (!p) throw new Error('Product not found'); if (p.stock < input.qty) throw new Error('Not enough stock'); db.update('products', p.id, { stock: p.stock - input.qty }); return db.insert('orders', { product: p.id, qty: input.qty }); }" },
+    restock: { ownerOnly: true, code: "function (input, db) { return db.update('products', input.id, { stock: input.stock }); }" },
+  };
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const make = (idHex, tokenHex) => ({
+    ...app, id: idHex, token: tokenHex, tables: schema, functions,
+  });
+  assert.deepEqual(await run({ op: 'deploy', app: make('a'.repeat(64), 'b'.repeat(64)) }), { ok: true, result: { id: 'a'.repeat(64), version: 0 } });
+  assert.deepEqual(await run({ op: 'deploy', app: make('c'.repeat(64), 'd'.repeat(64)) }), { ok: true, result: { id: 'c'.repeat(64), version: 0 } });
+  const a = '/api/share/' + 'b'.repeat(64);
+  const b = '/api/share/' + 'd'.repeat(64);
+  const post = (path, body) => ({ version: '2.0', requestContext: { http: { method: 'POST' } }, rawPath: path, body: JSON.stringify(body) });
+  const get = path => ({ version: '2.0', requestContext: { http: { method: 'GET' } }, rawPath: path });
+  assert.deepEqual(body(await run(get(a + '/tables/products'))), { rows: [] });
+  const added = body(await run(post(a + '/fn/add_product', { input: { name: 'Widget', sku: 'W1', stock: 5 } })));
+  assert.equal(added.output.stock, 5);
+  const id = added.output.id;
+  // A second app with the same schema sees none of the first app's rows.
+  assert.deepEqual(body(await run(get(b + '/tables/products'))), { rows: [] });
+  const order = body(await run(post(a + '/fn/place_order', { input: { product: id, qty: 2 } })));
+  assert.equal(order.output.qty, 2);
+  assert.equal(body(await run(get(a + '/tables/products'))).rows[0].stock, 3);
+  // Refusal: the function throws, the whole call is undone and the message comes back.
+  body(await run(post(a + '/fn/place_order', { input: { product: id, qty: 9 } })), 400);
+  assert.equal(body(await run(get(a + '/tables/products'))).rows[0].stock, 3);
+  assert.equal(body(await run(get(a + '/tables/orders'))).rows.length, 1);
+  // Owner-only: a guest is refused, the owner through control is allowed.
+  const denied = body(await run(post(a + '/fn/restock', { input: { id, stock: 20 } })), 403);
+  assert.match(denied.error, /owner/);
+  assert.equal(body(await run(get(a + '/tables/products'))).rows[0].stock, 3);
+  const owned = await run({ op: 'fn', id: 'a'.repeat(64), name: 'restock', input: { id, stock: 20 } });
+  assert.equal(owned.result.output.stock, 20);
+  // Schema change between versions keeps rows and hides a dropped column.
+  const released = await run({
+    op: 'release', id: 'a'.repeat(64), release: 1,
+    snapshot: {
+      title: 'Poll', html: '<h1>Poll</h1>', server: '',
+      tables: {
+        products: { columns: {
+          name: { type: 'text', required: true },
+          stock: { type: 'number', required: true },
+          active: { type: 'yesno' },
+        } },
+        orders: schema.orders,
+      },
+      functions,
+    },
+  });
+  assert.equal(released.ok, true, JSON.stringify(released));
+  const after = body(await run(get(a + '/tables/products'))).rows[0];
+  assert.equal(after.name, 'Widget');
+  assert.equal(after.stock, 20);
+  assert.equal(after.active, null);
+  assert.equal(Object.hasOwn(after, 'sku'), false);
+  // Caps are enforced in the shared engine.
+  const engine = new tables.Engine(tables.parseSchema({ notes: { columns: { text: { type: 'text' } } } }), {}, 0);
+  for (let i = 0; i < tables.LIMITS.rows; i++) engine.insert('notes', { text: 'x' });
+  assert.throws(() => engine.insert('notes', { text: 'y' }), /2,000 row limit/);
+});

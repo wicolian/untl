@@ -43,6 +43,7 @@ mod slack;
 mod standins;
 mod steps;
 mod summary;
+mod tables;
 mod templates;
 mod tools;
 mod voice;

@@ -11,6 +11,7 @@ const domain = require('./domain');
 const { reduce, preflight } = require('./sandbox');
 const live = require('./live');
 const { guestHtml } = require('./appfile');
+const tablesLib = require('./tables');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 const identity = value => hex(value) && value === value.toLowerCase();
@@ -87,6 +88,15 @@ function deployment(app, now) {
     app.version === 0 && typeof app.server === 'string');
   const { id, title, html, createdAt, deadline, data, links, server } = app;
   validate({ data, links });
+  let tableDecl, functionDecl;
+  if (app.tables !== undefined && app.tables !== null) {
+    tablesLib.parseSchema(app.tables);
+    tableDecl = app.tables;
+  }
+  if (app.functions !== undefined && app.functions !== null) {
+    tablesLib.parseFunctions(app.functions);
+    functionDecl = app.functions;
+  }
   if (app.html.startsWith(stock.prefix)) app = structuredClone(app);
   const counting = stock.prepare(app, check);
   const assigned = Object.hasOwn(app, 'assignments') ? assignedDeployment(app, now) : null;
@@ -96,7 +106,7 @@ function deployment(app, now) {
     check(app.customDomain === true && assigned && domain.hostname(app.embedOrigin));
     assigned.state.domain = domain.fresh();
   }
-  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections });
+  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}) });
   if (counting) {
     // Refuse jobs whose completed ledger could not fit, before opening access.
     const full = structuredClone(assigned.state);
@@ -167,6 +177,23 @@ function liveBody(event) {
   check(object(body) && Object.keys(body).length === 1 && Object.hasOwn(body, 'fields') && object(body.fields),
     400, 'Invalid request.');
   return body;
+}
+
+function fnBody(event) {
+  check(typeof event.body === 'string');
+  check(event.body.length <= 180_000, 413, 'Request too large.');
+  const bytes = Buffer.from(event.body, event.isBase64Encoded ? 'base64' : 'utf8');
+  check(bytes.length <= 132_000, 413, 'Request too large.');
+  let body;
+  try {
+    body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new Failure(400, 'Invalid JSON.');
+  }
+  check(object(body) && Object.keys(body).length === 1 && Object.hasOwn(body, 'input') && object(body.input),
+    400, 'Send an object with one key: input.');
+  tablesLib.validateInput(body.input);
+  return body.input;
 }
 
 function validateBody(body, field) {
@@ -393,6 +420,25 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(hex(event.id), 400, 'Invalid request.');
       return store.liveRecords(event.id, event.rev);
     }
+    if (event.op === 'table') {
+      check(hex(event.id) && typeof event.table === 'string', 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const snapshot = JSON.parse(app.snapshot);
+      const schema = tablesLib.parseSchema(snapshot.tables);
+      const rows = await store.tableList(app, schema, event.table, clock());
+      return { rows };
+    }
+    if (event.op === 'fn') {
+      check(hex(event.id) && typeof event.name === 'string' && object(event.input), 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const snapshot = JSON.parse(app.snapshot);
+      const schema = tablesLib.parseSchema(snapshot.tables);
+      const functions = tablesLib.parseFunctions(snapshot.functions);
+      const output = await store.tableFn(app, schema, functions, event.name, event.input, true, clock());
+      return { output };
+    }
     if (event.op === 'release') {
       check(hex(event.id) && Number.isInteger(event.release) && event.release > 0 &&
         object(event.snapshot) && typeof event.snapshot.title === 'string' &&
@@ -405,6 +451,20 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const newServer = typeof event.snapshot.server === 'string' ? event.snapshot.server : '';
       check(oldServer === newServer, 409, 'Close this app and launch the new version.');
       check(event.release === (Number(app.release) || 0) + 1, 409, 'This app was updated already. Reload.');
+      let tables = snapshot.tables, functions = snapshot.functions;
+      if (event.snapshot.tables !== undefined) {
+        if (event.snapshot.tables === null) tables = undefined;
+        else { tablesLib.parseSchema(event.snapshot.tables); tables = event.snapshot.tables; }
+      }
+      if (event.snapshot.functions !== undefined) {
+        if (event.snapshot.functions === null) functions = undefined;
+        else {
+          const parsed = tablesLib.parseFunctions(event.snapshot.functions);
+          try { await tablesLib.preflightFunctions(parsed); }
+          catch (error) { throw new Failure(422, error.message || 'A server function is not valid JavaScript.'); }
+          functions = event.snapshot.functions;
+        }
+      }
       let steps = [], assistant = null, embed = null;
       if (event.steps !== undefined) steps = live.validateSteps(event.steps);
       if (event.assistant !== undefined && event.assistant !== null) assistant = live.validateAssistant(event.assistant);
@@ -427,6 +487,8 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         aiLimit = demo ? Math.min(raw, 60) : raw;
       }
       const next = { ...snapshot, title: event.snapshot.title, html: guestHtml(event.snapshot.html), server: newServer };
+      if (tables === undefined) delete next.tables; else next.tables = tables;
+      if (functions === undefined) delete next.functions; else next.functions = functions;
       if (event.snapshot.theme !== undefined && event.snapshot.theme !== null) next.theme = event.snapshot.theme;
       else delete next.theme;
       delete next.verification;
@@ -468,6 +530,14 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
           await preflight(event.app.server);
         } catch {
           throw new Failure(422, 'The server action must define a valid handle function.');
+        }
+        check(app.deadline > clock(), 410, 'This app has closed.');
+      }
+      if (event.app.functions !== undefined && event.app.functions !== null) {
+        try {
+          await tablesLib.preflightFunctions(tablesLib.parseFunctions(event.app.functions));
+        } catch (error) {
+          throw new Failure(422, error.message || 'A server function is not valid JavaScript.');
         }
         check(app.deadline > clock(), 410, 'This app has closed.');
       }
@@ -698,6 +768,24 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     }
     if (route === '/' && method === 'GET' && event.requestContext.domainName === 'run.untl.fyi') {
       return { statusCode: 302, headers: { ...headers, location: 'https://untl.fyi/' }, body: '' };
+    }
+    const tableMatch = /^\/api\/share\/([0-9a-f]{64})\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
+    if (tableMatch) {
+      const [, token, kind, name] = tableMatch;
+      check(kind === 'tables' ? method === 'GET' : method === 'POST', 405, 'Method not allowed.');
+      const grant = grantKey(token);
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      active(app, grant, clock());
+      const snapshot = JSON.parse(app.snapshot);
+      const schema = tablesLib.parseSchema(snapshot.tables);
+      if (kind === 'tables') {
+        return json(200, { rows: await store.tableList(app, schema, name, clock()) });
+      }
+      const input = fnBody(event);
+      const functions = tablesLib.parseFunctions(snapshot.functions);
+      const output = await store.tableFn(app, schema, functions, name, input, false, clock());
+      return json(200, { output });
     }
     const liveMatch = /^\/api\/share\/([0-9a-f]{64})\/records(?:\/([^/]+))?$/.exec(route);
     if (liveMatch) {

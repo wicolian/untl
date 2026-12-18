@@ -974,6 +974,7 @@ async fn release_app(
                 return Err(refusal());
             }
             let parts = appfile::parse(&file)?;
+            crate::tables::preflight(&crate::tables::functions_from(&parts.functions)?)?;
             let deployed_server = crate::cloud::deployment(conn, &ident)?
                 .map(|(_, server, _)| server)
                 .unwrap_or_default();
@@ -991,6 +992,13 @@ async fn release_app(
             snap["title"] = json!(parts.title);
             snap["html"] = json!(guest);
             snap["server"] = json!(parts.server);
+            for (key, value) in [("tables", &parts.tables), ("functions", &parts.functions)] {
+                if value.is_object() {
+                    snap[key] = value.clone();
+                } else if let Some(map) = snap.as_object_mut() {
+                    map.remove(key);
+                }
+            }
             if let Some(theme) = &parts.theme {
                 snap["theme"] = json!(theme);
             } else {
@@ -1008,6 +1016,8 @@ async fn release_app(
                 "html": guest,
                 "server": parts.server,
                 "theme": parts.theme,
+                "tables": parts.tables,
+                "functions": parts.functions,
             });
             let assistant_value = crate::assist::assistant_to_value(&parts.assistant);
             let embed_value = match &parts.embed {
@@ -1025,6 +1035,8 @@ async fn release_app(
                     "aiLimit": ai_limit,
                     "assistant": &assistant_value,
                     "embed": &embed_value,
+                    "tables": &parts.tables,
+                    "functions": &parts.functions,
                 });
                 if combined.to_string().len() > 345_000 {
                     return Err(Error::bad(

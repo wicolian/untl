@@ -90,6 +90,26 @@ pub(crate) async fn call_checked(body: Value) -> Outcome<Value> {
     }
     unpack(reply)
 }
+/// Run an owner-only runtime operation (app tables and server functions) and
+/// keep the runtime's plain message for a refused call.
+pub(crate) async fn owner_call(body: Value) -> Outcome<Value> {
+    if origin().is_none() {
+        return Err(Error::bad("The AWS runtime is offline."));
+    }
+    let reply = invoke("untl-runtime-v1", body).await?;
+    if reply["ok"] == true {
+        return Ok(reply["result"].clone());
+    }
+    if matches!(reply["status"].as_u64(), Some(400 | 422))
+        && let Some(message) = reply["error"].as_str()
+        && !message.is_empty()
+        && message.len() <= 300
+    {
+        return Err(Error::bad_text(message.to_owned()));
+    }
+    unpack(reply)
+}
+
 /// Release replies 409 when the release number moved on, not for an assignment change.
 pub(crate) async fn call_release(body: Value) -> Outcome<Value> {
     if origin().is_none() {
@@ -184,6 +204,8 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
                 | "aiLimit"
                 | "assistant"
                 | "embed"
+                | "tables"
+                | "functions"
         )
     });
     obj.insert("server".into(), json!(server));
@@ -366,9 +388,19 @@ pub async fn proxy(
         429 => Err(Error::throttled()),
         404 => Err(Error::missing()),
         410 => Err(Error::gone()),
-        400 | 422 => Err(Error::bad(
-            "The server rejected the action. Check the current state and try again.",
-        )),
+        400 | 422 => {
+            let message = reply
+                .json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| v["error"].as_str().map(str::to_owned));
+            Err(match message {
+                Some(text) if !text.is_empty() && text.len() <= 300 => Error::bad_text(text),
+                _ => Error::bad(
+                    "The server rejected the action. Check the current state and try again.",
+                ),
+            })
+        }
         _ => Err(Error::bad("The runtime could not process this request.")),
     }
 }

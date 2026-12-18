@@ -32,6 +32,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::slack::init(conn)?;
     crate::receipts::init(conn)?;
     crate::live::init(conn)?;
+    crate::tables::init(conn)?;
     crate::assist::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;
@@ -266,6 +267,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
         && !raw.trim().is_empty()
     {
         let parts = crate::appfile::parse(&raw)?;
+        crate::tables::preflight(&crate::tables::functions_from(&parts.functions)?)?;
         input.title = parts.title.clone();
         input.html = parts.html.clone();
         input.server = parts.server.clone();
@@ -351,6 +353,14 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
             ))
         })
         .await?;
+    if let Some(parts) = &file_parts {
+        if parts.tables.is_object() {
+            launch["tables"] = parts.tables.clone();
+        }
+        if parts.functions.is_object() {
+            launch["functions"] = parts.functions.clone();
+        }
+    }
     let guest_file = match &file_parts {
         Some(parts) => crate::appfile::guest_html(parts),
         None => crate::appfile::strip_blocks(&input.html),
@@ -374,6 +384,10 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
           .map(|s| json!({"id":s.id,"fields":s.fields}))
           .collect();
       snap["reuse"] = json!({"selection":reuse_selection});
+      let tables = launch["tables"].take();
+      if tables.is_object() { snap["tables"] = tables; }
+      let functions = launch["functions"].take();
+      if functions.is_object() { snap["functions"] = functions; }
       if let Some(file) = &canonical_file {
           let parts = crate::appfile::parse(file)?;
           if let Some(theme) = parts.theme { snap["theme"] = json!(theme); }

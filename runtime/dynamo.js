@@ -1,11 +1,12 @@
 'use strict';
 
 const {
-  DynamoDBClient, GetItemCommand, TransactWriteItemsCommand, UpdateItemCommand,
+  DynamoDBClient, GetItemCommand, BatchGetItemCommand, TransactWriteItemsCommand, UpdateItemCommand,
   DeleteItemCommand, PutItemCommand,
 } = require('@aws-sdk/client-dynamodb');
 const { randomBytes } = require('node:crypto');
 const live = require('./live');
+const tablesLib = require('./tables');
 
 const { marshall, unmarshall } = require('@aws-sdk/util-dynamodb');
 const key = id => ({ id: { S: id } });
@@ -63,6 +64,120 @@ function dynamo(TableName) {
       pages.set(name, code);
     }
     return pages.get(name);
+  }
+
+  const tableMetaKey = appId => 'tblmeta:' + appId;
+  const tableIndexKey = (appId, table) => 'tblidx:' + appId + ':' + table;
+  const tableRowKey = (appId, table, id) => 'row:' + appId + ':' + table + ':' + id;
+  async function tableMeta(appId) {
+    const item = await get(tableMetaKey(appId));
+    if (!item) return { seq: 0, bytes: 0, v: 0, exists: false };
+    const value = unmarshall(item);
+    return { seq: Number(value.seq) || 0, bytes: Number(value.bytes) || 0, v: Number(value.v) || 0, exists: true };
+  }
+  async function tableIndex(appId, table) {
+    const item = await get(tableIndexKey(appId, table));
+    if (!item || !item.ids || typeof item.ids.S !== 'string') return {};
+    try {
+      const parsed = JSON.parse(item.ids.S);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  async function loadTableRows(app, schema) {
+    const rows = {};
+    const keys = [];
+    for (const table of Object.keys(schema.tables)) {
+      const ids = await tableIndex(app.id, table);
+      for (const id of Object.keys(ids)) keys.push({ table, id });
+    }
+    for (let i = 0; i < keys.length; i += 100) {
+      const chunk = keys.slice(i, i + 100);
+      const reply = await client.send(new BatchGetItemCommand({
+        RequestItems: { [TableName]: { Keys: chunk.map(k => key(tableRowKey(app.id, k.table, k.id))) } },
+      }));
+      for (const item of (reply.Responses?.[TableName] || [])) {
+        const value = unmarshall(item);
+        let data = {};
+        try { data = JSON.parse(value.data || '{}'); } catch { data = {}; }
+        const tbl = typeof value.tbl === 'string' ? value.tbl : '';
+        const rowid = typeof value.rowid === 'string' ? value.rowid : '';
+        if (!tbl || !rowid) continue;
+        if (!rows[tbl]) rows[tbl] = [];
+        rows[tbl].push({ id: rowid, seq: Number(value.seq) || 0, data });
+      }
+    }
+    for (const list of Object.values(rows)) list.sort((a, b) => a.seq - b.seq);
+    return rows;
+  }
+  async function saveTableRows(app, schema, oldRows, newRows, nextSeq, now, meta) {
+    const before = new Map(), after = new Map();
+    for (const [table, list] of Object.entries(oldRows || {})) {
+      for (const row of list) before.set(table + ':' + row.id, { table, row });
+    }
+    for (const [table, list] of Object.entries(newRows || {})) {
+      for (const row of list) after.set(table + ':' + row.id, { table, row });
+    }
+    const changes = [];
+    const touched = new Set();
+    for (const [k, entry] of after) {
+      const prev = before.get(k);
+      if (!prev || JSON.stringify(prev.row.data) !== JSON.stringify(entry.row.data)) {
+        changes.push({ kind: 'put', ...entry });
+        touched.add(entry.table);
+      }
+    }
+    for (const [k, entry] of before) {
+      if (!after.has(k)) {
+        changes.push({ kind: 'delete', ...entry });
+        touched.add(entry.table);
+      }
+    }
+    if (changes.length > 80) {
+      throw live.fail(422, 'Too many rows changed in one call. Split the work into smaller calls.');
+    }
+    let bytes = 0;
+    for (const entry of after.values()) bytes += Buffer.byteLength(JSON.stringify(entry.row.data));
+    const purgeAt = app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400;
+    const items = [];
+    if (meta.exists) {
+      items.push({ Update: {
+        TableName, Key: key(tableMetaKey(app.id)),
+        ConditionExpression: '#v = :v',
+        UpdateExpression: 'SET seq = :seq, bytes = :bytes, #v = :nextv, purgeAt = :purge',
+        ExpressionAttributeNames: { '#v': 'v' },
+        ExpressionAttributeValues: marshall({ ':v': meta.v, ':seq': nextSeq, ':bytes': bytes, ':nextv': meta.v + 1, ':purge': purgeAt }),
+      } });
+    } else {
+      items.push({ Put: {
+        TableName,
+        Item: marshall({ id: tableMetaKey(app.id), seq: nextSeq, bytes, v: 1, purgeAt }),
+        ConditionExpression: 'attribute_not_exists(id)',
+      } });
+    }
+    for (const change of changes) {
+      if (change.kind === 'put') {
+        items.push({ Put: { TableName, Item: marshall({
+          id: tableRowKey(app.id, change.table, change.row.id),
+          tbl: change.table, rowid: change.row.id, seq: change.row.seq,
+          data: JSON.stringify(change.row.data), updated: now, purgeAt,
+        }) } });
+      } else {
+        items.push({ Delete: { TableName, Key: key(tableRowKey(app.id, change.table, change.row.id)) } });
+      }
+    }
+    for (const table of touched) {
+      const ids = {};
+      for (const row of (newRows[table] || [])) ids[row.id] = row.seq;
+      items.push({ Put: { TableName, Item: marshall({ id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } });
+    }
+    try {
+      await transact(items);
+    } catch (error) {
+      if (cancelled(error) && reason(error, 0)) throw live.fail(409, 'The app changed. Try again.');
+      throw error;
+    }
   }
 
   return {
@@ -663,6 +778,27 @@ function dynamo(TableName) {
       };
     },
 
+    async tableList(app, schema, table, now) {
+      await this.liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
+      const rows = await loadTableRows(app, schema);
+      return tablesLib.presentRows(schema, table, rows);
+    },
+    async tableFn(app, schema, functions, name, input, owner, now) {
+      await this.liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const meta = await tableMeta(app.id);
+        const rows = await loadTableRows(app, schema);
+        const result = await tablesLib.callFunction({ schema, functions, name, input, rows, seq: meta.seq, owner });
+        try {
+          await saveTableRows(app, schema, rows, result.rows, result.seq, now, meta);
+          return result.value;
+        } catch (error) {
+          if (attempt < 2 && Number(error?.status) === 409) continue;
+          throw error;
+        }
+      }
+      throw live.fail(409, 'The app changed. Try again.');
+    },
     async release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks) {
       const sets = ['#r = :release', 'steps = :steps', 'aiLimit = :aiLimit'];
       const removes = ['#snapshot'];

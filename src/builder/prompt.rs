@@ -57,6 +57,19 @@ DESIGN
 - Words are short and plain, in the language of the request. No marketing text, no emoji, no text about how the app was made.
 "##;
 
+const DATA: &str = r##"DATA: TABLES AND SERVER FUNCTIONS (src/untl.json)
+- Use useRecords for simple lists, polls, sign-ups and anything people add one entry at a time with no rule between entries. This is still the default.
+- Use tables plus functions for real business apps with related things and rules: inventory (products and orders), CRM (accounts and deals), ticketing (tickets and comments). Tables hold typed rows. Functions run on the server and are the only way to write rows, so limits and rules (stock never below zero, one booking per seat) are checked on the server for every viewer.
+- Declare them in src/untl.json. Example:
+  "tables": {"products": {"columns": {"name": {"type": "text", "required": true}, "sku": {"type": "text", "required": true, "unique": true}, "stock": {"type": "number", "required": true}}, "indexes": ["sku"]}, "orders": {"columns": {"product": {"type": "ref", "table": "products", "required": true}, "qty": {"type": "number", "required": true}}}},
+  "functions": {"place_order": {"code": "function (input, db) { const p = db.get('products', input.product); if (!p) throw new Error('Product not found'); if (p.stock < input.qty) throw new Error('Not enough stock'); db.update('products', p.id, {stock: p.stock - input.qty}); return db.insert('orders', {product: p.id, qty: input.qty}); }"}}
+- Column types: "text", "number", "yesno", "date" (YYYY-MM-DD), "ref" (with "table": "name" pointing to another table). Each column may set "required": true and "unique": true. Table names and column names are lowercase letters, digits or _; "id" is reserved. A function may set "ownerOnly": true to refuse guests.
+- A function is "function (input, db) { ... }" and returns plain JSON. db has get(table, id), list(table, {where, sort, limit}), insert(table, values), update(table, id, values) and delete(table, id). where matches column values, for example {stock: {lt: 5}} or {sku: "A1"}; sort is "column" or "-column". Throw new Error("message") to refuse: the whole call is undone and the page shows the message. There is no network.
+- On the page: const {rows, ready, error, refresh} = useTable("products"); await call("place_order", {product: id, qty: 2}). Every write goes through call(); never add or change rows from the page. Catch errors and show the message, then refresh() after a successful call. Show a skeleton until ready, then a real empty state.
+- Tables are created when the app is launched. Schema changes between versions keep rows: a new column starts empty, a removed column is hidden. Limits: 2,000 rows and 3 MB per app.
+
+"##;
+
 const QUESTIONS: &str = r##"QUESTIONS AND CHANGES
 - Decide first: is the person asking a question, or asking for a change?
 - A pure question (how does this work, why, what happens, does it run on...): do not write, edit or delete any file and do not call build. Read project files with list_files and read_file when it helps. Call finish with `answer` filled in and a one-line `summary`. `needs` can be empty.
@@ -144,7 +157,7 @@ pub fn system() -> String {
         .filter(|p| !locked(p))
         .collect();
     format!(
-        "{RULES}\n{QUESTIONS}\nSHADCN COMPONENTS (read a file only when you need its props)\n{}\n{NOTES}\nOTHER TEMPLATE FILES\n{}\n\nsrc/lib/untl.ts\n```ts\n{}\n```\n",
+        "{RULES}\n{DATA}\n{QUESTIONS}\nSHADCN COMPONENTS (read a file only when you need its props)\n{}\n{NOTES}\nOTHER TEMPLATE FILES\n{}\n\nsrc/lib/untl.ts\n```ts\n{}\n```\n",
         components(),
         others.join("\n"),
         template("src/lib/untl.ts").unwrap_or_default()

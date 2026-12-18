@@ -176,6 +176,12 @@ pub fn with_new_settings(source: &str, parts: &appfile::Parts) -> Option<String>
     if parts.actions.as_array().is_some_and(|items| !items.is_empty()) {
         settings["actions"] = parts.actions.clone();
     }
+    if parts.tables.is_object() {
+        settings["tables"] = parts.tables.clone();
+    }
+    if parts.functions.is_object() {
+        settings["functions"] = parts.functions.clone();
+    }
     source
         .files
         .insert("src/untl.json".into(), serde_json::to_string_pretty(&settings).ok()?);

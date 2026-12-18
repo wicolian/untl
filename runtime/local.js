@@ -2,9 +2,11 @@
 
 // Offline only. Neither this file nor its store is included in the Lambda zip.
 const live = require('./live');
+const tables = require('./tables');
 function memoryStore() {
   const apps = new Map(), grants = new Map(), rates = new Map();
   const liveHeads = new Map(), livePages = new Map(), liveRates = new Map();
+  const tableRows = new Map(), tableSeqs = new Map();
   const hands = new Map(), handWrites = new Map();
   function activeApp(appId, grant, now) {
     const current = apps.get(appId);
@@ -56,6 +58,8 @@ function memoryStore() {
       apps.set(app.id, { ...app, state: '{}' });
       liveHeads.delete(app.id);
       livePages.delete(app.id);
+      tableRows.delete(app.id);
+      tableSeqs.delete(app.id);
     },
     save(app, state, now, finish=false, track=true) {
       const current = apps.get(app.id);
@@ -256,6 +260,21 @@ function memoryStore() {
         },
       };
     },
+    async tableList(app, schema, table, now) {
+      activeApp(app.id, app.grant, now);
+      liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
+      return tables.presentRows(schema, table, tableRows.get(app.id) || {});
+    },
+    async tableFn(app, schema, functions, name, input, owner, now) {
+      activeApp(app.id, app.grant, now);
+      liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
+      const rows = tableRows.get(app.id) || {};
+      const seq = tableSeqs.get(app.id) || 0;
+      const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner });
+      tableRows.set(app.id, result.rows);
+      tableSeqs.set(app.id, result.seq);
+      return result.value;
+    },
     release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks) {
       const current = apps.get(app.id);
       if (!current || current.closedAt !== null || current.deadline <= now) return false;
@@ -273,6 +292,8 @@ function memoryStore() {
     livePurge(app) {
       liveHeads.delete(app.id);
       livePages.delete(app.id);
+      tableRows.delete(app.id);
+      tableSeqs.delete(app.id);
     },
     // Hands: the owner's private settings for an app's tools, never served to a guest.
     handsGet(appId) { return hands.get(appId) || null; },
