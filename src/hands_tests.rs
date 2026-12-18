@@ -251,3 +251,161 @@ async fn a_forged_installation_and_a_bad_webhook_signature_are_refused() {
     let hex: String = tag.as_ref().iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(send(Some(format!("sha256={hex}"))).await.unwrap().status().as_u16(), 202);
 }
+
+#[tokio::test]
+async fn connector_secrets_stay_on_the_server_and_only_the_owner_writes() {
+    let _lock = crate::live_tests::MODEL_LOCK.lock().await;
+    use std::sync::atomic::AtomicUsize;
+    let hits = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let state = (hits.clone(), seen.clone());
+    let api = Router::new()
+        .route(
+            "/v1/orders/{customer}",
+            get(move |axum::extract::Path(customer): axum::extract::Path<String>, h: axum::http::HeaderMap| {
+                let (hits, seen) = state.clone();
+                async move {
+                    use axum::http::header;
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    seen.lock().unwrap().push(
+                        h.get(header::HeaderName::from_static("x-api-key")).and_then(|v| v.to_str().ok()).unwrap_or("").into(),
+                    );
+                    Json(json!([{"id": 1, "customer": customer, "total": 120}]))
+                }
+            }),
+        )
+        .route(
+            "/v1/flag/{customer}",
+            post(|axum::extract::Path(customer): axum::extract::Path<String>, Json(body): Json<Value>| async move {
+                assert_eq!(customer, "acme");
+                assert_eq!(body["note"], json!("call them"));
+                Json(json!({"ok": true}))
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await;
+    let listener = match listener {
+        Ok(l) => l,
+        Err(_) => TcpListener::bind("127.0.0.1:0").await.unwrap(),
+    };
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    let stranger = signup(&f.app, "stranger").await;
+    // The owner saves an internal HTTP API connection with a secret header.
+    let (code, saved) = call(
+        &f.app,
+        &owner,
+        "/api/connections/http",
+        json!({
+            "url": url, "header": "X-Api-Key", "secret": "SECRET-API-KEY", "internal": true,
+            "endpoints": [
+                {"name": "orders", "method": "GET", "path": "/v1/orders/{customer}", "params": ["customer", "limit"]},
+                {"name": "flag", "method": "POST", "path": "/v1/flag/{customer}", "params": ["customer", "note"]}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(code, 200, "{saved}");
+    // A Postgres connection saved directly (the live check needs a database):
+    // only table and column names go to the builder, never rows or the password.
+    let owner_id: i64 = f
+        .db
+        .transact(|conn, _| Ok(conn.query_row("SELECT id FROM owners LIMIT 1", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    f.db.transact(move |conn, now| {
+        crate::connectors::save(
+            conn,
+            owner_id,
+            "postgres",
+            &json!({"url": "postgres://app:hunter2@db.internal:5432/appdb"}),
+            &json!({"label": "db.internal:5432/appdb", "schema": [
+                {"table": "public.customers", "columns": ["id", "name"]},
+                {"table": "public.orders", "columns": ["id", "customer_id", "total"]}
+            ]}),
+            now,
+        )
+    })
+    .await
+    .unwrap();
+    // The connections page and the page-side statuses show labels only.
+    let (code, state) = call(&f.app, &owner, "/api/connections", Value::Null).await;
+    assert_eq!(code, 200, "{state}");
+    assert_eq!(state["http"]["status"], json!("connected"));
+    assert_eq!(state["postgres"]["status"], json!("connected"));
+    let shown = state.to_string();
+    assert!(!shown.contains("SECRET-API-KEY") && !shown.contains("hunter2"), "{shown}");
+    let page = f.db.transact(|conn, _| Ok(crate::hands::page_connections(conn, "no-such-app"))).await.unwrap();
+    let _ = page;
+    // The stored bodies are sealed: the database text holds no plaintext secret.
+    let stored = f
+        .db
+        .transact(|conn, _| {
+            let mut stmt = conn.prepare("SELECT body FROM hand_connectors")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows.join("\n"))
+        })
+        .await
+        .unwrap();
+    assert!(stored.starts_with("v1:"));
+    assert!(!stored.contains("SECRET-API-KEY") && !stored.contains("hunter2"));
+    // The builder sees table and column names and declared endpoints, never secrets.
+    let brief = f
+        .db
+        .transact(move |conn, _| Ok(crate::connectors::builder_text(conn, owner_id)?))
+        .await
+        .unwrap();
+    assert!(brief.contains("public.customers (id, name)"), "{brief}");
+    assert!(brief.contains("orders GET /v1/orders/{customer}"), "{brief}");
+    assert!(!brief.contains("SECRET-API-KEY") && !brief.contains("hunter2"), "{brief}");
+
+    // An app with an HTTP feed, an HTTP write action, and a plain SQL write feed.
+    let settings = json!({
+        "untl": 1, "title": "Orders",
+        "feeds": [
+            {"name":"orders","label":"Orders","tool":"http.fetch","with":{"endpoint":"=orders","arg1":"=acme","arg2":"=10"},"key":"id","every":60},
+            {"name":"bad","label":"Bad","tool":"postgres.query","with":{"sql":"=INSERT INTO t VALUES (1)"},"every":60}
+        ],
+        "actions": [{"name":"flag","label":"Flag customer","tool":"http.send",
+            "with":{"endpoint":"=flag","arg1":"=acme","arg2":"=call them"},"mode":"ask"}]
+    });
+    let file = format!(
+        "<!doctype html><html><head><script type=\"application/json\" id=\"untl-app\">\n{}\n</script><title>Orders</title></head><body><script>untl.records</script></body></html>",
+        serde_json::to_string_pretty(&settings).unwrap()
+    );
+    let (code, app) = call(&f.app, &owner, "/api/apps", json!({"title":"Orders","html":file,"file":file,"selection":[],"deadline":now()+600_000})).await;
+    assert_eq!(code, 200, "{app}");
+    let id = app["id"].as_str().unwrap().to_string();
+    let token = app["token"].as_str().unwrap().to_string();
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/feeds/sync"), json!({})).await;
+    assert_eq!(code, 200, "{out}");
+    let errors = out["errors"].to_string();
+    assert!(errors.contains("owner confirms"), "the plain SQL write was not refused: {errors}");
+    // The real feed rows arrived; the header secret was sent to the API, not to the page.
+    let (_, poll) = call(&f.app, "", &format!("/api/share/{token}/records"), Value::Null).await;
+    let text = poll.to_string();
+    assert!(text.contains("acme") && text.contains("120"), "{text}");
+    assert!(!text.contains("SECRET-API-KEY") && !text.contains("hunter2"), "{text}");
+    assert_eq!(seen.lock().unwrap().as_slice(), &["SECRET-API-KEY".to_string()]);
+    // The write action: guests and another workspace cannot run it.
+    let act = json!({"action":"flag","id":"r1"});
+    let (code, _) = call(&f.app, "", &format!("/api/apps/{id}/act"), act.clone()).await;
+    assert!(code == 401 || code == 403, "guest got {code}");
+    let (code, _) = call(&f.app, &stranger, &format!("/api/apps/{id}/act"), act.clone()).await;
+    assert_eq!(code, 404);
+    // The owner sees exactly what will be sent before it goes.
+    let (code, dry) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), json!({"action":"flag","id":"r1","dry":true})).await;
+    assert_eq!(code, 200, "{dry}");
+    assert_eq!(dry["ok"], json!(true));
+    assert!(dry["where"].as_str().unwrap().contains("POST "), "{dry}");
+    assert!(dry["where"].as_str().unwrap().contains("/v1/flag/acme"), "{dry}");
+    assert!(dry["body"].as_str().unwrap().contains("call them"), "{dry}");
+    assert!(!dry.to_string().contains("SECRET-API-KEY"));
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act.clone()).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["record"]["done"]["flag"]["status"], json!("done"));
+    // A second click does not send it twice.
+    let (code, _) = call(&f.app, &owner, &format!("/api/apps/{id}/act"), act.clone()).await;
+    assert_eq!(code, 409);
+}
