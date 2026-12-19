@@ -761,7 +761,7 @@ function Workspace({
             )}
           </button>
           <button
-            className={page === "templates" ? "active" : ""}
+            className={page.split("?")[0] === "templates" ? "active" : ""}
             onClick={() => go("templates")}
             title="Templates"
           >
@@ -1085,7 +1085,7 @@ function Workspace({
               onOpenDraft={(id) => openTemplate("project-" + id)}
               refresh={reloadContext}
             />
-          ) : page === "templates" ? (
+          ) : page.split("?")[0] === "templates" ? (
             <TemplatesPage
               onOpen={openTemplate}
               onImportLayout={() => openStudioModal("layout")}
