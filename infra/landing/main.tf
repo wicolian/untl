@@ -96,6 +96,28 @@ resource "aws_cloudfront_origin_access_control" "landing" {
   signing_protocol                  = "sigv4"
 }
 
+# Pages are folders with an index.html (/docs/, /docs/concepts/). The bucket is
+# private behind origin access control, so a folder path must be mapped to its
+# index.html before the request reaches S3, or S3 answers 403.
+resource "aws_cloudfront_function" "index" {
+  name    = "untl-fyi-index"
+  runtime = "cloudfront-js-2.0"
+  comment = "Map folder paths to their index.html"
+  publish = true
+  code    = <<-JS
+    function handler(event) {
+      var request = event.request;
+      var uri = request.uri;
+      if (uri.endsWith("/")) {
+        request.uri = uri + "index.html";
+      } else if (uri.split("/").pop().indexOf(".") === -1) {
+        request.uri = uri + "/index.html";
+      }
+      return request;
+    }
+  JS
+}
+
 resource "aws_cloudfront_distribution" "landing" {
   enabled             = true
   comment             = "untl.fyi project landing page"
@@ -120,6 +142,19 @@ resource "aws_cloudfront_distribution" "landing" {
     cached_methods         = ["GET", "HEAD"]
     cache_policy_id        = local.caching_optimized
     compress               = true
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.index.arn
+    }
+  }
+
+  # A missing key on a private bucket answers 403: show the site's 404 page.
+  custom_error_response {
+    error_code            = 403
+    response_code         = 404
+    response_page_path    = "/404.html"
+    error_caching_min_ttl = 60
   }
 
   restrictions {
