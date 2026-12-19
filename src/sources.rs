@@ -284,8 +284,6 @@ pub fn sample_lists() -> Vec<Value> {
     vec![accounts, contacts, deals, tickets, usage]
 }
 
-const SAMPLE_NAMES: [&str; 5] = ["Account", "Contact", "Deal", "Ticket", "Product usage"];
-
 async fn sample(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
     db.transact(move |conn, now| {
         let user = owner(conn, &h)?;
@@ -615,10 +613,10 @@ pub fn list_endpoints(doc: &Value) -> Outcome<Vec<Value>> {
                 if param["in"] == "query" {
                     if param["required"] == true {
                         required = true;
-                    } else if let Some(name) = param["name"].as_str().filter(|n| !n.is_empty() && n.len() <= 64) {
-                        if !query.iter().any(|q| q == name) {
-                            query.push(name.to_string());
-                        }
+                    } else if let Some(name) = param["name"].as_str().filter(|n| !n.is_empty() && n.len() <= 64)
+                        && !query.iter().any(|q| q == name)
+                    {
+                        query.push(name.to_string());
                     }
                 }
             }
@@ -806,7 +804,7 @@ async fn preview_openapi(
     Ok(Json(json!({
         "fields": fields, "rows": rows, "description": endpoint["summary"],
         "origin": format!("{} {}", r.host, input.path),
-        "name": slug(input.path.split('/').filter(|s| !s.is_empty()).last().unwrap_or("list")),
+        "name": slug(input.path.split('/').filter(|s| !s.is_empty()).next_back().unwrap_or("list")),
     })))
 }
 
@@ -912,10 +910,11 @@ fn sse_answer(body: &[u8], id: i64) -> Option<Value> {
         if data.trim().is_empty() {
             continue;
         }
-        if let Ok(value) = serde_json::from_str::<Value>(data.trim()) {
-            if value["id"] == json!(id) && (value.get("result").is_some() || value.get("error").is_some()) {
-                return Some(value);
-            }
+        if let Ok(value) = serde_json::from_str::<Value>(data.trim())
+            && value["id"] == json!(id)
+            && (value.get("result").is_some() || value.get("error").is_some())
+        {
+            return Some(value);
         }
     }
     None
@@ -1577,7 +1576,7 @@ async fn check_snowflake(body: Option<Value>, meta: Option<Value>) -> Value {
     if let Err(e) = snow_statement(&cfg, "SELECT 1").await {
         let text = e.message();
         let status = if text.contains("refused the sign-in") { "expired" } else { "failing" };
-        return entry("snowflake", status, label, &text);
+        return entry("snowflake", status, label, text);
     }
     match snow_schema(&cfg).await {
         Ok(schema) => {
