@@ -138,6 +138,8 @@ mod slack_front_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]
+mod map_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod crm_tests;

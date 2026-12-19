@@ -981,6 +981,8 @@ export function LiveEditor({
               if (tab === "code" && !codeGuard.leave()) return;
               setTab("history");
             }}
+            onCode={() => setTab("code")}
+            onPreview={() => setTab("preview")}
           />
         }
         tone={finished ? "closed" : "live"}

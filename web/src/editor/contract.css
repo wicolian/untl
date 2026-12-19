@@ -128,3 +128,160 @@
 .ed-body.has-contract {
   position: relative;
 }
+
+/* Flow view: one app as a Scratch-style column of blocks, read only. */
+.ct-flow-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+}
+.ct-flow-open:hover {
+  background: var(--well);
+}
+.ct-flow-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.fv {
+  width: min(560px, calc(100% - 28px));
+}
+.fv h2 {
+  margin-bottom: 4px;
+}
+.fv-lede {
+  margin: 0 0 18px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.fv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 62dvh;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+  overflow: auto;
+}
+.fv-block {
+  --fv-fg: var(--body);
+  --fv-bg: var(--well);
+  --fv-line: var(--line-strong);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px 10px 12px;
+  border: 1px solid var(--fv-line);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--fv-bg);
+  color: var(--fv-fg);
+}
+.fv-block::after {
+  content: "";
+  position: absolute;
+  left: 22px;
+  bottom: -8px;
+  width: 18px;
+  height: 8px;
+  background: var(--fv-bg);
+  border: 1px solid var(--fv-line);
+  border-top: 0;
+  border-radius: 0 0 4px 4px;
+}
+.fv-block.is-event,
+.fv-block.is-until {
+  --fv-fg: var(--until);
+  --fv-bg: var(--until-tint);
+  --fv-line: color-mix(in srgb, var(--until) 40%, var(--line));
+}
+.fv-block.is-read,
+.fv-block.is-feed,
+.fv-block.is-write {
+  --fv-fg: var(--verified);
+  --fv-bg: var(--verified-tint);
+  --fv-line: color-mix(in srgb, var(--verified) 40%, var(--line));
+}
+.fv-block.is-action,
+.fv-block.is-function {
+  --fv-fg: var(--accent);
+  --fv-bg: var(--tint);
+  --fv-line: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+.fv-block.is-rule,
+.fv-block.is-show {
+  --fv-fg: var(--body);
+  --fv-bg: var(--well);
+  --fv-line: var(--line-strong);
+}
+.fv-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fv-icon {
+  display: grid;
+  place-items: center;
+}
+.fv-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--fv-fg);
+}
+.fv-tag {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--fv-line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--quiet);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 16px;
+}
+.fv-title {
+  font-size: 14px;
+  font-weight: 570;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.fv-sub {
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.fv-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fv-fg);
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+  text-decoration: none;
+}
+.fv-link:hover {
+  text-decoration: underline;
+}
+.fv-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
