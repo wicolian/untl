@@ -409,13 +409,14 @@ fn untl_json(shape: &Shape) -> String {
                         "account": {"type": "text"},
                         "discount": {"type": "number"},
                         "amount": {"type": "number"},
-                        "status": {"type": "text", "required": true}
+                        "status": {"type": "text", "required": true},
+                        "decided_by": {"type": "text"}
                     }
                 }
             }).as_object().unwrap().clone());
             functions.extend(json!({
-                "request_approval": {"code": "function (input, db) { const deal = String(input.deal || '').trim(); if (!deal) throw new Error('Choose a deal'); const waiting = db.list('approvals', { where: { deal: deal, status: 'pending' } }); if (waiting.length) throw new Error('An approval for this deal is already waiting'); return db.insert('approvals', { deal: deal, account: String(input.account || ''), discount: Number(input.discount) || 0, amount: Number(input.amount) || 0, status: 'pending' }); }"},
-                "decide_approval": {"code": "function (input, db) { const row = db.get('approvals', String(input.id || '')); if (!row) throw new Error('Request not found'); if (row.status !== 'pending') throw new Error('This request is already decided'); const status = input.decision === 'approve' ? 'approved' : 'rejected'; return db.update('approvals', row.id, { status: status }); }"}
+                "request_approval": {"label": "Request approval", "writes": ["approvals"], "code": "function (input, db) { const deal = String(input.deal || '').trim(); if (!deal) throw new Error('Choose a deal'); const waiting = db.list('approvals', { where: { deal: deal, status: 'pending' } }); if (waiting.length) throw new Error('An approval for this deal is already waiting'); return db.insert('approvals', { deal: deal, account: String(input.account || ''), discount: Number(input.discount) || 0, amount: Number(input.amount) || 0, status: 'pending' }); }"},
+                "decide_approval": {"label": "Approve or reject", "who": ["owner", "builder"], "writes": ["approvals"], "code": "function (input, db, ctx) { const row = db.get('approvals', String(input.id || '')); if (!row) throw new Error('Request not found'); if (row.status !== 'pending') throw new Error('This request is already decided'); const status = input.decision === 'approve' ? 'approved' : 'rejected'; return db.update('approvals', row.id, { status: status, decided_by: (ctx && ctx.user && ctx.user.email) || '' }); }"}
             }).as_object().unwrap().clone());
         }
         "portal" => {

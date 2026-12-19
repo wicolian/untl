@@ -621,9 +621,23 @@ async fn revoke(
 }
 
 async fn fetch_jwks(url: &str) -> Outcome<Value> {
+    // Resolve the key host, refuse private, loopback, link-local and cloud
+    // metadata addresses, and pin the connection to the address checked.
+    let parsed = reqwest::Url::parse(url).map_err(|_| Error::bad("Your key address could not be read."))?;
+    if parsed.scheme() != "https" {
+        return Err(Error::bad("Your key address must start with https://."));
+    }
+    let host = parsed.host_str().unwrap_or_default().trim_matches(['[', ']']).to_owned();
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addr = crate::connectors::checked_addr("key", &host, port, false)
+        .await
+        .map_err(|e| Error::bad_text(e.message()))?;
     let client = reqwest::Client::builder()
         .timeout(JWKS_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
+        .https_only(true)
+        .no_proxy()
+        .resolve(&host, addr)
         .build()
         .map_err(|_| Error::internal())?;
     let reply = client

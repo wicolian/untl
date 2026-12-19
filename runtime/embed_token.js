@@ -138,12 +138,55 @@ function parseConfig(raw) {
   return null;
 }
 
-async function fetchJwks(url) {
-  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
-  if (!response.ok) throw new Error('jwks');
-  const body = await response.json();
-  if (!body || !Array.isArray(body.keys)) throw new Error('jwks');
-  return body;
+// An address the key fetch may never reach: loopback, private, link-local,
+// carrier-grade NAT, unspecified, multicast and cloud metadata.
+function blockedIp(ip) {
+  const v4 = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) {
+    const [a, b] = v4.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  const low = ip.toLowerCase();
+  return low === '::' || low === '::1' || low.startsWith('fc') || low.startsWith('fd') || low.startsWith('fe8') ||
+    low.startsWith('fe9') || low.startsWith('fea') || low.startsWith('feb') || low.startsWith('ff');
 }
 
-module.exports = { verifyToken, checkClaims, parseConfig, fetchJwks, INVALID };
+// Resolve every address, refuse the fetch if any is blocked, and connect to
+// exactly the address that was checked. https only, no redirects, 256 KB cap.
+function fetchJwks(url) {
+  const https = require('node:https');
+  const dns = require('node:dns');
+  let parsed;
+  try { parsed = new URL(url); } catch { return Promise.reject(new Error('jwks')); }
+  if (parsed.protocol !== 'https:') return Promise.reject(new Error('jwks'));
+  const bare = parsed.hostname.replace(/^\[|\]$/g, '');
+  // Node skips the lookup for an IP literal, so check it here.
+  if (require('node:net').isIP(bare) && blockedIp(bare)) return Promise.reject(new Error('jwks blocked'));
+  return new Promise((resolve, reject) => {
+    const lookup = (host, opts, cb) => {
+      dns.lookup(host, { all: true }, (err, addrs) => {
+        if (err || !addrs.length) return cb(err || new Error('jwks'));
+        if (addrs.some((a) => blockedIp(a.address))) return cb(new Error('jwks blocked'));
+        if (opts && opts.all) return cb(null, addrs);
+        cb(null, addrs[0].address, addrs[0].family);
+      });
+    };
+    const req = https.get(parsed, { lookup, timeout: 5000 }, (res) => {
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('jwks')); }
+      let size = 0; const chunks = [];
+      res.on('data', (c) => { size += c.length; if (size > 262144) { req.destroy(); reject(new Error('jwks')); } else chunks.push(c); });
+      res.on('end', () => {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if (!body || !Array.isArray(body.keys)) return reject(new Error('jwks'));
+          resolve(body);
+        } catch { reject(new Error('jwks')); }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('jwks')));
+    req.on('error', () => reject(new Error('jwks')));
+  });
+}
+
+module.exports = { verifyToken, checkClaims, parseConfig, fetchJwks, blockedIp, INVALID };

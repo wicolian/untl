@@ -63,7 +63,6 @@ impl Caller {
     }
 
     /// Today's two callers: the Studio session (`owner`) or a link guest.
-    #[cfg(test)]
     pub fn legacy(owner: bool) -> Self {
         if owner {
             Self { role: "owner", email: None }
