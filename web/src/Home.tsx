@@ -1,3 +1,4 @@
+import { Billing } from "./Billing";
 import {
   useEffect,
   useMemo,
@@ -848,6 +849,7 @@ export function SettingsPage({
             </button>
           </div>
         </section>
+        {!demo && <Billing />}
         <section id="settings-account" className="settings-section">
           <h2>Account</h2>
           <p className="settings-lede">
