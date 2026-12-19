@@ -158,6 +158,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::market::routes())
         .merge(crate::inbound::routes())
         .merge(crate::store::routes())
+        .merge(crate::identity::routes())
         .merge(crate::referral::routes())
         .merge(crate::site::routes())
         .merge(crate::members::routes())

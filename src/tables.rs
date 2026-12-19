@@ -589,6 +589,9 @@ fn row_exists(conn: &Connection, place: &Place, id: &str) -> Outcome<bool> {
 fn visible_rows(conn: &Connection, scope: &Scope, table: &Table, place: &Place) -> Outcome<Vec<StoredRow>> {
     let filter = crate::rows::scope_filter(scope, table);
     let rows = rows_of(conn, place)?;
+    if let Some(merged) = crate::identity::read_through(conn, place, &rows, &filter)? {
+        return Ok(merged);
+    }
     if !filter.restricted() {
         return Ok(rows);
     }
@@ -598,6 +601,9 @@ fn visible_rows(conn: &Connection, scope: &Scope, table: &Table, place: &Place) 
 /// One row the viewer may see. A row that is someone else's reads as missing.
 fn visible_row(conn: &Connection, scope: &Scope, table: &Table, place: &Place, id: &str) -> Outcome<Option<Map<String, Value>>> {
     let filter = crate::rows::scope_filter(scope, table);
+    if let Some(merged) = crate::identity::read_one(conn, place, id, &filter)? {
+        return Ok(merged);
+    }
     Ok(stored_row(conn, place, id)?.filter(|data| filter.allows(data)))
 }
 
@@ -1072,6 +1078,14 @@ pub fn db_update(
     if !crate::rows::scope_filter(scope, table).allows(&data) {
         return Err(Error::forbidden(crate::rows::NOT_YOURS_CHANGE));
     }
+    // A matched record: the check above ran on the merged row; the write goes to
+    // this store row's own values, so a split gives each source back unchanged.
+    if crate::identity::matched(conn, &place, id)? {
+        let own = stored_row(conn, &place, id)?.unwrap_or_default();
+        store_row(conn, scope, &place, schema, table, id, &clean_update(table, &own, patch)?, now)?;
+        let merged = visible_row(conn, scope, table, &place, id)?.unwrap_or_default();
+        return Ok(present(table, id, &merged));
+    }
     store_row(conn, scope, &place, schema, table, id, &data, now)
 }
 
@@ -1088,6 +1102,9 @@ pub fn db_delete(
     let Some(data) = visible_row(conn, scope, table, &place, id)? else {
         return Err(no_row(scope, table, id));
     };
+    if crate::identity::matched(conn, &place, id)? {
+        return Err(bad(crate::identity::MATCHED_DELETE));
+    }
     for other in &schema.tables {
         for col in &other.columns {
             if let ColType::Ref(target) = &col.kind

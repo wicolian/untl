@@ -33,6 +33,7 @@ mod hands;
 mod history;
 mod import;
 mod hosted;
+mod identity;
 mod license;
 mod live;
 mod manifest;
@@ -137,6 +138,8 @@ mod store_tests;
 mod import_tests;
 #[cfg(test)]
 mod slack_front_tests;
+#[cfg(test)]
+mod identity_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]

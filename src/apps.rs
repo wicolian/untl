@@ -39,6 +39,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::guest_data::init(conn)?;
     crate::map::init(conn)?;
     crate::embed_token::init(conn)?;
+    crate::identity::init(conn)?;
     crate::assist::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;

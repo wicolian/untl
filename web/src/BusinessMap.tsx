@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import MapGraph, { MapLegend } from "./MapGraph";
+import MatchReview from "./MatchReview";
 import MapLink from "./MapLink";
 import "./map.css";
 import { track } from "./analytics";
@@ -688,6 +689,7 @@ function Workspace({
       {onOpenDraft && (
         <Suggested data={data} onOpenDraft={onOpenDraft} />
       )}
+      <MatchReview onChanged={onChanged} />
       <MapGraph
         data={data}
         onPick={onPick}
