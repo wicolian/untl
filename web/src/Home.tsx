@@ -823,7 +823,17 @@ export function AppsPage({
           />
         </label>
       )}
-      <CustomList runs={runs} apps={apps} query={query} open={onOpen} />
+      {apps.length > 0 && (
+        <AppLedger
+          apps={apps.filter((a) =>
+            a.title.toLowerCase().includes(query.trim().toLowerCase()),
+          )}
+          onOpen={onOpen}
+        />
+      )}
+      {runs.length > 0 && (
+        <CustomList runs={runs} apps={[]} query={query} open={onOpen} />
+      )}
       {tools && (
         <details className="apps-more">
           <summary>More</summary>
