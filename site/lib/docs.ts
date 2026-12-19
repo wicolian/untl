@@ -20,6 +20,7 @@ export const pages: DocPage[] = [
   { slug: "self-host", title: "Self-host", summary: "One image in your own cloud, with the evaluation license.", group: "Operate" },
   { slug: "nexus", title: "Nexus and models", summary: "How Nexus Auto picks a model and what each receipt shows.", group: "Operate" },
   { slug: "security", title: "Security and analytics", summary: "The security model, limits, and what analytics sends.", group: "Operate" },
+  { slug: "unit-economics", title: "Unit economics", summary: "Plans, cost to serve, gross margin per plan, assumptions and comparables.", group: "Operate" },
 ];
 
 export function findPage(slug: string) {
