@@ -21,7 +21,7 @@ The three starters are real apps with typed tables and server functions. Opening
 
 ## How it works
 
-1. **Connect once.** Postgres, HTTP APIs, Jira, GitHub, Google Sheets, Snowflake, Databricks Genie and CSV. Slack and call recordings are **Coming**.
+1. **Connect once.** Postgres, HTTP APIs, Jira, GitHub, Google Sheets, Snowflake, Databricks Genie, CSV, Slack channels and call recordings (Fireflies). Untl reads them and never posts.
 2. **The map is the ontology.** Each object, its fields, its links and every app that reads or writes it, with per-app access the owner sets.
 3. **The map suggests apps.** "Suggested from your map" reads your objects and fields and offers the starter that fits, shaped on that object.
 4. **The harness changes a proven template, it does not start from nothing.** Nexus Auto edits the starter in plain words, a first-seconds check catches a broken app and fixes it, and every model call has a receipt.
@@ -62,7 +62,6 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 - **Own subdomain:** after the address goes live, DNS can take up to 15 minutes to answer everywhere.
 - **Email sign-in codes** are sent with AWS SES (production access, granted 19 Dec 2026), so a code can reach any address the app owner allows. Limits: 500 code emails per app per day, 20 wrong codes per email per day.
 - **Self-host and local runs need a license.** The free evaluation license in this repository works out of the box until 18 Jan 2027. Production use needs a commercial license.
-- **Not built yet:** Slack as a data source and call recordings. The site marks both as Coming.
 - **App tables belong to each app by default:** two apps with a Customer table keep two copies. Connected lists are shared. The owner can turn on **Shared objects** on the Business map (off by default); a table that names a map object (`"object": "customer"`) then reads and writes one shared set of records that stays when apps close, on hosted and self-hosted servers. Each app gets access only when the owner grants it ([design](docs/design/map-store.md)).
 
 ## Business case

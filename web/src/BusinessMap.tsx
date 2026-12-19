@@ -147,6 +147,8 @@ const TYPE_WORDS: Record<FieldType, string> = {
   field: "Field",
 };
 const PROVIDERS: Record<string, string> = {
+  fireflies: "Calls (Fireflies)",
+  slack: "Slack messages",
   csv: "CSV file",
   json: "JSON",
   sheets: "Google Sheets",

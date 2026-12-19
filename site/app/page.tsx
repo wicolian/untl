@@ -136,13 +136,8 @@ export default async function Home() {
           <div className="mx-auto flex max-w-[1160px] flex-col gap-4 px-5 py-8 sm:flex-row sm:items-center sm:gap-8">
             <p className="shrink-0 text-sm font-medium text-ink">Connect once</p>
             <ul className="flex flex-wrap gap-2 text-sm text-body">
-              {["Postgres", "HTTP API", "Jira", "GitHub", "Google Sheets", "Snowflake", "Databricks Genie", "CSV"].map((s) => (
+              {["Postgres", "HTTP API", "Jira", "GitHub", "Google Sheets", "Snowflake", "Databricks Genie", "CSV", "Slack", "Call recordings (Fireflies)"].map((s) => (
                 <li key={s} className="rounded-full border border-line px-3 py-1">{s}</li>
-              ))}
-              {["Slack", "Call recordings"].map((s) => (
-                <li key={s} className="flex items-center gap-2 rounded-full border border-dashed border-line-strong px-3 py-1 text-quiet">
-                  {s} <Badge tone="quiet">Coming</Badge>
-                </li>
               ))}
             </ul>
           </div>
