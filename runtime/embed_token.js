@@ -139,17 +139,31 @@ function parseConfig(raw) {
 }
 
 // An address the key fetch may never reach: loopback, private, link-local,
-// carrier-grade NAT, unspecified, multicast and cloud metadata.
+// carrier-grade NAT, unspecified, multicast, reserved, cloud metadata, and
+// every IPv6 form that can carry an IPv4 address (mapped, compatible, NAT64,
+// 6to4), so no encoding of a private address slips through.
+// Two lists: Node's BlockList also matches IPv4 addresses against
+// ::ffff:0:0/96, so IPv4 is checked only against IPv4 ranges.
+const [BLOCKED_V4, BLOCKED_V6] = (() => {
+  const net = require('node:net');
+  const v4 = new net.BlockList();
+  for (const [ip, bits] of [
+    ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+    ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3],
+  ]) v4.addSubnet(ip, bits, 'ipv4');
+  const v6 = new net.BlockList();
+  for (const [ip, bits] of [
+    ['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+  ]) v6.addSubnet(ip, bits, 'ipv6');
+  return [v4, v6];
+})();
+
 function blockedIp(ip) {
-  const v4 = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) {
-    const [a, b] = v4.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-  }
-  const low = ip.toLowerCase();
-  return low === '::' || low === '::1' || low.startsWith('fc') || low.startsWith('fd') || low.startsWith('fe8') ||
-    low.startsWith('fe9') || low.startsWith('fea') || low.startsWith('feb') || low.startsWith('ff');
+  const net = require('node:net');
+  const kind = net.isIP(ip);
+  if (kind === 4) return BLOCKED_V4.check(ip, 'ipv4');
+  if (kind === 6) return BLOCKED_V6.check(ip, 'ipv6');
+  return true;
 }
 
 // Resolve every address, refuse the fetch if any is blocked, and connect to
