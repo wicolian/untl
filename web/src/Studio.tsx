@@ -1303,6 +1303,22 @@ export function Studio({
       legacy();
       return;
     }
+    if (t.kind === "starter") {
+      // The server builds the starter as a draft project; open it here.
+      if (busy) return;
+      work("Opening " + t.title + "…");
+      fail("");
+      try {
+        const r = await api<{ project: string }>("/api/templates/starter", {
+          id: key.slice("starter-".length),
+        });
+        await openProject(r.project);
+      } catch (e) {
+        fail((e as Error).message || "Could not open this template. Try again.");
+        work("");
+      }
+      return;
+    }
     if (t.kind === "ai") {
       const s = aiApps[Number(key.slice(3))];
       if (!s || busy) return;
