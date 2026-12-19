@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowUpRight } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronUp } from "lucide-react";
 import { api } from "../api";
 import { optional } from "../optional";
 import { whoUses } from "../AppLedger";
 import { UntilLine } from "../UntilLine";
+import { untilView } from "../until";
 import { parseLocalInput } from "../time";
 import type { State } from "../types";
 import type { AppRun } from "../v2types";
@@ -191,6 +192,25 @@ export function AppOverview({
 
   const ownerName = owner?.name?.trim() || owner?.email || "";
 
+  // Who and when float in a small card over the corner of the stage, like a
+  // status toast, so the app keeps the height. Folded, it is one line.
+  const [factsOpen, setFactsOpen] = useState(() => {
+    try {
+      return localStorage.getItem("untl-app-facts") === "open";
+    } catch {
+      return false;
+    }
+  });
+  function foldFacts(open: boolean) {
+    setFactsOpen(open);
+    try {
+      localStorage.setItem("untl-app-facts", open ? "open" : "folded");
+    } catch {
+      /* private mode: the choice lasts for this page only */
+    }
+  }
+  const ends = untilView({ createdAt: app.createdAt, deadline: app.deadline, closedAt: app.closedAt });
+
   return (
     <header className="ov" aria-label="About this app">
       <div className="ov-head">
@@ -288,46 +308,78 @@ export function AppOverview({
           )}
         </div>
       </div>
-      <dl className="ov-facts">
-        <div className="ov-fact">
-          <dt>Who uses it</dt>
-          <dd>
-            {who}
-            {rows && <span className="ov-sub">{rows}</span>}
-          </dd>
-        </div>
-        <div className="ov-fact">
-          <dt>{finished ? "Ended" : "Ends"}</dt>
-          <dd>
-            <UntilLine
-              size="wide"
-              createdAt={app.createdAt}
-              deadline={app.deadline}
-              closedAt={app.closedAt}
-            />
-          </dd>
-        </div>
-        <div className="ov-fact">
-          <dt>Status</dt>
-          <dd>
-            {finished
-              ? version
-                ? `Version ${version} was the last one live.`
-                : "Closed."
-              : version
-                ? `Version ${version} is live.`
-                : "Live."}
-            {tallies.length > 0 && <span className="ov-sub">{tallies.join(", ")}.</span>}
-            <span className="ov-sub">
-              {usage === undefined
-                ? "Reading activity…"
-                : last
-                  ? `Last activity ${ago(last)}.`
-                  : "No activity yet."}
-            </span>
-          </dd>
-        </div>
-      </dl>
+      <aside className={"ov-float" + (factsOpen ? " is-open" : "")} aria-label="Who and when">
+        {factsOpen ? (
+          <>
+            <div className="ov-float-head">
+              <strong>Who and when</strong>
+              <button
+                type="button"
+                className="ed-icon ov-float-fold"
+                aria-expanded="true"
+                aria-label="Fold"
+                title="Fold"
+                onClick={() => foldFacts(false)}
+              >
+                <ChevronDown size={16} />
+              </button>
+            </div>
+          <dl className="ov-facts">
+            <div className="ov-fact">
+              <dt>Who uses it</dt>
+              <dd>
+                {who}
+                {rows && <span className="ov-sub">{rows}</span>}
+              </dd>
+            </div>
+            <div className="ov-fact">
+              <dt>{finished ? "Ended" : "Ends"}</dt>
+              <dd>
+                <UntilLine
+                  size="wide"
+                  createdAt={app.createdAt}
+                  deadline={app.deadline}
+                  closedAt={app.closedAt}
+                />
+              </dd>
+            </div>
+            <div className="ov-fact">
+              <dt>Status</dt>
+              <dd>
+                {finished
+                  ? version
+                    ? `Version ${version} was the last one live.`
+                    : "Closed."
+                  : version
+                    ? `Version ${version} is live.`
+                    : "Live."}
+                {tallies.length > 0 && <span className="ov-sub">{tallies.join(", ")}.</span>}
+                <span className="ov-sub">
+                  {usage === undefined
+                    ? "Reading activity…"
+                    : last
+                      ? `Last activity ${ago(last)}.`
+                      : "No activity yet."}
+                </span>
+              </dd>
+            </div>
+          </dl>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="ov-float-pill"
+            aria-expanded="false"
+            title="Who uses it, when it ends, and how it is used"
+            onClick={() => foldFacts(true)}
+          >
+            <span className={"ov-float-dot " + (finished ? "is-closed" : "is-" + ends.tone)} aria-hidden="true" />
+            <span className="ov-float-who">{finished ? "Closed" : whoUses(app)}</span>
+            <span className={"ov-float-ends is-" + ends.tone}>{ends.label}</span>
+            <ChevronUp size={15} aria-hidden="true" />
+          </button>
+        )}
+      </aside>
     </header>
   );
 }
