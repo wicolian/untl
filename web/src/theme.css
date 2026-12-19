@@ -58,6 +58,11 @@
   --lift: 0 0 0 1px var(--line-strong), 0 12px 32px -16px #17181b2e;
   --radius: 8px;
   color-scheme: light;
+  /* Notice edges: a full 1px border in the meaning's colour, never a stripe. */
+  --danger-edge: color-mix(in oklab, var(--danger) 34%, var(--line));
+  --until-edge: color-mix(in oklab, var(--until-line) 45%, var(--line));
+  --accent-edge: color-mix(in oklab, var(--accent) 30%, var(--line));
+  --verified-edge: color-mix(in oklab, var(--verified) 34%, var(--line));
 
   --background: var(--panel);
   --foreground: var(--ink);
@@ -102,4 +107,8 @@
   --danger-tint: #361b18;
   --soft: 0 0 #0000;
   --lift: 0 0 0 1px var(--line-strong), 0 16px 40px -16px #00000099;
+  --danger-edge: color-mix(in oklab, var(--danger) 38%, var(--line));
+  --until-edge: color-mix(in oklab, var(--until-line) 50%, var(--line));
+  --accent-edge: color-mix(in oklab, var(--accent) 34%, var(--line));
+  --verified-edge: color-mix(in oklab, var(--verified) 38%, var(--line));
 }

@@ -189,8 +189,7 @@ button.ml-row:focus-visible .ml-go {
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--until-line);
+  border: 1px solid var(--until-edge);
   border-radius: 8px;
   background: var(--panel);
   font-size: 13px;

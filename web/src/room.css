@@ -192,8 +192,7 @@
 
 .rm-error {
   padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--well);
   font-size: 13px;

@@ -238,8 +238,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--danger);
+  border: 1px solid var(--danger-edge);
   border-radius: 8px;
   background: var(--paper);
 }
