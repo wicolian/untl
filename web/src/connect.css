@@ -1,0 +1,361 @@
+@layer legacy {
+/* The connect flow: job picker, suggested sources, catalogue, database
+   snippets, naming sentences and health dots. Scoped under cf- and sh-.
+   Uses the global --paper --panel --ink --body --quiet --line --tint --accent
+   --well --btn --on --focus --danger --green --positive vars. */
+
+.cf {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.cf p {
+  margin: 0;
+}
+
+/* job picker */
+.cf-jobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+.cf-job {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  text-align: left;
+}
+.cf-job:hover {
+  border-color: var(--line-strong);
+}
+.cf-job strong {
+  font-size: 14px;
+}
+.cf-job span {
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+/* suggested six */
+.cf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+.cf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  text-align: left;
+}
+.cf-card[aria-disabled="true"] {
+  background: var(--well);
+}
+.cf-card-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.cf-card-line {
+  color: var(--body);
+  font-size: 12.5px;
+  line-height: 17px;
+  flex: 1;
+}
+.cf-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cf-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+  font-size: 12.5px;
+}
+
+/* catalogue */
+.cf-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cf-search input {
+  flex: 1;
+}
+.cf-cat {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.cf-cat-head {
+  padding: 10px 14px;
+  background: var(--well);
+  color: var(--quiet);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.cf-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+}
+.cf-row + .cf-row,
+.cf-cat-head + .cf-row {
+  border-top: 1px solid var(--line);
+}
+.cf-row-text {
+  flex: 1;
+  min-width: 0;
+}
+.cf-row-text strong {
+  font-size: 13.5px;
+}
+.cf-row-text span {
+  display: block;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 16px;
+}
+.cf-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* health strip */
+.cf-health {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+}
+.cf-health-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+.cf-health-item .cf-quiet {
+  color: var(--quiet);
+}
+
+/* official source logos */
+.sl-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.sl-logo--wide {
+  width: auto;
+  min-width: 32px;
+  max-width: 92px;
+  padding: 5px 6px;
+}
+.sl-logo svg {
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+}
+.sl-img {
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+.sl-fallback {
+  color: var(--quiet);
+}
+.sl-logo[data-fill="true"] svg {
+  fill: var(--sl-color);
+}
+.sl-logo[data-light-mono="true"] svg {
+  fill: #12151b;
+}
+:root[data-mode="dark"] .sl-logo[data-fill="true"] svg {
+  fill: var(--sl-color);
+}
+:root[data-mode="dark"] .sl-logo[data-light-mono="true"] svg {
+  fill: var(--sl-color);
+}
+:root[data-mode="dark"] .sl-logo[data-dark-mono="true"] svg {
+  fill: #eff1f6;
+}
+.cf-card-name .sl-logo,
+.cf-row .sl-logo {
+  margin-right: 2px;
+}
+
+/* dots */
+.sh-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--quiet);
+  flex: none;
+}
+.sh-ok {
+  background: var(--green);
+}
+.sh-expired,
+.sh-failing {
+  background: var(--danger);
+}
+.sh-schema_changed,
+.sh-schema-changed {
+  background: #c28a0a;
+}
+
+/* database, openapi and mcp dialogs */
+.cf-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cf-tab {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+.cf-tab[aria-pressed="true"] {
+  background: var(--btn);
+  color: var(--on);
+  border-color: var(--btn);
+}
+.cf-snippet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cf-code {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: Mono, ui-monospace, monospace;
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-x: auto;
+  white-space: pre;
+  color: var(--ink);
+}
+.cf-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--positive);
+  color: var(--ink);
+  font-size: 13px;
+}
+.cf-args {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cf-endpoints {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.cf-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  text-align: left;
+}
+.cf-endpoint + .cf-endpoint {
+  border-top: 1px solid var(--line);
+}
+.cf-endpoint[aria-pressed="true"] {
+  background: var(--tint);
+}
+.cf-endpoint-path {
+  font-family: Mono, ui-monospace, monospace;
+  font-size: 12.5px;
+}
+.cf-endpoint-text {
+  flex: 1;
+  min-width: 0;
+}
+.cf-endpoint-text span {
+  display: block;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* naming sentences */
+.cf-sentences {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cf-sentence {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+
+@media (max-width: 720px) {
+  .cf-jobs,
+  .cf-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .cf-row-actions {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+}
+@media (max-width: 480px) {
+  .cf-jobs,
+  .cf-grid {
+    grid-template-columns: 1fr;
+  }
+}
+}

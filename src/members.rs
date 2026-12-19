@@ -266,6 +266,7 @@ const BUILDER_WRITES: &[&str] = &[
     "/api/map/layout",
     "/api/map/link/preview",
     "/api/oauth/",
+    "/api/workspace",
 ];
 
 /// Session routes under the token prefixes `/api/assist/` and `/api/steps/`.

@@ -744,6 +744,43 @@ pub async fn check_pg(c: &PgConfig) -> Outcome<Value> {
     pg_schema(&client).await
 }
 
+/// Live health probe: connect, run a test query, and return the fresh schema.
+/// `Err("expired")` when the database refused the user, `Err("failing")` otherwise.
+pub async fn pg_probe(cfg: &PgConfig) -> Result<Value, &'static str> {
+    fn auth_err(e: tokio_postgres::Error) -> &'static str {
+        let refused = e
+            .as_db_error()
+            .is_some_and(|d| matches!(d.code().code(), "28P01" | "28000"));
+        if refused { "expired" } else { "failing" }
+    }
+    let mut config = pg_client_config(cfg).map_err(|_| "failing")?;
+    let use_tls = config.get_ssl_mode() != tokio_postgres::config::SslMode::Disable;
+    let internal = !hosted_server();
+    let work = async {
+        pg_pin(&mut config, internal).await.map_err(|_| "failing")?;
+        let client = if use_tls {
+            let tls = make_tls().map_err(|_| "failing")?;
+            let (client, connection) = config.connect(tls).await.map_err(auth_err)?;
+            tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            client
+        } else {
+            let (client, connection) = config.connect(tokio_postgres::NoTls).await.map_err(auth_err)?;
+            tokio::spawn(async move {
+                let _ = connection.await;
+            });
+            client
+        };
+        client.query_one("SELECT 1", &[]).await.map_err(auth_err)?;
+        pg_schema(&client).await.map_err(|_| "failing")
+    };
+    match tokio::time::timeout(Duration::from_secs(PG_TIMEOUT_SECS), work).await {
+        Ok(result) => result,
+        Err(_) => Err("failing"),
+    }
+}
+
 const MY_CONNECT_FAILED: &str = "Could not connect to the MySQL database. Check the host, port, user and password, and that it allows TLS connections from this server.";
 const MY_TIMEOUT: &str = "The MySQL database did not answer in time. Check the host or read fewer rows.";
 
@@ -1914,6 +1951,16 @@ async fn jira_request(cfg: &JiraConfig, method: reqwest::Method, path: &str, bod
         return Ok(Value::Null);
     }
     serde_json::from_slice(&bytes).map_err(|_| CError::Unreachable)
+}
+
+/// Live health probe: ask Jira who the token belongs to.
+/// `Err("expired")` when Jira refused the token, `Err("failing")` otherwise.
+pub async fn jira_probe(cfg: &JiraConfig) -> Result<(), &'static str> {
+    match jira_request(cfg, reqwest::Method::GET, "/rest/api/3/myself", None).await {
+        Ok(_) => Ok(()),
+        Err(e) if e.message().contains("did not accept the connection") => Err("expired"),
+        Err(_) => Err("failing"),
+    }
 }
 
 /// Plain text into an Atlassian Document Format paragraph list.

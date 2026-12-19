@@ -62,6 +62,7 @@ mod site;
 mod slack;
 mod slack_front;
 mod spec;
+mod sources;
 mod standins;
 mod steps;
 mod store;

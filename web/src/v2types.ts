@@ -7,7 +7,21 @@ export type Provider =
   | "result"
   | "product"
   | "fireflies"
-  | "slack";
+  | "slack"
+  | "openapi"
+  | "mcp"
+  | "hubspot"
+  | "salesforce"
+  | "zendesk"
+  | "intercom"
+  | "stripe"
+  | "linear"
+  | "notion"
+  | "airtable"
+  | "mysql"
+  | "bigquery"
+  | "posthog"
+  | "gong";
 export type DataRow = Record<string, string | number | boolean | null>;
 export type Dataset = {
   id: string;

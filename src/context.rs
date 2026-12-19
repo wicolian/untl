@@ -15,10 +15,10 @@ const MAX_EDGES: i64 = 400;
 const MAX_TEXT: usize = 10_000;
 const MAX_DESCRIPTION: usize = 2_000;
 const MAX_ORIGIN: usize = 512;
-const PROVIDERS: [&str; 20] = [
+const PROVIDERS: [&str; 22] = [
     "genie", "sheets", "snowflake", "csv", "json", "result", "fireflies", "slack",
     "hubspot", "salesforce", "zendesk", "intercom", "stripe", "linear", "notion", "airtable",
-    "mysql", "bigquery", "posthog", "gong",
+    "mysql", "bigquery", "posthog", "gong", "openapi", "mcp",
 ];
 /// Providers whose lists the owner can refresh from a stored, encrypted credential.
 pub const LIVE_PROVIDERS: [&str; 14] = [
