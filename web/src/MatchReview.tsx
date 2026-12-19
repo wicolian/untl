@@ -302,6 +302,11 @@ function RecordCard({ record }: { record: SourceRecord }) {
         {record.source.startsWith("map:") && (
           <span className="text-[11.5px] text-[var(--quiet)]">on the map</span>
         )}
+        {record.record && (
+          <span className="rounded-full bg-[var(--positive)] px-2 text-[11.5px] font-medium text-[var(--green)]">
+            Already matched
+          </span>
+        )}
       </div>
       <p className="m-0 truncate text-[14px] font-semibold text-[var(--ink)]">{record.name}</p>
       <dl className="m-0 mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[12.5px]">

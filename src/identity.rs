@@ -742,8 +742,9 @@ fn open_pairs(recs: &[Rec], keys: &[Keys], decided: &Decided, object: &str) -> V
         (rank(y.kind), y.score)
             .partial_cmp(&(rank(x.kind), x.score))
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| recs[x.a].r.cmp(&recs[y.a].r))
-            .then_with(|| recs[x.b].r.cmp(&recs[y.b].r))
+            // Records load map first, so pairs with a map record lead.
+            .then_with(|| x.a.min(x.b).cmp(&y.a.min(y.b)))
+            .then_with(|| x.a.max(x.b).cmp(&y.a.max(y.b)))
     });
     out.truncate(MAX_CANDIDATES);
     out
@@ -1569,7 +1570,11 @@ fn record_json(conn: &Connection, owner: i64, object: &str, record: &str) -> Out
         .into_iter()
         .filter_map(|s| Some((s["source"].as_str()?.to_owned(), s["label"].as_str()?.to_owned())))
         .collect();
-    let mut q = conn.prepare("SELECT source, rid, reason FROM identity_links WHERE record=?1 ORDER BY at, source, rid")?;
+    // Map records first, then lists.
+    let mut q = conn.prepare(
+        "SELECT source, rid, reason FROM identity_links WHERE record=?1
+         ORDER BY source NOT LIKE 'map:%', at, source, rid",
+    )?;
     let members: Vec<Value> = q
         .query_map([record], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
