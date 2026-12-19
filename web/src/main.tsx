@@ -68,6 +68,7 @@ import { parseLocalInput } from "./time";
 import { copyText } from "./clipboard";
 import { closeDialog, openDialog } from "./dialog";
 import { trackPages } from "./analytics";
+import InviteAccept from "./InviteAccept";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
 const RetentionSettings = lazy(() =>
@@ -1696,6 +1697,7 @@ const limited = location.pathname.match(/^\/l\/([a-f0-9]{64})\/?$/)?.[1];
 const record = location.pathname.match(/^\/r\/([a-f0-9]{64})\/?$/)?.[1];
 const ownRecord = location.pathname.match(/^\/record\/([a-f0-9]{64})\/?$/)?.[1];
 const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
+const invite = location.pathname.match(/^\/invite\/([a-f0-9]{64})\/?$/)?.[1];
 // The server marks the page when this host is an app's own subdomain.
 const siteHost = !!document.querySelector('meta[name="untl-site"]');
 trackTypedText();
@@ -1720,6 +1722,8 @@ createRoot(document.getElementById("root")!).render(
         <RecordOwn token={ownRecord} />
       ) : record ? (
         <RecordView token={record} />
+      ) : invite ? (
+        <InviteAccept token={invite} />
       ) : token ? (
         <GuestView token={token} />
       ) : (
