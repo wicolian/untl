@@ -46,6 +46,8 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::forward::init(conn)?;
     crate::records::init(conn)?;
     crate::referral::init(conn)?;
+    crate::crm::init(conn)?;
+    crate::usage::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS skills (
         id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),
@@ -787,9 +789,13 @@ pub async fn status(db: &Database, user: i64, id: String, close: bool) -> Outcom
 }
 async fn open(State(db): State<Database>, Path(key): Path<String>) -> Reply {
     if let Some(reply) = crate::cloud::proxy(&db, &key, "", None).await? {
+        crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
         return Ok(Json(reply));
     }
-    db.transact(move |conn, _| read(conn, None, &key)).await
+    let seen = key.clone();
+    let reply = db.transact(move |conn, _| read(conn, None, &key)).await?;
+    crate::usage::by_key(&db, &seen, crate::usage::Kind::Open, "").await;
+    Ok(reply)
 }
 async fn action(
     State(db): State<Database>,
@@ -820,6 +826,7 @@ async fn save(
     )
     .await?
     {
+        crate::usage::by_key(&db, &key, crate::usage::Kind::Save, "").await;
         return Ok(Json(reply));
     }
     let data = body.state.to_string();
@@ -845,6 +852,7 @@ async fn save(
             params![data, key],
         )?;
         record_save(conn, &id, now)?;
+        crate::usage::record(conn, &id, crate::usage::LINK_VISITOR, crate::usage::Kind::Save, "", now)?;
         Ok(Json(json!({"version":current+1})))
     })
     .await

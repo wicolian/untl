@@ -1408,12 +1408,14 @@ async fn guest_fn(
     }
     let input = input_body(&body)?;
     if let Some(reply) = crate::cloud::proxy(&db, &token, &format!("/fn/{name}"), Some(json!({"input": input}))).await? {
+        crate::usage::by_key(&db, &token, crate::usage::Kind::Action, &name).await;
         return Ok(Json(reply));
     }
     db.transact(move |conn, now| {
         let data = app_data(conn, &token, now)?;
         let scope = crate::store::scope(conn, &data.id)?;
         let output = call_function(conn, &scope, &data.schema, &data.functions, &name, &input, false, now)?;
+        crate::usage::record(conn, &data.id, crate::usage::LINK_VISITOR, crate::usage::Kind::Action, &name, now)?;
         Ok(Json(json!({"output": output})))
     })
     .await

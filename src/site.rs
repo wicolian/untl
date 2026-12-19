@@ -1250,6 +1250,7 @@ async fn open(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> 
             object.remove("token");
         }
         value["serverEnabled"] = json!(false);
+        crate::usage::record(conn, &site.app, &email, crate::usage::Kind::Open, "", now)?;
         value["user"] = json!({"id":id,"email":email});
         Ok(Json(value))
     })
@@ -1291,8 +1292,9 @@ async fn save(
     }
     db.transact(move |conn, now| {
         let site = here(conn, &h)?;
-        signed_in(conn, &h, &site, now)?;
+        let (_, email) = signed_in(conn, &h, &site, now)?;
         live_access(conn, &site.app, now)?;
+        crate::usage::record(conn, &site.app, &email, crate::usage::Kind::Save, "", now)?;
         let changed = conn.execute(
             "UPDATE custom_apps SET state=?1,version=version+1 WHERE id=?2 AND closed IS NULL AND version=?3",
             params![data, site.app, body.version],
