@@ -1,18 +1,24 @@
 /* Untl embed: puts an Untl app or its assistant inside another page.
-   <script src="https://run.untl.fyi/embed.js" data-app="TOKEN" data-mode="inline|bubble" async></script> */
+   <script src="https://run.untl.fyi/embed.js" data-app="TOKEN" data-mode="inline|bubble" async></script>
+   With a signed-in end user, mint a short-lived token in your backend and add
+   data-token="JWT" (docs/embed-auth.md). The token rides in the frame's URL
+   fragment, which the browser never sends to a server. */
 (function () {
   var script = document.currentScript;
   if (!script) return;
   var token = script.getAttribute("data-app") || "";
   var mode = script.getAttribute("data-mode") || "inline";
+  var userToken = script.getAttribute("data-token") || "";
   if (!/^[0-9a-f]{64}$/i.test(token)) return;
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(userToken)) userToken = "";
   // A page may hold several apps. The same tag twice, or a second bubble, is ignored.
   var seen = (window.__untlEmbed = window.__untlEmbed || {});
   var slot = mode === "bubble" ? "bubble" : token;
   if (seen[slot]) return;
   seen[slot] = true;
   var base = script.src.replace(/\/embed\.js(?:\?.*)?$/, "");
-  var src = base + "/a/" + token;
+  var src = base + "/a/" + token +
+    (userToken ? "#untl-embed=" + encodeURIComponent(userToken) : "");
   function frame(url, title, cls) {
     var el = document.createElement("iframe");
     el.src = url;

@@ -81,6 +81,9 @@ const EmbedGate = lazy(() =>
 const AuthorizeEmbed = lazy(() =>
   import("./Embed").then((m) => ({ default: m.AuthorizeEmbed })),
 );
+const SharedEmbed = lazy(() =>
+  import("./EmbedAuth").then((m) => ({ default: m.SharedEmbed })),
+);
 const ImportSource = lazy(() => import("./ImportSource"));
 const LoadTemplate = lazy(() => import("./LoadTemplate"));
 const Room = lazy(() => import("./Room"));
@@ -1717,7 +1720,9 @@ createRoot(document.getElementById("root")!).render(
           )}
         </EmbedGate>
       ) : shared ? (
-        <CustomApp guest id={shared} />
+        <SharedEmbed id={shared}>
+          <CustomApp guest id={shared} />
+        </SharedEmbed>
       ) : limited ? (
         <LimitedView token={limited} />
       ) : ownRecord ? (

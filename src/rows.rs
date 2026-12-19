@@ -337,6 +337,19 @@ pub enum Viewer {
     Link,
     /// A signed-in outside person, by verified email.
     Person(String),
+    /// A signed-in end user whose vendor minted an embed token (docs/embed-auth.md).
+    Embed { email: String, company: Option<String> },
+}
+
+impl Viewer {
+    /// The verified email of an outside person, when there is one.
+    pub fn email(&self) -> Option<&str> {
+        match self {
+            Viewer::Person(email) => Some(email),
+            Viewer::Embed { email, .. } => Some(email),
+            _ => None,
+        }
+    }
 }
 
 /// What one call may see: the viewer, the app's rule and, for the company rule,
@@ -444,9 +457,9 @@ pub fn filter_for(view: &View, table: &Table) -> Filter {
         (_, Some(Rule::Everyone)) => Filter::All,
         (Viewer::Link, None) => Filter::All,
         (Viewer::Link, Some(_)) => Filter::Nothing,
-        (Viewer::Person(_), None) => Filter::Nothing,
+        (Viewer::Person(_) | Viewer::Embed { .. }, None) => Filter::Nothing,
         (
-            Viewer::Person(email),
+            Viewer::Person(email) | Viewer::Embed { email, .. },
             Some(Rule::Match {
                 field, by, assign, ..
             }),
@@ -534,17 +547,25 @@ pub fn view_for(conn: &Connection, app: &str, viewer: Viewer) -> Outcome<View> {
     }
     let rule = rule_of(conn, app)?;
     let mut found = Vec::new();
-    if let (
-        Viewer::Person(email),
-        Some(Rule::Match {
-            by: By::Company,
-            contacts,
-            ..
-        }),
-    ) = (&viewer, &rule)
+    if let Some(Rule::Match {
+        by: By::Company,
+        contacts,
+        ..
+    }) = &rule
+        && let Some(email) = viewer.email()
         && let Some(owner) = app_owner(conn, app)?
     {
         found = companies(conn, owner, contacts, email)?;
+    }
+    // An embed token may carry the person's company (or tenant); it joins the
+    // companies found in the CRM contact object.
+    if let Viewer::Embed {
+        company: Some(company),
+        ..
+    } = &viewer
+        && !found.iter().any(|c| c.eq_ignore_ascii_case(company))
+    {
+        found.push(company.clone());
     }
     Ok(View {
         viewer,

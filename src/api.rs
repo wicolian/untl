@@ -129,6 +129,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::standins::routes())
         .merge(crate::apps::routes())
         .merge(crate::rows::routes())
+        .merge(crate::embed_token::routes())
         .merge(crate::products::routes())
         .merge(crate::slack::routes())
         .route("/api/guide", post(crate::guide::plan))

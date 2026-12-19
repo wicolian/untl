@@ -18,6 +18,7 @@ mod inbound;
 mod db;
 mod demo;
 mod duration;
+mod embed_token;
 mod engine;
 mod evidence;
 mod forward;
