@@ -133,8 +133,11 @@ export default function Members() {
             <Button
               key={w.id}
               variant={w.active ? "secondary" : "outline"}
-              disabled={busy || w.active}
+              aria-current={w.active ? "true" : undefined}
+              title={w.active ? "You are working here now" : `Open ${w.name}`}
+              disabled={busy}
               onClick={async () => {
+                if (w.active) return;
                 wait(true);
                 try {
                   await api("/api/workspaces/switch", { workspace: w.id });
@@ -145,7 +148,7 @@ export default function Members() {
                 }
               }}
             >
-              {w.name} ({w.role})
+              {w.name} ({w.role}){w.active ? ", open now" : ""}
             </Button>
           ))}
         </div>
@@ -368,9 +371,12 @@ function SingleSignOn() {
 
 type AuditEvent = { at: number; time: string; actor: string; event: string; detail: string };
 
+// A local calendar date (yyyy-mm-dd), `offset` days from today.
 function day(offset: number) {
-  const d = new Date(Date.now() + offset * 86_400_000);
-  return d.toISOString().slice(0, 10);
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function download(name: string, type: string, text: string) {

@@ -130,7 +130,10 @@ async fn http(url: &str) -> Outcome<reqwest::Client> {
     let internal = crate::connectors::internal_allowed(true);
     let addr = crate::connectors::checked_addr("identity provider", &host, port, internal)
         .await
-        .map_err(|_| Error::bad("This server may not reach that identity provider address."))?;
+        .map_err(|e| match e {
+            crate::connectors::CError::Refused(message) => Error::bad(message),
+            _ => Error::bad("This server could not reach that identity provider."),
+        })?;
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))

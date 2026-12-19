@@ -34,7 +34,7 @@ import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
 import type { Run, State } from "./types";
 import Members from "./Members";
-import { useRole, VIEWER_NOTE } from "./role";
+import { useRole, useWorkspaceLabel, VIEWER_NOTE } from "./role";
 
 export const starterPrompts: {
   label: string;
@@ -797,7 +797,10 @@ export function SettingsPage({
   onSignOut: () => void;
   busy: string;
 }) {
-  const viewer = useRole() === "viewer";
+  const role = useRole();
+  const viewer = role === "viewer";
+  const place = useWorkspaceLabel();
+  const readOnly = <p className="settings-note">{VIEWER_NOTE}</p>;
   useEffect(() => {
     if (!section) return;
     const el = document.getElementById("settings-" + section);
@@ -831,7 +834,14 @@ export function SettingsPage({
           </p>
           {viewer ? <p className="settings-note">{VIEWER_NOTE}</p> : connections}
         </section>
-        <BrandSettings />
+        {viewer ? (
+          <section id="settings-brand" className="settings-section">
+            <h2>Brand</h2>
+            {readOnly}
+          </section>
+        ) : (
+          <BrandSettings />
+        )}
         <section id="settings-nexus" className="settings-section">
           <h2>Nexus usage</h2>
           <p className="settings-lede">
@@ -844,28 +854,28 @@ export function SettingsPage({
           <p className="settings-lede">
             Choose the model that builds and edits your apps.
           </p>
-          {keys}
+          {viewer ? readOnly : keys}
         </section>
         <section id="settings-slack" className="settings-section">
           <h2>Slack</h2>
           <p className="settings-lede">
             Ask for an app in Slack, then review the plan before it goes out.
           </p>
-          {slack}
+          {viewer ? readOnly : slack}
         </section>
         <section id="settings-standins" className="settings-section">
           <h2>Stand-ins</h2>
           <p className="settings-lede">
             Cover a job until its usual tool is back.
           </p>
-          {standins}
+          {viewer ? readOnly : standins}
         </section>
         <section id="settings-workflows" className="settings-section">
           <h2>Workflows</h2>
           <p className="settings-lede">
             Guided reviews, check-in and awards that run from your list.
           </p>
-          <div className="settings-links">
+          {viewer ? readOnly : <div className="settings-links">
             <button className="u-primary" onClick={onWorkflows}>
               Open guided workflows
               <ArrowRight size={15} />
@@ -873,9 +883,10 @@ export function SettingsPage({
             <button className="studio-tool" onClick={onSources}>
               Manage lists
             </button>
-          </div>
+          </div>}
         </section>
-        {!demo && <Billing />}
+        {/* Billing is the owner's: builders and viewers never manage it. */}
+        {!demo && role === "owner" && <Billing />}
         <section id="settings-members" className="settings-section">
           <h2>Members</h2>
           <p className="settings-lede">
@@ -895,7 +906,7 @@ export function SettingsPage({
           <p className="settings-note">
             {demo
               ? "Demo workspace, kept for 24 hours."
-              : "Personal workspace."}
+              : place + "."}
           </p>
           <div className="settings-links">
             {runtime === "aws" && (
