@@ -102,6 +102,10 @@ fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
 }
 
+/// A secret prefix: its text, the shortest run that counts, and the
+/// characters the run takes.
+type Prefix = (&'static str, usize, fn(char) -> bool);
+
 /// The workspace's own email domain, lowercased. The cleaner treats it as a
 /// private domain and removes every occurrence from a template.
 fn own_domain(conn: &Connection, workspace: i64) -> Outcome<String> {
@@ -214,21 +218,21 @@ fn redact(text: &str, domain: &str) -> (String, Removed) {
         }
         // Secret prefixes: GitHub, OpenAI-style keys, AWS, Slack, Bearer tokens.
         if boundary_before(i) {
-            let prefixed: &[(&str, usize, &dyn Fn(char) -> bool)] = &[
-                ("ghp_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("gho_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("ghu_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("ghs_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("ghr_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("github_pat_", 16, &|c: char| is_token_char(c)),
-                ("sk-", 16, &|c: char| is_token_char(c)),
-                ("xoxb-", 10, &|c: char| is_token_char(c)),
-                ("xoxp-", 10, &|c: char| is_token_char(c)),
-                ("xoxa-", 10, &|c: char| is_token_char(c)),
-                ("xoxr-", 10, &|c: char| is_token_char(c)),
-                ("xoxs-", 10, &|c: char| is_token_char(c)),
-                ("AKIA", 16, &|c: char| c.is_ascii_uppercase() || c.is_ascii_digit()),
-                ("Bearer ", 16, &|c: char| is_token_char(c) || c == '.'),
+            let prefixed: &[Prefix] = &[
+                ("ghp_", 16, |c| c.is_ascii_alphanumeric()),
+                ("gho_", 16, |c| c.is_ascii_alphanumeric()),
+                ("ghu_", 16, |c| c.is_ascii_alphanumeric()),
+                ("ghs_", 16, |c| c.is_ascii_alphanumeric()),
+                ("ghr_", 16, |c| c.is_ascii_alphanumeric()),
+                ("github_pat_", 16, is_token_char),
+                ("sk-", 16, is_token_char),
+                ("xoxb-", 10, is_token_char),
+                ("xoxp-", 10, is_token_char),
+                ("xoxa-", 10, is_token_char),
+                ("xoxr-", 10, is_token_char),
+                ("xoxs-", 10, is_token_char),
+                ("AKIA", 16, |c| c.is_ascii_uppercase() || c.is_ascii_digit()),
+                ("Bearer ", 16, |c| is_token_char(c) || c == '.'),
             ];
             let mut hit = None;
             for (prefix, min, take) in prefixed {
