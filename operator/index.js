@@ -1790,6 +1790,13 @@ function workspaceRetry(event) {
   );
 }
 exports.handler = async (event, context) => {
+  // The guest-pull function (infra/guestpull.tf) runs this package for one
+  // task only and refuses everything else, web requests included.
+  if (process.env.UNTL_ONLY_TASK) {
+    if (!Object.hasOwn(event, "requestContext") && event.task === process.env.UNTL_ONLY_TASK && event.task === guestPull.TASK)
+      return guestPull.work(event);
+    return { ok: false, error: "This function only reads prospect sources." };
+  }
   // The guest runtime asks for one prospect source read (operator/guestpull.js).
   if (!Object.hasOwn(event, "requestContext") && event.task === guestPull.TASK)
     return guestPull.work(event);
