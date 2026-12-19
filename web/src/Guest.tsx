@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { BrandMark, pageBrand } from "./brand";
 import type { Guest, Item } from "./types";
 import { GuestReminder } from "./GuestReminder";
 import { GuestForward } from "./GuestForward";
@@ -137,12 +138,17 @@ const KIND_LABEL: Record<Guest["kind"], string> = {
 };
 
 function Top({ guest }: { guest?: Guest }) {
+  const brand = pageBrand();
   return (
     <header className="gv-top">
-      <span className="gv-brand">
-        <Mark />
-        Untl
-      </span>
+      {brand ? (
+        <BrandMark brand={brand} size={22} />
+      ) : (
+        <span className="gv-brand">
+          <Mark />
+          Untl
+        </span>
+      )}
       {guest && !guest.closed ? <Due deadline={guest.deadline} /> : null}
     </header>
   );
@@ -984,7 +990,8 @@ export default function GuestView({ token }: { token: string }) {
   }, [fetchGuest]);
 
   useEffect(() => {
-    if (load.state === "ready") document.title = `${load.guest.title} | Untl`;
+    if (load.state === "ready")
+      document.title = `${load.guest.title} | ${pageBrand()?.name ?? "Untl"}`;
   }, [load]);
 
   const onGuest = useCallback((g: Guest) => {
