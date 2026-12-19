@@ -86,18 +86,22 @@ No credits, no seats. A plan covers your builders and a set number of active app
 
 See [untl.fyi/pricing](https://untl.fyi/pricing) and [docs/unit-economics.md](docs/unit-economics.md). A self-hosted operator needs a signed commercial licence (see [licensing](licensing/README.md)).
 
-## For judges: 2-minute tour
+## For judges: 3-minute tour
 
-You need no licence and no account for this tour. It runs on the hosted demo.
+You need no licence, no account, no CRM and no model key. It runs on the hosted demo with made-up data. The full script, with what is staged, is in [docs/tour.md](docs/tour.md).
 
-1. Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup. The workspace and its data expire after 24 hours. Demo data is synthetic.
-2. If asked **What will you build first?**, pick **Sales POC**. The home screen shows Sales POC template chips.
-3. Click **Usage dashboard for a prospect**. The prompt fills in. Press Enter or the arrow button to build. The chat shows each build step as it happens, and a build takes about 10 to 15 seconds. Read the receipt under the result: it names the model Nexus chose, the replies, reported tokens and wall time. For a run with no model call, open **Templates** and pick a starter such as Sales POC, Admin console or Hackathon portal.
-4. Look at the **Contract** panel beside the preview: what the app reads, which actions it may take, who signs in and when it ends.
-5. Choose **Publish**. Pick an end time (**1 day**, **3 days**, **1 week** or **Pick a time**) and publish. The link shows in the **App link** box.
-6. Open the **Access** sheet. Set **Who** (anyone with the link, an email domain, named people, or contacts on a CRM deal), the **Rows** rule (for example, each person sees rows where email matches their email), **Where** (link, your own subdomain, or embed) and **Until** (a date, a deal stage, a goal or by hand). Use **View as** with an email to see exactly that person's rows. Then choose **Copy link**.
-7. Open the link and use the app once. Back in Studio, open the **Activity** tab to see opens, people, actions and saves.
-8. Choose **Close app**. The outcome page shows how long it ran and what was saved, with **Run it again**, **Save as a template**, **Push the result to the CRM** (needs HubSpot or Salesforce connected) and **Promote to a spec**. A new visit to the link says the app has ended.
+A demo workspace opens in the middle of a sales week for Juniper Data, a made-up vendor: two live proofs of concept (POCs) for prospects and one that already closed.
+
+1. Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. **Your apps** lists **Northwind: usage dashboard** and **Globex: approval flow** (live) and **Brightline: sync preview** (ended), with who uses each, opens and when it ends.
+2. Choose **Business map**. Accounts, contacts, deals, tickets and product usage are linked by account. Choose **Graph**, then **Review matches**: Northwind and NORTHWIND Inc wait for **Same company** or **Different**.
+3. Open **Northwind: usage dashboard**. As the owner you see all 10 usage rows. The **Contract** panel says what the app reads, the row rule and when it ends.
+4. Choose **Change access**. The rule reads "Each person sees rows where domain matches their email domain." **View as** `ana@northwind.example` shows only Northwind's 6 rows; `ben@globex.example` shows only Globex's 4. **Until** is the deal stage: the app ends when the Northwind deal, now in Proposal, closes.
+5. Open the **Activity** tab: opens, people and actions, including Ana's.
+6. Open **Globex: approval flow**, **Change access**, and view as `ben@globex.example`: only the Globex requests.
+7. Open **Brightline: sync preview**. The outcome page shows how long it ran and **The deal**: Brightline sync pilot, **Closed won**, with the result written on the deal. **Next** offers **Run it again**, **Save as a template** and **Promote to a spec**.
+8. Choose **Templates** and filter by category. Any template opens with no model call. To build your own app with Nexus Auto, type a prompt on the home screen; the receipt names the model, tokens and wall time.
+
+The workspace and its data expire after 24 hours. The CRM in the story is staged: no HubSpot or Salesforce account is connected.
 
 To run Untl on your own machine instead, the repository includes a free evaluation licence, so a local run works out of the box. See [Run it locally](#run-it-locally).
 

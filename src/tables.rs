@@ -1702,6 +1702,14 @@ async fn owner_fn(
     .map(|output| Json(json!({"output": output})))
 }
 
+/// Run one function of a running app from server code (the hosted demo seed),
+/// audited like a Studio call by `caller`.
+pub(crate) fn seed_call(conn: &Connection, app: &str, name: &str, input: &Value, caller: &crate::actions::Caller, now: i64) -> Outcome<Value> {
+    let (schema, functions) = live_app(conn, app, now)?;
+    let scope = crate::store::scope(conn, app)?;
+    audited_call(conn, &scope, &schema, &functions, name, input, caller, &Default::default(), now)
+}
+
 fn live_app(conn: &Connection, id: &str, now: i64) -> Outcome<(Schema, Functions)> {
     let snapshot: String = conn
         .query_row(

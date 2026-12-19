@@ -60,13 +60,13 @@ export function AppLedger({
           if (alive) setFacts((f) => ({ ...f, [a.id]: { ...f[a.id], who: whoUses(app) } }));
         })
         .catch(() => {});
-      void optional<{ opens?: number; visitors?: number }>(`/api/apps/${id}/usage`).then(
+      void optional<{ opens?: number; visitors?: number; summary?: { opens?: number } }>(`/api/apps/${id}/usage`).then(
         (r) => {
           if (!alive) return;
           if (r.state === "missing") setUsage((u) => (u === "ok" ? u : "missing"));
           if (r.state === "ok") {
             setUsage("ok");
-            const opens = r.data.opens ?? r.data.visitors;
+            const opens = r.data.opens ?? r.data.summary?.opens ?? r.data.visitors;
             if (typeof opens === "number")
               setFacts((f) => ({ ...f, [a.id]: { ...f[a.id], opens } }));
           }

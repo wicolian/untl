@@ -112,6 +112,29 @@
 .close-step-note.is-error {
   color: var(--danger);
 }
+.close-deal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink);
+}
+.close-deal-outcome {
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--graphite);
+}
+.close-deal-outcome.is-won {
+  color: var(--verified);
+}
+.close-deal-outcome.is-lost {
+  color: var(--danger);
+}
 @media (max-width: 640px) {
   .close-facts {
     grid-template-columns: minmax(0, 1fr);
