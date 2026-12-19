@@ -410,7 +410,13 @@ impl Filter {
 
     /// Before a person adds a row: an empty scope field takes the person's one
     /// value, so a new row is theirs. Then the row must be one they may see.
+    /// A new row from this caller. `Nothing` sees no rows but may still add
+    /// one, like a form: adding shows nothing of anyone else's, and who may
+    /// call the action at all is the action's own check.
     pub fn fill(&self, data: &mut Map<String, Value>) -> Outcome<()> {
+        if matches!(self, Self::Nothing) {
+            return Ok(());
+        }
         if let Self::Match { column, values, .. } = self {
             let empty = data
                 .get(column)

@@ -80,6 +80,54 @@ function dynamo(TableName) {
   // Shared map objects: one meta, one index and one item per row for each object
   // of a workspace store. Keyed by store and object, never by app, and never given
   // a purge date, so closing, deleting or expiring an app leaves them.
+  // Action audit log, in the same key style as the app's rows: a counter per
+  // app, one item per entry, and per shared record the entries that touched it.
+  const actMetaKey = appId => 'actmeta:' + appId;
+  const actKey = (appId, n) => 'act:' + appId + ':' + n;
+  const recordRefsKey = (store, object, id) => 'srefs:' + store + ':' + object + ':' + id;
+  const AUDIT_KEEP_SECONDS = 365 * 86400;
+  async function actMeta(appId) {
+    const item = await get(actMetaKey(appId));
+    return item ? Number(unmarshall(item).n) || 0 : 0;
+  }
+  // The two writes that append entry n: the counter moves only from n - 1.
+  function activityItems(entry, n, now) {
+    return [
+      { Update: {
+        TableName, Key: key(actMetaKey(entry.app)),
+        ConditionExpression: n === 1 ? 'attribute_not_exists(id)' : '#n = :prev',
+        UpdateExpression: 'SET #n = :n',
+        ExpressionAttributeNames: { '#n': 'n' },
+        ExpressionAttributeValues: marshall(n === 1 ? { ':n': n } : { ':n': n, ':prev': n - 1 }),
+      } },
+      { Put: {
+        TableName, ConditionExpression: 'attribute_not_exists(id)',
+        Item: marshall({ id: actKey(entry.app, n), app: entry.app, n, at: entry.at,
+          entry: JSON.stringify({ ...entry, n }), purgeAt: Math.ceil(now / 1000) + AUDIT_KEEP_SECONDS }),
+      } },
+    ];
+  }
+  async function batchGet(names) {
+    const found = new Map();
+    for (let i = 0; i < names.length; i += 100) {
+      let pending = names.slice(i, i + 100).map(name => key(name));
+      for (let round = 0; pending.length && round < 5; round++) {
+        const reply = await client.send(new BatchGetItemCommand({
+          RequestItems: { [TableName]: { Keys: pending, ConsistentRead: true } },
+        }));
+        for (const item of (reply.Responses?.[TableName] || [])) {
+          const value = unmarshall(item);
+          found.set(value.id, value);
+        }
+        pending = reply.UnprocessedKeys?.[TableName]?.Keys || [];
+        if (pending.length) await new Promise(done => setTimeout(done, 20 * (round + 1)));
+      }
+    }
+    return found;
+  }
+  function entryOf(item) {
+    try { return item ? JSON.parse(item.entry) : null; } catch { return null; }
+  }
   const sharedMetaKey = (store, object) => 'smeta:' + store + ':' + object;
   const sharedIndexKey = (store, object) => 'sidx:' + store + ':' + object;
   const sharedRowKey = (store, object, id) => 'srow:' + store + ':' + object + ':' + id;
@@ -170,7 +218,7 @@ function dynamo(TableName) {
   // touched object's meta carry a version check, so a call that read old rows
   // (and so may have passed a unique check that no longer holds) changes nothing.
   async function saveTableRows(app, schema, oldRows, newRows, nextSeq, now, meta, readable = {}, sharedMetas = {},
-    sharedSeqs = {}) {
+    sharedSeqs = {}, audit = null) {
     const before = new Map(), after = new Map();
     for (const [table, list] of Object.entries(oldRows || {})) {
       for (const row of list) before.set(table + ':' + row.id, { table, row });
@@ -272,6 +320,8 @@ function dynamo(TableName) {
         ? { id: sharedIndexKey(shared.store, shared.object), ids: JSON.stringify(ids) }
         : { id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } });
     }
+    // The audit entry commits with the rows: a call that changed rows always has its entry.
+    if (audit) items.push(...activityItems(audit.entry, audit.n, now));
     try {
       await transact(items);
     } catch (error) {
@@ -929,11 +979,68 @@ function dynamo(TableName) {
         table);
       return tablesLib.presentRows(schema, table, tablesLib.scopedRows(schema, table, rows, scope?.[table]));
     },
-    async tableFn(app, schema, functions, name, input, owner, now, viewer) {
+    async tableFn(app, schema, functions, name, input, owner, now, opts = {}) {
       await this.liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
+      const caller = tablesLib.cleanCaller(opts.caller, owner);
+      const fn = Object.hasOwn(functions, name) ? functions[name] : null;
+      const why = typeof opts.reason === 'string' ? opts.reason.trim() : null;
+      const entry = (changes, error) => tablesLib.auditEntry({ app: app.id, name, fn, caller, reason: why,
+        changes, error, at: now });
+      let done;
+      try {
+        done = await this.tableFnRun(app, schema, functions, name, input, owner, now, caller, opts,
+          fn ? entry : null);
+      } catch (error) {
+        if (fn) await this.appendActivity(entry([], error?.message || 'The function failed.'), now);
+        throw error;
+      }
+      // Best effort: the record's own timeline. The app's log already holds the entry.
+      for (const ref of done.refs.slice(0, 20)) {
+        try {
+          await client.send(new UpdateItemCommand({
+            TableName, Key: key(recordRefsKey(ref.store, ref.object, ref.id)),
+            UpdateExpression: 'SET refs = list_append(if_not_exists(refs, :none), :ref)',
+            ExpressionAttributeValues: marshall({ ':none': [], ':ref': [app.id + ':' + done.n] }),
+          }));
+        } catch { /* the app's log still has it */ }
+      }
+      return done.value;
+    },
+    // An entry for a call that changed nothing (refused or failed). Retries a
+    // counter race; never hides the call's own error.
+    async appendActivity(entry, now) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const n = await actMeta(entry.app) + 1;
+        try {
+          await transact(activityItems(entry, n, now));
+          return n;
+        } catch (error) {
+          if (!cancelled(error)) return 0;
+        }
+      }
+      return 0;
+    },
+    async activity(appId, limit = 100) {
+      const n = await actMeta(appId);
+      const names = [];
+      for (let i = n; i > 0 && names.length < Math.min(limit, 200); i--) names.push(actKey(appId, i));
+      const found = await batchGet(names);
+      return names.map(name => entryOf(found.get(name))).filter(Boolean);
+    },
+    async recordHistory(storeId, object, id, limit = 100) {
+      const item = await get(recordRefsKey(storeId, object, id));
+      const refs = item ? (unmarshall(item).refs || []).slice(-Math.min(limit, 200)).reverse() : [];
+      const names = refs.map(ref => {
+        const at = String(ref).lastIndexOf(':');
+        return actKey(String(ref).slice(0, at), String(ref).slice(at + 1));
+      });
+      const found = await batchGet(names);
+      return names.map(name => entryOf(found.get(name))).filter(Boolean);
+    },
+    async tableFnRun(app, schema, functions, name, input, owner, now, caller, opts, entry) {
       const bindings = tablesLib.appBindings(app, schema);
       const readable = tablesLib.readableBindings(schema, bindings);
-      const scope = await this.scopeFor(app, schema, viewer);
+      const scope = await this.scopeFor(app, schema, opts.viewer);
       for (let attempt = 0; attempt < 3; attempt++) {
         const meta = await tableMeta(app.id);
         const sharedMetas = {};
@@ -946,10 +1053,15 @@ function dynamo(TableName) {
           bound.tables[table] = { ...binding, seq: sharedMetas[table].seq };
         }
         const result = await tablesLib.callFunction({ schema, functions, name, input, rows, seq: meta.seq, owner, bound,
-          scope });
+          caller, app: app.id, reason: opts.reason, confirmed: opts.confirmed, scope });
+        const n = entry ? await actMeta(app.id) + 1 : 0;
+        const audit = entry ? { entry: entry(result.changes, null), n } : null;
         try {
-          await saveTableRows(app, schema, rows, result.rows, result.seq, now, meta, readable, sharedMetas, result.seqs);
-          return result.value;
+          await saveTableRows(app, schema, rows, result.rows, result.seq, now, meta, readable, sharedMetas, result.seqs,
+            audit);
+          const refs = result.changes.filter(change => readable[change.table])
+            .map(change => ({ store: readable[change.table].store, object: readable[change.table].object, id: change.id }));
+          return { value: result.value, n, refs };
         } catch (error) {
           if (attempt < 2 && Number(error?.status) === 409) continue;
           throw error;
