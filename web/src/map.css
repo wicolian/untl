@@ -762,7 +762,7 @@ button.bm-chipnode:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 168px;
+  width: 200px;
   height: 56px;
   padding: 0 10px;
 }
@@ -911,4 +911,321 @@ button.bm-chipnode:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* linking lists on the map: the Link button on a list card, link lines, the
+   object page link rows, and the link dialog. Global tokens only, because the
+   dialog sits outside .bm. */
+.mg-source .mg-text {
+  flex: 1;
+}
+.mg-linkbtn {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.mg-linkbtn:hover {
+  border-color: var(--quiet);
+  color: var(--ink);
+}
+.mg-linkbtn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.mg-edge.pick {
+  cursor: pointer;
+}
+.bm-live,
+.ml-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.bm-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bm-card-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.bm-card-action:hover {
+  background: var(--well);
+}
+.bm-links-note {
+  margin: 0;
+}
+.bm-listlinks {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bm-listlinks li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.bm-listlinks li + li {
+  border-top: 1px solid var(--line);
+}
+.bm-listlinks li.fresh {
+  background: var(--tint);
+}
+.bm-listlinks .u-link {
+  margin-left: auto;
+  font-size: 13px;
+}
+.bm-listlinks-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+
+.ml {
+  width: min(640px, 100% - 28px);
+}
+.ml h2 {
+  margin-bottom: 4px;
+}
+.ml h3 {
+  margin: 0 0 8px;
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ml p {
+  margin: 0;
+}
+.ml code {
+  font-family: Mono, ui-monospace, monospace;
+  font-size: 12.5px;
+}
+.ml-lede {
+  margin-bottom: 20px !important;
+}
+.ml-quiet {
+  color: var(--quiet);
+  font-size: 13px;
+}
+.ml-section + .ml-section {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.ml-edges {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  list-style: none;
+}
+.ml-edges li + li {
+  border-top: 1px solid var(--line);
+}
+.ml-edge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 6px 4px 12px;
+  font-size: 13px;
+}
+.ml-icon {
+  flex-shrink: 0;
+  color: var(--quiet);
+}
+.ml-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+.ml-meaning {
+  color: var(--body);
+}
+.ml-edge .ml-quiet {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.ml-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 8px 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 5%, var(--panel));
+  font-size: 13px;
+  line-height: 18px;
+}
+.ml-confirm > div {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ml-btn,
+.ml-danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ml-btn:hover:not(:disabled) {
+  background: var(--well);
+}
+.ml-danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--panel);
+}
+.ml-danger:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.ml-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ml-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.ml-swap {
+  grid-column: 1 / -1;
+  justify-self: center;
+  margin: -4px 0;
+}
+.ml-swap:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ml-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ml-field > span {
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ml-field select,
+.ml-field input {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.ml-field select:hover,
+.ml-field input:hover {
+  border-color: color-mix(in srgb, var(--quiet) 45%, var(--line));
+}
+.ml-field select:focus-visible,
+.ml-field input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+  border-color: transparent;
+}
+.ml-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--ink);
+}
+.ml-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 4px;
+}
+.ml-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px !important;
+  color: var(--danger);
+  font-size: 13px;
+}
+.ml-foot .ml-warn {
+  margin-top: 0 !important;
+}
+.ml-warn svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.ml-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--body);
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .ml-grid {
+    grid-template-columns: 1fr;
+  }
+  .ml-foot,
+  .ml-empty {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }

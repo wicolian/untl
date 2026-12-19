@@ -85,6 +85,8 @@ type SourceData = {
   sub: string;
   kind: "connection" | "list";
   missing: boolean;
+  /** Set on connected lists: opens the link dialog for this list. */
+  onLink?: () => void;
 };
 type ActionData = { id: string; name: string; kind: string; write: boolean; source?: string };
 type AppData = { app: MapApp; actions: ActionData[]; reads: string[] };
@@ -94,7 +96,7 @@ const ROW = 26;
 const HEAD = 52;
 const APP_HEAD = 56;
 const PAD = 8;
-const SOURCE_W = 168;
+const SOURCE_W = 200;
 const SOURCE_H = 56;
 const OBJECT_W = 188;
 const APP_W = 196;
@@ -121,6 +123,20 @@ function SourceNode({ data }: NodeProps<Node<SourceData>>) {
         <strong>{data.name}</strong>
         <small>{data.sub}</small>
       </span>
+      {data.onLink && (
+        <button
+          type="button"
+          className="mg-linkbtn nodrag nopan"
+          aria-label={`Link ${data.name} to another list`}
+          title="Link to another list"
+          onClick={(e) => {
+            e.stopPropagation();
+            data.onLink!();
+          }}
+        >
+          <Link2 size={14} />
+        </button>
+      )}
       <Handle type="source" position={Position.Right} id="out" />
       <Handle type="target" position={Position.Right} id="back" />
     </div>
@@ -381,11 +397,13 @@ function layout(data: BusinessMapData) {
     columns[appCol].push({ id: "app:" + d.app.id, type: "app", h: appHeight(d), data: d, name: "" });
 
   // Edges, each with its kind, a name to show on hover, and its two handles.
-  type Raw = { kind: Kind; source: string; target: string; label: string; sh: string; th: string };
+  // `link` is the id of an owner-made link between two lists; the owner can
+  // choose that line to see or remove it.
+  type Raw = { kind: Kind; source: string; target: string; label: string; sh: string; th: string; link?: string };
   const raw: Raw[] = [];
-  const add = (kind: Kind, source: string, target: string, label: string, sh = "out", th = "in") => {
-    if (!raw.some((e) => e.kind === kind && e.source === source && e.target === target && e.sh === sh))
-      raw.push({ kind, source, target, label, sh, th });
+  const add = (kind: Kind, source: string, target: string, label: string, sh = "out", th = "in", link?: string) => {
+    if (!raw.some((e) => e.kind === kind && e.source === source && e.target === target && e.sh === sh && e.link === link))
+      raw.push({ kind, source, target, label, sh, th, link });
   };
   for (const l of lists) {
     const key = baseName(l.name);
@@ -409,6 +427,20 @@ function layout(data: BusinessMapData) {
       if (app && appOf.has(app))
         add("used", "obj:" + key, "app:" + app, "used by " + appOf.get(app)!.title);
   }
+  // Links the owner made between two connected lists: out of the right side
+  // of one list card, into the right side of the other.
+  const listName = new Map(lists.map((l) => [l.id, l.name]));
+  for (const l of data.links)
+    if (l.kind === "list" && l.id && listName.has(l.from) && listName.has(l.to))
+      add(
+        "links",
+        l.from,
+        l.to,
+        `${l.field} → ${listName.get(l.to)}.${l.toField ?? ""}`,
+        "out",
+        "back",
+        l.id,
+      );
   for (const d of appData)
     for (const a of d.actions)
       if (a.write && a.source && sources.some((s) => s.kind === a.source))
@@ -574,7 +606,7 @@ function layout(data: BusinessMapData) {
     });
   }
   const edges: MapEdge[] = plans.map((p) => ({
-    id: `${p.e.kind}:${p.e.source}:${p.e.sh}:${p.e.target}`,
+    id: `${p.e.kind}:${p.e.source}:${p.e.sh}:${p.e.target}${p.e.link ? ":" + p.e.link : ""}`,
     type: "route",
     source: p.e.source,
     target: p.e.target,
@@ -583,6 +615,7 @@ function layout(data: BusinessMapData) {
     data: {
       kind: p.e.kind,
       label: p.e.label,
+      link: p.e.link,
       gutters: laneX.get(p) ?? [],
       channels: p.picks.map((k) => k.y),
     },
@@ -590,7 +623,7 @@ function layout(data: BusinessMapData) {
   return { nodes, edges, groups };
 }
 
-type RouteData = { kind: Kind; label: string; gutters: number[]; channels: number[] };
+type RouteData = { kind: Kind; label: string; gutters: number[]; channels: number[]; link?: string };
 type MapEdge = Edge<RouteData, "route">;
 
 /** An orthogonal line with round corners through the planned lanes. */
@@ -699,6 +732,9 @@ export default function MapGraph({
   onPick,
   onOpenApp,
   onOpenDraft,
+  onLinkList,
+  onOpenLink,
+  fresh,
   dark,
 }: {
   data: BusinessMapData;
@@ -706,6 +742,12 @@ export default function MapGraph({
   onOpenApp: (appId: string) => void;
   /** A draft has no launched app yet: open its project in Studio. */
   onOpenDraft?: (projectId: string) => void;
+  /** Open the link dialog for a connected list (its map id, `list/...`). */
+  onLinkList?: (listId: string) => void;
+  /** The owner chose a link line between two lists. */
+  onOpenLink?: (linkId: string, fromListId: string) => void;
+  /** A link just made: drawn highlighted, with its label. */
+  fresh?: string;
   dark: boolean;
 }) {
   const base = useMemo(() => layout(data), [data]);
@@ -722,18 +764,27 @@ export default function MapGraph({
   }, [hovered, base]);
   const nodes = base.nodes.map((n) => ({
     ...n,
+    data:
+      onLinkList && n.type === "source" && n.id.startsWith("list/")
+        ? { ...n.data, onLink: () => onLinkList(n.id) }
+        : n.data,
     className: hovered && !near.has(n.id) && n.type !== "zone" ? "dim" : "",
   }));
   const edges = base.edges.map((e) => {
+    const isFresh = !!fresh && e.data!.link === fresh;
     const on =
-      e.id === hoverEdge || (!!hovered && (e.source === hovered || e.target === hovered));
+      isFresh ||
+      e.id === hoverEdge ||
+      (!!hovered && (e.source === hovered || e.target === hovered));
     const kind = e.data!.kind;
+    const pick = !!e.data!.link && !!onOpenLink;
     return {
       ...e,
-      className: `mg-edge ${kind}${on ? " on" : ""}${(hovered || hoverEdge) && !on ? " dim" : ""}`,
+      className: `mg-edge ${kind}${on ? " on" : ""}${pick ? " pick" : ""}${(hovered || hoverEdge) && !on ? " dim" : ""}`,
       animated: kind === "writes",
-      // A label only for the line under the pointer, so labels never pile up.
-      label: e.id === hoverEdge ? e.data!.label : undefined,
+      // A label only for the line under the pointer or a link just made, so
+      // labels never pile up.
+      label: e.id === hoverEdge || isFresh ? e.data!.label : undefined,
       labelBgPadding: [6, 3] as [number, number],
       labelBgBorderRadius: 6,
       markerEnd:
@@ -765,6 +816,10 @@ export default function MapGraph({
         onNodeMouseLeave={() => setHovered("")}
         onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)}
         onEdgeMouseLeave={() => setHoverEdge("")}
+        onEdgeClick={(_, e) => {
+          const link = (e.data as RouteData | undefined)?.link;
+          if (link && onOpenLink) onOpenLink(link, e.source);
+        }}
         onNodeClick={(_, n) => {
           if (n.type === "object") {
             const d = n.data as ObjectData;

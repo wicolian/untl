@@ -328,7 +328,10 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
         }));
     }
     for edge in crate::context::read(conn, user)?["edges"].as_array().cloned().unwrap_or_default() {
+        // The edge id lets the owner remove this link from the map through
+        // the same owner-only edges API the Connections page uses.
         links.push(json!({
+            "id": edge["id"],
             "from": format!("list/{}", edge["fromId"].as_str().unwrap_or("")),
             "field": edge["fromField"],
             "to": format!("list/{}", edge["toId"].as_str().unwrap_or("")),

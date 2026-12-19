@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { addLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
 import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
 import "./connections.css";
 import ProductViews from "./ProductViews";
@@ -337,7 +338,7 @@ export default function Connections({
         key: "registration_id",
         origin: "Untl sample",
       });
-      await api<Edge>("/api/edges", {
+      await addLink({
         fromId: regs.id,
         fromField: "team_id",
         toId: teams.id,
@@ -589,7 +590,7 @@ export default function Connections({
                           if (busy || !relation.trim()) return;
                           if (
                             await run("edge-new", () =>
-                              api<Edge>("/api/edges", {
+                              addLink({
                                 fromId,
                                 fromField,
                                 toId,
@@ -702,12 +703,7 @@ export default function Connections({
                         action="Remove link"
                         onCancel={() => setConfirm(null)}
                         onConfirm={() =>
-                          run(tag, () =>
-                            api(
-                              `/api/edges/${encodeURIComponent(e.id)}/remove`,
-                              {},
-                            ),
-                          )
+                          run(tag, () => removeLink(e.id))
                         }
                       >
                         New apps will no longer know that {from.name} {e.label}{" "}
@@ -724,7 +720,7 @@ export default function Connections({
             edges={edges}
             busy={busy === "edge-new"}
             onAdd={(body) =>
-              run("edge-new", () => api<Edge>("/api/edges", body))
+              run("edge-new", () => addLink(body))
             }
           />
         </section>
@@ -762,13 +758,6 @@ function SourceIcon({ provider }: { provider: Provider }) {
     default:
       return <AppWindow size={17} />;
   }
-}
-
-function matchLine(from: Dataset, ff: string, to: Dataset, tf: string) {
-  const targets = new Set(to.rows.map((r) => text(r[tf])));
-  const filled = from.rows.filter((r) => !blank(r[ff]));
-  const hit = filled.filter((r) => targets.has(text(r[ff]))).length;
-  return `${hit} of ${from.rows.length} match`;
 }
 
 function Confirm({
@@ -1036,22 +1025,13 @@ function EdgeForm({
 
   const from = datasets.find((d) => d.id === fromId);
   const to = datasets.find((d) => d.id === toId);
-  const targets = useMemo(() => {
-    if (!to) return [];
-    return to.key ? [to.key] : [];
-  }, [to]);
+  const targets = useMemo(() => linkTargets(to), [to]);
 
   useEffect(() => {
     setToField(targets[0] ?? "");
   }, [targets]);
 
-  const dupe = edges.some(
-    (e) =>
-      e.fromId === fromId &&
-      e.fromField === fromField &&
-      e.toId === toId &&
-      e.toField === toField,
-  );
+  const dupe = isLinked(edges, { fromId, fromField, toId, toField });
   const ready =
     !!from && !!to && !!fromField && !!toField && label.trim() !== "" && !dupe;
 

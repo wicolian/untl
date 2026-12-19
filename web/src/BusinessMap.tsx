@@ -21,6 +21,7 @@ import {
   List,
   Lock,
   Network,
+  Plus,
   PenLine,
   Radio,
   Table2,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import MapGraph, { MapLegend } from "./MapGraph";
+import MapLink from "./MapLink";
 import "./map.css";
 
 type FieldType = "text" | "number" | "yesno" | "date" | "ref" | "field";
@@ -75,11 +77,14 @@ type MapApp = {
   reads: { list: string; name: string; fields: string[] }[];
 };
 type MapLink = {
+  /** Set on links between two lists: the edge id the owner can remove. */
+  id?: string;
   from: string;
   field: string;
   to: string;
   kind: "ref" | "list";
   toField?: string;
+  label?: string;
 };
 type MapSource = {
   kind: string;
@@ -395,12 +400,15 @@ export default function BusinessMap({
   onOpenApp,
   onOpenDraft,
   onBuild,
+  onAddData,
 }: {
   object: string;
   onPick: (id: string) => void;
   onOpenApp: (appId: string) => void;
   onOpenDraft?: (projectId: string) => void;
   onBuild: () => void;
+  /** Go to Connections to add a list. */
+  onAddData?: () => void;
 }) {
   const [data, setData] = useState<BusinessMapData | null>(null);
   const [error, setError] = useState("");
@@ -411,6 +419,37 @@ export default function BusinessMap({
       .catch((e: Error) => setError(e.message));
   }, []);
   useEffect(load, [load]);
+  // The link dialog: the list it started from, and the line chosen, if any.
+  const [linking, setLinking] = useState<{ from: string; edge?: string } | null>(null);
+  const [fresh, setFresh] = useState("");
+  const [said, say] = useState("");
+  const openLink = useCallback(
+    (listId: string, edge?: string) =>
+      setLinking({ from: listId.replace(/^list\//, ""), edge }),
+    [],
+  );
+  const linkDialog = linking && (
+    <MapLink
+      key={linking.from + (linking.edge ?? "")}
+      fromId={linking.from}
+      edgeId={linking.edge}
+      onClose={() => setLinking(null)}
+      onAddData={onAddData}
+      onChanged={(made) => {
+        load();
+        if (made) {
+          setLinking(null);
+          setFresh(made);
+          say("Link added. It is on the map now.");
+        } else say("Link removed. Both lists stay.");
+      }}
+    />
+  );
+  const live = (
+    <p className="bm-live" role="status">
+      {said}
+    </p>
+  );
 
   if (error)
     return (
@@ -451,21 +490,33 @@ export default function BusinessMap({
   const picked = data.objects.find((o) => o.id === object);
   if (picked)
     return (
-      <ObjectPage
-        key={picked.id}
-        object={picked}
+      <>
+        <ObjectPage
+          key={picked.id}
+          object={picked}
+          data={data}
+          onPick={onPick}
+          onOpenApp={onOpenApp}
+          onLink={openLink}
+          fresh={fresh}
+        />
+        {linkDialog}
+        {live}
+      </>
+    );
+  return (
+    <>
+      <Workspace
         data={data}
         onPick={onPick}
         onOpenApp={onOpenApp}
+        onOpenDraft={onOpenDraft}
+        onLink={openLink}
+        fresh={fresh}
       />
-    );
-  return (
-    <Workspace
-      data={data}
-      onPick={onPick}
-      onOpenApp={onOpenApp}
-      onOpenDraft={onOpenDraft}
-    />
+      {linkDialog}
+      {live}
+    </>
   );
 }
 
@@ -488,11 +539,15 @@ function Workspace({
   onPick,
   onOpenApp,
   onOpenDraft,
+  onLink,
+  fresh,
 }: {
   data: BusinessMapData;
   onPick: (id: string) => void;
   onOpenApp: (appId: string) => void;
   onOpenDraft?: (projectId: string) => void;
+  onLink: (listId: string, edge?: string) => void;
+  fresh: string;
 }) {
   const dark = useDark();
   return (
@@ -519,11 +574,15 @@ function Workspace({
         onPick={onPick}
         onOpenApp={onOpenApp}
         onOpenDraft={onOpenDraft}
+        onLinkList={(id) => onLink(id)}
+        onOpenLink={(edge, from) => onLink(from, edge)}
+        fresh={fresh}
         dark={dark}
       />
       <p className="bm-foot">
         Choose a business object to see its properties, links, actions and who
-        can see or change it. Drag the canvas to move, scroll to zoom.
+        can see or change it. Use Link on a connected list to point it to
+        another list. Drag the canvas to move, scroll to zoom.
       </p>
     </section>
   );
@@ -543,11 +602,15 @@ function ObjectPage({
   data,
   onPick,
   onOpenApp,
+  onLink,
+  fresh,
 }: {
   object: MapObject;
   data: BusinessMapData;
   onPick: (id: string) => void;
   onOpenApp: (appId: string) => void;
+  onLink: (listId: string, edge?: string) => void;
+  fresh: string;
 }) {
   const byId = new Map(data.objects.map((o) => [o.id, o]));
   const appOf = new Map(data.apps.map((a) => [a.id, a]));
@@ -816,9 +879,42 @@ function ObjectPage({
           </Card>
         </div>
 
-        <Card id="bm-links" title="Links" count={linkCount}>
+        <Card
+          id="bm-links"
+          title="Links"
+          count={linkCount}
+          action={
+            isList ? (
+              <button className="bm-card-action" onClick={() => onLink(object.id)}>
+                <Plus size={14} />
+                Link a field
+              </button>
+            ) : undefined
+          }
+        >
+          {!isList && (
+            <p className="bm-quiet bm-links-note">
+              App tables are linked inside their app. Change those links in
+              Studio.
+            </p>
+          )}
+          {isList && (
+            <ListLinks
+              links={[...out, ...into].filter((l) => l.kind === "list" && l.id)}
+              name={name}
+              fresh={fresh}
+              onOpen={(edge) => onLink(object.id, edge)}
+            />
+          )}
           {linkCount === 0 ? (
-            <p className="bm-quiet">No links to other objects yet.</p>
+            isList ? (
+              <p className="bm-quiet">
+                No links yet. Use Link a field to point a field here to one
+                record in another list.
+              </p>
+            ) : (
+              <p className="bm-quiet">No links to other objects yet.</p>
+            )
           ) : (
             <LinkGraph
               object={object}
@@ -917,21 +1013,63 @@ function Card({
   id,
   title,
   count,
+  action,
   children,
 }: {
   id: string;
   title: string;
   count?: number;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="bm-card" id={id}>
-      <h2>
-        {title}
-        {count !== undefined && <small>{count}</small>}
-      </h2>
+      <div className="bm-card-head">
+        <h2>
+          {title}
+          {count !== undefined && <small>{count}</small>}
+        </h2>
+        {action}
+      </div>
       {children}
     </section>
+  );
+}
+
+/** Owner-made links between lists, each one opens the link dialog on it. */
+function ListLinks({
+  links,
+  name,
+  fresh,
+  onOpen,
+}: {
+  links: MapLink[];
+  name: (id: string) => string;
+  fresh: string;
+  onOpen: (edge: string) => void;
+}) {
+  if (links.length === 0) return null;
+  return (
+    <ul className="bm-listlinks">
+      {links.map((l) => (
+        <li key={l.id} className={l.id === fresh ? "fresh" : ""}>
+          <Link2 size={14} />
+          <span className="bm-listlinks-path">
+            <code>
+              {name(l.from)}.{l.field}
+            </code>
+            <ArrowRight size={12} aria-label="points to" />
+            <code>
+              {name(l.to)}.{l.toField}
+            </code>
+          </span>
+          {l.label && <span className="bm-quiet">{l.label}</span>}
+          <button className="u-link" onClick={() => onOpen(l.id!)}>
+            Remove
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
