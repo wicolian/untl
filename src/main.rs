@@ -27,6 +27,7 @@ mod guide;
 mod hands;
 mod history;
 mod hosted;
+mod identity;
 mod license;
 mod live;
 mod limited;
@@ -117,6 +118,8 @@ mod hands_tests;
 mod projects_tests;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod identity_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]
