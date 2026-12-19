@@ -934,3 +934,45 @@ async fn a_new_workspace_starts_on_and_its_map_rows_outlive_a_deleted_app() {
     let off = ok(&f.app, &old, "/api/map", Value::Null).await;
     assert_eq!(off["store"]["on"], false);
 }
+
+#[tokio::test]
+async fn a_starter_on_a_map_object_binds_it_and_adds_no_copy() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "starter").await;
+    new_workspace(&f, "starter@example.test", Some("on")).await;
+    let desk = file("Support desk", customers(None, json!({"name": {"type": "text"}})), "customer");
+    let (code, a) = launch(&f.app, &owner, &desk).await;
+    assert_eq!(code, 200, "{a}");
+    grant(&f.app, &owner, &a, "customer", "write").await;
+    let a_id = a["id"].as_str().unwrap().to_owned();
+    ok(&f.app, &owner, &format!("/api/apps/{a_id}/fn/add"), json!({"input": {"name": "Ada"}})).await;
+
+    let picked = json!({"id": "admin-console", "object": {"name": "customer", "fields": [{"name": "name", "type": "text"}]}});
+    let opened = ok(&f.app, &owner, "/api/templates/starter", picked).await;
+    assert_eq!(opened["object"], "customer", "{opened}");
+    let project = opened["project"]["id"].as_str().or(opened["project"].as_str()).unwrap().to_owned();
+    let v1 = ok(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    let starter = v1["version"]["file"].as_str().or(v1["file"].as_str()).unwrap().to_owned();
+    let b = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({"title": "Admin", "html": starter, "file": starter, "selection": [], "deadline": now() + 600_000, "project": project}),
+    )
+    .await;
+    grant(&f.app, &owner, &b, "records", "write").await;
+    let b_id = b["id"].as_str().unwrap().to_owned();
+    // The starter reads the map's row and its new row lands on the map.
+    let seen = ok(&f.app, &owner, &format!("/api/apps/{b_id}/tables/records"), Value::Null).await;
+    assert_eq!(seen["rows"].as_array().map(Vec::len), Some(1), "{seen}");
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{b_id}/fn/add_record"),
+        json!({"input": {"name": "Grace", "at": "2026-12-20T01:00:00Z"}}),
+    )
+    .await;
+    let map = ok(&f.app, &owner, "/api/map", Value::Null).await;
+    let object = map["objects"].as_array().unwrap().iter().find(|o| o["id"] == "map/customer").cloned();
+    assert_eq!(object.map(|o| o["records"].clone()), Some(json!(2)), "{map}");
+}

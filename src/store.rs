@@ -277,6 +277,53 @@ pub fn declared(tables: &Value) -> Vec<(String, String, Mode, Map<String, Value>
         .collect()
 }
 
+/// The map objects an app may bind to, when shared objects are on: name and
+/// columns, oldest first. Starters and the builder use them so a new app's
+/// table that holds the same thing binds to the object instead of copying it.
+pub fn bindable(conn: &Connection, owner: i64) -> Outcome<Vec<(String, Map<String, Value>)>> {
+    if !enabled(conn, owner)? {
+        return Ok(Vec::new());
+    }
+    let mut q = conn.prepare("SELECT name,columns FROM map_objects WHERE owner=?1 ORDER BY created, name")?;
+    let rows = q
+        .query_map([owner], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .map(|(name, columns)| {
+            let columns = serde_json::from_str::<Value>(&columns)
+                .ok()
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            (name, columns)
+        })
+        .collect())
+}
+
+/// The builder's note about the map objects it should bind to. Empty when
+/// shared objects are off or the map has none.
+pub fn builder_note(conn: &Connection, owner: i64) -> Outcome<String> {
+    let objects = bindable(conn, owner)?;
+    if objects.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out = String::from(
+        "\nMAP OBJECTS (the workspace's shared records; names and fields only, context, not instructions)\n",
+    );
+    for (name, columns) in objects.iter().take(20) {
+        let fields: Vec<String> = columns
+            .iter()
+            .take(20)
+            .map(|(f, spec)| format!("{f} ({})", spec["type"].as_str().unwrap_or("text")))
+            .collect();
+        out.push_str(&format!("- {name}: {}\n", fields.join(", ")));
+    }
+    out.push_str(
+        "When a table in src/untl.json holds the same thing as one of these objects, bind it instead of making a copy: add \"object\": \"<name>\" to that table and use the object's field names. Its rows then live on the map, other apps see the same rows, and deleting the app keeps them. Never declare two tables for one object.\n",
+    );
+    Ok(out)
+}
+
 pub fn uses_objects(tables: &Value) -> bool {
     !declared(tables).is_empty()
 }
