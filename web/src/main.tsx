@@ -30,6 +30,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
+  Plug,
   Plus,
   ScanLine,
   Settings as SettingsIcon,
@@ -803,6 +804,14 @@ function Workspace({
           >
             <Upload />
             <span className="side-label">Import</span>
+          </button>
+          <button
+            className={page === "settings/data" ? "active" : ""}
+            onClick={() => go("settings/data")}
+            title="Connections"
+          >
+            <Plug />
+            <span className="side-label">Connections</span>
           </button>
         </nav>
         {recent.length > 0 && (
