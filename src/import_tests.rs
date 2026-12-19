@@ -404,3 +404,51 @@ async fn manifest_validation_refuses_unknown_keys_and_bad_shapes() {
     let (code, out, _) = call(&f.app, &owner, "/api/import", json!({"manifest": bad})).await;
     assert_eq!(code, 400, "{out}");
 }
+
+#[tokio::test]
+async fn an_import_that_chose_sign_in_stays_private_and_applies_its_row_rule() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    let input = json!({
+        "version": 1,
+        "name": "Deal room",
+        "html": page("Deal room", "<h1>Deal room</h1>"),
+        "data": [{"object": "customer", "fields": ["email", "name"], "access": "write"}],
+        "actions": [{
+            "name": "add_customer",
+            "label": "Add customer",
+            "code": "function (input, db) { return db.insert('customer', input); }"
+        }],
+        // Anyone with the email code signs in; each person sees rows matching their email.
+        "roles": {"signIn": {"mode": "open"}},
+        "rowRule": {"mode": "match", "field": "email"},
+        "until": {"kind": "date", "at": now() + 600_000}
+    });
+    let created = ok(&f.app, &owner, "/api/import", json!({"manifest": input, "confirm": true})).await;
+    let id = created["id"].as_str().unwrap().to_owned();
+    let token = created["token"].as_str().unwrap().to_owned();
+    ok(&f.app, &owner, "/api/map/bindings", json!({"app": id, "table": "customer", "mode": "write"})).await;
+    ok(&f.app, &owner, &format!("/api/apps/{id}/fn/add_customer"), json!({"input": {"email": "ana@acme.test", "name": "Ana"}})).await;
+    ok(&f.app, &owner, &format!("/api/apps/{id}/fn/add_customer"), json!({"input": {"email": "bob@beta.test", "name": "Bob"}})).await;
+
+    // The anonymous link guest cannot open the app or call its tables and actions.
+    for path in [
+        format!("/api/share/{token}"),
+        format!("/api/share/{token}/status"),
+        format!("/api/share/{token}/tables/customer"),
+    ] {
+        let (code, out, _) = call(&f.app, "", &path, Value::Null).await;
+        assert_eq!(code, 410, "{path} returned {code} {out}");
+    }
+    let (code, out, _) = call(&f.app, "", &format!("/api/share/{token}/fn/add_customer"), json!({"input": {"email": "eve@evil.test", "name": "Eve"}})).await;
+    assert_eq!(code, 410, "{out}");
+
+    // The review's row rule is the app's rule, and each person sees only their rows.
+    let rule = ok(&f.app, &owner, &format!("/api/apps/{id}/rows"), Value::Null).await;
+    assert_eq!(rule["rule"], json!({"kind": "match", "field": "email", "by": "email"}), "{rule}");
+    let ana = ok(&f.app, &owner, &format!("/api/apps/{id}/view-as"), json!({"email": "ana@acme.test"})).await;
+    let rows = ana["tables"]["customer"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{ana}");
+    assert_eq!(rows[0]["email"], "ana@acme.test");
+}

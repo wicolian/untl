@@ -57,7 +57,10 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             id INTEGER PRIMARY KEY AUTOINCREMENT, owner INTEGER NOT NULL, app TEXT NOT NULL,
             title TEXT NOT NULL, deal TEXT NOT NULL, name TEXT NOT NULL, stage TEXT NOT NULL,
             outcome TEXT NOT NULL, usage TEXT NOT NULL, pushed TEXT, at INTEGER NOT NULL);
-        CREATE INDEX IF NOT EXISTS crm_results_by_owner ON crm_results(owner, at);",
+        CREATE INDEX IF NOT EXISTS crm_results_by_owner ON crm_results(owner, at);
+        CREATE TABLE IF NOT EXISTS app_ends(
+            app TEXT PRIMARY KEY, owner INTEGER NOT NULL, kind TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '', deal TEXT, updated INTEGER NOT NULL);",
     )?;
     Ok(())
 }
@@ -742,6 +745,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/crm/deals/{id}/contacts", get(contacts))
         .route("/api/crm/results", get(results))
         .route("/api/apps/{id}/until", post(set_until))
+        .route("/api/apps/{id}/end", post(set_end))
         .route("/api/apps/{id}/deal", get(app_deal))
         .route("/api/apps/{id}/crm/push", post(push))
 }
@@ -883,11 +887,17 @@ async fn set_until(
             })
             .await;
     };
-    let id = DealId::parse(&text).ok_or_else(|| Error::bad("Choose a deal from the list."))?;
+    let value = set_deal(&db, owner, &app, &text).await?;
+    Ok(Json(json!({"deal": value, "until": "Closed Won or Closed Lost"})))
+}
+
+/// Tie an app to a CRM deal: it closes when the deal is Closed Won or Lost.
+async fn set_deal(db: &Database, owner: i64, app: &str, text: &str) -> Outcome<Value> {
+    let id = DealId::parse(text).ok_or_else(|| Error::bad("Choose a deal from the list."))?;
     let _slot = connectors::permit(owner).await.map_err(refused)?;
-    let mut client = live(&db, owner, id.provider).await?;
+    let mut client = live(db, owner, id.provider).await?;
     let deal = client.deal(&id).await;
-    keep(&db, owner, &client).await?;
+    keep(db, owner, &client).await?;
     let deal = deal.map_err(refused)?;
     if deal.closed {
         return Err(Error::bad_text(format!(
@@ -896,16 +906,153 @@ async fn set_until(
         )));
     }
     let value = deal.json();
+    let key = app.to_owned();
     db.transact(move |conn, now| {
         conn.execute(
             "INSERT INTO crm_app_deals(app,owner,deal,name,stage,checked) VALUES(?1,?2,?3,?4,?5,?6)
              ON CONFLICT(app) DO UPDATE SET deal=excluded.deal, name=excluded.name, stage=excluded.stage,
              checked=excluded.checked, outcome=NULL, ended=NULL",
-            params![app, owner, deal.id.text(), deal.name, deal.stage, now],
+            params![key, owner, deal.id.text(), deal.name, deal.stage, now],
         )?;
-        Ok(Json(json!({"deal": value, "until": "Closed Won or Closed Lost"})))
+        Ok(())
+    })
+    .await?;
+    Ok(value)
+}
+
+/// Save the end condition the Access sheet chose: a date, a deal stage, a goal
+/// or by hand. The date stays the latest end; goal and manual keep the app open
+/// until the owner closes it.
+async fn set_end(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(app): Path<String>,
+    Json(body): Json<Value>,
+) -> Outcome<Json<Value>> {
+    let key = app.clone();
+    let owner = db
+        .transact(move |conn, _| {
+            let owner = builder(conn, &h)?;
+            let (_, closed) = app_row(conn, owner, &key)?;
+            if closed.is_some() {
+                return Err(Error::conflict("Closed apps stay closed. Launch a new app for a new deal."));
+            }
+            Ok(owner)
+        })
+        .await?;
+    let kind = body["kind"]
+        .as_str()
+        .filter(|k| matches!(*k, "date" | "deal" | "goal" | "manual"))
+        .ok_or_else(|| Error::bad("Choose how the app ends: date, deal, goal or manual."))?;
+    let deal_text = body["deal"]
+        .as_str()
+        .or_else(|| body["dealId"].as_str())
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+    let label = body["label"].as_str().unwrap_or("").trim().to_owned();
+    if label.chars().count() > 200 {
+        return Err(Error::bad("Keep the goal to 200 characters."));
+    }
+    match kind {
+        "date" => {
+            let at = body["at"]
+                .as_i64()
+                .ok_or_else(|| Error::bad("Choose an end time."))?;
+            let now = crate::model::now();
+            if at <= now {
+                return Err(Error::bad("Choose an end time in the future."));
+            }
+            if at > now + 365 * 86_400_000 {
+                return Err(Error::bad("Choose an end time within 365 days."));
+            }
+            let key = app.clone();
+            db.transact(move |conn, now| {
+                conn.execute(
+                    "UPDATE custom_apps SET deadline=?1 WHERE id=?2 AND owner=?3 AND closed IS NULL",
+                    params![at, key, owner],
+                )?;
+                conn.execute("DELETE FROM crm_app_deals WHERE app=?1 AND owner=?2", params![key, owner])?;
+                conn.execute(
+                    "INSERT INTO app_ends(app,owner,kind,label,deal,updated) VALUES(?1,?2,'date','',NULL,?3)
+                     ON CONFLICT(app) DO UPDATE SET kind='date', label='', deal=NULL, updated=?3",
+                    params![key, owner, now],
+                )?;
+                Ok(())
+            })
+            .await?;
+            let key = app.clone();
+            return db
+                .transact(move |conn, _| Ok(Json(json!({"kind": "date", "at": at, "deadline": read_deadline(conn, owner, &key)?}))))
+                .await;
+        }
+        "deal" => {
+            let value = match deal_text {
+                Some(text) => Some(set_deal(&db, owner, &app, text).await?),
+                None => None,
+            };
+            let key = app.clone();
+            let deal_ref = deal_text.map(str::to_owned);
+            return db
+                .transact(move |conn, now| {
+                    conn.execute(
+                        "INSERT INTO app_ends(app,owner,kind,label,deal,updated) VALUES(?1,?2,'deal',?3,?4,?5)
+                         ON CONFLICT(app) DO UPDATE SET kind='deal', label=?3, deal=?4, updated=?5",
+                        params![key, owner, label, deal_ref, now],
+                    )?;
+                    Ok(Json(json!({"kind": "deal", "deal": value, "until": "Closed Won or Closed Lost"})))
+                })
+                .await;
+        }
+        "goal" => {
+            if label.is_empty() {
+                return Err(Error::bad("Write the goal in a few words."));
+            }
+        }
+        "manual" => {}
+        _ => unreachable!(),
+    }
+    let saved_label = if kind == "goal" { label } else { String::new() };
+    let kind_owned = kind.to_owned();
+    let reply_kind = kind_owned.clone();
+    let key = app.clone();
+    db.transact(move |conn, now| {
+        conn.execute("DELETE FROM crm_app_deals WHERE app=?1 AND owner=?2", params![key, owner])?;
+        conn.execute(
+            "INSERT INTO app_ends(app,owner,kind,label,deal,updated) VALUES(?1,?2,?3,?4,NULL,?5)
+             ON CONFLICT(app) DO UPDATE SET kind=?3, label=?4, deal=NULL, updated=?5",
+            params![key, owner, kind_owned, saved_label, now],
+        )?;
+        Ok(Json(json!({"kind": reply_kind, "label": saved_label})))
     })
     .await
+}
+
+fn read_deadline(conn: &Connection, owner: i64, app: &str) -> Outcome<i64> {
+    conn.query_row(
+        "SELECT deadline FROM custom_apps WHERE id=?1 AND owner=?2",
+        params![app, owner],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(Error::missing)
+}
+
+/// The end condition an app last saved through `/end`, for the app page.
+pub fn end_of(conn: &Connection, app: &str) -> Outcome<Option<Value>> {
+    Ok(conn
+        .query_row(
+            "SELECT kind,label,deal,updated FROM app_ends WHERE app=?1",
+            [app],
+            |r| {
+                Ok(json!({
+                    "kind": r.get::<_, String>(0)?,
+                    "label": r.get::<_, String>(1)?,
+                    "deal": r.get::<_, Option<String>>(2)?,
+                    "updatedAt": r.get::<_, i64>(3)?,
+                }))
+            },
+        )
+        .optional()?)
 }
 
 fn deal_row(conn: &Connection, owner: i64, app: &str) -> Outcome<Option<Value>> {
