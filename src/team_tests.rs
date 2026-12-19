@@ -411,7 +411,7 @@ async fn sso_state_works_once_and_new_people_join_only_when_the_owner_allows_it(
     let now = chrono::Utc::now().timestamp();
     let token_for = |email: &'static str| {
         let (signer, issuer) = (&signer, issuer.clone());
-        move |n: &str| signer.sign(&json!({"iss":issuer,"aud":"c","sub":email,"email":email,"iat":now,"exp":now + 300,"nonce":n}))
+        move |n: &str| signer.sign(&json!({"iss":issuer,"aud":"c","sub":email,"email":email,"email_verified":true,"iat":now,"exp":now + 300,"nonce":n}))
     };
     // Not a member and joining is off: refused.
     let (_, cookie, _) = sso_sign_in(&fx, &idp, "new@corp.test", token_for("new@corp.test")).await;
@@ -480,7 +480,7 @@ async fn sso_never_takes_over_an_account_from_outside_the_workspace() {
     let now = chrono::Utc::now().timestamp();
     let token_for = |email: &'static str| {
         let (signer, issuer) = (&signer, issuer.clone());
-        move |n: &str| signer.sign(&json!({"iss":issuer,"aud":"c","sub":email,"email":email,"iat":now,"exp":now + 300,"nonce":n}))
+        move |n: &str| signer.sign(&json!({"iss":issuer,"aud":"c","sub":email,"email":email,"email_verified":true,"iat":now,"exp":now + 300,"nonce":n}))
     };
     // The workspace's provider names an account that is not a member: refused,
     // even with joining on, and it does not become a member.
