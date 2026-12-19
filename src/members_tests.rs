@@ -1,0 +1,221 @@
+// Boundary tests for workspace roles: every case goes through the HTTP router
+// and the real SQLite file, so the route policy in api::guard is exercised.
+use crate::{api::router, db::Database, model::token};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use tower::ServiceExt;
+
+struct Fixture {
+    path: PathBuf,
+    db: Database,
+    app: Router,
+}
+impl Fixture {
+    fn new() -> Self {
+        let path = PathBuf::from("target")
+            .join(format!("test-{}", token()))
+            .join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        Self { app: router(db.clone(), path.with_extension("dist")), path, db }
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(self.path.parent().unwrap()).unwrap();
+    }
+}
+
+async fn call(app: &Router, cookie: &str, path: &str, body: Value) -> (u16, Value) {
+    let req = if body.is_null() { Request::get(path) } else { Request::post(path) }
+        .header("host", "test.ts.net")
+        .header("origin", "https://test.ts.net")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::COOKIE, cookie);
+    let response = app.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    let code = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn signup(app: &Router, name: &str) -> String {
+    let req = Request::post("/api/signup")
+        .header("host", "test.ts.net")
+        .header("origin", "https://test.ts.net")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"name":name,"email":format!("{name}@example.test"),"password":"test-password"}).to_string(),
+        ))
+        .unwrap();
+    let response = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let cookie = response.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().to_owned();
+    cookie.split(';').next().unwrap().into()
+}
+
+async fn id(app: &Router, cookie: &str) -> i64 {
+    let (_, out) = call(app, cookie, "/api/workspaces", Value::Null).await;
+    out["workspaces"][0]["id"].as_i64().unwrap()
+}
+
+async fn workspace(app: &Router, cookie: &str) -> i64 {
+    let (code, out) = call(app, cookie, "/api/members", Value::Null).await;
+    assert_eq!(code, 200, "{out}");
+    out["workspace"]["id"].as_i64().unwrap()
+}
+
+/// Owner invites `name` with `role`; `name` signs up and accepts.
+async fn join(app: &Router, owner: &str, name: &str, role: &str) -> String {
+    let (code, out) = call(app, owner, "/api/members/invite",
+        json!({"email":format!("{name}@example.test"),"role":role})).await;
+    assert_eq!(code, 200, "{out}");
+    let link = out["token"].as_str().unwrap().to_owned();
+    let member = signup(app, name).await;
+    let (code, out) = call(app, &member, &format!("/api/invites/{link}/accept"), json!({})).await;
+    assert_eq!(code, 200, "{out}");
+    member
+}
+
+fn refused(code: u16, out: &Value) -> bool {
+    code == 403 && out["code"] == "ROLE_FORBIDDEN"
+}
+
+#[tokio::test]
+async fn viewer_reads_the_shared_workspace_but_cannot_publish_edit_or_connect() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let viewer = join(&fx.app, &owner, "viewer", "viewer").await;
+    assert_eq!(workspace(&fx.app, &viewer).await, id(&fx.app, &owner).await);
+    let (code, _) = call(&fx.app, &viewer, "/api/state", Value::Null).await;
+    assert_eq!(code, 200);
+    for path in ["/api/apps", "/api/builds", "/api/sources", "/api/runs", "/api/connections",
+        "/api/edges", "/api/projects"] {
+        let (code, out) = call(&fx.app, &viewer, path, json!({})).await;
+        assert!(refused(code, &out), "{path}: {code} {out}");
+        // The owner reaches the same route (it may reject the empty body, but not the role).
+        let (code, out) = call(&fx.app, &owner, path, json!({})).await;
+        assert!(!refused(code, &out), "{path}: owner refused");
+    }
+}
+
+#[tokio::test]
+async fn builder_cannot_manage_members_billing_domains_or_shared_object_grants() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let builder = join(&fx.app, &owner, "builder", "builder").await;
+    let fake = "a".repeat(64);
+    for path in [
+        "/api/members/invite".to_string(),
+        "/api/members/role".into(),
+        "/api/members/remove".into(),
+        "/api/billing/plan".into(),
+        "/api/map/store".into(),
+        "/api/map/bindings".into(),
+        format!("/api/apps/{fake}/domain"),
+        format!("/api/apps/{fake}/delete"),
+        "/api/agent".into(),
+        "/api/products".into(),
+        "/api/retention".into(),
+    ] {
+        let (code, out) = call(&fx.app, &builder, &path, json!({"user":1})).await;
+        assert!(refused(code, &out), "{path}: {code} {out}");
+    }
+    // Builder areas pass the role check.
+    for path in ["/api/apps", "/api/sources", "/api/connections"] {
+        let (code, out) = call(&fx.app, &builder, path, json!({})).await;
+        assert!(!refused(code, &out), "{path}: builder refused");
+    }
+    // Owner-only shared-object grants pass for the owner.
+    let (code, out) = call(&fx.app, &owner, "/api/map/store", json!({})).await;
+    assert!(!refused(code, &out));
+}
+
+#[tokio::test]
+async fn removed_member_loses_the_shared_workspace_at_once() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let shared = id(&fx.app, &owner).await;
+    let member = join(&fx.app, &owner, "member", "builder").await;
+    let own = id(&fx.app, &member).await;
+    assert_eq!(workspace(&fx.app, &member).await, shared);
+    let (code, _) = call(&fx.app, &owner, "/api/members/remove", json!({"user":own})).await;
+    assert_eq!(code, 200);
+    // Same session, next request: back on their own workspace, not the shared one.
+    assert_eq!(workspace(&fx.app, &member).await, own);
+    let (code, _) = call(&fx.app, &member, "/api/workspaces/switch", json!({"workspace":shared})).await;
+    assert_eq!(code, 404);
+}
+
+#[tokio::test]
+async fn invite_link_is_single_use_expires_and_only_works_for_the_invited_email() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let (_, out) = call(&fx.app, &owner, "/api/members/invite",
+        json!({"email":"invited@example.test","role":"viewer"})).await;
+    let link = out["token"].as_str().unwrap().to_owned();
+    let accept = format!("/api/invites/{link}/accept");
+    // Another signed-in person cannot use it.
+    let stranger = signup(&fx.app, "stranger").await;
+    let (code, _) = call(&fx.app, &stranger, &accept, json!({})).await;
+    assert_eq!(code, 403);
+    assert_eq!(workspace(&fx.app, &stranger).await, id(&fx.app, &stranger).await);
+    // Signed out, it cannot be used.
+    let (code, _) = call(&fx.app, "", &accept, json!({})).await;
+    assert_eq!(code, 401);
+    let invited = signup(&fx.app, "invited").await;
+    let (code, _) = call(&fx.app, &invited, &accept, json!({})).await;
+    assert_eq!(code, 200);
+    // Used once: closed.
+    let (code, _) = call(&fx.app, &invited, &accept, json!({})).await;
+    assert_eq!(code, 410);
+
+    // An expired link is closed.
+    let (_, out) = call(&fx.app, &owner, "/api/members/invite",
+        json!({"email":"late@example.test","role":"builder"})).await;
+    let late_link = out["token"].as_str().unwrap().to_owned();
+    fx.db.transact(|db, _| {
+        db.execute("UPDATE invites SET expires=1 WHERE email='late@example.test'", [])?;
+        Ok(())
+    }).await.unwrap();
+    let late = signup(&fx.app, "late").await;
+    let (code, _) = call(&fx.app, &late, &format!("/api/invites/{late_link}/accept"), json!({})).await;
+    assert_eq!(code, 410);
+    assert_eq!(workspace(&fx.app, &late).await, id(&fx.app, &late).await);
+}
+
+#[tokio::test]
+async fn a_member_of_one_workspace_never_reaches_another() {
+    let fx = Fixture::new();
+    let alpha = signup(&fx.app, "alpha").await;
+    let beta = signup(&fx.app, "beta").await;
+    let beta_id = id(&fx.app, &beta).await;
+    let member = join(&fx.app, &alpha, "member", "owner").await;
+    let (code, _) = call(&fx.app, &member, "/api/workspaces/switch", json!({"workspace":beta_id})).await;
+    assert_eq!(code, 404);
+    assert_eq!(workspace(&fx.app, &member).await, id(&fx.app, &alpha).await);
+    // Even as an owner of alpha, the member cannot change beta's people.
+    let (code, _) = call(&fx.app, &member, "/api/members/remove", json!({"user":beta_id})).await;
+    assert_eq!(code, 404);
+    let (_, list) = call(&fx.app, &beta, "/api/members", Value::Null).await;
+    assert_eq!(list["members"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_last_owner_cannot_be_removed_or_demoted() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let founder = id(&fx.app, &owner).await;
+    let co = join(&fx.app, &owner, "co", "owner").await;
+    for cookie in [&owner, &co] {
+        let (code, out) = call(&fx.app, cookie, "/api/members/remove", json!({"user":founder})).await;
+        assert_eq!((code, out["code"].as_str()), (409, Some("LAST_OWNER")));
+        let (code, _) = call(&fx.app, cookie, "/api/members/role", json!({"user":founder,"role":"viewer"})).await;
+        assert_eq!(code, 409);
+    }
+    let (_, list) = call(&fx.app, &owner, "/api/members", Value::Null).await;
+    assert_eq!(list["members"][0]["role"], "owner");
+}

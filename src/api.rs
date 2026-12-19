@@ -143,6 +143,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::store::routes())
         .merge(crate::referral::routes())
         .merge(crate::site::routes())
+        .merge(crate::members::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -226,6 +227,12 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
         && !same_origin(req.headers())
     {
         Error::new(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
+    } else if api
+        && let Some(refused) =
+            crate::members::check(&db, req.headers(), req.method(), &path).await
+    {
+        // One role check for every Studio route; members::permitted maps them.
+        refused.into_response()
     } else {
         next.run(req).await
     };
@@ -359,13 +366,11 @@ fn cookie(h: &HeaderMap, key: &str, body: Value) -> Response {
         format!("untl_session={key}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}");
     ([(header::SET_COOKIE, value)], Json(body)).into_response()
 }
+/// The workspace this session acts on. For a member it is the shared
+/// workspace; for everyone else it is their own account. The route policy in
+/// `members::permitted` has already checked the role in `guard`.
 pub(crate) fn owner(db: &Connection, h: &HeaderMap) -> Outcome<i64> {
-    let key = session(h).ok_or_else(Error::signed_out)?;
-    db.query_row("SELECT owner FROM sessions WHERE digest=?1", [key], |r| {
-        r.get(0)
-    })
-    .optional()?
-    .ok_or_else(Error::signed_out)
+    crate::members::access(db, h).map(|a| a.workspace)
 }
 
 #[derive(Deserialize)]
@@ -508,7 +513,7 @@ async fn authenticate(
                 id
             } else {
                 let owners: i64 = db.query_row("SELECT COUNT(*) FROM owners", [], |r| r.get(0))?;
-                if !signup_allowed(owners, &email) {
+                if !signup_allowed(owners, &email) && !crate::members::invited(db, &email, time)? {
                     return Err(Error::new(
                         StatusCode::FORBIDDEN,
                         "Sign-up is closed on this server. Ask the server owner to set UNTL_SIGNUP_DOMAINS or UNTL_SIGNUP=open.",

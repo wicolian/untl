@@ -29,6 +29,7 @@ mod live;
 mod limited;
 mod live_queries;
 mod map;
+mod members;
 mod model;
 mod pairing;
 mod participant_agents;
@@ -112,5 +113,7 @@ mod hands_tests;
 mod projects_tests;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod members_tests;
 #[cfg(test)]
 mod tests;
