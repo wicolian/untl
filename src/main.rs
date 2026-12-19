@@ -40,6 +40,7 @@ mod plans;
 mod products;
 mod projects;
 mod receipts;
+mod recall;
 mod records;
 mod referral;
 mod reminders;

@@ -136,7 +136,7 @@ export function Conversation({
             type: "tool-call" as const,
             toolCallId: `${turn.id}:${step.id}`,
             toolName: "build_step",
-            args: { kind: step.kind, text: step.text },
+            args: { kind: step.kind, text: step.text, detail: step.detail ?? "" },
             result: { state: step.state, ms: step.ms },
           })),
           ...(turn.meta
@@ -271,7 +271,7 @@ function BuiltParts({ ms }: { ms?: number }) {
       ? [
           {
             id: p.toolCallId,
-            args: p.args as { text?: string },
+            args: p.args as { kind?: string; text?: string; detail?: string },
             result: (p.result ?? {}) as { state?: AgentStep["state"]; ms?: number },
           },
         ]
@@ -292,9 +292,10 @@ function BuiltParts({ ms }: { ms?: number }) {
         <WorkLog
           steps={steps.map((s, i) => ({
             id: i,
-            kind: "",
+            kind: s.args.kind ?? "",
             state: s.result.state ?? "ok",
             text: s.args.text ?? "",
+            detail: s.args.detail,
             ms: s.result.ms ?? 0,
           }))}
           ms={ms ?? (total || undefined)}

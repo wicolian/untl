@@ -131,6 +131,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::builder::routes())
         .merge(crate::assist::routes())
         .merge(crate::voice::routes())
+        .merge(crate::recall::routes())
         .merge(crate::hands::routes())
         .merge(crate::templates::routes())
         .merge(crate::checks::routes())
