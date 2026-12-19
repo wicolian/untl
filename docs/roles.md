@@ -14,6 +14,7 @@ access or own-domain sign-in, and never see Studio.
 | Create, edit, publish, close apps; builds and drafts | yes | yes | no | no |
 | Connect lists and connections; link on the map | yes | yes | no | no |
 | Templates, skills, plans, stand-ins, evidence | yes | yes | no | no |
+| Save and open gallery templates; publish, unpublish or remove a template | save and open: yes; publish: yes | save and open: yes; publish: no | no | no |
 | Delete an app | yes | no | no | no |
 | Own domain for an app (`/api/apps/{id}/domain`) | yes | no | no | no |
 | Shared objects: turn the map store on, bind or cap objects | yes | no | no | no |

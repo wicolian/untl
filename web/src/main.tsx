@@ -85,6 +85,7 @@ const AuthorizeEmbed = lazy(() =>
 const ImportSource = lazy(() => import("./ImportSource"));
 const ImportPage = lazy(() => import("./Import"));
 const LoadTemplate = lazy(() => import("./LoadTemplate"));
+const Gallery = lazy(() => import("./Gallery"));
 const Room = lazy(() => import("./Room"));
 const GuestView = lazy(() => import("./Guest"));
 const LimitedView = lazy(() => import("./LimitedView"));
@@ -768,6 +769,14 @@ function Workspace({
             <span className="side-label">Templates</span>
           </button>
           <button
+            className={page === "gallery" ? "active" : ""}
+            onClick={() => go("gallery")}
+            title="Gallery"
+          >
+            <Layers />
+            <span className="side-label">Gallery</span>
+          </button>
+          <button
             className={page === "map" || page.startsWith("map/") ? "active" : ""}
             onClick={() => go("map")}
             title="Business map"
@@ -1076,6 +1085,12 @@ function Workspace({
             />
           ) : page === "import" ? (
             <ImportPage onOpen={(id) => go("app/" + id)} onMap={() => go("map")} />
+          ) : page === "gallery" ? (
+            <Gallery
+              apps={extra?.apps ?? []}
+              onOpenDraft={(id) => openTemplate("project-" + id)}
+              refresh={reloadContext}
+            />
           ) : page === "templates" ? (
             <TemplatesPage
               onOpen={openTemplate}

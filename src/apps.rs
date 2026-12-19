@@ -65,6 +65,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
  app TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);")?;
     crate::projects::init(conn)?;
     crate::manifest::init(conn)?;
+    crate::market::init(conn)?;
     Ok(())
 }
 /// Remember the first and last time a guest saved changes for an app.
