@@ -1034,6 +1034,19 @@ fn code_hash(app: &str, email: &str, salt: &str, code: &str) -> String {
     )
 }
 
+/// The app, person id and email of the signed-in person on this connected
+/// host. Refuses when no host maps here, the app has ended, or nobody is signed in.
+pub fn site_person(
+    conn: &Connection,
+    h: &HeaderMap,
+    now: i64,
+) -> Outcome<(String, String, String)> {
+    let site = here(conn, h)?;
+    let (id, email) = signed_in(conn, h, &site, now)?;
+    live_access(conn, &site.app, now)?;
+    Ok((site.app, id, email))
+}
+
 pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/site/me", get(me))

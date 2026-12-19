@@ -36,6 +36,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::store::init(conn)?;
     crate::rows::init(conn)?;
     crate::writeback::init(conn)?;
+    crate::guest_data::init(conn)?;
     crate::assist::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;
@@ -83,6 +84,7 @@ pub fn expire(conn: &Connection, now: i64) -> Outcome<()> {
         "UPDATE custom_apps SET closed=deadline,access=NULL WHERE closed IS NULL AND deadline<=?1",
         [now],
     )?;
+    crate::guest_data::purge_ended(conn, now)?;
     Ok(())
 }
 pub fn routes() -> Router<Database> {
@@ -786,6 +788,7 @@ pub async fn status(db: &Database, user: i64, id: String, close: bool) -> Outcom
                     "UPDATE custom_apps SET closed=?1,access=NULL,html=?2,snapshot=?3 WHERE id=?4 AND owner=?5 AND closed IS NULL",
                     params![now, html, snap.to_string(), id, user],
                 )?;
+                crate::guest_data::purge_ended(conn, now)?;
             }
         }
         Ok(read(conn,Some(user),&id)?.0)
