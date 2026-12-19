@@ -280,7 +280,7 @@ const PAGE: &str = r#"<!doctype html>
 @media (prefers-color-scheme:dark){:root{--background:oklch(.16 .004 286);--foreground:oklch(.96 .003 286);--card:oklch(.2 .005 286);--input:color-mix(in oklab,var(--foreground) 16%,var(--background));--destructive:oklch(.65 .19 25);color-scheme:dark}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--ground);color:var(--foreground);font:14px/1.5 var(--font);-webkit-font-smoothing:antialiased}
-main{max-width:880px;margin:0 auto;padding:32px 20px 48px;display:grid;gap:20px}
+main{max-width:880px;margin:0 auto;padding:32px 20px 48px;display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
 header h1{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:24px;line-height:1.2;font-weight:600;letter-spacing:-.02em;margin:0}
 header p{margin:6px 0 0;color:var(--muted-foreground)}
 h2{display:flex;align-items:center;gap:8px;font-size:15px;line-height:1.3;font-weight:600;letter-spacing:-.01em;margin:0 0 12px}
@@ -289,6 +289,7 @@ h2+.wrap,h2+p{margin-top:0}
 .badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border:1px solid var(--border);border-radius:calc(var(--radius) * .5);font-size:12px;font-weight:500;letter-spacing:0;color:var(--muted-foreground);background:var(--card);white-space:nowrap}
 .badge.live{border-color:transparent;background:color-mix(in oklab,var(--primary) 12%,var(--card));color:color-mix(in oklab,var(--primary) 80%,var(--foreground))}
 .badge.done{border-color:transparent;background:var(--muted)}
+@media (prefers-color-scheme:dark){.badge.live{background:color-mix(in oklab,var(--primary) 32%,var(--card));color:color-mix(in oklab,var(--primary) 30%,var(--foreground))}}
 .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:20px;box-shadow:0 1px 2px rgb(0 0 0 / .04)}
 .wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-md)}
 table{width:100%;border-collapse:collapse}
@@ -313,6 +314,7 @@ form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1f
 label{display:grid;gap:6px;font-size:13px;font-weight:500;color:var(--foreground)}
 input,select{font:inherit;font-size:14px;font-weight:400;height:36px;width:100%;min-width:0;padding:0 12px;border:1px solid var(--input);border-radius:var(--radius-md);background:var(--card);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0 / .05);transition:border-color 150ms ease,box-shadow 150ms ease}
 select{appearance:none;padding-right:32px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
+@media (max-width:480px){main{padding:20px 12px 32px}.card{padding:16px}}
 @media (prefers-reduced-motion:reduce){button,tbody tr{transition:none}button:active{transform:none}}
 </style>
 </head>
