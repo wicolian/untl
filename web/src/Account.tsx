@@ -6,6 +6,7 @@ import { track } from "./analytics";
 import { jobs, rememberJob, type JobKey } from "./jobs";
 import { optional } from "./optional";
 import "./jobstep.css";
+import SsoSignIn from "./SsoSignIn";
 
 export const isDemo = location.hostname === "demo.untl.fyi";
 
@@ -246,6 +247,7 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
               </button>
             </div>
           )}
+          {signing && !isDemo && <SsoSignIn />}
         </form>
         )}
         <footer>

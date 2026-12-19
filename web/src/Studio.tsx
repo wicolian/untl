@@ -1,3 +1,4 @@
+import { ConnectSignInNote } from "./GuestConnect";
 import {
   StockSetup,
   stockHtml,
@@ -146,6 +147,21 @@ import { describeChanges } from "./versions";
 import { copyText, hasServer, markPublished } from "./editor/files";
 import { parseLocalInput } from "./time";
 import { track } from "./analytics";
+import { useRole, VIEWER_NOTE } from "./role";
+import { optional } from "./optional";
+import { textFields } from "./editor/AccessSheet";
+import { AskPageContext } from "./editor/AskCards";
+import {
+  askId,
+  plainReason,
+  ruleLine,
+  untilLine,
+  whoLine,
+  type Ask,
+  type AskAnswer,
+  type AccessAnswer,
+  type DataAskArgs,
+} from "./editor/asks";
 
 const providers = {
   nexus: "Nexus Auto",
@@ -630,6 +646,7 @@ export function Studio({
   } | null>(null);
   const saving = useRef<Promise<void> | null>(null);
   const ownerKey = owner || "local";
+  const viewer = useRole() === "viewer";
   // The fields on screen win. The launch panel can pass an explicit assistant
   // (null turns it off) and allowed sites; otherwise the draft's file is used.
   const draftFileOf = (
@@ -885,6 +902,36 @@ export function Studio({
     work?: AgentStep[];
   } | null>(null);
   const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
+  // Inline asks in the build chat, and what to run once one is answered.
+  const [asks, setAsks] = useState<Ask[]>([]);
+  type Replay =
+    | { repair: boolean; request?: { text: string; nexus?: boolean; label?: string } }
+    | { publish: { deadline: number; access: Extract<AccessAnswer, { who: string }> } };
+  const replays = useRef<Record<string, Replay>>({});
+  // The answers the next build carries to the builder as notes.
+  const asked = useRef<unknown[]>([]);
+  // A build waiting for a page change (new data in the context, a new model
+  // config) before it can start again with fresh state.
+  const [resume, setResume] = useState<{
+    repair: boolean;
+    request?: { text: string; nexus?: boolean; label?: string };
+    datasetId?: string;
+  } | null>(null);
+  const pendingAccess = useRef<Extract<AccessAnswer, { who: string }> | null>(null);
+  const pushAsk = (ask: Omit<Ask, "id" | "at">, replay?: Replay) => {
+    const id = askId();
+    if (replay) replays.current[id] = replay;
+    // An open ask of the same kind is replaced, so the thread never shows two.
+    setAsks((list) => {
+      // The request shows once, on the first card that asked about it.
+      const shown = !!ask.request && list.some((a) => a.request === ask.request);
+      return [
+        ...list.filter((a) => a.result || a.tool !== ask.tool),
+        { ...ask, ...(shown ? { request: undefined } : {}), id, at: Date.now() } as Ask,
+      ];
+    });
+    return id;
+  };
   const [cancelled, setCancelled] = useState("");
   const [tab, setTab] = useState<ViewTab>("preview");
   const [device, setDevice] = useState<Device>("desktop");
@@ -1324,6 +1371,7 @@ export function Studio({
   async function build(
     repair = false,
     request?: { text: string; nexus?: boolean; label?: string },
+    skipAsk = false,
   ) {
     // New apps on Nexus, and every change to one, go to the project builder.
     const viaAgent =
@@ -1339,8 +1387,57 @@ export function Studio({
       request?.text ?? (repair ? fault : draft ? revision : prompt)
     ).trim();
     if (!text || busy) return;
+    // A new app whose request names data the map does not hold asks for it
+    // in the chat first. A server without the check builds as before.
+    if (!draft && !repair && !skipAsk && !selection.some((s) => s.fields.length)) {
+      work("Checking your request…");
+      const check = await optional<{
+        ask: DataAskArgs | null;
+        attach?: Selection[];
+        matched?: string;
+      }>("/api/builds/ask", { prompt: text, selection });
+      work("");
+      if (check.state === "ok" && check.data.ask) {
+        pushAsk({ tool: "ask_data", request: text, args: check.data.ask }, { repair, request });
+        return;
+      }
+      if (check.state === "ok" && check.data.attach?.length) {
+        const attach = check.data.attach.filter((a) =>
+          context.datasets.some((d) => d.id === a.id),
+        );
+        if (attach.length) {
+          select(attach);
+          pick(attach);
+          asked.current = [{ kind: "data", via: "list", name: check.data.matched ?? "" }];
+          setResume({ repair, request, datasetId: attach[0].id });
+          return;
+        }
+      }
+    }
     if (!viaNexus && needsKey) {
-      configure(draft ? undefined : prompt);
+      pushAsk(
+        {
+          tool: "ask_key",
+          request: text,
+          args: {
+            reason:
+              config.provider === "nexus"
+                ? "Nexus Auto is not on for this workspace. Add your own model key to build this; your request is kept."
+                : `${active} needs a model ID and an API key to build this. Your request is kept.`,
+            provider: config.provider === "nexus" ? "anthropic" : config.provider,
+            model: config.model,
+            providers: Object.entries(providers)
+              .filter(([id]) => id !== "nexus")
+              .map(([id, name]) => ({
+                id,
+                name,
+                example: models[id as keyof typeof models]?.example,
+              })),
+            nexus: !!context.enabled,
+          },
+        },
+        { repair, request },
+      );
       return;
     }
     const label =
@@ -1584,7 +1681,23 @@ export function Studio({
       } else {
         const blocked = nexusLimit(e);
         if (blocked) setLimit(blocked.message);
-        else fail((e as Error).message);
+        else
+          // The failed step is a card in the chat: the reason in plain words
+          // and one button to run the same step again.
+          pushAsk(
+            {
+              tool: "ask_retry",
+              args: {
+                reason: plainReason(
+                  (e as Error).message,
+                  e instanceof ApiError ? e.status : 0,
+                ),
+                request: text,
+                repair,
+              },
+            },
+            { repair, request },
+          );
       }
       window.setTimeout(() => {
         if (translateReturn.current) return;
@@ -1614,8 +1727,10 @@ export function Studio({
       : null;
     if (draft && !project)
       throw Error("Your app could not be saved. Check your connection and try again.");
+    const notes = asked.current;
+    asked.current = [];
     const built = await runAgentBuild(
-      { prompt, selection, project, fault },
+      { prompt, selection, project, fault, asked: notes },
       controller.signal,
       onSteps,
     );
@@ -1945,7 +2060,15 @@ export function Studio({
     clearSavedDraft();
     launch(app);
   }
-  async function publish(preview = false) {
+  async function publish(
+    preview = false,
+    inline?: { deadline: number; access: Extract<AccessAnswer, { who: string }> },
+  ) {
+    if (inline && draft && !busy && !canLaunch) {
+      // The full panel says what is missing before this can go live.
+      openPublish();
+      return;
+    }
     if (!draft || busy || !canLaunch) return;
     work("Launching…");
     fail("");
@@ -2026,14 +2149,16 @@ export function Studio({
         ...(extrasShown && launchSites.origins.length
           ? { embed: { origins: launchSites.origins } }
           : {}),
-        deadline: parseLocalInput(deadline),
+        deadline: inline?.deadline ?? parseLocalInput(deadline),
         ...(draft.agentDraftId ? { draftId: draft.agentDraftId } : {}),
       };
       if (preview || requiresTest) {
         test(candidate);
         return;
       }
-      finishLaunch(await api<AppRun>("/api/apps", candidate));
+      const launched = await api<AppRun>("/api/apps", candidate);
+      if (inline) await applyAccess(launched, inline.access);
+      finishLaunch(launched);
     } catch (e) {
       if (
         e instanceof ApiError &&
@@ -2041,7 +2166,18 @@ export function Studio({
         Object.keys(versions).length
       )
         setOutdated(true);
-      fail((e as Error).message);
+      if (inline)
+        pushAsk(
+          {
+            tool: "ask_retry",
+            args: {
+              reason: plainReason((e as Error).message, e instanceof ApiError ? e.status : 0),
+              request: "Publish",
+            },
+          },
+          { publish: inline },
+        );
+      else fail((e as Error).message);
     } finally {
       work("");
     }
@@ -2077,7 +2213,8 @@ export function Studio({
     </div>
   );
   // The editor opens as soon as the first build starts and stays for the draft.
-  const editorOpen = isEditorOpen(draft, buildRun);
+  const waitingAsk = asks.some((a) => !a.result) || !!resume;
+  const editorOpen = isEditorOpen(draft, buildRun) || waitingAsk;
   const skill = useSkillActions(draft, refresh);
   const codeGuard = useCodeGuard();
   const codePreview = (parsed: AppFile) => (
@@ -2162,6 +2299,149 @@ export function Studio({
       work("");
     }
   }
+  // The Access choices from the inline card, applied to the app just made:
+  // the row rule, the deal end and, on a subdomain, who signs in.
+  async function applyAccess(app: AppRun, a: Extract<AccessAnswer, { who: string }>) {
+    const id = encodeURIComponent(app.id);
+    if (a.rule)
+      await optional(`/api/apps/${id}/rows`, {
+        rule: a.rule.kind === "all" ? { kind: "all", confirm: true } : a.rule,
+      });
+    if (a.until.kind === "deal") await optional(`/api/apps/${id}/end`, { kind: "deal" });
+    const plan =
+      a.who === "domain" && a.domain
+        ? { mode: "domain", domain: a.domain }
+        : a.who === "people" && a.emails?.length
+          ? { mode: "emails", emails: a.emails }
+          : null;
+    if (plan && app.site?.host)
+      await optional(`/api/apps/${id}/domain`, {
+        method: "signin",
+        hostname: app.site.host,
+        signIn: plan,
+      });
+  }
+  // Publish from the chat: the Access card, then a confirm card. The panel
+  // stays one click away for the options the cards leave out.
+  function startInlinePublish() {
+    if (!draft || busy) return;
+    if (modal === "publish") return open(null);
+    // Stock counts, review layouts, server steps and reused plans have their
+    // own checks and options: the full panel handles them.
+    if (
+      fault ||
+      viewingOlder ||
+      stock ||
+      unpackSpec(draft.html) ||
+      (draft.server?.trim() && context.runtime !== "aws") ||
+      (againPlan && !launchSelection.length) ||
+      requiresTest
+    ) {
+      openPublish();
+      return;
+    }
+    let fields: string[] = [];
+    try {
+      fields = textFields(
+        (draft.file ? parseAppFile(draft.file).tables : undefined) as Record<string, unknown> | undefined,
+      );
+    } catch {
+      fields = [];
+    }
+    const rows = Object.values(snapshot.data ?? {})[0] ?? [];
+    pushAsk({
+      tool: "ask_access",
+      args: {
+        title: draft.title.trim() || "this app",
+        fields,
+        rows: (rows as Record<string, unknown>[]).slice(0, 300),
+        until: parseLocalInput(deadline),
+        signIn: context.runtime === "aws",
+      },
+    });
+  }
+  function answerAsk(id: string, result: AskAnswer) {
+    setAsks((list) => list.map((a) => (a.id === id ? ({ ...a, result } as Ask) : a)));
+    const replay = replays.current[id];
+    delete replays.current[id];
+    const again = () => {
+      if (!replay) return;
+      if ("publish" in replay) void publish(false, replay.publish);
+      else setResume({ repair: replay.repair, request: replay.request });
+    };
+    // Answered cards with nothing left to do fold away on the start screen.
+    const closeIfIdle = () => {
+      if (!draft) setAsks([]);
+    };
+    switch (result.kind) {
+      case "data": {
+        if (result.via === "skip") return again();
+        asked.current = [{ kind: "data", via: result.via, name: result.name }];
+        if (result.datasetId && replay && !("publish" in replay)) {
+          const datasetId = result.datasetId;
+          void refresh().finally(() =>
+            setResume({ repair: replay.repair, request: replay.request, datasetId }),
+          );
+          return;
+        }
+        return again();
+      }
+      case "key":
+        if ("cancel" in result) return closeIfIdle();
+        applyConfig(
+          "nexus" in result
+            ? { provider: "nexus", model: "", key: "" }
+            : ({ provider: result.provider, model: result.model, key: result.key } as ProviderConfig),
+        );
+        return again();
+      case "retry":
+        return result.again ? again() : closeIfIdle();
+      case "access": {
+        if ("cancel" in result) return;
+        pendingAccess.current = result;
+        const lines = [
+          whoLine(result),
+          ...(result.rows ? [ruleLine(result.rule, result.who)] : []),
+          untilLine(result),
+        ];
+        if (result.who !== "link")
+          lines.push("You set who signs in on Access, which opens with the link right after publishing.");
+        pushAsk({ tool: "ask_publish", args: { title: draft?.title.trim() || "this app", lines } });
+        return;
+      }
+      case "publish": {
+        const access = pendingAccess.current;
+        if (!result.confirmed || !access) return;
+        void publish(false, { deadline: access.until.at, access });
+        return;
+      }
+    }
+  }
+  // Carry a build on once the page has what it waited for: a refreshed list
+  // of data, the new selection, or a new model config.
+  useEffect(() => {
+    if (!resume || busy || buildRun) return;
+    if (resume.datasetId) {
+      const d = context.datasets.find((x) => x.id === resume.datasetId);
+      if (!d) return;
+      if (!selection.some((x) => x.id === d.id && x.fields.length)) {
+        const chosen = [{ id: d.id, fields: d.fields }];
+        select(chosen);
+        pick(chosen);
+        try {
+          acceptSnapshot(preview(context, chosen), chosen);
+        } catch {
+          // The preview fills on the next build.
+        }
+        return;
+      }
+    }
+    const next = resume;
+    setResume(null);
+    void build(next.repair, next.request, true);
+    // build reads the current render's state on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resume, busy, buildRun, context, selection]);
   function openPublish() {
     if (modal === "publish") {
       open(null);
@@ -2393,8 +2673,8 @@ export function Studio({
           : undefined
       }
       titleReadOnly={!draft || viewingOlder}
-      state={draft ? "Draft" : "Building"}
-      tone={draft ? "draft" : "busy"}
+      state={draft ? "Draft" : buildRun ? "Building" : "Waiting for you"}
+      tone={draft ? "draft" : buildRun ? "busy" : "draft"}
       contract={
         <DraftContract
           reads={selection
@@ -2450,14 +2730,17 @@ export function Studio({
             className="u-primary ed-primary"
             aria-expanded={modal === "publish"}
             title={
-              fault
+              viewer
+                ? VIEWER_NOTE
+                : fault
                 ? "Fix the app error first"
                 : viewingOlder
                   ? "Restore this version or go back to the latest first"
                   : undefined
             }
-            onClick={openPublish}
+            onClick={startInlinePublish}
             disabled={
+              viewer ||
               !draft ||
               !draft.title.trim() ||
               (!!busy && modal !== "publish") ||
@@ -2682,8 +2965,11 @@ export function Studio({
         ) : null
       }
       chat={
+        <AskPageContext.Provider value={{ onMorePublish: openPublish }}>
         <Conversation
           turns={turns}
+          asks={asks}
+          onAnswer={answerAsk}
           onConnect={onConnect}
           viewing={viewing !== null ? (draftVersions[viewing]?.id ?? null) : null}
           latestId={latestId || null}
@@ -2866,6 +3152,7 @@ export function Studio({
             />
           }
         />
+        </AskPageContext.Provider>
       }
     >
       {tab === "code" && draft && !viewingOlder ? (
@@ -2899,6 +3186,11 @@ export function Studio({
           busy={!!busy}
           onRestore={(n) => void restoreProject(n)}
         />
+      ) : !draft && !buildRun ? (
+        <div className="ed-building" role="status">
+          <strong>Waiting for your answer</strong>
+          <p>Answer the question in the chat and the build starts.</p>
+        </div>
       ) : !draft ? (
         <div className="ed-building" role="status">
           <RefreshCw size={18} className="spin" aria-hidden="true" />
@@ -3890,6 +4182,7 @@ export function CustomApp({
           {app.title}
         </h1>
       </div>
+      {guest && !site && !participant && app.signInAt && <ConnectSignInNote at={app.signInAt} />}
       <div className={"studio-line" + (guest ? " is-guest" : "")}>
         {!guest && (
           <span>

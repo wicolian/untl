@@ -1872,3 +1872,149 @@ test('embed with your users: verified tokens open a session, apply the row rule 
   assert.equal((await setAuth(null)).ok, true);
   body(await exchange(mint('secret-two', claims())), 403);
 });
+
+// Prospect data on hosted apps (docs/bring-your-data.md). The studio reader is
+// replaced by a stand-in that answers like `untl --guest-pull`; the runtime's
+// own checks (sign-in, owner setting, row rule, rows, credentials) are real.
+function guestHarness(answer) {
+  let now = start;
+  const proofs = new Map(), sent = [], pulls = [];
+  const store = memoryStore();
+  const pull = async request => { pulls.push(request); return answer(request); };
+  const run = createHandler(store, () => now, undefined, async host => proofs.get(host) || null,
+    async message => { sent.push(message); }, 0, pull);
+  const on = (host, rawPath, payload, cookie) => {
+    const event = http(rawPath, payload);
+    event.requestContext.domainName = host;
+    event.requestContext.http.sourceIp = '203.0.113.9';
+    event.headers = { origin: 'https://' + host, 'content-type': 'application/json' };
+    if (cookie) event.cookies = [cookie];
+    return run(event);
+  };
+  const connect = async (appId, host, plan) => {
+    const view = (await run({ op: 'site', id: appId, host, method: 'attach', plan })).result;
+    const [pid, nonce] = view.txt.value.slice('untl-site-v1='.length).split('.');
+    proofs.set(host, { id: pid, nonce });
+    assert.equal((await run({ op: 'site', id: appId, host, method: 'verify' })).result.active, true);
+  };
+  const signIn = async (host, email) => {
+    body(await on(host, '/api/site/signin/start', { email }));
+    const code = sent.filter(m => m.host === host && m.email === email).pop().code;
+    const result = await on(host, '/api/site/signin/check', { email, code });
+    body(result);
+    return result.cookies[0].split(';')[0];
+  };
+  return { run, store, on, connect, signIn, pulls };
+}
+
+const prospectTables = { accounts: { columns: { name: { type: 'text' }, arr: { type: 'number' }, owner_email: { type: 'text' } } } };
+const prospectSetting = { table: 'accounts', field: 'owner_email', sources: ['csv', 'hubspot'] };
+
+test('hosted prospect data: each person sees only their rows, credentials never leave and end with the app', async () => {
+  const secret = 'pat-na1-0000-secret-token';
+  const sealedFor = email => 'v1:' + Buffer.from(email).toString('hex');
+  const { run, store, on, connect, signIn, pulls } = guestHarness(request => {
+    if (request.op === 'refresh') assert.equal(request.sealed, sealedFor(request.email));
+    // A reader that tried to name someone else in the rule field still lands as the signed-in person.
+    return { ok: true, label: 'HubSpot', sealed: request.source === 'csv' ? '' : sealedFor(request.email),
+      rows: [{ name: request.email.split('@')[0] + ' co', arr: 10, owner_email: 'eve@evil.test' },
+        { name: request.email.split('@')[0] + ' two', arr: 'x' }] };
+  });
+  await run({ op: 'deploy', app: { ...app, tables: prospectTables } });
+  const host = 'try.example.org';
+  await connect(id, host, { mode: 'open' });
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  assert.equal((await run({ op: 'guest-data', id, config: prospectSetting })).ok, true);
+  const ana = await signIn(host, 'ana@acme.test');
+  const bob = await signIn(host, 'bob@beta.test');
+  const made = body(await on(host, '/api/site/connect', { source: 'hubspot', token: secret }, ana)).connection;
+  assert.equal(made.rows, 2);
+  body(await on(host, '/api/site/connect', { source: 'csv', csv: 'name\nb' }, bob));
+  assert.equal(pulls[0].body.token, secret);
+  assert.equal(pulls[0].email, 'ana@acme.test');
+  const rows = async cookie => body(await on(host, '/api/site/tables/accounts', undefined, cookie)).rows;
+  assert.deepEqual((await rows(ana)).map(r => [r.name, r.owner_email, r.arr ?? null]),
+    [['ana co', 'ana@acme.test', 10], ['ana two', 'ana@acme.test', null]]);
+  assert.deepEqual((await rows(bob)).map(r => r.owner_email), ['bob@beta.test', 'bob@beta.test']);
+  // The page never gets the credential, and nobody can act on another person's connection.
+  const listed = body(await on(host, '/api/site/connect', undefined, ana));
+  assert.deepEqual(listed.connections.map(c => [c.source, c.rows]), [['hubspot', 2]]);
+  assert.equal(JSON.stringify(listed).includes('v1:'), false);
+  assert.equal(JSON.stringify(listed).includes(secret), false);
+  body(await on(host, '/api/site/connect/' + made.id + '/refresh', {}, bob), 404);
+  body(await on(host, '/api/site/connect/' + made.id + '/disconnect', {}, bob), 404);
+  assert.equal((await rows(ana)).length, 2);
+  // Refresh replaces this person's rows from that source, never adds to them.
+  body(await on(host, '/api/site/connect/' + made.id + '/refresh', {}, ana));
+  assert.equal((await rows(ana)).length, 2);
+  assert.equal((await run({ op: 'table', id, table: 'accounts' })).result.rows.length, 4);
+  // Disconnect removes the rows and the stored credential.
+  body(await on(host, '/api/site/connect/' + made.id + '/disconnect', {}, ana));
+  assert.deepEqual(await rows(ana), []);
+  assert.equal(store.guestStored().some(c => c.email === 'ana@acme.test'), false);
+  body(await on(host, '/api/site/connect', { source: 'hubspot', token: secret }, ana));
+  assert.equal(store.guestStored().length, 2);
+  // The usage feed names what happened, never a credential.
+  const events = (await run({ op: 'guest-events', id })).result.events;
+  assert.deepEqual(events.map(e => e.text).slice(0, 2), ['Acme connected 2 rows from HubSpot', 'Acme disconnected HubSpot']);
+  assert.equal(JSON.stringify(events).includes(secret), false);
+  // The app ends: every stored credential goes.
+  await run(close);
+  assert.deepEqual(store.guestStored(), []);
+});
+
+test('hosted prospect data: refused when not allowed, when the rule changed, for a disallowed source, and for a refused address', async () => {
+  const { run, on, connect, signIn, pulls } = guestHarness(request => request.source === 'hubspot'
+    ? { ok: false, status: 400, error: 'The HubSpot address api.hubapi.com is a private address.' }
+    : { ok: true, label: 'CSV upload', sealed: '', rows: [{ name: 'a' }] });
+  await run({ op: 'deploy', app: { ...app, tables: prospectTables } });
+  const host = 'try.example.org';
+  await connect(id, host, { mode: 'open' });
+  const ana = await signIn(host, 'ana@acme.test');
+  // Not allowed: the block stays hidden and a connect is refused.
+  assert.deepEqual(body(await on(host, '/api/site/connect', undefined, ana)), { enabled: false, sources: [], connections: [] });
+  body(await on(host, '/api/site/connect', { source: 'csv', csv: 'name\na' }, ana), 403);
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, sources: ['csv', 'hubspot'] } });
+  assert.equal(body(await on(host, '/api/site/connect', undefined, ana)).enabled, true);
+  // A rule that no longer keeps each person to their own email turns it off.
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'domain' } });
+  assert.equal(body(await on(host, '/api/site/connect', undefined, ana)).enabled, false);
+  body(await on(host, '/api/site/connect', { source: 'csv', csv: 'name\na' }, ana), 403);
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, sources: ['hubspot'] } });
+  body(await on(host, '/api/site/connect', { source: 'csv', csv: 'name\na' }, ana), 403);
+  assert.equal(pulls.length, 0);
+  // The studio side refused the address: the plain message comes back and nothing is stored.
+  const refused = body(await on(host, '/api/site/connect', { source: 'hubspot', token: 'pat-123456789' }, ana), 400);
+  assert.match(refused.error, /private address/);
+  assert.deepEqual(body(await on(host, '/api/site/connect', undefined, ana)).connections, []);
+  // Nobody signed in, and a share link, cannot reach it.
+  body(await on(host, '/api/site/connect'), 401);
+  assert.equal((await run(http(share + '/connect'))).statusCode >= 400, true);
+  const bad = await run({ op: 'guest-data', id, config: { table: 'accounts', field: 'owner_email', sources: ['ftp'] } });
+  assert.equal(bad.status, 400);
+});
+
+test('hosted prospect data: the plain share link names the sign-in address only while it is allowed and live', async () => {
+  const { run, connect } = guestHarness(() => ({ ok: true, label: 'CSV upload', sealed: '', rows: [] }));
+  await run({ op: 'deploy', app: { ...app, tables: prospectTables } });
+  const host = 'try.example.org';
+  const signInAt = async () => body(await run(http(share))).signInAt;
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  // Allowed, but the address is not proven yet: nothing is named.
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host } });
+  assert.equal(await signInAt(), undefined);
+  await connect(id, host, { mode: 'open' });
+  assert.equal(await signInAt(), 'https://' + host);
+  // A host the app does not own is never named, even when the setting says so.
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host: 'other.example.org' } });
+  assert.equal(await signInAt(), undefined);
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host } });
+  // A rule that no longer keeps each person to their own email, or the setting off: nothing is named.
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'domain' } });
+  assert.equal(await signInAt(), undefined);
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  await run({ op: 'guest-data', id, config: null });
+  assert.equal(await signInAt(), undefined);
+});

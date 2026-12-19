@@ -9,14 +9,10 @@ import {
   type SetStateAction,
 } from "react";
 import {
-  Code2,
   ExternalLink,
   FileText,
-  History,
   Languages,
   Layers3,
-  RefreshCw,
-  Rows3,
   Square,
 } from "lucide-react";
 import { api, ApiError } from "../api";
@@ -44,6 +40,7 @@ import type { OwnerRecordsData } from "../RecordsReport";
 import { clipUnits } from "../text";
 import type { AppRun, Sketch } from "../v2types";
 import { Composer, Conversation, type Progress, type Turn } from "./Conversation";
+import { askId, plainReason, type Ask, type AskAnswer } from "./asks";
 import { EditorShell, type Device, type ViewTab } from "./EditorShell";
 import { hasServer, takePublished } from "./files";
 import { HistoryView } from "./HistoryView";
@@ -58,7 +55,7 @@ import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
 import { Contract } from "./Contract";
-import { UntilLine } from "../UntilLine";
+import { AppOverview } from "./AppOverview";
 
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
 
@@ -188,8 +185,10 @@ export function LiveEditor({
   const [clock, setClock] = useState(() => Date.now());
   const [busy, setBusy] = useState("");
   const [changeError, setChangeError] = useState("");
-  // The last change that failed, so the bar can run it again in one click.
+  // The last change that failed, so its retry card can run it again.
   const [failed, setFailed] = useState<{ text: string; label: string } | null>(null);
+  // Inline cards in the chat. A failed change waits here as a retry card.
+  const [asks, setAsks] = useState<Ask[]>([]);
   const [limit, setLimit] = useState("");
   const [refused, setRefused] = useState<number | null>(null);
   const [done, setDone] = useState("");
@@ -432,7 +431,14 @@ export function LiveEditor({
         const blocked = nexusLimit(e);
         if (blocked) setLimit(blocked.message);
         else {
-          setChangeError((e as Error).message + " Your request is still here.");
+          // The failure is a card in the chat: the reason in plain words and
+          // one button to run the same change again. An open retry card for an
+          // older failure is replaced, so only one waits at a time.
+          const reason = plainReason((e as Error).message, e instanceof ApiError ? e.status : 0);
+          setAsks((list) => [
+            ...list.filter((a) => a.result || a.tool !== "ask_retry"),
+            { id: askId(), at: Date.now(), request: ask, tool: "ask_retry", args: { reason, request: ask } },
+          ]);
           setFailed({ text: ask, label });
         }
       }
@@ -493,6 +499,17 @@ export function LiveEditor({
       setChangeError((e as Error).message);
       setTitle(app.title);
     }
+  }
+
+  // A card in the chat was answered. Try again runs the same change; Dismiss
+  // keeps the request in the box.
+  function answerAsk(id: string, result: AskAnswer) {
+    const ask = asks.find((a) => a.id === id);
+    setAsks((list) => list.map((a) => (a.id === id ? ({ ...a, result } as Ask) : a)));
+    if (ask?.tool !== "ask_retry" || result.kind !== "retry") return;
+    const same = failed?.text === ask.args.request ? failed : null;
+    setFailed(null);
+    if (result.again) void change(ask.args.request, same?.label);
   }
 
   async function changeEnds(next: number) {
@@ -620,17 +637,8 @@ export function LiveEditor({
   // Facts the old share panel gave beside the end date; they stay next to the link.
   const linkFacts = (serverApp ? " Its server action decides what is saved." : "") + verified;
 
-  const phoneTab = (id: ViewTab) => () => {
-    if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
-    setTab(id);
-    bumpApp((n) => n + 1);
-  };
+  // Rare things. Open, Share, Extend and Close are on the page itself.
   const moreItems: MenuItem[] = [
-    ...(records !== null || finished
-      ? [{ label: "Records", icon: Rows3, onSelect: phoneTab("records"), phoneOnly: true }]
-      : []),
-    ...(canChange ? [{ label: "Code", icon: Code2, onSelect: phoneTab("code"), phoneOnly: true }] : []),
-    { label: "History", icon: History, onSelect: phoneTab("history"), phoneOnly: true },
     ...(canChange && nexusEnabled
       ? [
           { heading: "Translate" },
@@ -648,68 +656,68 @@ export function LiveEditor({
         ]
       : []),
     ...(reuse ? [{ label: "Reuse as a new app", icon: Layers3, onSelect: () => reuse(app) }] : []),
-    ...(finished && again ? [{ label: "Run again", icon: RefreshCw, onSelect: () => again(app) }] : []),
     ...skill.items,
     { label: "Results report", icon: FileText, onSelect: () => window.open("#report/" + app.id, "_blank", "noopener") },
     ...(finished && app.version > 0
       ? [{ label: "Send to Sheets", icon: ExternalLink, onSelect: () => showSheets(true) }]
       : []),
     ...(evidence ? [{ label: "Evidence and charges", icon: FileText, onSelect: evidence }] : []),
-    ...(!finished ? [{ label: "Close app", icon: Square, danger: true, onSelect: () => confirmClose(true) }] : []),
+    ...(!finished ? [{ label: "Close app", icon: Square, onSelect: () => confirmClose(true) }] : []),
   ];
 
-  const primary = finished ? (
-    again ? (
-      <button type="button" className="u-primary ed-primary" onClick={() => again(app)}>
-        Run again
-      </button>
-    ) : null
-  ) : pendingN !== null ? (
-    <button
-      type="button"
-      className="u-primary ed-primary"
-      disabled={!!busy || !!run}
-      onClick={() => void release(pendingN)}
-    >
-      {busy === "Updating…" ? "Updating…" : "Update"}
-    </button>
-  ) : (
-    <div className="ed-publish">
-      <button
-        type="button"
-        className="u-primary ed-primary"
-        aria-expanded={share}
-        onClick={() => setShare((v) => !v)}
-      >
-        Share
-      </button>
-      <AccessSheet
-        app={app}
-        open={share}
-        onOpenChange={setShare}
-        url={assigned ? undefined : url}
-        justPublished={!!published}
-        autoCopied={published?.copied}
-        linkNote={linkNote + linkFacts}
-        onSaveEnds={assigned ? undefined : changeEnds}
-        embed={
-          !assigned && app.token ? (
-            <>
-              <EmbedLinkSnippet app={app} bare />
-              <EmbedAuth app={app} />
-            </>
-          ) : undefined
-        }
-        domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
-        assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
-        reload={load}
-        loadFields={async () => textFields((await baseFile()).parts.tables)}
-        onCloseApp={() => {
-          setShare(false);
-          confirmClose(true);
-        }}
-      />
-    </div>
+  // Share opens the Access sheet: link, who, rows, where and until.
+  const shareSheet = finished ? null : (
+    <AccessSheet
+      app={app}
+      open={share}
+      onOpenChange={setShare}
+      url={assigned ? undefined : url}
+      justPublished={!!published}
+      autoCopied={published?.copied}
+      linkNote={linkNote + linkFacts}
+      onSaveEnds={assigned ? undefined : changeEnds}
+      embed={
+        !assigned && app.token ? (
+          <>
+            <EmbedLinkSnippet app={app} bare />
+            <EmbedAuth app={app} />
+          </>
+        ) : undefined
+      }
+      domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
+      assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+      reload={load}
+      loadFields={async () => textFields((await baseFile()).parts.tables)}
+      onCloseApp={() => {
+        setShare(false);
+        confirmClose(true);
+      }}
+    />
+  );
+
+  const leaveCode = () => tab !== "code" || codeGuard.leave();
+  const overview = (
+    <AppOverview
+      app={app}
+      title={title}
+      onTitle={canChange ? setTitle : undefined}
+      onTitleDone={() => void rename()}
+      back={() => {
+        if (leaveCode()) back?.();
+      }}
+      url={url || undefined}
+      records={records}
+      version={liveVersion?.n ?? (app.release || undefined)}
+      pending={pendingN}
+      onUpdate={() => pendingN !== null && void release(pendingN)}
+      updating={busy === "Updating…" || !!run}
+      onShare={() => setShare(true)}
+      shareOpen={share}
+      onSaveEnds={assigned ? undefined : changeEnds}
+      onClose={() => confirmClose(true)}
+      onAgain={again ? () => again(app) : undefined}
+      more={<MoreMenu items={moreItems} labelled />}
+    />
   );
 
   const previewParsed = useMemo(() => {
@@ -728,22 +736,7 @@ export function LiveEditor({
         <div className="ed-bar is-error" role="alert">
           <span>{changeError}</span>
           <span className="ed-bar-actions">
-            {failed && (
-              <button
-                className="u-link"
-                disabled={!!run}
-                onClick={() => void change(failed.text, failed.label)}
-              >
-                Try again
-              </button>
-            )}
-            <button
-              className="u-link"
-              onClick={() => {
-                setChangeError("");
-                setFailed(null);
-              }}
-            >
+            <button className="u-link" onClick={() => setChangeError("")}>
               Dismiss
             </button>
           </span>
@@ -981,15 +974,7 @@ export function LiveEditor({
         onTitleDone={() => void rename()}
         titleReadOnly={!canChange}
         state={finished ? "Closed" : "Live"}
-        until={
-          <UntilLine
-            size="row"
-            createdAt={app.createdAt}
-            deadline={app.deadline}
-            closedAt={app.closedAt}
-            now={clock}
-          />
-        }
+        overview={overview}
         contract={
           <Contract
             app={app}
@@ -997,11 +982,12 @@ export function LiveEditor({
             versions={versions.length}
             onAccess={finished ? undefined : () => setShare(true)}
             onHistory={() => {
-              if (tab === "code" && !codeGuard.leave()) return;
-              setTab("history");
+              if (leaveCode()) setTab("history");
             }}
             onCode={() => setTab("code")}
-            onPreview={() => setTab("preview")}
+            onPreview={() => {
+              if (leaveCode()) setTab("preview");
+            }}
           />
         }
         tone={finished ? "closed" : "live"}
@@ -1015,14 +1001,15 @@ export function LiveEditor({
         }}
         device={device}
         onDevice={setDevice}
-        openHref={!finished && !assigned && url ? url : undefined}
-        primary={primary}
-        more={<MoreMenu items={moreItems} />}
+        primary={null}
+        more={null}
         showApp={showApp}
         banner={banner}
         chat={
           <Conversation
             turns={turns}
+            asks={asks}
+            onAnswer={answerAsk}
             viewing={previewN !== null ? String(previewN) : pendingN !== null ? String(pendingN) : null}
             latestId={latestVersionId}
             onView={
@@ -1092,6 +1079,7 @@ export function LiveEditor({
       >
         {stage}
       </EditorShell>
+      {shareSheet}
       {skill.modal}
       {voiceSheet}
       {closing && (
@@ -1108,7 +1096,7 @@ export function LiveEditor({
               Cancel
             </button>
             <button
-              className="u-primary"
+              className="ed-confirm-danger"
               disabled={closingBusy}
               onClick={async () => {
                 setClosingBusy(true);

@@ -1189,6 +1189,119 @@
   background: var(--well);
 }
 
+/* A running app: the overview on top, then a row of text tabs. */
+.ed.has-overview {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.ed-viewbar {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 42px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.ed-viewbar > .ed-toggle {
+  align-self: center;
+}
+.ed-viewbar .ed-tabs {
+  gap: 2px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  min-width: 0;
+}
+.ed-viewbar .ed-tab {
+  height: 100%;
+  padding: 0 10px;
+  border-radius: 0;
+  color: var(--quiet);
+  box-shadow: inset 0 -2px 0 transparent;
+}
+.ed-viewbar .ed-tab:hover {
+  color: var(--ink);
+}
+.ed-viewbar .ed-tab[aria-selected="true"] {
+  background: none;
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--ink);
+}
+.ed-viewbar .ed-tab:focus-visible {
+  outline-offset: -4px;
+  border-radius: 6px;
+}
+.ed-viewbar .ed-count {
+  background: var(--well);
+}
+.ed-viewbar-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.ed-viewbar .ed-device {
+  margin: 0;
+  padding-right: 6px;
+  border-right: 1px solid var(--line);
+}
+/* Labelled toggles: Chat and Contract. Pressed means the panel is showing. */
+.ed-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border-radius: 7px;
+  color: var(--quiet);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.ed-toggle:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.ed-toggle[aria-pressed="true"] {
+  color: var(--ink);
+}
+/* More, with its word. Quiet, like the secondary actions next to it. */
+.ed-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  border-radius: 8px;
+  color: var(--body);
+  font-size: 13.5px;
+  font-weight: 520;
+  white-space: nowrap;
+}
+.ed-more-btn:hover,
+.ed-more-btn[aria-expanded="true"] {
+  background: var(--well);
+  color: var(--ink);
+}
+.ed-more-btn svg {
+  color: var(--quiet);
+}
+/* The one step where closing looks like what it is. */
+.ed-confirm-danger {
+  min-height: 34px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: var(--danger);
+  color: var(--on);
+  font-weight: 540;
+}
+.ed-confirm-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 88%, var(--ink));
+}
+.ed-confirm-danger:disabled {
+  opacity: 0.6;
+}
+
 /* Phone panes */
 .ed-panes {
   display: none;
@@ -1301,6 +1414,25 @@
   .ed-stage.is-records,
   .ed-stage.is-history {
     padding: 16px;
+  }
+  .ed.has-overview {
+    grid-template-rows: auto auto minmax(0, 1fr) 52px;
+  }
+  /* Tabs stay as words and scroll sideways; the panes switch at the bottom. */
+  .ed-viewbar {
+    padding: 0 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ed-viewbar > .ed-chat-toggle,
+  .ed-viewbar .ed-device {
+    display: none;
+  }
+  .ed.is-pane-chat .ed-viewbar {
+    display: none;
+  }
+  .ed.has-overview.is-pane-chat {
+    grid-template-rows: auto minmax(0, 1fr) 52px;
   }
 }
 

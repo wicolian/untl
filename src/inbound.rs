@@ -524,6 +524,13 @@ async fn pull(State(db): State<Database>, h: HeaderMap, Path(source): Path<Strin
     }))
 }
 
+/// The tables and columns a database source scanned, for the table picker.
+/// A POST, so only the owner or a builder can read it (members policy).
+async fn schema(State(db): State<Database>, h: HeaderMap, Path(source): Path<String>, Json(_): Json<Value>) -> Reply {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    crate::inbound_extra::schema(&db, user, &source).await
+}
+
 /// Pull again with the stored key and replace the list's records, keeping
 /// the fields and key the owner approved.
 async fn refresh(State(db): State<Database>, h: HeaderMap, Path(id): Path<String>, Json(_): Json<Value>) -> Reply {
@@ -556,6 +563,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/connected/slack/channels", get(channels))
         .route("/api/connected/{source}", post(connect))
         .route("/api/connected/{source}/pull", post(pull))
+        .route("/api/connected/{source}/schema", post(schema))
         .route("/api/datasets/{id}/refresh", post(refresh))
 }
 

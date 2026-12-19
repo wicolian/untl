@@ -431,5 +431,6 @@ async fn a_poc_dashboard_answers_a_prospect_with_only_that_prospects_rows() {
     let view = &json_of(&out)["output"];
     let rows = view["rows"].as_array().unwrap();
     assert_eq!(view["total"], 4, "{out}");
-    assert!(rows.iter().all(|r| r["account"] == "Northwind"), "{out}");
+    // The sample's main account is the prospect as typed, so the filter keeps it.
+    assert!(rows.iter().all(|r| r["account"] == "northwind"), "{out}");
 }

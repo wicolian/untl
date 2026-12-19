@@ -42,6 +42,7 @@ mod live_queries;
 mod map;
 mod market;
 mod members;
+mod sso;
 mod model;
 mod oauth;
 mod pairing;
@@ -73,6 +74,7 @@ mod tools;
 mod usage;
 mod voice;
 mod writeback;
+mod warehouses;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -81,6 +83,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().nth(1).as_deref() == Some("--assist") {
         return assist::stdin_mode().await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--guest-pull") {
+        return guest_data::pull_mode().await;
     }
     if std::env::args().nth(1).as_deref() == Some("--build") {
         return builder::hosted::build().await;
@@ -145,6 +150,8 @@ mod identity_tests;
 mod members_tests;
 #[cfg(test)]
 mod map_tests;
+#[cfg(test)]
+mod team_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

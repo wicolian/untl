@@ -4,9 +4,9 @@ Untl keeps live business records as connected lists. The owner or a builder conn
 records, picks the fields apps may read and a unique key, and saves. A saved list shows on the Business map and can be
 refreshed with one click.
 
-## The catalogue (25 sources)
+## The catalogue (33 sources)
 
-23 sources connect today. Two more are coming; they show as Coming, never as a connect button that fails.
+30 sources connect today. Three more are coming; they show as Coming, never as a connect button that fails.
 
 | # | Source | Kind | Status |
 |---|---|---|---|
@@ -33,11 +33,75 @@ refreshed with one click.
 | 21 | BigQuery | Up to 200 rows from one table with a service account (connected list) | Live |
 | 22 | PostHog | Events summary for the last 30 days (connected list) | Live |
 | 23 | Gong | Calls from the last 30 days (connected list) | Live |
-| 24 | OpenAPI URL | Read GET endpoints from an OpenAPI 3 JSON document | Coming |
-| 25 | MCP server | Turn one read tool on a remote MCP server into a list | Coming |
+| 24 | SQL Server | Up to 200 rows from one scanned table (connected list, tiberius) | Live |
+| 25 | Snowflake tables | Up to 200 rows from one scanned table, key-pair auth (connected list, SQL API v2) | Live |
+| 26 | Databricks SQL | Up to 200 rows from one scanned table on a SQL warehouse (connected list) | Live |
+| 27 | ClickHouse | Up to 200 rows from one scanned table (connected list, official client) | Live |
+| 28 | Redshift | Up to 200 rows from one scanned table (connected list, Postgres wire) | Live |
+| 29 | MotherDuck | Up to 200 rows from one scanned table (connected list, Postgres endpoint) | Live |
+| 30 | Trino or Starburst | Up to 200 rows from one scanned table (connected list, Trino HTTP protocol) | Live |
+| 31 | OpenAPI URL | Read GET endpoints from an OpenAPI 3 JSON document | Coming |
+| 32 | MCP server | Turn one read tool on a remote MCP server into a list | Coming |
+| 33 | Oracle | Up to 200 rows from one scanned table | Coming |
 
-OpenAPI URL and MCP server are built in the connect flow work; until that lands they stay Coming. Mixpanel is not a
-separate source today: PostHog covers the events summary.
+OpenAPI URL and MCP server are built in the connect flow work; until that lands they stay Coming. Oracle stays Coming
+until a maintained pure-Rust driver exists (see [Drivers](#drivers)). Mixpanel is not a separate source today: PostHog
+covers the events summary.
+
+## Drivers
+
+Every database and warehouse source uses its official or most maintained Rust driver, with rustls (aws-lc-rs) and
+no OpenSSL. The same code builds for the hosted Lambda target, `aarch64-unknown-linux-musl`.
+
+| Source | Driver | Version | TLS |
+|---|---|---|---|
+| Postgres | `tokio-postgres` with `tokio-postgres-rustls` | 0.7.19, 0.13.0 | rustls 0.23.49, system roots, host name checked |
+| MySQL and MariaDB | `mysql_async` (`default-rustls-no-provider`, `aws-lc-rs`) | 0.37.1 | rustls, required off this machine |
+| SQL Server | `tiberius` (`tds73`, `rustls`, `chrono`) | 0.13.0 | Encryption `Required`, system roots |
+| Snowflake tables | Snowflake SQL REST API v2 (`/api/v2/statements`) over `reqwest`, key-pair JWT signed with `aws-lc-rs` | reqwest 0.13.5, aws-lc-rs 1.20.0 | HTTPS only |
+| BigQuery | BigQuery REST `jobs.query` over `reqwest`, service-account JWT | reqwest 0.13.5 | HTTPS only |
+| Databricks SQL | Statement Execution API 2.0 (`/api/2.0/sql/statements`) over `reqwest`, personal access token | reqwest 0.13.5 | HTTPS only |
+| ClickHouse | `clickhouse` (official, `rustls-tls-aws-lc`, `rustls-tls-native-roots`) on a pinned `hyper-util` client | 0.15.3 (hyper-util 0.1.22, hyper-rustls 0.27.11) | HTTPS only off this machine |
+| Redshift | `tokio-postgres` (Postgres wire) | 0.7.19 | `sslmode=require` with the host name checked |
+| MotherDuck | `tokio-postgres` to the Postgres endpoint `pg.<region>.motherduck.com` | 0.7.19 | Required, system roots (Let's Encrypt) |
+| Trino or Starburst | Trino client REST protocol (`/v1/statement`, `nextUri` paging) over `reqwest` | reqwest 0.13.5 | HTTPS only off this machine |
+| Oracle | Coming | | |
+
+**Why Oracle is Coming.** The `oracle` and `sibyl` crates need Oracle's C client (OCI or ODPI-C), which the hosted
+Lambda does not carry. The only pure-Rust driver, `oracle-rs` 0.1.7, has one maintainer, a 0.1 version and no release
+since 2026-03-24. Untl does not put customer credentials behind it yet.
+
+**Why Snowflake has two rows.** The older Snowflake source (row 3) reads a semantic view once with an OAuth token you
+paste. Snowflake tables (row 25) is a connected list: a key pair is sealed, the schema is scanned, and the list can be
+refreshed.
+
+## Rules every database and warehouse source shares
+
+These hold for SQL Server, Snowflake tables, Databricks SQL, ClickHouse, Redshift, MotherDuck and Trino, on top of the
+rules below.
+
+- **Read-only access.** Each setup creates a read-only user or role (below). The fixed query also runs read only
+  where the database allows it: a read-only transaction on Redshift, `readonly=2` on ClickHouse, a rolled-back
+  transaction with a lock timeout on SQL Server.
+- **One fixed query, no SQL from the request.** Connect scans the schema: table and column names only, at most 100
+  tables and 80 columns each, never rows. A pull names one table from that scan (`{"table": "schema.table"}`) and
+  nothing else; a body with `sql`, `query`, `statement` or any other field is refused before Untl calls the database.
+  The query is one `SELECT * FROM <schema>.<table> LIMIT 200` (`SELECT TOP (200)` on SQL Server) with both names
+  quoted for the dialect. A table whose name holds a quote, bracket, backtick, backslash, dot, semicolon or control
+  character is never offered.
+- **Timeouts and caps.** 10 second connect timeout, 10 second statement timeout for a table read (20 seconds for the
+  schema scan), 200 rows and 1 MB per read, 4000 characters per value, 40 fields per list.
+- **Fixed or checked hosts.** Snowflake hosts must end in `snowflakecomputing.com` (no `privatelink`), Databricks
+  hosts must be a Databricks workspace host, and MotherDuck is always `pg.<region>.motherduck.com`. Every host,
+  including a SQL Server, Redshift, ClickHouse or Trino host you name, is resolved, checked against the private and
+  cloud-metadata block list and pinned before Untl connects. Private addresses are refused on the hosted service;
+  a local server allows only a database on the same machine.
+- **TLS off this machine.** Plain text is allowed only for a database on the same machine as a local server.
+- **Credentials stay sealed.** The password, private key or token is tested, then sealed with the connection key
+  (`UNTL_CONNECTORS_KEY`). Pages see the host, the database and the scanned table names, never the credential.
+- **Schema for the table picker.** `POST /api/connected/<source>/schema` returns the stored scan (label, tables,
+  columns). It is a POST under `/api/connected`, so only the owner or a builder can call it; a viewer gets 403.
+  Connect again to scan again.
 
 ## Rules every connected list shares
 
@@ -54,7 +118,8 @@ separate source today: PostHog covers the events summary.
 - **Read only.** No source writes anything back. Every query is a fixed request chosen on the server.
 - **No SQL or SOQL from the request.** Salesforce objects are an allowlist, each with one fixed SOQL query. BigQuery
   builds one fixed `SELECT` with a row cap from a validated dataset and table. MySQL reads one table from the live
-  schema list inside a read-only transaction. A pull body that carries `query`, `sql` or `soql` is refused.
+  schema list inside a read-only transaction. The database and warehouse sources read one table from the schema
+  scanned at connect time. A pull body that carries `query`, `sql` or `soql` is refused.
 - **Plain errors.** A refused key, a missing scope, a missing table or a rate limit each reads as one plain sentence.
   The provider's own error text is never shown.
 - **Refresh keeps your choices.** Refresh pulls again with the stored key and replaces the records. The fields and key
@@ -295,9 +360,148 @@ Connections page under "Gong". Untl uses Basic auth and calls `api.gong.io` only
 
 **Limits:** one page per pull, calls from the last 30 days.
 
+## Postgres (database connection)
+
+**TLS:** required for every host that is not this machine. Since this branch the connection string cannot weaken
+it: `sslmode=disable` and `sslmode=prefer` are raised to `require` for any host other than `localhost` or a loopback
+address, because they would let a network path read the password and the rows. The certificate chain and the host
+name are always checked (rustls, system roots). The host is resolved, checked and pinned as before.
+
+**Setup:** create a read-only role (`CREATE ROLE untl_reader LOGIN PASSWORD '...'; GRANT USAGE ON SCHEMA public TO
+untl_reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO untl_reader;`) and paste its connection string. Apps
+read through the read guard inside a read-only transaction with a 5 second statement timeout.
+
+## SQL Server (one table)
+
+**What it reads:** up to 200 rows from one table or view in one database, `SELECT TOP (200) *`, inside a transaction
+that is always rolled back, with a 5 second lock timeout and a 10 second command timeout.
+
+**Setup:** create a login and a user in the database with read access only:
+
+```sql
+CREATE LOGIN untl_reader WITH PASSWORD = '<strong password>';
+USE yourdb;
+CREATE USER untl_reader FOR LOGIN untl_reader;
+ALTER ROLE db_datareader ADD MEMBER untl_reader;
+```
+
+Paste the host, port (default 1433), database, user and password on the Connections page under "SQL Server". TLS
+(encryption `Required`) is used for every host that is not this machine, and the certificate must chain to a public
+root and match the host name. Azure SQL works with the Proxy connection policy; a redirect to another server is
+refused. Named instances (SQL Browser) are not used: give the instance's port.
+
+## Snowflake tables (key pair)
+
+**What it reads:** up to 200 rows from one table or view, through the SQL API v2 with a key-pair JWT. One statement
+per request (`MULTI_STATEMENT_COUNT=1`), a 10 second statement timeout, and only the first result partition.
+
+**Setup:**
+
+1. Make a key pair: `openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out untl_key.p8 -nocrypt`, then
+   `openssl rsa -in untl_key.p8 -pubout -out untl_key.pub`.
+2. Create a read-only role and user, and register the public key:
+
+```sql
+CREATE ROLE untl_reader;
+GRANT USAGE ON WAREHOUSE reporting TO ROLE untl_reader;
+GRANT USAGE ON DATABASE analytics TO ROLE untl_reader;
+GRANT USAGE ON ALL SCHEMAS IN DATABASE analytics TO ROLE untl_reader;
+GRANT SELECT ON ALL TABLES IN DATABASE analytics TO ROLE untl_reader;
+GRANT SELECT ON ALL VIEWS IN DATABASE analytics TO ROLE untl_reader;
+CREATE USER untl_reader TYPE = SERVICE DEFAULT_ROLE = untl_reader RSA_PUBLIC_KEY = '<untl_key.pub without the header lines>';
+GRANT ROLE untl_reader TO USER untl_reader;
+```
+
+3. Paste the account host (for example `org-account.snowflakecomputing.com`), the user, the private key (the
+   unencrypted PKCS#8 `untl_key.p8`), the warehouse, the database and, if you like, the role on the Connections page
+   under "Snowflake tables". An encrypted key is refused.
+
+## Databricks SQL (one table)
+
+**What it reads:** up to 200 rows from one table in one Unity Catalog catalog, through the Statement Execution API
+2.0 on a SQL warehouse: `wait_timeout` 10 seconds with `on_wait_timeout=CANCEL`, `row_limit` 200, `byte_limit` 1 MB,
+inline JSON results.
+
+**Setup:** use a service principal (or a user) that can only read: `GRANT USE CATALOG ON CATALOG main TO
+untl_reader; GRANT USE SCHEMA, SELECT ON SCHEMA main.sales TO untl_reader;` and `CAN USE` on the SQL warehouse.
+Create a personal access token for it, then paste the workspace host, the token, the SQL warehouse id (from its
+Connection details) and the catalog on the Connections page under "Databricks SQL". Databricks Genie (row 4) stays
+for questions in plain words.
+
+## ClickHouse (one table)
+
+**What it reads:** up to 200 rows from one table, with the official `clickhouse` client over HTTPS. The session is
+read only (`readonly=2`), with `max_execution_time=10`, `max_result_rows=200`, `max_result_bytes=1000000` and
+`result_overflow_mode=break`. Table names are bound as identifiers by the client.
+
+**Setup:**
+
+```sql
+CREATE USER untl_reader IDENTIFIED BY '<strong password>';
+GRANT SELECT ON yourdb.* TO untl_reader;
+```
+
+Do not give the user a `readonly=1` settings profile: Untl sets `readonly=2` itself, and `readonly=1` refuses that.
+Paste the HTTPS address (for ClickHouse Cloud, `https://<id>.<region>.clickhouse.cloud:8443`), the user, the password
+and the database on the Connections page under "ClickHouse".
+
+## Redshift (one table)
+
+**What it reads:** up to 200 rows from one table or view over the Postgres wire, inside `BEGIN READ ONLY` with
+`statement_timeout` 10 seconds, then rolled back.
+
+**Setup:** `CREATE USER untl_reader PASSWORD '<strong password>'; GRANT USAGE ON SCHEMA public TO untl_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO untl_reader;`. Paste the endpoint host (provisioned
+`*.redshift.amazonaws.com` or Serverless `*.redshift-serverless.amazonaws.com`), the port (default 5439), the
+database, the user and the password on the Connections page under "Redshift". TLS is required and the certificate is
+checked against the system roots (Redshift uses Amazon Trust Services certificates). The cluster must be publicly
+accessible from the hosted service, or reached by a local server on the same machine.
+
+## MotherDuck (one table)
+
+**What it reads:** up to 200 rows from one table in one MotherDuck database, through MotherDuck's Postgres endpoint
+(`pg.<region>.motherduck.com:5432`, user `postgres`, TLS required). The endpoint takes no `SET` or transaction
+settings, so the read is bounded by a 12 second client timeout and the fixed `LIMIT`.
+
+**Setup:** in MotherDuck, create a **read scaling token** (it is read only) under Settings, Access tokens. Paste the
+token, the region (for example `us-east-1-aws`) and the database name on the Connections page under "MotherDuck".
+
+## Trino or Starburst (one table)
+
+**What it reads:** up to 200 rows from one table in one catalog, with the Trino client protocol: `POST
+/v1/statement`, then the `nextUri` pages, each of which must be on the same host, port and scheme. The session sets
+`query_max_execution_time=10s`; when 200 rows or 1 MB are read, the query is cancelled.
+
+**Setup:** give a user read-only access to the catalog in your access control (for Starburst, a role with `SELECT`
+on the catalog's schemas, no `INSERT`, `DELETE` or `CREATE`). Paste the HTTPS address (for example
+`https://trino.example.com` or your Starburst Galaxy cluster), the user, the password (sent with HTTP Basic auth over
+HTTPS; leave it empty for a server with no password) and the catalog on the Connections page under "Trino".
+
+## How the drivers are tested
+
+`cargo test` runs the boundary tests in `src/warehouses_tests.rs` for every driver: the credential never reaches a
+page and is sealed at rest; private and cloud-metadata addresses are refused before any connection; a pull body with
+SQL, or a table that was not scanned, is refused before Untl calls the database; a viewer cannot connect, read the
+schema or pull; another workspace cannot pull or refresh. Snowflake and Databricks run against a fake API on this
+machine. The other drivers run against real databases in Docker when `UNTL_DB_TESTS=1` is set:
+
+```sh
+docker run -d --name untl-drv-pg -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=test-admin-pw postgres:17-alpine
+docker run -d --name untl-drv-mysql -p 127.0.0.1:53306:3306 -e MYSQL_ROOT_PASSWORD=test-admin-pw -e MYSQL_DATABASE=app mysql:8.4
+docker run -d --name untl-drv-mssql -p 127.0.0.1:51433:1433 -e ACCEPT_EULA=1 -e MSSQL_SA_PASSWORD='Test-admin-pw1' mcr.microsoft.com/azure-sql-edge
+docker run -d --name untl-drv-ch -p 127.0.0.1:58123:8123 -e CLICKHOUSE_USER=admin -e CLICKHOUSE_PASSWORD=test-admin-pw -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 clickhouse/clickhouse-server
+docker run -d --name untl-drv-trino -p 127.0.0.1:58080:8080 trinodb/trino
+UNTL_DB_TESTS=1 cargo test --locked warehouses
+docker rm -f untl-drv-pg untl-drv-mysql untl-drv-mssql untl-drv-ch untl-drv-trino
+```
+
+These passwords are made up for the throwaway containers. Redshift and MotherDuck are tested on the Postgres
+container (MotherDuck's fixed host is pointed at it in the test), SQL Server on Azure SQL Edge.
+
 ## Coming
 
 - **OpenAPI URL:** paste the HTTPS address of an OpenAPI 3 JSON document and pick a read GET endpoint. Built in the
   connect flow work, not yet live.
 - **MCP server:** connect a remote streamable HTTP MCP server and turn one read tool into a list. Built in the connect
   flow work, not yet live.
+- **Oracle:** waits for a maintained pure-Rust driver; see [Drivers](#drivers).

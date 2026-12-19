@@ -7,6 +7,7 @@ const {
 const { createHash, randomBytes } = require('node:crypto');
 const live = require('./live');
 const tablesLib = require('./tables');
+const guestdata = require('./guestdata');
 
 const { marshall, unmarshall } = require('@aws-sdk/util-dynamodb');
 const key = id => ({ id: { S: id } });
@@ -71,6 +72,51 @@ function dynamo(TableName) {
   const tableMetaKey = appId => 'tblmeta:' + appId;
   const tableIndexKey = (appId, table) => 'tblidx:' + appId + ':' + table;
   const tableRowKey = (appId, table, id) => 'row:' + appId + ':' + table + ':' + id;
+  const guestConnKey = (appId, email, source) => 'gconn:' + appId + ':' + digest(email) + ':' + source;
+  const guestIndexKey = appId => 'gconns:' + appId;
+  const guestEventsKey = appId => 'gevents:' + appId;
+  const guestConnOf = item => guestConnValue(item ? unmarshall(item) : null);
+  function guestConnValue(value) {
+    if (!value) return null;
+    let rowIds = [];
+    try { rowIds = JSON.parse(value.rowIds || '[]'); } catch { rowIds = []; }
+    return { cid: value.cid, app: value.app, email: value.email, source: value.source, table: value.table || '',
+      label: value.label || '',
+      sealed: value.sealed || '', rows: Number(value.rows) || 0, rowIds, created: Number(value.created) || 0,
+      updated: Number(value.updated) || 0 };
+  }
+  // At most 25 writes a request; ask again for what DynamoDB left unprocessed.
+  // Many single puts and deletes, a few at a time. Single calls, not
+  // BatchWriteItem, so the runtime role needs no new permission.
+  async function batchWrite(requests) {
+    let next = 0;
+    const one = async () => {
+      while (next < requests.length) {
+        const request = requests[next++];
+        if (request.PutRequest) await client.send(new PutItemCommand({ TableName, Item: request.PutRequest.Item }));
+        else await client.send(new DeleteItemCommand({ TableName, Key: request.DeleteRequest.Key }));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(32, requests.length) }, one));
+  }
+  const appLive = (appId, now) => ({ ConditionCheck: {
+    TableName, Key: key(appId),
+    ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+    ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+    ExpressionAttributeValues: marshall({ ':now': now }),
+  } });
+  function metaWrite(appId, meta, seq, bytes, purgeAt) {
+    return meta.exists
+      ? { Update: {
+        TableName, Key: key(tableMetaKey(appId)), ConditionExpression: '#v = :v',
+        UpdateExpression: 'SET seq = :seq, bytes = :bytes, #v = :nextv, purgeAt = :purge',
+        ExpressionAttributeNames: { '#v': 'v' },
+        ExpressionAttributeValues: marshall({ ':v': meta.v, ':seq': seq, ':bytes': bytes, ':nextv': meta.v + 1,
+          ':purge': purgeAt }),
+      } }
+      : { Put: { TableName, Item: marshall({ id: tableMetaKey(appId), seq, bytes, v: 1, purgeAt }),
+        ConditionExpression: 'attribute_not_exists(id)' } };
+  }
   async function tableMeta(appId) {
     const item = await get(tableMetaKey(appId));
     if (!item) return { seq: 0, bytes: 0, v: 0, exists: false };
@@ -1019,6 +1065,143 @@ function dynamo(TableName) {
         if (error.name === 'ConditionalCheckFailedException') return false;
         throw error;
       }
+    },
+    // Prospect data (docs/bring-your-data.md). One item per app, person and
+    // source holds the sealed credential and the ids of the rows it brought;
+    // a string set on the app's index item names them all, so closing the app
+    // deletes every one. Each item also expires at the app's deadline.
+    async setGuestData(app, text, now) {
+      const values = { ':now': now };
+      if (text) values[':g'] = text;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: text ? 'SET guestData = :g' : 'REMOVE guestData',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return false;
+        throw error;
+      }
+    },
+    async guestList(appId, email) {
+      const prefix = 'gconn:' + appId + ':' + digest(email) + ':';
+      const index = await get(guestIndexKey(appId));
+      const names = (index?.ks?.SS || []).filter(name => name.startsWith(prefix));
+      const found = await batchGet(names);
+      return names.map(name => guestConnValue(found.get(name))).filter(Boolean).sort((a, b) => a.created - b.created);
+    },
+    async guestReplace(app, schema, table, email, source, entry, data, kind, now) {
+      const name = guestConnKey(app.id, email, source);
+      const purgeAt = app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const meta = await tableMeta(app.id);
+        const rows = await loadTableRows(app, schema);
+        const existing = guestConnOf(await get(name));
+        if (kind === 'refreshed' && (!existing || existing.cid !== entry.cid)) throw live.fail(404, 'Record not found.');
+        const done = guestdata.replaced(rows[table] || [], existing?.rowIds || [], data, meta.seq);
+        rows[table] = done.rows;
+        const bytes = guestdata.bytesOf(rows);
+        if (bytes > tablesLib.LIMITS.bytes) throw live.fail(429, 'This app has reached its 3 MB row limit.');
+        // New rows first: no index names them until the transaction below commits.
+        await batchWrite(done.added.map(row => ({ PutRequest: { Item: marshall({
+          id: tableRowKey(app.id, table, row.id), tbl: table, rowid: row.id, seq: row.seq,
+          data: JSON.stringify(row.data), updated: now, purgeAt }) } })));
+        const ids = {};
+        for (const row of done.rows) ids[row.id] = row.seq;
+        const conn = { cid: existing?.cid || entry.cid, app: app.id, email, source, table, label: entry.label,
+          sealed: entry.sealed, rows: data.length, rowIds: done.added.map(row => row.id),
+          created: existing?.created || now, updated: now };
+        try {
+          await transact([
+            appLive(app.id, now),
+            metaWrite(app.id, meta, done.seq, bytes, purgeAt),
+            { Put: { TableName, Item: marshall({ id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } },
+            { Put: { TableName, Item: marshall({ id: name, ...conn, rowIds: JSON.stringify(conn.rowIds),
+              purgeAt: Math.ceil(app.deadline / 1000) }) } },
+            { Update: { TableName, Key: key(guestIndexKey(app.id)), UpdateExpression: 'ADD ks :k SET purgeAt = :p',
+              ExpressionAttributeValues: { ':k': { SS: [name] }, ':p': { N: String(purgeAt) } } } },
+          ]);
+        } catch (error) {
+          await batchWrite(done.added.map(row => ({ DeleteRequest: { Key: key(tableRowKey(app.id, table, row.id)) } })))
+            .catch(() => {});
+          if (cancelled(error) && reason(error, 0)) throw live.fail(410, 'This app has closed.');
+          if (cancelled(error) && (error.CancellationReasons || []).some(r => r?.Code === 'ConditionalCheckFailed')) continue;
+          throw error;
+        }
+        const gone = (existing?.rowIds || []).map(id => ({ DeleteRequest: { Key: key(tableRowKey(app.id, table, id)) } }));
+        await batchWrite(gone).catch(() => {});
+        return conn;
+      }
+      throw live.fail(409, 'The app changed. Try again.');
+    },
+    async guestDrop(app, schema, email, cid, now) {
+      const conn = (await this.guestList(app.id, email)).find(c => c.cid === cid);
+      if (!conn) return null;
+      const name = guestConnKey(app.id, email, conn.source);
+      const table = conn.table;
+      const purgeAt = app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400;
+      const own = table && schema.tables[table] && !schema.tables[table].object;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const items = [
+          { Delete: { TableName, Key: key(name) } },
+          { Update: { TableName, Key: key(guestIndexKey(app.id)), UpdateExpression: 'DELETE ks :k',
+            ExpressionAttributeValues: { ':k': { SS: [name] } } } },
+        ];
+        if (own) {
+          const meta = await tableMeta(app.id);
+          const rows = await loadTableRows(app, schema);
+          const drop = new Set(conn.rowIds);
+          rows[table] = (rows[table] || []).filter(row => !drop.has(row.id));
+          const ids = {};
+          for (const row of rows[table]) ids[row.id] = row.seq;
+          items.push(metaWrite(app.id, meta, meta.seq, guestdata.bytesOf(rows), purgeAt),
+            { Put: { TableName, Item: marshall({ id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } });
+        }
+        try {
+          await transact(items);
+        } catch (error) {
+          if (cancelled(error) && (error.CancellationReasons || []).some(r => r?.Code === 'ConditionalCheckFailed')) continue;
+          throw error;
+        }
+        if (own) {
+          await batchWrite(conn.rowIds.map(id => ({ DeleteRequest: { Key: key(tableRowKey(app.id, table, id)) } })))
+            .catch(() => {});
+        }
+        return conn;
+      }
+      throw live.fail(409, 'The app changed. Try again.');
+    },
+    async guestEvent(appId, event) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const item = await get(guestEventsKey(appId));
+        const v = item ? Number(item.v?.N) || 0 : 0;
+        let list = [];
+        try { list = JSON.parse(item?.list?.S || '[]'); } catch { list = []; }
+        list = list.concat([event]).slice(-200);
+        try {
+          await client.send(new PutItemCommand({ TableName,
+            Item: marshall({ id: guestEventsKey(appId), list: JSON.stringify(list), v: v + 1,
+              purgeAt: Math.ceil(Date.now() / 1000) + 60 * 86400 }),
+            ConditionExpression: v ? '#v = :v' : 'attribute_not_exists(id)',
+            ...(v ? { ExpressionAttributeNames: { '#v': 'v' }, ExpressionAttributeValues: marshall({ ':v': v }) } : {}) }));
+          return;
+        } catch (error) {
+          if (!conditional(error)) return;
+        }
+      }
+    },
+    async guestEvents(appId) {
+      const item = await get(guestEventsKey(appId));
+      try { return JSON.parse(item?.list?.S || '[]').reverse(); } catch { return []; }
+    },
+    async guestPurge(appId) {
+      const index = await get(guestIndexKey(appId));
+      const names = index?.ks?.SS || [];
+      await batchWrite(names.concat([guestIndexKey(appId)]).map(name => ({ DeleteRequest: { Key: key(name) } })));
     },
     async tableList(app, schema, table, now, viewer) {
       await this.liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
