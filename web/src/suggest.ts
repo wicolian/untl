@@ -41,7 +41,12 @@ const bound = (o: Obj) => ({
 export function suggestApps(objects: Obj[]): Suggestion[] {
   const out: Suggestion[] = [];
   const has = (s: StarterId) => out.some((x) => x.starter === s);
-  const withFields = objects.filter((o) => o.fields.length > 0);
+  // Suggestions read connected lists and shared map objects. App tables count
+  // only when there are none, so an app opened from a suggestion does not
+  // become the next suggestion's data.
+  const typed = objects.filter((o) => o.fields.length > 0);
+  const shared = typed.filter((o) => o.kind !== "table");
+  const withFields = shared.length ? shared : typed;
 
   // People and an event-like object: a portal where people submit and judges score.
   const people = withFields.find(

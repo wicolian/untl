@@ -19,7 +19,7 @@ A starter is a complete app file: a page, typed tables and server functions. Ope
 
 **Sales POC.** A records table, a bar chart and notes per record. The chart sums the first number column by the first text column, or counts records when there is no number column. Anyone with the link can add a record or a note. Opened without an object, it uses a sample Accounts shape (account, stage, amount, close date) and the owner can load five sample accounts.
 
-**Admin console.** A records table where each change is a two-step action: choose the field, the new value and a reason, then review the before and after and choose **Confirm change**. Every change and every added record is written to an audit log with the time, the field, the old and new value and the reason. Changes and new records are owner-only server functions. Opened without an object, it uses a sample Customers shape (name, email, plan, status).
+**Admin console.** A records table where each change is a two-step action: choose the field, the new value and a reason, then review the before and after and choose **Confirm change**. Every change and every added record is written to an audit log with the time, the field, the old and new value and the reason. Server functions have no clock, so the time is the one the page sends; the function checks its format. Changes and new records are owner-only server functions. Opened without an object, it uses a sample Customers shape (name, email, plan, status).
 
 ### Shaped on your data
 
@@ -29,7 +29,7 @@ The draft gets the columns, not the rows. Attach the same connected list to the 
 
 ## Suggested from your map
 
-The Business map shows a "Suggested from your map" strip. The rules are fixed and run in the browser: the same map always gives the same suggestions, and no model is called. At most one suggestion per starter.
+The Business map shows a "Suggested from your map" strip. The rules are fixed and run in the browser: the same map always gives the same suggestions, and no model is called. At most one suggestion per starter. The rules read connected lists and shared map objects; app tables count only when there are none, so an app opened from a suggestion does not become the next suggestion.
 
 | Rule | Suggests |
 | --- | --- |

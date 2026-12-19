@@ -33,7 +33,7 @@ The three starters are real apps with typed tables and server functions. Opening
 
 ## Suggested apps
 
-The Business map shows a "Suggested from your map" strip. The rules are fixed and run in the browser (`web/src/suggest.ts`); the same map always gives the same suggestions, and no model is called.
+The Business map shows a "Suggested from your map" strip. The rules are fixed and run in the browser (`web/src/suggest.ts`); the same map always gives the same suggestions, and no model is called. They read connected lists and shared map objects; app tables count only when there are none.
 
 | Rule | Suggests | Shaped on |
 | --- | --- | --- |

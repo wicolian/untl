@@ -35,7 +35,10 @@ test("the sample map suggests a Sales POC on Orders and an Admin console, the sa
   );
   assert.deepEqual(suggestApps([customers, orders]), first);
   // People plus submissions adds the portal; an empty map suggests nothing.
-  const subs = { id: "t/s", name: "Submissions", kind: "table", fields: [{ name: "title", type: "text" }] };
+  const subs = { id: "list/s", name: "Submissions", kind: "list", fields: [{ name: "title", type: "text" }] };
   assert.equal(suggestApps([customers, orders, subs])[0].starter, "hackathon");
+  // An app table opened from a suggestion does not replace the connected list it came from.
+  const records = { id: "t/r", name: "records", kind: "table", fields: [{ name: "status", type: "text" }] };
+  assert.equal(suggestApps([records, customers, orders]).at(-1)?.object?.name, "Customers");
   assert.deepEqual(suggestApps([]), []);
 });

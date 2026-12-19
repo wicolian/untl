@@ -208,7 +208,9 @@ fn coerce(cols: &Cols) -> String {
       else row[c.name] = String(v).trim().slice(0, 500);
     }}
     return row;
-  }};",
+  }};
+  // The sandbox has no clock, so the page sends the time of the change.
+  const when = (v) => {{ const t = String(v || ''); if (!/^\\d{{4}}-\\d{{2}}-\\d{{2}}T\\d{{2}}:\\d{{2}}/.test(t)) throw new Error('The change needs its time.'); return t.slice(0, 30); }};",
         cols.config()
     )
 }
@@ -343,7 +345,7 @@ fn admin_console(label: &str, cols: &Cols) -> String {
   const after = field in next ? next[field] : null;
   if (String(r[field] ?? '') === String(after ?? '')) throw new Error('The new value is the same as the old one.');
   db.update('records', r.id, {{[field]: after}});
-  db.insert('audit', {{action: 'edit', record: String(r['{first}'] ?? r.id), field, before: String(r[field] ?? ''), after: String(after ?? ''), reason, at: new Date().toISOString()}});
+  db.insert('audit', {{action: 'edit', record: String(r['{first}'] ?? r.id), field, before: String(r[field] ?? ''), after: String(after ?? ''), reason, at: when(input.at)}});
   return {{changed: true}};
 }}")},
         "add_record": {"ownerOnly": true, "code": format!("function (input, db) {{
@@ -352,7 +354,7 @@ fn admin_console(label: &str, cols: &Cols) -> String {
   if (!row['{first}']) throw new Error('Write the {first}.');
   const reason = String(input.reason || '').trim().slice(0, 300) || 'New record';
   const made = db.insert('records', row);
-  db.insert('audit', {{action: 'add', record: String(row['{first}']), field: '', before: '', after: '', reason, at: new Date().toISOString()}});
+  db.insert('audit', {{action: 'add', record: String(row['{first}']), field: '', before: '', after: '', reason, at: when(input.at)}});
   return made;
 }}")},
     });
@@ -607,13 +609,13 @@ const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, r
       : '<p class="muted">No changes yet. Each change made here is listed with its reason.</p>');
     root.innerHTML = html;
     const s = root.querySelector('#sample'); if (s) s.onclick = () => call('load_sample', {}, 'Four sample customers loaded.');
-    const cp = root.querySelector('#copy'); if (cp) cp.onclick = async () => { cp.disabled = true; cp.textContent = 'Copying…'; try { const n = await copyList('add_record', {reason: 'Copied from the ' + cfg.label + ' list'}); note = n + ' rows copied.'; await load(); } catch (e) { draw(e.message); } };
+    const cp = root.querySelector('#copy'); if (cp) cp.onclick = async () => { cp.disabled = true; cp.textContent = 'Copying…'; try { const n = await copyList('add_record', {reason: 'Copied from the ' + cfg.label + ' list', at: new Date().toISOString()}); note = n + ' rows copied.'; await load(); } catch (e) { draw(e.message); } };
     root.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => { editing = b.dataset.edit; review = null; draw(''); }; });
     const ed = root.querySelector('#edit'); if (ed) ed.onsubmit = (e) => { e.preventDefault(); review = form(e.target); draw(''); };
     const c = root.querySelector('#cancel'); if (c) c.onclick = () => { editing = null; draw(''); };
     const bk = root.querySelector('#back'); if (bk) bk.onclick = () => { review = null; draw(''); };
-    const ok = root.querySelector('#confirm'); if (ok) ok.onclick = () => call('edit_record', {id: editing, ...review}, 'Change saved and added to the audit log.');
-    root.querySelector('#add').onsubmit = (e) => { e.preventDefault(); call('add_record', form(e.target), 'Record added and logged.'); };
+    const ok = root.querySelector('#confirm'); if (ok) ok.onclick = () => call('edit_record', {id: editing, ...review, at: new Date().toISOString()}, 'Change saved and added to the audit log.');
+    root.querySelector('#add').onsubmit = (e) => { e.preventDefault(); call('add_record', {...form(e.target), at: new Date().toISOString()}, 'Record added and logged.'); };
   }
   load();"#;
 
