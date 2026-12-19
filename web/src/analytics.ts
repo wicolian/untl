@@ -10,9 +10,9 @@
 type Props = Record<string, string | number | boolean>;
 type Client = { capture: (event: string, props?: Props) => void };
 
-const key = import.meta.env.VITE_POSTHOG_KEY as string | undefined;
+const key = import.meta.env?.VITE_POSTHOG_KEY as string | undefined;
 const host =
-  (import.meta.env.VITE_POSTHOG_HOST as string | undefined) || "https://us.i.posthog.com";
+  (import.meta.env?.VITE_POSTHOG_HOST as string | undefined) || "https://us.i.posthog.com";
 
 let client: Promise<Client | null> | null = null;
 
@@ -24,7 +24,8 @@ export function cleanUrl(href: string): string {
       .split("/")
       .map((part) => (/^[a-f0-9]{16,}$/i.test(part) || part.length > 40 ? ":id" : part))
       .join("/");
-    const page = u.hash.slice(1).split("/")[0];
+    const first = u.hash.slice(1).split("/")[0];
+    const page = /^[a-z-]{1,24}$/.test(first) ? first : first ? ":id" : "";
     return u.origin + path + (page ? "#" + page : "");
   } catch {
     return "";
@@ -46,13 +47,29 @@ function load(): Promise<Client | null> {
         disable_external_dependency_loading: true,
         mask_all_text: true,
         mask_all_element_attributes: true,
+        save_referrer: false,
+        persistence: "memory",
+        // Scrub every address- or path-bearing property, wherever PostHog
+        // puts it (event, $set, $set_once, session entry properties).
         before_send: (event) => {
           if (!event) return null;
-          const p = event.properties ?? {};
-          for (const name of ["$current_url", "$referrer", "$initial_referrer"]) {
-            if (typeof p[name] === "string") p[name] = cleanUrl(p[name]);
-          }
-          delete p.$pathname;
+          const scrub = (o: unknown) => {
+            if (!o || typeof o !== "object") return;
+            const r = o as Record<string, unknown>;
+            for (const k of Object.keys(r)) {
+              const v = r[k];
+              if (typeof v !== "string") continue;
+              if (/url|referr|host/i.test(k)) r[k] = cleanUrl(v);
+              else if (/pathname|search|hash/i.test(k)) delete r[k];
+            }
+          };
+          const e = event as unknown as Record<string, unknown>;
+          scrub(e.properties);
+          scrub(e.$set);
+          scrub(e.$set_once);
+          const p = e.properties as Record<string, unknown> | undefined;
+          scrub(p?.$set);
+          scrub(p?.$set_once);
           return event;
         },
       });
