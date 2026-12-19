@@ -729,7 +729,7 @@ fn store_row(
     let delta = text.len() as i64 - old.as_ref().map_or(0, |(_, d)| d.len() as i64);
     let (_, bytes) = meta(conn, app)?;
     if bytes + delta > MAX_APP_BYTES {
-        return Err(full(place, "This app has reached its 3 MB row limit.", "The map store has reached its 3 MB row limit."));
+        return Err(full(place, "This app has reached its 3 MB row limit.", "Shared objects have reached their 3 MB row limit."));
     }
     match old {
         Some((seq, _)) => {
@@ -933,7 +933,7 @@ pub fn db_insert(
         |r| r.get(0),
     )?;
     if count >= MAX_ROWS {
-        return Err(full(&place, "This app has reached its 2,000 row limit.", "The map store has reached its 2,000 row limit."));
+        return Err(full(&place, "This app has reached its 2,000 row limit.", "Shared objects have reached their 2,000 row limit."));
     }
     let text = serde_json::to_string(&Value::Object(data.clone()))?;
     if text.len() > MAX_ROW_BYTES {
@@ -943,7 +943,7 @@ pub fn db_insert(
         ));
     }
     if bytes + text.len() as i64 > MAX_APP_BYTES {
-        return Err(full(&place, "This app has reached its 3 MB row limit.", "The map store has reached its 3 MB row limit."));
+        return Err(full(&place, "This app has reached its 3 MB row limit.", "Shared objects have reached their 3 MB row limit."));
     }
     unique_problem(conn, scope, &place, table, None, &data)?;
     ref_problem(conn, scope, schema, table, &data)?;

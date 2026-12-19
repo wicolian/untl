@@ -110,7 +110,7 @@ impl Scope {
         };
         let owner = self.owner.filter(|_| self.enabled).ok_or_else(|| {
             Error::forbidden(
-                "This app uses a shared map object, but the map store is off for this workspace.",
+                "This app uses a shared map object, but shared objects are off for this workspace.",
             )
         })?;
         let mode = match self.bound.get(&table.name) {
@@ -262,7 +262,7 @@ pub fn refuse_hosted(tables: &Value) -> Outcome<()> {
 pub fn ready(conn: &Connection, owner: i64, tables: &Value) -> Outcome<()> {
     if uses_objects(tables) && !enabled(conn, owner)? {
         return Err(Error::bad(
-            "Turn on the shared map store on the Business map before launching an app that uses a map object.",
+            "Turn on shared objects on the Business map before launching an app that uses a map object.",
         ));
     }
     Ok(())

@@ -1240,3 +1240,93 @@ button.bm-chipnode:hover {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+
+/* shared map store: the workspace switch, shared object cards, app access */
+.bm-store {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 10px;
+  max-width: 760px;
+  color: var(--quiet);
+  font-size: 12.5px;
+}
+.bm-store > svg {
+  flex-shrink: 0;
+  color: var(--quiet);
+}
+.bm-store.on > svg {
+  color: var(--bm-obj);
+}
+.bm-store > span {
+  flex: 1 1 320px;
+}
+.bm-store-error {
+  flex-basis: 100%;
+  color: var(--danger);
+}
+.bm-store-note {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--well);
+  color: var(--body);
+  font-size: 13px;
+}
+.mg-object.shared {
+  border-color: color-mix(in srgb, var(--bm-obj) 45%, var(--line));
+}
+.bm-tile.shared {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bm-obj) 35%, transparent);
+}
+.bm-uses li {
+  flex-wrap: wrap;
+}
+.bm-uses li > span:not(.bm-badge) {
+  flex: 1 1 140px;
+}
+.bm-seg {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+}
+.bm-seg button {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--quiet);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.bm-seg button:hover:not(:disabled) {
+  color: var(--body);
+}
+.bm-seg button.on {
+  background: var(--panel);
+  color: var(--body);
+  font-weight: 550;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.bm-seg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bm-seg button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+.bm-empty .bm-store {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.bm-empty .bm-store button {
+  margin-top: 0;
+}
