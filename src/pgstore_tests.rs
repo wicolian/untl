@@ -302,3 +302,38 @@ async fn large_transactions_and_shrinking_files_replicate() {
         .unwrap();
     assert_eq!((n, check.as_str()), (10, "ok"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_that_missed_another_write_is_refused_and_leaves_nothing() {
+    let Some(url) = url() else { return };
+    let (schema, dir) = (schema(), dir());
+    let a = replica(&url, &schema, &dir, "a");
+    let b = replica(&url, &schema, &dir, "b");
+    add_owner(&a, "first@example.com").await;
+    // While A runs a request (it holds the cluster lock), the stored version
+    // moves on without the lock: what a server with a cut, unnoticed
+    // connection would see. A's write must not land on top of it.
+    let admin = connect(&url).await;
+    let slow = {
+        let a = a.clone();
+        tokio::spawn(async move {
+            a.transact(|c, _| {
+                std::thread::sleep(Duration::from_millis(400));
+                c.execute("INSERT INTO owners(email,name,hash) VALUES('lost@example.com','n','h')", [])?;
+                Ok(())
+            })
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    admin
+        .execute(&format!("UPDATE \"{schema}\".untl_meta SET version=version+1 WHERE id=1"), &[])
+        .await
+        .unwrap();
+    assert!(slow.await.unwrap().is_err(), "the fenced write fails");
+    // Neither server keeps the refused write; both still work.
+    assert_eq!(owners(&b).await, ["first@example.com"]);
+    assert_eq!(owners(&a).await, ["first@example.com"]);
+    add_owner(&a, "next@example.com").await;
+    assert_eq!(owners(&b).await, ["first@example.com", "next@example.com"]);
+}

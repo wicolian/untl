@@ -108,6 +108,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if remote && std::env::var_os("UNTL_TAILNET_LOGIN").is_some() {
         return Err("UNTL_TAILNET_LOGIN needs a loopback UNTL_ADDR behind Tailscale Serve; unset it when UNTL_ALLOW_REMOTE=1".into());
     }
+    if std::env::var("UNTL_DATABASE_URL").is_ok_and(|v| !v.trim().is_empty()) {
+        connectors::shared_key_ready()?;
+    }
     let database = db::Database::open(
         std::env::var_os("UNTL_DB")
             .map(Into::into)

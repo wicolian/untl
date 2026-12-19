@@ -40,6 +40,12 @@ database:
   schema: untl
   # Optional Secret with a CA bundle (key `ca.crt`) for a Postgres with a private CA.
   caSecret: ""
+  # Key that seals saved connection secrets; every replica needs the same one. Empty: the chart
+  # makes one Secret (<release>-connectors, kept on uninstall) and reuses it on upgrade.
+  # Moving from SQLite: put the contents of connectors.key from the old volume here.
+  connectorsKey:
+    existingSecret: ""
+    key: connectors-key
   # Size of each replica's local copy of the database (an emptyDir). At least the database size x 2.
   cacheSize: 4Gi
 

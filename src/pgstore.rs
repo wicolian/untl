@@ -60,6 +60,8 @@ struct Conf {
 pub struct Pg {
     conf: Conf,
     local: tokio::sync::Mutex<Local>,
+    /// Transactions of this server waiting for the local copy.
+    waiting: std::sync::atomic::AtomicUsize,
     leader: AtomicBool,
     leading: AtomicBool,
     /// Held while this process uses its cache file, so a later start can tell stale caches.
@@ -74,11 +76,18 @@ struct Local {
     version: i64,
     /// Salt and offset after the last WAL commit frame already sent to Postgres.
     wal: Option<(u32, u32, u64)>,
+    /// Since when this server's connection holds the cluster lock (a session
+    /// advisory lock). While it does, no other server writes, so the local
+    /// copy is current and a read needs no round trip.
+    held: Option<std::time::Instant>,
 }
+
+/// How long a busy server keeps the cluster lock before it lets another
+/// server have a turn. An idle server gives it back at once.
+const SLICE: Duration = Duration::from_millis(20);
 
 struct Remote {
     client: Client,
-    meta: Statement,
     changed: Statement,
     chunk: Statement,
     upsert: Statement,
@@ -181,7 +190,6 @@ impl Conf {
         let client = self.connect().await?;
         let (meta, pages) = (self.table("untl_meta"), self.table("untl_pages"));
         Ok(Remote {
-            meta: client.prepare(&format!("SELECT version, page_count, page_size FROM {meta} WHERE id=1")).await?,
             changed: client.prepare(&format!("SELECT pgno, data FROM {pages} WHERE version > $1")).await?,
             chunk: client
                 .prepare(&format!("SELECT pgno, data FROM {pages} WHERE pgno > $1 ORDER BY pgno LIMIT 512"))
@@ -192,10 +200,14 @@ impl Conf {
                      ON CONFLICT (pgno) DO UPDATE SET version=excluded.version, data=excluded.data"
                 ))
                 .await?,
+            // Division by zero when the stored version is not $1 - 1: the
+            // error aborts the transaction, so its pages are not kept either.
             bump: client
                 .prepare(&format!(
-                    "WITH gone AS (DELETE FROM {pages} WHERE pgno > $2)
-                     UPDATE {meta} SET version=$1, page_count=$2, page_size=$3, updated_at=now() WHERE id=1"
+                    "WITH gone AS (DELETE FROM {pages} WHERE pgno > $2::int8),
+                     up AS (UPDATE {meta} SET version=$1::int8, page_count=$2::int8, page_size=$3::int4, updated_at=now()
+                            WHERE id=1 AND version=$1::int8 - 1 RETURNING 1)
+                     SELECT 1 / (SELECT count(*)::int FROM up)"
                 ))
                 .await?,
             client,
@@ -204,12 +216,21 @@ impl Conf {
 }
 
 impl Remote {
-    async fn begin_locked(&self, key: i64) -> Result<(i64, i64, i64), Boxed> {
-        // Two statements: under READ COMMITTED the meta read takes its
-        // snapshot after the lock is granted, so it sees the last writer.
-        self.client.batch_execute(&format!("BEGIN; SELECT pg_advisory_xact_lock({key})")).await?;
-        let row = self.client.query_one(&self.meta, &[]).await?;
-        Ok((row.get(0), row.get(1), row.get::<_, i32>(2) as i64))
+    /// The cluster lock and the newest version in one round trip. Separate
+    /// statements: each takes its own snapshot, so the version is read after
+    /// the lock is granted and sees the last writer. `lock` is the statement
+    /// that takes the lock (none when this session already holds it).
+    async fn lock_and_read(&self, lock: &str, meta: &str) -> Result<(i64, i64, i64), Boxed> {
+        let sql = format!("{lock} SELECT version, page_count, page_size FROM {meta} WHERE id=1");
+        for message in self.client.simple_query(&sql).await? {
+            if let tokio_postgres::SimpleQueryMessage::Row(row) = message
+                && row.len() == 3
+            {
+                let num = |i: usize| -> Result<i64, Boxed> { Ok(row.get(i).ok_or("no value")?.parse::<i64>()?) };
+                return Ok((num(0)?, num(1)?, num(2)?));
+            }
+        }
+        Err("the storage version row is missing".into())
     }
     async fn all_pages(&self) -> Result<Vec<(i64, Vec<u8>)>, Boxed> {
         let mut out = Vec::new();
@@ -225,13 +246,39 @@ impl Remote {
             }
         }
     }
-    async fn push(&self, version: i64, cap: &Captured) -> Result<(), Boxed> {
-        for part in cap.pages.chunks(512) {
-            let pgnos: Vec<i64> = part.iter().map(|p| p.0).collect();
-            let data: Vec<&[u8]> = part.iter().map(|p| p.1.as_slice()).collect();
-            self.client.execute(&self.upsert, &[&pgnos, &data, &version]).await?;
+    /// Send the pages, the new version and `COMMIT` in one transaction. With
+    /// `begin` the transaction starts here. The last batch of pages, the
+    /// version and the commit go out together (one round trip). The version
+    /// update is fenced: it fails, and the whole transaction with it, unless
+    /// the stored version is still `version - 1`, so a server can never
+    /// overwrite pages it did not see.
+    async fn push_commit(&self, version: i64, cap: &Captured, begin: bool) -> Result<(), Boxed> {
+        let parts: Vec<_> = cap.pages.chunks(512).collect();
+        let args = |part: &[(i64, Vec<u8>)]| -> (Vec<i64>, Vec<Vec<u8>>) {
+            (part.iter().map(|p| p.0).collect(), part.iter().map(|p| p.1.clone()).collect())
+        };
+        let last = parts.len().saturating_sub(1);
+        if last > 0 {
+            if begin {
+                self.client.batch_execute("BEGIN").await?;
+            }
+            for part in &parts[..last] {
+                let (pgnos, data) = args(part);
+                self.client.execute(&self.upsert, &[&pgnos, &data, &version]).await?;
+            }
         }
-        self.client.execute(&self.bump, &[&version, &cap.count, &(cap.page_size as i32)]).await?;
+        let open = async {
+            if begin && last == 0 { self.client.batch_execute("BEGIN").await } else { Ok(()) }
+        };
+        let (pgnos, data) = args(parts.last().copied().unwrap_or(&[]));
+        let page_size = cap.page_size as i32;
+        let upsert = async {
+            if pgnos.is_empty() { Ok(0) } else { self.client.execute(&self.upsert, &[&pgnos, &data, &version]).await }
+        };
+        let bump_args: [&(dyn tokio_postgres::types::ToSql + Sync); 3] = [&version, &cap.count, &page_size];
+        let bump = self.client.execute(&self.bump, &bump_args);
+        let commit = self.client.batch_execute("COMMIT");
+        tokio::try_join!(open, upsert, bump, commit)?;
         Ok(())
     }
 }
@@ -371,15 +418,21 @@ fn file_pages(path: &Path) -> std::io::Result<Captured> {
 type Job<T> = Box<dyn FnOnce(&mut Connection) -> Outcome<T> + Send>;
 
 impl Local {
-    /// Connect if needed, begin, take the cluster lock and fetch the pages
-    /// other servers wrote. Changes nothing local, so a failure here can be
-    /// retried on a new connection.
+    /// Connect if needed, take the cluster lock unless this server holds it,
+    /// and fetch the pages other servers wrote. Changes nothing local, so a
+    /// failure here can be retried on a new connection.
     async fn prepare(&mut self, conf: &Conf) -> Result<Prepared, Boxed> {
         if self.remote.is_none() {
+            self.held = None;
             self.remote = Some(conf.remote().await?);
         }
         let remote = self.remote.as_ref().expect("connected");
-        let (version, count, page_size) = remote.begin_locked(conf.key).await?;
+        if self.held.is_some() && self.version > 0 {
+            return Ok(Prepared { version: self.version, count: 0, page_size: 0, stale: false, full: false, fetched: Vec::new() });
+        }
+        let lock = if self.held.is_some() { String::new() } else { format!("SELECT pg_advisory_lock({});", conf.key) };
+        let (version, count, page_size) = remote.lock_and_read(&lock, &conf.table("untl_meta")).await?;
+        self.held.get_or_insert_with(std::time::Instant::now);
         if version == 0 {
             return Err("Postgres storage is not initialised".into());
         }
@@ -394,6 +447,20 @@ impl Local {
             rows.into_iter().map(|r| (r.get(0), r.get(1))).collect()
         };
         Ok(Prepared { version, count, page_size, stale, full, fetched })
+    }
+
+    /// Give the cluster lock back. A failure drops the connection, which
+    /// gives it back too.
+    async fn release(&mut self, conf: &Conf) {
+        if self.held.take().is_none() {
+            return;
+        }
+        if let Some(remote) = &self.remote
+            && remote.client.simple_query(&format!("SELECT pg_advisory_unlock({})", conf.key)).await.is_ok()
+        {
+            return;
+        }
+        self.remote = None;
     }
 
     /// One step under the cluster lock. The outer `Err` is a storage failure;
@@ -428,12 +495,12 @@ impl Local {
         self.wal = wal;
         let next = match captured.filter(|c| !c.pages.is_empty()) {
             Some(cap) => {
-                remote.push(version + 1, &cap).await?;
+                remote.push_commit(version + 1, &cap, true).await?;
                 version + 1
             }
+            // A read: nothing to send.
             None => version,
         };
-        remote.client.batch_execute("COMMIT").await?;
         self.version = next;
         Ok(result)
     }
@@ -461,6 +528,7 @@ impl Local {
                 // Drop the connection: Postgres rolls the transaction back and
                 // frees the lock. The local copy loads again next time.
                 self.remote = None;
+                self.held = None;
                 self.version = -1;
                 Err(infra("transaction failed", e))
             }
@@ -502,6 +570,7 @@ impl Pg {
         Ok(Self {
             conf,
             local: tokio::sync::Mutex::new(local),
+            waiting: std::sync::atomic::AtomicUsize::new(0),
             leader: AtomicBool::new(false),
             leading: AtomicBool::new(false),
             _lock: lock,
@@ -515,12 +584,21 @@ impl Pg {
         // A spawned task finishes even when the caller goes away (a closed
         // HTTP request), so a local commit is always followed by its upload.
         let pg = self.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        pg.waiting.fetch_add(1, Ordering::SeqCst);
         tokio::spawn(async move {
             let mut local = pg.local.lock().await;
-            local.run(&pg.conf, Box::new(f)).await
-        })
-        .await
-        .map_err(|_| Error::internal())?
+            pg.waiting.fetch_sub(1, Ordering::SeqCst);
+            let result = local.run(&pg.conf, Box::new(f)).await;
+            let _ = tx.send(result);
+            // Keep the lock while more work waits here, for one slice at most;
+            // give it back when idle, after the caller already has its answer.
+            let busy = pg.waiting.load(Ordering::SeqCst) > 0;
+            if local.held.is_some_and(|since| !busy || since.elapsed() >= SLICE) {
+                local.release(&pg.conf).await;
+            }
+        });
+        rx.await.map_err(|_| Error::internal())?
     }
 
     pub fn is_leader(&self) -> bool {
@@ -554,6 +632,7 @@ impl Pg {
                             Ok(row) => {
                                 if row.get::<_, bool>(0) {
                                     pg.leader.store(true, Ordering::Relaxed);
+                                    eprintln!("Untl Postgres storage: this server now runs the background sweeps.");
                                 }
                                 true
                             }
@@ -561,7 +640,9 @@ impl Pg {
                         }
                     };
                     if !ok {
-                        pg.leader.store(false, Ordering::Relaxed);
+                        if pg.leader.swap(false, Ordering::Relaxed) {
+                            eprintln!("Untl Postgres storage: lost the leader lease; background sweeps stop here.");
+                        }
                         break;
                     }
                     tokio::time::sleep(Duration::from_secs(if pg.is_leader() { 1 } else { 3 })).await;
@@ -626,9 +707,11 @@ async fn bootstrap(conf: Conf, cache: PathBuf, seed: Option<PathBuf>, init: fn(&
         ))
         .await?;
     drop(client);
-    let mut local = Local { path: cache.clone(), conn: None, remote: Some(conf.remote().await?), version: -1, wal: None };
+    let mut local = Local { path: cache.clone(), conn: None, remote: Some(conf.remote().await?), version: -1, wal: None, held: None };
     let remote = local.remote.as_ref().expect("connected");
-    let (version, _, _) = remote.begin_locked(conf.key).await?;
+    let (version, _, _) = remote
+        .lock_and_read(&format!("BEGIN; SELECT pg_advisory_xact_lock({});", conf.key), &conf.table("untl_meta"))
+        .await?;
     if version == 0 {
         // The first server: upload a database.
         let path = cache.clone();
@@ -657,8 +740,7 @@ async fn bootstrap(conf: Conf, cache: PathBuf, seed: Option<PathBuf>, init: fn(&
             Ok(file_pages(&path)?)
         })
         .await??;
-        remote.push(1, &cap).await?;
-        remote.client.batch_execute("COMMIT").await?;
+        remote.push_commit(1, &cap, false).await?;
         local.version = 1;
         local.conn = Some(open_local(&cache)?);
     } else {
@@ -674,7 +756,8 @@ async fn bootstrap(conf: Conf, cache: PathBuf, seed: Option<PathBuf>, init: fn(&
         local.run(&conf, Box::new(move |conn: &mut Connection| init(conn))).await.map_err(|_| "could not create the app tables")?;
     }
     // The bootstrap connection belongs to this short-lived runtime; the
-    // server connects again on its own runtime.
+    // server connects again on its own runtime. Closing it frees the lock.
     local.remote = None;
+    local.held = None;
     Ok(local)
 }

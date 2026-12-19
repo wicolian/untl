@@ -1,6 +1,7 @@
 # Untl self-host with two servers and Postgres. See docs/self-host.md, "High availability".
 #
-#   cp deploy/docker/env.example .env        # set UNTL_LICENSE_PATH; add UNTL_PG_PASSWORD
+#   cp deploy/docker/env.example .env        # set UNTL_LICENSE_PATH; add UNTL_PG_PASSWORD and
+#                                            # UNTL_CONNECTORS_KEY (openssl rand -hex 32)
 #   docker compose -f deploy/docker/compose.ha.yaml --env-file .env up -d --build
 #   open http://localhost:4317
 #
@@ -30,6 +31,8 @@ x-server: &server
     # State lives in Postgres. /data holds only this server's cache copy.
     UNTL_DATABASE_URL: postgres://untl:${UNTL_PG_PASSWORD:?set UNTL_PG_PASSWORD in .env}@postgres:5432/untl?sslmode=disable
     UNTL_DATABASE_SCHEMA: untl
+    # Seals saved connection secrets; the same on both servers. Make one: openssl rand -hex 32
+    UNTL_CONNECTORS_KEY: ${UNTL_CONNECTORS_KEY:?set UNTL_CONNECTORS_KEY in .env (openssl rand -hex 32)}
   secrets: [untl-license]
   tmpfs:
     - /tmp:size=256m

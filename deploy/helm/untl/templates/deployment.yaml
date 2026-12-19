@@ -70,6 +70,11 @@ spec:
                   key: {{ .Values.database.key }}
             - name: UNTL_DATABASE_SCHEMA
               value: {{ .Values.database.schema | quote }}
+            - name: UNTL_CONNECTORS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.connectorsKey.existingSecret | default (printf "%s-connectors" (include "untl.fullname" .)) }}
+                  key: {{ .Values.database.connectorsKey.key }}
             {{- if .Values.database.caSecret }}
             - name: UNTL_DATABASE_CA_FILE
               value: /run/secrets/untl-db-ca/ca.crt

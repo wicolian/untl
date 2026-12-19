@@ -295,3 +295,18 @@ async fn a_map_record_shows_every_action_that_changed_it_across_apps() {
     let none = ok(&f.app, &other, &format!("/api/map/objects/customer/{record}/history"), Value::Null).await;
     assert_eq!(none["entries"], json!([]));
 }
+
+/// Writes the deal room app file for `scripts/loadtest-ha.mjs`:
+/// `cargo test write_loadtest_app_file -- --ignored`.
+#[test]
+#[ignore]
+fn write_loadtest_app_file() {
+    let actions = json!({
+        "add_note": {"label": "Add note", "who": "anyone", "writes": ["notes"],
+            "code": "function (input, db) { return db.insert('notes', {text: input.text}); }"},
+        // Updates one row, so a long run never reaches the row cap.
+        "touch": {"label": "Touch", "who": "anyone", "writes": ["notes"],
+            "code": "function (input, db) { return db.update('notes', input.id, {text: input.text}); }"}
+    });
+    std::fs::write("target/loadtest-app.txt", file(deal_tables(), actions)).unwrap();
+}
