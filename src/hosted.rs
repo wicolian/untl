@@ -16,6 +16,10 @@ struct Input {
     cookie: String,
     agent: Option<String>,
     body: String,
+    /// The member email the operator verified for a hosted shared workspace
+    /// (the session's own scope is that email's account). Never from a client.
+    #[serde(default)]
+    member: Option<String>,
 }
 // Only the scheduled, IAM-invoked operator can enter this mode. It has
 // no HTTP route and accepts no owner identity supplied by a client.
@@ -114,11 +118,14 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         req
     };
-    let req = req
+    let mut req = req
         .header("x-forwarded-proto", "https")
         .header(header::COOKIE, input.cookie)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(input.body.clone()))?;
+    if let Some(email) = input.member.filter(|e| !e.is_empty()) {
+        req.extensions_mut().insert(crate::members::HostedMember(email));
+    }
     let res = crate::api::router(db.clone(), "web/dist".into())
         .oneshot(req)
         .await?;
@@ -185,6 +192,16 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
             }).await.map_err(|_|"Could not index deadline")?;
         }
     }
+    // After a members change, the operator updates or drops member session
+    // mappings from this roster.
+    let roster = if status < 300
+        && input.method == "POST"
+        && (input.path.starts_with("/api/members/") || input.path.starts_with("/api/invites/"))
+    {
+        Some(db.transact(|conn, _| crate::members::hosted_roster(conn)).await.map_err(|_| "Could not index members")?)
+    } else {
+        None
+    };
     let archive = if status < 300 {
         crate::apps::retention::next(&db)
             .await
@@ -194,7 +211,7 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!(
         "{}",
-        json!({"archive":archive,"status":status,"cookie":cookie,"body":body,"grants":grants,"retirement":retirement,"html":html,"github":github})
+        json!({"archive":archive,"status":status,"cookie":cookie,"body":body,"grants":grants,"retirement":retirement,"html":html,"github":github,"roster":roster})
     );
     Ok(())
 }
