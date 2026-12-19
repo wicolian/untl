@@ -1539,6 +1539,7 @@ async fn guest_table(
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
     }
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(&db, &token, &format!("/tables/{table}"), None).await? {
         return Ok(Json(reply));
     }
@@ -1571,6 +1572,7 @@ async fn guest_fn(
     if extras.confirmed {
         forward["confirmed"] = json!(true);
     }
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(&db, &token, &format!("/fn/{name}"), Some(forward)).await? {
         crate::usage::by_key(&db, &token, crate::usage::Kind::Action, &name).await;
         return Ok(Json(reply));

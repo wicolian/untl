@@ -31,9 +31,24 @@ const ORIGIN: &str = "Sample company";
 /// A demo guest: the operator creates it on demo.untl.fyi with a reserved
 /// `.invalid` address that no person can own.
 pub fn wanted(host: &str, email: &str) -> bool {
-    email.ends_with("@demo.invalid")
-        && (host == "demo.untl.fyi"
-            || std::env::var("UNTL_WORKSPACE_SCOPE").is_ok_and(|s| s.starts_with("demo:")))
+    let scope = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
+    let hosted = std::env::var("UNTL_NEXUS_HOSTED").as_deref() == Ok("1");
+    wanted_in(scope.as_deref(), hosted, host, email)
+}
+
+/// The server decides, not the request: the operator gives each hosted
+/// workspace its scope (`demo:` only for demo.untl.fyi), so a request to an
+/// account sending `Host: demo.untl.fyi` gets nothing. Only a server the
+/// operator does not run (a self-host or a local Studio, no scope) still goes
+/// by the demo host name.
+fn wanted_in(scope: Option<&str>, hosted: bool, host: &str, email: &str) -> bool {
+    if !email.ends_with("@demo.invalid") {
+        return false;
+    }
+    match scope.filter(|s| !s.is_empty()) {
+        Some(scope) => scope.starts_with("demo:"),
+        None => !hosted && host == "demo.untl.fyi",
+    }
 }
 
 /// True when this owner's workspace holds the seeded sample apps.
@@ -955,6 +970,17 @@ mod story_tests {
         let set = res.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned());
         let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null), set)
+    }
+
+    /// The server's scope decides, never the Host header: an account server
+    /// that is sent `Host: demo.untl.fyi` gives no demo seed or story.
+    #[test]
+    fn an_account_server_ignores_a_demo_host_header() {
+        let guest = "a1b2c3@demo.invalid";
+        assert!(!super::wanted_in(Some("account:abc"), true, "demo.untl.fyi", guest));
+        assert!(!super::wanted_in(None, true, "demo.untl.fyi", guest));
+        assert!(super::wanted_in(Some("demo:abc"), true, "app.untl.fyi", guest));
+        assert!(!super::wanted_in(Some("demo:abc"), true, "demo.untl.fyi", "owner@example.test"));
     }
 
     async fn signup(app: &Router, host: &str, email: &str) -> String {

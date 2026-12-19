@@ -280,7 +280,43 @@ async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Laun
     publish(&db, user, input).await.map(Json)
 }
 
-pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Value> {
+pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> {
+    publish_with(db, user, input, None).await
+}
+
+/// The row rule a page names in its config ("defaultRule"), as a starter does,
+/// when its field is a text field of the app. A launch applies it, so a link
+/// viewer never reads every row of a starter's bound table.
+fn default_rule(html: &str, schema: &crate::tables::Schema) -> Option<crate::rows::Rule> {
+    let at = html.find("\"defaultRule\"")? + "\"defaultRule\"".len();
+    let rest = html[at..].trim_start().strip_prefix(':')?.trim_start();
+    if !rest.starts_with('{') {
+        return None;
+    }
+    let end = rest.find('}')?;
+    let value: Value = serde_json::from_str(&rest[..=end]).ok()?;
+    let field = value["field"].as_str()?;
+    // Only a table bound to a map object reads rows the owner did not put in
+    // this app; an app's own sample rows keep today's link answer.
+    let bound = schema
+        .tables
+        .iter()
+        .any(|t| t.object.is_some() && t.columns.iter().any(|c| c.name == field));
+    if value["kind"] != "match" || !bound {
+        return None;
+    }
+    crate::rows::parse_rule(&value, schema).ok().flatten()
+}
+
+/// Launch with a row rule chosen before launch (an import's review). Without
+/// one, the page's default rule applies. The rule is stored with the app and
+/// sent with a hosted deploy, so it holds from the first call.
+pub async fn publish_with(
+    db: &Database,
+    user: i64,
+    mut input: Launch,
+    rule: Option<crate::rows::Rule>,
+) -> Outcome<Value> {
     let mut canonical_file: Option<String> = None;
     let mut file_parts: Option<crate::appfile::Parts> = None;
     if let Some(raw) = input.file.clone()
@@ -323,6 +359,13 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     }
     let steps_value = crate::steps::steps_to_value(&parsed_steps);
     let remote = crate::cloud::origin().is_some();
+    let rule = rule.or_else(|| {
+        let schema = file_parts
+            .as_ref()
+            .and_then(|p| crate::tables::schema_from(&p.tables).ok())
+            .unwrap_or_default();
+        default_rule(&input.html, &schema)
+    });
     let parsed_assistant = crate::assist::parse_assistant(input.assistant.as_ref())?;
     let parsed_embed = crate::assist::parse_embed(input.embed.as_ref(), remote)?;
     if (parsed_assistant.is_some() || parsed_embed.is_some())
@@ -425,6 +468,26 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     {
         launch["brand"] = brand;
     }
+    // An app that chose sign-in never answers its share link on the runtime,
+    // and its row rule scopes rows there from the first call.
+    if remote && input.require_sign_in {
+        launch["requireSignIn"] = json!(true);
+    }
+    if remote && let Some(rule) = rule.clone() {
+        launch["rowRule"] = db
+            .transact(move |conn, _| {
+                let mut value = crate::rows::rule_json(&rule);
+                if let crate::rows::Rule::Match {
+                    by: crate::rows::By::Company,
+                    ..
+                } = &rule
+                {
+                    value["contacts"]["store"] = json!(crate::store::store_id(conn, user)?);
+                }
+                Ok(value)
+            })
+            .await?;
+    }
     let guest = if remote {
         Some(crate::cloud::deploy(launch.clone(), &input.server).await?)
     } else {
@@ -469,6 +532,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
       )?;
       if period!=retention::policy(conn,user)? {return Err(Error::conflict("Archive settings changed. Review the retention period before launching."))}
       retention::capture(conn,user,&id)?;
+      if let Some(rule)=&rule { crate::rows::store_rule(conn,user,&id,Some(rule),now)?; }
       crate::live::save_steps(conn,&id,&steps_value,ai_limit)?;
       if let Some(parts)=&file_parts { crate::hands::launch(conn,user,&id,&parts.feeds,&parts.actions)?; }
       if let Some(parts)=&file_parts { crate::store::sync(conn,user,&id,input.project.as_deref().filter(|p| !p.is_empty()),&parts.tables,now)?; }
@@ -536,6 +600,24 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
 /// import whose review chose sign-in stays private until published with it.
 pub fn sign_in_required(snapshot: &str) -> bool {
     serde_json::from_str::<Value>(snapshot).is_ok_and(|s| s["requireSignIn"] == true)
+}
+
+/// Refuse a share-link call for an app that chose sign-in before anything else,
+/// the hosted proxy included: the answer is the same as for a closed link.
+pub async fn link_open(db: &Database, key: &str) -> Outcome<()> {
+    let key = key.to_owned();
+    db.transact(move |conn, _| {
+        let snapshot: Option<String> = conn
+            .query_row("SELECT snapshot FROM custom_apps WHERE access=?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if snapshot.is_some_and(|s| sign_in_required(&s)) {
+            return Err(Error::gone());
+        }
+        Ok(())
+    })
+    .await
 }
 
 pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
@@ -939,6 +1021,7 @@ fn local_outcome(conn: &Connection, owner: i64, id: &str, snapshot: &Value) -> O
 }
 
 async fn open(State(db): State<Database>, Path(key): Path<String>) -> Reply {
+    link_open(&db, &key).await?;
     if let Some(reply) = crate::cloud::proxy(&db, &key, "", None).await? {
         crate::slack_front::on_guest_open(&db, &key).await;
         crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
@@ -955,6 +1038,7 @@ async fn action(
     Path(key): Path<String>,
     Json(body): Json<Value>,
 ) -> Reply {
+    link_open(&db, &key).await?;
     crate::cloud::proxy(&db, &key, "/action", Some(body))
         .await?
         .map(Json)
@@ -971,6 +1055,7 @@ async fn save(
     Path(key): Path<String>,
     Json(body): Json<Write>,
 ) -> Reply {
+    link_open(&db, &key).await?;
     if let Some(reply) = crate::cloud::proxy(
         &db,
         &key,
@@ -1037,6 +1122,7 @@ async fn owner_status(State(db): State<Database>, h: HeaderMap, Path(id): Path<S
     .await
 }
 async fn guest_status(State(db): State<Database>, Path(key): Path<String>) -> Reply {
+    link_open(&db, &key).await?;
     if let Some(reply) = crate::cloud::proxy(&db, &key, "/status?deadline=1", None).await? {
         return Ok(Json(reply));
     }

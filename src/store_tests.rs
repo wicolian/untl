@@ -1108,3 +1108,62 @@ async fn the_close_page_routes_save_a_template_count_rows_and_promote_a_spec() {
     assert_eq!(promoted["app"]["id"], id);
     assert!(promoted["spec"].as_str().unwrap().contains("Notes"), "{promoted}");
 }
+
+#[tokio::test]
+async fn a_link_viewer_of_a_bound_poc_dashboard_cannot_read_another_prospects_rows() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "seller").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    ok(
+        &f.app,
+        &owner,
+        "/api/datasets",
+        json!({
+            "name": "Product usage",
+            "provider": "csv",
+            "description": "Usage of every customer.",
+            "fields": ["id", "account", "account_domain", "events"],
+            "key": "id",
+            "rows": [
+                {"id": "U-1", "account": "Northwind", "account_domain": "northwind.example", "events": 420},
+                {"id": "U-2", "account": "Globex", "account_domain": "globex.example", "events": 300}
+            ]
+        }),
+    )
+    .await;
+    let opened = ok(
+        &f.app,
+        &owner,
+        "/api/templates/starter",
+        json!({"id": "poc-dashboard", "prospect": "Northwind", "object": {"name": "Product usage", "fields": [
+            {"name": "id", "type": "text"}, {"name": "account", "type": "text"},
+            {"name": "account_domain", "type": "text"}, {"name": "events", "type": "number"}
+        ]}}),
+    )
+    .await;
+    let project = opened["project"].as_str().or(opened["project"]["id"].as_str()).unwrap().to_owned();
+    let v1 = ok(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    let file = v1["version"]["file"].as_str().or(v1["file"].as_str()).unwrap().to_owned();
+    let launched = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({"title": opened["title"], "html": file, "file": file, "selection": [], "deadline": now() + 600_000, "project": project}),
+    )
+    .await;
+    grant(&f.app, &owner, &launched, "records", "read").await;
+    let id = launched["id"].as_str().unwrap().to_owned();
+    let token = launched["token"].as_str().unwrap().to_owned();
+    // The owner reads both customers' usage.
+    let mine = ok(&f.app, &owner, &format!("/api/apps/{id}/tables/records"), Value::Null).await;
+    assert_eq!(mine["rows"].as_array().map(Vec::len), Some(2), "{mine}");
+    // The starter's default rule is the app's rule from launch, so the link
+    // reads no customer's rows through the tables route, Globex's included.
+    let rule = ok(&f.app, &owner, &format!("/api/apps/{id}/rows"), Value::Null).await;
+    assert_eq!(rule["rule"], json!({"kind": "match", "field": "account_domain", "by": "domain"}), "{rule}");
+    let seen = ok(&f.app, "", &format!("/api/share/{token}/tables/records"), Value::Null).await;
+    assert!(
+        !seen["rows"].as_array().unwrap().iter().any(|r| r["account"] == "Globex"),
+        "a link viewer read another prospect's rows: {seen}"
+    );
+}

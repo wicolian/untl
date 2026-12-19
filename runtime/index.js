@@ -53,6 +53,12 @@ function active(app, grant, now) {
   check(app && app.grant === grant && app.closedAt === null && app.deadline > now,
     410, 'This app has closed.');
 }
+// An app that chose sign-in (an import whose review picked it) never answers an
+// anonymous share-link call: only its own-domain sign-in opens it. Same answer
+// as a closed link, so the link tells a guest nothing more.
+function linkOpen(app) {
+  check(!app.requireSignIn, 410, 'This app has closed.');
+}
 function json(statusCode, value, cookie) {
   return { statusCode, headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
     ...(cookie ? { cookies: [cookie] } : {}), body: JSON.stringify(value) };
@@ -169,6 +175,17 @@ function deployment(app, now) {
     demo = app.demo === true;
   }
   if (bindings && Object.keys(bindings.tables).length) check(!!workspace, 400, tablesLib.NO_WORKSPACE);
+  // Sign-in and the row rule come with the deploy, so a link guest is refused
+  // and rows are scoped from the first call.
+  check(app.requireSignIn === undefined || app.requireSignIn === true, 400, 'Invalid sign-in setting.');
+  let rowRule;
+  if (app.rowRule !== undefined && app.rowRule !== null) {
+    check(object(app.rowRule), 400, 'Invalid rule.');
+    const parsed = tablesLib.parseRule(app.rowRule);
+    check(parsed && parsed.kind !== 'broken', 400, 'Invalid rule.');
+    rowRule = JSON.stringify(app.rowRule);
+    check(rowRule.length <= 60000, 413, 'The rule is too large.');
+  }
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
@@ -177,6 +194,8 @@ function deployment(app, now) {
     ...(workspace !== undefined ? { workspace, demo } : {}),
     ...(assistant ? { assistant } : {}), ...(embed ? { embed } : {}),
     ...(app.voice === true ? { voice: true } : {}),
+    ...(app.requireSignIn === true ? { requireSignIn: true } : {}),
+    ...(rowRule ? { rowRule } : {}),
     ...(bindings && Object.keys(bindings.tables).length ? { bindings: JSON.stringify(bindings) } : {}) };
 }
 
@@ -728,6 +747,7 @@ async function shareViewer(app, event, now) {
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       const mark = randomBytes(16).toString('hex');
       const begun = await store.liveStepBegin(app, event.step, event.id ?? null, clock(), mark);
       // A step with read tools gets the record and the owner's private settings.
@@ -960,6 +980,7 @@ async function shareViewer(app, event, now) {
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       return store.liveAssistBegin(app, question, turns, clock());
     }
     if (event.op === 'assist-end') {
@@ -972,6 +993,7 @@ async function shareViewer(app, event, now) {
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       return { appId: app.id, workspace: app.workspace || null, demo: app.demo === true };
     }
     if (event.op === 'deploy') {
@@ -1292,6 +1314,7 @@ async function shareViewer(app, event, now) {
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
       const viewer = await shareViewer(app, event, clock());
@@ -1314,6 +1337,7 @@ async function shareViewer(app, event, now) {
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       if (method === 'GET') {
         const known = live.parseKnown(new URLSearchParams(event.rawQueryString || '').get('known') || '');
         const head = await store.liveHead(id) || live.emptyHead();
@@ -1357,6 +1381,7 @@ async function shareViewer(app, event, now) {
     const id = await store.resolve(grant);
     const app = id && await store.read(id);
     active(app, grant, clock());
+    linkOpen(app);
     if (page) {
       const brand = JSON.parse(app.snapshot).brand;
       // A branded page is rewritten, so it is served uncompressed.

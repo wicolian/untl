@@ -393,6 +393,8 @@ function dynamo(TableName) {
         ...(app.assistant ? { assistant: app.assistant } : {}),
         ...(app.embed ? { embed: app.embed } : {}),
         ...(app.voice ? { voice: true } : {}),
+        ...(app.requireSignIn ? { requireSignIn: true } : {}),
+        ...(app.rowRule ? { rowRule: app.rowRule } : {}),
         ...(app.bindings ? { bindings: app.bindings } : {}),
       });
       const code = marshall({ id: pageKey(app), code: app.snapshot, purgeAt });

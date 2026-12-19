@@ -474,6 +474,7 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         _ => Value::Null,
     };
     let local = !hosted_runtime();
+    let chosen = plan.clone();
     let (method, key, wanted) = (change.method.clone(), id.clone(), host.clone());
     let confirmed = change.confirm_exposure;
     // Owner, app and limits first. Nothing is created when any check fails.
@@ -502,6 +503,7 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         // every row of a sensitive shared object, unless the owner confirms.
         if matches!(method.as_str(), "attach" | "signin") {
             crate::rows::require_publishable(conn, &key, confirmed)?;
+            crate::import::sign_in_within(conn, user, &key, &chosen)?;
         }
         if method == "detach" {
             // Detach again is allowed, so a removal that AWS left half done
