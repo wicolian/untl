@@ -284,6 +284,15 @@ pub fn parse_tables(value: Option<&Value>) -> Outcome<Value> {
         }
         parsed.push((name.clone(), columns, indexes, refs, object, read_only));
     }
+    // One table per map object in an app, as the runtime requires.
+    for (i, (name, _, _, _, object, _)) in parsed.iter().enumerate() {
+        let Some(object) = object else { continue };
+        if let Some((first, ..)) = parsed[..i].iter().find(|p| p.4.as_ref() == Some(object)) {
+            return Err(bad(format!(
+                "Tables \"{first}\" and \"{name}\" both use the map object \"{object}\". Use one table for it."
+            )));
+        }
+    }
     for (name, _, _, refs, _, _) in &parsed {
         for (_, target) in refs {
             if !names.iter().any(|n| n == target) {
@@ -650,9 +659,25 @@ fn unique_problem(
     data: &Map<String, Value>,
 ) -> Outcome<()> {
     let shared = scope.unique_fields(place);
+    // On a shared object an update checks only the fields it changes: records that
+    // shared a value before the field became unique can still be edited.
+    let before: Option<Map<String, Value>> = match row_id {
+        Some(id) if place.shared() => conn
+            .query_row(
+                "SELECT data FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
+                params![place.key, place.tbl, id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|t| serde_json::from_str(&t).ok()),
+        _ => None,
+    };
     for col in table.columns.iter().filter(|c| c.unique || shared.contains(&c.name)) {
         let Some(value) = data.get(&col.name) else { continue };
         if value.is_null() {
+            continue;
+        }
+        if before.as_ref().is_some_and(|b| b.get(&col.name) == Some(value)) {
             continue;
         }
         for (id, _, existing) in rows_of(conn, place)? {

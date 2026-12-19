@@ -317,9 +317,6 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
             "The assistant and embed sites are only available for link apps.",
         ));
     }
-    if remote && let Some(parts) = &file_parts {
-        crate::store::refuse_hosted(&parts.tables)?;
-    }
     if let Some(parts) = &file_parts
         && crate::store::uses_objects(&parts.tables)
     {
@@ -385,6 +382,18 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
         .as_str()
         .ok_or_else(Error::internal)?
         .to_owned();
+    // A hosted app that uses map objects gets its bindings with the deploy; a new
+    // app's bindings start with no access until the owner grants it on the map.
+    let mut sent_bindings = None;
+    if remote && let Some(parts) = &file_parts {
+        let tables = parts.tables.clone();
+        sent_bindings = db
+            .transact(move |conn, _| crate::store::hosted_plan(conn, user, None, &tables))
+            .await?;
+        if let Some(bindings) = &sent_bindings {
+            launch["bindings"] = bindings.clone();
+        }
+    }
     let guest = if remote {
         Some(crate::cloud::deploy(launch.clone(), &input.server).await?)
     } else {
@@ -476,6 +485,18 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     }
     if saved.is_ok() && remote && crate::hands::push(db, &ident).await.is_err() {
         eprintln!("App tool settings will be sent on the next change.");
+    }
+    if saved.is_ok() && remote && sent_bindings.is_some() {
+        let app = ident.clone();
+        let stored = db.transact(move |conn, _| crate::store::bindings_of(conn, &app)).await?;
+        if stored != sent_bindings
+            && crate::cloud::owner_call(json!({"op": "bindings", "id": ident, "bindings": stored
+                .unwrap_or(json!({"on": false, "tables": {}}))}))
+            .await
+            .is_err()
+        {
+            eprintln!("Map object access will be sent on the next change.");
+        }
     }
     saved
 }

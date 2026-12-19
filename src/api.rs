@@ -77,6 +77,12 @@ impl Error {
     pub(crate) fn forbidden(message: &'static str) -> Self {
         Self::new(StatusCode::FORBIDDEN, message, None)
     }
+    pub(crate) fn forbidden_text(message: String) -> Self {
+        Self(StatusCode::FORBIDDEN, std::borrow::Cow::Owned(message), None)
+    }
+    pub(crate) fn conflict_text(message: String) -> Self {
+        Self(StatusCode::CONFLICT, std::borrow::Cow::Owned(message), None)
+    }
     pub fn internal() -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR,
             "Could not complete this request.",

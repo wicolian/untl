@@ -113,6 +113,52 @@ async fn launch(app: &Router, owner: &str, file: &str) -> (u16, Value) {
     (code, out)
 }
 
+/// The owner sets what an app's bound table may do. Every launched app has
+/// guests, so a new binding starts with no access until this runs.
+async fn grant(app: &Router, owner: &str, id: &Value, table: &str, mode: &str) {
+    ok(
+        app,
+        owner,
+        "/api/map/bindings",
+        json!({"app": id["id"], "table": table, "mode": mode}),
+    )
+    .await;
+}
+
+/// Add a version to a project and release it to the app.
+async fn release(app: &Router, owner: &str, project: &str, id: &str, file: &str) -> (u16, Value) {
+    let added = ok(
+        app,
+        owner,
+        &format!("/api/projects/{project}/versions"),
+        json!({"file": file, "message": "Change"}),
+    )
+    .await;
+    let n = added["version"]["n"].as_i64().unwrap();
+    let (code, out, _) = call(
+        app,
+        owner,
+        &format!("/api/apps/{id}/release"),
+        json!({"project": project, "version": n}),
+    )
+    .await;
+    (code, out)
+}
+
+/// Launch a file as a project's app; returns (project, app id).
+async fn launch_project(app: &Router, owner: &str, file: &str) -> (String, String) {
+    let created = ok(app, owner, "/api/projects", json!({"file": file})).await;
+    let project = created["project"]["id"].as_str().unwrap().to_owned();
+    let a = ok(
+        app,
+        owner,
+        "/api/apps",
+        json!({"title": "App", "html": file, "file": file, "selection": [], "deadline": now() + 600_000, "project": project}),
+    )
+    .await;
+    (project, a["id"].as_str().unwrap().to_owned())
+}
+
 fn customers(access: Option<&str>, columns: Value) -> Value {
     let mut table = json!({"object": "customer", "columns": columns});
     if let Some(access) = access {
@@ -144,6 +190,8 @@ async fn two_apps_bound_to_one_object_share_rows_that_outlive_both() {
     assert_eq!(code, 200, "{a}");
     let (code, b) = launch(&f.app, &owner, &refunds).await;
     assert_eq!(code, 200, "{b}");
+    grant(&f.app, &owner, &a, "customer", "write").await;
+    grant(&f.app, &owner, &b, "clients", "write").await;
     let (a_id, b_id) = (
         a["id"].as_str().unwrap().to_owned(),
         b["id"].as_str().unwrap().to_owned(),
@@ -217,6 +265,7 @@ async fn two_apps_bound_to_one_object_share_rows_that_outlive_both() {
     );
     let (code, c) = launch(&f.app, &owner, &later).await;
     assert_eq!(code, 200, "{c}");
+    grant(&f.app, &owner, &c, "customer", "read").await;
     let rows = ok(
         &f.app,
         &owner,
@@ -275,6 +324,8 @@ async fn the_owner_grants_and_revokes_and_other_workspaces_never_see_the_rows() 
         "customer",
     );
     let (_, b) = launch(&f.app, &owner, &ro).await;
+    grant(&f.app, &owner, &a, "customer", "write").await;
+    grant(&f.app, &owner, &b, "customer", "write").await;
     let (a_id, b_id) = (
         a["id"].as_str().unwrap().to_owned(),
         b["id"].as_str().unwrap().to_owned(),
@@ -385,6 +436,7 @@ async fn the_owner_grants_and_revokes_and_other_workspaces_never_see_the_rows() 
     let other = signup(&f.app, "other").await;
     ok(&f.app, &other, "/api/map/store", json!({"on": true})).await;
     let (_, c) = launch(&f.app, &other, &rw).await;
+    grant(&f.app, &other, &c, "customer", "write").await;
     let theirs = ok(
         &f.app,
         &other,
@@ -423,6 +475,8 @@ async fn a_guest_sees_only_the_fields_its_own_app_declares() {
     );
     let (_, a) = launch(&f.app, &owner, &full).await;
     let (_, b) = launch(&f.app, &owner, &slim).await;
+    grant(&f.app, &owner, &a, "customer", "write").await;
+    grant(&f.app, &owner, &b, "customer", "write").await;
     ok(
         &f.app,
         &owner,
@@ -567,4 +621,207 @@ async fn a_release_never_raises_a_mode_the_owner_lowered() {
         .unwrap();
     assert_eq!(object["records"], 0, "{object}");
     assert_eq!(object["usedBy"].as_array().unwrap().len(), 0, "{object}");
+}
+
+/// The owner's level for an app and an object, and what the map shows for it.
+async fn may_read_not_write(f: &Fixture, owner: &str, id: &str, table: &str) {
+    ok(
+        &f.app,
+        owner,
+        &format!("/api/apps/{id}/tables/{table}"),
+        Value::Null,
+    )
+    .await;
+    let (code, out, _) = call(
+        &f.app,
+        owner,
+        &format!("/api/apps/{id}/fn/add"),
+        json!({"input": {"name": "Bo"}}),
+    )
+    .await;
+    assert_ne!(
+        code, 200,
+        "the owner set read; a release must not give write back: {out}"
+    );
+}
+
+#[tokio::test]
+async fn renaming_the_bound_table_keeps_the_level_the_owner_set() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    let v1 = file(
+        "Desk",
+        customers(None, json!({"name": {"type": "text"}})),
+        "customer",
+    );
+    let (project, id) = launch_project(&f.app, &owner, &v1).await;
+    grant(&f.app, &owner, &json!({"id": id}), "customer", "write").await;
+    grant(&f.app, &owner, &json!({"id": id}), "customer", "read").await;
+    // v2 names the table "client"; it still binds the customer object.
+    let v2 = file(
+        "Desk v2",
+        json!({"client": {"object": "customer", "columns": {"name": {"type": "text"}}}}),
+        "client",
+    );
+    let (code, out) = release(&f.app, &owner, &project, &id, &v2).await;
+    assert_eq!(code, 200, "{out}");
+    may_read_not_write(&f, &owner, &id, "client").await;
+    // The map shows the level the app really has, not the file's ask.
+    let map = ok(&f.app, &owner, "/api/map", Value::Null).await;
+    let app = map["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["appId"] == id.as_str())
+        .cloned()
+        .unwrap();
+    assert_eq!(app["uses"][0]["access"], "read", "{app}");
+    let object = map["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "map/customer")
+        .cloned()
+        .unwrap();
+    assert_eq!(object["usedBy"][0]["mode"], "read", "{object}");
+}
+
+#[tokio::test]
+async fn dropping_and_adding_the_object_again_keeps_the_level_the_owner_set() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    let v1 = file(
+        "Desk",
+        customers(None, json!({"name": {"type": "text"}})),
+        "customer",
+    );
+    let (project, id) = launch_project(&f.app, &owner, &v1).await;
+    grant(&f.app, &owner, &json!({"id": id}), "customer", "write").await;
+    grant(&f.app, &owner, &json!({"id": id}), "customer", "read").await;
+    let v2 = file(
+        "Desk v2",
+        json!({"customer": {"columns": {"name": {"type": "text"}}}}),
+        "customer",
+    );
+    let (code, out) = release(&f.app, &owner, &project, &id, &v2).await;
+    assert_eq!(code, 200, "{out}");
+    let v3 = file(
+        "Desk v3",
+        customers(None, json!({"name": {"type": "text"}})),
+        "customer",
+    );
+    let (code, out) = release(&f.app, &owner, &project, &id, &v3).await;
+    assert_eq!(code, 200, "{out}");
+    may_read_not_write(&f, &owner, &id, "customer").await;
+}
+
+#[tokio::test]
+async fn a_share_link_reads_no_shared_record_until_the_owner_grants_access() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    let private = file(
+        "Back office",
+        customers(None, json!({"name": {"type": "text"}})),
+        "customer",
+    );
+    let (_, a) = launch(&f.app, &owner, &private).await;
+    grant(&f.app, &owner, &a, "customer", "write").await;
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{}/fn/add", a["id"].as_str().unwrap()),
+        json!({"input": {"name": "Ada"}}),
+    )
+    .await;
+    let public = file(
+        "Status page",
+        customers(None, json!({"name": {"type": "text"}})),
+        "customer",
+    );
+    let (code, b) = launch(&f.app, &owner, &public).await;
+    assert_eq!(code, 200, "{b}");
+    let guest = b["token"].as_str().unwrap();
+    let path = format!("/api/share/{guest}/tables/customer");
+    let (code, out, _) = call(&f.app, "", &path, Value::Null).await;
+    assert_eq!(code, 403, "{out}");
+    assert!(!out.to_string().contains("Ada"), "{out}");
+    // The map asks the owner to grant it, and names what guests will see.
+    let map = ok(&f.app, &owner, "/api/map", Value::Null).await;
+    let object = map["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "map/customer")
+        .cloned()
+        .unwrap();
+    let waiting = object["usedBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["appId"] == b["id"])
+        .cloned()
+        .unwrap();
+    assert_eq!(waiting["mode"], "none", "{waiting}");
+    assert_eq!(waiting["granted"], false, "{waiting}");
+    grant(&f.app, &owner, &b, "customer", "read").await;
+    assert_eq!(
+        ok(&f.app, "", &path, Value::Null).await["rows"][0]["name"],
+        "Ada"
+    );
+}
+
+#[tokio::test]
+async fn a_field_cannot_become_unique_while_records_share_a_value() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    let v1 = file(
+        "Desk",
+        customers(
+            None,
+            json!({"name": {"type": "text"}, "email": {"type": "text"}}),
+        ),
+        "customer",
+    );
+    let (project, id) = launch_project(&f.app, &owner, &v1).await;
+    grant(&f.app, &owner, &json!({"id": id}), "customer", "write").await;
+    for name in ["Ada", "Ada L"] {
+        ok(
+            &f.app,
+            &owner,
+            &format!("/api/apps/{id}/fn/add"),
+            json!({"input": {"name": name, "email": "ada@shop.test"}}),
+        )
+        .await;
+    }
+    let v2 = file(
+        "Desk v2",
+        customers(
+            None,
+            json!({"name": {"type": "text"}, "email": {"type": "text", "unique": true}}),
+        ),
+        "customer",
+    );
+    let (code, out) = release(&f.app, &owner, &project, &id, &v2).await;
+    assert_eq!(code, 400, "{out}");
+    assert!(out.to_string().contains("share the same email"), "{out}");
+    // Nothing changed: both records are still there and still editable.
+    let rows = ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{id}/tables/customer"),
+        Value::Null,
+    )
+    .await;
+    let first = rows["rows"][0]["id"].as_str().unwrap().to_owned();
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{id}/fn/rename"),
+        json!({"input": {"id": first, "name": "Ada B"}}),
+    )
+    .await;
 }

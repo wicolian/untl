@@ -26,7 +26,10 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             app TEXT NOT NULL, tbl TEXT NOT NULL, owner INTEGER NOT NULL REFERENCES owners(id),
             object TEXT NOT NULL, asked TEXT NOT NULL, cap TEXT NOT NULL DEFAULT 'write',
             updated INTEGER NOT NULL, PRIMARY KEY(app, tbl));
-        CREATE INDEX IF NOT EXISTS map_bindings_by_owner ON map_bindings(owner, object);",
+        CREATE INDEX IF NOT EXISTS map_bindings_by_owner ON map_bindings(owner, object);
+        CREATE TABLE IF NOT EXISTS map_caps(
+            app TEXT NOT NULL, object TEXT NOT NULL, owner INTEGER NOT NULL REFERENCES owners(id),
+            cap TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(app, object));",
     )?;
     Ok(())
 }
@@ -248,14 +251,175 @@ pub fn uses_objects(tables: &Value) -> bool {
     !declared(tables).is_empty()
 }
 
-/// Refuse shared map objects on hosted apps until the runtime stores them.
-pub fn refuse_hosted(tables: &Value) -> Outcome<()> {
-    if uses_objects(tables) {
-        return Err(Error::bad(
-            "Shared map objects work on self-hosted apps for now. Remove \"object\" from the table to launch this app on the hosted runtime.",
-        ));
+/// The access a new binding of an app to an object starts with: the last level
+/// the owner set for this app and object, kept apart from the binding so a
+/// renamed, dropped or moved table cannot reset it. With no owner choice yet it
+/// is none: every launched app has guests (a share link or assigned people), so
+/// the owner grants access on the Business map before guests see any record.
+fn first_cap(conn: &Connection, app: &str, object: &str) -> Outcome<Mode> {
+    let cap: Option<String> = conn
+        .query_row(
+            "SELECT cap FROM map_caps WHERE app=?1 AND object=?2",
+            params![app, object],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(cap.as_deref().and_then(Mode::parse).unwrap_or(Mode::None))
+}
+
+/// The unique fields of a stored map object.
+fn unique_of(conn: &Connection, owner: i64, object: &str) -> Outcome<Vec<String>> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT columns FROM map_objects WHERE owner=?1 AND name=?2",
+            params![owner, object],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let columns: Value = stored
+        .as_deref()
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or(Value::Null);
+    Ok(columns
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter(|(_, spec)| spec["unique"] == true)
+                .map(|(f, _)| f.clone())
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// The store id of a workspace, when its store was ever switched on.
+pub fn store_id(conn: &Connection, owner: i64) -> Outcome<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT store_id FROM map_store WHERE owner=?1",
+            [owner],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// The bindings a hosted app gets at launch or release, before anything is
+/// written here: the same access `sync` will store, and every unique field of
+/// the object (the ones on record and the ones this file adds). `None` when the
+/// file uses no map object.
+pub fn hosted_plan(
+    conn: &Connection,
+    owner: i64,
+    app: Option<&str>,
+    tables: &Value,
+) -> Outcome<Option<Value>> {
+    let wanted = declared(tables);
+    if wanted.is_empty() {
+        return Ok(None);
     }
-    Ok(())
+    ready(conn, owner, tables)?;
+    let store = store_id(conn, owner)?.ok_or_else(Error::internal)?;
+    let mut out = Map::new();
+    for (tbl, object, asked, columns) in wanted {
+        let cap = match app {
+            Some(app) => {
+                let current: Option<(String, String)> = conn
+                    .query_row(
+                        "SELECT object,cap FROM map_bindings WHERE app=?1 AND tbl=?2",
+                        params![app, tbl],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                match current {
+                    Some((same, cap)) if same == object => Mode::parse(&cap).unwrap_or(Mode::None),
+                    _ => first_cap(conn, app, &object)?,
+                }
+            }
+            None => Mode::None,
+        };
+        let mut unique = unique_of(conn, owner, &object)?;
+        for (name, spec) in &columns {
+            if spec["unique"] == true && !unique.contains(name) {
+                unique.push(name.clone());
+            }
+        }
+        unique.sort();
+        out.insert(
+            tbl,
+            json!({"store": store, "object": object, "mode": asked.min(cap).as_str(), "unique": unique}),
+        );
+    }
+    Ok(Some(json!({"on": enabled(conn, owner)?, "tables": out})))
+}
+
+/// The bindings of a launched app as stored here, in the runtime's shape, or
+/// `None` when it has none.
+pub fn bindings_of(conn: &Connection, app: &str) -> Outcome<Option<Value>> {
+    let owner: Option<i64> = conn
+        .query_row("SELECT owner FROM custom_apps WHERE id=?1", [app], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    let Some(owner) = owner else { return Ok(None) };
+    let Some(store) = store_id(conn, owner)? else {
+        return Ok(None);
+    };
+    let mut q =
+        conn.prepare("SELECT tbl,object,asked,cap FROM map_bindings WHERE app=?1 ORDER BY tbl")?;
+    let rows = q
+        .query_map([app], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let mut out = Map::new();
+    for (tbl, object, asked, cap) in rows {
+        let mode = Mode::parse(&asked)
+            .unwrap_or(Mode::None)
+            .min(Mode::parse(&cap).unwrap_or(Mode::None));
+        let unique = unique_of(conn, owner, &object)?;
+        out.insert(
+            tbl,
+            json!({"store": store, "object": object, "mode": mode.as_str(), "unique": unique}),
+        );
+    }
+    Ok(Some(json!({"on": enabled(conn, owner)?, "tables": out})))
+}
+
+/// Open hosted apps of a workspace that have bindings: the ones a switch or a
+/// level change must reach.
+pub fn hosted_bound(conn: &Connection, owner: i64, app: Option<&str>) -> Outcome<Vec<String>> {
+    let mut q = conn.prepare(
+        "SELECT DISTINCT b.app FROM map_bindings b JOIN custom_apps a ON a.id=b.app
+         JOIN deployments d ON d.id=b.app
+         WHERE b.owner=?1 AND a.closed IS NULL AND d.retired=0 AND (?2 IS NULL OR b.app=?2)
+         ORDER BY b.app",
+    )?;
+    let ids = q
+        .query_map(params![owner, app], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(ids)
+}
+
+/// The access an app's table has right now, as the map shows it: (asked, mode).
+pub fn table_access(conn: &Connection, app: &str, tbl: &str) -> Outcome<Option<(Mode, Mode)>> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT asked,cap FROM map_bindings WHERE app=?1 AND tbl=?2",
+            params![app, tbl],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(asked, cap)| {
+        let asked = Mode::parse(&asked).unwrap_or(Mode::None);
+        (asked, asked.min(Mode::parse(&cap).unwrap_or(Mode::None)))
+    }))
 }
 
 /// An app that uses a map object needs the workspace's store switched on.
@@ -269,9 +433,11 @@ pub fn ready(conn: &Connection, owner: i64, tables: &Value) -> Outcome<()> {
 }
 
 /// Record the bindings an app file declares, when the owner launches or releases
-/// it. A new binding gets the declared access; an existing one keeps the owner's
-/// cap, so a release never raises a mode the owner lowered. Tables that no longer
-/// declare an object lose their binding. Object fields grow to the union.
+/// it. An existing binding keeps the owner's cap; a new one (a renamed table, an
+/// object dropped and added again, a table moved to another object) starts at the
+/// owner's last level for this app and object, or none. So a release never raises
+/// a level the owner set. Tables that no longer declare an object lose their
+/// binding. Object fields grow to the union.
 pub fn sync(conn: &Connection, owner: i64, app: &str, tables: &Value, now: i64) -> Outcome<()> {
     ready(conn, owner, tables)?;
     let wanted = declared(tables);
@@ -290,6 +456,7 @@ pub fn sync(conn: &Connection, owner: i64, app: &str, tables: &Value, now: i64) 
         }
     }
     for (tbl, object, mode, columns) in wanted {
+        no_duplicates(conn, owner, &object, &columns)?;
         grow_object(conn, owner, &object, &columns, now)?;
         let current: Option<String> = conn
             .query_row(
@@ -306,12 +473,41 @@ pub fn sync(conn: &Connection, owner: i64, app: &str, tables: &Value, now: i64) 
                 )?;
             }
             _ => {
+                let cap = first_cap(conn, app, &object)?;
                 conn.execute(
-                    "INSERT INTO map_bindings(app,tbl,owner,object,asked,cap,updated) VALUES(?1,?2,?3,?4,?5,'write',?6)
-                     ON CONFLICT(app,tbl) DO UPDATE SET object=?4, asked=?5, cap='write', updated=?6",
-                    params![app, tbl, owner, object, mode.as_str(), now],
+                    "INSERT INTO map_bindings(app,tbl,owner,object,asked,cap,updated) VALUES(?1,?2,?3,?4,?5,?6,?7)
+                     ON CONFLICT(app,tbl) DO UPDATE SET object=?4, asked=?5, cap=?6, updated=?7",
+                    params![app, tbl, owner, object, mode.as_str(), cap.as_str(), now],
                 )?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// A field can become unique only while no two records of the object share a
+/// value in it; otherwise every later edit of those records would be refused.
+fn no_duplicates(
+    conn: &Connection,
+    owner: i64,
+    object: &str,
+    columns: &Map<String, Value>,
+) -> Outcome<()> {
+    let already = unique_of(conn, owner, object)?;
+    for (name, spec) in columns {
+        if spec["unique"] != true || already.contains(name) {
+            continue;
+        }
+        let shared: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM (SELECT json_extract(data, '$.' || json_quote(?3)) v FROM app_rows
+             WHERE app=?1 AND tbl=?2 AND v IS NOT NULL GROUP BY v HAVING COUNT(*) > 1)",
+            params![key_of(owner), object, name],
+            |r| r.get(0),
+        )?;
+        if shared > 0 {
+            return Err(Error::bad_text(format!(
+                "Some {object} records share the same {name}. Make them different before marking {name} unique."
+            )));
         }
     }
     Ok(())
@@ -393,7 +589,8 @@ pub fn objects(conn: &Connection, owner: i64) -> Outcome<Vec<Value>> {
             |r| r.get(0),
         )?;
         let mut used = conn.prepare(
-            "SELECT b.app, COALESCE(a.project, b.app), b.tbl, b.asked, b.cap, a.closed IS NULL
+            "SELECT b.app, COALESCE(a.project, b.app), b.tbl, b.asked, b.cap, a.closed IS NULL,
+                    EXISTS(SELECT 1 FROM map_caps c WHERE c.app=b.app AND c.object=b.object)
              FROM map_bindings b JOIN custom_apps a ON a.id=b.app
              WHERE b.owner=?1 AND b.object=?2 ORDER BY a.created, b.app",
         )?;
@@ -407,7 +604,10 @@ pub fn objects(conn: &Connection, owner: i64) -> Outcome<Vec<Value>> {
                 Ok(json!({
                     "appId": r.get::<_, String>(0)?, "app": r.get::<_, String>(1)?,
                     "table": r.get::<_, String>(2)?, "mode": mode.as_str(),
+                    "asked": Mode::parse(&asked).unwrap_or(Mode::None).as_str(),
                     "open": r.get::<_, bool>(5)?,
+                    // false until the owner first sets a level: the map asks to grant it.
+                    "granted": r.get::<_, bool>(6)?,
                 }))
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -429,12 +629,15 @@ async fn switch(
     h: HeaderMap,
     Json(body): Json<Switch>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        set_enabled(conn, user, body.on, now)?;
-        Ok(Json(json!({"on": enabled(conn, user)?})))
-    })
-    .await
+    let (user, on) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            set_enabled(conn, user, body.on, now)?;
+            Ok((user, enabled(conn, user)?))
+        })
+        .await?;
+    push(&db, user, None).await?;
+    Ok(Json(json!({"on": on})))
 }
 
 #[derive(serde::Deserialize)]
@@ -450,22 +653,73 @@ async fn cap(
     h: HeaderMap,
     Json(body): Json<Cap>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        let mode = Mode::parse(&body.mode)
-            .ok_or_else(|| Error::bad("Mode must be none, read or write."))?;
-        let changed = conn.execute(
-            "UPDATE map_bindings SET cap=?1, updated=?2 WHERE app=?3 AND tbl=?4 AND owner=?5",
-            params![mode.as_str(), now, body.app, body.table, user],
-        )?;
-        if changed == 0 {
-            return Err(Error::missing());
+    let saved = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            let mode = Mode::parse(&body.mode)
+                .ok_or_else(|| Error::bad("Mode must be none, read or write."))?;
+            let object: String = conn
+                .query_row(
+                    "SELECT object FROM map_bindings WHERE app=?1 AND tbl=?2 AND owner=?3",
+                    params![body.app, body.table, user],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or_else(Error::missing)?;
+            conn.execute(
+                "UPDATE map_bindings SET cap=?1, updated=?2 WHERE app=?3 AND tbl=?4 AND owner=?5",
+                params![mode.as_str(), now, body.app, body.table, user],
+            )?;
+            conn.execute(
+                "INSERT INTO map_caps(app,object,owner,cap,updated) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(app,object) DO UPDATE SET cap=?4, updated=?5",
+                params![body.app, object, user, mode.as_str(), now],
+            )?;
+            Ok((
+                user,
+                json!({"app": body.app, "table": body.table, "cap": mode.as_str()}),
+            ))
+        })
+        .await?;
+    let (user, reply) = saved;
+    push(&db, user, Some(reply["app"].as_str().unwrap_or_default())).await?;
+    Ok(Json(reply))
+}
+
+/// Send the current bindings to the open hosted apps they changed for. The change
+/// is already saved here; a failed send says so, and the next change or release
+/// sends it again.
+pub async fn push(db: &Database, owner: i64, app: Option<&str>) -> Outcome<()> {
+    if crate::cloud::origin().is_none() {
+        return Ok(());
+    }
+    let only = app.map(str::to_owned);
+    let targets = db
+        .transact(move |conn, _| {
+            let mut out = Vec::new();
+            for id in hosted_bound(conn, owner, only.as_deref())? {
+                let bindings =
+                    bindings_of(conn, &id)?.unwrap_or(json!({"on": false, "tables": {}}));
+                out.push((id, bindings));
+            }
+            Ok(out)
+        })
+        .await?;
+    let mut failed = false;
+    for (id, bindings) in targets {
+        if crate::cloud::owner_call(json!({"op": "bindings", "id": id, "bindings": bindings}))
+            .await
+            .is_err()
+        {
+            failed = true;
         }
-        Ok(Json(
-            json!({"app": body.app, "table": body.table, "cap": mode.as_str()}),
-        ))
-    })
-    .await
+    }
+    if failed {
+        return Err(Error::bad(
+            "The change is saved, but some hosted apps did not get it yet. Try again in a moment.",
+        ));
+    }
+    Ok(())
 }
 
 pub fn routes() -> Router<Database> {

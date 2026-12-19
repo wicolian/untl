@@ -20,11 +20,40 @@ pub fn routes() -> Router<Database> {
 }
 
 async fn map(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        Ok(Json(build(conn, user, now)?))
-    })
-    .await
+    let (mut reply, store) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            Ok((build(conn, user, now)?, crate::store::store_id(conn, user)?))
+        })
+        .await?;
+    // Hosted apps keep shared rows in the runtime: add its counts (never values).
+    if let Some(store) = store
+        && crate::cloud::origin().is_some()
+    {
+        let names: Vec<Value> = reply["objects"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter(|o| o["kind"] == "object")
+                    .map(|o| o["name"].clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !names.is_empty()
+            && let Ok(counts) = crate::cloud::owner_call(
+                json!({"op": "store-count", "store": store, "objects": names}),
+            )
+            .await
+            && let Some(list) = reply["objects"].as_array_mut()
+        {
+            for object in list.iter_mut().filter(|o| o["kind"] == "object") {
+                let name = object["name"].as_str().unwrap_or_default().to_owned();
+                let hosted = counts["counts"][name.as_str()].as_i64().unwrap_or(0);
+                object["records"] = json!(object["records"].as_i64().unwrap_or(0) + hosted);
+            }
+        }
+    }
+    Ok(Json(reply))
 }
 
 /// What one app declares, read from its app file or its launch snapshot.
@@ -280,8 +309,22 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
                 .collect();
             for (name, table) in tables {
                 if let Some(object) = bound.get(name.as_str()) {
-                    let mode = table["access"].as_str().unwrap_or("write");
-                    uses.push(json!({"object": format!("map/{object}"), "table": name, "access": mode}));
+                    // The access the app really has: the file's ask, lowered by the
+                    // owner's level once launched. A draft shows the file's ask.
+                    let asked = table["access"].as_str().unwrap_or("write");
+                    let stored = match &launch {
+                        Some(_) => match &app {
+                            Some(app) => crate::store::table_access(conn, app, name)?,
+                            None => None,
+                        },
+                        None => None,
+                    };
+                    let (mode, granted) = match stored {
+                        Some((_, mode)) => (mode.as_str(), true),
+                        None => (asked, false),
+                    };
+                    uses.push(json!({"object": format!("map/{object}"), "table": name, "access": mode,
+                        "asked": asked, "launched": granted}));
                     continue;
                 }
                 let object = format!("{id}/{name}");

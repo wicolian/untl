@@ -68,9 +68,16 @@ One optional key on a table in the settings block:
 ## Who may read and write
 
 - **The owner grants.** A binding row is made when the owner launches or releases an
-  app whose file declares it, if no row exists yet. The owner can then set the mode
-  to `read`, `write` or `none` on the map. A later release never raises a mode the
-  owner lowered. A release that drops `object` from a table deletes the binding.
+  app whose file declares it, if no row exists yet. Every launched app has guests (a
+  share link or assigned people), so a new binding starts at `none` and the Business
+  map shows **Grant access** for it, with one line saying the app's guests will see
+  these records. The owner then picks `read` or `write` (never more than the file
+  asks), and can change it later. A release that drops `object` from a table deletes
+  the binding.
+- **A release never raises the owner's level.** The level the owner last set is kept
+  per app and object (`map_caps`), apart from the binding. A renamed table, an object
+  dropped and added again, or a table moved to another object and back, starts at
+  that level, not at the file's ask.
 - **Enforced at every call**, not only at launch: a bound table with mode `none`, or
   any bound table while the switch is off, is refused (403). A write through a
   `read` binding is refused: the `db` call throws, and if the function does not
@@ -90,12 +97,47 @@ limits all run on the resolved place, so two apps share ids, uniqueness and limi
 One SQLite transaction per function call, as today.
 
 **Hosted.** The control plane sends the app's bindings with deploy and release:
-`bindings: { customer: { store, object, mode } }`. Only the operator process (IAM)
-can deploy or release, so the runtime trusts the field and guests cannot set it.
-The runtime loads bound tables from `srow:`/`sidx:` and app tables from `row:`/
-`tblidx:`, runs the function, and writes both in one `TransactWriteItems` with a
-version check on both `tblmeta:<app>` and `smeta:<store>`. Store items carry no
-`purgeAt`. A mode change on the map triggers a release so the app item stays current.
+`bindings: { on, tables: { customer: { store, object, mode, unique } } }`. Only the
+operator process (IAM) can deploy, release or push bindings, so guests cannot set
+them. The runtime checks them against the app's tables and stores them on the app
+item; anything that stops fitting refuses those tables (fail closed, never a fall
+back to the app's own rows).
+
+Rows of a shared object live in the existing apps table under new key prefixes, keyed
+by store and object, never by app:
+
+| Key | Holds | Purge date |
+|---|---|---|
+| `smeta:<store>:<object>` | next row id, bytes, row count, version | none |
+| `sidx:<store>:<object>` | row ids | none |
+| `srow:<store>:<object>:<id>` | one row, and the app that wrote it last | none |
+| `sowner:<store>` | the workspace that first bound an app to the store | none |
+
+A function call loads the app's own rows (`row:`/`tblidx:`) and the bound objects it
+may read, runs, and writes everything in one `TransactWriteItems`. The app's
+`tblmeta:<app>` and each touched `smeta:` carry a version check, so a call that read
+old rows changes nothing and runs again. That also makes the object-wide unique rule
+race free: of two calls that add the same email at once, one commits and the other
+re-reads and is refused. A workspace switch change or an owner level change is pushed
+to the open hosted apps at once (`op: bindings`). Every binding write checks
+`sowner:<store>` in the same transaction, so an app of workspace X can never be bound
+to workspace Y's store, whatever the request says. An app never moves to another
+store.
+
+The runtime role already has item rights on the whole apps table, so the new key
+prefixes need no infrastructure change.
+
+```mermaid
+flowchart LR
+  subgraph Self-host SQLite
+    A1[app_rows app id] --- own1[Own tables]
+    M1[app_rows map:owner] --- obj1[Shared object rows]
+  end
+  subgraph Hosted DynamoDB apps table
+    A2[row: and tblidx: app id, purge date] --- own2[Own tables]
+    M2[srow: sidx: smeta: store, no purge date] --- obj2[Shared object rows]
+  end
+```
 
 ## Closing or deleting an app
 
@@ -112,7 +154,10 @@ every row.
 - Existing app tables keep their rows and behaviour. Binding is opt-in per table.
 - Turning a table into a binding on release does not move its old rows: they stay
   under the app id, hidden. Copying them into the map is a later step.
-- Hosted apps refuse `object` until the runtime ships the hosted path.
+- The same switch and grants hold on hosted apps.
+- A field can become unique only while no two records share a value in it; a launch or
+  release that would make it unique is refused with the field named. An update checks
+  only the fields it changes, so older records can still be edited.
 
 ## What the map API returns
 
@@ -122,8 +167,12 @@ every row.
 { "id": "map/customer", "kind": "object", "app": null, "name": "customer",
   "fields": [...], "records": 12,
   "usedBy": [ { "appId": "<app id>", "app": "<project id>", "table": "customer",
-               "mode": "write", "open": true } ] }
+               "mode": "write", "asked": "write", "open": true, "granted": true } ] }
 ```
+
+`mode` is what the app really has (the file's ask, lowered by the owner); `granted` is
+false until the owner first sets a level. An app's `uses` entry shows the same real
+level, and the file's ask in `asked`. On hosted, `records` adds the runtime's count.
 
 A bound table is not listed again as the app's own object; the app lists it under
 `uses`. App tables still show as `<app>/<table>`. Never a row value, never a secret.
@@ -132,3 +181,11 @@ A bound table is not listed again as the app's own object; the app lists it unde
 
 Refs between map objects, copying old app rows into the map, a store larger than one
 app's limits, deleting the store, and per-guest row rules inside a shared object.
+
+## Known limits
+
+- **Erasing shared records.** There is no owner screen to erase records of a shared
+  object. Today a record goes only through an app that may write the object.
+- **Expired demo workspaces.** Shared rows have no purge date, so on the hosted demo a
+  discarded workspace leaves its store items in DynamoDB. A store purge on workspace
+  discard is the next step.
