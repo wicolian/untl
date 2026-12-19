@@ -81,8 +81,10 @@ async function phase(label, op) {
         const status = await op(base);
         statuses[status] = (statuses[status] || 0) + 1;
         if (status !== 200) errors++;
-      } catch {
+      } catch (e) {
         errors++;
+        const code = `thrown:${e.cause?.code || e.name}`;
+        statuses[code] = (statuses[code] || 0) + 1;
       }
       times.push(performance.now() - t);
     }

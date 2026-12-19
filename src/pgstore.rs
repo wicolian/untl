@@ -88,10 +88,27 @@ const SLICE: Duration = Duration::from_millis(20);
 
 struct Remote {
     client: Client,
-    changed: Statement,
     chunk: Statement,
     upsert: Statement,
     bump: Statement,
+}
+
+struct Locked {
+    version: i64,
+    count: i64,
+    page_size: i64,
+    pages: Vec<(i64, Vec<u8>)>,
+}
+
+/// A bytea in the text format Postgres uses by default (`\\x` and hex).
+fn unhex_bytea(text: &str) -> Result<Vec<u8>, Boxed> {
+    let hex = text.strip_prefix("\\x").ok_or("bytea is not in hex format")?;
+    if hex.len() % 2 != 0 {
+        return Err("odd bytea length".into());
+    }
+    (0..hex.len() / 2)
+        .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.into()))
+        .collect()
 }
 
 struct Captured {
@@ -190,7 +207,6 @@ impl Conf {
         let client = self.connect().await?;
         let (meta, pages) = (self.table("untl_meta"), self.table("untl_pages"));
         Ok(Remote {
-            changed: client.prepare(&format!("SELECT pgno, data FROM {pages} WHERE version > $1")).await?,
             chunk: client
                 .prepare(&format!("SELECT pgno, data FROM {pages} WHERE pgno > $1 ORDER BY pgno LIMIT 512"))
                 .await?,
@@ -216,21 +232,29 @@ impl Conf {
 }
 
 impl Remote {
-    /// The cluster lock and the newest version in one round trip. Separate
-    /// statements: each takes its own snapshot, so the version is read after
-    /// the lock is granted and sees the last writer. `lock` is the statement
-    /// that takes the lock (none when this session already holds it).
-    async fn lock_and_read(&self, lock: &str, meta: &str) -> Result<(i64, i64, i64), Boxed> {
-        let sql = format!("{lock} SELECT version, page_count, page_size FROM {meta} WHERE id=1");
+    /// The cluster lock, the newest version and, with `since`, the pages
+    /// written after that version, in one round trip. Separate statements:
+    /// each takes its own snapshot, so the reads happen after the lock is
+    /// granted and see the last writer. `lock` is the statement that takes
+    /// the lock (empty when this session already holds it).
+    async fn lock_and_read(&self, lock: &str, conf: &Conf, since: Option<i64>) -> Result<Locked, Boxed> {
+        let mut sql = format!("{lock} SELECT version, page_count, page_size FROM {} WHERE id=1;", conf.table("untl_meta"));
+        if let Some(v) = since {
+            sql.push_str(&format!(" SELECT pgno, data FROM {} WHERE version > {v};", conf.table("untl_pages")));
+        }
+        let mut meta = None;
+        let mut pages = Vec::new();
         for message in self.client.simple_query(&sql).await? {
-            if let tokio_postgres::SimpleQueryMessage::Row(row) = message
-                && row.len() == 3
-            {
-                let num = |i: usize| -> Result<i64, Boxed> { Ok(row.get(i).ok_or("no value")?.parse::<i64>()?) };
-                return Ok((num(0)?, num(1)?, num(2)?));
+            let tokio_postgres::SimpleQueryMessage::Row(row) = message else { continue };
+            let num = |i: usize| -> Result<i64, Boxed> { Ok(row.get(i).ok_or("no value")?.parse::<i64>()?) };
+            match row.len() {
+                3 => meta = Some((num(0)?, num(1)?, num(2)?)),
+                2 => pages.push((num(0)?, unhex_bytea(row.get(1).ok_or("no page")?)?)),
+                _ => {}
             }
         }
-        Err("the storage version row is missing".into())
+        let (version, count, page_size) = meta.ok_or("the storage version row is missing")?;
+        Ok(Locked { version, count, page_size, pages })
     }
     async fn all_pages(&self) -> Result<Vec<(i64, Vec<u8>)>, Boxed> {
         let mut out = Vec::new();
@@ -431,8 +455,11 @@ impl Local {
             return Ok(Prepared { version: self.version, count: 0, page_size: 0, stale: false, full: false, fetched: Vec::new() });
         }
         let lock = if self.held.is_some() { String::new() } else { format!("SELECT pg_advisory_lock({});", conf.key) };
-        let (version, count, page_size) = remote.lock_and_read(&lock, &conf.table("untl_meta")).await?;
+        // The pages written since this copy's version come in the same round trip.
+        let since = (self.version > 0).then_some(self.version);
+        let locked = remote.lock_and_read(&lock, conf, since).await?;
         self.held.get_or_insert_with(std::time::Instant::now);
+        let Locked { version, count, page_size, pages } = locked;
         if version == 0 {
             return Err("Postgres storage is not initialised".into());
         }
@@ -443,8 +470,7 @@ impl Local {
         } else if full {
             remote.all_pages().await?
         } else {
-            let rows = remote.client.query(&remote.changed, &[&self.version]).await?;
-            rows.into_iter().map(|r| (r.get(0), r.get(1))).collect()
+            pages
         };
         Ok(Prepared { version, count, page_size, stale, full, fetched })
     }
@@ -709,9 +735,10 @@ async fn bootstrap(conf: Conf, cache: PathBuf, seed: Option<PathBuf>, init: fn(&
     drop(client);
     let mut local = Local { path: cache.clone(), conn: None, remote: Some(conf.remote().await?), version: -1, wal: None, held: None };
     let remote = local.remote.as_ref().expect("connected");
-    let (version, _, _) = remote
-        .lock_and_read(&format!("BEGIN; SELECT pg_advisory_xact_lock({});", conf.key), &conf.table("untl_meta"))
-        .await?;
+    let version = remote
+        .lock_and_read(&format!("BEGIN; SELECT pg_advisory_xact_lock({});", conf.key), &conf, None)
+        .await?
+        .version;
     if version == 0 {
         // The first server: upload a database.
         let path = cache.clone();
