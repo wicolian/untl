@@ -106,7 +106,9 @@ every row.
 ## Migration and switch
 
 - The switch (`POST /api/map/store`) is off for every workspace. With it off, nothing
-  changes, and an app file that declares `object` cannot launch.
+  changes, and an app file that declares `object` cannot launch. People see it as
+  "Shared objects" on the Business map: one line under the title, also on an empty map.
+- Turning it off keeps every row. Apps that use an object are refused until it is on.
 - Existing app tables keep their rows and behaviour. Binding is opt-in per table.
 - Turning a table into a binding on release does not move its old rows: they stay
   under the app id, hidden. Copying them into the map is a later step.
@@ -119,7 +121,8 @@ every row.
 ```json
 { "id": "map/customer", "kind": "object", "app": null, "name": "customer",
   "fields": [...], "records": 12,
-  "usedBy": [ { "app": "<project id>", "table": "customer", "mode": "write" } ] }
+  "usedBy": [ { "appId": "<app id>", "app": "<project id>", "table": "customer",
+               "mode": "write", "open": true } ] }
 ```
 
 A bound table is not listed again as the app's own object; the app lists it under
