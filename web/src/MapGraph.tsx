@@ -16,6 +16,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import {
   AppWindow,
+  Boxes,
   KeyRound,
   Link2,
   List,
@@ -75,8 +76,10 @@ type Row = { name: string; key?: boolean; link?: string; required?: boolean };
 type ObjectData = {
   name: string;
   members: MapObject[];
-  /** The app that keeps this table. */
+  /** The app that keeps this table, or "" for a shared map object. */
   app: string;
+  /** Set on a map object: one set of records the listed apps share. */
+  shared?: { apps: number };
   /** Other places with a table or list of the same name: separate records. */
   also: string[];
   rows: Row[];
@@ -149,17 +152,23 @@ function SourceNode({ data }: NodeProps<Node<SourceData>>) {
 
 function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
   return (
-    <div className="mg-node mg-object">
+    <div className={"mg-node mg-object" + (data.shared ? " shared" : "")}>
       <Handle type="target" position={Position.Left} id="in" />
       <div className="mg-head">
         <span className="mg-glyph">
-          <Table2 size={14} />
+          {data.shared ? <Boxes size={14} /> : <Table2 size={14} />}
         </span>
         <span className="mg-text">
           <strong>{data.name}</strong>
           <span className="mg-sub">
             <small title={plural(data.total, "field")}>
-              {data.app ? "in " + data.app : plural(data.total, "field")}
+              {data.shared
+                ? data.shared.apps
+                  ? "Shared, in " + plural(data.shared.apps, "app")
+                  : "Shared, no app yet"
+                : data.app
+                  ? "in " + data.app
+                  : plural(data.total, "field")}
             </small>
           </span>
         </span>
@@ -254,7 +263,9 @@ type Kind = "reads" | "links" | "used" | "writes";
 /** Turn the map into positioned nodes and typed edges. Same input, same layout. */
 function layout(data: BusinessMapData) {
   const lists = data.objects.filter((o) => o.kind === "list");
-  const tables = data.objects.filter((o) => o.kind === "table");
+  // App tables and map objects share the objects column. A map object is one
+  // card however many apps use it.
+  const tables = data.objects.filter((o) => o.kind === "table" || o.kind === "object");
   const appOf = new Map(data.apps.map((a) => [a.id, a]));
 
   // One object per app table. Two apps with a table of the same name keep
@@ -262,7 +273,17 @@ function layout(data: BusinessMapData) {
   const groups = new Map<string, MapObject[]>();
   for (const t of tables) groups.set(t.id, [t]);
   const placeOf = (o: MapObject) =>
-    o.kind === "list" ? `${o.name} list` : (appOf.get(o.app ?? "")?.title ?? "another app");
+    o.kind === "list"
+      ? `${o.name} list`
+      : o.kind === "object"
+        ? "the shared map"
+        : (appOf.get(o.app ?? "")?.title ?? "another app");
+  // Apps that use a map object: bound when launched, or declared in a draft.
+  const usersOf = (o: MapObject) => {
+    const ids = new Set((o.usedBy ?? []).map((u) => u.app));
+    for (const a of data.apps) if ((a.uses ?? []).some((u) => u.object === o.id)) ids.add(a.id);
+    return [...ids].filter((id) => appOf.has(id));
+  };
   const groupOf = new Map<string, string>();
   for (const [key, members] of groups)
     for (const m of members) groupOf.set(m.id, key);
@@ -314,6 +335,7 @@ function layout(data: BusinessMapData) {
       name: named.name,
       members,
       app: appOf.get(named.app ?? "")?.title ?? "",
+      shared: named.kind === "object" ? { apps: usersOf(named).length } : undefined,
       also: [
         ...new Set(
           data.objects
@@ -442,6 +464,10 @@ function layout(data: BusinessMapData) {
     for (const app of new Set(members.map((m) => m.app)))
       if (app && appOf.has(app))
         add("used", "obj:" + key, "app:" + app, "used by " + appOf.get(app)!.title);
+    for (const m of members)
+      if (m.kind === "object")
+        for (const app of usersOf(m))
+          add("used", "obj:" + key, "app:" + app, "used by " + appOf.get(app)!.title);
   }
   // Links the owner made between two connected lists: out of the right side
   // of one list card, into the right side of the other.
@@ -506,7 +532,16 @@ function layout(data: BusinessMapData) {
   });
   const zones: [number, ZoneData][] = [
     [0, { step: "1", title: "Sources", sub: "Connected lists are shared" }],
-    [1, { step: "2", title: "Business objects", sub: "Tables each app keeps" }],
+    [
+      1,
+      {
+        step: "2",
+        title: "Business objects",
+        sub: data.objects.some((o) => o.kind === "object")
+          ? "Shared objects and app tables"
+          : "Tables each app keeps",
+      },
+    ],
     [appCol, { step: "3", title: "Apps and actions", sub: "Temporary. Built on the map." }],
   ];
   for (const [col, z] of zones)

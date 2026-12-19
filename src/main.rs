@@ -46,6 +46,7 @@ mod site;
 mod slack;
 mod standins;
 mod steps;
+mod store;
 mod summary;
 mod tables;
 mod templates;
@@ -109,5 +110,7 @@ mod live_tests;
 mod hands_tests;
 #[cfg(test)]
 mod projects_tests;
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 mod tests;

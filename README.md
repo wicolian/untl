@@ -28,7 +28,7 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 - **Email sign-in codes** are sent with AWS SES. Production access for SES was requested on 19 Dec 2026. Until AWS grants it, codes reach only verified addresses.
 - **Self-host and local runs need a signed license.** The included evaluation license is valid until 18 Jan 2027. Production use needs a commercial license.
 - **Not built yet:** Slack as a data source and call recordings. The site marks both as Coming.
-- **App tables belong to each app today:** two apps with a Customer table keep two copies. Connected lists are shared. One shared store for every app is next.
+- **App tables belong to each app by default:** two apps with a Customer table keep two copies. Connected lists are shared. On a local or self-hosted server the owner can turn on **Shared objects** on the Business map; a table that names a map object (`"object": "customer"`) then reads and writes one shared set of records that stays when apps close ([design](docs/design/map-store.md)). Hosted apps cannot use shared objects yet.
 
 ## Business case
 
