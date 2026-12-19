@@ -114,12 +114,15 @@ pub fn dashboard(title: &str, picked: Option<&Picked>, prospect: Option<&str>) -
 }}", p = js(&prospect), k = js(&key))},
     });
     if cols.sample && object.is_none() {
-        functions["load_sample"] = json!({"ownerOnly": true, "code": "function (input, db) {
-  if (db.list('records', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
-  const rows = [['Northwind', 'Reports', 420, 38, '2027-01-04'], ['Northwind', 'Alerts', 160, 21, '2027-01-04'], ['Northwind', 'Exports', 95, 12, '2027-01-05'], ['Northwind', 'Reports', 510, 41, '2027-01-06'], ['Brightline', 'Reports', 300, 25, '2027-01-04'], ['Brightline', 'Alerts', 80, 9, '2027-01-05']];
-  rows.forEach(([account, feature, events, active_users, day]) => db.insert('records', {account, feature, events, active_users, day}));
-  return {loaded: true};
-}"});
+        // The sample rows belong to the prospect, so the filtered page shows them.
+        let main = if prospect.is_empty() { "Northwind".to_owned() } else { prospect.clone() };
+        functions["load_sample"] = json!({"ownerOnly": true, "code": format!("function (input, db) {{
+  if (db.list('records', {{limit: 1}}).length) throw new Error('Sample rows are already loaded.');
+  const main = {m};
+  const rows = [[main, 'Reports', 420, 38, '2027-01-04'], [main, 'Alerts', 160, 21, '2027-01-04'], [main, 'Exports', 95, 12, '2027-01-05'], [main, 'Reports', 510, 41, '2027-01-06'], ['Brightline', 'Reports', 300, 25, '2027-01-04'], ['Brightline', 'Alerts', 80, 9, '2027-01-05']];
+  rows.forEach(([account, feature, events, active_users, day]) => db.insert('records', {{account, feature, events, active_users, day}}));
+  return {{loaded: true}};
+}}", m = js(&main))});
     }
     let intro = if prospect.is_empty() {
         format!("{label}: key numbers, one chart and the rows behind them.")

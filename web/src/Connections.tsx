@@ -1443,11 +1443,41 @@ function AddDialog({
   onClose: () => void;
   onSaved: (d: Dataset) => Promise<void>;
 }) {
+  return (
+    <Dialog label="Add data" onClose={onClose}>
+      <AddDataSteps taken={taken} initial={initial} onSaved={onSaved} />
+    </Dialog>
+  );
+}
+
+/**
+ * The add-data steps without a frame: choose a source, read or fetch a
+ * sample, approve fields, save. Settings > Connections shows it in a dialog;
+ * the business map shows it in a sheet over the canvas.
+ */
+export function AddDataSteps({
+  taken,
+  initial,
+  onSaved,
+  title = "Add data",
+  sub = "Choose where it comes from. Next you approve the fields apps may read.",
+  footer,
+}: {
+  /** Names already in use, lowercase. */
+  taken: string[];
+  /** A source to open on, when a card picked one. */
+  initial?: Source | null;
+  onSaved: (d: Dataset) => Promise<void>;
+  title?: string;
+  sub?: string;
+  /** Shown under the source list on the first step only. */
+  footer?: ReactNode;
+}) {
   const [source, setSource] = useState<Source | null>(initial ?? null);
   const [sample, setSample] = useState<Sample | null>(null);
 
   return (
-    <Dialog label="Add data" onClose={onClose}>
+    <>
       {sample ? (
         <Review
           sample={sample}
@@ -1485,10 +1515,7 @@ function AddDialog({
         />
       ) : (
         <div className="cx-step">
-          <DialogHead
-            title="Add data"
-            sub="Choose where it comes from. Next you approve the fields apps may read."
-          />
+          <DialogHead title={title} sub={sub} />
           <div className="cx-sources">
             {SOURCES.map((s) => (
               <button
@@ -1505,9 +1532,10 @@ function AddDialog({
               </button>
             ))}
           </div>
+          {footer}
         </div>
       )}
-    </Dialog>
+    </>
   );
 }
 

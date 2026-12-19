@@ -66,8 +66,10 @@
   color: var(--quiet);
   font-size: 12px;
 }
+/* Amber is for ends only; a wide row rule is said in ink, not in colour. */
 .ct-warn {
-  color: var(--until);
+  color: var(--ink);
+  font-weight: 520;
 }
 .ct-tag {
   margin-left: 6px;
@@ -127,6 +129,15 @@
 }
 .ed-body.has-contract {
   position: relative;
+}
+/* Phone: one pane at a time, so one column, Contract or not. */
+@media (max-width: 760px) {
+  .ed-body.has-contract,
+  .ed-body.has-contract.is-contract-hidden,
+  .ed.is-chat-hidden .ed-body.has-contract,
+  .ed.is-chat-hidden .ed-body.has-contract.is-contract-hidden {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Flow view: one app as a Scratch-style column of blocks, read only. */

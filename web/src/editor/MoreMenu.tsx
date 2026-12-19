@@ -5,7 +5,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
-import { MoreHorizontal, type LucideIcon } from "lucide-react";
+import { ChevronDown, MoreHorizontal, type LucideIcon } from "lucide-react";
 
 export type MenuItem =
   | {
@@ -25,10 +25,13 @@ export function MoreMenu({
   items,
   label = "More",
   disabled,
+  labelled,
 }: {
   items: MenuItem[];
   label?: string;
   disabled?: boolean;
+  // Show the word on the button, not only an icon.
+  labelled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -82,16 +85,23 @@ export function MoreMenu({
       <button
         ref={button}
         type="button"
-        className="ed-icon"
-        aria-label={label}
-        title={label}
+        className={labelled ? "ed-more-btn" : "ed-icon"}
+        aria-label={labelled ? undefined : label}
+        title={labelled ? undefined : label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
       >
-        <MoreHorizontal size={18} />
+        {labelled ? (
+          <>
+            {label}
+            <ChevronDown size={15} aria-hidden="true" />
+          </>
+        ) : (
+          <MoreHorizontal size={18} />
+        )}
       </button>
       {open && (
         <div

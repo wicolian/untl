@@ -75,6 +75,7 @@ export function EditorShell({
   initialPane = "chat",
   contract,
   until,
+  overview,
   children,
 }: {
   label: string;
@@ -105,11 +106,17 @@ export function EditorShell({
   contract?: ReactNode;
   // The Until line beside the state, for an app that has an end.
   until?: ReactNode;
+  // The app's own header for a running app: what it is, who uses it, when it
+  // ends and the main actions. It replaces the top bar, and the views move to
+  // a row of text tabs under it.
+  overview?: ReactNode;
   children: ReactNode;
 }) {
   const [chatOpen, setChatOpen] = useState(true);
+  // With an overview the key facts are already on top, so the Contract opens
+  // only when asked for.
   const [contractOpen, setContractOpen] = useState(
-    () => typeof window === "undefined" || window.innerWidth >= 1180,
+    () => !overview && (typeof window === "undefined" || window.innerWidth >= 1180),
   );
   const [pane, setPane] = useState<"chat" | "app">(initialPane);
   const first = useRef(true);
@@ -129,140 +136,192 @@ export function EditorShell({
       html.style.overflow = before;
     };
   }, []);
+  // Text tabs. Arrow keys move between them, as in any tab list.
+  const tabList = (textOnly: boolean) => (
+    <div
+      className="ed-tabs"
+      role="tablist"
+      aria-label="View"
+      onKeyDown={(e) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+        const list = Array.from(
+          e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+        );
+        const at = list.indexOf(document.activeElement as HTMLButtonElement);
+        if (at < 0) return;
+        e.preventDefault();
+        const next =
+          e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? list.length - 1
+              : (at + (e.key === "ArrowRight" ? 1 : -1) + list.length) % list.length;
+        list[next]?.focus();
+        list[next]?.click();
+      }}
+    >
+      {tabs.map((t) => {
+        const Icon = tabIcons[t.id];
+        // In the top bar, Code and History are the quiet ones: icons only when narrow.
+        const quiet = !textOnly && (t.id === "code" || t.id === "history");
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            tabIndex={tab === t.id ? 0 : -1}
+            className={"ed-tab" + (quiet ? " is-quiet" : "")}
+            aria-label={quiet ? tabNames[t.id] : undefined}
+            title={quiet ? tabNames[t.id] : undefined}
+            onClick={() => onTab(t.id)}
+          >
+            {!textOnly && <Icon size={15} aria-hidden="true" />}
+            <span className="ed-tab-name">{tabNames[t.id]}</span>
+            {t.count !== undefined && (
+              <span className="ed-count">{t.count.toLocaleString()}</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+  const deviceGroup = (
+    tab === "preview" && (
+      <div className="ed-device" role="group" aria-label="Preview width">
+        <button
+          type="button"
+          className="ed-icon"
+          aria-pressed={device === "desktop"}
+          aria-label="Desktop width"
+          title="Desktop width"
+          onClick={() => onDevice("desktop")}
+        >
+          <Monitor size={16} />
+        </button>
+        <button
+          type="button"
+          className="ed-icon"
+          aria-pressed={device === "phone"}
+          aria-label="Phone width"
+          title="Phone width"
+          onClick={() => onDevice("phone")}
+        >
+          <Smartphone size={16} />
+        </button>
+      </div>
+    )
+  );
+  const contractToggle = (labelled: boolean) =>
+    contract && (
+      <button
+        type="button"
+        className={labelled ? "ed-toggle ed-contract-toggle" : "ed-icon ed-contract-toggle"}
+        aria-pressed={contractOpen}
+        aria-label={labelled ? undefined : contractOpen ? "Hide the contract" : "Show the contract"}
+        title={contractOpen ? "Hide the contract" : "Show the contract"}
+        onClick={() => setContractOpen((v) => !v)}
+      >
+        {contractOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+        {labelled && "Contract"}
+      </button>
+    );
   return (
     <section
       className={
         "ed" +
+        (overview ? " has-overview" : "") +
         (chatOpen ? "" : " is-chat-hidden") +
         (pane === "app" ? " is-pane-app" : " is-pane-chat")
       }
       aria-label={label}
     >
-      <header className="ed-top">
-        <div className="ed-left">
-          <button
-            type="button"
-            className="ed-icon"
-            onClick={back}
-            disabled={backDisabled}
-            aria-label={backLabel}
-            title={backLabel}
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <input
-            ref={titleRef}
-            className="ed-title"
-            aria-label="App name"
-            title={titleReadOnly ? title : "Rename"}
-            maxLength={100}
-            placeholder="App name"
-            value={title}
-            readOnly={titleReadOnly || !onTitle}
-            size={Math.max(6, Math.min(28, title.length + 1))}
-            onChange={(e) => onTitle?.(e.target.value)}
-            onBlur={() => onTitleDone?.()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-            }}
-          />
-          <span className={"ed-state is-" + tone}>{state}</span>
-          {until && <span className="ed-until">{until}</span>}
-        </div>
-        <div className="ed-mid">
-          <button
-            type="button"
-            className="ed-icon ed-chat-toggle"
-            aria-pressed={!chatOpen}
-            aria-label={chatOpen ? "Hide chat" : "Show chat"}
-            title={chatOpen ? "Hide chat" : "Show chat"}
-            onClick={() => setChatOpen((v) => !v)}
-          >
-            {chatOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-          </button>
-          <div className="ed-tabs" role="tablist" aria-label="View">
-            {tabs.map((t) => {
-              const Icon = tabIcons[t.id];
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === t.id}
-                  // Code and History are the quiet ones: icons only when narrow.
-                  className={
-                    "ed-tab" +
-                    (t.id === "code" || t.id === "history" ? " is-quiet" : "")
-                  }
-                  aria-label={
-                    t.id === "code" || t.id === "history" ? tabNames[t.id] : undefined
-                  }
-                  title={tabNames[t.id]}
-                  onClick={() => onTab(t.id)}
-                >
-                  <Icon size={15} aria-hidden="true" />
-                  <span className="ed-tab-name">{tabNames[t.id]}</span>
-                  {t.count !== undefined && (
-                    <span className="ed-count">{t.count.toLocaleString()}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          {tab === "preview" && (
-            <div className="ed-device" role="group" aria-label="Preview width">
-              <button
-                type="button"
-                className="ed-icon"
-                aria-pressed={device === "desktop"}
-                aria-label="Desktop width"
-                title="Desktop width"
-                onClick={() => onDevice("desktop")}
-              >
-                <Monitor size={16} />
-              </button>
-              <button
-                type="button"
-                className="ed-icon"
-                aria-pressed={device === "phone"}
-                aria-label="Phone width"
-                title="Phone width"
-                onClick={() => onDevice("phone")}
-              >
-                <Smartphone size={16} />
-              </button>
-            </div>
-          )}
-          {openHref && (
-            <a
-              className="ed-icon"
-              href={openHref}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Open in a new tab"
-              title="Open in a new tab"
-            >
-              <ExternalLink size={16} />
-            </a>
-          )}
-        </div>
-        <div className="ed-right">
-          {contract && (
+      {overview ? (
+        <>
+          {overview}
+          <div className="ed-viewbar">
             <button
               type="button"
-              className="ed-icon ed-contract-toggle"
-              aria-pressed={contractOpen}
-              aria-label={contractOpen ? "Hide the contract" : "Show the contract"}
-              title={contractOpen ? "Hide the contract" : "Show the contract"}
-              onClick={() => setContractOpen((v) => !v)}
+              className="ed-toggle ed-chat-toggle"
+              aria-pressed={chatOpen}
+              title={chatOpen ? "Hide chat" : "Show chat"}
+              onClick={() => setChatOpen((v) => !v)}
             >
-              {contractOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
+              {chatOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+              Chat
             </button>
-          )}
-          {more}
-          {primary}
-        </div>
-      </header>
+            {tabList(true)}
+            <span className="ed-viewbar-end">
+              {deviceGroup}
+              {contractToggle(true)}
+            </span>
+          </div>
+        </>
+      ) : (
+        <header className="ed-top">
+          <div className="ed-left">
+            <button
+              type="button"
+              className="ed-icon"
+              onClick={back}
+              disabled={backDisabled}
+              aria-label={backLabel}
+              title={backLabel}
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <input
+              ref={titleRef}
+              className="ed-title"
+              aria-label="App name"
+              title={titleReadOnly ? title : "Rename"}
+              maxLength={100}
+              placeholder="App name"
+              value={title}
+              readOnly={titleReadOnly || !onTitle}
+              size={Math.max(6, Math.min(28, title.length + 1))}
+              onChange={(e) => onTitle?.(e.target.value)}
+              onBlur={() => onTitleDone?.()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
+            />
+            <span className={"ed-state is-" + tone}>{state}</span>
+            {until && <span className="ed-until">{until}</span>}
+          </div>
+          <div className="ed-mid">
+            <button
+              type="button"
+              className="ed-icon ed-chat-toggle"
+              aria-pressed={!chatOpen}
+              aria-label={chatOpen ? "Hide chat" : "Show chat"}
+              title={chatOpen ? "Hide chat" : "Show chat"}
+              onClick={() => setChatOpen((v) => !v)}
+            >
+              {chatOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+            </button>
+            {tabList(false)}
+            {deviceGroup}
+            {openHref && (
+              <a
+                className="ed-icon"
+                href={openHref}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open in a new tab"
+                title="Open in a new tab"
+              >
+                <ExternalLink size={16} />
+              </a>
+            )}
+          </div>
+          <div className="ed-right">
+            {contractToggle(false)}
+            {more}
+            {primary}
+          </div>
+        </header>
+      )}
       <div
         className={
           "ed-body" +

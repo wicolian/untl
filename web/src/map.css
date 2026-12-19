@@ -763,7 +763,7 @@ button.bm-chipnode:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 200px;
+  width: 216px;
   height: 56px;
   padding: 0 10px;
 }
@@ -813,7 +813,8 @@ button.bm-chipnode:hover {
   font-size: 12px;
 }
 .mg-text small.live {
-  color: var(--green);
+  /* "Live until ..." has an end, so it is amber, not green. */
+  color: var(--until);
 }
 .mg-object,
 .mg-app {
@@ -822,10 +823,10 @@ button.bm-chipnode:hover {
   padding-bottom: 8px;
 }
 .mg-object {
-  width: 188px;
+  width: 216px;
 }
 .mg-app {
-  width: 196px;
+  width: 224px;
   border-style: dashed;
   border-color: color-mix(in srgb, var(--quiet) 70%, transparent);
   box-shadow: none;
@@ -1472,9 +1473,26 @@ button.bm-suggest-open:disabled {
 .mg-editor .mg {
   height: max(560px, calc(100dvh - 206px));
 }
-.mg.is-editing .mg-node:hover li .react-flow__handle {
+/* Field dots on a source: faint at rest, clear on the row under the pointer
+   or the card in focus, so a first-time owner sees where a link starts. */
+.mg.is-editing .mg-source li .mg-drag-dot {
   pointer-events: all;
+  opacity: 0.35;
+  cursor: crosshair;
+}
+.mg.is-editing .mg-source:hover li .mg-drag-dot,
+.mg.is-editing .react-flow__node:focus-visible .mg-source li .mg-drag-dot,
+.mg.is-editing .react-flow__node.mg-selected .mg-source li .mg-drag-dot {
+  opacity: 0.7;
+}
+.mg.is-editing .mg-source li:hover .mg-drag-dot {
   opacity: 1;
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: translate(50%, -50%) scale(1.25);
+}
+.mg.is-editing .mg-source li:hover {
+  background: var(--well);
 }
 .mg.is-editing .mg-node li .react-flow__handle-right {
   right: -1px;
@@ -1483,13 +1501,15 @@ button.bm-suggest-open:disabled {
   left: -1px;
 }
 .mg.is-editing .react-flow__handle {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--panel);
   border: 1px solid var(--line-strong);
   opacity: 0;
-  transition: opacity 0.12s;
+  transition:
+    opacity 0.12s,
+    transform 0.12s;
 }
 .mg.is-editing .react-flow__handle:hover {
   background: var(--accent);
@@ -1812,6 +1832,387 @@ button.bm-suggest-open:disabled {
   }
   .mg-side {
     max-height: none;
+  }
+}
+
+/* ---------- wiring the map ---------- */
+.mg-editor .mg {
+  height: max(560px, calc(100dvh - 190px));
+}
+.mg-side {
+  max-height: max(560px, calc(100dvh - 190px));
+}
+
+/* one band per app: its title over its tables */
+.mg-lane {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--line);
+  pointer-events: none;
+}
+.mg-lane strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 560;
+}
+.mg-lane small {
+  flex-shrink: 0;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.mg .react-flow__node-lane {
+  cursor: default;
+}
+
+/* canvas tools, top right */
+.mg-tools {
+  display: flex;
+  gap: 6px;
+  margin: 12px;
+}
+.mg-tools .mg-btn {
+  box-shadow: var(--lift);
+}
+
+/* the inline "+" in the sources column */
+.mg-add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 216px;
+  height: 76px;
+  padding: 0 12px;
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.mg-add:hover {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+.mg-add-plus {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--well);
+  color: var(--ink);
+  flex-shrink: 0;
+}
+.mg-add .mg-text small {
+  white-space: normal;
+}
+.mg .react-flow__node-add:focus-visible .mg-add {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* hint at the foot of the canvas */
+.mg-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(520px, calc(100% - 200px));
+  margin-bottom: 14px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--body);
+  font-size: 12.5px;
+  box-shadow: var(--lift);
+}
+.mg-hint svg {
+  flex-shrink: 0;
+}
+.mg-hint-card {
+  fill: var(--panel);
+  stroke: var(--line-strong);
+}
+.mg-hint-dot {
+  fill: var(--accent);
+}
+.mg-hint-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+}
+
+/* while a field is dragged: the live line and which cards take it */
+.mg-conn-path {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-dasharray: 5 4;
+}
+.mg-conn.is-valid .mg-conn-path {
+  stroke-width: 2;
+  stroke-dasharray: none;
+}
+.mg-conn-end {
+  fill: var(--panel);
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
+.mg-conn.is-valid .mg-conn-end {
+  fill: var(--accent);
+}
+.mg.is-linking .react-flow__node.mg-not-target {
+  opacity: 0.3;
+}
+.mg.is-linking .react-flow__edge {
+  opacity: 0.25;
+}
+.mg-source.is-valid {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+.mg-source.is-valid.is-over,
+.mg .react-flow__node.mg-drop .mg-source {
+  border-style: solid;
+  box-shadow: 0 0 0 3px var(--tint);
+}
+.mg-source.is-origin {
+  border-color: var(--accent);
+}
+.mg-source li.is-target {
+  background: var(--tint);
+}
+.mg-source li.is-target code {
+  color: var(--accent);
+  font-weight: 600;
+}
+.mg-drop-tag {
+  margin-left: auto;
+  color: var(--accent) !important;
+  font-weight: 560;
+}
+.mg.is-editing .mg-source.is-valid li.is-target .mg-drop-dot {
+  pointer-events: all;
+  opacity: 1;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* the confirm card after a drop, and the card on a line */
+.mg-pop {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--lift);
+}
+.mg-pop-title {
+  padding-right: 24px;
+  font-size: 14.5px;
+  font-weight: 570;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+.mg-pop-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--quiet);
+}
+.mg-pop-pair span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mg-pop-pair code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--body);
+}
+.mg-pop-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+.mg-pop-btns .mg-btn {
+  align-self: auto;
+}
+.mg-pop-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.mg-pop-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.mg-pop-ask p {
+  color: var(--body);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.mg-pop-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* a link just made, and the line whose card is open */
+.mg-edge.picked .react-flow__edge-path,
+.mg-edge.made .react-flow__edge-path {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+.mg-edge.made .react-flow__edge-path {
+  animation: mg-made 1.6s ease-out 1;
+}
+@keyframes mg-made {
+  0% {
+    stroke-width: 6;
+    stroke-opacity: 0.4;
+  }
+  100% {
+    stroke-width: 2.4;
+    stroke-opacity: 1;
+  }
+}
+.mg .react-flow__node.mg-arrived .mg-node {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--tint);
+  animation: mg-arrive 0.6s ease-out 1;
+}
+@keyframes mg-arrive {
+  from {
+    transform: scale(0.96);
+    opacity: 0.4;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* side panel */
+.mg-empty-line {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 540;
+}
+.mg-link-name {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 540;
+}
+.mg-links li:hover {
+  border-color: var(--line-strong);
+}
+.mg-keylink summary {
+  cursor: pointer;
+  color: var(--body);
+  font-size: 12.5px;
+  font-weight: 540;
+}
+.mg-keylink summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.mg-keylink[open] summary {
+  margin-bottom: 4px;
+}
+
+/* head: add a source in list view */
+.bm-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--btn);
+  border-radius: 8px;
+  background: var(--btn);
+  color: var(--on);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 540;
+  cursor: pointer;
+}
+.bm-add:hover {
+  opacity: 0.9;
+}
+.bm-add:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.bm-head.is-list .bm-view {
+  flex-direction: row;
+  align-items: center;
+}
+.bm-empty button.bm-empty-alt {
+  margin-top: 0;
+}
+
+/* the add-a-source sheet, on the right of the map */
+.cx-dialog.mc-sheet {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(560px, 100vw);
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+}
+.cx-dialog.mc-sheet[open] {
+  animation: mc-in 0.2s ease-out;
+}
+@keyframes mc-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.mc-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 16px !important;
+  color: var(--quiet);
+  font-size: 12.5px;
+}
+.mc-more .u-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-edge.made .react-flow__edge-path,
+  .mg .react-flow__node.mg-arrived .mg-node,
+  .cx-dialog.mc-sheet[open] {
+    animation: none;
   }
 }
 }

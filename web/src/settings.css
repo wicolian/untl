@@ -1,0 +1,244 @@
+/* Settings: a left section nav and one section at a time (20 Dec). Groups
+ * inside a section are separated by hairlines, never by cards in cards. */
+.set.settings-page {
+  max-width: 1120px;
+}
+.set-title {
+  font-size: 28px;
+  letter-spacing: -0.02em;
+  margin: 0 0 20px;
+}
+.set-shell {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 40px;
+  align-items: start;
+}
+.set-nav {
+  position: sticky;
+  top: 20px;
+}
+.set-nav [role="tablist"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.set-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--body);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.set-nav button svg {
+  color: var(--quiet);
+  flex: none;
+}
+.set-nav button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.set-nav button.active {
+  background: var(--well);
+  color: var(--ink);
+  font-weight: 560;
+}
+.set-nav button.active svg {
+  color: var(--ink);
+}
+.set-nav button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.set-panel {
+  min-width: 0;
+  max-width: 820px;
+}
+.set-panel-head {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.set-panel-head h2 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.set-panel-head h2:focus {
+  outline: none;
+}
+.set-panel-head p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--quiet);
+}
+.set-group {
+  padding: 24px 0;
+  border-bottom: 1px solid var(--line);
+}
+.set-group:last-child {
+  border-bottom: 0;
+}
+.set-group-head {
+  margin-bottom: 14px;
+}
+.set-group-head h3 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--ink);
+}
+.set-group-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--quiet);
+  max-width: 60ch;
+}
+.set-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 24px;
+  margin: 0;
+  font-size: 14px;
+}
+.set-facts > div {
+  display: contents;
+}
+.set-facts dt {
+  color: var(--quiet);
+}
+.set-facts dd {
+  margin: 0;
+  color: var(--ink);
+}
+.set-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.set-group-body > .set-actions:first-child {
+  margin-top: 0;
+}
+.set-actions .studio-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.set-quiet {
+  font-size: 13px;
+  color: var(--quiet);
+  padding: 20px 0;
+}
+.set-usage {
+  margin-bottom: 18px;
+  font-size: 14px;
+  color: var(--body);
+}
+.set-usage p {
+  margin: 0;
+}
+.set-warn {
+  margin-bottom: 8px !important;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 13px;
+}
+.set-details {
+  margin-top: 8px;
+}
+.set-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+}
+.set-details summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.set-details[open] summary {
+  margin-bottom: 10px;
+}
+/* Sections that bring their own section (Brand, Billing) lose the old
+ * heading: the panel header already names them. */
+.set-body > .settings-section > h2,
+.set-body > .settings-section > .settings-lede {
+  display: none;
+}
+.set-body > .settings-section {
+  padding-top: 24px;
+}
+.set-group-body :is(.cx-title, .cx-sub, .nx-head h1, .nx-head p, .si > header h1, .si > header p) {
+  display: none;
+}
+.set-group-body .provider-config {
+  max-width: 540px;
+}
+.set-group-body .provider-config > p:first-child {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .set-shell {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .set-nav {
+    position: static;
+    margin: 0 -4px;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--line);
+  }
+  .set-nav [role="tablist"] {
+    flex-direction: row;
+    padding: 0 4px 8px;
+  }
+  .set-nav button {
+    flex: none;
+    min-height: 40px;
+  }
+}
+/* In Settings the stand-in empty state is one quiet line and the button;
+ * the group heading above already says what a stand-in is. */
+.set-group-body .si-empty {
+  padding: 0;
+  text-align: left;
+  align-items: flex-start;
+  min-height: 0;
+  border: 0;
+  background: none;
+}
+.set-group-body .si-empty :is(.signature, h2, p) {
+  display: none;
+}
+.set-group-body .si-empty {
+  margin: 0;
+  max-width: none;
+}
+.set-group-body .si-empty .u-primary {
+  margin: 0;
+}
+
+/* Brand inside the settings panel: a narrower preview so the Corners
+   choice fits next to it; one column when the panel is narrow. */
+.set-panel .brand-settings {
+  grid-template-columns: minmax(300px, 1fr) 260px;
+}
+@media (max-width: 1100px) {
+  .set-panel .brand-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

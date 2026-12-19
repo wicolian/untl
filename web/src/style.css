@@ -26,7 +26,10 @@ button {
 }
 button {
   padding: 0;
-  border: 0;
+  /* Width only: "border: 0" also set the colour to currentColor, so a
+     shadcn outline button drew an ink border instead of the line colour. */
+  border-width: 0;
+  border-style: solid;
   cursor: pointer;
   background: transparent;
   transition:
@@ -1733,5 +1736,96 @@ dialog.dialog-fallback[open] {
 @media (max-width: 700px) {
   .plan-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Templates grouped by job (20 Dec): a filter row with counts, then one
+ * group per job with a sentence on what the group is for. */
+.tpl-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+.tpl-filters button.active .tpl-count {
+  color: inherit;
+}
+.tpl-filters button:focus-visible,
+.tpl-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.tpl-group {
+  margin-top: 32px;
+}
+.tpl-group + .tpl-group {
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+.tpl-group-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+.tpl-group-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--quiet);
+  max-width: 64ch;
+}
+.tpl-group .tpl-grid-all {
+  margin-top: 14px;
+}
+.tpl-art svg {
+  color: var(--graphite);
+}
+@media (max-width: 720px) {
+  .tpl-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -16px;
+    padding: 0 16px 2px;
+  }
+  .tpl-filters button {
+    flex-shrink: 0;
+  }
+  .tpl-group {
+    margin-top: 24px;
+  }
+}
+.templates-page .tpl-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 340px) 1fr;
+  gap: 12px 10px;
+}
+.templates-page .tpl-search {
+  max-width: none;
+}
+.templates-page .tpl-filters {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.templates-page .tpl-import {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+.tpl-import .template-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--body);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+@media (max-width: 720px) {
+  .templates-page .tpl-controls {
+    grid-template-columns: 1fr;
+  }
+  .templates-page .tpl-import {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: start;
   }
 }
