@@ -16,8 +16,8 @@
     "slash_commands": [
       {
         "command": "/untl",
-        "description": "Plan an app, or link your Untl account",
-        "usage_hint": "[what to build] | link CODE",
+        "description": "Create an app draft, list or close apps, or set alerts",
+        "usage_hint": "[what to build] | apps | close <app> | alerts <app> #channel | link CODE",
         "should_escape": false
       }
     ]

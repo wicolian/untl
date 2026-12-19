@@ -48,6 +48,7 @@ mod search;
 mod sheets;
 mod site;
 mod slack;
+mod slack_front;
 mod standins;
 mod steps;
 mod store;
@@ -103,6 +104,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(cloud::reclaim(database.clone()));
     tokio::spawn(apps::retention::sweep(database.clone()));
     tokio::spawn(hands::sweep(database.clone()));
+    tokio::spawn(slack_front::alert_sweep(database.clone()));
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(listener, api::router(database, "web/dist".into())).await?;
     Ok(())
@@ -116,6 +118,8 @@ mod hands_tests;
 mod projects_tests;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod slack_front_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]

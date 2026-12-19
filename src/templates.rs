@@ -24,6 +24,16 @@ pub fn routes() -> Router<Database> {
         .merge(starters::routes())
 }
 
+/// A starter draft project for a Slack request.
+pub(crate) fn draft_starter(
+    conn: &rusqlite::Connection,
+    user: i64,
+    id: &str,
+    now: i64,
+) -> Outcome<(String, String)> {
+    starters::draft_project(conn, user, id, now)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Import {

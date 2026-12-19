@@ -1,6 +1,8 @@
 # Untl Slack app
 
-A Bolt for JavaScript app in Socket Mode. People plan an app in Slack, the requester approves it, and Untl
+The signed HTTP front door (slash commands, mentions, buttons and usage alerts)
+is documented in [`docs/slack.md`](../docs/slack.md). This folder holds the
+original Bolt for JavaScript app in Socket Mode for the private pilot. People plan an app in Slack, the requester approves it, and Untl
 shares a link in the thread until the app closes. The app holds no data of its own: every step goes to the
 private Untl backend at `POST /api/slack`.
 
