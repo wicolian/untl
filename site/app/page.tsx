@@ -238,7 +238,7 @@ export default async function Home() {
               src="/shots/20-suggested-light.png"
               darkSrc="/shots/21-suggested-dark.png"
               alt="The Suggested from your map strip on the Business map: a Sales POC on Orders and an Admin console on Customers, each with Open draft."
-              caption="On the sample map, Orders has totals and dates, so Untl suggests a Sales POC on it. Customers gets an Admin console."
+              caption="Customers and Submissions suggest a Hackathon portal. Orders has totals and dates, so it gets a Sales POC. Customers has a status field, so it gets an Admin console."
             />
           </div>
         </Section>
