@@ -224,6 +224,19 @@ export type AppRun = AppSummary &
     serverEnabled?: boolean;
     // Public origin that serves /a/:token when the runtime is not this server.
     guestOrigin?: string;
+    // The end condition last saved in Access (date, deal, goal or manual).
+    end?: {
+      kind: "date" | "deal" | "goal" | "manual";
+      label?: string;
+      deal?: string | null;
+      updatedAt?: number;
+    };
+    // Rows kept in the app's own tables when it closed (owner read, local server).
+    outcome?: {
+      tables: { name: string; rows: Record<string, unknown>[]; count: number }[];
+      tablesKept: number;
+      records: number;
+    };
     steps?: import("./liveTypes").StepDef[];
     aiLimit?: number;
     assistant?: import("./assistTypes").AssistantConfig;
