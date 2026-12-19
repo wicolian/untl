@@ -3144,7 +3144,9 @@ export function Studio({
               note={
                 stock
                   ? "This count uses the built-in rules. Reviewers see only assigned items."
-                  : `Sends the app, data field names and your request to ${config.provider === "nexus" ? "Nexus Auto" : active}.`
+                  : needsKey
+                    ? "Add a model key to change this app by chat."
+                    : `Sends the app, data field names and your request to ${config.provider === "nexus" ? "Nexus Auto" : active}.`
               }
             />
           }
