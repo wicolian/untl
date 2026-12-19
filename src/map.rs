@@ -393,6 +393,18 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
         match list["provider"].as_str() {
             Some("fireflies") => object["entity"] = json!("Call"),
             Some("slack") => object["entity"] = json!("Slack message"),
+            Some("hubspot") => object["entity"] = json!("HubSpot record"),
+            Some("salesforce") => object["entity"] = json!("Salesforce record"),
+            Some("zendesk") => object["entity"] = json!("Ticket"),
+            Some("intercom") => object["entity"] = json!("Conversation"),
+            Some("stripe") => object["entity"] = json!("Stripe record"),
+            Some("linear") => object["entity"] = json!("Issue"),
+            Some("notion") => object["entity"] = json!("Notion page"),
+            Some("airtable") => object["entity"] = json!("Airtable record"),
+            Some("mysql") => object["entity"] = json!("Database row"),
+            Some("bigquery") => object["entity"] = json!("Query row"),
+            Some("posthog") => object["entity"] = json!("Event summary"),
+            Some("gong") => object["entity"] = json!("Call"),
             _ => {}
         }
         objects.push(object);
