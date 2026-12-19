@@ -83,8 +83,8 @@ export function ActivityFeed({ app, versions }: { app: AppRun; versions: Project
         setServer(list.map(readEntry).filter((e): e is Entry => !!e));
       },
     );
-    void optional<{ opens?: number; visitors?: number }>(`/api/apps/${id}/usage`).then((r) => {
-      if (alive && r.state === "ok") setOpens(r.data.opens ?? r.data.visitors ?? null);
+    void optional<{ opens?: number; visitors?: number; summary?: { opens?: number } }>(`/api/apps/${id}/usage`).then((r) => {
+      if (alive && r.state === "ok") setOpens(r.data.opens ?? r.data.summary?.opens ?? r.data.visitors ?? null);
     });
     return () => {
       alive = false;

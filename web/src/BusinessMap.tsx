@@ -647,9 +647,10 @@ function Workspace({
           {data.sample && (
             <p className="bm-sample">
               <span className="bm-chip keep">Sample company</span>
-              Juniper Supply is made-up data: two lists you can link, and two
-              draft apps that share one Customer record set. You control each
-              app&apos;s access on the map.
+              Juniper Data is a made-up vendor: its customers, accounts, deals,
+              tickets and product usage, linked here. Apps that name a map
+              object share its records. You control each app&apos;s access on
+              the map.
             </p>
           )}
           <StoreSwitch

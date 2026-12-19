@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { optional } from "../optional";
@@ -11,6 +11,8 @@ import "./close.css";
 // promote it to a spec). The end of the flow should read as a result.
 
 type Step = "crm" | "template" | "spec";
+type DealResult = { app: string; name: string; stage: string; outcome: string; pushed: boolean; at: number };
+const OUTCOME: Record<string, string> = { won: "Closed won", lost: "Closed lost" };
 type StepState = { state: "idle" | "busy" | "done" | "missing" | "error"; text?: string };
 
 const STEPS: Record<Step, { label: string; path: string; done: string; missing: string }> = {
@@ -52,6 +54,20 @@ export function ClosePage({
     template: { state: "idle" },
     spec: { state: "idle" },
   });
+  // The deal this app ran until, when the CRM recorded a result for it.
+  const [deal, setDeal] = useState<DealResult | null>(null);
+  useEffect(() => {
+    let live = true;
+    void optional<{ results: DealResult[] }>("/api/crm/results").then((r) => {
+      if (!live || r.state !== "ok") return;
+      const found = r.data.results.find((d) => d.app === app.id) ?? null;
+      setDeal(found);
+      if (found?.pushed) setSteps((s) => ({ ...s, crm: { state: "done", text: STEPS.crm.done } }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [app.id]);
   const rows = tables.reduce((n, t) => n + t.rows.length, 0);
   const days = Math.max(1, Math.round(((app.closedAt ?? Date.now()) - app.createdAt) / 86_400_000));
   async function run(step: Step) {
@@ -90,6 +106,20 @@ export function ClosePage({
           <dd>{tables.length}</dd>
         </div>
       </dl>
+      {deal && (
+        <section className="close-sec">
+          <h3>The deal</h3>
+          <p className="close-deal">
+            <span>{deal.name}</span>
+            <span className={"close-deal-outcome is-" + deal.outcome}>{OUTCOME[deal.outcome] ?? deal.stage}</span>
+          </p>
+          <p className="close-quiet">
+            {deal.pushed
+              ? `Untl wrote the result on the deal on ${new Date(deal.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}: how long it ran and who used it.`
+              : "The result is not on the deal yet."}
+          </p>
+        </section>
+      )}
       <section className="close-sec">
         <h3>Kept on your map</h3>
         {tables.length ? (

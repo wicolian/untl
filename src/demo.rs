@@ -431,7 +431,7 @@ const KAI: &str = "kai@brightline.example";
 const DAY: i64 = 86_400_000;
 const HOUR: i64 = 3_600_000;
 /// The map object of the vendor's product usage, read by the Northwind POC.
-pub const USAGE: &str = "product_usage";
+pub const USAGE: &str = "usage";
 const USAGE_FIELDS: &[(&str, &str)] = &[
     ("account", "text"),
     ("domain", "text"),
@@ -1024,6 +1024,19 @@ mod story_tests {
         let (_, results, _) = call(&f.app, demo, &guest, "/api/crm/results", Value::Null).await;
         let result = &results["results"][0];
         assert_eq!((result["app"].as_str(), result["outcome"].as_str(), result["pushed"].as_bool()), (Some(closed.as_str()), Some("won"), Some(true)), "{results}");
+
+        // One identity match waits: Northwind and NORTHWIND Inc.
+        let (_, matches, _) = call(&f.app, demo, &guest, "/api/matches/customer", Value::Null).await;
+        let pending: Vec<(String, String)> = matches["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["a"]["name"].as_str().unwrap_or("").to_owned(), c["b"]["name"].as_str().unwrap_or("").to_owned()))
+            .collect();
+        assert!(
+            pending.iter().any(|(a, b)| [a.as_str(), b.as_str()].contains(&"Northwind") && [a.as_str(), b.as_str()].contains(&"NORTHWIND Inc")),
+            "{pending:?}"
+        );
 
         // A second call adds nothing.
         let (code, again, _) = call(&f.app, demo, &guest, "/api/demo/story", json!({})).await;

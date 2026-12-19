@@ -757,6 +757,21 @@ function Until({ app, onSaveEnds }: { app: AppRun; onSaveEnds?: (deadline: numbe
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [endRoute, setEndRoute] = useState<"unknown" | "missing">("unknown");
+  // The CRM deal this app runs until, when one is set: the sheet opens on it.
+  const [deal, setDeal] = useState<{ name: string; stage: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void optional<{ deal: { name: string; stage: string } | null }>(
+      `/api/apps/${encodeURIComponent(app.id)}/deal`,
+    ).then((r) => {
+      if (!alive || r.state !== "ok" || !r.data.deal) return;
+      setDeal(r.data.deal);
+      setKind("deal");
+    });
+    return () => {
+      alive = false;
+    };
+  }, [app.id]);
   async function save() {
     setError("");
     setNote("");
@@ -838,7 +853,13 @@ function Until({ app, onSaveEnds }: { app: AppRun; onSaveEnds?: (deadline: numbe
           <Input value={goal} placeholder="Security review signed" onChange={(e) => setGoal(e.target.value)} />
         </label>
       )}
-      {kind !== "date" && endRoute === "missing" ? (
+      {kind === "deal" && deal && (
+        <p className="as-note">
+          Ends when {deal.name} closes, won or lost. Now: {deal.stage}. The date above stays as the
+          latest end.
+        </p>
+      )}
+      {kind === "deal" && deal ? null : kind !== "date" && endRoute === "missing" ? (
         <p className="as-note as-hold">
           Ending on a deal stage, a goal or by hand is not on this server yet. The date above still
           applies.

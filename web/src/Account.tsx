@@ -142,6 +142,9 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
               );
               if (!isDemo) localStorage.setItem("untl-returning", "yes");
               else track("demo_started");
+              // The demo opens on the POC story: two live apps and a closed one.
+              // A server without the route still opens the plain demo.
+              if (isDemo) await optional("/api/demo/story", {});
               if (!isDemo && !signing) {
                 working(false);
                 setFresh(s);
