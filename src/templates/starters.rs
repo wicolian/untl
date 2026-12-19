@@ -170,7 +170,7 @@ pub(crate) fn poc_file(id: &str, object: Option<(&str, &[(&str, &str)])>, prospe
     match object {
         Some((name, fields)) => {
             let columns: Map<String, Value> = fields.iter().map(|(f, t)| ((*f).to_owned(), json!({"type": t}))).collect();
-            build_bound(id, name, &columns, prospect)
+            build_bound(id, name, name, &columns, prospect)
         }
         None => build_for(id, None, prospect),
     }
