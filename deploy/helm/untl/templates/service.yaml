@@ -5,6 +5,10 @@ metadata:
   labels: {{- include "untl.labels" . | nindent 4 }}
 spec:
   type: {{ .Values.service.type }}
+  {{- if and (include "untl.ha" .) (gt (int .Values.server.replicas) 1) .Values.server.stickySessions }}
+  # Build progress lives in the server that runs the build.
+  sessionAffinity: ClientIP
+  {{- end }}
   selector: {{- include "untl.selector" . | nindent 4 }}
     app.kubernetes.io/component: server
   ports:

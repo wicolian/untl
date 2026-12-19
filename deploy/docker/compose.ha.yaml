@@ -1,0 +1,123 @@
+# Untl self-host with two servers and Postgres. See docs/self-host.md, "High availability".
+#
+#   cp deploy/docker/env.example .env        # set UNTL_LICENSE_PATH; add UNTL_PG_PASSWORD
+#   docker compose -f deploy/docker/compose.ha.yaml --env-file .env up -d --build
+#   open http://localhost:4317
+#
+# Five containers: Postgres 17 (the state), two Untl servers (each keeps only a cache copy),
+# nginx in front (ip_hash, so a browser stays on one server while a build runs) and the build
+# sandbox. This is an example on one host: Postgres here is a single container on a local
+# volume. In production use a managed or replicated Postgres (RDS, Cloud SQL, Azure Database
+# for PostgreSQL, Patroni) and run the servers on different hosts.
+name: untl-ha
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+x-server: &server
+  <<: *hardening
+  image: ${UNTL_IMAGE:-untl-selfhost:local}
+  command: ["server"]
+  environment:
+    UNTL_SANDBOX_URL: http://sandbox:8080
+    UNTL_LICENSE_FILE: /run/secrets/untl-license
+    UNTL_FIREWORKS_KEY: ${UNTL_FIREWORKS_KEY:-}
+    UNTL_SIGNUP_DOMAINS: ${UNTL_SIGNUP_DOMAINS:-}
+    UNTL_PLAN_LIMIT: ${UNTL_PLAN_LIMIT:-200}
+    # State lives in Postgres. /data holds only this server's cache copy.
+    UNTL_DATABASE_URL: postgres://untl:${UNTL_PG_PASSWORD:?set UNTL_PG_PASSWORD in .env}@postgres:5432/untl?sslmode=disable
+    UNTL_DATABASE_SCHEMA: untl
+  secrets: [untl-license]
+  tmpfs:
+    - /tmp:size=256m
+    - /data:size=2g,uid=10001,gid=10001,mode=0700
+  networks: [edge, builds, state]
+  depends_on:
+    postgres: { condition: service_healthy }
+    sandbox: { condition: service_healthy }
+  mem_limit: ${UNTL_MEMORY:-1g}
+  pids_limit: 256
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: untl
+      POSTGRES_DB: untl
+      POSTGRES_PASSWORD: ${UNTL_PG_PASSWORD:?set UNTL_PG_PASSWORD in .env}
+    volumes:
+      - untl-pg:/var/lib/postgresql/data
+    networks: [state]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U untl -d untl"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  untl-1:
+    <<: *server
+    build: ../..
+  untl-2:
+    <<: *server
+
+  lb:
+    image: nginx:1.27-alpine
+    ports:
+      - "${UNTL_BIND:-127.0.0.1}:${UNTL_PORT:-4317}:4317"
+    configs:
+      - source: lb
+        target: /etc/nginx/conf.d/default.conf
+    networks: [edge]
+    depends_on: [untl-1, untl-2]
+    restart: unless-stopped
+
+  sandbox:
+    <<: *hardening
+    image: ${UNTL_IMAGE:-untl-selfhost:local}
+    command: ["sandbox"]
+    environment:
+      UNTL_SANDBOX_CONCURRENCY: ${UNTL_SANDBOX_CONCURRENCY:-1}
+      UNTL_SANDBOX_TIMEOUT_MS: "55000"
+    tmpfs:
+      - /tmp:size=1g,mode=1777
+    networks: [builds]
+    mem_limit: ${UNTL_SANDBOX_MEMORY:-2g}
+    cpus: ${UNTL_SANDBOX_CPUS:-2}
+    pids_limit: 512
+
+configs:
+  lb:
+    content: |
+      upstream untl {
+        ip_hash;                       # a browser stays on one server (build progress)
+        server untl-1:4317 max_fails=2 fail_timeout=5s;
+        server untl-2:4317 max_fails=2 fail_timeout=5s;
+      }
+      server {
+        listen 4317;
+        client_max_body_size 8m;
+        location / {
+          proxy_pass http://untl;
+          proxy_set_header Host $$host;
+          proxy_set_header X-Forwarded-For $$proxy_add_x_forwarded_for;
+          proxy_next_upstream error timeout http_502 http_503;
+          proxy_read_timeout 300s;
+        }
+      }
+
+secrets:
+  untl-license:
+    file: ${UNTL_LICENSE_PATH:?set UNTL_LICENSE_PATH in .env}
+
+volumes:
+  untl-pg:
+
+networks:
+  edge: {}
+  state:
+    internal: true
+  builds:
+    internal: true

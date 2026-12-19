@@ -1,4 +1,8 @@
+{{- if include "untl.ha" . }}
+Untl is starting. {{ .Values.server.replicas }} server pod(s) storing state in Postgres (schema {{ .Values.database.schema }}) and {{ .Values.sandbox.replicas }} build sandbox pod(s).
+{{- else }}
 Untl is starting. One server pod (SQLite on {{ if .Values.persistence.enabled }}a PersistentVolumeClaim{{ else }}an emptyDir: data is lost on restart{{ end }}) and {{ .Values.sandbox.replicas }} build sandbox pod(s).
+{{- end }}
 
 {{- if .Values.ingress.enabled }}
 Open {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}
