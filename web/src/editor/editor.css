@@ -37,7 +37,7 @@
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   color: var(--quiet);
 }
 .ed-icon:hover:not(:disabled),
@@ -51,7 +51,7 @@
   max-width: 320px;
   padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   font-size: 15px;
   font-weight: 570;
@@ -110,7 +110,7 @@
   display: inline-flex;
   gap: 2px;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--well);
 }
 .ed-tab {
@@ -119,7 +119,7 @@
   gap: 6px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: 6px;
   color: var(--body);
   font-size: 13px;
   font-weight: 500;
@@ -171,7 +171,7 @@
   overflow: auto;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel);
   box-shadow:
     0 8px 24px #10131a1f,
@@ -289,7 +289,7 @@
   width: 100%;
   padding: 10px 12px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--well);
   text-align: left;
   transition: background-color 150ms cubic-bezier(.23, 1, .32, 1),
@@ -336,7 +336,7 @@
   margin-top: 8px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
 }
 .ed-cannot {
@@ -401,7 +401,7 @@
   align-self: flex-start;
   padding: 4px 10px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 6px;
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -411,7 +411,7 @@
 .ed-progress {
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 .ed-progress-head {
   display: flex;
@@ -434,7 +434,7 @@
   margin-left: auto;
   padding: 3px 9px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 6px;
   font-size: 12px;
 }
 .ed-stop:hover {
@@ -615,7 +615,7 @@
   min-height: 28px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--body);
   font-size: 12.5px;
@@ -635,7 +635,7 @@
   width: 32px;
   height: 32px;
   margin-left: auto;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--btn);
   color: var(--on);
 }
@@ -711,7 +711,7 @@
 }
 .ed-stage.is-phone > .studio-frame {
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 16px;
 }
 .ed-stage.is-records,
 .ed-stage.is-history {
@@ -824,7 +824,7 @@
   overflow: auto;
   max-height: 60vh;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--paper);
 }
 .ed-table table {
@@ -937,7 +937,7 @@
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 .ed-pub-who svg {
   margin-top: 2px;
@@ -1252,7 +1252,7 @@
   gap: 6px;
   height: 30px;
   padding: 0 10px 0 8px;
-  border-radius: 7px;
+  border-radius: 6px;
   color: var(--quiet);
   font-size: 13px;
   font-weight: 500;

@@ -11,7 +11,7 @@
 /* Launch panel: AI steps block */
 .ai-steps {
   border: 1px solid var(--line, #dfdcd3);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 12px;
   margin: 12px 0;
   display: grid;
@@ -95,7 +95,7 @@
 }
 .records-stat {
   border: 1px solid var(--line, #dfdcd3);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 10px 12px;
   background: #fff;
   display: grid;
@@ -151,7 +151,7 @@
 .records-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--line, #dfdcd3);
-  border-radius: 10px;
+  border-radius: 12px;
   background: #fff;
 }
 .records-table {
@@ -191,7 +191,7 @@
 }
 .records-empty {
   border: 1px dashed var(--line, #dfdcd3);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 22px 14px;
   text-align: center;
   color: var(--muted, #65625a);

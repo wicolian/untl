@@ -13,7 +13,7 @@
   max-width: 100%;
   background: var(--paper);
   padding: 11px;
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--ink);
   border: 1px solid var(--line);
 }
@@ -63,7 +63,7 @@
   padding: 9px 13px;
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 500;
   min-height: 40px;
@@ -88,7 +88,7 @@
   min-width: 0;
   block-size: 5px;
   overflow: hidden;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 0;
   color: var(--accent);
   background: var(--line);
@@ -174,7 +174,7 @@
   color: var(--on);
   min-height: 50px;
   font-size: 15px;
-  border-radius: 11px;
+  border-radius: 12px;
   padding: 10px;
   font-weight: 540;
 }
@@ -196,7 +196,7 @@
 }
 .stock-report {
   background: var(--panel);
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 22px;
   border: 1px solid var(--line);
   margin: 18px 0;
@@ -327,7 +327,7 @@
   padding: 9px 13px;
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 500;
   min-height: 40px;
@@ -386,7 +386,7 @@
   padding: 9px 13px;
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 500;
   min-height: 40px;

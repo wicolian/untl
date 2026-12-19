@@ -55,7 +55,7 @@
 }
 .decision-list li {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel);
   padding: 10px 12px;
   display: grid;

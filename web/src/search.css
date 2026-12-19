@@ -9,7 +9,7 @@
   align-items: center;
   gap: 8px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--paper);
   padding: 0 12px;
   color: var(--quiet);
@@ -40,7 +40,7 @@
 .search-hits {
   display: grid;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--paper);
   overflow: hidden;
 }
@@ -102,7 +102,7 @@
   display: grid;
   gap: 8px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--paper);
   padding: 12px 14px;
 }
@@ -120,7 +120,7 @@
 .search-ask-row input {
   flex: 1;
   min-width: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--paper);
   padding: 9px 11px;

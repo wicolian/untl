@@ -105,7 +105,7 @@
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
-  border-radius: 10px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--danger) 7%, var(--panel));
   color: var(--danger);
   font-size: 13px;
@@ -157,7 +157,7 @@
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 11px;
+  border-radius: 12px;
   background: var(--tint);
   color: var(--accent);
 }
@@ -242,7 +242,7 @@
 .cx-count {
   min-width: 22px;
   padding: 0 7px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--well);
   color: var(--body);
   font-size: 12px;
@@ -253,7 +253,7 @@
   display: inline-flex;
   align-items: center;
   padding: 0 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--tint);
   color: var(--accent);
   font-size: 11px;
@@ -305,7 +305,7 @@
   width: 34px;
   height: 34px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--body);
   flex-shrink: 0;
 }
@@ -351,7 +351,7 @@
   margin: 0 16px 14px 62px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
-  border-radius: 10px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--danger) 5%, var(--panel));
   font-size: 13px;
   line-height: 18px;
@@ -378,7 +378,7 @@
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
 }
 .cx-table {
   width: 100%;
@@ -416,7 +416,7 @@
 .cx-preview-empty {
   padding: 18px;
   border: 1px dashed var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--quiet);
   font-size: 13px;
   text-align: center;
@@ -737,7 +737,7 @@
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--well);
   color: var(--ink);
   flex-shrink: 0;
@@ -808,7 +808,7 @@
   padding: 0;
   list-style: none;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow-y: auto;
 }
 .cx-field-list li + li {
@@ -950,7 +950,7 @@
 }
 .cx-proposal code {
   background: var(--well);
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 4px 6px;
   font-size: 12px;
 }
@@ -960,7 +960,7 @@
 .cx-suggest .cx-coverage {
   height: 5px;
   background: var(--well);
-  border-radius: 5px;
+  border-radius: 6px;
   overflow: hidden;
   margin: 1px 0 12px;
 }
