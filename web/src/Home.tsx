@@ -730,24 +730,6 @@ export function TemplatesPage({
           <h1>Templates</h1>
           <p>Each opens as a draft with sample rows and no model call. Nothing goes out until you share it.</p>
         </div>
-        <div className="tpl-import">
-          <button
-            className="template-btn"
-            disabled={busy}
-            onClick={onImportLayout}
-          >
-            <Layers3 size={15} />
-            Import template
-          </button>
-          <button
-            className="template-btn"
-            disabled={busy}
-            onClick={onImportSource}
-          >
-            <FileCode2 size={15} />
-            Use your own HTML or skill JSON
-          </button>
-        </div>
       </div>
       <div className="tpl-controls">
         <label className="tpl-search">
@@ -778,6 +760,24 @@ export function TemplatesPage({
               </button>
             );
           })}
+        </div>
+        <div className="tpl-import">
+          <button
+            className="template-btn"
+            disabled={busy}
+            onClick={onImportLayout}
+          >
+            <Layers3 size={15} />
+            Import template
+          </button>
+          <button
+            className="template-btn"
+            disabled={busy}
+            onClick={onImportSource}
+          >
+            <FileCode2 size={15} />
+            Use your own HTML or skill JSON
+          </button>
         </div>
       </div>
       {shown.length ? (

@@ -1790,3 +1790,39 @@ dialog.dialog-fallback[open] {
     margin-top: 24px;
   }
 }
+.templates-page .tpl-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 340px) 1fr;
+  gap: 12px 10px;
+}
+.templates-page .tpl-search {
+  max-width: none;
+}
+.templates-page .tpl-filters {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.templates-page .tpl-import {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+.tpl-import .template-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--body);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+@media (max-width: 720px) {
+  .templates-page .tpl-controls {
+    grid-template-columns: 1fr;
+  }
+  .templates-page .tpl-import {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: start;
+  }
+}
