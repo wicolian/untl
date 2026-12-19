@@ -37,6 +37,7 @@ import {
   KeyRound,
   Link2,
   List,
+  Maximize2,
   Pencil,
   Plug,
   Plus,
@@ -197,14 +198,24 @@ const ZONE_Y = -92;
 const BAND = -30;
 const LIST_ROWS = 6;
 const ADD_H = 76;
+const MIN_ZOOM = 0.2;
 
 function objectHeight(d: ObjectData) {
-  return 2 + HEAD + d.rows.length * ROW + (d.more ? ROW : 0) + PAD;
+  return (
+    2 +
+    HEAD +
+    d.rows.length * ROW +
+    (d.more ? ROW : 0) +
+    (d.shared && d.shared.waiting > 0 ? ROW : 0) +
+    PAD
+  );
 }
+// A list card stacks its head, field rows and "+ N fields" with the source
+// card's 10px flex gap, so the layout leaves the gap the real card draws.
 function sourceHeight(d: SourceData) {
   const rows = d.rows?.length ?? 0;
   if (!rows) return SOURCE_H;
-  return 2 + SOURCE_H + rows * ROW + (d.more ? ROW : 0) + 6;
+  return 2 + SOURCE_H + rows * ROW + (d.more ? ROW + 10 : 0) + 10 + 6;
 }
 function appHeight(d: AppData) {
   return 2 + APP_HEAD + d.actions.length * ROW + (d.reads.length ? ROW : 0) + PAD;
@@ -1378,7 +1389,7 @@ export default function MapGraph({
     [],
   );
 
-  /** Open the map at a readable size: fit the width, never below 0.75. */
+  /** Open the map showing every card: fit width and height, down to minZoom. */
   const fitTop = useCallback(
     (inst: ReactFlowInstance | null, duration = 0) => {
       const el = canvasRef.current;
@@ -1386,12 +1397,15 @@ export default function MapGraph({
       const W = el.clientWidth;
       const H = el.clientHeight;
       const { minX, maxX, minY, maxY } = base.bounds;
-      const w = maxX - minX;
-      const h = maxY - minY;
-      // Readable first: fit the width, and let a tall map scroll.
-      const zoom = Math.max(0.75, Math.min(1, (W - 48) / w, Math.max(0.85, (H - 80) / h)));
-      const x = w * zoom <= W - 48 ? (W - w * zoom) / 2 - minX * zoom : 24 - minX * zoom;
-      const y = h * zoom <= H - 80 ? (H - h * zoom) / 2 - minY * zoom : 60 - minY * zoom;
+      const w = Math.max(1, maxX - minX);
+      const h = Math.max(1, maxY - minY);
+      const pad = 20;
+      const zoom = Math.max(
+        MIN_ZOOM,
+        Math.min(1, (W - pad * 2) / w, (H - pad * 2) / h),
+      );
+      const x = (W - w * zoom) / 2 - minX * zoom;
+      const y = (H - h * zoom) / 2 - minY * zoom;
       void inst.setViewport({ x, y, zoom }, duration ? { duration } : undefined);
       setVp({ x, y, zoom });
     },
@@ -1843,7 +1857,7 @@ export default function MapGraph({
           }}
           onMove={(_, v) => setVp(v)}
           forceColorMode={dark ? "dark" : "light"}
-          minZoom={0.3}
+          minZoom={MIN_ZOOM}
           maxZoom={1.6}
           panOnScroll
           nodesDraggable={editable}
@@ -1898,7 +1912,17 @@ export default function MapGraph({
           }}
         >
           <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          <Controls showInteractive={false} position="bottom-left" fitViewOptions={{ padding: 0.06 }} />
+          <Controls showInteractive={false} showFitView={false} position="bottom-left">
+            <button
+              type="button"
+              className="react-flow__controls-button"
+              aria-label="Fit view"
+              title="Fit view"
+              onClick={() => fitTop(rf.current, 300)}
+            >
+              <Maximize2 size={12} aria-hidden="true" />
+            </button>
+          </Controls>
           <Panel position="top-right" className="mg-tools">
             {base.closed > 0 && (
               <button

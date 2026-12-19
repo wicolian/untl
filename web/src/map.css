@@ -579,7 +579,7 @@ button.bm-chipnode:hover {
 /* workspace canvas (React Flow) */
 .mg {
   position: relative;
-  height: max(520px, calc(100dvh - 206px));
+  height: max(320px, calc(100dvh - 220px));
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
@@ -1471,7 +1471,7 @@ button.bm-suggest-open:disabled {
   align-items: start;
 }
 .mg-editor .mg {
-  height: max(560px, calc(100dvh - 206px));
+  height: max(320px, calc(100dvh - 220px));
 }
 /* Field dots on a source: faint at rest, clear on the row under the pointer
    or the card in focus, so a first-time owner sees where a link starts. */
@@ -1566,7 +1566,7 @@ button.bm-suggest-open:disabled {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-height: max(560px, calc(100dvh - 206px));
+  max-height: max(320px, calc(100dvh - 220px));
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -1837,10 +1837,10 @@ button.bm-suggest-open:disabled {
 
 /* ---------- wiring the map ---------- */
 .mg-editor .mg {
-  height: max(560px, calc(100dvh - 190px));
+  height: max(320px, calc(100dvh - 220px));
 }
 .mg-side {
-  max-height: max(560px, calc(100dvh - 190px));
+  max-height: max(320px, calc(100dvh - 220px));
 }
 
 /* one band per app: its title over its tables */
