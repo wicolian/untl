@@ -3,17 +3,17 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://untl.fyi"),
-  title: { default: "Untl | Permanent intelligence. Temporary software.", template: "%s | Untl" },
+  title: { default: "Untl | Permanent intelligence, temporary software.", template: "%s | Untl" },
   description:
-    "Connect your data once. Untl turns it into one business map of your customers, orders, invoices and tickets. Then build temporary apps on that map in minutes.",
+    "Anyone can generate an app. Untl decides what it may touch, who may use it, and when it ends. The governed runtime for disposable software on company data.",
   icons: { icon: "/mark.svg" },
   openGraph: { images: ["/shots/preview.png"], siteName: "Untl", type: "website" },
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f8f9fb" },
-    { media: "(prefers-color-scheme: dark)", color: "#0f1116" },
+    { media: "(prefers-color-scheme: light)", color: "#f6f5f1" },
+    { media: "(prefers-color-scheme: dark)", color: "#121211" },
   ],
 };
 

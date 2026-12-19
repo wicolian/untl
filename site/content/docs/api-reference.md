@@ -1136,3 +1136,167 @@ export UNTL_FIELDS=id,company,stage
 node sdk/untl.mjs once     # one sync
 node sdk/untl.mjs watch    # every 30 seconds; UNTL_INTERVAL_SECONDS 1 to 86400
 ```
+
+## Row rules and view-as
+
+Per-person row scoping is set per app as one rule. The server applies it to every read and write by a signed-in outside person (own-domain sign-in). With no rule, outside people see no rows; a share link sees all rows until a rule that matches people is set, then no rows.
+
+### POST /api/apps/{id}/rows
+
+- Auth: owner session.
+- Body: `{"rule": {"kind": "match", "field": "email", "by": "email"}}`, `by` one of `email`, `domain`, `company`, `list`; or `{"rule": {"kind": "all", "confirm": true}}`; or `{"rule": null}` to clear.
+- For `company`, `contacts` names the map object and its email and company fields (default `contact`, `email`, `company`). For `list`, `assign` maps each email to the values it sees.
+- Reply: the rule, `sentence` (the rule in plain words) and `check` (whether publishing to outside people is blocked).
+- A field named by the rule must be a text column of at least one table of the app.
+
+### POST /api/apps/{id}/view-as
+
+- Auth: owner session.
+- Body: `{"email": "ana@acme.test"}`.
+- Reply: `{"email": ..., "tables": { ... }}` with exactly the rows that person would get under the app's rule.
+
+### GET /api/site/tables/{name}
+
+- Auth: site session on the app's connected host.
+- Reply: `{"rows": [...]}` through the app's row rule. Another person's row is not returned.
+
+### POST /api/site/fn/{name}
+
+- Auth: site session on the app's connected host.
+- Body: `{"input": {...}, "reason": "...", "confirmed": true}`; `reason` and `confirmed` only when the action asks for them.
+- Runs the named action for the signed-in person. A write outside their rows is refused with 403, and an update or delete of another person's row answers 404.
+
+### Publish check on site changes
+
+`POST /api/apps/{id}/domain` with `method` `attach` or `signin` refuses with 403 while the app's rule would show every row of a sensitive shared object, unless the body carries `"confirmExposure": true`.
+
+## Named actions and activity
+
+### POST /api/apps/{id}/fn/{name}
+
+- Auth: Studio session (owner, builder). Viewers get 403.
+- Body: `{"input": {...}, "reason": "...", "confirmed": true}`.
+- Checks, in order: unknown action (400), caller not allowed (403), missing reason or confirm (400), input rules, then the function. A write to an undeclared table is refused (403) and the whole call is undone.
+
+### GET /api/apps/{id}/activity
+
+- Auth: owner, builder or viewer session of the workspace. Link guests and end users have no route; another workspace gets 404.
+- Reply: the newest 100 entries, each with `n`, `at`, `app`, `action`, `label`, `caller`, `role`, `reason`, `changes`, `ok`, and `error` on failure.
+
+### GET /api/map/objects/{object}/{record}/history
+
+- Auth: owner session.
+- Reply: every action in any app of the workspace that changed one record of a shared map object, newest first.
+
+## Deal loop, CRM and usage
+
+### GET /api/crm
+
+- Auth: owner, builder or viewer session.
+- Reply: `{"hubspot": {"connected": true, "label": "HubSpot", "auth": "private app token"}, "salesforce": {"connected": false}}`.
+
+### POST /api/crm/hubspot
+
+- Auth: owner session.
+- Body: `{"token": "pat-..."}` or `{"remove": true}`. Untl checks the token with one read call before saving it.
+
+### POST /api/crm/salesforce
+
+- Auth: owner session.
+- Body: `{"instanceUrl": "https://acme.my.salesforce.com", "accessToken": "..."}` or with `clientId` and `clientSecret`, optionally `username` and `password`, or `{"remove": true}`.
+- `instanceUrl` must be the org's My Domain: `https://<name>.my.salesforce.com`, no port, no path.
+
+### GET /api/crm/deals
+
+- Auth: owner or builder session.
+- Query: `q` (optional, letters, digits, spaces, `.`, `-`, `&`) and `provider` (`hubspot` or `salesforce`, optional).
+- Reply: `{"deals": [...], "errors": [...]}`. One provider failing does not hide the other's deals.
+
+### GET /api/crm/deals/{id}/contacts
+
+- Auth: owner or builder session. Deal ids are `hubspot:<deal id>` or `salesforce:<opportunity id>`.
+- Reply: `{"deal": ..., "contacts": [{"name": ..., "email": ...}]}`.
+
+### POST /api/apps/{id}/until
+
+- Auth: owner or builder session for an app of their workspace.
+- Body: `{"deal": "hubspot:123"}` or `{"deal": null}`.
+- Reply: `{"deal": {...}, "until": "Closed Won or Closed Lost"}`. A closed deal is 400; a closed app is 409.
+
+### GET /api/apps/{id}/deal
+
+- Auth: owner or builder session.
+- Reply: `{"deal": {"id", "provider", "name", "stage", "checkedAt", "outcome", "endedAt"}}`. `outcome` is `won`, `lost` or `null`.
+
+### GET /api/apps/{id}/usage
+
+- Auth: owner or builder session.
+- Reply: `{"app", "title", "summary": {"opens", "saves", "actions", "people", "peopleList", "topActions", "firstAt", "lastAt"}, "events": [...]}`. Events are the latest 200, newest first, with `kind` `open`, `save` or `action`.
+
+### GET /api/usage/digest
+
+- Auth: owner session.
+- Query: `days`, 1 to 31 (default 7).
+- Reply: `{"from", "to", "days", "opens", "actions", "apps": [...]}` for every app that was open during the window.
+
+### POST /api/apps/{id}/crm/push
+
+- Auth: owner or builder session. The app needs a deal set.
+- Body: `{"note": "optional extra text, up to 2000 characters"}`.
+- Reply: `{"ok": true, "provider": "hubspot", "noteId": "...", "text": "..."}`. Writes one note on the HubSpot deal or one completed Task on the Salesforce opportunity.
+
+### GET /api/crm/results
+
+- Auth: owner or builder session.
+- Reply: every kept result, newest first, with `pushed: true` once sent.
+
+### GET /api/apps/{id}/spec
+
+- Auth: owner or builder session. Add `?download=1` for a file download.
+- Reply: the `untl/spec-v1` bundle: app, manifest, plain spec, usage, results and a reference build. CRM tokens, connection secrets, the share key and saved rows are never included.
+
+## Import and manifest
+
+### POST /api/import
+
+- Auth: owner or builder session. Viewers get 403.
+- Body: one of `{"html": "<!doctype html>..."}`, a raw `text/html` body, a raw `application/zip` body, `{"github": "https://github.com/owner/repo"}` (or `/tree/<branch>`), or `{"manifest": {...}}` with optional `"confirm": true`.
+- Reply without `confirm`: a proposal with `manifest`, `warnings`, `rewrites` and `bindings`. Reply with `confirm: true`: the app record with `manifest`, `warnings` and `rewrites`.
+- Map object access starts at `none`; import never raises a grant.
+
+### GET /api/apps/{id}/manifest
+
+- Auth: any workspace member.
+- Reply: the canonical `untl.json` manifest of that app.
+
+## Recall, templates and market
+
+### POST /api/recall
+
+- Auth: owner, builder or viewer session.
+- Body: `{"q": "...", "limit": 5}`. `q` up to 500 characters and 32 distinct terms; `limit` 1 to 20.
+- Reply: `{"passages": [...], "count": n}` from the workspace's Fireflies and Slack lists only. Read only.
+
+### GET /api/market/templates
+
+- Auth: any member. Reply: this workspace's templates plus the built-in Code review stand-in.
+
+### GET /api/market/gallery
+
+- Auth: any member. Reply: every published template with title, description and manifest, with no workspace or person named.
+
+### POST /api/market/save
+
+- Auth: owner or builder session. Body: `{"appId": "..."}` or `{"projectId": "..."}`. Strips rows, secrets, connection strings, emails and the workspace domain, and reports what it removed.
+
+### POST /api/market/open
+
+- Auth: owner or builder session. Body: `{"id": "...", "objects": {...}}`. Opens the template as a draft bound to your map objects.
+
+### POST /api/market/publish
+
+- Auth: owner session. Body: `{"id", "title", "description"}`. Runs the no-data check again.
+
+### POST /api/market/unpublish, POST /api/market/remove
+
+- Auth: owner session. Body: `{"id": "..."}`.
