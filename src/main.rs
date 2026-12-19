@@ -26,9 +26,11 @@ mod github;
 mod guide;
 mod hands;
 mod history;
+mod import;
 mod hosted;
 mod license;
 mod live;
+mod manifest;
 mod limited;
 mod live_queries;
 mod map;
@@ -116,6 +118,8 @@ mod hands_tests;
 mod projects_tests;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod import_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]

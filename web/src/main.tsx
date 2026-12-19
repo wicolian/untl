@@ -37,6 +37,7 @@ import {
   Sparkles,
   LayoutTemplate,
   Trophy,
+  Upload,
   UsersRound,
   Workflow as Flow,
   X,
@@ -82,6 +83,7 @@ const AuthorizeEmbed = lazy(() =>
   import("./Embed").then((m) => ({ default: m.AuthorizeEmbed })),
 );
 const ImportSource = lazy(() => import("./ImportSource"));
+const ImportPage = lazy(() => import("./Import"));
 const LoadTemplate = lazy(() => import("./LoadTemplate"));
 const Room = lazy(() => import("./Room"));
 const GuestView = lazy(() => import("./Guest"));
@@ -773,6 +775,14 @@ function Workspace({
             <Network />
             <span className="side-label">Business map</span>
           </button>
+          <button
+            className={page === "import" ? "active" : ""}
+            onClick={() => go("import")}
+            title="Import an app"
+          >
+            <Upload />
+            <span className="side-label">Import</span>
+          </button>
         </nav>
         {recent.length > 0 && (
           <div className="recent">
@@ -1064,6 +1074,8 @@ function Workspace({
               onBuild={() => studio()}
               onAddData={() => go("data")}
             />
+          ) : page === "import" ? (
+            <ImportPage onOpen={(id) => go("app/" + id)} onMap={() => go("map")} />
           ) : page === "templates" ? (
             <TemplatesPage
               onOpen={openTemplate}

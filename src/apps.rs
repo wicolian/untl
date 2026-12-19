@@ -61,6 +61,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
  CREATE TABLE IF NOT EXISTS app_saves (
  app TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);")?;
     crate::projects::init(conn)?;
+    crate::manifest::init(conn)?;
     Ok(())
 }
 /// Remember the first and last time a guest saved changes for an app.
