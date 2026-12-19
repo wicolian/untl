@@ -298,7 +298,7 @@ fn hackathon() -> String {
         }},
     });
     let functions = json!({
-        "submit": {"code": "function (input, db) {
+        "submit": {"label": "Submit project", "writes": ["submissions"], "code": "function (input, db) {
   const title = String(input.title || '').trim().slice(0, 120);
   const team = String(input.team || '').trim().slice(0, 120);
   if (!title || !team) throw new Error('Write a project title and a team name.');
@@ -306,7 +306,7 @@ fn hackathon() -> String {
   if (link && !/^https:\\/\\//.test(link)) throw new Error('The link must start with https://');
   return db.insert('submissions', {title, team, link, summary: String(input.summary || '').trim().slice(0, 1000)});
 }"},
-        "score": {"ownerOnly": true, "code": "function (input, db) {
+        "score": {"label": "Score project", "writes": ["scores"], "ownerOnly": true, "code": "function (input, db) {
   const s = db.get('submissions', input.submission);
   if (!s) throw new Error('Choose a project.');
   const judge = String(input.judge || '').trim().slice(0, 80);
@@ -317,7 +317,7 @@ fn hackathon() -> String {
   const old = db.list('scores', {limit: 500}).find((r) => r.submission === s.id && r.judge.toLowerCase() === judge.toLowerCase());
   return old ? db.update('scores', old.id, {score, note}) : db.insert('scores', {submission: s.id, judge, score, note});
 }"},
-        "load_sample": {"ownerOnly": true, "code": "function (input, db) {
+        "load_sample": {"label": "Load sample data", "writes": ["scores", "submissions"], "ownerOnly": true, "code": "function (input, db) {
   if (db.list('submissions', {limit: 1}).length) throw new Error('This portal already has submissions.');
   const a = db.insert('submissions', {title: 'Shelf scanner', team: 'Team Lumen', link: 'https://example.com/lumen', summary: 'Counts stock from one phone photo.'}).id;
   const b = db.insert('submissions', {title: 'Invoice inbox', team: 'Paperless', link: 'https://example.com/paperless', summary: 'Reads supplier invoices and files them.'}).id;
@@ -350,13 +350,13 @@ fn sales_poc(label: &str, cols: &Cols) -> String {
     let coerce = coerce(cols);
     let first = &cols.list[0].0;
     let mut functions = json!({
-        "add_record": {"code": format!("function (input, db) {{
+        "add_record": {"label": "Add record", "writes": ["records"], "code": format!("function (input, db) {{
   {coerce}
   const row = clean(input);
   if (!row['{first}']) throw new Error('Write the {first}.');
   return db.insert('records', row);
 }}")},
-        "add_note": {"code": "function (input, db) {
+        "add_note": {"label": "Add note", "writes": ["notes"], "code": "function (input, db) {
   if (!db.get('records', input.record)) throw new Error('Choose a record.');
   const body = String(input.body || '').trim().slice(0, 1000);
   if (!body) throw new Error('Write the note.');
@@ -364,7 +364,7 @@ fn sales_poc(label: &str, cols: &Cols) -> String {
 }"},
     });
     if cols.sample {
-        functions["load_sample"] = json!({"ownerOnly": true, "code": "function (input, db) {
+        functions["load_sample"] = json!({"label": "Load sample data", "writes": ["records"], "ownerOnly": true, "code": "function (input, db) {
   if (db.list('records', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
   [['Northwind', 'Proposal', 42000, '2027-01-20'], ['Brightline', 'Discovery', 18000, '2027-02-10'], ['Kestrel Labs', 'Proposal', 27500, '2027-01-31'], ['Harbor & Co', 'Won', 61000, '2026-12-12'], ['Quill', 'Discovery', 9000, '2027-03-02']]
     .forEach(([account, stage, amount, close_date]) => db.insert('records', {account, stage, amount, close_date}));
@@ -399,7 +399,7 @@ fn admin_console(label: &str, cols: &Cols) -> String {
     let coerce = coerce(cols);
     let first = &cols.list[0].0;
     let mut functions = json!({
-        "edit_record": {"ownerOnly": true, "code": format!("function (input, db) {{
+        "edit_record": {"label": "Change a field", "writes": ["audit", "records"], "ownerOnly": true, "code": format!("function (input, db) {{
   {coerce}
   const r = db.get('records', input.id);
   if (!r) throw new Error('Record not found.');
@@ -415,7 +415,7 @@ fn admin_console(label: &str, cols: &Cols) -> String {
   db.insert('audit', {{action: 'edit', record: String(r['{first}'] ?? r.id), field, before: String(r[field] ?? ''), after: String(after ?? ''), reason, at: when(input.at)}});
   return {{changed: true}};
 }}")},
-        "add_record": {"ownerOnly": true, "code": format!("function (input, db) {{
+        "add_record": {"label": "Add record", "writes": ["audit", "records"], "ownerOnly": true, "code": format!("function (input, db) {{
   {coerce}
   const row = clean(input);
   if (!row['{first}']) throw new Error('Write the {first}.');
@@ -426,7 +426,7 @@ fn admin_console(label: &str, cols: &Cols) -> String {
 }}")},
     });
     if cols.sample {
-        functions["load_sample"] = json!({"ownerOnly": true, "code": "function (input, db) {
+        functions["load_sample"] = json!({"label": "Load sample data", "writes": ["records"], "ownerOnly": true, "code": "function (input, db) {
   if (db.list('records', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
   [['Asha Raman', 'asha@example.com', 'Pro', 'active'], ['Leo Brandt', 'leo@example.com', 'Team', 'active'], ['Maya Ortiz', 'maya@example.com', 'Pro', 'past due'], ['Kenji Sato', 'kenji@example.com', 'Starter', 'cancelled']]
     .forEach(([name, email, plan, status]) => db.insert('records', {name, email, plan, status}));

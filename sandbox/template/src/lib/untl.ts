@@ -89,8 +89,11 @@ export type TableRow = Readonly<{ id: string } & Record<string, Json>>;
 /** This app's tables and server functions. Writes only happen through call(). */
 export type TablesBridge = {
   read(name: string): Promise<readonly TableRow[]>;
-  call(name: string, input: Record<string, unknown>): Promise<unknown>;
+  call(name: string, input: Record<string, unknown>, options?: ActionOptions): Promise<unknown>;
 };
+
+/** What a named action may ask for besides its input (see "reason" and "confirm" in src/untl.json). */
+export type ActionOptions = { reason?: string; confirmed?: boolean };
 
 /** The bridge exactly as the host defines it on window.untl. */
 export type UntlBridge = {
@@ -335,11 +338,15 @@ export async function readTable<T extends TableRow = TableRow>(name: string): Pr
  * on the server with its own transaction and enforces the app's rules. Resolves with its
  * JSON result; rejects with the plain message it threw.
  */
-export async function call<O = unknown>(fn: string, input: Record<string, unknown> = {}): Promise<O> {
+export async function call<O = unknown>(
+  fn: string,
+  input: Record<string, unknown> = {},
+  options?: ActionOptions,
+): Promise<O> {
   if (typeof fn !== "string" || !fn) throw new Error("Name the server function to call.");
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw new Error("Function input must be a plain object.");
-  return (await tablesApi().call(fn, input)) as O;
+  return (await (options ? tablesApi().call(fn, input, options) : tablesApi().call(fn, input))) as O;
 }
 
 /**

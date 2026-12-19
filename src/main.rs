@@ -1,3 +1,4 @@
+mod actions;
 mod agent;
 mod agent_apps;
 mod api;
@@ -140,3 +141,5 @@ mod members_tests;
 mod tests;
 #[cfg(test)]
 mod crm_tests;
+#[cfg(test)]
+mod actions_tests;

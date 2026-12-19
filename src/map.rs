@@ -352,10 +352,14 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
                 map.iter()
                     .map(|(name, spec)| {
                         let (reads, writes) = touches(spec["code"].as_str().unwrap_or(""));
+                        // A named action's declared tables win over what its code mentions.
+                        let writes = spec.get("writes").filter(|w| w.is_array()).cloned().unwrap_or_else(|| json!(writes));
                         json!({
                             "name": name,
                             "ownerOnly": spec["ownerOnly"].as_bool().unwrap_or(false),
                             "reads": reads, "writes": writes,
+                            "label": spec.get("label").cloned().unwrap_or(Value::Null),
+                            "who": spec.get("who").cloned().unwrap_or(Value::Null),
                         })
                     })
                     .collect()
