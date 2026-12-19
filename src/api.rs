@@ -74,6 +74,9 @@ impl Error {
     pub fn message(&self) -> &str {
         &self.1
     }
+    pub fn status(&self) -> StatusCode {
+        self.0
+    }
     pub(crate) fn forbidden(message: &'static str) -> Self {
         Self::new(StatusCode::FORBIDDEN, message, None)
     }
@@ -146,6 +149,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::forward::routes())
         .merge(crate::records::routes())
         .merge(crate::tables::routes())
+        .merge(crate::actions::routes())
         .merge(crate::map::routes())
         .merge(crate::inbound::routes())
         .merge(crate::store::routes())

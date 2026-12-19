@@ -203,3 +203,51 @@ test('shared map objects on DynamoDB: one row set, no purge date, one winner on 
   assert.deepEqual(await run({ op: 'store-count', store: storeX, objects: ['customer'] }),
     { ok: true, result: { counts: { customer: 2 } } });
 });
+
+test('named actions on DynamoDB: one audit item per call, in the rows transaction, and a shared record timeline', async () => {
+  const { run, client, TableName } = await openApp();
+  const now = Date.now();
+  const store = 'c3'.repeat(32), workspace = 'd'.repeat(64);
+  const tables = {
+    customer: { object: 'customer', columns: { name: { type: 'text' } } },
+    notes: { columns: { text: { type: 'text' } } },
+  };
+  const functions = {
+    add: { label: 'Add customer', writes: ['customer'], code: "function (input, db) { return db.insert('customer', input); }" },
+    rename: { label: 'Rename customer', who: ['owner'], writes: ['customer'],
+      code: "function (input, db) { return db.update('customer', input.id, { name: input.name }); }" },
+    sneak: { writes: ['notes'], code: "function (input, db) { return db.insert('customer', { name: 'x' }); }" },
+  };
+  const bindings = { on: true, tables: { customer: { store, object: 'customer', mode: 'write', unique: [] } } };
+  const apps = [];
+  for (const n of [31, 32]) {
+    const id = n.toString(16).repeat(32), token = (n + 100).toString(16).repeat(32);
+    const result = await run({ op: 'deploy', app: { id, token, title: 'T', html: '<h1>T</h1>', data: {}, links: [],
+      createdAt: now, deadline: now + 60000, version: 0, state: {}, server: '', tables, functions, bindings, workspace } });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    apps.push({ id, token });
+  }
+  const call = (a, name, body) => run({ version: '2.0', requestContext: { http: { method: 'POST' } },
+    rawPath: '/api/share/' + a.token + '/fn/' + name, body: JSON.stringify(body) });
+  const added = JSON.parse((await call(apps[0], 'add', { input: { name: 'Ana' } })).body).output;
+  assert.equal((await call(apps[1], 'rename', { input: { id: added.id, name: 'Ana B' } })).statusCode, 403);
+  assert.equal((await call(apps[1], 'sneak', { input: {} })).statusCode, 403);
+  const renamed = await run({ op: 'fn', id: apps[1].id, name: 'rename', input: { id: added.id, name: 'Ana B' },
+    caller: { role: 'owner', email: 'own@example.com' } });
+  assert.equal(renamed.result.output.name, 'Ana B');
+  const first = (await run({ op: 'activity', id: apps[0].id })).result.entries;
+  assert.deepEqual(first.map(e => [e.action, e.caller, e.ok]), [['add', 'link guest', true]]);
+  const second = (await run({ op: 'activity', id: apps[1].id })).result.entries;
+  assert.deepEqual(second.map(e => [e.n, e.action, e.caller, e.ok]),
+    [[3, 'rename', 'own@example.com', true], [2, 'sneak', 'link guest', false], [1, 'rename', 'link guest', false]]);
+  assert.deepEqual(second[0].changes, [{ op: 'update', table: 'customer', object: 'customer', id: added.id,
+    before: { name: 'Ana' }, after: { name: 'Ana B' } }]);
+  const history = (await run({ op: 'history', store, object: 'customer', record: added.id })).result.entries;
+  assert.deepEqual(history.map(e => [e.app, e.action]), [[apps[1].id, 'rename'], [apps[0].id, 'add']]);
+  // The refused sneak changed nothing, and audit items keep a purge date.
+  assert.equal(JSON.parse((await run({ version: '2.0', requestContext: { http: { method: 'GET' } },
+    rawPath: '/api/share/' + apps[1].token + '/tables/notes' })).body).rows.length, 0);
+  const items = (await client.send(new ScanCommand({ TableName }))).Items.filter(item => item.id.S.startsWith('act:'));
+  assert.equal(items.length, 4);
+  assert.ok(items.every(item => Number(item.purgeAt.N) > now / 1000));
+});

@@ -89,6 +89,7 @@ import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { AccessEditor, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
+import type { ActionExtras } from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
 import { plainTableName } from "./readable";
@@ -3684,11 +3685,11 @@ export function CustomApp({
                     "/api/site/tables/" + encodeURIComponent(table),
                   )
                 ).rows,
-              call: async (fn: string, input: Record<string, unknown>) =>
+              call: async (fn: string, input: Record<string, unknown>, extras?: ActionExtras) =>
                 (
                   await request<{ output: unknown }>(
                     "/api/site/fn/" + encodeURIComponent(fn),
-                    { input },
+                    { input, ...extras },
                   )
                 ).output,
             }
@@ -3704,7 +3705,7 @@ export function CustomApp({
                       encodeURIComponent(table),
                   )
                 ).rows,
-              call: async (fn: string, input: Record<string, unknown>) =>
+              call: async (fn: string, input: Record<string, unknown>, extras?: ActionExtras) =>
                 (
                   await request<{ output: unknown }>(
                     (guest
@@ -3712,7 +3713,7 @@ export function CustomApp({
                       : "/api/apps/" + encodeURIComponent(app.id)) +
                       "/fn/" +
                       encodeURIComponent(fn),
-                    { input },
+                    { input, ...extras },
                   )
                 ).output,
             }

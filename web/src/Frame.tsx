@@ -20,8 +20,11 @@ export const RUN_IN_PREVIEW = "Launch to run this server action.";
 /** Live tables and server functions for the frame. Missing in the editor preview. */
 export type FrameData = {
   read(table: string): Promise<readonly Record<string, unknown>[]>;
-  call(fn: string, input: Record<string, unknown>): Promise<unknown>;
+  call(fn: string, input: Record<string, unknown>, extras?: ActionExtras): Promise<unknown>;
 };
+
+/** What a named action may ask for besides its input: a reason and a confirm mark. */
+export type ActionExtras = { reason?: string; confirmed?: boolean };
 
 function plainObject(bytes: string, limit: number, label: string) {
   if (utf8Size(bytes) > limit) throw Error(label + " is too large.");
@@ -222,9 +225,13 @@ function DocumentFrame({
               }
               if (!input || typeof input !== "object" || Array.isArray(input))
                 throw Error("Function input must be a plain object.");
+              const extras: ActionExtras = {};
+              if (typeof m.reason === "string") extras.reason = m.reason;
+              if (m.confirmed === true) extras.confirmed = true;
               const output = await dataCfg.current.call(
                 m.fn,
                 input as Record<string, unknown>,
+                extras,
               );
               reply(undefined, { output: output === undefined ? null : output });
             }
