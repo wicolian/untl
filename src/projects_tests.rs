@@ -1012,6 +1012,26 @@ async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty
     assert_eq!(jira["usedBy"], json!([desk["id"]]));
     let list = map["objects"].as_array().unwrap().iter().find(|o| o["kind"] == "list").unwrap();
     assert_eq!((list["name"].as_str(), list["records"].as_i64()), (Some("Customers"), Some(6)));
+    // A second sample list, Orders, is there to link on the map. It is not
+    // linked yet, and its customer field can point at the Customers key.
+    let orders = map["objects"].as_array().unwrap().iter().find(|o| o["kind"] == "list" && o["name"] == "Orders").unwrap();
+    assert_eq!(orders["records"].as_i64(), Some(6));
+    assert!(!map["links"].as_array().unwrap().iter().any(|l| l["kind"] == "list"));
+    let lists = ok(&f.app, &guest, "/api/context", Value::Null).await;
+    let named = |n: &str| lists["datasets"].as_array().unwrap().iter().find(|d| d["name"] == n).unwrap().clone();
+    let (customers, orders) = (named("Customers"), named("Orders"));
+    assert_eq!(customers["origin"], "Sample company");
+    assert_eq!(orders["origin"], "Sample company");
+    let emails: Vec<&Value> = customers["rows"].as_array().unwrap().iter().map(|r| &r["email"]).collect();
+    assert!(orders["rows"].as_array().unwrap().iter().all(|r| emails.contains(&&r["customer"])));
+    let link = ok(
+        &f.app,
+        &guest,
+        "/api/edges",
+        json!({"fromId": orders["id"], "fromField": "customer", "toId": customers["id"], "toField": "email", "label": "placed by"}),
+    )
+    .await;
+    assert!(link["id"].is_string());
 
     // A real account signed up on its own host gets nothing.
     let real = signup(&f.app, "realowner").await;
@@ -1019,4 +1039,6 @@ async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty
     assert_eq!(empty["sample"], false);
     assert!(empty["apps"].as_array().unwrap().is_empty());
     assert!(empty["objects"].as_array().unwrap().is_empty());
+    let none = ok(&f.app, &real, "/api/context", Value::Null).await;
+    assert!(none["datasets"].as_array().unwrap().is_empty());
 }

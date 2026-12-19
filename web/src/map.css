@@ -1229,3 +1229,14 @@ button.bm-chipnode:hover {
     align-items: stretch;
   }
 }
+
+/* a table or list elsewhere with the same name: a quiet two-line note */
+.mg-also {
+  height: 40px;
+  padding-top: 4px;
+  white-space: normal;
+  line-height: 15px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}

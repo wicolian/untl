@@ -556,14 +556,14 @@ function Workspace({
         <div>
           <h1>Business map</h1>
           <p>
-            Connect data once. Every app reads from it and writes back to it.
-            Apps are temporary. The map stays.
+            Connected lists are shared by every app. App tables belong to their
+            app. Results come back as lists. Apps are temporary; the lists stay.
           </p>
           {data.sample && (
             <p className="bm-sample">
               <span className="bm-chip keep">Sample company</span>
-              Juniper Supply is made-up data, so you can see the map before you
-              build. Apps you build join it.
+              Juniper Supply is made-up data: two lists you can link, and two
+              draft apps that each keep their own tables.
             </p>
           )}
         </div>
@@ -637,12 +637,10 @@ function ObjectPage({
         .map((r) => ({ r, a: appOf.get(r.app) }))
         .filter((x): x is { r: { app: string; fields: string[] }; a: MapApp } => !!x.a)
     : [];
+  // Only apps that really use this object: a table belongs to its own app,
+  // a list to the apps launched with it. A same-name table elsewhere is a
+  // separate copy, so its app is not listed here.
   const usedBy = isList ? readers.map((x) => x.a) : app ? [app] : [];
-  for (const id of sharedWith) {
-    const other = byId.get(id);
-    const a = other?.app ? appOf.get(other.app) : undefined;
-    if (a && !usedBy.includes(a)) usedBy.push(a);
-  }
   const rules = access(object, app, data.apps);
   const name = (id: string) => byId.get(id)?.name ?? "an object";
   const where = (id: string) => {
@@ -650,7 +648,7 @@ function ObjectPage({
     if (!o) return "";
     return o.app ? (appOf.get(o.app)?.title ?? "") : "Workspace list";
   };
-  const linkCount = out.length + into.length + sharedWith.length;
+  const linkCount = out.length + into.length;
   const counts: Partial<Record<(typeof SECTIONS)[number], number>> = {
     Properties: object.fields.length + (isList ? 0 : 1),
     Links: linkCount,
@@ -663,7 +661,7 @@ function ObjectPage({
       .getElementById("bm-" + s.toLowerCase())
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  // Other apps that keep an object with this name, and the name they use.
+  // Other places that keep a table or list with this name: separate records.
   const alsoIn = words([
     ...new Set(
       sharedWith.map((id) =>
@@ -691,7 +689,7 @@ function ObjectPage({
             <small>
               {isList
                 ? `List, ${plural(object.records ?? 0, "record")}`
-                : `Object in ${app?.title ?? "an app"}`}
+                : `Table in ${app?.title ?? "an app"}`}
             </small>
           </div>
         </div>
@@ -736,8 +734,8 @@ function ObjectPage({
             <h1>{object.name}</h1>
             <p>
               {isList
-                ? "Workspace list. Apps read only the fields you give them."
-                : "Object type. Apps and agents read and change its records inside the rules below."}
+                ? "Workspace list, shared by every app. Apps read only the fields you give them."
+                : `A table in ${app?.title ?? "one app"}. Only that app keeps its records, and reads and changes them inside the rules below.`}
             </p>
           </div>
         </div>
@@ -785,8 +783,8 @@ function ObjectPage({
           </div>
           {sharedWith.length > 0 && (
             <div>
-              <dt>Also in</dt>
-              <dd>{alsoIn}</dd>
+              <dt>Same name in</dt>
+              <dd>{alsoIn}. Separate records, not shared.</dd>
             </div>
           )}
         </dl>
@@ -920,9 +918,7 @@ function ObjectPage({
               object={object}
               into={into.map((l) => ({ id: l.from, label: l.field }))}
               out={out.map((l) => ({ id: l.to, label: l.field }))}
-              shared={sharedWith}
               name={name}
-              where={where}
               onPick={onPick}
             />
           )}
@@ -1078,17 +1074,13 @@ function LinkGraph({
   object,
   into,
   out,
-  shared,
   name,
-  where,
   onPick,
 }: {
   object: MapObject;
   into: { id: string; label: string }[];
   out: { id: string; label: string }[];
-  shared: string[];
   name: (id: string) => string;
-  where: (id: string) => string;
   onPick: (id: string) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -1096,9 +1088,8 @@ function LinkGraph({
     () => [
       ...into.map((l) => ({ from: "in:" + l.id + l.label, to: "me", tone: "obj" as const })),
       ...out.map((l) => ({ from: "me", to: "out:" + l.id + l.label, tone: "obj" as const })),
-      ...shared.map((id) => ({ from: "me", to: "same:" + id, tone: "hint" as const })),
     ],
-    [into, out, shared],
+    [into, out],
   );
   const { edges, size, register } = useEdges(root, pairs);
   const chip = (key: string, id: string, label: string, col: number) => (
@@ -1137,7 +1128,6 @@ function LinkGraph({
       </div>
       <div className="bm-links-col">
         {out.map((l) => chip("out:" + l.id + l.label, l.id, "by " + l.label, 2))}
-        {shared.map((id) => chip("same:" + id, id, "Also in " + where(id), 2))}
       </div>
     </div>
   );

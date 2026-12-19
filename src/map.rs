@@ -339,7 +339,10 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
         }));
     }
 
-    // The same thing named in more than one place: a hint, never a merge.
+    // The same name in more than one place: a hint, never a merge. App tables
+    // belong to their app, so two apps with a `customers` table keep two
+    // separate copies; only connected lists are shared. The field keeps its
+    // old name, `shared`, so existing clients still read it.
     let mut by_name: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for object in &objects {
         let owner_key = object["app"].as_str().unwrap_or("lists").to_owned();

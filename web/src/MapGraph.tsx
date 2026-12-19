@@ -48,7 +48,7 @@ const WRITES = new Set([
   "slack.post",
 ]);
 
-/** Lowercase and singular, so `customers` and `customer` are one object. */
+/** Lowercase and singular, so `customers` and `customer` read as the same name. */
 export function baseName(name: string) {
   const n = name
     .toLowerCase()
@@ -75,7 +75,10 @@ type Row = { name: string; key?: boolean; link?: string; required?: boolean };
 type ObjectData = {
   name: string;
   members: MapObject[];
-  apps: number;
+  /** The app that keeps this table. */
+  app: string;
+  /** Other places with a table or list of the same name: separate records. */
+  also: string[];
   rows: Row[];
   more: number;
   total: number;
@@ -96,6 +99,7 @@ const ROW = 26;
 const HEAD = 52;
 const APP_HEAD = 56;
 const PAD = 8;
+const ALSO_H = 40;
 const SOURCE_W = 200;
 const SOURCE_H = 56;
 const OBJECT_W = 188;
@@ -107,7 +111,7 @@ const ZONE_Y = -84;
 const BAND = -30;
 
 function objectHeight(d: ObjectData) {
-  return 2 + HEAD + d.rows.length * ROW + (d.more ? ROW : 0) + PAD;
+  return 2 + HEAD + d.rows.length * ROW + (d.more ? ROW : 0) + (d.also.length ? ALSO_H : 0) + PAD;
 }
 function appHeight(d: AppData) {
   return 2 + APP_HEAD + d.actions.length * ROW + (d.reads.length ? ROW : 0) + PAD;
@@ -154,8 +158,9 @@ function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
         <span className="mg-text">
           <strong>{data.name}</strong>
           <span className="mg-sub">
-            <small>{plural(data.total, "field")}</small>
-            {data.apps > 1 && <span className="mg-badge">in {data.apps} apps</span>}
+            <small title={plural(data.total, "field")}>
+              {data.app ? "in " + data.app : plural(data.total, "field")}
+            </small>
           </span>
         </span>
       </div>
@@ -178,6 +183,11 @@ function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
         ))}
       </ul>
       {data.more > 0 && <div className="mg-more">+ {plural(data.more, "field")}</div>}
+      {data.also.length > 0 && (
+        <div className="mg-more mg-also" title="A separate table or list with the same name. Not the same records.">
+          Same name in {data.also.join(", ")}
+        </div>
+      )}
       <Handle type="source" position={Position.Right} id="out" className="mg-out" />
     </div>
   );
@@ -247,12 +257,12 @@ function layout(data: BusinessMapData) {
   const tables = data.objects.filter((o) => o.kind === "table");
   const appOf = new Map(data.apps.map((a) => [a.id, a]));
 
-  // One business object per name, however many apps declare it.
+  // One object per app table. Two apps with a table of the same name keep
+  // two separate copies today, so they are two cards, never one merged card.
   const groups = new Map<string, MapObject[]>();
-  for (const t of tables) {
-    const key = baseName(t.name);
-    groups.set(key, [...(groups.get(key) ?? []), t]);
-  }
+  for (const t of tables) groups.set(t.id, [t]);
+  const placeOf = (o: MapObject) =>
+    o.kind === "list" ? `${o.name} list` : (appOf.get(o.app ?? "")?.title ?? "another app");
   const groupOf = new Map<string, string>();
   for (const [key, members] of groups)
     for (const m of members) groupOf.set(m.id, key);
@@ -298,11 +308,19 @@ function layout(data: BusinessMapData) {
     const rank = (r: Row) => (r.link ? 0 : r.key ? 1 : r.required ? 2 : 3);
     const sorted = [...all].sort((a, b) => rank(a) - rank(b));
     const rows: Row[] = [{ name: "id", key: true }, ...sorted.slice(0, 4)];
-    const named = members.find((m) => m.name.endsWith("s")) ?? members[0];
+    const named = members[0];
+    const base = baseName(named.name);
     objectData.set(key, {
       name: named.name,
       members,
-      apps: new Set(members.map((m) => m.app)).size,
+      app: appOf.get(named.app ?? "")?.title ?? "",
+      also: [
+        ...new Set(
+          data.objects
+            .filter((o) => o.id !== named.id && baseName(o.name) === base)
+            .map(placeOf),
+        ),
+      ],
       rows: rows.map((r) =>
         r.link
           ? { ...r, link: objectNameOf(r.link) }
@@ -313,8 +331,7 @@ function layout(data: BusinessMapData) {
     });
   }
   function objectNameOf(key: string) {
-    const members = groups.get(key) ?? [];
-    return (members.find((m) => m.name.endsWith("s")) ?? members[0])?.name ?? key;
+    return groups.get(key)?.[0]?.name ?? key;
   }
 
   const sources = data.sources.filter(
@@ -388,7 +405,8 @@ function layout(data: BusinessMapData) {
         missing: false,
       } satisfies SourceData,
     });
-  for (const key of [...groups.keys()].sort()) {
+  const order = (k: string) => `${baseName(groups.get(k)![0].name)} ${objectData.get(k)!.app}`;
+  for (const key of [...groups.keys()].sort((a, b) => order(a).localeCompare(order(b)))) {
     const d = objectData.get(key)!;
     const col = 1 + (maxDepth - Math.min(maxDepth, depth(key)));
     columns[col].push({ id: "obj:" + key, type: "object", h: objectHeight(d), data: d, name: d.name });
@@ -405,13 +423,11 @@ function layout(data: BusinessMapData) {
     if (!raw.some((e) => e.kind === kind && e.source === source && e.target === target && e.sh === sh && e.link === link))
       raw.push({ kind, source, target, label, sh, th, link });
   };
-  for (const l of lists) {
-    const key = baseName(l.name);
-    if (groups.has(key)) add("reads", l.id, "obj:" + key, `${l.name} list`);
+  // A list feeds only the apps that were launched with it, never a table
+  // that merely has the same name.
+  for (const l of lists)
     for (const r of l.readBy ?? [])
-      if (!groups.has(key) || !groups.get(key)!.some((m) => m.app === r.app))
-        add("reads", l.id, "app:" + r.app, "reads " + r.fields.join(", "));
-  }
+      if (appOf.has(r.app)) add("reads", l.id, "app:" + r.app, "reads " + r.fields.join(", "));
   for (const d of appData)
     for (const a of d.actions)
       if (a.kind === "feed" && a.source && sources.some((s) => s.kind === a.source))
@@ -463,7 +479,7 @@ function layout(data: BusinessMapData) {
     setRanks(c);
   };
   columns[objCols].sort(
-    (a, b) => (b.data as ObjectData).apps - (a.data as ObjectData).apps || a.name.localeCompare(b.name),
+    (a, b) => a.name.localeCompare(b.name) || (a.data as ObjectData).app.localeCompare((b.data as ObjectData).app),
   );
   setRanks(columns[objCols]);
   for (let c = objCols - 1; c >= 1; c--) sortBy(columns[c], () => 1);
@@ -489,8 +505,8 @@ function layout(data: BusinessMapData) {
     }
   });
   const zones: [number, ZoneData][] = [
-    [0, { step: "1", title: "Sources", sub: "Connect data once" }],
-    [1, { step: "2", title: "Business objects", sub: "The map. It stays." }],
+    [0, { step: "1", title: "Sources", sub: "Connected lists are shared" }],
+    [1, { step: "2", title: "Business objects", sub: "Tables each app keeps" }],
     [appCol, { step: "3", title: "Apps and actions", sub: "Temporary. Built on the map." }],
   ];
   for (const [col, z] of zones)

@@ -1,6 +1,6 @@
 # Untl
 
-Connect your business data once. Untl turns it into one **Business map**: the sources you connected, the business objects in them (such as Customer, Order, Invoice and Ticket), how those objects link, and which apps use them. On that map you build short-lived apps with AI (Nexus Auto). Each app writes its results back to the map and retires on a date you set. The map stays. Apps retire.
+Connect your business data once. Untl turns it into one **Business map**: the sources you connected, the business objects in them (such as Customer, Order, Invoice and Ticket), how those objects link, and which apps use them. On that map you build short-lived apps with AI (Nexus Auto). Connected lists are shared by every app; each app keeps its own tables. When an app closes, its results can come back as a list, and confirmed actions write back to the source. Each app retires on a date you set. The lists stay. Apps retire.
 
 You ship each app where its users are: embedded in your own product with one script tag, on your own subdomain with email sign-in for your end users, or handed to your agents. Untl runs as a hosted service, in your own AWS account, or self-hosted on one image.
 
@@ -28,12 +28,13 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 - **Email sign-in codes** are sent with AWS SES. Production access for SES was requested on 19 Dec 2026. Until AWS grants it, codes reach only verified addresses.
 - **Self-host and local runs need a signed license.** The included evaluation license is valid until 18 Jan 2027. Production use needs a commercial license.
 - **Not built yet:** Slack as a data source and call recordings. The site marks both as Coming.
+- **App tables belong to each app today:** two apps with a Customer table keep two copies. Connected lists are shared. One shared store for every app is next.
 
 ## Business case
 
 **Who buys.** A startup or small business team that needs small internal or customer-facing apps on its own data: a support desk for a surge, an order review, an invoice chase, a sign-up or a poll. Often the team also wants to show the app to its own customers inside its product.
 
-**What it replaces.** Today such an app costs an engineer a week or two, or one more SaaS tool that copies the data into another place and stays after the job is done. With Untl the data is connected once, the map is shared by every app, and each app closes on its own date and hands its results back.
+**What it replaces.** Today such an app costs an engineer a week or two, or one more SaaS tool that copies the data into another place and stays after the job is done. With Untl the data is connected once as lists that every app shares, and each app closes on its own date; its results can come back as a list.
 
 **Pricing.** There are no published prices yet. A self-hosted operator needs a signed commercial license (see [licensing](licensing/README.md)). The hosted plan code runs only in Stripe test mode and is off on the hosted site, so we do not quote it as a price.
 

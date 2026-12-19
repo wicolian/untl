@@ -1,8 +1,9 @@
 //! A new demo workspace starts on a small sample company, so the business map
-//! is not empty on the first visit. Two real draft apps share the same
-//! customers and orders, a sample Customers list feeds them, and the support
-//! desk declares one Jira write. Fixed files and rows only: no model call.
-//! Real accounts never get any of it.
+//! is not empty on the first visit: two draft apps that each keep their own
+//! customers and orders tables, two connected lists (Customers and Orders),
+//! and one Jira write on the support desk. The lists are not linked yet: the
+//! guest links Orders.customer to Customers.email on the map. Fixed files and
+//! rows only: no model call. Real accounts never get any of it.
 use crate::{api::Outcome, appfile, context, projects};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -43,6 +44,7 @@ pub fn seed(conn: &Connection, owner: i64, now: i64) -> Outcome<()> {
         return Ok(());
     }
     context::save_dataset(conn, owner, customers_list(), now, None)?;
+    context::save_dataset(conn, owner, orders_list(), now, None)?;
     projects::new_project(conn, owner, "Support desk", &support_desk(), "Sample company", AUTHOR, now)?;
     projects::new_project(conn, owner, "Refunds", &refunds(), "Sample company", AUTHOR, now + 1)?;
     Ok(())
@@ -66,6 +68,31 @@ fn customers_list() -> Value {
         "name": "Customers", "provider": "csv", "key": "email",
         "description": "Sample customers of Juniper Supply, a made-up coffee gear shop.",
         "origin": ORIGIN, "fields": ["name", "email", "plan", "city"], "rows": rows,
+    })
+}
+
+/// Every order's customer is one of the sample customers' emails, so the
+/// guest's first link on the map matches every record.
+const ORDERS: [(&str, &str, f64, &str); 6] = [
+    ("J-1001", "asha@example.com", 48.0, "2026-12-01"),
+    ("J-1002", "leo@example.com", 129.5, "2026-12-03"),
+    ("J-1003", "maya@example.com", 22.0, "2026-12-04"),
+    ("J-1004", "asha@example.com", 64.0, "2026-12-08"),
+    ("J-1005", "nora@example.com", 310.0, "2026-12-11"),
+    ("J-1006", "sam@example.com", 18.5, "2026-12-15"),
+];
+
+fn orders_list() -> Value {
+    let rows: Vec<Value> = ORDERS
+        .iter()
+        .map(|(number, customer, total, placed)| {
+            json!({"number": number, "customer": customer, "total": total, "placed": placed})
+        })
+        .collect();
+    json!({
+        "name": "Orders", "provider": "csv", "key": "number",
+        "description": "Sample orders of Juniper Supply. Each customer is a Customers email.",
+        "origin": ORIGIN, "fields": ["number", "customer", "total", "placed"], "rows": rows,
     })
 }
 

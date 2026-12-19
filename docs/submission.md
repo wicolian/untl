@@ -2,11 +2,11 @@
 
 ## Short description
 
-Connect business data once into one map. Spin up AI-built apps on it, ship them embedded or on your own subdomain with sign-in, and every result flows back.
+Connect business data once into one map. Spin up AI-built apps on it, ship them embedded or on your own subdomain with sign-in, and bring their results back as lists.
 
 ## Project overview
 
-Untl connects a team's business data once and turns it into one Business map: the sources, the business objects in them (such as Customer, Order, Invoice and Ticket), how they link, and which apps use them. On the map the team builds short-lived apps with AI (Nexus Auto). Each app writes its results back to the map and retires on a set date. The map stays. Apps retire.
+Untl connects a team's business data once and turns it into one Business map: the sources, the business objects in them (such as Customer, Order, Invoice and Ticket), how they link, and which apps use them. On the map the team builds short-lived apps with AI (Nexus Auto). Connected lists are shared by every app; each app keeps its own tables. When an app closes, its results can come back as a list. The lists stay. Apps retire.
 
 - **User:** a startup or small business team that needs small internal or customer-facing apps on its own data, such as a support surge desk, an order review or an invoice chase. Their end users open the app inside the team's product, on the team's own subdomain, or through an agent.
 - **Problem:** each small app today costs an engineer a week or two, or one more SaaS tool that copies the data and stays after the job is done. Someone then has to close it, move the data out and clean up.
