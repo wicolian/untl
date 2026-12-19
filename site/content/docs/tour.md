@@ -15,5 +15,5 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 
 - **Hosted demo allowance:** 5 Nexus Auto calls per demo workspace, and 300 Nexus Auto calls per UTC day across all hosted workspaces. At a limit, templates, saved skills and Model keys still work.
 - **Own subdomain:** after the address goes live, DNS can take up to 15 minutes to answer everywhere.
-- **Email sign-in codes** are sent with AWS SES. Production access for SES was requested on 19 Dec 2026. Until AWS grants it, codes reach only verified addresses.
+- **Email sign-in codes** are sent with AWS SES (production access, granted 19 Dec 2026), so a code can reach any address the app owner allows. Limits: 500 code emails per app per day, 20 wrong codes per email per day.
 - **Not built yet:** Slack as a data source and call recordings.

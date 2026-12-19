@@ -25,8 +25,8 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 
 - **Hosted demo allowance:** 5 Nexus Auto calls per demo workspace, and 300 Nexus Auto calls per UTC day across all hosted workspaces. At a limit, templates, saved skills and Model keys still work.
 - **Own subdomain:** after the address goes live, DNS can take up to 15 minutes to answer everywhere.
-- **Email sign-in codes** are sent with AWS SES. Production access for SES was requested on 19 Dec 2026. Until AWS grants it, codes reach only verified addresses.
-- **Self-host and local runs need a signed license.** The included evaluation license is valid until 18 Jan 2027. Production use needs a commercial license.
+- **Email sign-in codes** are sent with AWS SES (production access, granted 19 Dec 2026), so a code can reach any address the app owner allows. Limits: 500 code emails per app per day, 20 wrong codes per email per day.
+- **Self-host and local runs need a license.** The free evaluation license in this repository works out of the box until 18 Jan 2027. Production use needs a commercial license.
 - **Not built yet:** Slack as a data source and call recordings. The site marks both as Coming.
 - **App tables belong to each app by default:** two apps with a Customer table keep two copies. Connected lists are shared. The owner can turn on **Shared objects** on the Business map (off by default); a table that names a map object (`"object": "customer"`) then reads and writes one shared set of records that stays when apps close, on hosted and self-hosted servers. Each app gets access only when the owner grants it ([design](docs/design/map-store.md)).
 
@@ -51,6 +51,17 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 | Cost of one 36-prompt evaluation run | $0.22 to $0.29 | [docs/eval](docs/eval/README.md) |
 
 **Assumptions.** We assume a small internal app costs an engineer 5 to 10 working days today; this is our estimate, not a measurement. Model cost per app is measured; a person still spends time to describe, check and publish the app, which we did not measure. At the measured rate, 20 one-page apps a month cost about $0.14 in model calls. The build time and the pass rate change from run to run, so we show ranges.
+
+**What one small app costs, with and without Untl.** Assumptions, not measurements: an engineer day costs $400 fully loaded, a small internal app takes 5 to 10 engineer days today, and with Untl a person spends about 30 minutes to describe, check and publish it (we did not measure that time). The model cost is measured.
+
+| | Engineer builds it | With Untl |
+| --- | --- | --- |
+| Time to a working link | 5 to 10 working days | about 30 minutes of a person's time, 5 to 15 s of build |
+| Cost of one app | $2,000 to $4,000 | about $25 of a person's time plus $0.007 of model calls |
+| 20 small apps a month | $40,000 to $80,000 | about $500 plus $0.14 of model calls |
+| When the job ends | the app stays and someone maintains it | the app closes on its date; its results come back as a list |
+
+**Who starts first, and how a pilot starts today.** The first customer we target is a 10 to 200 person B2B company whose ops or support team asks engineering for small apps every week. A pilot needs no call: sign up at [app.untl.fyi](https://app.untl.fyi/), connect one list (a CSV is enough), build one app and share its link. For data that must stay in-house, run the self-hosted image with the evaluation license. We are not charging yet; pricing will follow the first pilots.
 
 ## What Nexus does in each step
 
