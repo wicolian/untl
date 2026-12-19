@@ -12,6 +12,7 @@
 use crate::api::{Error, Outcome};
 use crate::connectors::{self, CError};
 use crate::db::Database;
+use crate::warehouses;
 use axum::Json;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde_json::{Map, Value, json};
@@ -43,20 +44,32 @@ pub const SOURCES: [(&str, &str); 12] = [
     ("gong", "Gong"),
 ];
 
+/// Every list source this module serves: its own API sources and the
+/// database and warehouse sources in `warehouses`.
 pub fn is_source(source: &str) -> bool {
-    SOURCES.iter().any(|(id, _)| *id == source)
+    SOURCES.iter().any(|(id, _)| *id == source) || warehouses::is_source(source)
 }
 
 pub fn kind_of(source: &str) -> Option<&'static str> {
-    SOURCES.iter().find(|(id, _)| *id == source).map(|(id, _)| *id)
+    SOURCES.iter().find(|(id, _)| *id == source).map(|(id, _)| *id).or_else(|| warehouses::kind_of(source))
 }
 
 pub fn provider_name(kind: &str) -> &'static str {
-    SOURCES.iter().find(|(id, _)| *id == kind).map(|(_, name)| *name).unwrap_or("The source")
+    SOURCES
+        .iter()
+        .find(|(id, _)| *id == kind)
+        .map(|(_, name)| *name)
+        .or_else(|| warehouses::provider_name(kind))
+        .unwrap_or("The source")
 }
 
 #[cfg(test)]
 static TEST_BASE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Tests that point provider hosts at a fake server take this lock, so two
+/// test modules never move the shared fake host under each other.
+#[cfg(test)]
+pub(crate) static TEST_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Tests point every provider host at one fake server on this machine.
 #[cfg(test)]
@@ -67,7 +80,7 @@ pub(crate) fn set_test_base(url: Option<&str>) {
 /// The address to call for `full`, and whether private addresses are allowed
 /// (only for a test's fake server). In tests only the path and query survive:
 /// a request still cannot pick a different host.
-fn endpoint(full: &str) -> (String, bool) {
+pub(crate) fn endpoint(full: &str) -> (String, bool) {
     #[cfg(test)]
     if let Some(base) = TEST_BASE.lock().unwrap().clone() {
         let url = reqwest::Url::parse(full).expect("provider url");
@@ -84,7 +97,7 @@ fn endpoint(full: &str) -> (String, bool) {
 
 // ---------- shared HTTP ----------
 
-enum Auth<'a> {
+pub(crate) enum Auth<'a> {
     Bearer(&'a str),
     Basic(&'a str, &'a str),
     Raw(&'a str),
@@ -109,7 +122,7 @@ fn key_refused(provider: &str) -> String {
 
 /// One HTTP call to a provider. Never forwards the provider's body, the
 /// request address or the credential in an error.
-async fn send_request(
+pub(crate) async fn send_request(
     provider: &str,
     url: &str,
     internal: bool,
@@ -150,7 +163,7 @@ async fn send_request(
     value.ok_or_else(|| CError::Refused(format!("{provider} sent an answer Untl could not read.")))
 }
 
-async fn call(
+pub(crate) async fn call(
     provider: &str,
     url: &str,
     internal: bool,
@@ -195,7 +208,7 @@ async fn call_form(provider: &str, url: &str, internal: bool, form: &[(&str, &st
 
 // ---------- small helpers ----------
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     let clean: String = s.chars().filter(|c| *c == '\n' || !c.is_control()).collect();
     let trimmed = clean.trim();
     if trimmed.chars().count() <= max {
@@ -272,7 +285,7 @@ fn scalar(v: &Value) -> Value {
     }
 }
 
-fn percent_encode(s: &str) -> String {
+pub(crate) fn percent_encode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
@@ -283,7 +296,7 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-fn unpercent(value: &str) -> String {
+pub(crate) fn unpercent(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -351,7 +364,7 @@ fn snake(raw: &str, max: usize) -> String {
 }
 
 /// Give each original column a unique field name, keeping a label map.
-fn column_map(columns: &[String], limit: usize) -> (Vec<(String, String)>, Value) {
+pub(crate) fn column_map(columns: &[String], limit: usize) -> (Vec<(String, String)>, Value) {
     let mut used = std::collections::HashSet::new();
     let mut pairs = Vec::new();
     let mut labels = Map::new();
@@ -375,7 +388,7 @@ fn column_map(columns: &[String], limit: usize) -> (Vec<(String, String)>, Value
 
 /// A unique key for a snapshot: `id` when present and unique, else the first
 /// unique field, else a generated row number.
-fn pick_key(fields: &mut Vec<String>, rows: &mut [Map<String, Value>]) -> String {
+pub(crate) fn pick_key(fields: &mut Vec<String>, rows: &mut [Map<String, Value>]) -> String {
     let unique = |rows: &[Map<String, Value>], field: &str| -> bool {
         let mut seen = std::collections::HashSet::new();
         rows.iter().all(|r| match r.get(field) {
@@ -426,7 +439,7 @@ fn simple_pulled(fields: &[&str], rows: Vec<Map<String, Value>>, key: &str, desc
 
 // ---------- request body helpers ----------
 
-fn obj<'a>(body: &'a Value, allowed: &[&str]) -> Outcome<&'a Map<String, Value>> {
+pub(crate) fn obj<'a>(body: &'a Value, allowed: &[&str]) -> Outcome<&'a Map<String, Value>> {
     let map = body.as_object().ok_or_else(|| Error::bad("Send a JSON object."))?;
     if map.keys().any(|k| !allowed.contains(&k.as_str())) {
         return Err(Error::bad("Send only the fields this source takes."));
@@ -434,7 +447,7 @@ fn obj<'a>(body: &'a Value, allowed: &[&str]) -> Outcome<&'a Map<String, Value>>
     Ok(map)
 }
 
-fn secret(map: &Map<String, Value>, key: &str, max: usize) -> Outcome<String> {
+pub(crate) fn secret(map: &Map<String, Value>, key: &str, max: usize) -> Outcome<String> {
     let text = map
         .get(key)
         .and_then(Value::as_str)
@@ -449,7 +462,7 @@ fn single_token(body: &Value) -> Outcome<String> {
     secret(map, "token", MAX_SECRET)
 }
 
-fn plain_field(map: &Map<String, Value>, key: &str, max: usize) -> Outcome<String> {
+pub(crate) fn plain_field(map: &Map<String, Value>, key: &str, max: usize) -> Outcome<String> {
     let text = map
         .get(key)
         .and_then(Value::as_str)
@@ -1285,7 +1298,7 @@ async fn pull_airtable(token: &str, base_id: &str, table: &str) -> Result<Pulled
 const OAUTH_URL: &str = "https://oauth2.googleapis.com/token";
 const BQ_HOST: &str = "https://bigquery.googleapis.com";
 
-fn b64url(data: &[u8]) -> String {
+pub(crate) fn b64url(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::new();
     for chunk in data.chunks(3) {
@@ -1297,7 +1310,7 @@ fn b64url(data: &[u8]) -> String {
     out
 }
 
-fn b64_decode(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn b64_decode(text: &str) -> Option<Vec<u8>> {
     let clean: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     let val = |b: u8| -> Option<u32> {
         match b {
@@ -1333,7 +1346,7 @@ fn b64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn pem_der(pem: &str) -> Option<Vec<u8>> {
+pub(crate) fn pem_der(pem: &str) -> Option<Vec<u8>> {
     let start = pem.find("-----BEGIN PRIVATE KEY-----")? + "-----BEGIN PRIVATE KEY-----".len();
     let end = pem.find("-----END PRIVATE KEY-----")?;
     b64_decode(&pem[start..end])
@@ -1592,6 +1605,9 @@ async fn pull_gong(access_key: &str, secret: &str) -> Result<Pulled, CError> {
 // ---------- origins and pulling ----------
 
 fn origin_of(source: &str, body: &Value) -> Outcome<String> {
+    if warehouses::is_source(source) {
+        return warehouses::origin(source, body);
+    }
     match source {
         "hubspot" => {
             let map = obj(body, &["object"])?;
@@ -1685,6 +1701,9 @@ async fn credential(db: &Database, user: i64, kind: &'static str) -> Outcome<Val
 }
 
 async fn fetch_with(body: &Value, meta: &Value, kind: &str, origin: &str) -> Result<Pulled, CError> {
+    if warehouses::is_source(kind) {
+        return warehouses::fetch(kind, body, meta, origin).await;
+    }
     match kind {
         "hubspot" => {
             let object = origin.strip_prefix("hubspot:").unwrap_or("");
@@ -1806,6 +1825,13 @@ pub async fn connect(db: &Database, user: i64, source: &str, body: &Value) -> Re
     let kind = kind_of(source).ok_or_else(Error::missing)?;
     connectors::ready()?;
     let _slot = connectors::permit(user).await.map_err(refused)?;
+    if warehouses::is_source(kind) {
+        let (body_value, meta, count) = warehouses::check(kind, body).await?;
+        let label = meta["label"].clone();
+        let schema = meta["schema"].clone();
+        db.transact(move |conn, now| connectors::save(conn, user, kind, &body_value, &meta, now)).await?;
+        return Ok(Json(json!({"ok": true, "label": label, "tables": count, "schema": schema})));
+    }
     match kind {
         "hubspot" => {
             let token = single_token(body)?;
@@ -1962,10 +1988,19 @@ pub async fn pull(db: &Database, user: i64, source: &str, body: &Value) -> Reply
     Ok(Json(pulled.json(origin)))
 }
 
+/// The table and column names a database source scanned at connect time,
+/// for the owner or a builder to pick a table. Never a key.
+pub async fn schema(db: &Database, user: i64, source: &str) -> Reply {
+    let kind = kind_of(source).filter(|k| warehouses::is_source(k)).ok_or_else(Error::missing)?;
+    let meta = db.transact(move |conn, _| connectors::meta_of(conn, user, kind)).await?;
+    let meta = meta.ok_or_else(|| Error::bad_text(format!("{} is not connected in this workspace. Connect it first.", provider_name(kind))))?;
+    Ok(Json(json!({"label": meta["label"], "tables": meta["schema"]})))
+}
+
 /// Statuses and labels only, never a key.
 pub fn statuses(conn: &rusqlite::Connection, user: i64) -> Outcome<Value> {
     let mut out = Map::new();
-    for (id, _) in SOURCES {
+    for (id, _) in SOURCES.iter().chain(warehouses::SOURCES.iter()) {
         let status = match connectors::meta_of(conn, user, id)? {
             Some(m) => json!({"status": "connected", "label": m["label"]}),
             None => json!({"status": "missing", "label": ""}),

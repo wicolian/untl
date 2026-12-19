@@ -1122,25 +1122,24 @@ pub fn guard_write(sql: &str) -> Result<(), CError> {
 const PG_CONNECT_FAILED: &str =
     "Could not connect to the database. Check the connection string and that the database is reachable from this server.";
 
-fn loopback_name(host: &str) -> bool {
+pub(crate) fn loopback_name(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// The settings to connect with. With no sslmode in the string, TLS is
-/// required, except for a database on this machine.
+/// The settings to connect with. TLS is required for every host that is not
+/// this machine, whatever sslmode the string names: `disable` and `prefer`
+/// would let a network path read the password and the rows. Only a
+/// database on this machine may name a weaker sslmode.
 fn pg_client_config(cfg: &PgConfig) -> Result<tokio_postgres::Config, CError> {
     let mut config = cfg
         .url
         .parse::<tokio_postgres::Config>()
         .map_err(|_| CError::refused("The Postgres connection string could not be read. Connect it again in Connections."))?;
-    let named = reqwest::Url::parse(&cfg.url)
-        .map(|u| u.query_pairs().any(|(k, _)| k.eq_ignore_ascii_case("sslmode")))
-        .unwrap_or_else(|_| cfg.url.to_ascii_lowercase().contains("sslmode="));
     let local = config.get_hosts().iter().all(|h| match h {
         tokio_postgres::config::Host::Tcp(name) => loopback_name(name),
         _ => true,
     });
-    if !named && !local {
+    if !local {
         config.ssl_mode(tokio_postgres::config::SslMode::Require);
     }
     Ok(config)
@@ -1180,7 +1179,7 @@ pub(crate) async fn checked_addr(what: &str, host: &str, port: u16, internal: bo
 
 /// Check the database host against the address block list and pin the
 /// address that was checked, so a second lookup cannot point elsewhere.
-async fn pg_pin(config: &mut tokio_postgres::Config, internal: bool) -> Result<(), CError> {
+pub(crate) async fn pg_pin(config: &mut tokio_postgres::Config, internal: bool) -> Result<(), CError> {
     let hosts = config.get_hosts().to_vec();
     if hosts.len() > 1 {
         return Err(CError::refused("Connect one database host, not a list."));
@@ -1205,7 +1204,7 @@ async fn pg_pin(config: &mut tokio_postgres::Config, internal: bool) -> Result<(
     }
 }
 
-fn make_tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect, CError> {
+pub(crate) fn make_tls() -> Result<tokio_postgres_rustls::MakeRustlsConnect, CError> {
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
     let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -1798,7 +1797,7 @@ pub(crate) fn set_test_jira(url: Option<&str>) {
     *TEST_JIRA.lock().unwrap() = url.map(str::to_string);
 }
 
-fn b64(data: &[u8]) -> String {
+pub(crate) fn b64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in data.chunks(3) {
@@ -2319,13 +2318,19 @@ mod tests {
         // A refused connection reads the same whatever answered.
         let err = pg_connect_as(&pg("postgres://u:p@127.0.0.1:1/db"), true).await.unwrap_err();
         assert_eq!(err.message(), PG_CONNECT_FAILED);
-        // No TLS setting given: required, except on this machine.
+        // TLS is required for every host that is not this machine, and the
+        // connection string cannot weaken it: disable and prefer
+        // would send the password and the rows in plain text.
         let remote = pg_client_config(&pg("postgres://u:p@db.example.com/db")).unwrap();
         assert_eq!(remote.get_ssl_mode(), tokio_postgres::config::SslMode::Require);
+        for mode in ["disable", "prefer"] {
+            let chosen = pg_client_config(&pg(&format!("postgres://u:p@db.example.com/db?sslmode={mode}"))).unwrap();
+            assert_eq!(chosen.get_ssl_mode(), tokio_postgres::config::SslMode::Require, "sslmode={mode}");
+        }
         let local = pg_client_config(&pg("postgres://u:p@localhost/db")).unwrap();
         assert_ne!(local.get_ssl_mode(), tokio_postgres::config::SslMode::Require);
-        let chosen = pg_client_config(&pg("postgres://u:p@db.example.com/db?sslmode=disable")).unwrap();
-        assert_eq!(chosen.get_ssl_mode(), tokio_postgres::config::SslMode::Disable);
+        let local = pg_client_config(&pg("postgres://u:p@127.0.0.1/db?sslmode=disable")).unwrap();
+        assert_eq!(local.get_ssl_mode(), tokio_postgres::config::SslMode::Disable);
         // A path parameter can never climb out of the declared path.
         let cfg = http_cfg("https://api.example.com", false);
         for value in ["..", ".", " .. "] {

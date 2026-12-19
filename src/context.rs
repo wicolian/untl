@@ -15,15 +15,17 @@ const MAX_EDGES: i64 = 400;
 const MAX_TEXT: usize = 10_000;
 const MAX_DESCRIPTION: usize = 2_000;
 const MAX_ORIGIN: usize = 512;
-const PROVIDERS: [&str; 20] = [
+const PROVIDERS: [&str; 27] = [
     "genie", "sheets", "snowflake", "csv", "json", "result", "fireflies", "slack",
     "hubspot", "salesforce", "zendesk", "intercom", "stripe", "linear", "notion", "airtable",
-    "mysql", "bigquery", "posthog", "gong",
+    "mysql", "bigquery", "posthog", "gong", "sqlserver", "snowflake_sql", "databricks_sql",
+    "clickhouse", "redshift", "motherduck", "trino",
 ];
 /// Providers whose lists the owner can refresh from a stored, encrypted credential.
-pub const LIVE_PROVIDERS: [&str; 14] = [
+pub const LIVE_PROVIDERS: [&str; 21] = [
     "fireflies", "slack", "hubspot", "salesforce", "zendesk", "intercom", "stripe", "linear",
-    "notion", "airtable", "mysql", "bigquery", "posthog", "gong",
+    "notion", "airtable", "mysql", "bigquery", "posthog", "gong", "sqlserver", "snowflake_sql",
+    "databricks_sql", "clickhouse", "redshift", "motherduck", "trino",
 ];
 // Names that would shadow or poison Object.prototype / thenables once used as JS keys in the app.
 const RESERVED: [&str; 13] = [
