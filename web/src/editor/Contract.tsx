@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { Workflow } from "lucide-react";
 import { api } from "../api";
+import FlowView from "../FlowView";
 import { optional } from "../optional";
 import { whoUses } from "../AppLedger";
 import { UntilLine } from "../UntilLine";
@@ -24,15 +26,22 @@ export function Contract({
   versions,
   onAccess,
   onHistory,
+  onCode,
+  onPreview,
 }: {
   app: AppRun;
   version?: number;
   versions?: number;
   onAccess?: () => void;
   onHistory?: () => void;
+  /** Open the code editor, where actions, functions and feeds are declared. */
+  onCode?: () => void;
+  /** Open the preview tab, the app screen itself. */
+  onPreview?: () => void;
 }) {
   const [entry, setEntry] = useState<MapApp | null | undefined>(undefined);
   const [rule, setRule] = useState<RowRule | null | "missing">(null);
+  const [flowOpen, setFlowOpen] = useState(false);
   useEffect(() => {
     let alive = true;
     api<BusinessMapData>("/api/map")
@@ -89,6 +98,10 @@ export function Contract({
       <header className="ct-head">
         <h2>Contract</h2>
         <p>What this app may do, in plain words.</p>
+        <button type="button" className="ct-flow-open" onClick={() => setFlowOpen(true)}>
+          <Workflow size={14} aria-hidden="true" />
+          See the flow
+        </button>
       </header>
       <section className="ct-sec">
         <h3>Reads</h3>
@@ -165,6 +178,29 @@ export function Contract({
           </button>
         )}
       </section>
+      {flowOpen && (
+        <FlowView
+          input={{
+            title: app.title,
+            finished,
+            deadline: app.deadline,
+            closedAt: app.closedAt ?? null,
+            who: whoUses(app),
+            ruleText,
+            allRows,
+            reads: entry?.reads ?? [],
+            uses: entry?.uses ?? [],
+            objects: entry?.objects ?? [],
+            functions: entry?.functions ?? [],
+            actions: entry?.actions ?? [],
+            feeds: entry?.feeds ?? [],
+            onAccess: finished ? undefined : onAccess,
+            onCode,
+            onPreview,
+          }}
+          onClose={() => setFlowOpen(false)}
+        />
+      )}
     </div>
   );
 }

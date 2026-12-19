@@ -1,4 +1,12 @@
-import { useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import {
   Background,
   BaseEdge,
@@ -8,22 +16,32 @@ import {
   MarkerType,
   Position,
   ReactFlow,
+  getSmoothStepPath,
   type Edge,
   type EdgeProps,
   type Node,
+  type NodeChangeset,
   type NodeProps,
+  type OnConnectEnd,
+  type OnConnectStartParams,
 } from "@xyflow/react";
 import {
   AppWindow,
+  ArrowRight,
   Boxes,
   KeyRound,
   Link2,
   List,
+  Pencil,
   Plug,
   Radio,
   Table2,
+  Trash,
   Zap,
 } from "lucide-react";
+import { api } from "./api";
+import { addLink, isLinked, matchLine, removeLink } from "./links";
+import type { ContextData, Edge as LinkEdge } from "./v2types";
 import type { BusinessMapData } from "./BusinessMap";
 
 type MapObject = BusinessMapData["objects"][number];
@@ -86,12 +104,18 @@ type ObjectData = {
   rows: Row[];
   more: number;
   total: number;
+  /** True when the viewer may edit the map (owner or builder). */
+  editable?: boolean;
 };
 type SourceData = {
   name: string;
   sub: string;
   kind: "connection" | "list";
   missing: boolean;
+  /** Fields of a connected list, so the owner can drag from one to another. */
+  rows?: Row[];
+  more?: number;
+  editable?: boolean;
   /** Set on connected lists: opens the link dialog for this list. */
   onLink?: () => void;
 };
@@ -113,17 +137,24 @@ const OBJ_GAP = 44;
 const GAP = 28;
 const ZONE_Y = -84;
 const BAND = -30;
+const LIST_ROWS = 5;
 
 function objectHeight(d: ObjectData) {
   return 2 + HEAD + d.rows.length * ROW + (d.more ? ROW : 0) + (d.also.length ? ALSO_H : 0) + PAD;
+}
+function sourceHeight(d: SourceData) {
+  const rows = d.rows?.length ?? 0;
+  if (!rows) return SOURCE_H;
+  return SOURCE_H + rows * ROW + (d.more ? ROW : 0) + PAD;
 }
 function appHeight(d: AppData) {
   return 2 + APP_HEAD + d.actions.length * ROW + (d.reads.length ? ROW : 0) + PAD;
 }
 
 function SourceNode({ data }: NodeProps<Node<SourceData>>) {
-  return (
-    <div className={"mg-node mg-source" + (data.missing ? " missing" : "")}>
+  const hasRows = data.kind === "list" && (data.rows?.length ?? 0) > 0;
+  const head = (
+    <>
       <span className="mg-glyph">
         {data.kind === "list" ? <List size={14} /> : <Plug size={14} />}
       </span>
@@ -145,8 +176,44 @@ function SourceNode({ data }: NodeProps<Node<SourceData>>) {
           <Link2 size={14} />
         </button>
       )}
-      <Handle type="source" position={Position.Right} id="out" />
-      <Handle type="target" position={Position.Right} id="back" />
+    </>
+  );
+  return (
+    <div
+      className={
+        "mg-node mg-source" +
+        (data.missing ? " missing" : "") +
+        (hasRows ? " has-rows" : "")
+      }
+    >
+      {hasRows ? <div className="mg-shead">{head}</div> : head}
+      {hasRows && (
+        <ul>
+          {data.rows!.map((r) => (
+            <li key={r.name}>
+              {r.key ? <KeyRound size={12} className="mg-key" /> : <i />}
+              {r.key && (
+                <Handle
+                  type="target"
+                  position={Position.Left}
+                  id={"t:" + r.name}
+                  isConnectable={!!data.editable}
+                />
+              )}
+              <code>{r.name}</code>
+              <Handle
+                type="source"
+                position={Position.Right}
+                id={"f:" + r.name}
+                isConnectable={!!data.editable}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {hasRows && data.more ? <div className="mg-more">+ {plural(data.more, "field")}</div> : null}
+      <Handle type="source" position={Position.Right} id="out" isConnectable={false} />
+      <Handle type="target" position={Position.Right} id="back" isConnectable={false} />
     </div>
   );
 }
@@ -154,7 +221,7 @@ function SourceNode({ data }: NodeProps<Node<SourceData>>) {
 function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
   return (
     <div className={"mg-node mg-object" + (data.shared ? " shared" : "")}>
-      <Handle type="target" position={Position.Left} id="in" />
+      <Handle type="target" position={Position.Left} id="in" isConnectable={false} />
       <div className="mg-head">
         <span className="mg-glyph">
           {data.shared ? <Boxes size={14} /> : <Table2 size={14} />}
@@ -184,11 +251,10 @@ function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
             ) : (
               <i />
             )}
+            <Handle type="target" position={Position.Left} id={"t:" + r.name} isConnectable={false} />
             <code>{r.name}</code>
             {r.link && <small>{r.link}</small>}
-            {r.link && (
-              <Handle type="source" position={Position.Right} id={"f:" + r.name} />
-            )}
+            <Handle type="source" position={Position.Right} id={"f:" + r.name} isConnectable={false} />
           </li>
         ))}
       </ul>
@@ -203,7 +269,7 @@ function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
           Same name in {data.also.join(", ")}
         </div>
       )}
-      <Handle type="source" position={Position.Right} id="out" className="mg-out" />
+      <Handle type="source" position={Position.Right} id="out" className="mg-out" isConnectable={false} />
     </div>
   );
 }
@@ -212,7 +278,7 @@ function AppNode({ data }: NodeProps<Node<AppData>>) {
   const { app } = data;
   return (
     <div className="mg-node mg-app">
-      <Handle type="target" position={Position.Left} id="in" />
+      <Handle type="target" position={Position.Left} id="in" isConnectable={false} />
       <div className="mg-head">
         <span className="mg-glyph">
           <AppWindow size={14} />
@@ -233,7 +299,7 @@ function AppNode({ data }: NodeProps<Node<AppData>>) {
             <span>{a.name}</span>
             {a.write && <small>writes back</small>}
             {a.write && (
-              <Handle type="source" position={Position.Left} id={"w:" + a.id} />
+              <Handle type="source" position={Position.Left} id={"w:" + a.id} isConnectable={false} />
             )}
           </li>
         ))}
@@ -267,7 +333,7 @@ const nodeTypes = {
 type Kind = "reads" | "links" | "used" | "writes";
 
 /** Turn the map into positioned nodes and typed edges. Same input, same layout. */
-function layout(data: BusinessMapData) {
+function layout(data: BusinessMapData, saved: Record<string, { x: number; y: number }>) {
   const lists = data.objects.filter((o) => o.kind === "list");
   // App tables and map objects share the objects column. A map object is one
   // card however many apps use it.
@@ -427,19 +493,22 @@ function layout(data: BusinessMapData) {
         missing: s.status !== "connected",
       } satisfies SourceData,
     });
-  for (const l of lists)
-    columns[0].push({
-      id: l.id,
-      type: "source",
-      h: SOURCE_H,
+  for (const l of lists) {
+    const fields = l.fields
+      .map((f) => ({ name: f.name, key: f.unique }))
+      .sort((a, b) => Number(b.key) - Number(a.key));
+    const shown = fields.slice(0, LIST_ROWS);
+    const more = Math.max(0, fields.length - shown.length);
+    const d: SourceData = {
       name: l.name,
-      data: {
-        name: l.name,
-        sub: `${PROVIDERS[l.provider ?? ""] ?? "List"}, ${plural(l.records ?? 0, "record")}`,
-        kind: "list",
-        missing: false,
-      } satisfies SourceData,
-    });
+      sub: `${PROVIDERS[l.provider ?? ""] ?? "List"}, ${plural(l.records ?? 0, "record")}`,
+      kind: "list",
+      missing: false,
+      rows: shown,
+      more,
+    };
+    columns[0].push({ id: l.id, type: "source", h: sourceHeight(d), data: d, name: l.name });
+  }
   const order = (k: string) => `${baseName(groups.get(k)![0].name)} ${objectData.get(k)!.app}`;
   for (const key of [...groups.keys()].sort((a, b) => order(a).localeCompare(order(b)))) {
     const d = objectData.get(key)!;
@@ -529,16 +598,17 @@ function layout(data: BusinessMapData) {
   type Box = { col: number; y: number; h: number };
   const box = new Map<string, Box>();
   const nodes: Node[] = [];
+  const defaults: Record<string, { x: number; y: number }> = {};
   columns.forEach((c, i) => {
     let y = 0;
     for (const n of c) {
       box.set(n.id, { col: i, y, h: n.h });
+      defaults[n.id] = { x: colX[i], y };
       nodes.push({
         id: n.id,
         type: n.type,
         position: { x: colX[i], y },
         data: n.data,
-        draggable: false,
       });
       y += n.h + GAP;
     }
@@ -568,6 +638,18 @@ function layout(data: BusinessMapData) {
       selectable: false,
       focusable: false,
     });
+
+  // Saved positions from the workspace replace the default ones. An edge
+  // with a moved end routes straight between its handles; the rest keep the
+  // column lanes.
+  const moved = new Set<string>();
+  for (const n of nodes) {
+    const pos = saved[n.id];
+    if (n.type !== "zone" && pos) {
+      n.position = { x: pos.x, y: pos.y };
+      moved.add(n.id);
+    }
+  }
 
   // Route every line through the gaps: vertical runs sit in the gutters
   // between columns, and a line crosses a column only through free space
@@ -680,14 +762,22 @@ function layout(data: BusinessMapData) {
       kind: p.e.kind,
       label: p.e.label,
       link: p.e.link,
+      free: moved.has(p.e.source) || moved.has(p.e.target),
       gutters: laneX.get(p) ?? [],
       channels: p.picks.map((k) => k.y),
     },
   }));
-  return { nodes, edges, groups };
+  return { nodes, edges, groups, defaults };
 }
 
-type RouteData = { kind: Kind; label: string; gutters: number[]; channels: number[]; link?: string };
+type RouteData = {
+  kind: Kind;
+  label: string;
+  free?: boolean;
+  gutters: number[];
+  channels: number[];
+  link?: string;
+};
 type MapEdge = Edge<RouteData, "route">;
 
 /** An orthogonal line with round corners through the planned lanes. */
@@ -732,18 +822,38 @@ function RouteEdge({
   sourceY,
   targetX,
   targetY,
+  sourcePosition,
+  targetPosition,
   data,
   markerEnd,
   label,
   labelBgPadding,
   labelBgBorderRadius,
 }: EdgeProps<MapEdge>) {
-  const gutters = data?.gutters ?? [];
-  const ys = [sourceY, ...(data?.channels ?? []), targetY];
-  const pts: [number, number][] = [[sourceX, sourceY]];
-  gutters.forEach((x, k) => pts.push([x, ys[k]], [x, ys[k + 1]]));
-  pts.push([targetX, targetY]);
-  const { d, mid } = routePath(pts);
+  let d: string;
+  let mid: [number, number];
+  if (data?.free) {
+    const [path, lx, ly] = getSmoothStepPath({
+      sourceX,
+      sourceY,
+      sourcePosition,
+      targetX,
+      targetY,
+      targetPosition,
+      borderRadius: 8,
+    });
+    d = path;
+    mid = [lx, ly];
+  } else {
+    const gutters = data?.gutters ?? [];
+    const ys = [sourceY, ...(data?.channels ?? []), targetY];
+    const pts: [number, number][] = [[sourceX, sourceY]];
+    gutters.forEach((x, k) => pts.push([x, ys[k]], [x, ys[k + 1]]));
+    pts.push([targetX, targetY]);
+    const routed = routePath(pts);
+    d = routed.d;
+    mid = routed.mid;
+  }
   return (
     <BaseEdge
       id={id}
@@ -791,6 +901,56 @@ export function MapLegend() {
   );
 }
 
+/** The node under a screen point, by React Flow's own data-id attribute. */
+function nodeAt(x: number, y: number): string {
+  if (typeof document === "undefined") return "";
+  for (const el of document.elementsFromPoint(x, y)) {
+    const node = (el as HTMLElement).closest?.(".react-flow__node") as HTMLElement | null;
+    if (node?.dataset.id) return node.dataset.id;
+  }
+  return "";
+}
+
+type PreviewReq = { fromId: string; fromField: string; toId: string; toField: string };
+
+/** The live match count from the server, the same count the edges API links. */
+function useLinkPreview(req: PreviewReq | null) {
+  const key = req ? `${req.fromId}|${req.fromField}|${req.toId}|${req.toField}` : "";
+  const [state, setState] = useState<{ key: string; line?: string; error?: string } | null>(null);
+  const cache = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (!req) {
+      setState(null);
+      return;
+    }
+    const hit = cache.current.get(key);
+    if (hit !== undefined) {
+      setState({ key, line: hit });
+      return;
+    }
+    let alive = true;
+    setState({ key });
+    api<{ line: string }>("/api/map/link/preview", req)
+      .then((r) => {
+        cache.current.set(key, r.line);
+        if (alive) setState({ key, line: r.line });
+      })
+      .catch((e: Error) => {
+        if (alive)
+          setState({
+            key,
+            error: e instanceof Error ? e.message : "Could not check this link.",
+          });
+      });
+    return () => {
+      alive = false;
+    };
+    // The key carries every field of req.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return state && state.key === key ? state : null;
+}
+
 export default function MapGraph({
   data,
   onPick,
@@ -798,6 +958,7 @@ export default function MapGraph({
   onOpenDraft,
   onLinkList,
   onOpenLink,
+  onChanged,
   fresh,
   dark,
 }: {
@@ -810,13 +971,81 @@ export default function MapGraph({
   onLinkList?: (listId: string) => void;
   /** The owner chose a link line between two lists. */
   onOpenLink?: (linkId: string, fromListId: string) => void;
+  /** Reload the map after an edit and announce it. */
+  onChanged?: (message: string) => void;
   /** A link just made: drawn highlighted, with its label. */
   fresh?: string;
   dark: boolean;
 }) {
-  const base = useMemo(() => layout(data), [data]);
+  const rf = useRef<{ getNodes: () => Node[] } | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  // Who is looking: owner and builder edit the map, viewer reads it.
+  const [role, setRole] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api<{ role?: string }>("/api/members")
+      .then((r) => alive && setRole(r.role ?? "owner"))
+      .catch(() => alive && setRole("owner"));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const editable = role === "owner" || role === "builder";
+  const [ctx, setCtx] = useState<ContextData | null>(null);
+  const loadCtx = useCallback(() => {
+    api<ContextData>("/api/context")
+      .then(setCtx)
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (editable) loadCtx();
+  }, [editable, loadCtx]);
+  const [saved, setSaved] = useState<Record<string, { x: number; y: number }>>(
+    () => data.layout ?? {},
+  );
+  const [selected, setSelected] = useState("");
+  const [notice, setNotice] = useState("");
   const [hovered, setHovered] = useState("");
   const [hoverEdge, setHoverEdge] = useState("");
+  const [linkPick, setLinkPick] = useState("");
+  const [confirmRm, setConfirmRm] = useState("");
+  const [busy, setBusy] = useState("");
+  const [renameDraft, setRenameDraft] = useState<string | null>(null);
+  const [drag, setDrag] = useState<{ nodeId: string; handleId: string } | null>(null);
+  const dragRef = useRef<{ nodeId: string; handleId: string } | null>(null);
+  const [dropTarget, setDropTarget] = useState("");
+  const dropRef = useRef("");
+  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
+  const [form, setForm] = useState({ fromId: "", fromField: "", toId: "", label: "" });
+
+  const objectsById = useMemo(
+    () => new Map(data.objects.map((o) => [o.id, o])),
+    [data.objects],
+  );
+  const listObjects = useMemo(
+    () => data.objects.filter((o) => o.kind === "list"),
+    [data.objects],
+  );
+  const dsById = useMemo(
+    () => new Map((ctx?.datasets ?? []).map((d) => [d.id, d])),
+    [ctx],
+  );
+  const edgeList: LinkEdge[] = useMemo(
+    () =>
+      data.links
+        .filter((l) => l.kind === "list" && l.id)
+        .map((l) => ({
+          id: l.id!,
+          fromId: l.from.replace(/^list\//, ""),
+          fromField: l.field,
+          toId: l.to.replace(/^list\//, ""),
+          toField: l.toField ?? "",
+          label: l.label ?? "",
+        })),
+    [data.links],
+  );
+
+  const base = useMemo(() => layout(data, saved), [data, saved]);
   const near = useMemo(() => {
     const set = new Set<string>();
     if (!hovered) return set;
@@ -826,16 +1055,286 @@ export default function MapGraph({
       else if (e.target === hovered) set.add(e.source);
     return set;
   }, [hovered, base]);
-  const nodes = base.nodes.map((n) => ({
-    ...n,
-    data:
-      onLinkList && n.type === "source" && n.id.startsWith("list/")
-        ? { ...n.data, onLink: () => onLinkList(n.id) }
-        : n.data,
-    className: hovered && !near.has(n.id) && n.type !== "zone" ? "dim" : "",
-  }));
+
+  const displayNodes = useMemo(
+    () =>
+      base.nodes.map((n) => {
+        const isZone = n.type === "zone";
+        const dim = hovered && !near.has(n.id) && !isZone;
+        const selectedCls = selected === n.id ? " mg-selected" : "";
+        const dropCls = drag && dropTarget === n.id && dropTarget !== drag.nodeId ? " mg-drop" : "";
+        let dataWith = n.data;
+        if (n.type === "source") {
+          dataWith = {
+            ...n.data,
+            editable,
+            ...(onLinkList && n.id.startsWith("list/")
+              ? { onLink: () => onLinkList(n.id) }
+              : {}),
+          };
+        } else if (n.type === "object") {
+          dataWith = { ...n.data, editable };
+        }
+        return {
+          ...n,
+          data: dataWith,
+          draggable: !isZone && editable,
+          className: (dim ? "dim" : "") + selectedCls + dropCls,
+        };
+      }),
+    [base, hovered, near, selected, dropTarget, drag, editable, onLinkList],
+  );
+  const [flowNodes, setFlowNodes] = useState<Node[]>(displayNodes);
+  const movingRef = useRef(false);
+  useEffect(() => {
+    // While a node is being dragged, React Flow owns its position. Keep the
+    // measured size and selection React Flow already recorded, or the node
+    // goes hidden until it is measured again.
+    if (movingRef.current) return;
+    setFlowNodes((prev) => {
+      const old = new Map(prev.map((n) => [n.id, n]));
+      return displayNodes.map((n) => {
+        const was = old.get(n.id);
+        return was
+          ? { ...n, measured: was.measured, selected: was.selected, dragging: was.dragging }
+          : n;
+      });
+    });
+  }, [displayNodes]);
+  const onNodesChange = useCallback(
+    (changes: NodeChangeset<Node>) => setFlowNodes((nds) => changes.applyTo(nds)),
+    [],
+  );
+
+  // While a link is being drawn, follow the pointer to the list under it.
+  useEffect(() => {
+    if (!drag) return;
+    const move = (e: PointerEvent) => {
+      setPointer({ x: e.clientX, y: e.clientY });
+      const t = nodeAt(e.clientX, e.clientY);
+      if (t !== dropRef.current) {
+        dropRef.current = t;
+        setDropTarget(t);
+      }
+    };
+    window.addEventListener("pointermove", move);
+    return () => window.removeEventListener("pointermove", move);
+  }, [drag]);
+
+  const dragReq = useMemo<PreviewReq | null>(() => {
+    if (!drag || !dropTarget || dropTarget === drag.nodeId || !drag.handleId.startsWith("f:"))
+      return null;
+    const from = objectsById.get(drag.nodeId);
+    const to = objectsById.get(dropTarget);
+    if (!from || !to || from.kind !== "list" || to.kind !== "list") return null;
+    const toKey = to.fields.find((f) => f.unique)?.name;
+    if (!toKey) return null;
+    return {
+      fromId: from.id.replace(/^list\//, ""),
+      fromField: drag.handleId.slice(2),
+      toId: to.id.replace(/^list\//, ""),
+      toField: toKey,
+    };
+  }, [drag, dropTarget, objectsById]);
+  const dragPreview = useLinkPreview(dragReq);
+
+  const formFrom = dsById.get(form.fromId);
+  const formTo = dsById.get(form.toId);
+  const formToKey = formTo?.key ?? "";
+  const formReq = useMemo<PreviewReq | null>(() => {
+    if (!form.fromId || !form.fromField || !form.toId || !formToKey) return null;
+    if (form.fromId === form.toId) return null;
+    return { fromId: form.fromId, fromField: form.fromField, toId: form.toId, toField: formToKey };
+  }, [form.fromId, form.fromField, form.toId, formToKey]);
+  const formPreview = useLinkPreview(formReq);
+
+  function openNode(id: string) {
+    if (id.startsWith("obj:")) {
+      const key = id.slice(4);
+      const o = objectsById.get(key);
+      if (o) onPick(o.id);
+    } else if (id.startsWith("list/")) onPick(id);
+    else if (id.startsWith("app:")) {
+      const app = data.apps.find((a) => a.id === id.slice(4));
+      if (app?.appId) onOpenApp(app.appId);
+      else if (app?.status === "draft") onOpenDraft?.(app.id);
+    }
+  }
+
+  function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    const active = document.activeElement as HTMLElement | null;
+    const nodeEl = active?.closest?.(".react-flow__node") as HTMLElement | null;
+    const id = nodeEl?.dataset.id ?? "";
+    if (!id) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      openNode(id);
+      return;
+    }
+    if (!e.key.startsWith("Arrow")) return;
+    const dx = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    const dy = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    const nodesNow = rf.current?.getNodes() ?? [];
+    const center = (n: Node) => ({
+      x: n.position.x + ((n as { measured?: { width?: number } }).measured?.width ?? 120) / 2,
+      y: n.position.y + ((n as { measured?: { height?: number } }).measured?.height ?? 60) / 2,
+    });
+    const me = nodesNow.find((n) => n.id === id);
+    if (!me) return;
+    const c = center(me);
+    let best: { id: string; score: number } | null = null;
+    for (const n of nodesNow) {
+      if (n.id === id || n.type === "zone") continue;
+      const p = center(n);
+      const ax = p.x - c.x;
+      const ay = p.y - c.y;
+      const along = ax * dx + ay * dy;
+      if (along <= 4) continue;
+      const perp = Math.abs(ax * dy) + Math.abs(ay * dx);
+      const score = along + perp * 2;
+      if (!best || score < best.score) best = { id: n.id, score };
+    }
+    if (best) {
+      e.preventDefault();
+      const el = wrapRef.current?.querySelector(
+        `.react-flow__node[data-id="${CSS.escape(best.id)}"]`,
+      ) as HTMLElement | null;
+      el?.focus();
+      setSelected(best.id);
+    }
+  }
+
+  async function finishDrag(d: { nodeId: string; handleId: string }, targetId: string) {
+    const from = objectsById.get(d.nodeId);
+    const to = objectsById.get(targetId);
+    if (!from || !to || from.kind !== "list" || to.kind !== "list" || targetId === d.nodeId) return;
+    const fromField = d.handleId.slice(2);
+    const toKey = to.fields.find((f) => f.unique)?.name;
+    if (!toKey) {
+      setNotice(`${to.name} has no unique key to link to.`);
+      return;
+    }
+    const req: PreviewReq = {
+      fromId: from.id.replace(/^list\//, ""),
+      fromField,
+      toId: to.id.replace(/^list\//, ""),
+      toField: toKey,
+    };
+    if (isLinked(edgeList, req)) {
+      setNotice("This link already exists.");
+      return;
+    }
+    setBusy("link");
+    setNotice("");
+    try {
+      const made = await addLink({ ...req, label: `${from.name} belongs to ${to.name}` });
+      setLinkPick(made.id);
+      onChanged?.("Link added. It is on the map now.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Could not add the link.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function startConnect(_: MouseEvent | TouchEvent, params: OnConnectStartParams) {
+    if (!editable || !params.nodeId || !params.handleId?.startsWith("f:")) return;
+    const o = objectsById.get(params.nodeId);
+    if (!o || o.kind !== "list") return;
+    const d = { nodeId: params.nodeId, handleId: params.handleId };
+    dragRef.current = d;
+    dropRef.current = "";
+    setDropTarget("");
+    setPointer(null);
+    setDrag(d);
+  }
+
+  const endConnect: OnConnectEnd = (event, state) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    setDrag(null);
+    setDropTarget("");
+    dropRef.current = "";
+    setPointer(null);
+    if (!d || !editable) return;
+    const pt = "changedTouches" in event ? event.changedTouches[0] : event;
+    const x = pt && "clientX" in pt ? pt.clientX : 0;
+    const y = pt && "clientY" in pt ? pt.clientY : 0;
+    const targetId = state.toNode?.id ?? nodeAt(x, y);
+    void finishDrag(d, targetId);
+  };
+
+  const onNodeDragStop = (_: unknown, node: Node) => {
+    movingRef.current = false;
+    if (!editable || node.type === "zone") return;
+    const current = rf.current?.getNodes() ?? [];
+    const next: Record<string, { x: number; y: number }> = { ...saved };
+    for (const n of current) {
+      if (n.type === "zone") continue;
+      const def = base.defaults[n.id];
+      if (def && Math.abs(n.position.x - def.x) < 0.5 && Math.abs(n.position.y - def.y) < 0.5)
+        delete next[n.id];
+      else next[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
+    }
+    setSaved(next);
+    api("/api/map/layout", { positions: next }).catch((e: Error) =>
+      setNotice(e.message || "Could not save the layout."),
+    );
+  };
+
+  async function addMapping(e: FormEvent) {
+    e.preventDefault();
+    if (!formReq || !formFrom || !formTo || busy) return;
+    if (isLinked(edgeList, formReq)) {
+      setNotice("This link already exists.");
+      return;
+    }
+    const label = form.label.trim() || `${formFrom.name} belongs to ${formTo.name}`;
+    setBusy("mapping");
+    setNotice("");
+    try {
+      const made = await addLink({ ...formReq, label });
+      setForm({ fromId: "", fromField: "", toId: "", label: "" });
+      setLinkPick(made.id);
+      onChanged?.("Link added. It is on the map now.");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not add the link.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function removeSelectedLink(id: string) {
+    setBusy("rm:" + id);
+    setNotice("");
+    try {
+      await removeLink(id);
+      setConfirmRm("");
+      setLinkPick("");
+      onChanged?.("Link removed. Both lists stay.");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not remove the link.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveRename(id: string, name: string) {
+    setBusy("rename");
+    setNotice("");
+    try {
+      await api("/api/map/rename", { id, name });
+      setRenameDraft(null);
+      onChanged?.(`Renamed to ${name}.`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not rename this object.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   const edges = base.edges.map((e) => {
-    const isFresh = !!fresh && e.data!.link === fresh;
+    const isFresh = (!!fresh && e.data!.link === fresh) || (!!linkPick && e.data!.link === linkPick);
     const on =
       isFresh ||
       e.id === hoverEdge ||
@@ -859,46 +1358,400 @@ export default function MapGraph({
     };
   });
 
+  const selObj = selected.startsWith("obj:")
+    ? objectsById.get(selected.slice(4))
+    : selected.startsWith("list/")
+      ? objectsById.get(selected)
+      : undefined;
+  const selApp = selected.startsWith("app:")
+    ? data.apps.find((a) => a.id === selected.slice(4))
+    : undefined;
+  const kindWord = (o: MapObject) =>
+    o.kind === "object"
+      ? "Shared map object"
+      : o.kind === "list"
+        ? `${PROVIDERS[o.provider ?? ""] ?? "Connected"} list`
+        : "App table";
+
   return (
-    <div className="mg">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        forceColorMode={dark ? "dark" : "light"}
-        fitView
-        fitViewOptions={{ padding: { x: "16px", top: "14px", bottom: "14px" }, maxZoom: 1.25 }}
-        minZoom={0.3}
-        maxZoom={1.6}
-        nodesDraggable={false}
-        nodesConnectable={false}
-        edgesFocusable={false}
-        elementsSelectable={false}
-        proOptions={{ hideAttribution: true }}
-        onNodeMouseEnter={(_, n) => n.type !== "zone" && setHovered(n.id)}
-        onNodeMouseLeave={() => setHovered("")}
-        onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)}
-        onEdgeMouseLeave={() => setHoverEdge("")}
-        onEdgeClick={(_, e) => {
-          const link = (e.data as RouteData | undefined)?.link;
-          if (link && onOpenLink) onOpenLink(link, e.source);
-        }}
-        onNodeClick={(_, n) => {
-          if (n.type === "object") {
-            const d = n.data as ObjectData;
-            onPick(d.members[0].id);
-          } else if (n.type === "source" && n.id.startsWith("list/")) onPick(n.id);
-          else if (n.type === "app") {
-            const d = n.data as AppData;
-            if (d.app.appId) onOpenApp(d.app.appId);
-            else if (d.app.status === "draft") onOpenDraft?.(d.app.id);
-          }
-        }}
-      >
-        <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-        <Controls showInteractive={false} position="bottom-left" />
-      </ReactFlow>
+    <div
+      className="mg-editor"
+      ref={wrapRef}
+      onKeyDown={onKeyDown}
+      onFocusCapture={(e) => {
+        const el = (e.target as HTMLElement).closest?.(".react-flow__node") as HTMLElement | null;
+        if (el?.dataset.id) setSelected(el.dataset.id);
+      }}
+    >
+      <div className={"mg" + (editableClass(editable))}>
+        <ReactFlow
+          nodes={flowNodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          onNodesChange={onNodesChange}
+          onInit={(inst) => {
+            rf.current = inst;
+          }}
+          forceColorMode={dark ? "dark" : "light"}
+          fitView
+          fitViewOptions={{ padding: { x: "16px", top: "14px", bottom: "14px" }, maxZoom: 1.25 }}
+          minZoom={0.3}
+          maxZoom={1.6}
+          nodesDraggable={editable}
+          nodesConnectable={editable}
+          nodesFocusable
+          elementsSelectable
+          edgesFocusable={false}
+          connectionRadius={24}
+          proOptions={{ hideAttribution: true }}
+          onNodeMouseEnter={(_, n) => n.type !== "zone" && setHovered(n.id)}
+          onNodeMouseLeave={() => setHovered("")}
+          onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)}
+          onEdgeMouseLeave={() => setHoverEdge("")}
+          onNodeDragStart={() => {
+            movingRef.current = true;
+          }}
+          onNodeDragStop={onNodeDragStop}
+          onConnectStart={startConnect}
+          onConnectEnd={endConnect}
+          onEdgeClick={(_, e) => {
+            const link = (e.data as RouteData | undefined)?.link;
+            if (!link) return;
+            if (editable) setLinkPick(link);
+            else if (onOpenLink) onOpenLink(link, e.source);
+          }}
+          onNodeClick={(_, n) => {
+            if (n.type === "zone") return;
+            setSelected(n.id);
+            setRenameDraft(null);
+            setNotice("");
+            if (!editable) openNode(n.id);
+          }}
+          onNodeDoubleClick={(_, n) => {
+            if (n.type !== "zone") openNode(n.id);
+          }}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
+          <Controls showInteractive={false} position="bottom-left" />
+        </ReactFlow>
+        {drag && pointer && (
+          <div
+            className="mg-preview-pill"
+            style={{ left: pointer.x + 14, top: pointer.y + 14 }}
+            role="status"
+          >
+            {dragPreview
+              ? dragPreview.error ?? dragPreview.line ?? "Checking matches…"
+              : dropTarget && dropTarget !== drag.nodeId
+                ? "Link two connected lists."
+                : "Drop on another connected list."}
+          </div>
+        )}
+      </div>
+
+      <aside className="mg-side" aria-label="Map editor">
+        {notice && (
+          <p className="mg-notice" role="status">
+            {notice}
+          </p>
+        )}
+        {role !== null && !editable && (
+          <p className="mg-quiet mg-role-note">
+            You can view the map. Ask a workspace owner to change it.
+          </p>
+        )}
+
+        {selObj ? (
+          <section className="mg-panel-sec" aria-labelledby="mg-selected-title">
+            <h3 id="mg-selected-title">Selected</h3>
+            <strong className="mg-sel-name">{selObj.name}</strong>
+            <span className="mg-sel-kind">{kindWord(selObj)}</span>
+            <span className="mg-quiet">
+              {plural(selObj.fields.length, "field")}
+              {typeof selObj.records === "number" ? `, ${plural(selObj.records, "record")}` : ""}
+            </span>
+            <button type="button" className="mg-btn" onClick={() => openNode(selected)}>
+              Open {selObj.name}
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
+            {editable && (
+              <div className="mg-rename">
+                {selObj.kind === "list" ? (
+                  renameDraft === null ? (
+                    <button
+                      type="button"
+                      className="mg-btn"
+                      onClick={() => setRenameDraft(selObj.name)}
+                    >
+                      <Pencil size={13} aria-hidden="true" />
+                      Rename object
+                    </button>
+                  ) : (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (renameDraft.trim()) void saveRename(selObj.id, renameDraft);
+                      }}
+                    >
+                      <label className="mg-field" htmlFor="mg-rename-input">
+                        <span>Name</span>
+                        <input
+                          id="mg-rename-input"
+                          value={renameDraft}
+                          maxLength={80}
+                          autoFocus
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                        />
+                      </label>
+                      <div className="mg-row-btns">
+                        <button
+                          type="button"
+                          className="mg-btn"
+                          onClick={() => setRenameDraft(null)}
+                          disabled={!!busy}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="mg-btn primary"
+                          disabled={!renameDraft.trim() || !!busy}
+                        >
+                          {busy === "rename" ? "Saving…" : "Save name"}
+                        </button>
+                      </div>
+                    </form>
+                  )
+                ) : (
+                  <p className="mg-quiet">
+                    This name comes from the app that declares it. Rename it in the app file.
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+        ) : selApp ? (
+          <section className="mg-panel-sec" aria-labelledby="mg-selected-title">
+            <h3 id="mg-selected-title">Selected</h3>
+            <strong className="mg-sel-name">{selApp.title}</strong>
+            <span className="mg-sel-kind">{statusText(selApp)}</span>
+            <button type="button" className="mg-btn" onClick={() => openNode(selected)}>
+              Open {selApp.title}
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
+          </section>
+        ) : (
+          <section className="mg-panel-sec">
+            <h3>Map</h3>
+            <p className="mg-quiet">
+              {editable
+                ? "Choose an object or an app to edit it. Drag an object to move it. Drag from a field on one connected list to another list to link them. Press Enter on a focused object to open it."
+                : "Choose an object or an app to see it. Press Enter on a focused object to open it."}
+            </p>
+          </section>
+        )}
+
+        <section className="mg-panel-sec" aria-labelledby="mg-links-title">
+          <h3 id="mg-links-title">
+            Links <span className="mg-count">{data.links.length}</span>
+          </h3>
+          {data.links.length === 0 ? (
+            <p className="mg-quiet">
+              {editable
+                ? "No links yet. Drag from a field on one connected list to another list, or add a mapping below."
+                : "No links yet."}
+            </p>
+          ) : (
+            <ul className="mg-links">
+              {data.links.map((l, i) => {
+                const from = objectsById.get(l.from);
+                const to = objectsById.get(l.to);
+                const key = l.id ?? `ref:${l.from}:${l.field}:${l.to}:${i}`;
+                const fds = l.kind === "list" ? dsById.get(l.from.replace(/^list\//, "")) : undefined;
+                const tds = l.kind === "list" ? dsById.get(l.to.replace(/^list\//, "")) : undefined;
+                const pickable = l.kind === "list" && !!l.id;
+                const asking = pickable && confirmRm === l.id;
+                const match = fds && tds ? matchLine(fds, l.field, tds, l.toField ?? "") : "";
+                return (
+                  <li
+                    key={key}
+                    className={(linkPick && l.id === linkPick ? "on " : "") + (asking ? "asking" : "")}
+                  >
+                    <div className="mg-link-line">
+                      <button
+                        type="button"
+                        className="mg-link-row"
+                        onClick={() => pickable && setLinkPick(l.id!)}
+                        aria-pressed={pickable ? linkPick === l.id : undefined}
+                        disabled={!pickable}
+                      >
+                        <span className="mg-link-path">
+                          <code>
+                            {from?.name ?? l.from}.{l.field}
+                          </code>
+                          <ArrowRight size={11} aria-hidden="true" />
+                          <code>
+                            {to?.name ?? l.to}
+                            {l.toField ? "." + l.toField : ""}
+                          </code>
+                        </span>
+                        <small>
+                          {l.label || (l.kind === "list" ? "linked" : "from the app file")}
+                          {match ? ` · ${match}` : ""}
+                        </small>
+                      </button>
+                      {pickable && editable && !asking && (
+                        <button
+                          type="button"
+                          className="mg-icon"
+                          aria-label={`Remove link ${from?.name ?? ""}.${l.field} to ${to?.name ?? ""}`}
+                          onClick={() => setConfirmRm(l.id!)}
+                        >
+                          <Trash size={14} />
+                        </button>
+                      )}
+                    </div>
+                    {asking && (
+                      <div className="mg-confirm" role="group" aria-label="Remove this link">
+                        <p>
+                          Apps will no longer know that {from?.name ?? "this list"}{" "}
+                          {l.label || "links to"} {to?.name ?? "the other list"}. Both lists
+                          stay.
+                        </p>
+                        <div>
+                          <button
+                            type="button"
+                            className="mg-btn"
+                            onClick={() => setConfirmRm("")}
+                            disabled={!!busy}
+                            autoFocus
+                          >
+                            Keep
+                          </button>
+                          <button
+                            type="button"
+                            className="mg-btn danger"
+                            onClick={() => void removeSelectedLink(l.id!)}
+                            disabled={!!busy}
+                          >
+                            {busy === "rm:" + l.id ? "Removing…" : "Remove link"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {editable && (
+          <section className="mg-panel-sec" aria-labelledby="mg-mapform-title">
+            <h3 id="mg-mapform-title">Add a field mapping</h3>
+            {listObjects.length < 2 ? (
+              <p className="mg-quiet">Connect a second list to link two of them.</p>
+            ) : (
+              <form className="mg-mapform" onSubmit={addMapping}>
+                <label className="mg-field">
+                  <span>From list</span>
+                  <select
+                    value={form.fromId}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, fromId: e.target.value, fromField: "" }))
+                    }
+                  >
+                    <option value="">Choose a list</option>
+                    {listObjects.map((o) => (
+                      <option key={o.id} value={o.id.replace(/^list\//, "")}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="mg-field">
+                  <span>Field</span>
+                  <select
+                    value={form.fromField}
+                    disabled={!formFrom}
+                    onChange={(e) => setForm((f) => ({ ...f, fromField: e.target.value }))}
+                  >
+                    <option value="">Choose a field</option>
+                    {formFrom?.fields.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="mg-field">
+                  <span>Points to</span>
+                  <select
+                    value={form.toId}
+                    onChange={(e) => setForm((f) => ({ ...f, toId: e.target.value }))}
+                  >
+                    <option value="">Choose a list</option>
+                    {listObjects
+                      .filter((o) => o.id.replace(/^list\//, "") !== form.fromId)
+                      .map((o) => {
+                        const key = o.fields.find((f) => f.unique)?.name;
+                        return (
+                          <option key={o.id} value={o.id.replace(/^list\//, "")} disabled={!key}>
+                            {o.name}
+                            {key ? "" : " (no key)"}
+                          </option>
+                        );
+                      })}
+                  </select>
+                </label>
+                <label className="mg-field">
+                  <span>
+                    What it means <small>Optional</small>
+                  </span>
+                  <input
+                    value={form.label}
+                    maxLength={60}
+                    placeholder={
+                      formFrom && formTo
+                        ? `${formFrom.name} belongs to ${formTo.name}`
+                        : "For example, placed by"
+                    }
+                    onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+                  />
+                </label>
+                <p className="mg-preview" aria-live="polite">
+                  {formReq
+                    ? formPreview
+                      ? formPreview.error ?? formPreview.line ?? "Checking matches…"
+                      : "Checking matches…"
+                    : "Choose a field and the list it points to."}
+                </p>
+                {formReq && formPreview?.line && formFrom && formTo && (
+                  <p className="mg-quiet">
+                    Records in {formFrom.name} whose {form.fromField} is found in {formTo.name}.
+                    {formToKey}.
+                  </p>
+                )}
+                {formReq && isLinked(edgeList, formReq) && (
+                  <p className="mg-warn">This link already exists.</p>
+                )}
+                <button
+                  type="submit"
+                  className="mg-btn primary"
+                  disabled={!formReq || !!busy || (!!formReq && isLinked(edgeList, formReq))}
+                >
+                  {busy === "mapping" ? "Linking…" : "Add link"}
+                </button>
+              </form>
+            )}
+          </section>
+        )}
+      </aside>
     </div>
   );
+}
+
+function editableClass(editable: boolean) {
+  return editable ? " is-editing" : "";
 }

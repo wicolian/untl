@@ -119,4 +119,6 @@ mod store_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]
+mod map_tests;
+#[cfg(test)]
 mod tests;

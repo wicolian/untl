@@ -129,6 +129,8 @@ export type BusinessMapData = {
   sample?: boolean;
   /** The shared map store: off until the owner turns it on. */
   store?: { on: boolean };
+  /** Saved node positions of the graph view, per workspace. */
+  layout?: Record<string, { x: number; y: number }>;
 };
 
 const SOURCE_NAMES: Record<string, string> = {
@@ -693,13 +695,15 @@ function Workspace({
         onOpenDraft={onOpenDraft}
         onLinkList={(id) => onLink(id)}
         onOpenLink={(edge, from) => onLink(from, edge)}
+        onChanged={onChanged}
         fresh={fresh}
         dark={dark}
       />
       <p className="bm-foot">
-        Choose a business object to see its properties, links, actions and who
-        can see or change it. Use Link on a connected list to point it to
-        another list. Drag the canvas to move, scroll to zoom.
+        Choose an object to see its properties, links, actions and who can see
+        or change it. Drag an object to move it, drag from a field on one
+        connected list to another list to link them, or pick a link in the side
+        panel. Press Enter on a focused object to open it.
       </p>
         </>
       )}
