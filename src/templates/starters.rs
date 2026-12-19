@@ -114,9 +114,21 @@ async fn open(
 ) -> Outcome<Json<Value>> {
     db.transact(move |c, _| {
         let user = owner(c, &h)?;
-        let (title, file) = build_for(&input.id, input.object.as_ref(), input.prospect.as_deref())?;
+        // A picked object that lives on the map: the records table binds to it,
+        // so the draft reads and writes the map's rows instead of a copy.
+        let stored = match &input.object {
+            Some(p) => crate::store::bindable(c, user)?
+                .into_iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(p.name.trim())),
+            None => None,
+        };
+        let (title, file) = match &stored {
+            Some((name, columns)) => build_bound(&input.id, name, columns, input.prospect.as_deref())?,
+            None => build_for(&input.id, input.object.as_ref(), input.prospect.as_deref())?,
+        };
         let (project, _) = projects::new_project(c, user, &title, &file, "Opened from a starter", AUTHOR, now())?;
-        Ok(Json(json!({"project": project, "title": title})))
+        let bound = stored.map(|(name, _)| name);
+        Ok(Json(json!({"project": project, "title": title, "object": bound})))
     })
     .await
 }
@@ -145,11 +157,30 @@ pub(crate) fn draft_project(
 /// The title and app file for a starter, checked by the app file parser.
 #[cfg(test)]
 fn build(id: &str, object: Option<&Picked>) -> Outcome<(String, String)> {
-    build_for(id, object, None)
+    build_with(id, object, None, None)
 }
 
 /// `build`, plus the prospect a POC starter is for.
 fn build_for(id: &str, object: Option<&Picked>, prospect: Option<&str>) -> Outcome<(String, String)> {
+    build_with(id, object, None, prospect)
+}
+
+/// A starter whose records table binds to a stored map object: the object's
+/// own field names, so the app adds no copy and no renamed field.
+fn build_bound(id: &str, name: &str, columns: &Map<String, Value>, prospect: Option<&str>) -> Outcome<(String, String)> {
+    let picked = Picked {
+        name: name.to_owned(),
+        fields: columns
+            .iter()
+            // A ref or other kind has no starter form field; leave it on the object.
+            .filter(|(_, spec)| matches!(spec["type"].as_str(), Some("text" | "number" | "date" | "yesno") | None))
+            .map(|(f, spec)| PickedField { name: f.clone(), kind: spec["type"].as_str().unwrap_or("text").to_owned() })
+            .collect(),
+    };
+    build_with(id, Some(&picked), Some(name), prospect)
+}
+
+fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: Option<&str>) -> Outcome<(String, String)> {
     let named = |base: &str| match prospect.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => format!("{base}: {}", p.chars().take(60).collect::<String>()),
         None => base.to_owned(),
@@ -173,11 +204,11 @@ fn build_for(id: &str, object: Option<&Picked>, prospect: Option<&str>) -> Outco
         "hackathon" => ("Hackathon portal".to_owned(), hackathon()),
         "sales-poc" => {
             let (label, cols) = columns(object, SALES_DEFAULT);
-            (format!("Sales POC: {label}"), sales_poc(&label, &cols))
+            (format!("Sales POC: {label}"), sales_poc(&label, &cols, bind))
         }
         "admin-console" => {
             let (label, cols) = columns(object, ADMIN_DEFAULT);
-            (format!("Admin console: {label}"), admin_console(&label, &cols))
+            (format!("Admin console: {label}"), admin_console(&label, &cols, bind))
         }
         _ => return Err(Error::bad("Choose a starter: hackathon, sales-poc, admin-console, poc-dashboard, poc-approval or poc-integration.")),
     };
@@ -337,9 +368,9 @@ fn hackathon() -> String {
     )
 }
 
-fn sales_poc(label: &str, cols: &Cols) -> String {
+fn sales_poc(label: &str, cols: &Cols, bind: Option<&str>) -> String {
     let mut tables = Map::new();
-    tables.insert("records".into(), json!({"columns": cols.table()}));
+    tables.insert("records".into(), records_table(cols, bind));
     tables.insert(
         "notes".into(),
         json!({"columns": {
@@ -381,9 +412,9 @@ fn sales_poc(label: &str, cols: &Cols) -> String {
     )
 }
 
-fn admin_console(label: &str, cols: &Cols) -> String {
+fn admin_console(label: &str, cols: &Cols, bind: Option<&str>) -> String {
     let mut tables = Map::new();
-    tables.insert("records".into(), json!({"columns": cols.table()}));
+    tables.insert("records".into(), records_table(cols, bind));
     tables.insert(
         "audit".into(),
         json!({"columns": {
@@ -441,6 +472,15 @@ fn admin_console(label: &str, cols: &Cols) -> String {
         Value::Object(tables),
         functions,
     )
+}
+
+/// The records table, bound to a map object when one was picked from the map.
+fn records_table(cols: &Cols, bind: Option<&str>) -> Value {
+    let mut table = json!({"columns": cols.table()});
+    if let (Some(object), false) = (bind, cols.sample) {
+        table["object"] = json!(object);
+    }
+    table
 }
 
 fn file(title: &str, intro: &str, config: Value, script: &str, tables: Value, functions: Value) -> String {

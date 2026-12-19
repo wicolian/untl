@@ -1,6 +1,8 @@
 # The map store: one shared home for business objects
 
-Status: step 1, behind a per-workspace switch that is off by default.
+Status: step 1. A per-workspace switch; new workspaces start with it on when the
+server sets `UNTL_SHARED_OBJECTS=on` (the shipped image does). Existing workspaces keep
+their switch.
 
 ## Why
 
@@ -154,8 +156,10 @@ every row.
 
 ## Migration and switch
 
-- The switch (`POST /api/map/store`) is off for every workspace. With it off, nothing
-  changes, and an app file that declares `object` cannot launch. People see it as
+- The switch (`POST /api/map/store`) starts on for a workspace made after the server
+  sets `UNTL_SHARED_OBJECTS=on` (the Docker image sets it), and off otherwise. A
+  workspace that already has a switch keeps it: an owner turns it on. With it off,
+  nothing changes, and an app file that declares `object` cannot launch. People see it as
   "Shared objects" on the Business map: one line under the title, also on an empty map.
 - Turning it off keeps every row. Apps that use an object are refused until it is on.
 - Existing app tables keep their rows and behaviour. Binding is opt-in per table.
@@ -165,6 +169,22 @@ every row.
 - A field can become unique only while no two records share a value in it; a launch or
   release that would make it unique is refused with the field named. An update checks
   only the fields it changes, so older records can still be edited.
+
+## New apps bind, they do not copy
+
+- A Sales POC or Admin console starter opened on a map object that is stored on the
+  map binds its records table to that object (`"object": "<name>"`) with the object's
+  own field names. The draft reads the map's rows and its writes land there. A picked
+  table that is not a stored object still shapes a copy, as before.
+- The builder gets the workspace's map objects (names and fields, never rows) and is
+  told to bind a table that holds the same thing instead of declaring a copy.
+- Deleting an app never deletes the object's rows.
+
+## Who sees which rows
+
+Each app has one row rule for people outside the workspace. See
+[row scoping](../row-scoping.md). It holds on a bound table the same as on an app's
+own table.
 
 ## The demo workspace
 
@@ -198,7 +218,8 @@ A bound table is not listed again as the app's own object; the app lists it unde
 ## Not in step 1
 
 Refs between map objects, copying old app rows into the map, a store larger than one
-app's limits, deleting the store, and per-guest row rules inside a shared object.
+app's limits, and deleting the store. Per-person row rules now exist per app (see
+[row scoping](../row-scoping.md)).
 
 ## Known limits
 
