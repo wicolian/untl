@@ -67,6 +67,7 @@ import type { WorkspaceData, ProviderConfig, AppRun, Receipt } from "./v2types";
 import { parseLocalInput } from "./time";
 import { copyText } from "./clipboard";
 import { closeDialog, openDialog } from "./dialog";
+import { trackPages } from "./analytics";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
 const RetentionSettings = lazy(() =>
@@ -1699,6 +1700,7 @@ const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
 const siteHost = !!document.querySelector('meta[name="untl-site"]');
 trackTypedText();
 window.addEventListener("vite:preloadError", () => recoverPreloadFailure());
+trackPages();
 createRoot(document.getElementById("root")!).render(
   <ScreenBoundary>
     <Suspense fallback={<main className="zero">Opening app…</main>}>

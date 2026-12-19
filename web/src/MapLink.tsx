@@ -15,6 +15,7 @@ import { closeDialog, openDialog } from "./dialog";
 import { addLink, bestLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
 import { Button } from "@/components/ui/button";
 import type { ContextData, Edge } from "./v2types";
+import { track } from "./analytics";
 
 /**
  * Link one connected list to another, right from the business map. It reads
@@ -107,6 +108,7 @@ export default function MapLink({
         toField,
         label: meaning,
       });
+      track("list_linked");
       onChanged(made.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not add the link.");

@@ -33,6 +33,7 @@ import { api } from "./api";
 import MapGraph, { MapLegend } from "./MapGraph";
 import MapLink from "./MapLink";
 import "./map.css";
+import { track } from "./analytics";
 
 type FieldType = "text" | "number" | "yesno" | "date" | "ref" | "field";
 type MapField = {
@@ -1214,11 +1215,12 @@ function SharedObjectPage({
     setSaving(key);
     setError("");
     api("/api/map/bindings", { app: u.appId, table: u.table, mode })
-      .then(() =>
+      .then(() => {
+        track("access_granted", { mode });
         onChanged(
           `${title(u)} now has ${MODES.find((m) => m.mode === mode)!.label.toLowerCase()} on ${object.name}.`,
-        ),
-      )
+        );
+      })
       .catch((e: Error) => setError(e.message))
       .finally(() => setSaving(""));
   };

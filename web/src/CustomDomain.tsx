@@ -5,6 +5,7 @@ import { hostOrigin } from "./Embed";
 import type { AppRun } from "./v2types";
 import "./domain.css";
 import { copyText } from "./clipboard";
+import { track } from "./analytics";
 
 export function siteOrigin(raw: string) {
   const value = raw.trim().toLowerCase();
@@ -341,6 +342,7 @@ export function SiteDomain({
         "/api/apps/" + app.id + "/domain",
         body,
       );
+      if (method !== "detach") track("domain_attached", { method });
       if (method === "detach") {
         setView(null);
         setConfirm(false);

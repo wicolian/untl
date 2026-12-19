@@ -1,4 +1,5 @@
 import type { StepDef } from "../liveTypes";
+import { track } from "../analytics";
 
 export type SkillSource = {
   title: string;
@@ -39,6 +40,7 @@ export { copyText } from "../clipboard";
 // opens with the link ready.
 const PUBLISHED = "untl-just-published";
 export function markPublished(id: string, copied: boolean) {
+  track("app_published");
   try {
     sessionStorage.setItem(PUBLISHED, JSON.stringify({ id, copied }));
   } catch {
