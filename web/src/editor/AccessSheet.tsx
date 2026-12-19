@@ -714,7 +714,10 @@ function ViewAs({ app }: { app: AppRun }) {
             {result.rows.length === 1 ? "row" : "rows"}
             {result.by ? ` (${result.by})` : ""}.
           </p>
-          {result.sentence && <p className="as-note">{result.sentence}</p>}
+          {/* The rule is already written above; repeat it only to explain an empty view. */}
+          {result.sentence && result.rows.length === 0 && (
+            <p className="as-note">{result.sentence}</p>
+          )}
           {cols.length > 0 && (
             <table>
               <thead>
@@ -734,6 +737,9 @@ function ViewAs({ app }: { app: AppRun }) {
                 ))}
               </tbody>
             </table>
+          )}
+          {result.rows.length > 5 && (
+            <p className="as-note">Showing the first 5 of {result.rows.length.toLocaleString()}.</p>
           )}
         </div>
       )}
