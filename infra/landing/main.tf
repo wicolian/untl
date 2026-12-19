@@ -90,6 +90,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "landing" {
 
 resource "aws_cloudfront_origin_access_control" "landing" {
   name                              = "untl-fyi-origin"
+  description                       = ""
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
   signing_protocol                  = "sigv4"
