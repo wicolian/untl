@@ -3,6 +3,10 @@ import { Globe, Lock } from "lucide-react";
 import { outputLabel, type StepDef } from "../liveTypes";
 import { Fold, Popover } from "./Popover";
 import { parseLocalInput } from "../time";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 const HOUR = 3600000;
 const presets = [
@@ -114,33 +118,35 @@ export function PublishPanel({
       </div>
       <div className="ed-pub-row">
         <span id="ed-ends">Ends in</span>
-        <div className="ed-seg" role="group" aria-labelledby="ed-ends">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          aria-labelledby="ed-ends"
+          value={picking ? "pick" : (preset?.label ?? "")}
+          onValueChange={(value) => {
+            if (!value) return;
+            if (value === "pick") return setPicking(true);
+            const p = presets.find((x) => x.label === value);
+            if (!p) return;
+            setPicking(false);
+            onDeadline(localTime(opened + p.ms));
+          }}
+        >
           {presets.map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              aria-pressed={!picking && preset === p}
-              onClick={() => {
-                setPicking(false);
-                onDeadline(localTime(opened + p.ms));
-              }}
-            >
+            <ToggleGroupItem key={p.label} value={p.label} className="px-3">
               {p.label}
-            </button>
+            </ToggleGroupItem>
           ))}
-          <button
-            type="button"
-            aria-pressed={picking}
-            onClick={() => setPicking(true)}
-          >
+          <ToggleGroupItem value="pick" className="px-3">
             Pick a time
-          </button>
-        </div>
+          </ToggleGroupItem>
+        </ToggleGroup>
       </div>
       {picking && (
         <label className="ed-pub-time">
           Ends at
-          <input
+          <Input
             type="datetime-local"
             value={deadline}
             onChange={(e) => onDeadline(e.target.value)}
@@ -154,10 +160,10 @@ export function PublishPanel({
       )}
       {consent && (
         <label className="ed-pub-consent">
-          <input
-            type="checkbox"
+          <Checkbox
             checked={consent.checked}
-            onChange={(e) => consent.onChange(e.target.checked)}
+            onCheckedChange={(value) => consent.onChange(value === true)}
+            className="mt-0.5"
           />
           <span>
             Anyone with the link can see the attached data
@@ -171,24 +177,24 @@ export function PublishPanel({
         {error}
       </div>
       <div className="ed-pub-go">
-        <button
+        <Button
           ref={go}
           type="button"
-          className="u-primary"
+          className="w-full"
           disabled={!!busy || primaryDisabled}
           onClick={onPrimary}
         >
           {busy || primaryLabel}
-        </button>
+        </Button>
         {onPrivate && (
-          <button
+          <Button
             type="button"
-            className="u-link"
+            variant="link"
             disabled={!!busy || privateDisabled}
             onClick={onPrivate}
           >
             Try it privately first
-          </button>
+          </Button>
         )}
       </div>
       <p className="ed-pub-note">
