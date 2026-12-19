@@ -154,6 +154,18 @@ pub(crate) fn draft_project(
     Ok((project, title))
 }
 
+/// A POC starter's title and app file for the hosted demo seed: the same file
+/// Studio opens, with the records table bound to a map object when one is given.
+pub(crate) fn poc_file(id: &str, object: Option<(&str, &[(&str, &str)])>, prospect: Option<&str>) -> Outcome<(String, String)> {
+    match object {
+        Some((name, fields)) => {
+            let columns: Map<String, Value> = fields.iter().map(|(f, t)| ((*f).to_owned(), json!({"type": t}))).collect();
+            build_bound(id, name, &columns, prospect)
+        }
+        None => build_for(id, None, prospect),
+    }
+}
+
 /// The title and app file for a starter, checked by the app file parser.
 fn build(id: &str, object: Option<&Picked>) -> Outcome<(String, String)> {
     build_with(id, object, None, None)
