@@ -62,65 +62,142 @@ export const starterPrompts: {
   },
 ];
 
-export type TemplateCategory = "ai" | "forms" | "data";
+export type TemplateCategory =
+  | "sales"
+  | "partner"
+  | "ops"
+  | "customer"
+  | "internal"
+  | "other";
 export type TemplateMeta = {
   key: string;
   title: string;
   detail: string;
   category: TemplateCategory;
   icon: typeof Sparkles;
-  kind: "ai" | "skill" | "ready" | "guided";
+  kind: "ai" | "skill" | "ready" | "guided" | "starter" | "standin";
 };
 
+// Where each built-in template sits. Business starters first; samples made
+// for a single team or a cause sit under Other.
+const placed: Record<string, TemplateCategory> = {
+  "ai-0": "other", // Relief desk
+  "ai-1": "ops", // Bid room
+  "ai-2": "ops", // Support surge desk
+  "ready-0": "partner", // Event check-in
+  "ready-1": "other", // Team poll
+  "ready-2": "internal", // Stock count follow-up
+  "ready-3": "internal", // Shift swap
+  "ready-4": "customer", // Customer feedback
+  "ready-5": "internal", // Equipment loan
+  "ready-6": "partner", // Training sign-up
+  "ready-7": "ops", // Incident log
+};
+
+// The starters the server builds (src/templates/starters.rs). Each opens as
+// a draft with sample rows; nothing goes out until the owner shares it.
+const starterMeta: TemplateMeta[] = [
+  {
+    key: "starter-sales-poc",
+    title: "Sales POC",
+    detail: "The prospect's records, a chart and call notes, ready for the call",
+    category: "sales",
+    icon: Sparkles,
+    kind: "starter",
+  },
+  {
+    key: "starter-poc-dashboard",
+    title: "Custom dashboard",
+    detail: "Key numbers, a chart and a table on product data, for one prospect",
+    category: "sales",
+    icon: Sparkles,
+    kind: "starter",
+  },
+  {
+    key: "starter-poc-approval",
+    title: "Approval flow",
+    detail: "The prospect asks, your team approves or rejects with a reason",
+    category: "sales",
+    icon: CircleCheck,
+    kind: "starter",
+  },
+  {
+    key: "starter-poc-integration",
+    title: "Integration preview",
+    detail: "Run the prospect's records through your integration, with a log",
+    category: "sales",
+    icon: RefreshCw,
+    kind: "starter",
+  },
+  {
+    key: "starter-hackathon",
+    title: "Hackathon portal",
+    detail: "Teams submit, judges score, a leaderboard ranks them",
+    category: "partner",
+    icon: Vote,
+    kind: "starter",
+  },
+  {
+    key: "starter-admin-console",
+    title: "Admin console",
+    detail: "Change customer records with before and after, and an audit log",
+    category: "ops",
+    icon: Database,
+    kind: "starter",
+  },
+];
+
 const skillMeta: TemplateMeta[] = [
+  {
+    key: "skill-1",
+    title: "Review changes",
+    detail: "Approve suggested data corrections before they are saved",
+    category: "ops",
+    icon: Database,
+    kind: "skill",
+  },
   {
     key: "stock",
     title: "Stock count",
     detail: "Recount only the differences",
-    category: "data",
+    category: "ops",
     icon: PackageCheck,
+    kind: "skill",
+  },
+  {
+    key: "skill-3",
+    title: "Customer lifecycle",
+    detail: "Prepare onboarding steps and reply drafts for each customer",
+    category: "customer",
+    icon: MessageSquareText,
+    kind: "skill",
+  },
+  {
+    key: "skill-2",
+    title: "Campaign studio",
+    detail: "Edit, preview and archive customer newsletters",
+    category: "customer",
+    icon: Mail,
     kind: "skill",
   },
   {
     key: "skill-0",
     title: "Seat booking",
     detail: "Sessions with real seat limits",
-    category: "forms",
+    category: "partner",
     icon: CalendarCheck,
-    kind: "skill",
-  },
-  {
-    key: "skill-1",
-    title: "Review changes",
-    detail: "Approve suggested data corrections",
-    category: "data",
-    icon: Database,
-    kind: "skill",
-  },
-  {
-    key: "skill-2",
-    title: "Campaign studio",
-    detail: "Edit, preview and archive newsletters",
-    category: "data",
-    icon: Mail,
-    kind: "skill",
-  },
-  {
-    key: "skill-3",
-    title: "Customer lifecycle",
-    detail: "Prepare onboarding and reply drafts",
-    category: "forms",
-    icon: MessageSquareText,
     kind: "skill",
   },
 ];
 
 export const templateCatalog: TemplateMeta[] = [
+  ...starterMeta,
+  ...skillMeta,
   ...aiApps.map((s, i) => ({
     key: "ai-" + i,
     title: s.title,
     detail: s.detail,
-    category: "ai" as TemplateCategory,
+    category: placed["ai-" + i] ?? "other",
     icon: s.icon as typeof Sparkles,
     kind: "ai" as const,
   })),
@@ -128,17 +205,23 @@ export const templateCatalog: TemplateMeta[] = [
     key: "ready-" + i,
     title: s.title,
     detail: s.detail,
-    category: "forms" as TemplateCategory,
+    category: placed["ready-" + i] ?? "other",
     icon: s.icon as typeof Sparkles,
     kind: "ready" as const,
   })),
-  ...skillMeta.filter((s) => s.category === "forms"),
-  ...skillMeta.filter((s) => s.category === "data"),
+  {
+    key: "standin",
+    title: "Stand-in",
+    detail: "Keep a job moving while its usual tool is down",
+    category: "internal",
+    icon: Hourglass,
+    kind: "standin",
+  },
   {
     key: "guided",
     title: "Guided workflows",
-    detail: "Review, check-in and awards from your list",
-    category: "data",
+    detail: "Review, check-in and awards from a saved list",
+    category: "internal",
     icon: Workflow as typeof Sparkles,
     kind: "guided",
   },
@@ -148,12 +231,12 @@ export const templateByKey = (key: string) =>
   templateCatalog.find((t) => t.key === key);
 
 const homeTemplateKeys = [
-  "ai-0",
-  "ai-1",
+  "starter-sales-poc",
+  "starter-poc-approval",
+  "starter-admin-console",
+  "starter-hackathon",
   "ai-2",
   "ready-0",
-  "skill-0",
-  "ready-1",
 ];
 
 // Real captures of each template running on its own sample data.
@@ -554,11 +637,37 @@ export function AgentDrafts({
   );
 }
 
-const filters: { id: "all" | TemplateCategory; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "ai", label: "AI apps" },
-  { id: "forms", label: "Forms and lists" },
-  { id: "data", label: "With your data" },
+export const templateCategories: {
+  id: TemplateCategory;
+  label: string;
+  lede: string;
+}[] = [
+  {
+    id: "sales",
+    label: "Sales POCs",
+    lede: "Show a prospect your product on their own data, then close it when the deal is decided.",
+  },
+  {
+    id: "partner",
+    label: "Partner and events",
+    lede: "Portals for partners, hackathons and events, open for as long as they run.",
+  },
+  {
+    id: "ops",
+    label: "Ops consoles",
+    lede: "Approve, fix and triage live records, with a log of who changed what.",
+  },
+  {
+    id: "customer",
+    label: "Customer apps",
+    lede: "Things your customers fill in or read: onboarding, feedback, newsletters.",
+  },
+  {
+    id: "internal",
+    label: "Internal tools",
+    lede: "Small tools for your own team, from equipment loans to stand-ins.",
+  },
+  { id: "other", label: "Other", lede: "Samples that show what a short-lived app can do." },
 ];
 
 export function TemplatesPage({
@@ -579,7 +688,14 @@ export function TemplatesPage({
   refresh: () => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | TemplateCategory>("all");
+  const [filter, setFilter] = useState<"all" | TemplateCategory>(() => {
+    const want = new URLSearchParams(location.hash.split("?")[1] ?? "").get("c");
+    return templateCategories.some((c) => c.id === want) ? (want as TemplateCategory) : "all";
+  });
+  const pick = (id: "all" | TemplateCategory) => {
+    setFilter(id);
+    history.replaceState(null, "", "#templates" + (id === "all" ? "" : "?c=" + id));
+  };
   const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -612,7 +728,7 @@ export function TemplatesPage({
       <div className="u-row tpl-head">
         <div>
           <h1>Templates</h1>
-          <p>Open one with no model call. Edit it before you launch.</p>
+          <p>Each opens as a draft with sample rows and no model call. Nothing goes out until you share it.</p>
         </div>
         <div className="tpl-import">
           <button
@@ -644,36 +760,58 @@ export function TemplatesPage({
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
-        <div className="tpl-filters" role="group" aria-label="Filter templates">
-          {filters.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              aria-pressed={filter === f.id}
-              className={filter === f.id ? "active" : ""}
-              onClick={() => setFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="tpl-filters" role="group" aria-label="Show templates for">
+          {[{ id: "all" as const, label: "All" }, ...templateCategories].map((f) => {
+            const count = templateCatalog.filter(
+              (t) => f.id === "all" || t.category === f.id,
+            ).length;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={filter === f.id}
+                className={filter === f.id ? "active" : ""}
+                onClick={() => pick(f.id)}
+              >
+                {f.label}
+                <span className="tpl-count">{count}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
       {shown.length ? (
-        <div className="tpl-grid tpl-grid-all">
-          {shown.map((item) => (
-            <TemplateCard key={item.key} item={item} onOpen={onOpen} />
-          ))}
-        </div>
+        templateCategories
+          .filter((c) => shown.some((t) => t.category === c.id))
+          .map((c) => (
+            <section
+              key={c.id}
+              className="tpl-group"
+              aria-labelledby={"tpl-group-" + c.id}
+            >
+              <div className="tpl-group-head">
+                <h2 id={"tpl-group-" + c.id}>{c.label}</h2>
+                <p>{c.lede}</p>
+              </div>
+              <div className="tpl-grid tpl-grid-all">
+                {shown
+                  .filter((t) => t.category === c.id)
+                  .map((item) => (
+                    <TemplateCard key={item.key} item={item} onOpen={onOpen} />
+                  ))}
+              </div>
+            </section>
+          ))
       ) : (
         <div className="zero">
           <Search />
           <h3>No templates match</h3>
-          <p>Try a shorter word or another filter.</p>
+          <p>Try a shorter word or another group.</p>
           <button
             className="u-link"
             onClick={() => {
               setQuery("");
-              setFilter("all");
+              pick("all");
             }}
           >
             Clear search

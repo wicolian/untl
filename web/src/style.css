@@ -1735,3 +1735,58 @@ dialog.dialog-fallback[open] {
     grid-template-columns: 1fr;
   }
 }
+
+/* Templates grouped by job (20 Dec): a filter row with counts, then one
+ * group per job with a sentence on what the group is for. */
+.tpl-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+.tpl-filters button.active .tpl-count {
+  color: inherit;
+}
+.tpl-filters button:focus-visible,
+.tpl-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.tpl-group {
+  margin-top: 32px;
+}
+.tpl-group + .tpl-group {
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+.tpl-group-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+.tpl-group-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--quiet);
+  max-width: 64ch;
+}
+.tpl-group .tpl-grid-all {
+  margin-top: 14px;
+}
+.tpl-art svg {
+  color: var(--graphite);
+}
+@media (max-width: 720px) {
+  .tpl-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -16px;
+    padding: 0 16px 2px;
+  }
+  .tpl-filters button {
+    flex-shrink: 0;
+  }
+  .tpl-group {
+    margin-top: 24px;
+  }
+}

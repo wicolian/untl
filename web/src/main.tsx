@@ -387,6 +387,22 @@ function Workspace({
       go("new");
       return;
     }
+    if (t?.kind === "standin") {
+      go("settings/advanced");
+      return;
+    }
+    if (t?.kind === "starter") {
+      // The server builds the starter as a draft project; Studio opens it.
+      working("Opening " + t.title + "…");
+      fail("");
+      api<{ project: string }>("/api/templates/starter", {
+        id: key.slice("starter-".length),
+      })
+        .then((r) => openTemplate("project-" + r.project))
+        .catch((e: Error) => fail(e.message))
+        .finally(() => working(""));
+      return;
+    }
     changeSession((prev) => ({ key: prev.key + 1, startTemplate: key }));
     go("create");
   }
