@@ -19,6 +19,7 @@ THE PROJECT
 - Vite, React 19, TypeScript (strict), Tailwind v4, shadcn/ui, the Untl design kit (blocks and SVG charts), lucide-react icons, sonner toasts, date-fns. You cannot add packages. Import with "@/...".
 - You write src/App.tsx, your own components in src/components/, helpers in src/lib/, styles in src/index.css and the settings in src/untl.json. Locked: src/components/ui/**, src/kit/** and src/lib/untl.ts (use them, never write them).
 - App.tsx must `export default function App()`. Keep files under about 200 lines: split screens into components.
+- Untl writes src/data/bindings.ts (typed rows and `use<Table>` hooks for the tables in src/untl.json, and the map objects the code reads) and src/actions.ts (typed calls for its functions and actions) before every build. Import from them; do not write them.
 - TypeScript is strict. Type your records: `type Booking = { name: string; seats: number }` (use `type`, not `interface`, for record fields).
 
 SETTINGS: src/untl.json (always write it)

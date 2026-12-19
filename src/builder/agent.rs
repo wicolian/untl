@@ -458,6 +458,8 @@ impl Run<'_> {
 
     /// `Ok` is what the agent reads, passing or not. `Err` means the sandbox is down.
     async fn build(&mut self, step: Option<usize>) -> Result<String, String> {
+        // The typed bindings and actions follow src/untl.json, so the code can import them.
+        super::derived::add(&mut self.project.files);
         if let Some((files, result)) = &self.tried
             && *files == self.project.files
         {
