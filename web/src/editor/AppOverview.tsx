@@ -308,6 +308,8 @@ export function AppOverview({
           )}
         </div>
       </div>
+      {/* A closed app's header already says Closed and when it ended. */}
+      {!finished && (
       <aside className={"ov-float" + (factsOpen ? " is-open" : "")} aria-label="Who and when">
         {factsOpen ? (
           <>
@@ -380,6 +382,7 @@ export function AppOverview({
           </button>
         )}
       </aside>
+      )}
     </header>
   );
 }

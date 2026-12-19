@@ -408,3 +408,20 @@
     display: none;
   }
 }
+
+/* Phone: the view tabs scroll sideways instead of running under the
+   Contract button. */
+@media (max-width: 760px) {
+  .ed-viewbar .ed-tabs {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ed-viewbar .ed-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .ed-viewbar .ed-tabs > * {
+    flex: none;
+  }
+}

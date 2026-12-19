@@ -105,18 +105,29 @@ export function ClosePage({
           <p className="close-quiet">No records were saved.</p>
         )}
         <p className="close-quiet">
-          The link no longer opens. The records stay here and on the map
-          {app.retentionDays ? ` until Untl deletes them, ${app.retentionDays} days after the end` : ""}.
+          {tables.length ? (
+            <>
+              The link no longer opens. The records stay here and on the map
+              {app.retentionDays
+                ? ` until Untl deletes them, ${app.retentionDays} days after the end`
+                : ""}
+              .
+            </>
+          ) : (
+            "The link no longer opens."
+          )}
         </p>
-        <button className="u-link" onClick={onRecords}>
-          See the records <ArrowRight size={13} />
-        </button>
+        {tables.length > 0 && (
+          <button className="u-link" onClick={onRecords}>
+            See the records <ArrowRight size={13} />
+          </button>
+        )}
       </section>
       <section className="close-sec">
         <h3>Next</h3>
         <div className="close-next">
           {again && (
-            <Button type="button" onClick={() => again(app)}>
+            <Button type="button" variant="outline" onClick={() => again(app)}>
               Run it again
             </Button>
           )}

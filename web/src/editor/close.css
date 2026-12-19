@@ -91,10 +91,13 @@
   color: var(--quiet);
   font-size: 12px;
 }
+/* Next steps sit in one wrapped row of equal, quiet buttons; the header
+   already holds the one dark "Run again". */
 .close-next {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .close-step {
   display: flex;
