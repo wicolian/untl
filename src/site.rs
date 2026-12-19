@@ -180,6 +180,10 @@ pub struct SiteChange {
     hostname: String,
     #[serde(default)]
     sign_in: Option<Value>,
+    /// The owner confirms that everyone who signs in sees every row of a
+    /// sensitive shared object (rows::publish_check).
+    #[serde(default)]
+    confirm_exposure: bool,
 }
 
 /// What Studio shows for an address on an own server: the TXT record to add,
@@ -471,6 +475,7 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
     };
     let local = !hosted_runtime();
     let (method, key, wanted) = (change.method.clone(), id.clone(), host.clone());
+    let confirmed = change.confirm_exposure;
     // Owner, app and limits first. Nothing is created when any check fails.
     // The answer says whether this is a new address for the app, which
     // counts toward the daily connect limit once it succeeds.
@@ -493,6 +498,11 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         let Some((access, snapshot, closed, deadline)) = row else {
             return Err(Error::missing());
         };
+        // Publishing to outside people: blocked while the row rule would show
+        // every row of a sensitive shared object, unless the owner confirms.
+        if matches!(method.as_str(), "attach" | "signin") {
+            crate::rows::require_publishable(conn, &key, confirmed)?;
+        }
         if method == "detach" {
             // Detach again is allowed, so a removal that AWS left half done
             // can be finished. Another app's address is never this app's.
@@ -2100,5 +2110,36 @@ mod tests {
         assert_eq!(code, 200, "{seen}");
         assert_eq!(seen["tables"]["deals"]["rows"], mine["rows"]);
         assert_eq!(mine["rows"].as_array().unwrap().len(), 2);
+    }
+
+
+    #[tokio::test]
+    async fn publishing_everyone_all_customer_rows_needs_a_confirm() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let tables = crate::tables::parse_tables(Some(&json!({
+            "customers": {"object": "customer", "columns": {"name": {"type": "text"}, "email": {"type": "text"}}}
+        })))
+        .unwrap();
+        let snapshot = json!({"tables": tables}).to_string();
+        let id = a.clone();
+        f.db.transact(move |conn, _| {
+            conn.execute("UPDATE custom_apps SET snapshot=?1 WHERE id=?2", params![snapshot, id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let path = format!("/api/apps/{a}/rows");
+        let everyone = json!({"rule": {"kind": "all", "confirm": true}});
+        let (code, out, _) = call(&f, "studio.local.test", "POST", &path, &owner, Some(everyone)).await;
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(out["check"]["blocked"], true, "{out}");
+        let attach = json!({"method":"attach","hostname":"crm.example.test","signIn":{"mode":"open"}});
+        let (code, out) = domain(&f, &owner, &a, attach.clone()).await;
+        assert_eq!(code, 403, "{out}");
+        let mut confirmed = attach;
+        confirmed["confirmExposure"] = json!(true);
+        let (code, out) = domain(&f, &owner, &a, confirmed).await;
+        assert_eq!(code, 200, "{out}");
     }
 }

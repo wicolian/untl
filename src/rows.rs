@@ -203,7 +203,10 @@ pub fn parse_rule(input: &Value, schema: &Schema) -> Outcome<Option<Rule>> {
                         *slot = value.to_owned();
                     }
                 }
-                if spec.keys().any(|k| !matches!(k.as_str(), "object" | "email" | "company")) {
+                if spec
+                    .keys()
+                    .any(|k| !matches!(k.as_str(), "object" | "email" | "company"))
+                {
                     return Err(bad("Contacts take object, email and company."));
                 }
             }
@@ -217,8 +220,8 @@ pub fn parse_rule(input: &Value, schema: &Schema) -> Outcome<Option<Rule>> {
                         return Err(bad("Assign at most 500 people."));
                     }
                     for (email, values) in list {
-                        let email = email_of(email)
-                            .ok_or_else(|| bad("Check each email in the list."))?;
+                        let email =
+                            email_of(email).ok_or_else(|| bad("Check each email in the list."))?;
                         let values = values
                             .as_array()
                             .ok_or_else(|| bad("Each email needs a list of values."))?;
@@ -315,7 +318,10 @@ pub fn sentence(rule: Option<&Rule>, link: bool) -> String {
     match rule {
         Some(Rule::Everyone) => "Everyone sees all rows.".into(),
         Some(Rule::Match { field, by, .. }) => {
-            format!("Each person sees rows where {field} matches {}.", by.words())
+            format!(
+                "Each person sees rows where {field} matches {}.",
+                by.words()
+            )
         }
         None if link => "Everyone with the link sees all rows.".into(),
         None => "Only you see rows. Set a rule before people outside sign in.".into(),
@@ -396,11 +402,7 @@ impl Filter {
                 }
                 values.iter().any(|v| {
                     let v = v.to_ascii_lowercase();
-                    value == v
-                        || (*domain
-                            && value
-                                .rsplit_once('@')
-                                .is_some_and(|(_, at)| at == v))
+                    value == v || (*domain && value.rsplit_once('@').is_some_and(|(_, at)| at == v))
                 })
             }
         }
@@ -437,7 +439,12 @@ pub fn filter_for(view: &View, table: &Table) -> Filter {
         (Viewer::Link, None) => Filter::All,
         (Viewer::Link, Some(_)) => Filter::Nothing,
         (Viewer::Person(_), None) => Filter::Nothing,
-        (Viewer::Person(email), Some(Rule::Match { field, by, assign, .. })) => {
+        (
+            Viewer::Person(email),
+            Some(Rule::Match {
+                field, by, assign, ..
+            }),
+        ) => {
             let has = table
                 .columns
                 .iter()
@@ -471,19 +478,28 @@ pub fn filter_for(view: &View, table: &Table) -> Filter {
 
 pub fn rule_of(conn: &Connection, app: &str) -> Outcome<Option<Rule>> {
     let text: Option<String> = conn
-        .query_row("SELECT rule FROM row_rules WHERE app=?1", [app], |r| r.get(0))
+        .query_row("SELECT rule FROM row_rules WHERE app=?1", [app], |r| {
+            r.get(0)
+        })
         .optional()?;
     Ok(text.as_deref().and_then(rule_from_stored))
 }
 
 fn app_owner(conn: &Connection, app: &str) -> Outcome<Option<i64>> {
     Ok(conn
-        .query_row("SELECT owner FROM custom_apps WHERE id=?1", [app], |r| r.get(0))
+        .query_row("SELECT owner FROM custom_apps WHERE id=?1", [app], |r| {
+            r.get(0)
+        })
         .optional()?)
 }
 
 /// Companies of one person, from the workspace's CRM contact object.
-fn companies(conn: &Connection, owner: i64, contacts: &Contacts, email: &str) -> Outcome<Vec<String>> {
+fn companies(
+    conn: &Connection,
+    owner: i64,
+    contacts: &Contacts,
+    email: &str,
+) -> Outcome<Vec<String>> {
     let mut q = conn.prepare("SELECT data FROM app_rows WHERE app=?1 AND tbl=?2")?;
     let rows = q.query_map(params![crate::store::key_of(owner), contacts.object], |r| {
         r.get::<_, String>(0)
@@ -512,8 +528,14 @@ pub fn view_for(conn: &Connection, app: &str, viewer: Viewer) -> Outcome<View> {
     }
     let rule = rule_of(conn, app)?;
     let mut found = Vec::new();
-    if let (Viewer::Person(email), Some(Rule::Match { by: By::Company, contacts, .. })) =
-        (&viewer, &rule)
+    if let (
+        Viewer::Person(email),
+        Some(Rule::Match {
+            by: By::Company,
+            contacts,
+            ..
+        }),
+    ) = (&viewer, &rule)
         && let Some(owner) = app_owner(conn, app)?
     {
         found = companies(conn, owner, contacts, email)?;
@@ -535,10 +557,34 @@ pub fn scope_as(conn: &Connection, app: &str, viewer: Viewer) -> Outcome<Scope> 
 /// Map objects whose rows are about people or money. Showing all of them to
 /// outside people needs the owner to confirm at publish.
 const SENSITIVE: &[&str] = &[
-    "account", "accounts", "contact", "contacts", "customer", "customers", "deal", "deals",
-    "employee", "employees", "invoice", "invoices", "lead", "leads", "opportunity",
-    "opportunities", "order", "orders", "patient", "patients", "payment", "payments", "person",
-    "people", "ticket", "tickets", "user", "users",
+    "account",
+    "accounts",
+    "contact",
+    "contacts",
+    "customer",
+    "customers",
+    "deal",
+    "deals",
+    "employee",
+    "employees",
+    "invoice",
+    "invoices",
+    "lead",
+    "leads",
+    "opportunity",
+    "opportunities",
+    "order",
+    "orders",
+    "patient",
+    "patients",
+    "payment",
+    "payments",
+    "person",
+    "people",
+    "ticket",
+    "tickets",
+    "user",
+    "users",
 ];
 
 pub fn sensitive(object: &str) -> bool {
@@ -582,7 +628,9 @@ pub fn require_publishable(conn: &Connection, app: &str, confirmed: bool) -> Out
         return Ok(());
     }
     let snapshot: Option<String> = conn
-        .query_row("SELECT snapshot FROM custom_apps WHERE id=?1", [app], |r| r.get(0))
+        .query_row("SELECT snapshot FROM custom_apps WHERE id=?1", [app], |r| {
+            r.get(0)
+        })
         .optional()?;
     let Some(snapshot) = snapshot else {
         return Ok(());
@@ -605,7 +653,10 @@ pub fn hosted_rule(conn: &Connection, app: &str) -> Outcome<Value> {
         return Ok(Value::Null);
     };
     let mut out = rule_json(&rule);
-    if let Rule::Match { by: By::Company, .. } = &rule {
+    if let Rule::Match {
+        by: By::Company, ..
+    } = &rule
+    {
         let store = match app_owner(conn, app)? {
             Some(owner) => crate::store::store_id(conn, owner)?,
             None => None,
@@ -728,7 +779,9 @@ pub async fn push(id: &str, rule: Value) -> Outcome<()> {
     crate::cloud::owner_call(json!({"op": "rows", "id": id, "rule": rule}))
         .await
         .map_err(|_| {
-            Error::bad("The rule is saved, but the hosted app did not get it yet. Try again in a moment.")
+            Error::bad(
+                "The rule is saved, but the hosted app did not get it yet. Try again in a moment.",
+            )
         })?;
     Ok(())
 }
@@ -776,7 +829,8 @@ async fn view_as(
             let scope = scope_as(conn, &app.id, Viewer::Person(email.clone()))?;
             let mut tables = Map::new();
             for table in &app.schema.tables {
-                let entry = match crate::tables::table_rows(conn, &scope, &app.schema, &table.name) {
+                let entry = match crate::tables::table_rows(conn, &scope, &app.schema, &table.name)
+                {
                     Ok(rows) => json!({"rows": rows}),
                     Err(e) => json!({"rows": [], "error": e.message()}),
                 };
@@ -841,7 +895,10 @@ mod tests {
     fn a_domain_rule_matches_the_domain_or_an_email_at_it_and_nothing_else() {
         let s = schema();
         let deals = s.table("deals").unwrap();
-        let view = person(json!({"kind": "match", "field": "account", "by": "domain"}), "ana@acme.test");
+        let view = person(
+            json!({"kind": "match", "field": "account", "by": "domain"}),
+            "ana@acme.test",
+        );
         let f = filter_for(&view, deals);
         assert!(f.allows(&row(json!({"account": "acme.test"}))));
         assert!(f.allows(&row(json!({"account": "Bob@ACME.test"}))));
@@ -849,7 +906,10 @@ mod tests {
         assert!(!f.allows(&row(json!({"account": "bob@notacme.test"}))));
         assert!(!f.allows(&row(json!({"account": null}))));
         // A table without the field shows outside people nothing.
-        assert_eq!(filter_for(&view, s.table("notes").unwrap()), Filter::Nothing);
+        assert_eq!(
+            filter_for(&view, s.table("notes").unwrap()),
+            Filter::Nothing
+        );
     }
 
     #[test]
@@ -870,7 +930,11 @@ mod tests {
         assert_eq!(filter_for(&link, deals), Filter::All);
         let link_with_rule = View {
             viewer: Viewer::Link,
-            rule: parse_rule(&json!({"kind": "match", "field": "owner_email", "by": "email"}), &s).unwrap(),
+            rule: parse_rule(
+                &json!({"kind": "match", "field": "owner_email", "by": "email"}),
+                &s,
+            )
+            .unwrap(),
             companies: vec![],
         };
         assert_eq!(filter_for(&link_with_rule, deals), Filter::Nothing);
@@ -879,7 +943,10 @@ mod tests {
     #[test]
     fn a_new_row_takes_the_persons_value_and_cannot_name_another() {
         let s = schema();
-        let view = person(json!({"kind": "match", "field": "owner_email", "by": "email"}), "ana@acme.test");
+        let view = person(
+            json!({"kind": "match", "field": "owner_email", "by": "email"}),
+            "ana@acme.test",
+        );
         let f = filter_for(&view, s.table("deals").unwrap());
         let mut mine = row(json!({"name": "x", "owner_email": null}));
         f.fill(&mut mine).unwrap();

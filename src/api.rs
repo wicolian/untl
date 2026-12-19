@@ -568,6 +568,7 @@ async fn authenticate(
                     return Err(Error::conflict("This email is already registered."));
                 }
                 let owner = db.last_insert_rowid();
+                crate::store::start_workspace(db, owner, time)?;
                 if sample {
                     crate::demo::seed(db, owner, time)?;
                 }
