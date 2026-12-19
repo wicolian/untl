@@ -1692,6 +1692,7 @@ const embedded = location.pathname.match(/^\/embed\/([a-f0-9]{64})$/)?.[1];
 document.documentElement.dataset.mode =
   brandMode(pageBrand()) ??
   (embedded ? "light" : localStorage.getItem("untl-theme") || "light");
+if (pageBrand()) document.documentElement.dataset.brand = "1";
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
 const limited = location.pathname.match(/^\/l\/([a-f0-9]{64})\/?$/)?.[1];
 const record = location.pathname.match(/^\/r\/([a-f0-9]{64})\/?$/)?.[1];

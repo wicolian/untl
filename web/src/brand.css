@@ -46,8 +46,20 @@
 .site-brand {
   margin-bottom: 20px;
 }
+.studio-head .brand-mark {
+  padding-right: 12px;
+  border-right: 1px solid var(--line);
+}
 .site-bar .brand-mark {
   margin-right: auto;
   font-size: 14px;
 }
+}
+/* Outside the legacy layer on purpose: a few legacy rules name Geist
+   directly, and the brand's font must win on branded pages only. */
+:root[data-brand] .studio-head h1,
+:root[data-brand] .studio-title,
+:root[data-brand] .gv,
+:root[data-brand] .rm-root {
+  font-family: var(--font-sans);
 }
