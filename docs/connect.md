@@ -43,6 +43,29 @@ Paste the https address of a remote MCP server that speaks streamable HTTP (the 
 
 Pick a read tool, fill fixed values for its arguments if it needs any, and the tool's JSON result becomes a list: an array of objects, an object with one array of records, or one object. Write tools are never called. Sessions are closed with a DELETE when the call is done.
 
+## Connected-list sources
+
+Twelve sources connect as refreshable lists through the same card pattern as Fireflies and Slack: the card shows the setup steps (with the minimum scopes or the read-only grant), the credential fields, a live Test connection, a preview of the first records, then the usual field review and save. After connecting, the card picks the list to read (an object such as HubSpot deals, a Notion database, an Airtable table, a MySQL table, a BigQuery dataset and table, a PostHog project) and the saved list refreshes with one click.
+
+- **HubSpot**: private app token (`pat-`), object companies, contacts or deals.
+- **Salesforce**: access token and instance URL (`*.my.salesforce.com` or `*.salesforce.com`), object Account, Opportunity or Contact.
+- **Zendesk**: subdomain, agent email and API token.
+- **Intercom**: access token with read_conversations.
+- **Stripe**: restricted key (`rk_`), customers or subscriptions.
+- **Linear**: personal API key.
+- **Notion**: integration token and database id.
+- **Airtable**: personal access token, base id and table.
+- **MySQL**: connection string for a read-only user, one table (the table list comes from `GET /api/connected/mysql/tables`).
+- **BigQuery**: service account JSON key, dataset and table.
+- **PostHog**: personal API key (`phx_`), region us or eu, project id.
+- **Gong**: API access key and secret.
+
+The rules, routes and fields are in `docs/sources.md`. Health reports each of them as saved (checked when records are pulled), like Slack and Fireflies.
+
+## Source logos
+
+Every source card shows the source's official logo, bundled at build time and never hotlinked. Logos come from the `simple-icons` npm package (CC0-1.0) in its brand colour. Brands that are not in simple-icons are saved as official vendor artwork in `web/src/assets/logos/`, each file naming its source URL in a comment (Salesforce, Slack, Pipedrive, Oracle, MotherDuck, SQL Server, Amazon Redshift, Chargebee, Gong, Amplitude, Fireflies and the Freshworks mark for Freshdesk). Where a brand colour has poor contrast on the light or dark panel (below 2.2:1), the logo switches to the monochrome ink colour for that theme. `web/src/SourceLogo.tsx` renders any logo by source id; `web/src/logos.ts` maps ids to artwork and colour.
+
 ## Egress rules, the same for both
 
 The OpenAPI and MCP sources follow the HTTP connector's egress rules:

@@ -17,6 +17,7 @@ use tower::ServiceExt;
 
 struct Fixture {
     path: PathBuf,
+    db: Database,
     app: Router,
 }
 impl Fixture {
@@ -25,7 +26,11 @@ impl Fixture {
             .join(format!("test-{}", token()))
             .join("state.sqlite3");
         let db = Database::open(path.clone()).unwrap();
-        Self { path: path.clone(), app: router(db, path.with_extension("dist")) }
+        Self {
+            path: path.clone(),
+            db: db.clone(),
+            app: router(db, path.with_extension("dist")),
+        }
     }
 }
 impl Drop for Fixture {
@@ -556,4 +561,59 @@ fn sample_data_keys_are_unique_and_every_link_resolves() {
             assert!(accounts.contains(row["account_id"].as_str().unwrap()), "dangling account_id in {}", list["name"]);
         }
     }
+}
+
+
+#[tokio::test]
+async fn mysql_tables_and_health_report_the_saved_connection() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let (code, out) = call(&fx.app, &owner, "/api/connected/mysql/tables", Value::Null).await;
+    assert_eq!(code, 400, "{out}");
+    let (_, health) = call(&fx.app, &owner, "/api/sources/health", Value::Null).await;
+    let status = |health: &Value, kind: &str| {
+        health["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == kind)
+            .map(|s| s["status"].clone())
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(status(&health, "mysql"), json!("missing"));
+    // Save a MySQL connection the way the connected-list route does, then read
+    // its tables and health without ever exposing the connection string.
+    let owner_id: i64 = fx
+        .db
+        .transact(|conn, _| Ok(conn.query_row("SELECT id FROM owners LIMIT 1", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    fx.db
+        .transact(move |conn, now| {
+            crate::connectors::save(
+                conn,
+                owner_id,
+                "mysql",
+                &json!({"url": "mysql://untl_reader:SECRET-MYSQL-PASS@db.example.com:3306/app"}),
+                &json!({"label": "db.example.com:3306/app", "tables": ["accounts", "deals"]}),
+                now,
+            )
+        })
+        .await
+        .unwrap();
+    let (code, out) = call(&fx.app, &owner, "/api/connected/mysql/tables", Value::Null).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["tables"], json!(["accounts", "deals"]));
+    assert!(!out.to_string().contains("SECRET-MYSQL-PASS"));
+    let (_, health) = call(&fx.app, &owner, "/api/sources/health", Value::Null).await;
+    assert_eq!(status(&health, "mysql"), json!("ok"));
+    assert!(!health.to_string().contains("SECRET-MYSQL-PASS"));
+    let entry = health["sources"].as_array().unwrap().iter().find(|s| s["id"] == "mysql").unwrap().clone();
+    assert_eq!(entry["label"], json!("db.example.com:3306/app"));
+    // A viewer may read the table list and health, not connect.
+    let viewer = join(&fx.app, &owner, "viewer", "viewer").await;
+    let (code, _) = call(&fx.app, &viewer, "/api/connected/mysql/tables", Value::Null).await;
+    assert_eq!(code, 200);
+    let (code, out) = call(&fx.app, &viewer, "/api/connected/hubspot", json!({"token": "pat-x"})).await;
+    assert!(refused(code, &out), "{code} {out}");
 }

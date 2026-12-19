@@ -157,6 +157,63 @@
   color: var(--quiet);
 }
 
+/* official source logos */
+.sl-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  box-sizing: border-box;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.sl-logo--wide {
+  width: auto;
+  min-width: 32px;
+  max-width: 92px;
+  padding: 5px 6px;
+}
+.sl-logo svg {
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+}
+.sl-img {
+  display: block;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+.sl-fallback {
+  color: var(--quiet);
+}
+.sl-logo[data-fill="true"] svg {
+  fill: var(--sl-color);
+}
+.sl-logo[data-light-mono="true"] svg {
+  fill: #12151b;
+}
+:root[data-mode="dark"] .sl-logo[data-fill="true"] svg {
+  fill: var(--sl-color);
+}
+:root[data-mode="dark"] .sl-logo[data-light-mono="true"] svg {
+  fill: var(--sl-color);
+}
+:root[data-mode="dark"] .sl-logo[data-dark-mono="true"] svg {
+  fill: #eff1f6;
+}
+.cf-card-name .sl-logo,
+.cf-row .sl-logo {
+  margin-right: 2px;
+}
+
 /* dots */
 .sh-dot {
   display: inline-block;

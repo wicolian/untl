@@ -10,7 +10,19 @@ export type FlowKind =
   | "fireflies"
   | "slack"
   | "csv"
-  | "json";
+  | "json"
+  | "hubspot"
+  | "salesforce"
+  | "zendesk"
+  | "intercom"
+  | "stripe"
+  | "linear"
+  | "notion"
+  | "airtable"
+  | "mysql"
+  | "bigquery"
+  | "posthog"
+  | "gong";
 
 export type SourceEntry = {
   id: string;
@@ -31,30 +43,33 @@ export const JOBS: { id: string; label: string; hint: string }[] = [
 ];
 
 export const CATALOGUE: SourceEntry[] = [
-  { id: "hubspot", title: "HubSpot", line: "Contacts, companies and deals from your CRM.", category: "CRM", flow: null },
-  { id: "salesforce", title: "Salesforce", line: "Accounts, opportunities and leads.", category: "CRM", flow: null },
+  { id: "hubspot", title: "HubSpot", line: "Companies, contacts or deals with stage, as a list you can refresh.", category: "CRM", flow: "hubspot", health: "hubspot" },
+  { id: "salesforce", title: "Salesforce", line: "Accounts, opportunities or contacts through one fixed read-only query.", category: "CRM", flow: "salesforce", health: "salesforce" },
   { id: "pipedrive", title: "Pipedrive", line: "Deals, people and activities.", category: "CRM", flow: null },
   { id: "zoho", title: "Zoho CRM", line: "Leads, contacts and deals.", category: "CRM", flow: null },
-  { id: "zendesk", title: "Zendesk", line: "Support tickets and satisfaction scores.", category: "Support", flow: null },
-  { id: "intercom", title: "Intercom", line: "Conversations and contacts.", category: "Support", flow: null },
+  { id: "zendesk", title: "Zendesk", line: "Up to 100 recent support tickets you can refresh.", category: "Support", flow: "zendesk", health: "zendesk" },
+  { id: "intercom", title: "Intercom", line: "Up to 100 recent conversations, newest first.", category: "Support", flow: "intercom", health: "intercom" },
   { id: "freshdesk", title: "Freshdesk", line: "Tickets, agents and groups.", category: "Support", flow: null },
-  { id: "linear", title: "Linear", line: "Issues, projects and cycles.", category: "Support", flow: null },
+  { id: "linear", title: "Linear", line: "Up to 200 issues with state, team and assignee.", category: "Support", flow: "linear", health: "linear" },
+  { id: "notion", title: "Notion", line: "Up to 200 rows from one database, one field per property.", category: "Docs and tables", flow: "notion", health: "notion" },
+  { id: "airtable", title: "Airtable", line: "Up to 200 records from one table in one base.", category: "Docs and tables", flow: "airtable", health: "airtable" },
   { id: "postgres", title: "Postgres", line: "Paste a read-only connection string or make a read-only user.", category: "Databases", flow: "database", health: "postgres" },
-  { id: "mysql", title: "MySQL", line: "Make a read-only user with a ready SQL snippet.", category: "Databases", flow: "database" },
+  { id: "mysql", title: "MySQL", line: "Connect one table with a read-only user. Refresh it any time.", category: "Databases", flow: "mysql", health: "mysql" },
   { id: "snowflake", title: "Snowflake", line: "Connect with a read-only user and scan the schema.", category: "Databases", flow: "database", health: "snowflake" },
   { id: "genie", title: "Databricks Genie", line: "Ask a Genie space one question and keep the answer table.", category: "Databases", flow: "genie" },
+  { id: "bigquery", title: "BigQuery", line: "Up to 200 rows from one table with a service account.", category: "Databases", flow: "bigquery", health: "bigquery" },
   { id: "sheets", title: "Google Sheets", line: "Read one range from one spreadsheet.", category: "Files and sheets", flow: "sheets" },
   { id: "csv", title: "CSV file", line: "Upload or paste a CSV. The first row is the column names.", category: "Files and sheets", flow: "csv" },
   { id: "json", title: "JSON", line: "Paste a JSON array of records.", category: "Files and sheets", flow: "json" },
-  { id: "bigquery", title: "BigQuery", line: "Tables and views in a data warehouse.", category: "Analytics", flow: null },
   { id: "redshift", title: "Redshift", line: "Warehouse tables and views.", category: "Analytics", flow: null },
   { id: "amplitude", title: "Amplitude", line: "Product events and funnels.", category: "Analytics", flow: null },
   { id: "mixpanel", title: "Mixpanel", line: "Events and user profiles.", category: "Analytics", flow: null },
-  { id: "posthog", title: "PostHog", line: "Events, persons and feature flags.", category: "Analytics", flow: null },
-  { id: "stripe", title: "Stripe", line: "Customers, subscriptions and invoices.", category: "Payments", flow: null },
+  { id: "posthog", title: "PostHog", line: "One record per event in the last 30 days, with counts and people.", category: "Analytics", flow: "posthog", health: "posthog" },
+  { id: "stripe", title: "Stripe", line: "Customers or subscriptions with a restricted key.", category: "Payments", flow: "stripe", health: "stripe" },
   { id: "chargebee", title: "Chargebee", line: "Subscriptions and invoices.", category: "Payments", flow: null },
   { id: "slack", title: "Slack channels", line: "Keep messages from chosen channels. Read only.", category: "Communication", flow: "slack", health: "slack" },
   { id: "fireflies", title: "Fireflies calls", line: "Keep recent meetings as call records you can refresh.", category: "Communication", flow: "fireflies", health: "fireflies" },
+  { id: "gong", title: "Gong", line: "Up to 200 calls from the last 30 days.", category: "Communication", flow: "gong", health: "gong" },
   { id: "gmail", title: "Gmail", line: "Threads and messages from a mailbox.", category: "Communication", flow: null },
   { id: "openapi", title: "Your product API", line: "Paste an OpenAPI 3 URL. Untl lists GET endpoints that return records.", category: "Anything else", flow: "openapi", health: "openapi" },
   { id: "mcp", title: "MCP server", line: "Connect a remote MCP server and turn one read tool into a list.", category: "Anything else", flow: "mcp", health: "mcp" },

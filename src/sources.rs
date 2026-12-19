@@ -59,6 +59,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/sources/mcp/preview", post(preview_mcp))
         .route("/api/sources/{kind}/remove", post(remove_source))
         .route("/api/sources/health", get(health))
+        .route("/api/connected/mysql/tables", get(mysql_tables))
         .route("/api/connections/snowflake", post(put_snowflake))
 }
 
@@ -1518,7 +1519,7 @@ async fn put_snowflake(
 
 // ---------------------------------------------------------------- health
 
-const HEALTH_NAMES: [(&str, &str); 9] = [
+const HEALTH_NAMES: [(&str, &str); 21] = [
     ("postgres", "Postgres"),
     ("snowflake", "Snowflake"),
     ("http", "HTTP API"),
@@ -1528,7 +1529,31 @@ const HEALTH_NAMES: [(&str, &str); 9] = [
     ("github", "GitHub"),
     ("slack", "Slack"),
     ("fireflies", "Fireflies calls"),
+    ("hubspot", "HubSpot"),
+    ("salesforce", "Salesforce"),
+    ("zendesk", "Zendesk"),
+    ("intercom", "Intercom"),
+    ("stripe", "Stripe"),
+    ("linear", "Linear"),
+    ("notion", "Notion"),
+    ("airtable", "Airtable"),
+    ("mysql", "MySQL"),
+    ("bigquery", "BigQuery"),
+    ("posthog", "PostHog"),
+    ("gong", "Gong"),
 ];
+
+/// The tables of the saved MySQL connection, so the list card can offer them.
+async fn mysql_tables(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
+    db.transact(move |conn, _| {
+        let user = owner(conn, &h)?;
+        let meta = connectors::meta_of(conn, user, "mysql")?
+            .ok_or_else(|| Error::bad("Connect MySQL first."))?;
+        let tables = meta["tables"].as_array().cloned().unwrap_or_default();
+        Ok(Json(json!({"tables": tables})))
+    })
+    .await
+}
 
 fn entry(kind: &str, status: &str, label: &str, detail: &str) -> Value {
     let name = HEALTH_NAMES.iter().find(|(k, _)| *k == kind).map(|(_, n)| *n).unwrap_or(kind);
@@ -1716,12 +1741,17 @@ async fn health(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>
             let github: Option<String> = conn
                 .query_row("SELECT login FROM hand_links WHERE owner=?1", [user], |r| r.get(0))
                 .optional()?;
-            let slack = connectors::meta_of(conn, user, "slack")?;
-            let fireflies = connectors::meta_of(conn, user, "fireflies")?;
-            Ok((out, github, slack, fireflies))
+            let mut lists = std::collections::HashMap::new();
+            for kind in ["fireflies", "slack"] {
+                lists.insert(kind, connectors::meta_of(conn, user, kind)?);
+            }
+            for (kind, _) in crate::inbound_extra::SOURCES {
+                lists.insert(kind, connectors::meta_of(conn, user, kind)?);
+            }
+            Ok((out, github, lists))
         })
         .await?;
-    let (mut saved, github, slack, fireflies) = saved;
+    let (mut saved, github, lists) = saved;
     let take = |kind: &'static str,
                 saved: &mut std::collections::HashMap<&'static str, (Option<Value>, Option<Value>)>| {
         saved.remove(kind).unwrap_or((None, None))
@@ -1760,15 +1790,23 @@ async fn health(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>
         Some(login) => entry("github", "ok", &format!("@{login}"), "Connected."),
         None => entry("github", "missing", "", ""),
     };
-    let slack = match slack {
-        Some(meta) => entry("slack", "ok", meta["label"].as_str().unwrap_or(""), "Saved. Checked when messages are pulled."),
-        None => entry("slack", "missing", "", ""),
-    };
-    let fireflies = match fireflies {
-        Some(meta) => entry("fireflies", "ok", meta["label"].as_str().unwrap_or(""), "Saved. Checked when calls are pulled."),
-        None => entry("fireflies", "missing", "", ""),
-    };
-    Ok(Json(json!({"sources": [postgres, snowflake, http, jira, openapi, mcp, github, slack, fireflies]})))
+    let mut sources = vec![postgres, snowflake, http, jira, openapi, mcp, github];
+    let mut kinds: Vec<&str> = vec!["slack", "fireflies"];
+    for (kind, _) in crate::inbound_extra::SOURCES {
+        kinds.push(kind);
+    }
+    for kind in kinds {
+        let detail = if kind == "slack" {
+            "Saved. Checked when messages are pulled."
+        } else {
+            "Saved. Checked when records are pulled."
+        };
+        sources.push(match lists.get(kind).and_then(Option::as_ref) {
+            Some(meta) => entry(kind, "ok", meta["label"].as_str().unwrap_or(""), detail),
+            None => entry(kind, "missing", "", ""),
+        });
+    }
+    Ok(Json(json!({"sources": sources})))
 }
 
 #[cfg(test)]

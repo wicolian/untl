@@ -36,7 +36,7 @@ import { addLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
 import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
 import "./connections.css";
 import ProductViews from "./ProductViews";
-import LiveConnect from "./LiveSources";
+import LiveConnect, { isLiveSource } from "./LiveSources";
 import { closeDialog, openDialog } from "./dialog";
 import { copyText } from "./clipboard";
 import {
@@ -59,6 +59,7 @@ import {
   healthLabel,
   useSourceHealth,
 } from "./SourceHealth";
+import SourceLogo from "./SourceLogo";
 import type { Suggestion } from "./suggestLinks";
 
 type Cell = string | number | boolean | null;
@@ -71,7 +72,19 @@ type Source =
   | "fireflies"
   | "slack"
   | "openapi"
-  | "mcp";
+  | "mcp"
+  | "hubspot"
+  | "salesforce"
+  | "zendesk"
+  | "intercom"
+  | "stripe"
+  | "linear"
+  | "notion"
+  | "airtable"
+  | "mysql"
+  | "bigquery"
+  | "posthog"
+  | "gong";
 type Remote = "genie" | "snowflake" | "sheets";
 type Sample = {
   provider: Source;
@@ -104,6 +117,18 @@ const PROVIDER_LABEL: Record<Provider, string> = {
   slack: "Slack messages",
   openapi: "OpenAPI endpoint",
   mcp: "MCP tool",
+  hubspot: "HubSpot records",
+  salesforce: "Salesforce records",
+  zendesk: "Zendesk tickets",
+  intercom: "Intercom conversations",
+  stripe: "Stripe records",
+  linear: "Linear issues",
+  notion: "Notion pages",
+  airtable: "Airtable records",
+  mysql: "MySQL rows",
+  bigquery: "BigQuery rows",
+  posthog: "PostHog events",
+  gong: "Gong calls",
 };
 
 const SOURCES: {
@@ -615,8 +640,7 @@ export default function Connections({
                         />
                         {isOpen ? "Hide" : "Inspect"}
                       </button>
-                      {(d.provider === "fireflies" ||
-                        d.provider === "slack") && (
+                      {isLiveSource(d.provider) && (
                         <button
                           className="cx-btn"
                           disabled={busy === `refresh-${d.id}`}
@@ -1439,7 +1463,7 @@ function AddDialog({
           onBack={() => setSource(null)}
           onFetched={setSample}
         />
-      ) : source === "fireflies" || source === "slack" ? (
+      ) : source && isLiveSource(source) ? (
         <LiveConnect
           provider={source}
           onBack={() => setSource(null)}
@@ -2300,6 +2324,7 @@ function ConnectHome({
           {suggested.map((entry) => (
             <article className="cf-card" key={entry.id}>
               <div className="cf-card-name">
+                <SourceLogo id={entry.id} fallback={entry.flow === "csv" ? <FileSpreadsheet size={16} /> : undefined} />
                 <strong>{entry.title}</strong>
               </div>
               <p className="cf-card-line">{entry.line}</p>
@@ -2350,6 +2375,7 @@ function ConnectHome({
               .filter((c) => c.category === cat)
               .map((entry) => (
                 <div className="cf-row" key={entry.id}>
+                  <SourceLogo id={entry.id} fallback={entry.flow === "csv" ? <FileSpreadsheet size={16} /> : undefined} />
                   <div className="cf-row-text">
                     <strong>{entry.title}</strong>
                     <span>{entry.line}</span>
@@ -2389,6 +2415,7 @@ function SourceHealthStrip({
       ) : (
         connected.map((s) => (
           <span className="cf-health-item" key={s.id}>
+            <SourceLogo id={s.id} />
             <HealthDot status={s.status} />
             <span>{s.name}</span>
             {s.label && <span className="cf-quiet">{s.label}</span>}
