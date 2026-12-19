@@ -429,6 +429,7 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}td.a{text-align:rig
 .rank{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:999px;background:var(--muted);font-size:12px;font-weight:600}
 .rank.top{background:var(--primary);color:var(--primary-foreground)}
 .muted{color:var(--muted-foreground)}
+a{color:var(--foreground);text-decoration:underline;text-decoration-color:var(--input);text-underline-offset:3px}a:hover{text-decoration-color:var(--foreground)}
 .badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border:1px solid var(--border);border-radius:calc(var(--radius) * .5);font-size:12px;font-weight:500}
 .empty{padding:24px;border:1px dashed var(--input);border-radius:var(--radius-md);text-align:center}
 .empty p{margin:0}.empty .muted{margin:4px 0 16px}
@@ -487,7 +488,7 @@ textarea{height:72px;padding:8px 12px;resize:vertical}
 </html>
 "#;
 
-const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'board', note = '';
+const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'board', note = '', judgeName = '';
   async function load() {
     try { const [s, r] = await Promise.all([t.read('submissions'), t.read('scores')]); data = {submissions: s, scores: r}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
@@ -522,14 +523,14 @@ const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'b
     } else {
       const opts = data.submissions.map((s) => '<option value="' + s.id + '">' + esc(s.title) + ', ' + esc(s.team) + '</option>').join('');
       html += data.submissions.length
-        ? '<form id="judge"><label>Your judge name<input name="judge" required maxlength="80" value="' + esc(localStorage.getItem('untl-judge') || '') + '"></label><label>Project<select name="submission">' + opts + '</select></label><label>Score, 1 to 10<input name="score" type="number" min="1" max="10" step="1" required></label><label class="full">Note for the team<textarea name="note" maxlength="500"></textarea></label><button class="primary" type="submit">Save score</button></form><p class="muted">Scoring a project again replaces your earlier score.</p>'
+        ? '<form id="judge"><label>Your judge name<input name="judge" required maxlength="80" value="' + esc(judgeName) + '"></label><label>Project<select name="submission">' + opts + '</select></label><label>Score, 1 to 10<input name="score" type="number" min="1" max="10" step="1" required></label><label class="full">Note for the team<textarea name="note" maxlength="500"></textarea></label><button class="primary" type="submit">Save score</button></form><p class="muted">Scoring a project again replaces your earlier score.</p>'
         : '<p class="muted">Nothing to judge yet. Projects show here once teams submit.</p>';
     }
     root.innerHTML = html + '</div>';
     root.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { tab = b.dataset.tab; draw(''); }; });
     const s = root.querySelector('#sample'); if (s) s.onclick = () => call('load_sample', {}, 'Three sample projects and five scores loaded.');
     const sub = root.querySelector('#submit'); if (sub) sub.onsubmit = (e) => { e.preventDefault(); tab = 'board'; call('submit', form(e.target), 'Project submitted. It is on the leaderboard.'); };
-    const j = root.querySelector('#judge'); if (j) j.onsubmit = (e) => { e.preventDefault(); const f = form(e.target); localStorage.setItem('untl-judge', f.judge); call('score', f, 'Score saved.'); };
+    const j = root.querySelector('#judge'); if (j) j.onsubmit = (e) => { e.preventDefault(); const f = form(e.target); judgeName = f.judge; call('score', f, 'Score saved.'); };
   }
   load();"#;
 
