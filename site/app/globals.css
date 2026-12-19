@@ -459,3 +459,194 @@ body {
 .prose h4 {
   scroll-margin-top: 72px;
 }
+
+/*
+ * Landing motion. One set of curves, transform and opacity only. Reveals wait
+ * for the js class (set before paint) so the page reads fine without scripts.
+ * Reduced motion keeps the final state and drops movement.
+ */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-arrive: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --ease-io: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.arrive {
+  animation: arrive 580ms var(--ease-arrive) backwards;
+}
+.arrive-2 {
+  animation-delay: 90ms;
+}
+.arrive-3 {
+  animation-delay: 170ms;
+}
+.arrive-4 {
+  animation: arrive 700ms var(--ease-arrive) 260ms backwards;
+}
+
+.js .reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 700ms var(--ease-arrive),
+    transform 700ms var(--ease-arrive);
+}
+.js .reveal[data-in] {
+  opacity: 1;
+  transform: none;
+}
+.js .view-as .row-in {
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 360ms var(--ease-out),
+    transform 360ms var(--ease-out);
+}
+.js .view-as[data-in] .row-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* Small swaps: a stage chip, a caption, a toast. */
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(2px);
+  }
+}
+.swap-in {
+  animation: swap-in 320ms var(--ease-out) both;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+.toast-in {
+  animation: toast-in 420ms var(--ease-out) both;
+}
+
+/* Deal loop stage. */
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+.stage-in {
+  animation: stage-in 480ms var(--ease-out) both;
+}
+@keyframes stage-item {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.stage-item {
+  animation: stage-item 420ms var(--ease-out) backwards;
+}
+@keyframes step-timer {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.step-timer {
+  animation: step-timer linear both;
+}
+
+/* Layers diagram scenes. */
+.log-line {
+  transform: translateX(-4px);
+  filter: grayscale(1);
+  transition:
+    filter 400ms var(--ease-out),
+    transform 400ms var(--ease-out);
+}
+.log-line.is-on {
+  transform: none;
+  filter: none;
+}
+.code-digit {
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.code-digit.is-on {
+  opacity: 1;
+}
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+.flow-dash {
+  stroke-dasharray: 3 5;
+  animation: flow-dash 1.2s linear infinite;
+}
+
+/* Builders: a short amber dash runs along each wire. */
+@keyframes wire-dash {
+  from {
+    stroke-dashoffset: 140;
+  }
+  to {
+    stroke-dashoffset: -140;
+  }
+}
+.wire-dash {
+  stroke-dasharray: 14 140;
+  animation: wire-dash 2.6s var(--ease-io) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrive,
+  .arrive-4,
+  .swap-in,
+  .toast-in,
+  .stage-in,
+  .stage-item,
+  .step-timer {
+    animation: none;
+  }
+  .js .reveal,
+  .js .view-as .row-in,
+  .log-line {
+    transform: none;
+    transition: opacity 200ms ease;
+  }
+  .flow-dash,
+  .wire-dash {
+    animation: none;
+  }
+  .wire-dash {
+    stroke-dasharray: none;
+    opacity: 0;
+  }
+}
+
+/* The manifest card in the builders diagram: code only, no head. */
+.manifest .code-block {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.manifest .code-head {
+  display: none;
+}
+.manifest pre {
+  padding: 16px 18px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

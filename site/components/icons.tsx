@@ -31,3 +31,20 @@ export function Mark({ className }: { className?: string }) {
     </svg>
   );
 }
+
+/* Trust strip icons, same stroke as the rest. */
+export const Rows = (p: P) => (
+  <svg {...base} {...p}><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><path d="M3.5 9.5h17M3.5 14.5h17M9 9.5v10" /></svg>
+);
+export const Log = (p: P) => (
+  <svg {...base} {...p}><path d="M8 6h12M8 12h12M8 18h8M4 6h.01M4 12h.01M4 18h.01" /></svg>
+);
+export const Key = (p: P) => (
+  <svg {...base} {...p}><circle cx="8" cy="15" r="4" /><path d="m11 12 8-8M16 7l2 2M14 9l2 2" /></svg>
+);
+export const Server = (p: P) => (
+  <svg {...base} {...p}><rect x="3.5" y="4" width="17" height="7" rx="1.5" /><rect x="3.5" y="13" width="17" height="7" rx="1.5" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
+);
+export const Code = (p: P) => (
+  <svg {...base} {...p}><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" /></svg>
+);
