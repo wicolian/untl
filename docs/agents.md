@@ -61,3 +61,44 @@ With an agent token that has app drafting turned on: `node agent/untl.mjs pull P
 The same calls are the MCP tools `untl_pull` and `untl_push` under `node agent/untl.mjs mcp --code`, which also includes the four studio tools. `mcp --studio` keeps its four tools and does not offer pull or push. An agent push never changes a running app; only the signed-in owner releases a version.
 Release a version to a running link app from Studio's Code view. The same link, deadline, records and saved answers stay; guests reload when they are not typing, or see "This app was updated. Reload".
 A running app with assigned access or a changed server action cannot be updated in place: close it and launch the new version. Rolling back is releasing an older version.
+
+## Read the map and call actions from MCP
+
+The same 24-hour agent token can read the business map and call named actions. Start the MCP server with `mcp --map`:
+
+```sh
+export UNTL_OPERATOR_URL=https://app.untl.fyi   # or http://127.0.0.1:4317 locally
+read -rs UNTL_AGENT_TOKEN && export UNTL_AGENT_TOKEN
+claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --map
+```
+
+It exposes four tools and nothing else:
+
+| Tool | What it does |
+|---|---|
+| `untl.map.describe` | Objects, their fields and links as sentences. Definitions only, never row values. |
+| `untl.map.query` | Rows of one object (`map/<name>`, `<app id>/<table>` or `list/<id>`) with `where`, `sort`, `limit` and `offset`. Respects the token's object scope and the app's row rule. |
+| `untl.actions.list` | Named actions this token may call, with labels, inputs, declared tables and confirm or reason needs. |
+| `untl.actions.call` | Calls one action through the server action path. Role checks, declared tables and the audit log apply. |
+
+An agent token is scoped to its workspace. By default it may read the map and call no actions. The owner sets the scope for the workspace's active token with `GET` and `POST /api/writeback/agent-scope`:
+
+```json
+{
+  "name": "triage-bot",
+  "objects": ["*"],
+  "actions": ["<app id>/set_tier"],
+  "autoConfirm": [],
+  "asEmail": null
+}
+```
+
+- `name` is shown as the caller in every audit row and confirmation. It is lowercase letters, digits, dashes or underscores, up to 32 characters.
+- `objects` is `"*"` or a list of object ids or names. Anything else is refused with 403.
+- `actions` is the list of action ids the token may call. `untl.actions.call` for any other action returns 403 before anything runs.
+- `autoConfirm` lists actions that run without waiting. Any other confirm-required action returns `{"pending": true, "id": "<confirmation id>"}` and changes nothing.
+- `asEmail` applies an app's row rule as that person when querying records. With no email the agent sees the owner's rows.
+
+The owner approves or rejects pending confirmations in Studio (the ops console at `/ops` lists them) with `GET /api/confirmations` and `POST /api/confirmations/{id}/approve` or `/reject`. Approval runs the exact stored input once and records the agent token's name as the caller. Every action call writes one audit row (`GET /api/writeback/audit`) with the caller, role `agent`, reason, changes and any write-back result. On a hosted app the runtime audit log also records the call under the same name.
+
+Actions that change a mapped table also write to the connected source when the owner turned on write-back for it. See [writeback.md](writeback.md).
