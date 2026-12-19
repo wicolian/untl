@@ -231,3 +231,14 @@
 .set-group-body .si-empty .u-primary {
   margin: 0;
 }
+
+/* Brand inside the settings panel: a narrower preview so the Corners
+   choice fits next to it; one column when the panel is narrow. */
+.set-panel .brand-settings {
+  grid-template-columns: minmax(300px, 1fr) 260px;
+}
+@media (max-width: 1100px) {
+  .set-panel .brand-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
