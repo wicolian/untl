@@ -1720,26 +1720,11 @@ enum ConnCfg {
 }
 
 #[cfg(test)]
-static TEST_JIRA_BASE: Mutex<Option<String>> = Mutex::new(None);
-#[cfg(test)]
 static TEST_HUBSPOT_BASE: Mutex<Option<String>> = Mutex::new(None);
-
-#[cfg(test)]
-fn set_test_jira_base(url: Option<&str>) {
-    *TEST_JIRA_BASE.lock().unwrap() = url.map(str::to_owned);
-}
 
 #[cfg(test)]
 fn set_test_hubspot_base(url: Option<&str>) {
     *TEST_HUBSPOT_BASE.lock().unwrap() = url.map(str::to_owned);
-}
-
-fn jira_base(cfg: &JiraConfig) -> String {
-    #[cfg(test)]
-    if let Some(url) = TEST_JIRA_BASE.lock().unwrap().clone() {
-        return url.trim_end_matches('/').to_owned();
-    }
-    cfg.site.trim_end_matches('/').to_owned()
 }
 
 fn hubspot_base() -> String {
@@ -1815,32 +1800,21 @@ async fn execute_op(cfg: &ConnCfg, op: &Value) -> Result<String, String> {
             let issue = op["issue"].as_str().unwrap_or("");
             let field = op["field"].as_str().unwrap_or("");
             let value = op.get("value").cloned().unwrap_or(Value::Null);
-            let base = jira_base(cfg);
-            let url = format!("{base}/rest/api/3/issue/{issue}");
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
-                .build()
-                .map_err(|_| "Could not start the Jira request.".to_owned())?;
-            let response = client
-                .put(url)
-                .header("Authorization", cfg.auth())
-                .header("Accept", "application/json")
-                .json(&json!({"fields": {field: value}}))
-                .send()
+            connectors::jira_set_field(cfg, issue, field, &value)
                 .await
-                .map_err(|_| "Jira did not answer. Try again in a moment.".to_owned())?;
-            if response.status().is_success() {
-                Ok(format!("Set {field} on {issue}"))
-            } else {
-                Err(format!(
-                    "Jira refused the field update with HTTP {}.",
-                    response.status().as_u16()
-                ))
-            }
+                .map_err(|e: CError| e.message())
         }
         (ConnCfg::Hubspot(token), "hubspot_update") => {
-            let kind = op["kind"].as_str().unwrap_or("deal");
+            let kind = match op["kind"].as_str().unwrap_or("deal") {
+                "deal" | "deals" => "deals",
+                "contact" | "contacts" => "contacts",
+                "company" | "companies" => "companies",
+                _ => return Err("HubSpot write-back supports deals, contacts and companies.".into()),
+            };
             let id = op["id"].as_str().unwrap_or("");
+            if id.is_empty() || id.len() > 32 || !id.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("Name the HubSpot record by its numeric id.".into());
+            }
             let properties = op["properties"].clone();
             let url = format!(
                 "{}/crm/v3/objects/{kind}/{id}",
@@ -1848,6 +1822,7 @@ async fn execute_op(cfg: &ConnCfg, op: &Value) -> Result<String, String> {
             );
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .map_err(|_| "Could not start the HubSpot request.".to_owned())?;
             let response = client
@@ -3896,7 +3871,6 @@ mod tests {
             );
         let url = serve(fake).await;
         crate::connectors::set_test_jira(Some(&url));
-        set_test_jira_base(Some(&url));
         let f = Fixture::new();
         let owner = signup_owner(&f).await;
         let oid = owner_id(&f);
@@ -3944,7 +3918,6 @@ mod tests {
             json!({"key": "SUP-12", "body": {"fields": {"summary": "New"}}})
         );
         crate::connectors::set_test_jira(None);
-        set_test_jira_base(None);
     }
 
     #[tokio::test]

@@ -2029,6 +2029,27 @@ pub async fn jira_comment(cfg: &JiraConfig, issue: &str, body: &str) -> Result<S
     Ok(format!("{}/browse/{issue}?focusedCommentId={id}", cfg.site.trim_end_matches('/')))
 }
 
+/// Set one field on an issue through the same pinned, no-redirect client as
+/// every other Jira call.
+pub async fn jira_set_field(cfg: &JiraConfig, issue: &str, field: &str, value: &Value) -> Result<String, CError> {
+    let issue = issue.trim().to_ascii_uppercase();
+    if !valid_key(&issue) {
+        return Err(CError::refused("Name the issue as KEY-123."));
+    }
+    let field = field.trim();
+    if field.is_empty() || field.len() > 64 || !field.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return Err(CError::refused("Name the Jira field by its id, such as summary or customfield_10010."));
+    }
+    jira_request(
+        cfg,
+        reqwest::Method::PUT,
+        &format!("/rest/api/3/issue/{issue}"),
+        Some(&json!({"fields": {field: value}})),
+    )
+    .await?;
+    Ok(format!("Set {field} on {issue}"))
+}
+
 pub async fn jira_transition(cfg: &JiraConfig, issue: &str, transition: &str) -> Result<String, CError> {
     let issue = issue.trim().to_ascii_uppercase();
     if !valid_key(&issue) {
