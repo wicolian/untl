@@ -2216,7 +2216,7 @@ async fn execute_local(
                 &pre.meta.as_functions(),
                 &action_tx,
                 &input_tx,
-                &crate::actions::Caller::legacy(true),
+                &crate::actions::Caller { role: "owner", email: None },
                 &extras,
                 now,
             )?
