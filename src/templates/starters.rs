@@ -100,6 +100,27 @@ async fn open(
     .await
 }
 
+/// Creates a draft project from a starter for a Slack `/untl` request. The
+/// same starter files Studio opens, saved as a project the member edits there.
+pub(crate) fn draft_project(
+    conn: &rusqlite::Connection,
+    user: i64,
+    id: &str,
+    now: i64,
+) -> Outcome<(String, String)> {
+    let (title, file) = build(id, None)?;
+    let (project, _) = projects::new_project(
+        conn,
+        user,
+        &title,
+        &file,
+        "Drafted from Slack",
+        AUTHOR,
+        now,
+    )?;
+    Ok((project, title))
+}
+
 /// The title and app file for a starter, checked by the app file parser.
 fn build(id: &str, object: Option<&Picked>) -> Outcome<(String, String)> {
     let (title, file) = match id {

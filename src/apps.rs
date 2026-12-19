@@ -789,9 +789,13 @@ pub async fn status(db: &Database, user: i64, id: String, close: bool) -> Outcom
 }
 async fn open(State(db): State<Database>, Path(key): Path<String>) -> Reply {
     if let Some(reply) = crate::cloud::proxy(&db, &key, "", None).await? {
+        crate::slack_front::on_guest_open(&db, &key).await;
         return Ok(Json(reply));
     }
-    db.transact(move |conn, _| read(conn, None, &key)).await
+    let lookup = key.clone();
+    let reply = db.transact(move |conn, _| read(conn, None, &lookup)).await?;
+    crate::slack_front::on_guest_open(&db, &key).await;
+    Ok(reply)
 }
 async fn action(
     State(db): State<Database>,
