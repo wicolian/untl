@@ -1069,9 +1069,11 @@ async fn site_fn(
         let site = here(conn, &h)?;
         let (_, email) = signed_in(conn, &h, &site, now)?;
         live_access(conn, &site.app, now)?;
-        Ok(Json(crate::tables::person_call(conn, &site.app, &email, &name, &body, now)?))
+        // A refused or failed action still commits its audit entry.
+        Ok(crate::tables::person_call(conn, &site.app, &email, &name, &body, now))
     })
-    .await
+    .await?
+    .map(Json)
 }
 
 async fn me(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
@@ -2112,6 +2114,58 @@ mod tests {
         assert_eq!(mine["rows"].as_array().unwrap().len(), 2);
     }
 
+
+    #[tokio::test]
+    async fn a_signed_in_person_is_refused_an_owner_only_action_and_the_refusal_is_logged() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let host = "deals.example.test";
+        connect(&f, &owner, &a, host, json!({"mode":"open"})).await;
+        let tables = crate::tables::parse_tables(Some(&json!({
+            "deals": {"columns": {"name": {"type": "text"}, "risk": {"type": "yesno"}}}
+        })))
+        .unwrap();
+        let functions = crate::tables::parse_functions(Some(&json!({
+            "add": {"label": "Add deal", "who": "anyone", "writes": ["deals"],
+                "code": "function (input, db) { return db.insert('deals', {name: input.name}); }"},
+            "mark": {"label": "Mark churn risk", "who": ["owner"], "writes": ["deals"],
+                "code": "function (input, db) { return db.update('deals', input.id, {risk: true}); }"},
+            "who": {"code": "function (input, db, ctx) { return ctx.user; }"}
+        })))
+        .unwrap();
+        let snapshot = json!({"tables": tables, "functions": functions}).to_string();
+        let id = a.clone();
+        f.db.transact(move |conn, _| {
+            conn.execute("UPDATE custom_apps SET snapshot=?1 WHERE id=?2", params![snapshot, id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let rule = json!({"rule": {"kind": "all", "confirm": true}});
+        let (code, out, _) = call(&f, "studio.local.test", "POST", &format!("/api/apps/{a}/rows"), &owner, Some(rule)).await;
+        assert_eq!(code, 200, "{out}");
+        let ana = sign_in(&f, host, &a, "ana@acme.test").await;
+        let (code, added, _) = call(&f, host, "POST", "/api/site/fn/add", &ana, Some(json!({"input": {"name": "Acme"}}))).await;
+        assert_eq!(code, 200, "{added}");
+        let row = added["output"]["id"].as_str().unwrap().to_owned();
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/mark", &ana, Some(json!({"input": {"id": row}}))).await;
+        assert_eq!(code, 403, "{out}");
+        let (_, seen, _) = call(&f, host, "GET", "/api/site/tables/deals", &ana, None).await;
+        assert_eq!(seen["rows"][0]["risk"], Value::Null);
+        // ctx.user is the session's person, whatever the input says.
+        let (_, who, _) = call(&f, host, "POST", "/api/site/fn/who", &ana,
+            Some(json!({"input": {"user": {"email": "boss@acme.test", "role": "owner"}}}))).await;
+        assert_eq!(who["output"], json!({"email": "ana@acme.test", "role": "user"}));
+        // The person cannot read the log; the owner sees both calls with Ana's email.
+        let (code, _, _) = call(&f, host, "GET", &format!("/api/apps/{a}/activity"), &ana, None).await;
+        assert_ne!(code, 200);
+        let (code, log, _) = call(&f, "studio.local.test", "GET", &format!("/api/apps/{a}/activity"), &owner, None).await;
+        assert_eq!(code, 200, "{log}");
+        let entries: Vec<(&str, &str, bool)> = log["entries"].as_array().unwrap().iter()
+            .map(|e| (e["action"].as_str().unwrap(), e["caller"].as_str().unwrap(), e["ok"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(entries, vec![("who", "ana@acme.test", true), ("mark", "ana@acme.test", false), ("add", "ana@acme.test", true)]);
+    }
 
     #[tokio::test]
     async fn publishing_everyone_all_customer_rows_needs_a_confirm() {
