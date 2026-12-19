@@ -37,7 +37,9 @@ pub enum Route {
 pub struct Breaker {
     failures: u32,
     opened: Option<Instant>,
-    probing: bool,
+    /// When the current probe started; a probe older than `OPEN_FOR` whose
+    /// caller never reported back (a dropped request) no longer blocks.
+    probing: Option<Instant>,
     /// Why the breaker last opened, for the Studio status line.
     reason: String,
 }
@@ -47,9 +49,9 @@ impl Breaker {
         match self.opened {
             None => Route::Nexus,
             Some(at) if now.saturating_duration_since(at) < OPEN_FOR => Route::Skip,
-            Some(_) if self.probing => Route::Skip,
+            Some(_) if self.probing.is_some_and(|p| now.saturating_duration_since(p) < OPEN_FOR) => Route::Skip,
             Some(_) => {
-                self.probing = true;
+                self.probing = Some(now);
                 Route::Probe
             }
         }
@@ -63,9 +65,9 @@ impl Breaker {
     /// Nexus failed in a way another provider can help with.
     pub fn fail(&mut self, now: Instant, reason: &str) {
         self.failures = self.failures.saturating_add(1);
-        if self.probing || self.failures >= THRESHOLD {
+        if self.probing.is_some() || self.failures >= THRESHOLD {
             self.opened = Some(now);
-            self.probing = false;
+            self.probing = None;
             self.reason = reason.to_owned();
         }
     }
@@ -73,7 +75,7 @@ impl Breaker {
     /// A probe that ended without a Nexus answer or failure (a refused request,
     /// a cancel) frees the probe slot so the next call can try.
     pub fn release(&mut self) {
-        self.probing = false;
+        self.probing = None;
     }
 
     #[cfg(test)]
@@ -176,5 +178,18 @@ mod tests {
         b.ok();
         assert_eq!(b.route(after), Route::Nexus);
         assert_eq!(b.status(after)["state"], "closed");
+    }
+
+    #[test]
+    fn a_probe_whose_caller_never_reports_back_expires_and_a_new_probe_can_run() {
+        let mut b = Breaker::default();
+        let t = Instant::now();
+        for _ in 0..THRESHOLD {
+            b.fail(t, "Nexus timeout");
+        }
+        let later = t + OPEN_FOR;
+        assert_eq!(b.route(later), Route::Probe);
+        // The request that held the probe was dropped: no ok, fail or release.
+        assert_eq!(b.route(later + OPEN_FOR), Route::Probe);
     }
 }

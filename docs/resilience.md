@@ -84,3 +84,4 @@ flowchart LR
 - On the single-call paths in `src/engine.rs` (one-page builder, assistant,
   steps, checks), the receipt shows the backup model's name, but not the reason.
   The project builder shows both.
+- **Spend counting.** The spend ceiling counts one AI build per request, even when the request used a retry and the backup model. A Nexus attempt that was cut off may still be billed by the provider, so real spend in an outage can be up to about twice the counted amount.

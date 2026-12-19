@@ -412,6 +412,22 @@ const billingStore = {
       item.pilotStartedAt = { N: String(fields.pilotStartedAt) };
     await db.send(new PutItemCommand({ TableName, Item: item }));
   },
+  async startPilot(scope, now) {
+    try {
+      await db.send(
+        new UpdateItemCommand({
+          TableName,
+          Key: key(billing.billingId(scope)),
+          UpdateExpression: "SET pilotStartedAt = :now, plan = if_not_exists(plan, :free), #s = :scope",
+          ConditionExpression: "attribute_not_exists(pilotStartedAt) AND (attribute_not_exists(plan) OR plan = :free)",
+          ExpressionAttributeNames: { "#s": "scope" },
+          ExpressionAttributeValues: { ":now": { N: String(now) }, ":free": { S: "free" }, ":scope": { S: scope } },
+        }),
+      );
+    } catch (e) {
+      if (e.name !== "ConditionalCheckFailedException") throw e;
+    }
+  },
   async getUsage(scope, month) {
     return billing.decodeUsage(await get(billing.usageId(scope, month)));
   },

@@ -82,6 +82,10 @@ async function fakeStripe(t, options = {}) {
       );
       return;
     }
+    if (req.method === "GET" && req.url === "/v1/subscriptions/sub_test_fake") {
+      res.end(JSON.stringify({ id: "sub_test_fake", status: options.subscriptionStatus || "active" }));
+      return;
+    }
     res.end(JSON.stringify({}));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -307,6 +311,21 @@ test("confirm applies a completed test session only to its own workspace", async
     env: envFor(unpaid.api),
   });
   assert.equal(unpaidResult.status, 409);
+});
+
+test("confirm refuses a completed session whose subscription was cancelled", async (t) => {
+  const { api } = await fakeStripe(t, { scope: "account:alpha", plan: "team", subscriptionStatus: "canceled" });
+  const store = memoryStore();
+  const replay = await billing.route({
+    method: "POST",
+    route: "/api/billing/confirm",
+    body: { sessionId: "cs_test_fake1" },
+    scope: "account:alpha",
+    store,
+    env: envFor(api),
+  });
+  assert.equal(replay.status, 409);
+  assert.equal(await store.getBilling("account:alpha"), undefined);
 });
 
 test("account-wide daily spend ceiling stops AI builds across every workspace", async () => {

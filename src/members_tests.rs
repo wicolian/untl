@@ -272,3 +272,15 @@ async fn a_member_signs_in_to_the_workspace_they_joined_and_an_owner_to_their_ow
     let (_, list) = call(&fx.app, &owner, "/api/members", Value::Null).await;
     assert_eq!(list["role"], "owner");
 }
+
+#[test]
+fn a_viewer_cannot_run_the_session_previews_that_make_paid_model_calls() {
+    use axum::http::Method;
+    use crate::members::{Role, permitted};
+    for path in ["/api/assist/preview", "/api/steps/preview"] {
+        assert!(!permitted(Role::Viewer, &Method::POST, path), "{path}");
+        assert!(permitted(Role::Builder, &Method::POST, path), "{path}");
+    }
+    // Token routes under the same prefixes stay open to the token holder.
+    assert!(permitted(Role::Viewer, &Method::POST, "/api/assist/abc/run"));
+}

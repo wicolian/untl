@@ -229,6 +229,9 @@ const READ_OWNER_ONLY: &[&str] = &[
 /// listed here is owner-only (members, billing, domains, shared-object
 /// grants, access tokens, retention, Slack pairing, app delete).
 const BUILDER_WRITES: &[&str] = &[
+    "/api/assist/preview",
+    "/api/steps/preview",
+    "/api/connected",
     "/api/apps",
     "/api/builds",
     "/api/runs",
@@ -256,6 +259,9 @@ const BUILDER_WRITES: &[&str] = &[
     "/api/agent-drafts/",
     "/api/referral/start",
 ];
+
+/// Session routes under the token prefixes `/api/assist/` and `/api/steps/`.
+const SESSION_PREVIEWS: &[&str] = &["/api/assist/preview", "/api/steps/preview"];
 
 /// Owner-only paths inside builder areas.
 fn builder_denied(path: &str) -> bool {
@@ -300,7 +306,10 @@ pub fn permitted(role: Role, method: &Method, path: &str) -> bool {
     if path == "/api/members/remove" {
         return method == Method::POST;
     }
-    if ANY_ROLE.iter().any(|p| exact(p, path)) {
+    // These two sit under token-route prefixes but run on the session and
+    // make paid model calls, so they follow the builder rule.
+    let session_preview = SESSION_PREVIEWS.contains(&path);
+    if !session_preview && ANY_ROLE.iter().any(|p| exact(p, path)) {
         return true;
     }
     let read = method == Method::GET || method == Method::HEAD;

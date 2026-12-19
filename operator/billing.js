@@ -295,6 +295,21 @@ async function route({ method, route, body, scope, store, env = process.env, fet
     ) {
       return reply(409, { error: "This test checkout is not complete for this workspace." });
     }
+    // A completed session stays "complete" after the subscription ends, so
+    // the subscription itself must still be live.
+    if (typeof session.subscription !== "string") {
+      return reply(409, { error: "This test checkout has no subscription." });
+    }
+    const sub = await stripeCall(
+      fetchImpl,
+      env,
+      "GET",
+      "/v1/subscriptions/" + encodeURIComponent(session.subscription),
+    );
+    if (sub.error) return reply(sub.error[0], { error: sub.error[1] });
+    if (!["active", "trialing"].includes(sub.json?.status)) {
+      return reply(409, { error: "This subscription is no longer active. Start a new checkout." });
+    }
     const current = await store.getBilling(scope);
     await store.putBilling(scope, {
       plan: planName,
@@ -360,7 +375,9 @@ async function reserve({ scope, store, env = process.env, now = Date.now(), buil
   });
   if (outcome === "ok") {
     if (planOf(billing) === "free" && !billing?.pilotStartedAt) {
-      await store.putBilling(scope, { ...billing, plan: "free", pilotStartedAt: now });
+      // Conditional write: a checkout that lands in between keeps its plan.
+      if (store.startPilot) await store.startPilot(scope, now);
+      else await store.putBilling(scope, { ...billing, plan: "free", pilotStartedAt: now });
     }
     return null;
   }

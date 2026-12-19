@@ -104,7 +104,7 @@ function tags(raw) {
 // Add the brand to a served page, before `</head>`.
 function inject(html, raw) {
   const extra = tags(raw);
-  return extra && html.includes('</head>') ? html.replace('</head>', extra + '</head>') : html;
+  return extra && html.includes('</head>') ? html.replace('</head>', () => extra + '</head>') : html;
 }
 
 // The sign-in email's display name: the brand name with anything that could
