@@ -6,7 +6,9 @@ import {
   type RefObject,
 } from "react";
 import {
+  Activity,
   ArrowLeft,
+  Flag,
   Code2,
   ExternalLink,
   Eye,
@@ -23,16 +25,25 @@ import {
 import "./editor.css";
 import "./contract.css";
 
-export type ViewTab = "preview" | "records" | "code" | "history";
+export type ViewTab = "preview" | "records" | "code" | "history" | "activity" | "outcome";
 export type Device = "desktop" | "phone";
 export type StateTone = "draft" | "live" | "closed" | "busy";
 
-const tabIcons = { preview: Eye, records: Rows3, code: Code2, history: History };
+const tabIcons = {
+  preview: Eye,
+  records: Rows3,
+  code: Code2,
+  history: History,
+  activity: Activity,
+  outcome: Flag,
+};
 const tabNames = {
   preview: "Preview",
   records: "Records",
   code: "Code",
   history: "History",
+  activity: "Activity",
+  outcome: "Outcome",
 };
 
 // The full-window editor used for a new draft and for a running app: one top

@@ -1,0 +1,153 @@
+import { useState } from "react";
+import { ArrowRight, Check } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { optional } from "../optional";
+import { UntilLine } from "../UntilLine";
+import type { AppRun } from "../v2types";
+import "./close.css";
+
+// The page an ended app opens on: what came of it, what stays on the map, and
+// the next move (push it to the CRM, run it again, keep it as a template, or
+// promote it to a spec). The end of the flow should read as a result.
+
+type Step = "crm" | "template" | "spec";
+type StepState = { state: "idle" | "busy" | "done" | "missing" | "error"; text?: string };
+
+const STEPS: Record<Step, { label: string; path: string; done: string; missing: string }> = {
+  crm: {
+    label: "Push the result to the CRM",
+    path: "crm/push",
+    done: "Pushed to the deal.",
+    missing: "Connect HubSpot or Salesforce to push results to the deal.",
+  },
+  template: {
+    label: "Save as a template",
+    path: "template",
+    done: "Saved. It is in Templates for the next deal.",
+    missing: "Saving as a template is not on this server yet. Use Reuse as a new app.",
+  },
+  spec: {
+    label: "Promote to a spec",
+    path: "promote",
+    done: "Promoted. Your engineers get a spec with the tables and actions.",
+    missing: "Promoting to a spec is not on this server yet.",
+  },
+};
+
+export function ClosePage({
+  app,
+  tables,
+  again,
+  reuse,
+  onRecords,
+}: {
+  app: AppRun;
+  tables: { name: string; rows: Record<string, unknown>[] }[];
+  again?: (app: AppRun) => void;
+  reuse?: (app: AppRun) => void;
+  onRecords: () => void;
+}) {
+  const [steps, setSteps] = useState<Record<Step, StepState>>({
+    crm: { state: "idle" },
+    template: { state: "idle" },
+    spec: { state: "idle" },
+  });
+  const rows = tables.reduce((n, t) => n + t.rows.length, 0);
+  const days = Math.max(1, Math.round(((app.closedAt ?? Date.now()) - app.createdAt) / 86_400_000));
+  async function run(step: Step) {
+    setSteps((s) => ({ ...s, [step]: { state: "busy" } }));
+    const r = await optional(`/api/apps/${encodeURIComponent(app.id)}/${STEPS[step].path}`, {});
+    setSteps((s) => ({
+      ...s,
+      [step]:
+        r.state === "ok"
+          ? { state: "done", text: STEPS[step].done }
+          : r.state === "missing"
+            ? { state: "missing", text: STEPS[step].missing }
+            : { state: "error", text: r.message },
+    }));
+  }
+  return (
+    <div className="close-page">
+      <header className="close-head">
+        <p className="close-kicker">Ended</p>
+        <h2>{app.title}</h2>
+        <UntilLine size="wide" createdAt={app.createdAt} deadline={app.deadline} closedAt={app.closedAt} />
+      </header>
+      <dl className="close-facts">
+        <div>
+          <dt>Ran for</dt>
+          <dd>
+            {days} {days === 1 ? "day" : "days"}
+          </dd>
+        </div>
+        <div>
+          <dt>Records saved</dt>
+          <dd>{rows.toLocaleString()}</dd>
+        </div>
+        <div>
+          <dt>Tables kept</dt>
+          <dd>{tables.length}</dd>
+        </div>
+      </dl>
+      <section className="close-sec">
+        <h3>Kept on your map</h3>
+        {tables.length ? (
+          <ul className="close-kept">
+            {tables.map((t) => (
+              <li key={t.name}>
+                <span>{t.name}</span>
+                <span className="num">{t.rows.length.toLocaleString()}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="close-quiet">No records were saved.</p>
+        )}
+        <p className="close-quiet">
+          The link no longer opens. The records stay here and on the map
+          {app.retentionDays ? ` until Untl deletes them, ${app.retentionDays} days after the end` : ""}.
+        </p>
+        <button className="u-link" onClick={onRecords}>
+          See the records <ArrowRight size={13} />
+        </button>
+      </section>
+      <section className="close-sec">
+        <h3>Next</h3>
+        <div className="close-next">
+          {again && (
+            <Button type="button" onClick={() => again(app)}>
+              Run it again
+            </Button>
+          )}
+          {(Object.keys(STEPS) as Step[]).map((k) => {
+            const st = steps[k];
+            return (
+              <div className="close-step" key={k}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={st.state === "busy" || st.state === "done" || st.state === "missing"}
+                  onClick={() => void run(k)}
+                >
+                  {st.state === "done" && <Check size={14} />}
+                  {st.state === "busy" ? "Working…" : STEPS[k].label}
+                </Button>
+                {st.text && (
+                  <span className={"close-step-note is-" + st.state} role="status">
+                    {st.text}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+          {reuse && (
+            <button className="u-link" onClick={() => reuse(app)}>
+              Reuse as a new app
+            </button>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

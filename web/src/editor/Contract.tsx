@@ -12,7 +12,7 @@ import "./contract.css";
 // buyer's security reviewer reads, so every line is a fact from the server.
 
 type MapApp = BusinessMapData["apps"][number];
-type RowRule = { sentence?: string; rule?: string | null };
+type RowRule = { sentence?: string; rule?: unknown; everyoneWithLink?: boolean };
 
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 const list = (xs: string[]) =>
@@ -38,7 +38,7 @@ export function Contract({
     api<BusinessMapData>("/api/map")
       .then((m) => alive && setEntry(m.apps.find((a) => a.appId === app.id) ?? null))
       .catch(() => alive && setEntry(null));
-    void optional<RowRule>(`/api/apps/${encodeURIComponent(app.id)}/rule`).then((r) => {
+    void optional<RowRule>(`/api/apps/${encodeURIComponent(app.id)}/rows`).then((r) => {
       if (!alive) return;
       setRule(r.state === "ok" ? r.data : r.state === "missing" ? "missing" : null);
     });
@@ -75,13 +75,15 @@ export function Contract({
         });
     for (const f of entry.feeds) reads.push(`${f.label || f.name} from ${f.source}`);
   }
-  const ruleText =
-    rule && rule !== "missing" && (rule.sentence || rule.rule)
-      ? (rule.sentence ?? rule.rule)!
-      : app.accessPlan
-        ? "Each person sees only the rows assigned to them."
-        : "Everyone who opens it sees all rows.";
-  const allRows = !(rule && rule !== "missing" && (rule.sentence || rule.rule)) && !app.accessPlan;
+  const served = rule && rule !== "missing" && rule.sentence ? rule : null;
+  const ruleText = served
+    ? served.sentence!
+    : app.accessPlan
+      ? "Each person sees only the rows assigned to them."
+      : "Everyone who opens it sees all rows.";
+  const allRows = served
+    ? !!served.everyoneWithLink || (served.rule as { kind?: string } | null)?.kind === "all"
+    : !app.accessPlan;
   return (
     <div className="ct" aria-label="What this app may do">
       <header className="ct-head">
@@ -101,7 +103,7 @@ export function Contract({
         ) : (
           <p>No data from your map. Only what people type into it.</p>
         )}
-        {waiting.map((u) => (
+        {!finished && waiting.map((u) => (
           <a key={u.object} className="u-link" href={"#map/" + u.object}>
             Allow {u.object.replace(/^map\//, "")} on the map
           </a>
@@ -132,10 +134,10 @@ export function Contract({
       </section>
       <section className="ct-sec">
         <h3>Who signs in</h3>
-        <p>{whoUses(app)}</p>
+        <p>{finished ? "No one. The link no longer opens." : whoUses(app)}</p>
         {app.customDomain && app.site && <p className="ct-quiet">On {app.site.host}</p>}
         {app.embedOrigin && <p className="ct-quiet">Embedded on {app.embedOrigin}</p>}
-        <p className={allRows ? "ct-warn" : ""}>{ruleText}</p>
+        {!finished && <p className={allRows ? "ct-warn" : ""}>{ruleText}</p>}
         {onAccess && !finished && (
           <button className="u-link" onClick={onAccess}>
             Change access

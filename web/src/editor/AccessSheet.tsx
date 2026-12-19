@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { Check, Copy, ExternalLink, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,6 @@ import { api } from "../api";
 import { copyText } from "../clipboard";
 import { optional } from "../optional";
 import { UntilLine } from "../UntilLine";
-import { resultTables } from "../projection";
 import { parseLocalInput } from "../time";
 import { track } from "../analytics";
 import type { SitePlan } from "../CustomDomain";
@@ -21,10 +20,17 @@ import "./access.css";
 // before anything changes. It replaces the share popover.
 
 type Who = "link" | "domain" | "people" | "deal";
-type Match = "email" | "domain" | "company" | "assigned";
+type Match = "email" | "domain" | "company" | "list";
+// The row rule as y27/rows stores it (GET and POST /api/apps/{id}/rows).
 type Rule =
-  | { all: true; sentence?: string }
-  | { all?: false; field: string; match: Match; sentence?: string };
+  | { kind: "all" }
+  | { kind: "match"; field: string; by: Match; assign?: Record<string, string[]> };
+type RowsReply = {
+  rule: Rule | null;
+  sentence: string;
+  everyoneWithLink?: boolean;
+  check?: { blocked?: boolean; message?: string | null };
+};
 type Deal = { id: string; name: string; stage?: string; company?: string };
 type Contact = { email: string; name?: string };
 type Impact = {
@@ -37,17 +43,26 @@ type Impact = {
 };
 
 const MATCH_WORDS: Record<Match, string> = {
-  email: "email",
-  domain: "email domain",
-  company: "company on their CRM contact",
-  assigned: "list I assign",
+  email: "their email",
+  domain: "their email domain",
+  company: "their company from the CRM contact",
+  list: "a list you assign",
 };
 
 export function ruleSentence(r: Rule | null): string {
   if (!r) return "Only you see the rows.";
-  if (r.sentence) return r.sentence;
-  if (r.all) return "Everyone sees all rows.";
-  return `Each person sees rows where ${r.field} matches their ${MATCH_WORDS[r.match]}.`;
+  if (r.kind === "all") return "Everyone sees all rows.";
+  return `Each person sees rows where ${r.field} matches ${MATCH_WORDS[r.by]}.`;
+}
+
+// Text fields of the app's declared tables: the fields a row rule may match on.
+export function textFields(tables: Record<string, unknown> | undefined): string[] {
+  const out = new Set<string>();
+  for (const t of Object.values(tables ?? {})) {
+    const cols = (t as { columns?: Record<string, { type?: string }> })?.columns ?? {};
+    for (const [name, col] of Object.entries(cols)) if ((col?.type ?? "text") === "text") out.add(name);
+  }
+  return [...out];
 }
 
 function whoFrom(app: AppRun): Who {
@@ -74,6 +89,7 @@ export function AccessSheet({
   assigned,
   reload,
   onCloseApp,
+  loadFields,
 }: {
   app: AppRun;
   open: boolean;
@@ -89,6 +105,8 @@ export function AccessSheet({
   assigned?: ReactNode;
   reload: () => Promise<void>;
   onCloseApp?: () => void;
+  // The text fields a row rule may match on, read from the app file.
+  loadFields?: () => Promise<string[]>;
 }) {
   const copyButton = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(!!autoCopied);
@@ -174,7 +192,7 @@ export function AccessSheet({
             </section>
             <section className="as-sec">
               <h3>Rows</h3>
-              <RowRule app={app} />
+              <RowRule app={app} loadFields={loadFields} />
             </section>
             <section className="as-sec">
               <h3>View as</h3>
@@ -442,32 +460,25 @@ function WhoPicker({ app, reload }: { app: AppRun; reload: () => Promise<void> }
   );
 }
 
-function fieldsOf(app: AppRun): string[] {
-  const seen = new Set<string>();
-  for (const t of resultTables(app.state)) for (const r of t.rows.slice(0, 20)) Object.keys(r).forEach((k) => seen.add(k));
-  return [...seen].filter((k) => !k.startsWith("_")).slice(0, 40);
-}
-
-function RowRule({ app }: { app: AppRun }) {
-  const path = `/api/apps/${encodeURIComponent(app.id)}/rule`;
+function RowRule({ app, loadFields }: { app: AppRun; loadFields?: () => Promise<string[]> }) {
+  const path = `/api/apps/${encodeURIComponent(app.id)}/rows`;
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
-  const [rule, setRule] = useState<Rule | null>(null);
+  const [reply, setReply] = useState<RowsReply | null>(null);
   const [editing, setEditing] = useState(false);
-  const fields = useMemo(() => fieldsOf(app), [app]);
-  const [field, setField] = useState(fields.find((f) => /email|owner|company|account|domain/i.test(f)) ?? fields[0] ?? "");
+  const [fields, setFields] = useState<string[] | null>(null);
+  const [field, setField] = useState("");
   const [match, setMatch] = useState<Match>("email");
+  const [assign, setAssign] = useState("");
   const [all, setAll] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     let alive = true;
-    void optional<{ rule: Rule | null } | Rule | null>(path).then((r) => {
+    void optional<RowsReply>(path).then((r) => {
       if (!alive) return;
       if (r.state === "ok") {
-        const value =
-          r.data && typeof r.data === "object" && "rule" in r.data ? (r.data.rule ?? null) : (r.data as Rule | null);
-        setRule(value);
+        setReply(r.data);
         setState("ok");
       } else setState(r.state === "missing" ? "missing" : "error");
     });
@@ -475,6 +486,21 @@ function RowRule({ app }: { app: AppRun }) {
       alive = false;
     };
   }, [path]);
+  useEffect(() => {
+    if (!editing || fields !== null) return;
+    let alive = true;
+    (loadFields?.() ?? Promise.resolve([]))
+      .catch(() => [] as string[])
+      .then((list) => {
+        if (!alive) return;
+        setFields(list);
+        const current = reply?.rule?.kind === "match" ? reply.rule.field : "";
+        setField(current || list.find((f) => /email|owner|company|account|domain/i.test(f)) || list[0] || "");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [editing, fields, loadFields, reply]);
   if (state === "loading") return <p className="as-note">Reading the row rule…</p>;
   if (state === "missing")
     return (
@@ -484,47 +510,83 @@ function RowRule({ app }: { app: AppRun }) {
           : "Everyone who opens it sees all rows. A rule per person is not on this server yet."}
       </p>
     );
-  if (state === "error") return <p className="as-error">Could not read the row rule. Reload to try again.</p>;
-  async function save() {
-    if (all && !confirmAll) {
-      setError("Tick the box to confirm everyone sees every row.");
-      return;
+  if (state === "error" || !reply)
+    return <p className="as-error">Could not read the row rule. Reload to try again.</p>;
+  function parseAssign(): Record<string, string[]> | string {
+    const out: Record<string, string[]> = {};
+    for (const line of assign.split("\n")) {
+      if (!line.trim()) continue;
+      const [email, rest = ""] = line.split(/:(.*)/s);
+      const values = rest.split(",").map((v) => v.trim()).filter(Boolean);
+      if (!email.includes("@") || !values.length)
+        return "Write one person per line: email, a colon, then their values.";
+      out[email.trim().toLowerCase()] = values;
     }
+    return Object.keys(out).length ? out : "Assign values to at least one email.";
+  }
+  async function save(rule: unknown) {
     setBusy(true);
     setError("");
     try {
-      const body = all ? { all: true } : { field, match };
-      const r = await api<{ rule: Rule | null } | Rule>(path, body);
-      setRule(r && typeof r === "object" && "rule" in r ? (r.rule ?? null) : (r as Rule));
+      const next = await api<RowsReply>(path, { rule });
+      setReply(next);
       setEditing(false);
+      setConfirmAll(false);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
+  function submit() {
+    if (all) {
+      if (!confirmAll) return setError("Tick the box to confirm everyone sees every row.");
+      return void save({ kind: "all", confirm: true });
+    }
+    if (!field) return setError("Choose the field that holds each person's value.");
+    if (match === "list") {
+      const parsed = parseAssign();
+      if (typeof parsed === "string") return setError(parsed);
+      return void save({ kind: "match", field, by: "list", assign: parsed });
+    }
+    void save({ kind: "match", field, by: match });
+  }
+  const linkAll = reply.everyoneWithLink;
   return (
     <div className="as-rule">
       {!editing ? (
         <>
-          <p className={"as-sentence" + (rule?.all ? " is-all" : "")}>{ruleSentence(rule)}</p>
-          <button type="button" className="u-link" onClick={() => setEditing(true)}>
-            Change the rule
-          </button>
+          <p className={"as-sentence" + (reply.rule?.kind === "all" || linkAll ? " is-all" : "")}>
+            {reply.sentence || ruleSentence(reply.rule)}
+          </p>
+          {reply.check?.blocked && reply.check.message && (
+            <p className="as-note as-hold">{reply.check.message}</p>
+          )}
+          <span className="as-actions">
+            <button type="button" className="u-link" onClick={() => setEditing(true)}>
+              {reply.rule ? "Change the rule" : "Set a rule"}
+            </button>
+            {reply.rule && (
+              <button type="button" className="u-link" disabled={busy} onClick={() => void save(null)}>
+                Clear it
+              </button>
+            )}
+          </span>
         </>
       ) : (
         <>
           <p className="as-sentence as-builder">
             Each person sees rows where{" "}
-            <select aria-label="Field" value={field} disabled={all} onChange={(e) => setField(e.target.value)}>
-              {fields.length === 0 && <option value="">no fields yet</option>}
-              {fields.map((f) => (
+            <select aria-label="Field" value={field} disabled={all || !fields} onChange={(e) => setField(e.target.value)}>
+              {fields === null && <option value="">reading fields</option>}
+              {fields?.length === 0 && <option value="">no text fields</option>}
+              {fields?.map((f) => (
                 <option key={f} value={f}>
                   {f}
                 </option>
               ))}
             </select>{" "}
-            matches their{" "}
+            matches{" "}
             <select aria-label="Matches" value={match} disabled={all} onChange={(e) => setMatch(e.target.value as Match)}>
               {(Object.keys(MATCH_WORDS) as Match[]).map((m) => (
                 <option key={m} value={m}>
@@ -534,6 +596,18 @@ function RowRule({ app }: { app: AppRun }) {
             </select>
             .
           </p>
+          {match === "list" && !all && (
+            <label className="as-field">
+              <span>One person per line: email, a colon, then their values</span>
+              <textarea
+                className="as-textarea"
+                rows={3}
+                value={assign}
+                placeholder={"dana@acme.com: Acme, Acme EU\nlee@globex.com: Globex"}
+                onChange={(e) => setAssign(e.target.value)}
+              />
+            </label>
+          )}
           <label className="as-check">
             <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
             Everyone sees all rows instead
@@ -545,7 +619,7 @@ function RowRule({ app }: { app: AppRun }) {
             </label>
           )}
           <div className="as-actions">
-            <Button type="button" size="sm" disabled={busy || (!all && !field)} onClick={() => void save()}>
+            <Button type="button" size="sm" disabled={busy} onClick={submit}>
               {busy ? "Saving…" : "Save the rule"}
             </Button>
             <button type="button" className="u-link" onClick={() => setEditing(false)}>
@@ -566,7 +640,12 @@ function RowRule({ app }: { app: AppRun }) {
 function ViewAs({ app }: { app: AppRun }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<"idle" | "busy" | "missing">("idle");
-  const [result, setResult] = useState<{ email: string; rows: Record<string, unknown>[] } | null>(null);
+  const [result, setResult] = useState<{
+    email: string;
+    rows: Record<string, unknown>[];
+    sentence?: string;
+    by?: string;
+  } | null>(null);
   const [error, setError] = useState("");
   async function run() {
     const who = email.trim().toLowerCase();
@@ -576,15 +655,25 @@ function ViewAs({ app }: { app: AppRun }) {
     }
     setState("busy");
     setError("");
-    const r = await optional<{ rows?: Record<string, unknown>[]; tables?: { rows: Record<string, unknown>[] }[] }>(
+    const r = await optional<{
+      sentence?: string;
+      rows?: Record<string, unknown>[];
+      tables?: Record<string, { rows: Record<string, unknown>[]; error?: string }>;
+    }>(
       `/api/apps/${encodeURIComponent(app.id)}/view-as`,
       { email: who },
     );
     if (r.state === "missing") return setState("missing");
     setState("idle");
     if (r.state === "error") return setError(r.message);
-    const rows = r.data.rows ?? (r.data.tables ?? []).flatMap((t) => t.rows);
-    setResult({ email: who, rows });
+    const tables = Object.entries(r.data.tables ?? {});
+    const rows = r.data.rows ?? tables.flatMap(([, t]) => t.rows);
+    setResult({
+      email: who,
+      rows,
+      sentence: r.data.sentence,
+      by: tables.map(([name, t]) => `${name} ${t.rows.length}`).join(", "),
+    });
   }
   if (state === "missing")
     return (
@@ -622,8 +711,10 @@ function ViewAs({ app }: { app: AppRun }) {
         <div className="as-viewas-out" role="status">
           <p>
             <strong>{result.email}</strong> sees {result.rows.length.toLocaleString()}{" "}
-            {result.rows.length === 1 ? "row" : "rows"}.
+            {result.rows.length === 1 ? "row" : "rows"}
+            {result.by ? ` (${result.by})` : ""}.
           </p>
+          {result.sentence && <p className="as-note">{result.sentence}</p>}
           {cols.length > 0 && (
             <table>
               <thead>

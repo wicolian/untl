@@ -48,7 +48,9 @@ import { HistoryView } from "./HistoryView";
 import { LiveRecords } from "./LiveRecords";
 import { Modal } from "./Modal";
 import { MoreMenu, type MenuItem } from "./MoreMenu";
-import { AccessSheet } from "./AccessSheet";
+import { AccessSheet, textFields } from "./AccessSheet";
+import { ActivityFeed } from "./Activity";
+import { ClosePage } from "./ClosePage";
 import { useSkillActions } from "./skill";
 import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
@@ -153,7 +155,7 @@ export function LiveEditor({
   const serverApp = app.serverEnabled ?? hasServer(app);
   const [published] = useState(() => takePublished(app.id));
   const [share, setShare] = useState(!!published);
-  const [tab, setTab] = useState<ViewTab>(finished ? "records" : "preview");
+  const [tab, setTab] = useState<ViewTab>(finished ? "outcome" : "preview");
   const [device, setDevice] = useState<Device>("desktop");
   const [showApp, bumpApp] = useState(0);
   const [closing, confirmClose] = useState(false);
@@ -598,9 +600,10 @@ export function LiveEditor({
       ? ownerRecords.records.length
       : tables.reduce((n, t) => n + t.rows.length, 0);
   const tabs: { id: ViewTab; count?: number }[] = [
-    ...(finished ? [] : [{ id: "preview" as const }]),
+    ...(finished ? [{ id: "outcome" as const }] : [{ id: "preview" as const }]),
     ...(records !== null || finished ? [{ id: "records" as const, count: records ?? 0 }] : []),
     ...(canChange ? [{ id: "code" as const }] : []),
+    { id: "activity" as const },
     { id: "history" as const },
   ];
 
@@ -691,6 +694,7 @@ export function LiveEditor({
         domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
         assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
         reload={load}
+        loadFields={async () => textFields((await baseFile()).parts.tables)}
         onCloseApp={() => {
           setShare(false);
           confirmClose(true);
@@ -804,7 +808,18 @@ export function LiveEditor({
   );
 
   let stage: ReactNode;
-  if (tab === "records")
+  if (tab === "outcome")
+    stage = (
+      <ClosePage
+        app={app}
+        tables={tables}
+        again={again}
+        reuse={reuse}
+        onRecords={() => setTab("records")}
+      />
+    );
+  else if (tab === "activity") stage = <ActivityFeed app={app} versions={versions} />;
+  else if (tab === "records")
     stage = (
       <LiveRecords
         app={app}
@@ -1079,7 +1094,7 @@ export function LiveEditor({
                 try {
                   const closed = await api<AppRun>(path + "/close", {});
                   setApp(closed);
-                  setTab("records");
+                  setTab("outcome");
                   await refresh?.();
                 } catch (e) {
                   fail((e as Error).message);
