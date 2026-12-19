@@ -335,7 +335,7 @@ export function LiveEditor({
     if (!ask || run || !canChange) return;
     if (!nexusEnabled) {
       setChangeError(
-        "Changing a live app by chat uses Nexus Auto, which is off on this server. Open Code to edit it by hand.",
+        "Chat edits are off on this server. Open Code to change the app by hand.",
       );
       return;
     }
@@ -946,7 +946,14 @@ export function LiveEditor({
     : assigned
       ? "Apps for chosen people cannot change while live. Reuse it to make a changed copy."
       : !nexusEnabled
-        ? "Chat changes use Nexus Auto, which is off here. Use Code to edit by hand."
+        ? (
+            <>
+              Chat edits are off on this server.{" "}
+              <button type="button" className="u-link" onClick={() => setTab("code")}>
+                Edit the code
+              </button>
+            </>
+          )
         : "Guests keep the version they have until you click Update.";
 
   return (
@@ -1057,7 +1064,11 @@ export function LiveEditor({
                 busy={!!run}
                 disabled={!canChange || !nexusEnabled}
                 placeholder={
-                  canChange ? "Ask a question or request a change…" : "This app cannot change"
+                  !canChange
+                    ? "This app cannot change"
+                    : nexusEnabled
+                      ? "Ask a question or request a change…"
+                      : "Chat edits are off"
                 }
                 inputRef={input}
                 note={composerNote}

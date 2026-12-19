@@ -247,7 +247,7 @@ export function LiveRecords({
           )}
           {noKeyNote && (
             <p className="studio-note studio-summary-note">
-              Summaries use Nexus Auto, which is off on this server. The{" "}
+              Summaries are off on this server. The{" "}
               <a className="u-link" href={"#report/" + app.id}>
                 Results report
               </a>{" "}
@@ -321,8 +321,8 @@ export function LiveRecords({
             )}
             {askNoKey && (
               <p className="studio-note studio-summary-note">
-                Questions use Nexus Auto, which is off on this server. Your
-                question is still here.
+                Questions are off on this server. Your question is still
+                here.
               </p>
             )}
             {askLimit && (
