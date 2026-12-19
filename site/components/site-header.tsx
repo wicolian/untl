@@ -16,6 +16,7 @@ export function SiteHeader({ wide = false }: { wide?: boolean }) {
           <Link href="/#map" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">The map</Link>
           <Link href="/#ship" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Ship</Link>
           <Link href="/#self-host" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Self-host</Link>
+          <Link href="/pricing/" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Pricing</Link>
           <Link href="/docs/" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Docs</Link>
         </nav>
         <div className="ml-auto flex items-center gap-1.5">
@@ -43,6 +44,7 @@ export function SiteFooter() {
           <span className="text-quiet">Permanent intelligence. Temporary software.</span>
         </div>
         <nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Footer">
+          <Link href="/pricing/" className="hover:text-ink">Pricing</Link>
           <Link href="/docs/" className="hover:text-ink">Docs</Link>
           <Link href="/docs/api-reference/" className="hover:text-ink">API</Link>
           <Link href="/docs/self-host/" className="hover:text-ink">Self-host</Link>

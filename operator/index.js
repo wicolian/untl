@@ -408,21 +408,31 @@ const billingStore = {
       item.stripeCustomerId = { S: fields.stripeCustomerId };
     if (typeof fields.subscriptionId === "string")
       item.subscriptionId = { S: fields.subscriptionId };
+    if (Number.isInteger(fields.pilotStartedAt))
+      item.pilotStartedAt = { N: String(fields.pilotStartedAt) };
     await db.send(new PutItemCommand({ TableName, Item: item }));
   },
   async getUsage(scope, month) {
     return billing.decodeUsage(await get(billing.usageId(scope, month)));
   },
-  async addUsage(scope, month, { callCostCents, callLimit, spendLimitCents }) {
+  // The workspace month row and the account-wide day row move in one
+  // transaction, so a refusal by either counts nothing.
+  async addUsage(
+    scope,
+    month,
+    { callCostCents, callLimit, spendLimitCents, day, dailyLimitCents },
+  ) {
     if (callLimit <= 0) return "plan";
     if (spendLimitCents < callCostCents) return "spend";
+    const daily = typeof day === "string" && Number.isInteger(dailyLimitCents);
+    if (daily && dailyLimitCents < callCostCents) return "day";
     const id = billing.usageId(scope, month);
     const purgeAt = Math.floor(
       Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 2) / 1000,
     );
-    try {
-      await db.send(
-        new UpdateItemCommand({
+    const items = [
+      {
+        Update: {
           TableName,
           Key: key(id),
           UpdateExpression: "SET purgeAt = :ttl ADD calls :one, spendCents :cost",
@@ -435,14 +445,47 @@ const billingStore = {
             ":callLimit": { N: String(callLimit) },
             ":spendMax": { N: String(spendLimitCents - callCostCents) },
           },
-        }),
-      );
+        },
+      },
+    ];
+    if (daily) {
+      const dayEnd = Math.floor(Date.parse(day + "T00:00:00Z") / 1000) + 3 * 86400;
+      items.push({
+        Update: {
+          TableName,
+          Key: key(billing.dailyId(day)),
+          UpdateExpression: "SET purgeAt = :ttl ADD spendCents :cost",
+          ConditionExpression:
+            "attribute_not_exists(spendCents) OR spendCents <= :dayMax",
+          ExpressionAttributeValues: {
+            ":ttl": { N: String(dayEnd) },
+            ":cost": { N: String(callCostCents) },
+            ":dayMax": { N: String(dailyLimitCents - callCostCents) },
+          },
+        },
+      });
+    }
+    for (let attempt = 0; ; attempt++) {
+    try {
+      await db.send(new TransactWriteItemsCommand({ TransactItems: items }));
       return "ok";
     } catch (e) {
-      if (e.name !== "ConditionalCheckFailedException") throw e;
+      if (e.name !== "TransactionCanceledException") throw e;
+      const reasons = (e.CancellationReasons || []).map((r) => r?.Code);
+      // Many workspaces share the day row; retry a conflict a few times.
+      if (!reasons.includes("ConditionalCheckFailed")) {
+        if (attempt < 3 && reasons.includes("TransactionConflict")) {
+          await new Promise((r) => setTimeout(r, 25 * (attempt + 1) + Math.random() * 25));
+          continue;
+        }
+        throw e;
+      }
+      if (reasons[0] !== "ConditionalCheckFailed" && reasons[1] === "ConditionalCheckFailed")
+        return "day";
       const usage = await get(id);
       const spend = Number(usage?.spendCents?.N || 0) + callCostCents;
       return spend > spendLimitCents ? "spend" : "plan";
+    }
     }
   },
 };
@@ -1427,7 +1470,11 @@ async function route(event) {
       // Check the workspace plan before touching shared daily counters, so an
       // over-quota workspace cannot exhaust the ceiling for other workspaces.
       if (!demo && billing.enabled()) {
-        blocked = await billing.reserve({ scope, store: billingStore });
+        blocked = await billing.reserve({
+          scope,
+          store: billingStore,
+          build: route === "/api/builds",
+        });
       }
       if (!blocked) blocked = await reserveNexus(scope, demo, expires);
     } catch (e) {
@@ -1450,6 +1497,18 @@ async function route(event) {
         429,
         "This workspace reached its monthly spend limit. Raise the limit or wait for the next month.",
         "billing_limit_spend",
+      );
+    if (blocked === "billing_pilot")
+      return error(
+        429,
+        "Your 14-day Pilot has ended, so AI builds are paused. Templates and saved skills still work. Choose a plan in Settings to keep building.",
+        "billing_limit_pilot",
+      );
+    if (blocked === "billing_day")
+      return error(
+        429,
+        "AI builds have reached today's spend ceiling on this server. Templates and saved skills still work. Try again tomorrow.",
+        "billing_limit_day",
       );
     if (blocked === "workspace")
       return error(
@@ -1637,6 +1696,26 @@ exports.handler = async (event, context) => {
     return builds.work(event.id, context);
   if (!Object.hasOwn(event, "requestContext") && event.task === "untl.hands.v1")
     return handsTask(event, context);
+  if (
+    event?.requestContext?.http?.method === "POST" &&
+    event.rawPath === "/api/billing/webhook"
+  ) {
+    if (!billing.enabled()) return error(404, "Unknown route.");
+    const rawBody = event.isBase64Encoded
+      ? Buffer.from(event.body || "", "base64").toString()
+      : event.body || "";
+    const out = await billing.webhook({
+      rawBody,
+      signature: event.headers?.["stripe-signature"],
+      store: billingStore,
+    });
+    if (out.status >= 400) return error(out.status, out.body.error);
+    return {
+      statusCode: out.status,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(out.body),
+    };
+  }
   const tries = workspaceRetry(event) ? 3 : 1;
   for (let attempt = 0; ; attempt++) {
     try {
