@@ -168,3 +168,97 @@ export function Contract({
     </div>
   );
 }
+
+// The Contract for a draft, before it is published: the same five questions,
+// answered from what the draft holds now. Nobody outside sees a draft.
+export function DraftContract({
+  reads,
+  tables,
+  functions = [],
+  writeActions = [],
+  server,
+  steps,
+  aiLimit,
+  ends,
+  version,
+}: {
+  reads: { name: string; fields: string[] }[];
+  tables: string[];
+  functions?: { name: string; writes: string[]; ownerOnly: boolean }[];
+  writeActions?: string[];
+  server: boolean;
+  steps: { label: string; name: string }[];
+  aiLimit: number;
+  ends: number | null;
+  version: number;
+}) {
+  const now = Date.now();
+  return (
+    <div className="ct" aria-label="What this app may do">
+      <header className="ct-head">
+        <h2>Contract</h2>
+        <p>What this app will be allowed to do once you publish it.</p>
+      </header>
+      <section className="ct-sec">
+        <h3>Reads</h3>
+        {reads.length ? (
+          <ul>
+            {reads.map((r) => (
+              <li key={r.name}>
+                {cap(r.name)}: {r.fields.slice(0, 4).join(", ")}
+                {r.fields.length > 4 ? ` and ${r.fields.length - 4} more` : ""}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No data from your map. Type @ in the prompt or use Attach data to add some.</p>
+        )}
+        {tables.length > 0 && (
+          <p className="ct-quiet">
+            Keeps its own {tables.length === 1 ? "table" : "tables"}: {list(tables)}.
+          </p>
+        )}
+      </section>
+      <section className="ct-sec">
+        <h3>May do</h3>
+        <ul>
+          <li>Save answers to its own tables</li>
+          {server && <li>Run its server action when someone saves</li>}
+          {functions.map((f) => (
+            <li key={f.name}>
+              {cap(f.name.replace(/[-_]/g, " "))}
+              {f.writes.length ? `: changes ${list(f.writes)}` : ""}
+              {f.ownerOnly ? ", owner only" : ""}
+            </li>
+          ))}
+          {writeActions.filter(Boolean).map((a) => (
+            <li key={a}>
+              {a}
+              <span className="ct-tag">asks first</span>
+            </li>
+          ))}
+          {steps.map((s) => (
+            <li key={s.name}>AI step: {s.label || s.name}</li>
+          ))}
+        </ul>
+        <p className="ct-quiet">AI calls allowed: {aiLimit.toLocaleString()}</p>
+      </section>
+      <section className="ct-sec">
+        <h3>Who signs in</h3>
+        <p>Only you, until you publish. Then you choose in Access.</p>
+      </section>
+      <section className="ct-sec">
+        <h3>Ends</h3>
+        {ends ? (
+          <UntilLine size="wide" createdAt={now} deadline={ends} now={now} />
+        ) : (
+          <p>You choose the end when you publish.</p>
+        )}
+      </section>
+      <section className="ct-sec">
+        <h3>Version</h3>
+        <p>{version ? `Draft, version ${version}. Nobody else sees it.` : "Building the first version."}</p>
+      </section>
+    </div>
+  );
+}

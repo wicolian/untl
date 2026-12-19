@@ -128,6 +128,7 @@ import "./studio.css";
 import { Modal } from "./editor/Modal";
 import { EditorShell, type Device, type ViewTab } from "./editor/EditorShell";
 import { UntilLine } from "./UntilLine";
+import { DraftContract } from "./editor/Contract";
 import "./guestpage.css";
 import { Composer, Conversation, type Turn } from "./editor/Conversation";
 import { MoreMenu, type MenuItem } from "./editor/MoreMenu";
@@ -2373,6 +2374,42 @@ export function Studio({
       titleReadOnly={!draft || viewingOlder}
       state={draft ? "Draft" : "Building"}
       tone={draft ? "draft" : "busy"}
+      contract={
+        <DraftContract
+          reads={selection
+            .filter((x) => x.fields.length)
+            .map((x) => ({
+              name: context.datasets.find((d) => d.id === x.id)?.name ?? "A source",
+              fields: x.fields,
+            }))}
+          {...(() => {
+            try {
+              const parts = draft?.file ? parseAppFile(draft.file) : null;
+              return {
+                tables: Object.keys(parts?.tables ?? {}),
+                functions: Object.entries(parts?.functions ?? {}).map(([name, f]) => ({
+                  name,
+                  writes: ((f as { writes?: unknown })?.writes as string[] | undefined) ?? [],
+                  ownerOnly: (f as { owner?: unknown; ownerOnly?: unknown })?.ownerOnly === true,
+                })),
+                writeActions: (parts?.actions ?? []).map((a) =>
+                  typeof a === "string" ? a : String((a as { label?: string; tool?: string })?.label ?? (a as { tool?: string })?.tool ?? ""),
+                ),
+              };
+            } catch {
+              return { tables: [], functions: [], writeActions: [] };
+            }
+          })()}
+          server={!!draft?.server?.trim()}
+          steps={(draft?.steps ?? []).map((x) => ({ name: x.name, label: x.label }))}
+          aiLimit={chosenAiLimit}
+          ends={(() => {
+            const t = parseLocalInput(deadline);
+            return Number.isFinite(t) ? t : null;
+          })()}
+          version={draftVersions.length}
+        />
+      }
       tabs={[{ id: "preview" }, { id: "code" }, { id: "history" }]}
       tab={tab}
       onTab={(t) => {
