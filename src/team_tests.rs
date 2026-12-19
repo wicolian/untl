@@ -355,6 +355,9 @@ async fn sso_sign_in(
     sso_callback(fx, &query(&url, "state"), Some(&browser)).await
 }
 
+/// Builds the ID token the fake provider returns, from the sign-in nonce.
+type MakeToken<'a> = Box<dyn Fn(&str) -> String + 'a>;
+
 #[tokio::test]
 async fn sso_refuses_id_tokens_with_wrong_audience_issuer_expiry_signature_or_nonce() {
     let fx = Fixture::new();
@@ -375,7 +378,7 @@ async fn sso_refuses_id_tokens_with_wrong_audience_issuer_expiry_signature_or_no
         c
     };
     let other = Signer::new("k1");
-    let cases: Vec<(&str, Box<dyn Fn(&str) -> String>)> = vec![
+    let cases: Vec<(&str, MakeToken)> = vec![
         ("wrong aud", Box::new(|n| signer.sign(&with(n, "aud", json!("someone-else"))))),
         ("wrong iss", Box::new(|n| signer.sign(&with(n, "iss", json!("https://evil.test"))))),
         ("expired", Box::new(|n| signer.sign(&with(n, "exp", json!(now - 600))))),
