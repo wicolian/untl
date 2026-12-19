@@ -30,7 +30,10 @@ pub struct Starter {
     pub job: &'static str,
 }
 
-pub const STARTERS: [Starter; 3] = [
+mod poc;
+pub use poc::label as action_label;
+
+pub const STARTERS: [Starter; 6] = [
     Starter {
         id: "hackathon",
         title: "Hackathon portal",
@@ -45,6 +48,21 @@ pub const STARTERS: [Starter; 3] = [
         id: "admin-console",
         title: "Admin console",
         job: "Change records with a confirm step that shows before and after. Every change goes in an audit log.",
+    },
+    Starter {
+        id: "poc-dashboard",
+        title: "POC: custom dashboard",
+        job: "Key numbers, a chart and a table on your product data, filtered to one prospect.",
+    },
+    Starter {
+        id: "poc-approval",
+        title: "POC: approval flow",
+        job: "The prospect asks, your team approves or rejects with a reason, and everyone sees the status.",
+    },
+    Starter {
+        id: "poc-integration",
+        title: "POC: integration preview",
+        job: "The prospect's records flow through a preview of the integration step, with a log of every record.",
     },
 ];
 
@@ -69,6 +87,9 @@ struct Open {
     /// The map object to shape the records table on: its name and fields.
     #[serde(default)]
     object: Option<Picked>,
+    /// The prospect a POC starter is for: its name filters the data and titles the app.
+    #[serde(default)]
+    prospect: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -93,7 +114,7 @@ async fn open(
 ) -> Outcome<Json<Value>> {
     db.transact(move |c, _| {
         let user = owner(c, &h)?;
-        let (title, file) = build(&input.id, input.object.as_ref())?;
+        let (title, file) = build_for(&input.id, input.object.as_ref(), input.prospect.as_deref())?;
         let (project, _) = projects::new_project(c, user, &title, &file, "Opened from a starter", AUTHOR, now())?;
         Ok(Json(json!({"project": project, "title": title})))
     })
@@ -122,8 +143,33 @@ pub(crate) fn draft_project(
 }
 
 /// The title and app file for a starter, checked by the app file parser.
+#[cfg(test)]
 fn build(id: &str, object: Option<&Picked>) -> Outcome<(String, String)> {
+    build_for(id, object, None)
+}
+
+/// `build`, plus the prospect a POC starter is for.
+fn build_for(id: &str, object: Option<&Picked>, prospect: Option<&str>) -> Outcome<(String, String)> {
+    let named = |base: &str| match prospect.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => format!("{base}: {}", p.chars().take(60).collect::<String>()),
+        None => base.to_owned(),
+    };
     let (title, file) = match id {
+        "poc-dashboard" => {
+            let title = named("POC: custom dashboard");
+            let file = poc::dashboard(&title, object, prospect);
+            (title, file)
+        }
+        "poc-approval" => {
+            let title = named("POC: approval flow");
+            let file = poc::approval(&title, prospect);
+            (title, file)
+        }
+        "poc-integration" => {
+            let title = named("POC: integration preview");
+            let file = poc::integration(&title, object, prospect);
+            (title, file)
+        }
         "hackathon" => ("Hackathon portal".to_owned(), hackathon()),
         "sales-poc" => {
             let (label, cols) = columns(object, SALES_DEFAULT);
@@ -133,7 +179,7 @@ fn build(id: &str, object: Option<&Picked>) -> Outcome<(String, String)> {
             let (label, cols) = columns(object, ADMIN_DEFAULT);
             (format!("Admin console: {label}"), admin_console(&label, &cols))
         }
-        _ => return Err(Error::bad("Choose a starter: hackathon, sales-poc or admin-console.")),
+        _ => return Err(Error::bad("Choose a starter: hackathon, sales-poc, admin-console, poc-dashboard, poc-approval or poc-integration.")),
     };
     appfile::parse(&file)?;
     Ok((title, file))

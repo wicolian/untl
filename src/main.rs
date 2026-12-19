@@ -14,6 +14,7 @@ mod cloud;
 mod connect;
 mod connectors;
 mod context;
+mod crm;
 mod inbound;
 mod db;
 mod demo;
@@ -53,6 +54,7 @@ mod sheets;
 mod site;
 mod slack;
 mod slack_front;
+mod spec;
 mod standins;
 mod steps;
 mod store;
@@ -60,6 +62,7 @@ mod summary;
 mod tables;
 mod templates;
 mod tools;
+mod usage;
 mod voice;
 
 #[tokio::main]
@@ -109,6 +112,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(apps::retention::sweep(database.clone()));
     tokio::spawn(hands::sweep(database.clone()));
     tokio::spawn(slack_front::alert_sweep(database.clone()));
+    tokio::spawn(crm::sweep(database.clone()));
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(listener, api::router(database, "web/dist".into())).await?;
     Ok(())
@@ -130,3 +134,5 @@ mod slack_front_tests;
 mod members_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod crm_tests;
