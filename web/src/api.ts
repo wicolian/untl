@@ -7,14 +7,26 @@ export class ApiError extends Error {
     super(message);
   }
 }
+// The short session an embed token exchanges for (docs/embed-auth.md). It is
+// sent only on share-link calls, never on owner routes.
+let embedSession = "";
+export function setEmbedSession(value: string) {
+  embedSession = value;
+}
 export async function api<T>(path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (embedSession && path.startsWith("/api/share/"))
+    headers.Authorization = "Bearer " + embedSession;
   const options =
     body === undefined
-      ? {}
+      ? Object.keys(headers).length
+        ? { headers }
+        : {}
       : {
           method: "POST",
           body: JSON.stringify(body),
-          headers: { "Content-Type": "application/json" },
+          headers,
         };
   let response: Response;
   try {

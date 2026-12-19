@@ -6,6 +6,7 @@ const path = require('node:path');
 const { dynamo } = require('./dynamo');
 const { rehearse } = require('./rehearse');
 const lease = require('./embed');
+const embedToken = require('./embed_token');
 const stock = require('./stock');
 const domain = require('./domain');
 const { reduce, preflight } = require('./sandbox');
@@ -383,6 +384,19 @@ defaultMail.ready = () => (process.env.UNTL_SITE_PRINT === '1' && !process.env.A
 function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup,
   mail = defaultMail, pad = siteLib.START_PAD_MS) {
   const people = siteLib.createSite({ store, clock, mail, pad });
+// A share-link call is a plain link viewer unless it carries a valid embed
+// session, which makes it the signed-in end user (docs/embed-auth.md).
+async function shareViewer(app, event, now) {
+  const auth = event.headers?.authorization || event.headers?.Authorization;
+  if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) return 'link';
+  const raw = auth.slice(7).trim();
+  const digest = createHash('sha256').update(raw).digest('hex');
+  const session = await store.embedSessionGet(app.id, digest, now);
+  const config = embedToken.parseConfig(app.embedAuth);
+  check(session && config && config.epoch === session.epoch, 401,
+    'Your embed session has ended. Reload the app.');
+  return { email: session.email, company: session.company || undefined };
+}
   async function proofFor(host) {
     try {
       return await lookup(host);
@@ -737,6 +751,16 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(tablesLib.storeId(event.store) && typeof event.object === 'string' && tablesLib.validName(event.object) &&
         typeof event.record === 'string' && /^r\d{1,12}$/.test(event.record), 400, 'Invalid request.');
       return { entries: await store.recordHistory(event.store, event.object, event.record, 100) };
+    }
+    if (event.op === 'embed-auth') {
+      // The owner set, rotated or turned off embed sign-in (docs/embed-auth.md).
+      check(hex(event.id) && (event.config === null || object(event.config)), 400, 'Invalid embed setting.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const text = event.config ? JSON.stringify(event.config) : '';
+      check(text.length <= 4096, 413, 'The embed setting is too large.');
+      check(await store.setEmbedAuth(app, text, clock()), 409, 'This app was updated already. Reload.');
+      return { ok: true };
     }
     if (event.op === 'rows') {
       // The owner set or cleared the app's row rule (docs/row-scoping.md).
@@ -1135,6 +1159,40 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (route === '/' && method === 'GET' && event.requestContext.domainName === 'run.untl.fyi') {
       return { statusCode: 302, headers: { ...headers, location: 'https://untl.fyi/' }, body: '' };
     }
+    const embedSession = /^\/api\/share\/([0-9a-f]{64})\/embed\/session$/.exec(route);
+    if (embedSession) {
+      check(method === 'POST', 405, 'Method not allowed.');
+      const token = embedSession[1];
+      const grant = grantKey(token);
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      active(app, grant, clock());
+      const config = embedToken.parseConfig(app.embedAuth);
+      check(config, 403, 'Embed sign-in is turned off for this app.');
+      let payload = {};
+      try { payload = event.body ? JSON.parse(event.body) : {}; } catch { check(false, 400, 'Invalid request.'); }
+      const auth = event.headers?.authorization || event.headers?.Authorization;
+      const jwt = (object(payload) && typeof payload.token === 'string' && payload.token) ||
+        (typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
+      check(jwt, 400, 'Send the sign-in token.');
+      let jwks = null;
+      if (config.mode === 'rs256') {
+        try { jwks = await embedToken.fetchJwks(config.jwksUrl); }
+        catch { throw new Failure(400, 'Could not reach your key address. Try again in a moment.'); }
+      }
+      const now = clock();
+      const verified = embedToken.verifyToken(config.mode, config.secret, jwks, jwt, app.id, Math.floor(now / 1000));
+      check(verified, 401, embedToken.INVALID);
+      check(await store.embedReplay(app.id, verified.jti, verified.exp, now), 401,
+        'This sign-in token was already used.');
+      const session = randomBytes(32).toString('hex');
+      const digest = createHash('sha256').update(session).digest('hex');
+      const expires = Math.min(verified.exp * 1000, now + 3600_000);
+      await store.embedSessionPut(app.id, digest, {
+        email: verified.email, company: verified.company || '', sub: verified.sub, epoch: config.epoch,
+      }, expires, now);
+      return json(200, { session, email: verified.email, company: verified.company, expires });
+    }
     const tableMatch = /^\/api\/share\/([0-9a-f]{64})\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
     if (tableMatch) {
       const [, token, kind, name] = tableMatch;
@@ -1145,14 +1203,15 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       active(app, grant, clock());
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
+      const viewer = await shareViewer(app, event, clock());
       if (kind === 'tables') {
-        return json(200, { rows: await store.tableList(app, schema, name, clock(), 'link') });
+        return json(200, { rows: await store.tableList(app, schema, name, clock(), viewer) });
       }
       const body = actionBody(event);
       const input = withUser(body.input, null);
       const functions = tablesLib.parseFunctions(snapshot.functions);
       const output = await store.tableFn(app, schema, functions, name, input, false, clock(),
-        { caller: { role: 'guest', email: null }, reason: body.reason, confirmed: body.confirmed, viewer: 'link' });
+        { caller: { role: 'guest', email: null }, reason: body.reason, confirmed: body.confirmed, viewer });
       return json(200, { output });
     }
     const liveMatch = /^\/api\/share\/([0-9a-f]{64})\/records(?:\/([^/]+))?$/.exec(route);

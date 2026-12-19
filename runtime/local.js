@@ -51,6 +51,7 @@ function memoryStore() {
     }
   }
   const hands = new Map(), handWrites = new Map();
+  const embedReplays = new Map(), embedSessions = new Map();
   const siteHosts = new Map(), siteCodes = new Map(), siteUsers = new Map(), siteSessions = new Map(),
     siteRates = new Map();
   function activeApp(appId, grant, now) {
@@ -318,7 +319,39 @@ function memoryStore() {
           storeOwners.get(rule.contacts.store) === app.workspace) {
         companies = tables.companiesOf(rule, viewer.email, sharedRows.get(rule.contacts.store + ':' + rule.contacts.object));
       }
+      if (rule && rule.by === 'company' && viewer && typeof viewer.company === 'string' &&
+          viewer.company.trim() && !companies.some(c => c.toLowerCase() === viewer.company.trim().toLowerCase())) {
+        companies = [...companies, viewer.company.trim()];
+      }
       return tables.scopeFilters(rule, viewer, schema, companies);
+    },
+    setEmbedAuth(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.embedAuth = text; else delete next.embedAuth;
+      apps.set(app.id, next);
+      return true;
+    },
+    embedReplay(appId, jti, expires, now) {
+      for (const [key, until] of embedReplays) {
+        if (until <= now) embedReplays.delete(key);
+      }
+      const key = appId + ':' + jti;
+      if (embedReplays.has(key)) return false;
+      embedReplays.set(key, expires * 1000);
+      return true;
+    },
+    embedSessionPut(appId, digestHex, data, expires, now) {
+      for (const [key, session] of embedSessions) {
+        if (session.expires <= now) embedSessions.delete(key);
+      }
+      embedSessions.set(digestHex, { app: appId, data, expires });
+    },
+    embedSessionGet(appId, digestHex, now) {
+      const session = embedSessions.get(digestHex);
+      if (!session || session.app !== appId || session.expires <= now) return null;
+      return session.data;
     },
     setRowRule(app, text, now) {
       const current = apps.get(app.id);

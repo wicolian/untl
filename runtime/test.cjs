@@ -1790,3 +1790,85 @@ test('ctx.user comes from the server and an input user field is ignored', async 
   const asOwner = (await owner('who', { caller: { role: 'builder', email: 'bea@example.com' } })).result.output;
   assert.deepEqual(asOwner.user, { email: 'bea@example.com', role: 'builder' });
 });
+
+test('embed with your users: verified tokens open a session, apply the row rule and work once', async () => {
+  const { createHmac } = require('node:crypto');
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const appId = 'e'.repeat(64), shareToken = 'f'.repeat(64);
+  const sharePath = '/api/share/' + shareToken;
+  const schema = {
+    deals: { columns: { name: { type: 'text' }, owner_email: { type: 'text' }, account: { type: 'text' } } },
+  };
+  const functions = {
+    add: { code: "function (input, db) { return db.insert('deals', input); }" },
+  };
+  const deployed = await run({
+    op: 'deploy',
+    app: { ...app, id: appId, token: shareToken, tables: schema, functions },
+  });
+  assert.equal(deployed.ok, true, JSON.stringify(deployed));
+  for (const row of [
+    { name: 'Ana deal', owner_email: 'ana@acme.test', account: 'Acme' },
+    { name: 'Bob deal', owner_email: 'bob@other.test', account: 'Other' },
+  ]) {
+    assert.equal((await run({ op: 'fn', id: appId, name: 'add', input: row })).ok, true);
+  }
+  const rule = await run({ op: 'rows', id: appId, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  assert.equal(rule.ok, true, JSON.stringify(rule));
+  const setAuth = config => run({ op: 'embed-auth', id: appId, config });
+  assert.equal((await setAuth({ mode: 'hs256', secret: 'secret-one', epoch: 1 })).ok, true);
+  const mint = (secret, claims) => {
+    const enc = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const head = enc({ alg: 'HS256', typ: 'JWT' }), bodyPart = enc(claims);
+    const input = head + '.' + bodyPart;
+    const sig = createHmac('sha256', secret).update(input).digest('base64url');
+    return input + '.' + sig;
+  };
+  const nowSecs = Math.floor(now / 1000);
+  const claims = (over = {}) => ({
+    sub: 'u1', email: 'ana@acme.test', iat: nowSecs, exp: nowSecs + 300,
+    aud: appId, jti: 'j-' + Math.random().toString(36).slice(2), ...over,
+  });
+  const post = (path, payload, headers = {}) => ({
+    version: '2.0', requestContext: { http: { method: 'POST' } }, rawPath: path,
+    body: JSON.stringify(payload), headers,
+  });
+  const get = (path, headers = {}) => ({
+    version: '2.0', requestContext: { http: { method: 'GET' } }, rawPath: path, headers,
+  });
+  const exchange = jwt => run(post(sharePath + '/embed/session', { token: jwt }));
+  // Refusals: wrong signature, another app's audience, expired, too long, wrong alg.
+  body(await exchange(mint('other-secret', claims())), 401);
+  body(await exchange(mint('secret-one', claims({ aud: 'a'.repeat(64) }))), 401);
+  body(await exchange(mint('secret-one', claims({ iat: nowSecs - 600, exp: nowSecs - 300 }))), 401);
+  body(await exchange(mint('secret-one', claims({ exp: nowSecs + 3601 }))), 401);
+  body(await exchange(mint('secret-one', claims({ iat: nowSecs + 300 }))), 401);
+  const once = claims({ jti: 'once' });
+  const opened = body(await exchange(mint('secret-one', once)));
+  assert.equal(opened.email, 'ana@acme.test');
+  assert.equal(opened.session.length, 64);
+  // The same jti again is refused.
+  body(await exchange(mint('secret-one', once)), 401);
+  const auth = { authorization: 'Bearer ' + opened.session };
+  const rows = body(await run(get(sharePath + '/tables/deals', auth))).rows;
+  assert.deepEqual(rows.map(r => r.name), ['Ana deal']);
+  // A stale session is refused rather than falling back to the link viewer.
+  body(await run(get(sharePath + '/tables/deals', { authorization: 'Bearer nope' })), 401);
+  // The token's company claim matches the account field.
+  assert.equal((await run({ op: 'rows', id: appId, rule: { kind: 'match', field: 'account', by: 'company' } })).ok, true);
+  const company = body(await exchange(mint('secret-one', claims({ email: 'x@acme.test', company: 'Acme' }))));
+  assert.equal(company.company, 'Acme');
+  const companyRows = body(await run(get(sharePath + '/tables/deals', { authorization: 'Bearer ' + company.session }))).rows;
+  assert.deepEqual(companyRows.map(r => r.name), ['Ana deal']);
+  // Rotating the secret invalidates old tokens and ends open sessions.
+  assert.equal((await setAuth({ mode: 'hs256', secret: 'secret-two', epoch: 2 })).ok, true);
+  body(await exchange(mint('secret-one', claims())), 401);
+  body(await run(get(sharePath + '/tables/deals', auth)), 401);
+  const fresh = body(await exchange(mint('secret-two', claims())));
+  assert.ok(fresh.session);
+  // Turning embed auth off refuses the session exchange.
+  assert.equal((await setAuth(null)).ok, true);
+  body(await exchange(mint('secret-two', claims())), 403);
+});

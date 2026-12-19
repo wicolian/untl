@@ -24,6 +24,7 @@ import { AccessManager } from "../Assignments";
 import { postBuild, type BuildStage } from "../build";
 import CodeView, { type ProjectVersion } from "../CodeView";
 import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
+import { EmbedAuth } from "../EmbedAuth";
 import { SiteDomain } from "../CustomDomain";
 import Frame from "../Frame";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile } from "../appFile";
@@ -690,7 +691,14 @@ export function LiveEditor({
         autoCopied={published?.copied}
         linkNote={linkNote + linkFacts}
         onSaveEnds={assigned ? undefined : changeEnds}
-        embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
+        embed={
+          !assigned && app.token ? (
+            <>
+              <EmbedLinkSnippet app={app} bare />
+              <EmbedAuth app={app} />
+            </>
+          ) : undefined
+        }
         domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
         assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
         reload={load}

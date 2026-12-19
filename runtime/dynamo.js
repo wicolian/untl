@@ -949,7 +949,59 @@ function dynamo(TableName) {
           companies = tablesLib.companiesOf(rule, viewer.email, await this.sharedRows(rule.contacts.store, rule.contacts.object));
         }
       }
+      if (rule && rule.by === 'company' && viewer && typeof viewer.company === 'string' &&
+          viewer.company.trim() && !companies.some(c => c.toLowerCase() === viewer.company.trim().toLowerCase())) {
+        companies = [...companies, viewer.company.trim()];
+      }
       return tablesLib.scopeFilters(rule, viewer, schema, companies);
+    },
+    async setEmbedAuth(app, text, now) {
+      const values = { ':now': now };
+      if (text) values[':auth'] = text;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: text ? 'SET embedAuth = :auth' : 'REMOVE embedAuth',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
+    // One jti per app is consumed once; the token expiry bounds the entry.
+    async embedReplay(appId, jti, expires, now) {
+      const id = 'embr:' + appId + ':' + digest(jti);
+      try {
+        await client.send(new PutItemCommand({
+          TableName,
+          Item: marshall({ id, expires, purgeAt: expires + 86400 }),
+          ConditionExpression: 'attribute_not_exists(id)',
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
+    async embedSessionPut(appId, digestHex, data, expires, now) {
+      await client.send(new PutItemCommand({
+        TableName,
+        Item: marshall({
+          id: 'embs:' + digestHex, app: appId, data: JSON.stringify(data), expires,
+          purgeAt: Math.ceil(expires / 1000) + 86400,
+        }),
+      }));
+    },
+    async embedSessionGet(appId, digestHex, now) {
+      const item = await get('embs:' + digestHex);
+      if (!item) return null;
+      const value = unmarshall(item);
+      if (value.app !== appId || Number(value.expires) <= now) return null;
+      try { return JSON.parse(value.data); } catch { return null; }
     },
     async setRowRule(app, text, now) {
       const values = { ':now': now };
