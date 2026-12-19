@@ -1,3 +1,4 @@
+@layer legacy {
 .as-launcher {
   position: fixed;
   right: 18px;
@@ -411,4 +412,5 @@
 }
 .studio-shared.is-embedded .studio-frame iframe {
   min-height: 120px;
+}
 }

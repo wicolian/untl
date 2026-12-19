@@ -1,3 +1,4 @@
+@layer legacy {
 .slack-panel {
   font-size: 14px;
   color: var(--body);
@@ -86,4 +87,5 @@
 .slack-unlink p {
   margin: 0;
   font-size: 13px;
+}
 }

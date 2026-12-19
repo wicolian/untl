@@ -1,3 +1,4 @@
+@layer legacy {
 .fwd {
   margin-bottom: 16px;
   padding: 14px;
@@ -330,4 +331,5 @@
     justify-content: flex-start;
     min-height: 44px;
   }
+}
 }

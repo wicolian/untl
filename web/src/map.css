@@ -1,3 +1,4 @@
+@layer legacy {
 /* Business map. Every rule is scoped under a bm- class. It uses the global
    --paper --panel --ink --body --quiet --line --tint --accent --well --green
    --positive --soft --radius vars, plus one colour pair per node kind below,
@@ -1382,4 +1383,5 @@ button.bm-chipnode:hover {
 }
 .bm-empty .bm-store button {
   margin-top: 0;
+}
 }

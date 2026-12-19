@@ -1,3 +1,4 @@
+@layer legacy {
 .si,
 .si-dialog {
   overflow-wrap: anywhere;
@@ -334,4 +335,5 @@
   .si-compare-table {
     grid-template-columns: minmax(0, 1fr);
   }
+}
 }

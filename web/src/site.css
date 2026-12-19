@@ -1,3 +1,4 @@
+@layer legacy {
 /* Sign-in for an app on its owner's own subdomain. One card, one action. */
 .site-gate {
   min-height: 100vh;
@@ -83,4 +84,5 @@
   font-size: 13px;
   color: var(--body);
   border-bottom: 1px solid var(--line);
+}
 }

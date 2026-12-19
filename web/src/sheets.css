@@ -1,3 +1,4 @@
+@layer legacy {
 .sheet-export {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -198,4 +199,5 @@
   .studio-modal .sheet-export .sheet-columns label {
     margin: 0;
   }
+}
 }

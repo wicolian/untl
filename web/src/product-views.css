@@ -1,3 +1,4 @@
+@layer legacy {
 .cx-set-text .cx-desc {
   overflow-wrap: anywhere;
 }
@@ -162,4 +163,5 @@
 .pv-requests code {
   font-size: 12px;
   overflow-wrap: anywhere;
+}
 }

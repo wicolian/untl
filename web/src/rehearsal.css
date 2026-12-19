@@ -1,3 +1,4 @@
+@layer legacy {
 .verify-dialog {
   width: min(1240px, 96vw);
   height: min(850px, 94dvh);
@@ -281,4 +282,5 @@
 }
 .verify-grid .verify-line .u-link {
   padding: 2px;
+}
 }

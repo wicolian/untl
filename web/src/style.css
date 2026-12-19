@@ -1,53 +1,4 @@
-@font-face {
-  font-family: Geist;
-  src: url("/fonts/geist.woff2") format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: Mono;
-  src: url("/fonts/mono.woff2") format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-}
-:root {
-  --paper: #fafbfc;
-  --ink: #14171d;
-  --body: #505660;
-  --quiet: #676f7d;
-  --line: #e3e6eb;
-  --panel: #fff;
-  --accent: #254fff;
-  --tint: #edf1ff;
-  --well: #f1f3f6;
-  --btn: #14171c;
-  --on: #fff;
-  --focus: #244ed9;
-  --danger: #ae3036;
-  --green: #067954;
-  --positive: #e5f7ef;
-  --soft: 0 3px 8px #1f293709, 0 1px 2px #1f293706;
-  --radius: 12px;
-  color-scheme: light;
-}
-:root[data-mode="dark"] {
-  color-scheme: dark;
-  --paper: #111318;
-  --ink: #f1f3f7;
-  --body: #bac0cc;
-  --quiet: #a2a9b9;
-  --line: #2d3139;
-  --panel: #181b21;
-  --accent: #97aeff;
-  --tint: #222d49;
-  --well: #242931;
-  --btn: #f0f2f8;
-  --on: #14171c;
-  --focus: #9cb0fc;
-  --danger: #ff9997;
-  --green: #79dbbb;
-  --positive: #19332c;
-}
+@layer legacy {
 * {
   box-sizing: border-box;
 }
@@ -1689,4 +1640,5 @@ dialog.dialog-fallback[open] {
   padding: 6px 10px;
   font: inherit;
   cursor: pointer;
+}
 }

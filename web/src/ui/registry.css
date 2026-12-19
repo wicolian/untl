@@ -1,3 +1,4 @@
+@layer legacy {
 .registry {
   --rg: #2455cc;
   --wash: color-mix(in srgb, var(--rg) 7%, white);
@@ -359,4 +360,5 @@
   .registry .rg-review [data-slot="card-footer"] > button {
     flex: 1 1 110px;
   }
+}
 }

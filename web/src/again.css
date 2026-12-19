@@ -1,3 +1,4 @@
+@layer legacy {
 .again-note {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -71,4 +72,5 @@
   .again-note {
     padding: 12px;
   }
+}
 }

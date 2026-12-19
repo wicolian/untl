@@ -1,3 +1,4 @@
+@layer legacy {
 .search-panel {
   display: grid;
   gap: 10px;
@@ -174,4 +175,5 @@
     width: 100%;
     justify-content: center;
   }
+}
 }

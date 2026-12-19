@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Check, Copy, ExternalLink, Square } from "lucide-react";
 import { parseLocalInput } from "../time";
 import { copyText } from "./files";
@@ -80,16 +82,16 @@ export function SharePanel({
       {url ? (
         <>
           <div className="ed-link">
-            <input
+            <Input
               readOnly
               aria-label="App link"
               value={url}
+              className="font-mono text-[13px]"
               onFocus={(e) => e.currentTarget.select()}
             />
-            <button
+            <Button
               ref={copyButton}
               type="button"
-              className="u-primary"
               onClick={async () => {
                 const ok = await copyText(url);
                 setFailed(!ok);
@@ -98,16 +100,13 @@ export function SharePanel({
             >
               {copied ? <Check size={15} /> : <Copy size={15} />}
               {copied ? "Copied" : "Copy"}
-            </button>
-            <a
-              className="studio-tool"
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open
-              <ExternalLink size={14} />
-            </a>
+            </Button>
+            <Button asChild variant="outline">
+              <a href={url} target="_blank" rel="noreferrer">
+                Open
+                <ExternalLink size={14} />
+              </a>
+            </Button>
           </div>
           {failed && (
             <p className="ed-pub-error" role="alert">
@@ -142,7 +141,7 @@ export function SharePanel({
         <div className="ed-ends-edit">
           <label>
             <span>New end time</span>
-            <input
+            <Input
               type="datetime-local"
               value={endsValue}
               min={localTime(Date.now() + 60000)}
@@ -155,14 +154,14 @@ export function SharePanel({
             </p>
           )}
           <div className="ed-ends-actions">
-            <button
+            <Button
               type="button"
-              className="u-primary"
+              size="sm"
               disabled={endsBusy || !endsValue}
               onClick={() => void saveEnds()}
             >
               {endsBusy ? "Saving…" : "Save end time"}
-            </button>
+            </Button>
             <button
               type="button"
               className="u-link"
@@ -185,10 +184,16 @@ export function SharePanel({
       </div>
       {onCloseApp && (
         <div className="ed-pub-foot">
-          <button type="button" className="ed-danger" onClick={onCloseApp}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="text-destructive hover:text-destructive"
+            onClick={onCloseApp}
+          >
             <Square size={13} aria-hidden="true" />
             Close app
-          </button>
+          </Button>
           <span>Stops the link and keeps the results.</span>
         </div>
       )}

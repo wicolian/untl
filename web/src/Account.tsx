@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Moon, Sun } from "lucide-react";
 import { api } from "./api";
 import type { State } from "./types";
+import { track } from "./analytics";
 
 export const isDemo = location.hostname === "demo.untl.fyi";
 
@@ -123,6 +124,7 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
                 fields,
               );
               if (!isDemo) localStorage.setItem("untl-returning", "yes");
+              else track("demo_started");
               onReady(s);
             } catch (e) {
               fail((e as Error).message);

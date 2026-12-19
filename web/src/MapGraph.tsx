@@ -13,7 +13,6 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import "@xyflow/react/dist/style.css";
 import {
   AppWindow,
   Boxes,

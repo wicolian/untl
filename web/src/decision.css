@@ -1,3 +1,4 @@
+@layer legacy {
 .decision-panel {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -111,4 +112,5 @@
   .decision-panel {
     padding: 12px;
   }
+}
 }

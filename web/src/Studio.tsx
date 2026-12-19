@@ -138,6 +138,7 @@ import { suggestFor } from "./editor/suggest";
 import { describeChanges } from "./versions";
 import { copyText, hasServer, markPublished } from "./editor/files";
 import { parseLocalInput } from "./time";
+import { track } from "./analytics";
 
 const providers = {
   nexus: "Nexus Auto",
@@ -1472,6 +1473,12 @@ export function Studio({
       }
       acceptSnapshot(snap, selection);
       const ms = response.receipt?.ms;
+      track("app_generated", {
+        duration_ms: ms ?? 0,
+        model: response.receipt?.model ?? "",
+        revision: !!draft,
+        repair: !!repair,
+      });
       const versionLabel = repair
         ? "Fixed"
         : request?.label

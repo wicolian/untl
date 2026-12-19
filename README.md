@@ -4,7 +4,7 @@ Connect your business data once. Untl turns it into one **Business map**: the so
 
 You ship each app where its users are: embedded in your own product with one script tag, on your own subdomain with email sign-in for your end users, or handed to your agents. Untl runs as a hosted service, in your own AWS account, or self-hosted on one image.
 
-[Live demo](https://demo.untl.fyi/) | [Studio](https://app.untl.fyi/) | [Product site](https://untl.fyi/) | [Guides](docs/guides.md) | [Nexus details](docs/nexus.md) | [Evaluation](docs/eval/README.md) | [Security and limits](docs/security.md) | [Run locally](docs/run-locally.md) | [Self-host](docs/self-host.md) | [Agents](docs/agents.md) | [Disclosure](docs/disclosure.md)
+[Live demo](https://demo.untl.fyi/) | [Studio](https://app.untl.fyi/) | [Product site](https://untl.fyi/) | [Developer docs](site/content/docs) (built into the `/docs/` pages of the [site](site/)) | [API reference](site/content/docs/api-reference.md) | [Guides](docs/guides.md) | [Nexus details](docs/nexus.md) | [Evaluation](docs/eval/README.md) | [Security and limits](docs/security.md) | [Run locally](docs/run-locally.md) | [Self-host](docs/self-host.md) | [Agents](docs/agents.md) | [Disclosure](docs/disclosure.md)
 
 ![Untl Studio showing a generated app and its Nexus receipt](docs/studio.png)
 

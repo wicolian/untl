@@ -1,4 +1,21 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import {
+  AssistantRuntimeProvider,
+  MessagePrimitive,
+  ThreadPrimitive,
+  useAuiState,
+  useExternalStoreRuntime,
+  type AppendMessage,
+  type ThreadMessageLike,
+} from "@assistant-ui/react";
 import { ArrowUp, Check, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
 import { AgentSteps, WorkLog } from "../AgentSteps";
 import type { AgentStep } from "../agentBuild";
@@ -94,17 +111,246 @@ export function Conversation({
   // A need card's button. Without it the card still says what is missing.
   onConnect?: (name: string) => void;
 }) {
-  const list = useRef<HTMLDivElement>(null);
-  const count = turns.length + (pending ? 1 : 0) + (progress ? 1 : 0);
-  useEffect(() => {
-    const el = list.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [count, !!notes, progress?.work?.length]);
+  const turnById = useMemo(
+    () => new Map(turns.map((turn) => [turn.id, turn])),
+    [turns],
+  );
+  // The thread as assistant-ui messages. Assistant parts carry only what the
+  // builder really reported: its step log as tool calls, the stage it is on
+  // as a running reasoning part, and the Nexus receipt as a tool result.
+  const messages = useMemo(() => {
+    const list: ThreadMessageLike[] = [];
+    for (const turn of turns) {
+      if (turn.request)
+        list.push({
+          id: turn.id + ":ask",
+          role: "user",
+          content: [{ type: "text", text: turn.request }],
+        });
+      list.push({
+        id: turn.id,
+        role: "assistant",
+        content: [
+          { type: "text", text: turn.markdown ?? turn.answer },
+          ...(turn.work ?? []).map((step) => ({
+            type: "tool-call" as const,
+            toolCallId: `${turn.id}:${step.id}`,
+            toolName: "build_step",
+            args: { kind: step.kind, text: step.text },
+            result: { state: step.state, ms: step.ms },
+          })),
+          ...(turn.meta
+            ? [
+                {
+                  type: "tool-call" as const,
+                  toolCallId: turn.id + ":receipt",
+                  toolName: "nexus_receipt",
+                  args: {},
+                  result: { line: turn.meta },
+                },
+              ]
+            : []),
+        ],
+        metadata: { custom: { turn: turn.id } },
+      });
+    }
+    if (pending)
+      list.push({
+        id: "pending:ask",
+        role: "user",
+        content: [{ type: "text", text: pending }],
+      });
+    if (progress)
+      list.push({
+        id: "progress",
+        role: "assistant",
+        content: [{ type: "reasoning", text: progress.label }],
+        status: { type: "running" },
+        metadata: { custom: { progress: true } },
+      });
+    return list;
+  }, [turns, pending, progress]);
+  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+    messages,
+    isRunning: !!progress,
+    convertMessage: (m) => m,
+    // The composer below sends through Studio; a programmatic send (for
+    // example a suggestion) takes the same path.
+    onNew: async (m: AppendMessage) => {
+      const part = m.content[0];
+      if (part?.type === "text" && part.text.trim()) onSuggest(part.text);
+    },
+    onCancel: async () => progress?.onStop?.(),
+  });
+  const view: ConvoView = {
+    turnById,
+    viewing,
+    latestId,
+    onView,
+    onRestore,
+    restoreDisabled,
+    onConnect,
+    progress,
+  };
   return (
-    <div className="ed-convo">
-      <div className="ed-log" ref={list} aria-live="polite">
-        {turns.length === 0 && !pending && empty}
-        {turns.map((turn) => {
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ConvoContext.Provider value={view}>
+        <ThreadPrimitive.Root className="ed-convo">
+          <ThreadPrimitive.Viewport className="ed-log" aria-live="polite">
+            {turns.length === 0 && !pending && empty}
+            <ThreadPrimitive.Messages>
+              {({ message }) =>
+                message.role === "user" ? <UserMessage /> : <AssistantMessage />
+              }
+            </ThreadPrimitive.Messages>
+            {notes}
+          </ThreadPrimitive.Viewport>
+          <div className="ed-compose-area">
+            {suggestions.length > 0 && !progress && (
+              <div className="ed-suggest" aria-label="Suggested changes">
+                {suggestions.map((s) => (
+                  <button key={s} type="button" onClick={() => onSuggest(s)}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
+            {composer}
+          </div>
+        </ThreadPrimitive.Root>
+      </ConvoContext.Provider>
+    </AssistantRuntimeProvider>
+  );
+}
+
+type ConvoView = {
+  turnById: Map<string, Turn>;
+  viewing: string | null;
+  latestId: string | null;
+  onView?: (id: string) => void;
+  onRestore?: (id: string) => void;
+  restoreDisabled?: boolean;
+  onConnect?: (name: string) => void;
+  progress?: Progress | null;
+};
+const ConvoContext = createContext<ConvoView | null>(null);
+const useConvo = () => useContext(ConvoContext)!;
+
+function UserMessage() {
+  const text = useAuiState((s) =>
+    s.message.parts.map((p) => (p.type === "text" ? p.text : "")).join(""),
+  );
+  return (
+    <MessagePrimitive.Root className="ed-turn">
+      <p className="ed-ask">{text}</p>
+    </MessagePrimitive.Root>
+  );
+}
+
+function AssistantMessage() {
+  const custom = useAuiState(
+    (s) => s.message.metadata.custom as { turn?: string; progress?: boolean },
+  );
+  const convo = useConvo();
+  if (custom?.progress) return <ProgressMessage />;
+  const turn = custom?.turn ? convo.turnById.get(custom.turn) : undefined;
+  if (!turn) return null;
+  return (
+    <MessagePrimitive.Root className="ed-turn">
+      <TurnAnswer turn={turn} />
+    </MessagePrimitive.Root>
+  );
+}
+
+// The builder's real step log (tool calls) and the Nexus receipt (a tool
+// result), read from the message parts.
+function BuiltParts({ ms }: { ms?: number }) {
+  const parts = useAuiState((s) => s.message.parts);
+  const steps = parts.flatMap((p) =>
+    p.type === "tool-call" && p.toolName === "build_step"
+      ? [
+          {
+            id: p.toolCallId,
+            args: p.args as { text?: string },
+            result: (p.result ?? {}) as { state?: AgentStep["state"]; ms?: number },
+          },
+        ]
+      : [],
+  );
+  const receipt = parts.find(
+    (p) => p.type === "tool-call" && p.toolName === "nexus_receipt",
+  );
+  const line =
+    receipt?.type === "tool-call"
+      ? (receipt.result as { line?: string } | undefined)?.line
+      : undefined;
+  const total = steps.reduce((sum, s) => sum + (s.result.ms ?? 0), 0);
+  return (
+    <>
+      {line && <p className="ed-meta">{line}</p>}
+      {steps.length > 0 && (
+        <WorkLog
+          steps={steps.map((s, i) => ({
+            id: i,
+            kind: "",
+            state: s.result.state ?? "ok",
+            text: s.args.text ?? "",
+            ms: s.result.ms ?? 0,
+          }))}
+          ms={ms ?? (total || undefined)}
+        />
+      )}
+    </>
+  );
+}
+
+function ProgressMessage() {
+  const { progress } = useConvo();
+  if (!progress) return null;
+  return (
+    <MessagePrimitive.Root>
+          <div className="ed-progress" role="status">
+            <div className="ed-progress-head">
+              <LoaderCircle size={15} className="spin" aria-hidden="true" />
+              <strong>{progress.label}</strong>
+              <span className="ed-seconds" aria-hidden="true">
+                {progress.seconds} s
+              </span>
+              {progress.onStop && (
+                <button
+                  type="button"
+                  className="ed-stop"
+                  onClick={progress.onStop}
+                >
+                  <Square size={12} aria-hidden="true" />
+                  Stop
+                </button>
+              )}
+            </div>
+            {progress.work ? (
+              <AgentSteps steps={progress.work} />
+            ) : (
+            <ol>
+              {progress.steps.map((step) => (
+                <li key={step.label} className={"is-" + step.state}>
+                  {step.state === "done" ? (
+                    <Check size={13} aria-hidden="true" />
+                  ) : (
+                    <span className="ed-dot" aria-hidden="true" />
+                  )}
+                  {step.label}
+                </li>
+              ))}
+            </ol>
+            )}
+          </div>
+    </MessagePrimitive.Root>
+  );
+}
+
+function TurnAnswer({ turn }: { turn: Turn }) {
+  const { viewing, latestId, onView, onRestore, restoreDisabled, onConnect } =
+    useConvo();
           const isQuestion = turn.version === undefined;
           const isViewed =
             !isQuestion &&
@@ -119,9 +365,8 @@ export function Conversation({
                   .filter((n) => n && typeof n.name === "string" && n.name.trim())
                   .slice(0, 4)
               : [];
-          return (
+  return (
             <div className="ed-turn" key={turn.id}>
-              {turn.request && <p className="ed-ask">{turn.request}</p>}
               {isQuestion ? (
                 <div className="ed-answer ed-answer-message">
                   <Markdown text={turn.markdown ?? turn.answer} />
@@ -171,7 +416,6 @@ export function Conversation({
                           </span>
                         )}
                       </span>
-                      {turn.meta && <span className="ed-meta">{turn.meta}</span>}
                     </button>
                     {onRestore && turn.id !== latestId && isViewed && (
                       <button
@@ -186,9 +430,7 @@ export function Conversation({
                   </div>
                 </>
               )}
-              {!!turn.work?.length && (
-                <WorkLog steps={turn.work} ms={turn.workMs} />
-              )}
+              <BuiltParts ms={turn.workMs} />
               {cannot.length > 0 && (
                 <div className="ed-cannot">
                   <CircleSlash size={14} aria-hidden="true" />
@@ -224,65 +466,6 @@ export function Conversation({
               })}
             </div>
           );
-        })}
-        {pending && (
-          <div className="ed-turn">
-            <p className="ed-ask">{pending}</p>
-          </div>
-        )}
-        {progress && (
-          <div className="ed-progress" role="status">
-            <div className="ed-progress-head">
-              <LoaderCircle size={15} className="spin" aria-hidden="true" />
-              <strong>{progress.label}</strong>
-              <span className="ed-seconds" aria-hidden="true">
-                {progress.seconds} s
-              </span>
-              {progress.onStop && (
-                <button
-                  type="button"
-                  className="ed-stop"
-                  onClick={progress.onStop}
-                >
-                  <Square size={12} aria-hidden="true" />
-                  Stop
-                </button>
-              )}
-            </div>
-            {progress.work ? (
-              <AgentSteps steps={progress.work} />
-            ) : (
-            <ol>
-              {progress.steps.map((step) => (
-                <li key={step.label} className={"is-" + step.state}>
-                  {step.state === "done" ? (
-                    <Check size={13} aria-hidden="true" />
-                  ) : (
-                    <span className="ed-dot" aria-hidden="true" />
-                  )}
-                  {step.label}
-                </li>
-              ))}
-            </ol>
-            )}
-          </div>
-        )}
-        {notes}
-      </div>
-      <div className="ed-compose-area">
-        {suggestions.length > 0 && !progress && (
-          <div className="ed-suggest" aria-label="Suggested changes">
-            {suggestions.map((s) => (
-              <button key={s} type="button" onClick={() => onSuggest(s)}>
-                {s}
-              </button>
-            ))}
-          </div>
-        )}
-        {composer}
-      </div>
-    </div>
-  );
 }
 
 // One box. Enter sends, Shift+Enter adds a line. The text stays when a change fails.
