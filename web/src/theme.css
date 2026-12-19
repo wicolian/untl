@@ -29,6 +29,7 @@
  * floating layers (menus, dialogs) use over a scrim.
  */
 :root {
+  --mono: "Geist Mono", Mono, ui-monospace, monospace;
   --paper: #f6f5f1;
   --panel: #fcfbf8;
   --ink: #17181b;

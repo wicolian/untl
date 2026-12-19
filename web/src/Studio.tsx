@@ -2910,6 +2910,24 @@ export function Studio({
       )}
       {!editorOpen ? (
         <Home
+          apps={context.apps}
+          mentions={context.datasets.map((d) => ({
+            id: d.id,
+            name: d.name,
+            detail: plural(d.rows.length, "row") + ", " + plural(d.fields.length, "field"),
+          }))}
+          onMention={(id) => {
+            if (selection.some((s) => s.id === id)) return;
+            const source = context.datasets.find((d) => d.id === id);
+            if (!source) return;
+            const next = [...selection, { id, fields: source.fields }];
+            try {
+              acceptSnapshot(preview(context, next), next);
+              select(next);
+            } catch (e) {
+              fail(e instanceof Error ? e.message : "Could not attach this data.");
+            }
+          }}
           prompt={prompt}
           write={write}
           busy={busy}
