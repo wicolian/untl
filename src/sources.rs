@@ -804,7 +804,7 @@ async fn preview_openapi(
     Ok(Json(json!({
         "fields": fields, "rows": rows, "description": endpoint["summary"],
         "origin": format!("{} {}", r.host, input.path),
-        "name": slug(input.path.split('/').filter(|s| !s.is_empty()).next_back().unwrap_or("list")),
+        "name": slug(input.path.split('/').rfind(|s| !s.is_empty()).unwrap_or("list")),
     })))
 }
 
