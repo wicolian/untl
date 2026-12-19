@@ -190,7 +190,7 @@ These five cases come from pull request bodies. Each one links to the pull reque
 | [#147](https://github.com/wicolian/untl/pull/147) | Tell one true story for judges in README, docs and the site | Dec 18 23:22 | Dec 19 12:52 | Dec 18 23:23 | Dec 19 12:53 | 1.2 | 241 | no |
 | [#148](https://github.com/wicolian/untl/pull/148) | Seed new demo workspaces with a small sample company | Dec 18 23:26 | Dec 19 12:56 | Dec 18 23:33 | Dec 19 13:03 | 6.5 | 440 | no |
 | [#149](https://github.com/wicolian/untl/pull/149) | Link connected lists right on the Business map | Dec 18 23:47 | Dec 19 13:17 | Dec 19 00:05 | Dec 19 13:35 | 17.8 | 1,249 | no |
-| [#150](https://github.com/wicolian/untl/pull/150) | [after submission] Business map owns one shared store for business objects (step 1: self-host) | Dec 19 00:28 | Dec 19 13:58 | Dec 19 07:47 | Dec 19 21:17 | 439.1 | 4,182 | no |
+| [#150](https://github.com/wicolian/untl/pull/150) | Business map owns one shared store for business objects (step 1: self-host) | Dec 19 00:28 | Dec 19 13:58 | Dec 19 07:47 | Dec 19 21:17 | 439.1 | 4,182 | no |
 | [#151](https://github.com/wicolian/untl/pull/151) | Studio: shadcn foundation, one-click map links, assistant-ui build chat, analytics | Dec 19 08:10 | Dec 19 21:40 | Dec 19 09:06 | Dec 19 22:36 | 56.1 | 11,733 | no |
 | [#152](https://github.com/wicolian/untl/pull/152) | Serve folder pages and a 404 page on untl.fyi (adopt landing in Terraform) | Dec 19 09:12 | Dec 19 22:42 | Dec 19 09:15 | Dec 19 22:45 | 3 | 36 | no |
 | [#153](https://github.com/wicolian/untl/pull/153) | Judge copy: SES granted, full connector list, clear license line, cost per app table | Dec 19 09:22 | Dec 19 22:52 | Dec 19 09:22 | Dec 19 22:52 | 0.5 | 23 | no |
