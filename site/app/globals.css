@@ -38,6 +38,8 @@
   --line: #e2e0da;
   --line-strong: #ccc9c1;
   --accent: #263b5e;
+  /* The logo mark: the same blue the product mark and favicon use. */
+  --mark: #254fff;
   --tint: #eaecf0;
   --well: #efede8;
   --hover: #ebe9e3;
@@ -70,6 +72,7 @@
   --line: #2b2a27;
   --line-strong: #3c3b37;
   --accent: #aebfdd;
+  --mark: #7d96ff;
   --tint: #1f2530;
   --well: #1f1f1c;
   --hover: #252522;
@@ -99,6 +102,7 @@
     --line: #2b2a27;
     --line-strong: #3c3b37;
     --accent: #aebfdd;
+    --mark: #7d96ff;
     --tint: #1f2530;
     --well: #1f1f1c;
     --hover: #252522;
@@ -127,6 +131,7 @@
   --color-line-strong: var(--line-strong);
   --color-panel: var(--panel);
   --color-accent: var(--accent);
+  --color-mark: var(--mark);
   --color-tint: var(--tint);
   --color-well: var(--well);
   --color-hover: var(--hover);

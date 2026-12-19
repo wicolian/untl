@@ -9,7 +9,7 @@ export function SiteHeader({ wide = false }: { wide?: boolean }) {
     <header className="sticky top-0 z-30 border-b border-line bg-paper">
       <div className={`mx-auto flex h-14 items-center gap-6 px-5 ${wide ? "max-w-[1320px]" : "max-w-[1160px]"}`}>
         <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight text-ink">
-          <Mark className="size-[18px] text-accent" />
+          <Mark className="size-[18px] text-mark" />
           <span className="text-[17px]">Untl</span>
         </Link>
         <nav className="hidden items-center gap-1 text-sm text-body sm:flex" aria-label="Main">
@@ -70,7 +70,7 @@ export function SiteFooter() {
       <div className="mx-auto grid max-w-[1160px] gap-10 px-5 pt-14 pb-10 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,2.4fr)]">
         <div>
           <Link href="/" className="inline-flex items-center gap-2 text-ink">
-            <Mark className="size-4 text-accent" />
+            <Mark className="size-4 text-mark" />
             <span className="font-semibold">Untl</span>
           </Link>
           <p className="mt-3 max-w-[240px] text-quiet">Permanent intelligence, temporary software.</p>

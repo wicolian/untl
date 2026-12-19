@@ -60,7 +60,7 @@ export function HeroLedger() {
         {/* Studio side rail */}
         <aside className="hidden border-r border-line bg-panel p-3 md:block" aria-hidden="true">
           <div className="flex items-center gap-1.5 px-1 py-1 text-[14px] font-semibold text-ink">
-            <Mark className="size-3.5 text-accent" />
+            <Mark className="size-3.5 text-mark" />
             Untl
           </div>
           <div className="mt-3 rounded-[8px] bg-btn px-2.5 py-1.5 text-[12px] font-medium text-on">+ New app</div>
