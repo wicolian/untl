@@ -21,7 +21,7 @@ const useCases = [
     title: "Event and partner portals",
     who: "Devrel and partnerships at a dev-tools company running a hackathon.",
     today: "A submissions form, a judging sheet and a leaderboard take an engineer 3 to 5 days, or a tool that keeps your entries.",
-    untl: "The Hackathon portal starter: teams submit, judges score, the leaderboard ranks live. Embedded in your event site, in your theme.",
+    untl: "The Hackathon portal starter: teams submit, organizers score, the leaderboard ranks live. Embedded in your event site, in your theme.",
     result: "Live in an hour. It retires after the event, and the entries stay on your map for your CRM.",
   },
   {

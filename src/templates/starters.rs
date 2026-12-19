@@ -34,7 +34,7 @@ pub const STARTERS: [Starter; 3] = [
     Starter {
         id: "hackathon",
         title: "Hackathon portal",
-        job: "Teams submit projects, judges score them, and a leaderboard ranks them. Embed it in your event site.",
+        job: "Teams submit projects, organizers score them, and a leaderboard ranks them. Embed it in your event site.",
     },
     Starter {
         id: "sales-poc",
@@ -239,7 +239,7 @@ fn hackathon() -> String {
   if (link && !/^https:\\/\\//.test(link)) throw new Error('The link must start with https://');
   return db.insert('submissions', {title, team, link, summary: String(input.summary || '').trim().slice(0, 1000)});
 }"},
-        "score": {"code": "function (input, db) {
+        "score": {"ownerOnly": true, "code": "function (input, db) {
   const s = db.get('submissions', input.submission);
   if (!s) throw new Error('Choose a project.');
   const judge = String(input.judge || '').trim().slice(0, 80);
@@ -523,7 +523,7 @@ const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'b
     } else {
       const opts = data.submissions.map((s) => '<option value="' + s.id + '">' + esc(s.title) + ', ' + esc(s.team) + '</option>').join('');
       html += data.submissions.length
-        ? '<form id="judge"><label>Your judge name<input name="judge" required maxlength="80" value="' + esc(judgeName) + '"></label><label>Project<select name="submission">' + opts + '</select></label><label>Score, 1 to 10<input name="score" type="number" min="1" max="10" step="1" required></label><label class="full">Note for the team<textarea name="note" maxlength="500"></textarea></label><button class="primary" type="submit">Save score</button></form><p class="muted">Scoring a project again replaces your earlier score.</p>'
+        ? '<form id="judge"><label>Your judge name<input name="judge" required maxlength="80" value="' + esc(judgeName) + '"></label><label>Project<select name="submission">' + opts + '</select></label><label>Score, 1 to 10<input name="score" type="number" min="1" max="10" step="1" required></label><label class="full">Note for the team<textarea name="note" maxlength="500"></textarea></label><button class="primary" type="submit">Save score</button></form><p class="muted">Only the organizer can save scores, so nobody can score under a judge\'s name. Scoring a project again replaces that judge\'s earlier score.</p>'
         : '<p class="muted">Nothing to judge yet. Projects show here once teams submit.</p>';
     }
     root.innerHTML = html + '</div>';
