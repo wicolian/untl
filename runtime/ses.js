@@ -39,4 +39,19 @@ async function sendCode({ host, email, code, brand }) {
   }));
 }
 
-module.exports = { sendCode, ready, display };
+async function sendNotice({ to, subject, text }) {
+  const from = process.env.UNTL_SITE_FROM || '';
+  if (!SENDER.test(from)) throw Error('No sender address is configured.');
+  const { SESv2Client, SendEmailCommand } = require('@aws-sdk/client-sesv2');
+  client ||= new SESv2Client({ region: process.env.AWS_REGION || 'us-east-1', maxAttempts: 2 });
+  await client.send(new SendEmailCommand({
+    FromEmailAddress: from,
+    Destination: { ToAddresses: [to] },
+    Content: { Simple: {
+      Subject: { Data: subject, Charset: 'UTF-8' },
+      Body: { Text: { Data: text, Charset: 'UTF-8' } },
+    } },
+  }));
+}
+
+module.exports = { sendCode, sendNotice, ready, display };

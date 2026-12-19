@@ -52,6 +52,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::referral::init(conn)?;
     crate::crm::init(conn)?;
     crate::usage::init(conn)?;
+    crate::oauth::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS skills (
         id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners(id),
