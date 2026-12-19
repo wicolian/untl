@@ -69,6 +69,7 @@ RUN echo '{"code":"function (input) { return { sum: input.a + input.b }; }","inp
 ENV UNTL_ADDR=0.0.0.0:4317 \
     UNTL_ALLOW_REMOTE=1 \
     UNTL_SIGNUP=first \
+    UNTL_SHARED_OBJECTS=on \
     UNTL_DB=/data/state.sqlite3 \
     UNTL_SANDBOX_CLI=/app/sandbox/cli.mjs \
     UNTL_RUNTIME_CLI=/app/runtime/fnrun.mjs \

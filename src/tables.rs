@@ -556,6 +556,35 @@ fn row_exists(conn: &Connection, place: &Place, id: &str) -> Outcome<bool> {
         .is_some())
 }
 
+// --- Row scoping (docs/row-scoping.md): what this scope's viewer may touch. ---
+
+/// The rows of a place that the viewer of `scope` may see.
+fn visible_rows(conn: &Connection, scope: &Scope, table: &Table, place: &Place) -> Outcome<Vec<StoredRow>> {
+    let filter = crate::rows::scope_filter(scope, table);
+    let rows = rows_of(conn, place)?;
+    if !filter.restricted() {
+        return Ok(rows);
+    }
+    Ok(rows.into_iter().filter(|r| filter.allows(&r.2)).collect())
+}
+
+/// One row the viewer may see. A row that is someone else's reads as missing.
+fn visible_row(conn: &Connection, scope: &Scope, table: &Table, place: &Place, id: &str) -> Outcome<Option<Map<String, Value>>> {
+    let filter = crate::rows::scope_filter(scope, table);
+    Ok(stored_row(conn, place, id)?.filter(|data| filter.allows(data)))
+}
+
+/// The answer for a row id that is missing or not the viewer's: the same text
+/// either way, and 404 for a scoped viewer, so neither tells the other apart.
+fn no_row(scope: &Scope, table: &Table, id: &str) -> Error {
+    let text = format!("No row with id \"{id}\" in \"{}\".", table.name);
+    if crate::rows::scope_filter(scope, table).restricted() {
+        Error::missing_text(text)
+    } else {
+        bad(text)
+    }
+}
+
 fn date_ok(text: &str) -> bool {
     chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
 }
@@ -713,7 +742,13 @@ fn ref_problem(
             Some(target_table) => scope.place(target_table, false)?,
             None => Place { key: scope.app.clone(), tbl: target.clone() },
         };
-        if !row_exists(conn, &place, id)? {
+        let seen = match schema.table(target) {
+            Some(target_table) if crate::rows::scope_filter(scope, target_table).restricted() => {
+                visible_row(conn, scope, target_table, &place, id)?.is_some()
+            }
+            _ => row_exists(conn, &place, id)?,
+        };
+        if !seen {
             return Err(bad(format!(
                 "{}.{} points to a row that is not in \"{target}\".",
                 table.name, col.name
@@ -794,7 +829,7 @@ fn full(place: &Place, app: &'static str, store: &'static str) -> Error {
 pub fn table_rows(conn: &Connection, scope: &Scope, schema: &Schema, table_name: &str) -> Outcome<Vec<Value>> {
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, false)?;
-    Ok(rows_of(conn, &place)?
+    Ok(visible_rows(conn, scope, table, &place)?
         .into_iter()
         .map(|(id, _, data)| present(table, &id, &data))
         .collect())
@@ -802,7 +837,7 @@ pub fn table_rows(conn: &Connection, scope: &Scope, schema: &Schema, table_name:
 
 pub fn db_get(conn: &Connection, scope: &Scope, schema: &Schema, table_name: &str, id: &str) -> Outcome<Value> {
     let table = check_table(schema, table_name)?;
-    match stored_row(conn, &scope.place(table, false)?, id)? {
+    match visible_row(conn, scope, table, &scope.place(table, false)?, id)? {
         Some(data) => Ok(present(table, id, &data)),
         None => Ok(Value::Null),
     }
@@ -866,7 +901,7 @@ pub fn db_list(
             )));
         }
     }
-    let mut rows = rows_of(conn, &place)?;
+    let mut rows = visible_rows(conn, scope, table, &place)?;
     if let Some(where_value) = opts.get("where").filter(|v| !v.is_null()) {
         let Some(filters) = where_value.as_object() else {
             return Err(bad("list where must be an object of column values."));
@@ -950,7 +985,8 @@ pub fn db_insert(
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, true)?;
     let app = place.key.as_str();
-    let data = clean_insert(table, values)?;
+    let mut data = clean_insert(table, values)?;
+    crate::rows::scope_filter(scope, table).fill(&mut data)?;
     let (seq, bytes) = meta(conn, app)?;
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM app_rows WHERE app=?1",
@@ -996,10 +1032,13 @@ pub fn db_update(
 ) -> Outcome<Value> {
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, true)?;
-    let Some(existing) = stored_row(conn, &place, id)? else {
-        return Err(bad(format!("No row with id \"{id}\" in \"{}\".", table.name)));
+    let Some(existing) = visible_row(conn, scope, table, &place, id)? else {
+        return Err(no_row(scope, table, id));
     };
     let data = clean_update(table, &existing, patch)?;
+    if !crate::rows::scope_filter(scope, table).allows(&data) {
+        return Err(Error::forbidden(crate::rows::NOT_YOURS_CHANGE));
+    }
     store_row(conn, scope, &place, schema, table, id, &data, now)
 }
 
@@ -1013,8 +1052,8 @@ pub fn db_delete(
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, true)?;
     let app = place.key.as_str();
-    let Some(data) = stored_row(conn, &place, id)? else {
-        return Err(bad(format!("No row with id \"{id}\" in \"{}\".", table.name)));
+    let Some(data) = visible_row(conn, scope, table, &place, id)? else {
+        return Err(no_row(scope, table, id));
     };
     for other in &schema.tables {
         for col in &other.columns {
@@ -1261,6 +1300,9 @@ pub fn call_function(
     let (mut child, rx, stdin) = spawn_node(&json!({"code": function.code, "input": input}))?;
     let deadline = std::time::Instant::now() + FUNCTION_WAIT;
     let mut stdin = Some(stdin);
+    // A scoped viewer asking for a row that is not theirs gets 404 when the
+    // function lets that error end the call.
+    let mut missing: Option<String> = None;
     let finish = |child: &mut std::process::Child, stdin: &mut Option<std::process::ChildStdin>| {
         stdin.take();
         let _ = child.kill();
@@ -1292,13 +1334,25 @@ pub fn call_function(
                 return Ok(value);
             }
             let text = message["error"].as_str().unwrap_or("The function failed.");
-            return Err(bad(text.chars().take(300).collect::<String>()));
+            let text: String = text.chars().take(300).collect();
+            if missing.as_deref() == Some(text.as_str()) {
+                return Err(Error::missing_text(text));
+            }
+            if crate::rows::refusal(&text) && scope.view.viewer != crate::rows::Viewer::Owner {
+                return Err(Error::forbidden_text(text));
+            }
+            return Err(bad(text));
         }
         let op = message["op"].as_str().unwrap_or_default().to_owned();
         let args = message.get("args").cloned().unwrap_or(Value::Null);
         let reply = match apply_op(conn, scope, schema, &op, &args, now) {
             Ok(value) => json!({"ok": true, "value": value}),
-            Err(error) => json!({"ok": false, "error": error.message()}),
+            Err(error) => {
+                if error.is_missing() && missing.is_none() {
+                    missing = Some(error.message().chars().take(300).collect());
+                }
+                json!({"ok": false, "error": error.message()})
+            }
         };
         let mut out = reply.to_string();
         out.push('\n');
@@ -1391,7 +1445,7 @@ async fn guest_table(
     db.transact(move |conn, now| {
         let data = app_data(conn, &token, now)?;
         rate(conn, &data.id, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
-        let scope = crate::store::scope(conn, &data.id)?;
+        let scope = crate::rows::scope_as(conn, &data.id, crate::rows::Viewer::Link)?;
         let rows = table_rows(conn, &scope, &data.schema, &table)?;
         Ok(Json(json!({"rows": rows})))
     })
@@ -1412,7 +1466,7 @@ async fn guest_fn(
     }
     db.transact(move |conn, now| {
         let data = app_data(conn, &token, now)?;
-        let scope = crate::store::scope(conn, &data.id)?;
+        let scope = crate::rows::scope_as(conn, &data.id, crate::rows::Viewer::Link)?;
         let output = call_function(conn, &scope, &data.schema, &data.functions, &name, &input, false, now)?;
         Ok(Json(json!({"output": output})))
     })
@@ -1477,6 +1531,37 @@ async fn owner_fn(
         Ok(Json(json!({"output": output})))
     })
     .await
+}
+
+fn live_app(conn: &Connection, id: &str, now: i64) -> Outcome<(Schema, Functions)> {
+    let snapshot: String = conn
+        .query_row(
+            "SELECT snapshot FROM custom_apps WHERE id=?1 AND closed IS NULL AND deadline>?2",
+            params![id, now],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(Error::gone)?;
+    load_app(&snapshot)
+}
+
+/// The rows of one table that a signed-in person on the app's own domain may
+/// see. The email comes from the site session, never from the request.
+pub fn person_rows(conn: &Connection, app: &str, email: &str, table: &str, now: i64) -> Outcome<Value> {
+    let (schema, _) = live_app(conn, app, now)?;
+    rate(conn, app, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    Ok(json!({"rows": table_rows(conn, &scope, &schema, table)?}))
+}
+
+/// Run a function for a signed-in person on the app's own domain: every db
+/// call it makes sees and changes only that person's rows.
+pub fn person_call(conn: &Connection, app: &str, email: &str, name: &str, body: &Value, now: i64) -> Outcome<Value> {
+    let input = input_body(body)?;
+    let (schema, functions) = live_app(conn, app, now)?;
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    let output = call_function(conn, &scope, &schema, &functions, name, &input, false, now)?;
+    Ok(json!({"output": output}))
 }
 
 pub fn routes() -> Router<Database> {

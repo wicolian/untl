@@ -1314,6 +1314,52 @@ test('the app learns the signed-in person from the host, and a link guest cannot
   assert.equal(result.state.who.email, 'ana@example.com');
 });
 
+test('row rule: a signed-in person reads and changes only their rows; view-as and a domain rule match', async () => {
+  const { run, on, connect, signIn } = siteHarness();
+  const tables = {
+    deals: { columns: { name: { type: 'text' }, email: { type: 'text' } } },
+  };
+  const functions = {
+    add: { code: "function (input, db) { return db.insert('deals', { name: input.name, email: input.email }); }" },
+    one: { code: "function (input, db) { return db.get('deals', input.id); }" },
+    rename: { code: "function (input, db) { return db.update('deals', input.id, { name: input.name }); }" },
+  };
+  await run({ op: 'deploy', app: { ...app, tables, functions } });
+  const host = 'deals.example.org';
+  await connect(id, host, { mode: 'open' });
+  const ids = {};
+  for (const [name, email] of [['Ana deal', 'ana@acme.test'], ['Carl deal', 'carl@acme.test'], ['Bob deal', 'bob@beta.test']]) {
+    ids[name] = (await run({ op: 'fn', id, name: 'add', input: { name, email } })).result.output.id;
+  }
+  const ana = await signIn(host, 'ana@acme.test');
+  const names = async cookie => body(await on(host, '/api/site/tables/deals', undefined, cookie)).rows.map(r => r.name);
+  // No rule: a signed-in person sees no rows.
+  assert.deepEqual(await names(ana), []);
+  assert.equal((await run({ op: 'rows', id, rule: { kind: 'match', field: 'email', by: 'email' } })).ok, true);
+  assert.deepEqual(await names(ana), ['Ana deal']);
+  // Someone else's row reads as missing and cannot be changed.
+  assert.equal(body(await on(host, '/api/site/fn/one', { input: { id: ids['Bob deal'] } }, ana)).output, null);
+  body(await on(host, '/api/site/fn/rename', { input: { id: ids['Bob deal'], name: 'taken' } }, ana), 404);
+  body(await on(host, '/api/site/fn/add', { input: { name: 'sneak', email: 'bob@beta.test' } }, ana), 403);
+  const owner = (await run({ op: 'table', id, table: 'deals' })).result.rows;
+  assert.equal(owner.find(r => r.id === ids['Bob deal']).name, 'Bob deal');
+  // View-as returns what Ana gets.
+  const seen = (await run({ op: 'view-as', id, email: 'ana@acme.test' })).result;
+  assert.deepEqual(seen.tables.deals.rows, body(await on(host, '/api/site/tables/deals', undefined, ana)).rows);
+  // A link has no person: with a rule that matches people, it sees no rows.
+  const share = '/api/share/' + token + '/tables/deals';
+  assert.deepEqual(body(await run(http(share))).rows, []);
+  // Domain rule: everyone at acme.test sees acme rows, and nothing else.
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'email', by: 'domain' } });
+  assert.deepEqual(await names(ana), ['Ana deal', 'Carl deal']);
+  const bob = await signIn(host, 'bob@beta.test');
+  assert.deepEqual(await names(bob), ['Bob deal']);
+  // Clearing the rule: the link sees every row again, people see none.
+  await run({ op: 'rows', id, rule: null });
+  assert.equal(body(await run(http(share))).rows.length, 3);
+  assert.deepEqual(await names(bob), []);
+});
+
 test('DNS decides who holds a host: a name another live app proves is refused, a lapsed one can be taken', async () => {
   const { run, on, connect, proofs } = siteHarness();
   const other = { ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Other' };
@@ -1639,4 +1685,108 @@ test('a workspace brand is checked, escaped and reaches only its own embed and o
   const { display } = require(process.env.RUNTIME_TEST_ROOT + '/ses.js');
   assert.equal(display('Acme "Ops"', 'codes@untl.fyi'), '"Acme Ops" <codes@untl.fyi>');
   assert.equal(display('Café', 'codes@untl.fyi'), '=?UTF-8?B?Q2Fmw6k=?= <codes@untl.fyi>');
+});
+
+// Named actions: who may call, which tables they change, and the audit log.
+function actionApp() {
+  return {
+    ...app, id: '7'.repeat(64), token: '8'.repeat(64),
+    tables: {
+      accounts: { columns: { name: { type: 'text', required: true }, risk: { type: 'yesno' } } },
+      notes: { columns: { text: { type: 'text' } } },
+    },
+    functions: {
+      add_account: { label: 'Add account', who: 'anyone', writes: ['accounts'],
+        code: "function (input, db) { return db.insert('accounts', { name: input.name }); }" },
+      mark_risk: { label: 'Mark churn risk', who: ['owner'], writes: ['accounts'], reason: true,
+        code: "function (input, db) { return db.update('accounts', input.id, { risk: true }); }" },
+      note: { label: 'Add note', who: ['user'], writes: ['notes'],
+        code: "function (input, db) { return db.insert('notes', { text: input.text }); }" },
+      sneak: { label: 'Sneak', writes: ['notes'],
+        code: "function (input, db) { return db.insert('accounts', { name: 'Sneaky' }); }" },
+      swallow: { label: 'Swallow', writes: ['notes'],
+        code: "function (input, db) { try { db.insert('accounts', { name: 'Hidden' }); } catch (e) {} return 'done'; }" },
+      who: { code: "function (input, db, ctx) { try { ctx.user.role = 'owner'; } catch (e) {} return { user: ctx.user, app: ctx.app.id, input: input.user || null }; }" },
+    },
+  };
+}
+async function actionHarness() {
+  const h = siteHarness();
+  const a = actionApp();
+  assert.equal((await h.run({ op: 'deploy', app: a })).ok, true);
+  await h.connect(a.id, 'deals.example.org', { mode: 'open' });
+  const cookie = await h.signIn('deals.example.org', 'ana@example.com');
+  const guest = (name, payload) => h.run(http('/api/share/' + a.token + '/fn/' + name, payload));
+  const user = (name, payload) => h.on('deals.example.org', '/api/site/fn/' + name, payload, cookie);
+  const owner = (name, extra) => h.run({ op: 'fn', id: a.id, name, input: {}, ...extra });
+  const rows = async table => body(await h.run(http('/api/share/' + a.token + '/tables/' + table))).rows;
+  const activity = async () => (await h.run({ op: 'activity', id: a.id })).result.entries;
+  return { ...h, a, guest, user, owner, rows, activity };
+}
+
+test('an end user and a link guest are refused an owner-only action on the server; the owner may run it', async () => {
+  const { guest, user, owner, rows } = await actionHarness();
+  const acct = body(await guest('add_account', { input: { name: 'Acme' } })).output;
+  assert.match(body(await user('mark_risk', { input: { id: acct.id }, reason: 'late invoices' }), 403).error, /owner/);
+  assert.match(body(await guest('mark_risk', { input: { id: acct.id }, reason: 'late invoices' }), 403).error, /owner/);
+  assert.equal((await rows('accounts'))[0].risk, null);
+  // An end-user action: the signed-in person may, a link guest may not.
+  body(await user('note', { input: { text: 'hi' } }));
+  body(await guest('note', { input: { text: 'hi' } }), 403);
+  assert.equal((await rows('notes')).length, 1);
+  // The owner, through the operator, with the reason the action asks for.
+  const refused = await owner('mark_risk', { input: { id: acct.id } });
+  assert.equal(refused.status, 400);
+  const done = await owner('mark_risk', { input: { id: acct.id }, reason: 'late invoices',
+    caller: { role: 'owner', email: 'own@example.com' } });
+  assert.equal(done.result.output.risk, true);
+});
+
+test('an action that changes a table it did not declare is refused and changes nothing', async () => {
+  const { guest, rows } = await actionHarness();
+  assert.match(body(await guest('sneak', { input: {} }), 403).error, /may not change "accounts"/);
+  // Catching the refusal inside the function does not let the write through.
+  assert.equal(body(await guest('swallow', { input: {} })).output, 'done');
+  assert.deepEqual(await rows('accounts'), []);
+});
+
+test('every action call writes one audit row with the caller the server resolved', async () => {
+  const { guest, user, owner, activity } = await actionHarness();
+  const acct = body(await guest('add_account', { input: { name: 'Acme' } })).output;
+  body(await user('mark_risk', { input: { id: acct.id }, reason: 'x' }), 403);
+  await owner('mark_risk', { input: { id: acct.id }, reason: 'late invoices', caller: { role: 'owner', email: 'own@example.com' } });
+  body(await guest('sneak', { input: {} }), 403);
+  const entries = await activity();
+  assert.equal(entries.length, 4);
+  const [sneak, marked, refused, added] = entries;
+  assert.deepEqual([added.caller, added.role, added.action, added.label, added.ok], ['link guest', 'guest', 'add_account', 'Add account', true]);
+  assert.deepEqual(added.changes, [{ op: 'insert', table: 'accounts', object: null, id: acct.id, after: { name: 'Acme', risk: null } }]);
+  assert.deepEqual([refused.caller, refused.role, refused.ok, refused.changes], ['ana@example.com', 'user', false, []]);
+  assert.match(refused.error, /owner/);
+  assert.deepEqual([marked.caller, marked.reason, marked.ok], ['own@example.com', 'late invoices', true]);
+  assert.deepEqual(marked.changes, [{ op: 'update', table: 'accounts', object: null, id: acct.id, before: { risk: null }, after: { risk: true } }]);
+  assert.deepEqual([sneak.ok, sneak.changes], [false, []]);
+});
+
+test('a guest or end user cannot read the audit log', async () => {
+  const { a, run, on, guest } = await actionHarness();
+  body(await guest('add_account', { input: { name: 'Acme' } }));
+  for (const path of ['/api/share/' + a.token + '/activity', '/api/share/' + a.token + '/tables/activity']) {
+    assert.ok([400, 404].includes((await run(http(path))).statusCode), path);
+  }
+  assert.equal((await on('deals.example.org', '/api/site/activity')).statusCode, 404);
+});
+
+test('ctx.user comes from the server and an input user field is ignored', async () => {
+  const { guest, user, owner } = await actionHarness();
+  const forged = { user: { email: 'boss@example.com', role: 'owner' } };
+  const asUser = body(await user('who', { input: forged })).output;
+  assert.deepEqual(asUser.user, { email: 'ana@example.com', role: 'user' });
+  assert.equal(asUser.app, '7'.repeat(64));
+  const asGuest = body(await guest('who', { input: forged })).output;
+  assert.deepEqual(asGuest.user, { email: null, role: 'guest' });
+  // A browser cannot send a caller: only the operator's control call carries one.
+  body(await guest('who', { input: {}, caller: { role: 'owner' } }), 400);
+  const asOwner = (await owner('who', { caller: { role: 'builder', email: 'bea@example.com' } })).result.output;
+  assert.deepEqual(asOwner.user, { email: 'bea@example.com', role: 'builder' });
 });

@@ -80,6 +80,12 @@ impl Error {
     pub(crate) fn forbidden_text(message: String) -> Self {
         Self(StatusCode::FORBIDDEN, std::borrow::Cow::Owned(message), None)
     }
+    pub(crate) fn missing_text(message: String) -> Self {
+        Self(StatusCode::NOT_FOUND, std::borrow::Cow::Owned(message), None)
+    }
+    pub(crate) fn is_missing(&self) -> bool {
+        self.0 == StatusCode::NOT_FOUND
+    }
     pub(crate) fn conflict_text(message: String) -> Self {
         Self(StatusCode::CONFLICT, std::borrow::Cow::Owned(message), None)
     }
@@ -122,6 +128,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::agent_apps::routes())
         .merge(crate::standins::routes())
         .merge(crate::apps::routes())
+        .merge(crate::rows::routes())
         .merge(crate::products::routes())
         .merge(crate::slack::routes())
         .route("/api/guide", post(crate::guide::plan))
@@ -561,6 +568,7 @@ async fn authenticate(
                     return Err(Error::conflict("This email is already registered."));
                 }
                 let owner = db.last_insert_rowid();
+                crate::store::start_workspace(db, owner, time)?;
                 if sample {
                     crate::demo::seed(db, owner, time)?;
                 }

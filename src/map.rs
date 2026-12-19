@@ -372,6 +372,10 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
             "appId": launch.as_ref().and(app.clone()),
             "objects": names, "uses": uses, "functions": functions, "feeds": feeds, "actions": actions, "reads": reads,
         }));
+        // Who sees which rows of a launched app, as one sentence.
+        if let (Some(entry), Some(launched)) = (apps.last_mut(), app.as_deref().filter(|_| launch.is_some())) {
+            entry["rows"] = crate::rows::summary(conn, launched)?;
+        }
     }
 
     objects.extend(crate::store::objects(conn, user)?);

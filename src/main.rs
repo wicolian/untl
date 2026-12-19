@@ -43,6 +43,7 @@ mod receipts;
 mod records;
 mod referral;
 mod reminders;
+mod rows;
 mod scope;
 mod search;
 mod sheets;

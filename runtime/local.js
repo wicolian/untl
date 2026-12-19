@@ -37,6 +37,19 @@ function memoryStore() {
     }
     return rows;
   }
+  // Action audit log: entries per app, and per shared record the entries that
+  // touched it, so a record's history reads across apps.
+  const activity = new Map(), recordRefs = new Map();
+  function appendActivity(entry, refs) {
+    const list = activity.get(entry.app) || [];
+    const n = list.length + 1;
+    list.push({ ...entry, n });
+    activity.set(entry.app, list);
+    for (const ref of refs) {
+      const k = ref.store + ':' + ref.object + ':' + ref.id;
+      recordRefs.set(k, [...(recordRefs.get(k) || []), { app: entry.app, n }]);
+    }
+  }
   const hands = new Map(), handWrites = new Map();
   const siteHosts = new Map(), siteCodes = new Map(), siteUsers = new Map(), siteSessions = new Map(),
     siteRates = new Map();
@@ -295,20 +308,58 @@ function memoryStore() {
         },
       };
     },
-    async tableList(app, schema, table, now) {
+    // Row scoping, the same shape as DynamoDB (docs/row-scoping.md).
+    scopeFor(app, schema, viewer) {
+      if (viewer === 'owner') return null;
+      if (viewer !== 'link' && !(viewer && typeof viewer.email === 'string')) throw live.fail(500, 'Could not complete this request.');
+      const rule = tables.parseRule(app.rowRule);
+      let companies = [];
+      if (rule && rule.by === 'company' && rule.contacts?.store && viewer.email && app.workspace &&
+          storeOwners.get(rule.contacts.store) === app.workspace) {
+        companies = tables.companiesOf(rule, viewer.email, sharedRows.get(rule.contacts.store + ':' + rule.contacts.object));
+      }
+      return tables.scopeFilters(rule, viewer, schema, companies);
+    },
+    setRowRule(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.rowRule = text; else delete next.rowRule;
+      apps.set(app.id, next);
+      return true;
+    },
+    async tableList(app, schema, table, now, viewer) {
       activeApp(app.id, app.grant, now);
       liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
       const bindings = tables.appBindings(app, schema);
       if (Object.hasOwn(schema.tables, table)) tables.bindingFor(schema, bindings, table, false);
       const readable = tables.readableBindings(schema, bindings);
       const only = Object.hasOwn(readable, table) ? { [table]: readable[table] } : {};
-      return tables.presentRows(schema, table, loadRows(app, schema, only));
+      const scope = this.scopeFor(app, schema, viewer);
+      return tables.presentRows(schema, table, tables.scopedRows(schema, table, loadRows(app, schema, only), scope?.[table]));
     },
-    async tableFn(app, schema, functions, name, input, owner, now) {
+    async tableFn(app, schema, functions, name, input, owner, now, opts = {}) {
       activeApp(app.id, app.grant, now);
       liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
+      const caller = tables.cleanCaller(opts.caller, owner);
+      const fn = Object.hasOwn(functions, name) ? functions[name] : null;
+      const why = typeof opts.reason === 'string' ? opts.reason.trim() : null;
+      const audit = (changes, error, refs = []) => {
+        if (fn) appendActivity(tables.auditEntry({ app: app.id, name, fn, caller, reason: why, changes, error, at: now }), refs);
+      };
+      try {
+        const done = await this.tableFnRun(app, schema, functions, name, input, owner, now, caller, opts);
+        audit(done.changes, null, done.refs);
+        return done.value;
+      } catch (error) {
+        audit([], error?.message || 'The function failed.');
+        throw error;
+      }
+    },
+    async tableFnRun(app, schema, functions, name, input, owner, now, caller, opts) {
       const bindings = tables.appBindings(app, schema);
       const readable = tables.readableBindings(schema, bindings);
+      const scope = this.scopeFor(app, schema, opts.viewer);
       // Same shape as DynamoDB: read versions, run, and write only if no other
       // call changed the app's rows or a touched object in between.
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -321,7 +372,8 @@ function memoryStore() {
         }
         const rows = loadRows(app, schema, readable);
         const seq = tableSeqs.get(app.id) || 0;
-        const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner, bound });
+        const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner, bound, caller,
+          app: app.id, reason: opts.reason, confirmed: opts.confirmed, scope });
         const touched = Object.keys(readable).filter(table =>
           JSON.stringify(rows[table] || []) !== JSON.stringify(result.rows[table] || []));
         for (const table of touched) {
@@ -346,9 +398,25 @@ function memoryStore() {
           sharedSeqs.set(k, Math.max(sharedSeqs.get(k) || 0, result.seqs?.[table] || 0));
           sharedVersions.set(k, versions[table] + 1);
         }
-        return result.value;
+        const refs = result.changes.filter(change => readable[change.table])
+          .map(change => ({ store: readable[change.table].store, object: readable[change.table].object, id: change.id }));
+        return { value: result.value, changes: result.changes, refs };
       }
       throw live.fail(409, 'The app changed. Try again.');
+    },
+    // Newest first. Never more than 200 per read.
+    async activity(appId, limit = 100) {
+      return [...(activity.get(appId) || [])].reverse().slice(0, Math.min(limit, 200));
+    },
+    async recordHistory(storeId, object, id, limit = 100) {
+      const refs = recordRefs.get(storeId + ':' + object + ':' + id) || [];
+      const out = [];
+      for (const ref of [...refs].reverse()) {
+        const entry = (activity.get(ref.app) || [])[ref.n - 1];
+        if (entry) out.push(entry);
+        if (out.length >= Math.min(limit, 200)) break;
+      }
+      return out;
     },
     setBindings(app, text, owner, now) {
       const current = apps.get(app.id);

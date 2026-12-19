@@ -886,3 +886,51 @@ async fn a_draft_grant_is_used_once_and_never_reaches_a_later_app() {
     crate::store::sync(&conn, owner_id, "app-b", Some("proj-1"), &tables, t + 1).unwrap();
     assert_eq!(mode("app-b"), "none");
 }
+
+/// Make `owner` a new workspace on a server whose default turns shared objects on.
+async fn new_workspace(f: &Fixture, email: &str, setting: Option<&'static str>) {
+    let db = Database::open(f.path.clone()).unwrap();
+    let email = email.to_owned();
+    db.transact(move |conn, now| {
+        let id: i64 = conn.query_row("SELECT id FROM owners WHERE email=?1", [&email], |r| r.get(0))?;
+        crate::store::start_workspace_with(conn, id, now, setting)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_new_workspace_starts_on_and_its_map_rows_outlive_a_deleted_app() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "fresh").await;
+    new_workspace(&f, "fresh@example.test", Some("on")).await;
+    let desk = file(
+        "Support desk",
+        customers(None, json!({"name": {"type": "text"}})),
+        "customer",
+    );
+    // No switch was touched: the app binds the object and launches.
+    let (code, a) = launch(&f.app, &owner, &desk).await;
+    assert_eq!(code, 200, "{a}");
+    grant(&f.app, &owner, &a, "customer", "write").await;
+    let a_id = a["id"].as_str().unwrap().to_owned();
+    ok(&f.app, &owner, &format!("/api/apps/{a_id}/fn/add"), json!({"input": {"name": "Ada"}})).await;
+    let closed = ok(&f.app, &owner, &format!("/api/apps/{a_id}/close"), json!({})).await;
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{a_id}/delete"),
+        json!({"version": closed["version"], "confirm": "DELETE"}),
+    )
+    .await;
+    let map = ok(&f.app, &owner, "/api/map", Value::Null).await;
+    let object = map["objects"].as_array().unwrap().iter().find(|o| o["id"] == "map/customer").cloned();
+    assert_eq!(object.map(|o| o["records"].clone()), Some(json!(1)), "{map}");
+
+    // A workspace that already has a switch keeps it, whatever the default.
+    let old = signup(&f.app, "older").await;
+    ok(&f.app, &old, "/api/map/store", json!({"on": false})).await;
+    new_workspace(&f, "older@example.test", Some("on")).await;
+    let off = ok(&f.app, &old, "/api/map", Value::Null).await;
+    assert_eq!(off["store"]["on"], false);
+}

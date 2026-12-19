@@ -1,7 +1,9 @@
 //! The map store: one shared home for the workspace's business objects. An app
 //! table that declares `object` reads and writes the object's rows here instead of
 //! keeping its own. Rows live in `app_rows` under the key `map:<owner>`, so closing
-//! or deleting an app never touches them. Off by default for every workspace.
+//! or deleting an app never touches them. On for new workspaces when the server
+//! sets UNTL_SHARED_OBJECTS=on (the shipped image does); existing workspaces
+//! keep their switch.
 //! Design: docs/design/map-store.md.
 use crate::{
     api::{Error, Outcome, owner},
@@ -88,6 +90,8 @@ pub struct Scope {
     bound: BTreeMap<String, (String, Mode)>,
     /// Fields any binding marks unique: one rule for every app that writes.
     unique: BTreeMap<String, Vec<String>>,
+    /// Who is calling and the app's row rule (`rows::scope_filter`). Owner by default.
+    pub view: crate::rows::View,
 }
 
 impl Scope {
@@ -99,6 +103,7 @@ impl Scope {
             enabled: false,
             bound: BTreeMap::new(),
             unique: BTreeMap::new(),
+            view: crate::rows::View::owner(),
         }
     }
 
@@ -197,6 +202,7 @@ pub fn scope(conn: &Connection, app: &str) -> Outcome<Scope> {
         enabled,
         bound,
         unique,
+        view: crate::rows::View::owner(),
     })
 }
 
@@ -225,6 +231,30 @@ pub fn set_enabled(conn: &Connection, owner: i64, on: bool, now: i64) -> Outcome
          ON CONFLICT(owner) DO UPDATE SET enabled=?2, updated=?4",
         params![owner, on as i64, store_id, now],
     )?;
+    Ok(())
+}
+
+/// Whether new workspaces start with shared objects on. The shipped image sets
+/// `UNTL_SHARED_OBJECTS=on`; a server without it keeps the old default (off).
+pub fn new_workspaces_on(setting: Option<&str>) -> bool {
+    matches!(setting.map(str::trim), Some("on" | "1" | "true"))
+}
+
+/// A workspace that was just made starts with the switch on when the server's
+/// default says so. A workspace that already has a switch is never changed, so
+/// existing workspaces keep today's behaviour until their owner turns it on.
+pub fn start_workspace(conn: &Connection, owner: i64, now: i64) -> Outcome<()> {
+    start_workspace_with(conn, owner, now, std::env::var("UNTL_SHARED_OBJECTS").ok().as_deref())
+}
+
+pub fn start_workspace_with(conn: &Connection, owner: i64, now: i64, setting: Option<&str>) -> Outcome<()> {
+    let has_switch = conn
+        .query_row("SELECT 1 FROM map_store WHERE owner=?1", [owner], |_| Ok(()))
+        .optional()?
+        .is_some();
+    if new_workspaces_on(setting) && !has_switch {
+        set_enabled(conn, owner, true, now)?;
+    }
     Ok(())
 }
 
