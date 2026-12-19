@@ -7,7 +7,11 @@ type Message = Record<string, unknown>;
 type Listener = (event: unknown) => void;
 
 // Run the real boot script from frameBoot.ts with small browser stand-ins.
-function boot(check: boolean, server = false) {
+function boot(
+  check: boolean,
+  server = false,
+  previewTables?: { tables?: Record<string, unknown>; functions?: Record<string, { code?: string }> },
+) {
   const listeners: Record<string, Listener[]> = {};
   const channels: FakePort[] = [];
   const timers: (() => void)[] = [];
@@ -55,7 +59,7 @@ function boot(check: boolean, server = false) {
   });
   const doc = documentFor(
     "<!doctype html><html><body>Hello</body></html>",
-    { data: {}, links: [], state: {}, server },
+    { data: {}, links: [], state: {}, server, ...(previewTables ? { previewTables } : {}) },
     check,
   );
   const script = doc.match(/<script>([\s\S]*?)<\/script>/);
@@ -72,6 +76,10 @@ function boot(check: boolean, server = false) {
   const untl = vm.runInContext("window.untl", context) as {
     save(next: Record<string, unknown>): Promise<unknown>;
     run(input: Record<string, unknown>): Promise<unknown>;
+    tables?: {
+      read(name: string): Promise<Record<string, unknown>[]>;
+      call(fn: string, input: Record<string, unknown>): Promise<unknown>;
+    };
   };
   return { port, fire, flush, untl };
 }
@@ -154,4 +162,26 @@ test("an untl.run refusal during the check is not reported", async () => {
   const check = frame.port.messages.find((m) => m.check);
   assert.ok(check);
   assert.equal((check.check as { ok: unknown }).ok, true);
+});
+
+test("a draft preview runs its declared tables and sample loader in memory, not on the server", async () => {
+  const frame = boot(false, false, {
+    tables: { records: { columns: { account: { type: "text" } } } },
+    functions: {
+      load_sample: {
+        code: "function (input, db) { db.insert('records', {account: 'Northwind'}); return {loaded: true}; }",
+      },
+    },
+  });
+  assert.ok(frame.untl.tables, "preview tables are available");
+  const rows = await frame.untl.tables.read("records");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].account, "Northwind");
+  // The sample loader ran once on open, so a second call adds a second row.
+  const out = await frame.untl.tables.call("load_sample", {});
+  assert.deepEqual(JSON.parse(JSON.stringify(out)), { loaded: true });
+  assert.equal((await frame.untl.tables.read("records")).length, 2);
+  assert.equal(frame.port.messages.some((m) => m.kind === "table" || m.kind === "call"), false);
+  const plain = boot(false);
+  assert.equal(plain.untl.tables, undefined);
 });

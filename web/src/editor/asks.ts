@@ -49,6 +49,8 @@ export type AccessAskArgs = {
   until: number;
   // Sign-in by email can be set here (hosted Untl with a subdomain).
   signIn: boolean;
+  // The starter's default row rule, when its config names one.
+  defaultRule?: { field: string; by: Match };
 };
 export type AccessAnswer =
   | {

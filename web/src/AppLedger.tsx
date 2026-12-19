@@ -15,6 +15,9 @@ import "./ledger.css";
 
 type Facts = { who?: string; opens?: number };
 
+// A Studio draft: a project saved on the server that was never published.
+export type DraftProject = { id: string; title: string; updated: number };
+
 export function whoUses(app: Pick<AppRun, "token" | "site" | "accessPlan">): string {
   if (app.accessPlan?.assignments.length) {
     const n = app.accessPlan.assignments.length;
@@ -34,13 +37,17 @@ const DAY = 86_400_000;
 
 export function AppLedger({
   apps,
+  drafts = [],
   onOpen,
+  onOpenDraft,
   onAll,
   limit,
   onChanged,
 }: {
   apps: AppSummary[];
+  drafts?: DraftProject[];
   onOpen: (id: string) => void;
+  onOpenDraft?: (projectId: string) => void;
   onAll?: () => void;
   limit?: number;
   onChanged?: () => void;
@@ -109,18 +116,26 @@ export function AppLedger({
       setExtending("");
     }
   }
+  const draftRows = useMemo(
+    () => [...drafts].sort((a, b) => b.updated - a.updated),
+    [drafts],
+  );
   const shown = limit ? rows.slice(0, limit) : rows;
+  const shownDrafts = onOpenDraft ? draftRows : [];
   const live = apps.filter((a) => !a.closedAt).length;
+  const total = apps.length + shownDrafts.length;
   return (
     <section className="ledger" aria-label="Your apps">
       <header className="ledger-head">
         <h2>Your apps</h2>
         <span className="ledger-count">
-          {live} live{apps.length > live ? `, ${apps.length - live} ended` : ""}
+          {live} live
+          {shownDrafts.length ? `, ${shownDrafts.length} draft${shownDrafts.length === 1 ? "" : "s"}` : ""}
+          {apps.length > live ? `, ${apps.length - live} ended` : ""}
         </span>
-        {onAll && apps.length > shown.length && (
+        {onAll && total > shown.length + shownDrafts.length && (
           <button className="u-link" onClick={onAll}>
-            All {apps.length} apps
+            All {total} apps
           </button>
         )}
       </header>
@@ -160,6 +175,30 @@ export function AppLedger({
           <span role="columnheader">Status</span>
           <span role="columnheader">Until</span>
         </div>
+        {shownDrafts.map((d) => (
+          <button
+            key={"draft-" + d.id}
+            type="button"
+            role="row"
+            className="ledger-row is-draft"
+            onClick={() => onOpenDraft?.(d.id)}
+          >
+            <span role="cell" className="ledger-name">
+              {d.title}
+            </span>
+            <span role="cell" className="ledger-who">
+              Only you
+            </span>
+            {usage !== "missing" && <span role="cell" className="num" />}
+            <span role="cell">
+              <span className="ledger-status is-draft">Draft</span>
+            </span>
+            <span role="cell" className="ledger-until">
+              Not published
+              <ArrowRight size={14} className="ledger-go" aria-hidden="true" />
+            </span>
+          </button>
+        ))}
         {shown.map((a) => {
           const f = facts[a.id] ?? {};
           const tone = untilView({

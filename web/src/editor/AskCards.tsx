@@ -464,9 +464,22 @@ function AccessCard({ args, result, addResult }: Render<AccessAskArgs, AccessAns
   const [dealQuery, setDealQuery] = useState("");
   const [deals, setDeals] = useState<Deal[] | "missing" | null>(null);
   const [deal, setDeal] = useState<Deal | null>(null);
-  const guess = args.fields.find((f) => /email/i.test(f)) ?? args.fields.find((f) => /domain|company|account/i.test(f)) ?? "";
+  const starterRule =
+    args.defaultRule && args.fields.includes(args.defaultRule.field)
+      ? args.defaultRule
+      : null;
+  const guess =
+    starterRule?.field ??
+    args.fields.find((f) => /email/i.test(f)) ??
+    args.fields.find((f) => /domain|company|account/i.test(f)) ??
+    "";
   const [field, setField] = useState(guess);
-  const [by, setBy] = useState<Match>(/domain|company|account/i.test(guess) && !/email/i.test(guess) ? "domain" : "email");
+  const [by, setBy] = useState<Match>(
+    starterRule?.by ??
+      (/domain|company|account/i.test(guess) && !/email/i.test(guess)
+        ? "domain"
+        : "email"),
+  );
   const [allRows, setAllRows] = useState(false);
   const [as, setAs] = useState("");
   const [shown, setShown] = useState<{ email: string; rows: Record<string, unknown>[] | null } | null>(null);
@@ -524,8 +537,8 @@ function AccessCard({ args, result, addResult }: Render<AccessAskArgs, AccessAns
         </div>
         {!args.signIn && (
           <p className="ask-small">
-            Sign-in by email needs the app on your own subdomain, on hosted Untl. Here it opens by link, and a row
-            rule shows link visitors no rows.
+            Sign-in by email needs the app on your own address. Add one under Where, then choose people here. Until
+            then it opens by link, and a row rule shows link visitors no rows.
           </p>
         )}
         {who === "domain" && (

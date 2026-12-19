@@ -238,6 +238,13 @@ fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: O
     Ok((title, file))
 }
 
+/// Every starter page asks once whether its viewer is the workspace side, so
+/// only the owner sees controls that would refuse a guest.
+fn with_manager(mut functions: Value) -> Value {
+    functions["can_manage"] = json!({"ownerOnly": true, "code": "function (input, db) { return {owner: true}; }"});
+    functions
+}
+
 const SALES_DEFAULT: (&str, &[(&str, &str)]) = (
     "Accounts",
     &[("account", "text"), ("stage", "text"), ("amount", "number"), ("close_date", "date")],
@@ -386,7 +393,7 @@ fn hackathon() -> String {
         json!({}),
         HACKATHON_JS,
         tables,
-        functions,
+        with_manager(functions),
     )
 }
 
@@ -430,7 +437,7 @@ fn sales_poc(label: &str, cols: &Cols, bind: Option<&str>) -> String {
         json!({"cols": cols.config(), "label": label, "sample": cols.sample}),
         SALES_JS,
         Value::Object(tables),
-        functions,
+        with_manager(functions),
     )
 }
 
@@ -492,7 +499,7 @@ fn admin_console(label: &str, cols: &Cols, bind: Option<&str>) -> String {
         json!({"cols": cols.config(), "label": label, "sample": cols.sample}),
         ADMIN_JS,
         Value::Object(tables),
-        functions,
+        with_manager(functions),
     )
 }
 
@@ -617,9 +624,10 @@ textarea{height:72px;padding:8px 12px;resize:vertical}
 </html>
 "#;
 
-const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'board', note = '', judgeName = '';
+const HACKATHON_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let data = {submissions: [], scores: []}, tab = 'board', note = '', judgeName = '';
   async function load() {
-    try { const [s, r] = await Promise.all([t.read('submissions'), t.read('scores')]); data = {submissions: s, scores: r}; draw(''); }
+    try { manager = await probe; const [s, r] = await Promise.all([t.read('submissions'), t.read('scores')]); data = {submissions: s, scores: r}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   async function call(fn, input, done) {
@@ -633,7 +641,7 @@ const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'b
     }).sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1) || b.n - a.n);
   }
   function draw(error) {
-    const tabs = [['board', 'Leaderboard'], ['submit', 'Submit a project'], ['judge', 'Judge']];
+    const tabs = [['board', 'Leaderboard'], ['submit', 'Submit a project']].concat(manager ? [['judge', 'Judge']] : []);
     let html = '<div class="tabs" role="tablist">' + tabs.map(([k, l]) => '<button role="tab" aria-selected="' + (tab === k) + '" data-tab="' + k + '">' + l + '</button>').join('') + '</div><div class="gap">';
     if (error) html += '<p class="err" role="alert">' + esc(error) + '</p>';
     else if (note) html += '<p class="ok" role="status">' + esc(note) + '</p>';
@@ -646,7 +654,7 @@ const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'b
             (x.s.link ? '<a href="' + esc(x.s.link) + '" target="_blank" rel="noopener">' + esc(x.s.title) + '</a>' : esc(x.s.title)) +
             '<div class="muted">' + esc(x.s.summary) + '</div></td><td>' + esc(x.s.team) + '</td><td class="n">' + x.n + '</td><td class="n">' + (x.avg == null ? '<span class="muted">Not scored</span>' : x.avg.toFixed(1)) + '</td></tr>').join('') +
           '</tbody></table></div>'
-        : '<div class="empty"><p>No projects yet.</p><p class="muted">Share the link so teams can submit, or load three sample projects to see the ranking.</p><button class="primary" id="sample">Load sample projects</button></div>';
+        : '<div class="empty"><p>No projects yet.</p><p class="muted">Share the link so teams can submit' + (manager ? ', or load three sample projects to see the ranking.' : '.') + '</p>' + (manager ? '<button class="primary" id="sample">Load sample projects</button>' : '') + '</div>';
     } else if (tab === 'submit') {
       html += '<form id="submit"><label>Project title<input name="title" required maxlength="120"></label><label>Team<input name="team" required maxlength="120"></label><label class="full">Link to a demo or repo<input name="link" type="url" placeholder="https://"></label><label class="full">What it does<textarea name="summary" maxlength="1000"></textarea></label><button class="primary" type="submit">Submit project</button></form>';
     } else {
@@ -663,11 +671,12 @@ const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'b
   }
   load();"#;
 
-const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note = '';
+const SALES_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let data = {records: [], notes: []}, open = null, note = '';
   const cols = cfg.cols, key = cols[0].name;
   const num = cols.find((c) => c.type === 'number'), group = cols.find((c, i) => i > 0 && c.type === 'text') || cols[0];
   async function load() {
-    try { const [r, n] = await Promise.all([t.read('records'), t.read('notes')]); data = {records: r, notes: n}; draw(''); }
+    try { manager = await probe; const [r, n] = await Promise.all([t.read('records'), t.read('notes')]); data = {records: r, notes: n}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   async function call(fn, input, done) {
@@ -687,7 +696,7 @@ const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note
     note = '';
     const inputs = cols.map((c) => '<label>' + esc(c.name.replace(/_/g, ' ')) + '<input name="' + c.name + '" type="' + (c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text') + '" step="any"' + (c.name === key ? ' required' : '') + '></label>').join('');
     if (!data.records.length) {
-      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample ? 'Load five sample accounts, or add the first record below.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample accounts</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
+      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample && manager ? 'Load five sample accounts, or add the first record below.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample accounts</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
     } else {
       html += chart() + '<h2 class="gap">' + esc(cfg.label) + '</h2><div class="wrap"><table><thead><tr>' + cols.map((c) => '<th' + (c.type === 'number' ? ' class="n"' : '') + '>' + esc(c.name.replace(/_/g, ' ')) + '</th>').join('') + '<th class="n">Notes</th><th></th></tr></thead><tbody>' +
         data.records.map((r) => '<tr>' + cols.map((c) => '<td' + (c.type === 'number' ? ' class="n"' : '') + '>' + fmt(r[c.name]) + '</td>').join('') + '<td class="n">' + data.notes.filter((n) => n.record === r.id).length + '</td><td class="a"><button class="sm" data-open="' + r.id + '">Notes</button></td></tr>').join('') + '</tbody></table></div>';
@@ -705,11 +714,12 @@ const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note
   }
   load();"#;
 
-const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, review = null, note = '';
+const ADMIN_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let data = {records: [], audit: []}, editing = null, review = null, note = '';
   const cols = cfg.cols, key = cols[0].name;
   const label = (n) => n.replace(/_/g, ' ');
   async function load() {
-    try { const [r, a] = await Promise.all([t.read('records'), t.read('audit')]); data = {records: r, audit: a}; draw(''); }
+    try { manager = await probe; const [r, a] = await Promise.all([t.read('records'), t.read('audit')]); data = {records: r, audit: a}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   async function call(fn, input, done) {
@@ -719,19 +729,19 @@ const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, r
     let html = error ? '<p class="err" role="alert">' + esc(error) + '</p>' : note ? '<p class="ok" role="status">' + esc(note) + '</p>' : '';
     note = '';
     if (!data.records.length) {
-      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' records yet.</p><p class="muted">' + (cfg.sample ? 'Load four sample customers to try a confirmed change.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample customers</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
+      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' records yet.</p><p class="muted">' + (cfg.sample && manager ? 'Load four sample customers to try a confirmed change.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample customers</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
     } else {
       html += '<div class="wrap"><table><thead><tr>' + cols.map((c) => '<th>' + esc(label(c.name)) + '</th>').join('') + '<th></th></tr></thead><tbody>' +
-        data.records.map((r) => '<tr>' + cols.map((c) => '<td>' + esc(r[c.name]) + '</td>').join('') + '<td class="a"><button class="sm" data-edit="' + r.id + '">Change</button></td></tr>').join('') + '</tbody></table></div>';
+        data.records.map((r) => '<tr>' + cols.map((c) => '<td>' + esc(r[c.name]) + '</td>').join('') + (manager ? '<td class="a"><button class="sm" data-edit="' + r.id + '">Change</button></td>' : '') + '</tr>').join('') + '</tbody></table></div>';
     }
-    const r = data.records.find((x) => x.id === editing);
+    const r = manager ? data.records.find((x) => x.id === editing) : null;
     if (r && !review) {
       html += '<h2 class="gap">Change ' + esc(r[key]) + '</h2><form id="edit"><label>Field<select name="field">' + cols.map((c) => '<option value="' + c.name + '">' + esc(label(c.name)) + '</option>').join('') + '</select></label><label>New value<input name="value"></label><label class="full">Why<input name="reason" required maxlength="300" placeholder="Customer asked by email, ticket 4182"></label><div class="row"><button class="primary" type="submit">Review change</button><button type="button" id="cancel">Cancel</button></div></form>';
     }
     if (r && review) {
       html += '<h2 class="gap">Confirm this change</h2><div class="diff"><span class="muted">Record</span><span>' + esc(r[key]) + '</span><span class="muted">' + esc(label(review.field)) + '</span><span><del>' + esc(r[review.field] ?? 'empty') + '</del> to <ins>' + esc(review.value || 'empty') + '</ins></span><span class="muted">Why</span><span>' + esc(review.reason) + '</span></div><div class="row"><button class="primary" id="confirm">Confirm change</button><button id="back">Back</button></div>';
     }
-    html += '<h2 class="gap">Add a record</h2><form id="add">' + cols.map((c) => '<label>' + esc(label(c.name)) + '<input name="' + c.name + '"' + (c.name === key ? ' required' : '') + '></label>').join('') + '<button type="submit">Add record</button></form>';
+    if (manager) html += '<h2 class="gap">Add a record</h2><form id="add">' + cols.map((c) => '<label>' + esc(label(c.name)) + '<input name="' + c.name + '"' + (c.name === key ? ' required' : '') + '></label>').join('') + '<button type="submit">Add record</button></form>';
     const log = data.audit.slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
     html += '<h2 class="gap">Audit log</h2>' + (log.length
       ? '<div class="wrap"><table><thead><tr><th>When</th><th>Change</th><th>Record</th><th>Before</th><th>After</th><th>Why</th></tr></thead><tbody>' +
@@ -745,7 +755,7 @@ const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, r
     const c = root.querySelector('#cancel'); if (c) c.onclick = () => { editing = null; draw(''); };
     const bk = root.querySelector('#back'); if (bk) bk.onclick = () => { review = null; draw(''); };
     const ok = root.querySelector('#confirm'); if (ok) ok.onclick = () => call('edit_record', {id: editing, ...review, at: new Date().toISOString()}, 'Change saved and added to the audit log.');
-    root.querySelector('#add').onsubmit = (e) => { e.preventDefault(); call('add_record', {...form(e.target), at: new Date().toISOString()}, 'Record added and logged.'); };
+    const add = root.querySelector('#add'); if (add) add.onsubmit = (e) => { e.preventDefault(); call('add_record', {...form(e.target), at: new Date().toISOString()}, 'Record added and logged.'); };
   }
   load();"#;
 

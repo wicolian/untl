@@ -4,6 +4,7 @@ import { api } from "./api";
 import type { State } from "./types";
 import { track } from "./analytics";
 import { jobs, rememberJob, type JobKey } from "./jobs";
+import { CATALOGUE, SUGGESTED, jobLabel } from "./connectData";
 import { optional } from "./optional";
 import "./jobstep.css";
 import SsoSignIn from "./SsoSignIn";
@@ -105,8 +106,10 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
   );
   const [busy, working] = useState(false),
     [error, fail] = useState("");
-  // A new workspace answers one question before Home: the job it came for.
+  // A new workspace answers one question before Home: the job it came for,
+  // then connects a source or loads sample data before it opens.
   const [fresh, setFresh] = useState<State | null>(null);
+  const [connectJob, setConnectJob] = useState<JobKey | null>(null);
   return (
     <main className="account">
       <section className="access">
@@ -114,15 +117,23 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
           <Brand />
           <Theme />
         </header>
-        {fresh ? (
+        {fresh && connectJob ? (
+          <ConnectStep
+            job={connectJob}
+            onDone={(path) => {
+              if (path) location.hash = path;
+              onReady(fresh);
+            }}
+          />
+        ) : fresh ? (
           <JobStep
             onDone={(job) => {
               if (job) {
                 rememberJob(job);
                 track("workspace_job", { job });
                 void optional("/api/workspace/job", { job });
-              }
-              onReady(fresh);
+                setConnectJob(job);
+              } else onReady(fresh);
             }}
           />
         ) : (
@@ -290,7 +301,7 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
 }
 
 // Sign-up, second step: "What will you build first?". It sets the template
-// chips on Home and the sources suggested first. One click, then Home.
+// chips on Home and the sources suggested first. One click, then Connect.
 function JobStep({ onDone }: { onDone: (job: JobKey | null) => void }) {
   const [picked, pick] = useState<JobKey | null>(null);
   return (
@@ -302,7 +313,7 @@ function JobStep({ onDone }: { onDone: (job: JobKey | null) => void }) {
       }}
     >
       <h1>What will you build first?</h1>
-      <p>Home starts with apps for this job. You can build anything later.</p>
+      <p>Next, connect a source for this job. You can also skip and add data later.</p>
       <div className="job-options" role="radiogroup" aria-label="First job">
         {jobs.map((j) => (
           <label key={j.key} className={"job-option" + (picked === j.key ? " is-on" : "")}>
@@ -328,6 +339,102 @@ function JobStep({ onDone }: { onDone: (job: JobKey | null) => void }) {
         <button type="button" className="u-link" onClick={() => onDone(null)}>
           Skip for now
         </button>
+      </div>
+    </form>
+  );
+}
+
+// Sign-up, third step: connect a source for the picked job, or load the
+// sample SaaS dataset. Skipping opens Home with nothing connected.
+function ConnectStep({
+  job,
+  onDone,
+}: {
+  job: JobKey;
+  onDone: (path?: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [loaded, setLoaded] = useState(false);
+  const suggested = SUGGESTED[job]
+    .map((id) => CATALOGUE.find((c) => c.id === id))
+    .filter((c): c is (typeof CATALOGUE)[number] => !!c);
+  async function sample() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/sources/sample", {});
+      setLoaded(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load the sample data.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form
+      className="job-step connect-step"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onDone();
+      }}
+    >
+      <h1>Connect your data</h1>
+      <p>
+        {loaded
+          ? "Sample SaaS dataset loaded: Account, Contact, Deal, Ticket and Product usage, linked."
+          : `Sources that fit a ${jobLabel(job)}. Connect one now, or load a sample dataset to try it first.`}
+      </p>
+      <div className="connect-list">
+        {suggested.map((entry) => (
+          <div className="connect-row" key={entry.id}>
+            <span>
+              <strong>{entry.title}</strong>
+              <small>{entry.line}</small>
+            </span>
+            <button
+              type="button"
+              className="u-link"
+              disabled={busy}
+              onClick={() => onDone("settings/data")}
+            >
+              Connect
+            </button>
+          </div>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="connect-error">
+          {error}
+        </p>
+      )}
+      {loaded ? (
+        <button className="u-primary" type="submit">
+          <span>Open my workspace</span>
+          <ArrowRight size={17} aria-hidden />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="u-primary"
+          disabled={busy}
+          onClick={() => void sample()}
+        >
+          <span>{busy ? "Loading sample…" : "Use a sample SaaS dataset"}</span>
+          <ArrowRight size={17} aria-hidden />
+        </button>
+      )}
+      <div className="switch">
+        {loaded ? (
+          <button type="button" className="u-link" onClick={() => onDone("settings/data")}>
+            Open Connections
+          </button>
+        ) : (
+          <button type="button" className="u-link" onClick={() => onDone()}>
+            Skip for now
+          </button>
+        )}
       </div>
     </form>
   );

@@ -100,6 +100,10 @@
   padding-left: 10px;
   border-left: 2px solid var(--line-strong);
 }
+.as-warn {
+  color: var(--ink);
+  font-weight: 520;
+}
 .as-error {
   color: var(--danger);
   font-size: 12px;

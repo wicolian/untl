@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import type { BusinessMapData } from "./BusinessMap";
+import { pluralName } from "./connectData";
 import "./maplist.css";
 
 // The map, read as a list. Objects with their counts first, then how they
@@ -12,6 +13,8 @@ type Obj = BusinessMapData["objects"][number];
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 // "Orders has many Refunds" reads better as "Order has many Refunds".
 const one = (s: string) => (/[^s]s$/i.test(s) ? s.slice(0, -1) : s);
+// "Account has many Contacts": plural names read as a group, not a single row.
+const many = (s: string) => (/[^s]s$/i.test(s) ? s : pluralName(s));
 const plural = (n: number, one: string, many = one + "s") =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const PROVIDER: Record<string, string> = {
@@ -69,7 +72,7 @@ export function MapList({
       const key = to.name.toLowerCase() + "|" + from.name.toLowerCase() + "|" + l.field;
       const row = seen.get(key) ?? {
         one: cap(one(to.name)),
-        many: cap(from.name),
+        many: cap(many(from.name)),
         field: l.field,
         apps: new Set<string>(),
         to: to.id,

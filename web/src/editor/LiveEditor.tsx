@@ -47,7 +47,7 @@ import { HistoryView } from "./HistoryView";
 import { LiveRecords } from "./LiveRecords";
 import { Modal } from "./Modal";
 import { MoreMenu, type MenuItem } from "./MoreMenu";
-import { AccessSheet, textFields } from "./AccessSheet";
+import { AccessSheet, defaultRuleOf, textFields } from "./AccessSheet";
 import { ActivityFeed } from "./Activity";
 import { ClosePage } from "./ClosePage";
 import { useSkillActions } from "./skill";
@@ -688,6 +688,7 @@ export function LiveEditor({
       assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
       reload={load}
       loadFields={async () => textFields((await baseFile()).parts.tables)}
+      loadDefaultRule={async () => defaultRuleOf((await baseFile()).parts.html)}
       onCloseApp={() => {
         setShare(false);
         confirmClose(true);

@@ -347,7 +347,7 @@ const DASHBOARD_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => 
     note = '';
     if (cfg.prospect) html += '<p class="row"><span class="badge">' + esc(cfg.prospect) + '</span><span class="muted">Only rows for this account show here.</span></p>';
     if (!rows.length) {
-      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' rows' + (cfg.prospect ? ' for ' + esc(cfg.prospect) : '') + ' yet.</p><p class="muted">' + (cfg.sample ? 'Load sample usage to see the dashboard.' : 'Rows show here as soon as the connected data has them.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample usage</button>' : '') + '</div>';
+      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' rows' + (cfg.prospect ? ' for ' + esc(cfg.prospect) : '') + ' yet.</p><p class="muted">' + (cfg.sample && manager ? 'Load sample usage to see the dashboard.' : 'Rows show here as soon as the connected data has them.') + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample usage</button>' : '') + '</div>';
     } else {
       html += tiles() + chart() + '<h2 class="gap">' + esc(cfg.label) + '</h2><div class="wrap"><table><thead><tr>' + cols.map((c) => '<th' + (c.type === 'number' ? ' class="n"' : '') + '>' + esc(words(c.name)) + '</th>').join('') + '</tr></thead><tbody>' +
         rows.map((r) => '<tr>' + cols.map((c) => '<td' + (c.type === 'number' ? ' class="n"' : '') + '>' + (typeof r[c.name] === 'number' ? r[c.name].toLocaleString() : esc(r[c.name])) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
@@ -414,7 +414,7 @@ const INTEGRATION_JS: &str = r#"const probe = t.call('can_manage', {}).then(() =
     note = '';
     html += '<ol class="flow" aria-label="Integration steps"><li><span class="rank">1</span>Read</li><li><span class="rank">2</span>Map</li><li><span class="rank">3</span>Check and send (preview)</li></ol>';
     if (!data.records.length) {
-      html += '<div class="empty gap"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample ? 'Load four sample records, one with a bad email, to see the log.' : cfg.bound ? 'Records show here once the connected data has them.' : 'Add a record below.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample records</button>' : '') + '</div>';
+      html += '<div class="empty gap"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample && manager ? 'Load four sample records, one with a bad email, to see the log.' : cfg.bound ? 'Records show here once the connected data has them.' : 'Add a record below.') + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample records</button>' : '') + '</div>';
     } else {
       html += '<h2 class="gap">' + esc(cfg.label) + '</h2><div class="wrap"><table><thead><tr>' + cols.map((c) => '<th>' + esc(words(c.name)) + '</th>').join('') + '</tr></thead><tbody>' +
         data.records.slice(0, 50).map((r) => '<tr>' + cols.map((c) => '<td>' + esc(r[c.name]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' +

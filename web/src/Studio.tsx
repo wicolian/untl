@@ -91,6 +91,7 @@ import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
 import { AccessEditor, type AccessPlan } from "./Assignments";
 import Frame from "./Frame";
+import type { PreviewTables } from "./frameBoot";
 import type { ActionExtras } from "./Frame";
 import Scope from "./Scope";
 import { preview, resultTables } from "./projection";
@@ -144,6 +145,7 @@ import { useCodeGuard } from "./editor/codeGuard";
 import { ModelMenu } from "./editor/ModelMenu";
 import { suggestFor } from "./editor/suggest";
 import { describeChanges } from "./versions";
+import { defaultRuleOf } from "./editor/AccessSheet";
 import { copyText, hasServer, markPublished } from "./editor/files";
 import { parseLocalInput } from "./time";
 import { track } from "./analytics";
@@ -281,6 +283,15 @@ const shownHands = (app: { file?: string; html?: string }) =>
 const draftHands = (app: { file?: string; html?: string }) => {
   const file = sketchFile(app);
   return file ? previewHands(file) : {};
+};
+// Declared tables and functions for the draft preview's in-memory runtime.
+const draftPreview = (app: { file?: string; html?: string }): PreviewTables | undefined => {
+  const file = sketchFile(app);
+  if (!file || (!file.tables && !file.functions)) return undefined;
+  return {
+    tables: file.tables,
+    functions: file.functions as PreviewTables["functions"],
+  };
 };
 function BuildProgress({
   label,
@@ -489,6 +500,9 @@ type Props = {
   owner?: string;
   recent: { id: string; title: string; live: boolean; at: number }[];
   openApp: (id: string) => void;
+  // Studio drafts (projects never published), shown in the Home ledger.
+  projects?: { id: string; title: string; updated: number }[];
+  onOpenProject?: (projectId: string) => void;
   onAllApps: () => void;
   onAllTemplates: () => void;
   startTemplate?: string;
@@ -577,6 +591,8 @@ export function Studio({
   owner,
   recent,
   openApp,
+  projects,
+  onOpenProject,
   onAllApps,
   onAllTemplates,
   startTemplate,
@@ -2239,6 +2255,14 @@ export function Studio({
       html={writeAppFile(parsed)}
       scope={snapshot}
       server={parsed.server.trim().length > 0}
+      preview={
+        parsed.tables || parsed.functions
+          ? {
+              tables: parsed.tables,
+              functions: parsed.functions as PreviewTables["functions"],
+            }
+          : undefined
+      }
       records={
         usesRecords(parsed.html, parsed.steps) || parsed.feeds?.length
           ? {
@@ -2357,10 +2381,12 @@ export function Studio({
       return;
     }
     let fields: string[] = [];
+    let defaultRule: { field: string; by: "email" | "domain" | "company" | "list" } | undefined;
     try {
-      fields = textFields(
-        (draft.file ? parseAppFile(draft.file).tables : undefined) as Record<string, unknown> | undefined,
-      );
+      const parsed = draft.file ? parseAppFile(draft.file) : null;
+      fields = textFields(parsed?.tables as Record<string, unknown> | undefined);
+      const rule = defaultRuleOf(parsed?.html ?? draft.html);
+      if (rule?.kind === "match") defaultRule = { field: rule.field, by: rule.by };
     } catch {
       fields = [];
     }
@@ -2373,6 +2399,7 @@ export function Studio({
         rows: (rows as Record<string, unknown>[]).slice(0, 300),
         until: parseLocalInput(deadline),
         signIn: context.runtime === "aws",
+        ...(defaultRule ? { defaultRule } : {}),
       },
     });
   }
@@ -3230,6 +3257,7 @@ export function Studio({
           html={shown.file ? draftFileOf({ ...shown, title: "Preview" }) : shown.html}
           scope={snapshot}
           server={hasServer(shown)}
+          preview={draftPreview(shown)}
           records={
             usesRecords(shown.html, previewSteps(shown)) || shownHands(shown)
               ? {
@@ -3275,6 +3303,8 @@ export function Studio({
       {!editorOpen ? (
         <Home
           apps={context.apps}
+          projects={projects}
+          onOpenProject={onOpenProject}
           mentions={context.datasets.map((d) => ({
             id: d.id,
             name: d.name,

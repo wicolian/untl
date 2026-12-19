@@ -30,6 +30,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
+  Plug,
   Plus,
   ScanLine,
   Settings as SettingsIcon,
@@ -288,6 +289,9 @@ function Workspace({
   const place = useWorkspaceLabel();
   const [page, show] = useState(location.hash.slice(1) || "create");
   const [extra, setExtra] = useState<WorkspaceData>();
+  const [projects, setProjects] = useState<
+    { id: string; title: string; updated: number }[]
+  >([]);
   const [config, setConfig] = useState<ProviderConfig>({
     provider: "nexus",
     model: "",
@@ -351,6 +355,17 @@ function Workspace({
   }, []);
   useEffect(() => {
     void reloadContext().catch(() => {});
+    api<{ projects: { id: string; title: string; updated: number; app: string | null; versions?: number }[] }>(
+      "/api/projects",
+    )
+      .then((r) =>
+        setProjects(
+          (r.projects ?? [])
+            .filter((p) => !p.app && (p.versions ?? 0) > 0)
+            .map((p) => ({ id: p.id, title: p.title, updated: p.updated })),
+        ),
+      )
+      .catch(() => {});
   }, [reloadContext, page]);
   useEffect(() => {
     const onFocus = () => {
@@ -804,6 +819,14 @@ function Workspace({
             <Upload />
             <span className="side-label">Import</span>
           </button>
+          <button
+            className={page === "settings/data" ? "active" : ""}
+            onClick={() => go("settings/data")}
+            title="Connections"
+          >
+            <Plug />
+            <span className="side-label">Connections</span>
+          </button>
         </nav>
         {recent.length > 0 && (
           <div className="recent">
@@ -994,6 +1017,8 @@ function Workspace({
                 launch={(a) => go("app/" + a.id)}
                 owner={state.user.email}
                 recent={recent}
+                projects={projects}
+                onOpenProject={(id) => openTemplate("project-" + id)}
                 openApp={(id) => go(id)}
                 onAllApps={() => go("apps")}
                 onAllTemplates={() => go("templates")}
@@ -1111,6 +1136,8 @@ function Workspace({
             <AppsPage
               runs={runs}
               apps={extra?.apps ?? []}
+              projects={projects}
+              onOpenDraft={(id) => openTemplate("project-" + id)}
               onOpen={(id) => go(id)}
               onNew={() => studio()}
               onStartPrompt={startPrompt}

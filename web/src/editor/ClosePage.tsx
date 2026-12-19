@@ -36,6 +36,8 @@ const STEPS: Record<Step, { label: string; path: string; done: string; missing: 
   },
 };
 
+type AppOutcome = NonNullable<AppRun["outcome"]>;
+
 export function ClosePage({
   app,
   tables,
@@ -49,6 +51,24 @@ export function ClosePage({
   reuse?: (app: AppRun) => void;
   onRecords: () => void;
 }) {
+  // The rows the app saved in its own tables. The app read carries them when
+  // it closed on this server; the outcome route has them for any closed app.
+  const [outcome, setOutcome] = useState<AppOutcome | null>(app.outcome ?? null);
+  useEffect(() => {
+    if (app.outcome) {
+      setOutcome(app.outcome);
+      return;
+    }
+    let live = true;
+    void optional<AppOutcome>(
+      `/api/apps/${encodeURIComponent(app.id)}/outcome`,
+    ).then((r) => {
+      if (live && r.state === "ok") setOutcome(r.data);
+    });
+    return () => {
+      live = false;
+    };
+  }, [app.id, app.outcome]);
   const [steps, setSteps] = useState<Record<Step, StepState>>({
     crm: { state: "idle" },
     template: { state: "idle" },
@@ -68,7 +88,16 @@ export function ClosePage({
       live = false;
     };
   }, [app.id]);
-  const rows = tables.reduce((n, t) => n + t.rows.length, 0);
+  const kept = outcome
+    ? outcome.tables.map((t) => ({
+        name: t.name,
+        count: t.count ?? t.rows?.length ?? 0,
+      }))
+    : tables.map((t) => ({ name: t.name, count: t.rows.length }));
+  const rows = outcome
+    ? outcome.records
+    : tables.reduce((n, t) => n + t.rows.length, 0);
+  const tablesKept = outcome ? outcome.tablesKept : tables.length;
   const days = Math.max(1, Math.round(((app.closedAt ?? Date.now()) - app.createdAt) / 86_400_000));
   async function run(step: Step) {
     setSteps((s) => ({ ...s, [step]: { state: "busy" } }));
@@ -103,7 +132,7 @@ export function ClosePage({
         </div>
         <div>
           <dt>Tables kept</dt>
-          <dd>{tables.length}</dd>
+          <dd>{tablesKept.toLocaleString()}</dd>
         </div>
       </dl>
       {deal && (
@@ -122,12 +151,12 @@ export function ClosePage({
       )}
       <section className="close-sec">
         <h3>Kept on your map</h3>
-        {tables.length ? (
+        {kept.length ? (
           <ul className="close-kept">
-            {tables.map((t) => (
+            {kept.map((t) => (
               <li key={t.name}>
                 <span>{t.name}</span>
-                <span className="num">{t.rows.length.toLocaleString()}</span>
+                <span className="num">{t.count.toLocaleString()}</span>
               </li>
             ))}
           </ul>

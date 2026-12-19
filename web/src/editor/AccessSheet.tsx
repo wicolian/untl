@@ -55,6 +55,25 @@ export function ruleSentence(r: Rule | null): string {
   return `Each person sees rows where ${r.field} matches ${MATCH_WORDS[r.by]}.`;
 }
 
+// A starter names its default row rule in the page config ("defaultRule").
+export function defaultRuleOf(html: string): Rule | null {
+  const found = /"defaultRule"\s*:\s*(\{[^{}]*\})/.exec(html)?.[1];
+  if (!found) return null;
+  try {
+    const value = JSON.parse(found) as Partial<Extract<Rule, { kind: "match" }>>;
+    if (
+      value.kind !== "match" ||
+      typeof value.field !== "string" ||
+      !value.field ||
+      !(value.by && value.by in MATCH_WORDS)
+    )
+      return null;
+    return { kind: "match", field: value.field, by: value.by as Match };
+  } catch {
+    return null;
+  }
+}
+
 // Text fields of the app's declared tables: the fields a row rule may match on.
 export function textFields(tables: Record<string, unknown> | undefined): string[] {
   const out = new Set<string>();
@@ -90,6 +109,7 @@ export function AccessSheet({
   reload,
   onCloseApp,
   loadFields,
+  loadDefaultRule,
 }: {
   app: AppRun;
   open: boolean;
@@ -107,6 +127,8 @@ export function AccessSheet({
   onCloseApp?: () => void;
   // The text fields a row rule may match on, read from the app file.
   loadFields?: () => Promise<string[]>;
+  // The starter's default row rule, when its config names one.
+  loadDefaultRule?: () => Promise<Rule | null>;
 }) {
   const copyButton = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(!!autoCopied);
@@ -192,7 +214,11 @@ export function AccessSheet({
             </section>
             <section className="as-sec">
               <h3>Rows</h3>
-              <RowRule app={app} loadFields={loadFields} />
+              <RowRule
+                app={app}
+                loadFields={loadFields}
+                loadDefaultRule={loadDefaultRule}
+              />
             </section>
             <section className="as-sec">
               <h3>View as</h3>
@@ -209,7 +235,7 @@ export function AccessSheet({
             )}
             <section className="as-sec">
               <h3>Until</h3>
-              <Until app={app} onSaveEnds={onSaveEnds} />
+              <Until app={app} onSaveEnds={onSaveEnds} reload={reload} />
             </section>
           </div>
           <footer className="as-foot">
@@ -460,12 +486,21 @@ function WhoPicker({ app, reload }: { app: AppRun; reload: () => Promise<void> }
   );
 }
 
-function RowRule({ app, loadFields }: { app: AppRun; loadFields?: () => Promise<string[]> }) {
+function RowRule({
+  app,
+  loadFields,
+  loadDefaultRule,
+}: {
+  app: AppRun;
+  loadFields?: () => Promise<string[]>;
+  loadDefaultRule?: () => Promise<Rule | null>;
+}) {
   const path = `/api/apps/${encodeURIComponent(app.id)}/rows`;
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
   const [reply, setReply] = useState<RowsReply | null>(null);
   const [editing, setEditing] = useState(false);
   const [fields, setFields] = useState<string[] | null>(null);
+  const [suggested, setSuggested] = useState<Rule | null>(null);
   const [field, setField] = useState("");
   const [match, setMatch] = useState<Match>("email");
   const [assign, setAssign] = useState("");
@@ -489,18 +524,34 @@ function RowRule({ app, loadFields }: { app: AppRun; loadFields?: () => Promise<
   useEffect(() => {
     if (!editing || fields !== null) return;
     let alive = true;
-    (loadFields?.() ?? Promise.resolve([]))
-      .catch(() => [] as string[])
-      .then((list) => {
-        if (!alive) return;
-        setFields(list);
-        const current = reply?.rule?.kind === "match" ? reply.rule.field : "";
-        setField(current || list.find((f) => /email|owner|company|account|domain/i.test(f)) || list[0] || "");
-      });
+    Promise.all([
+      (loadFields?.() ?? Promise.resolve([])).catch(() => [] as string[]),
+      (loadDefaultRule?.() ?? Promise.resolve(null)).catch(() => null),
+    ]).then(([list, rule]) => {
+      if (!alive) return;
+      setFields(list);
+      setSuggested(rule);
+    });
     return () => {
       alive = false;
     };
-  }, [editing, fields, loadFields, reply]);
+  }, [editing, fields, loadFields, loadDefaultRule]);
+  // Each time the builder opens: the saved rule, else the starter's default
+  // rule when its field is one the app has, else a likely field.
+  useEffect(() => {
+    if (!editing || fields === null) return;
+    if (reply?.rule?.kind === "match") {
+      setField(reply.rule.field);
+      setMatch(reply.rule.by);
+      return;
+    }
+    if (suggested?.kind === "match" && fields.includes(suggested.field)) {
+      setField(suggested.field);
+      setMatch(suggested.by);
+      return;
+    }
+    setField(fields.find((f) => /email|owner|company|account|domain/i.test(f)) || fields[0] || "");
+  }, [editing, fields, suggested, reply]);
   if (state === "loading") return <p className="as-note">Reading the row rule…</p>;
   if (state === "missing")
     return (
@@ -559,6 +610,11 @@ function RowRule({ app, loadFields }: { app: AppRun; loadFields?: () => Promise<
           <p className={"as-sentence" + (reply.rule?.kind === "all" || linkAll ? " is-all" : "")}>
             {reply.sentence || ruleSentence(reply.rule)}
           </p>
+          {reply.rule?.kind === "match" && whoFrom(app) === "link" && (
+            <p className="as-note as-hold as-warn">
+              People opening the plain link see no rows; ask them to sign in.
+            </p>
+          )}
           {reply.check?.blocked && reply.check.message && (
             <p className="as-note as-hold">{reply.check.message}</p>
           )}
@@ -755,29 +811,43 @@ function ViewAs({ app }: { app: AppRun }) {
 
 type EndKind = "date" | "deal" | "goal" | "manual";
 
-function Until({ app, onSaveEnds }: { app: AppRun; onSaveEnds?: (deadline: number) => Promise<void> }) {
-  const [kind, setKind] = useState<EndKind>("date");
+function Until({
+  app,
+  onSaveEnds,
+  reload,
+}: {
+  app: AppRun;
+  onSaveEnds?: (deadline: number) => Promise<void>;
+  reload?: () => Promise<void>;
+}) {
+  const [kind, setKind] = useState<EndKind>(app.end?.kind ?? "date");
   const [value, setValue] = useState(localTime(app.deadline));
-  const [goal, setGoal] = useState("");
+  const [goal, setGoal] = useState(app.end?.kind === "goal" ? (app.end.label ?? "") : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [endRoute, setEndRoute] = useState<"unknown" | "missing">("unknown");
   // The CRM deal this app runs until, when one is set: the sheet opens on it.
-  const [deal, setDeal] = useState<{ name: string; stage: string } | null>(null);
+  const [deal, setDeal] = useState<{ id: string; name: string; stage: string } | null>(null);
   useEffect(() => {
     let alive = true;
-    void optional<{ deal: { name: string; stage: string } | null }>(
+    void optional<{ deal: { id: string; name: string; stage: string } | null }>(
       `/api/apps/${encodeURIComponent(app.id)}/deal`,
     ).then((r) => {
       if (!alive || r.state !== "ok" || !r.data.deal) return;
       setDeal(r.data.deal);
-      setKind("deal");
+      // A saved end condition stays selected; a deal is only the default.
+      if (!app.end || app.end.kind === "deal") setKind("deal");
     });
     return () => {
       alive = false;
     };
-  }, [app.id]);
+  }, [app.id, app.end]);
+  useEffect(() => {
+    if (!app.end) return;
+    setKind(app.end.kind);
+    if (app.end.kind === "goal") setGoal(app.end.label ?? "");
+  }, [app.end]);
   async function save() {
     setError("");
     setNote("");
@@ -800,13 +870,17 @@ function Until({ app, onSaveEnds }: { app: AppRun; onSaveEnds?: (deadline: numbe
       return;
     }
     setBusy(true);
-    const r = await optional(`/api/apps/${encodeURIComponent(app.id)}/end`, {
-      kind,
-      ...(kind === "goal" ? { label: goal.trim() } : {}),
-    });
+    const body =
+      kind === "deal"
+        ? { kind, ...(deal ? { dealId: deal.id, label: deal.name } : {}) }
+        : kind === "goal"
+          ? { kind, label: goal.trim() }
+          : { kind };
+    const r = await optional(`/api/apps/${encodeURIComponent(app.id)}/end`, body);
     setBusy(false);
     if (r.state === "missing") return setEndRoute("missing");
     if (r.state === "error") return setError(r.message);
+    await reload?.().catch(() => {});
     setNote(
       kind === "deal"
         ? "Saved. It ends when the deal closes, won or lost. The date stays as the latest end."
@@ -824,6 +898,15 @@ function Until({ app, onSaveEnds }: { app: AppRun; onSaveEnds?: (deadline: numbe
   return (
     <div className="as-until">
       <UntilLine size="wide" createdAt={app.createdAt} deadline={app.deadline} closedAt={app.closedAt} />
+      {app.end && app.end.kind !== "date" && (
+        <p className="as-note">
+          {app.end.kind === "deal"
+            ? "Also ends when the deal closes, won or lost."
+            : app.end.kind === "goal"
+              ? `Also ends when the goal is met${app.end.label ? ": " + app.end.label : ""}.`
+              : "Also ends when you close it by hand."}
+        </p>
+      )}
       <div className="as-seg" role="radiogroup" aria-label="It ends on">
         {kinds.map((k) => (
           <button
