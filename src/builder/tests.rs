@@ -277,8 +277,10 @@ async fn a_question_makes_no_version_and_a_mixed_turn_keeps_its_answer() {
 
 /// A Nexus endpoint and a backup endpoint on one fake server. `nexus` is the
 /// status Nexus Auto answers with (0 = hang); the backup always answers.
-async fn chain_server(nexus: u16) -> (String, String, Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>) {
-    let (to_nexus, to_backup): (Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>) = Default::default();
+type Seen = Arc<Mutex<Vec<Value>>>;
+
+async fn chain_server(nexus: u16) -> (String, String, Seen, Seen) {
+    let (to_nexus, to_backup): (Seen, Seen) = Default::default();
     let (n, b) = (to_nexus.clone(), to_backup.clone());
     let stream = |model: &str| {
         format!(

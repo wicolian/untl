@@ -99,7 +99,11 @@ async fn send_chain_at(
     };
     let route = breaker.lock().map(|mut b| b.route(std::time::Instant::now())).unwrap_or(Route::Nexus);
     if route != Route::Skip {
-        match send_one_deadline_at(endpoint, client, key, body, deadline).await {
+        // Nexus gets at most 60% of the time left, so a hung call still leaves
+        // the backup time to answer.
+        let now = std::time::Instant::now();
+        let nexus_deadline = now + deadline.saturating_duration_since(now).mul_f32(0.6);
+        match send_one_deadline_at(endpoint, client, key, body, nexus_deadline).await {
             Ok(response) => {
                 if let Ok(mut b) = breaker.lock() {
                     b.ok();

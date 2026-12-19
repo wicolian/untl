@@ -76,6 +76,7 @@ impl Breaker {
         self.probing = false;
     }
 
+    #[cfg(test)]
     pub fn is_open(&self) -> bool {
         self.opened.is_some()
     }

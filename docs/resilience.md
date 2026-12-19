@@ -36,8 +36,9 @@ flowchart LR
    one call probes Nexus. A healthy reply closes the breaker. A failed probe
    opens it for another 60 seconds. Only one probe runs at a time.
 5. **Hung calls.** In the project builder, Nexus must start its reply within
-   20 seconds when a backup is ready. A call that hangs costs seconds, not the
-   whole build budget.
+   20 seconds when a backup is ready. On the single-call paths with a time
+   limit, Nexus gets at most 60% of the time left. A call that hangs costs
+   seconds, not the whole request.
 
 ## What never falls back
 
