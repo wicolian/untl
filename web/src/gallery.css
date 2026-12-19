@@ -65,17 +65,20 @@
   font-size: 12px;
   color: var(--quiet);
 }
+/* Facts stack label over value: a 270px card has no room for a label
+   column, and a squeezed value column wraps every line. */
 .gal-facts {
   margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
   display: grid;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   color: var(--body);
 }
 .gal-facts > div {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr);
-  gap: 8px;
+  gap: 1px;
 }
 .gal-facts dt {
   color: var(--quiet);

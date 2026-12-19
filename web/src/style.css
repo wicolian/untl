@@ -1872,3 +1872,11 @@ dialog.dialog-fallback[open] {
     min-height: 44px;
   }
 }
+
+/* A header action that opens a view in place (Gallery "Save an app"):
+   pressed reads as the quiet selected chip, never the accent. */
+.studio-tool[aria-pressed="true"] {
+  background: var(--well);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}

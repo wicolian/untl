@@ -615,6 +615,14 @@ export default function Gallery({
             draft on your own map objects.
           </p>
         </div>
+        <button
+          type="button"
+          className="studio-tool"
+          aria-pressed={tab === "save"}
+          onClick={() => setTab("save")}
+        >
+          <Plus size={14} /> {tabLabels.save}
+        </button>
       </div>
       {error && (
         <p className="gal-error" role="alert">
@@ -625,7 +633,7 @@ export default function Gallery({
         </p>
       )}
       <div className="tpl-filters" role="group" aria-label="Gallery sections">
-        {(["workspace", "public", "save"] as const).map((key) => (
+        {(["workspace", "public"] as const).map((key) => (
           <button
             key={key}
             type="button"
