@@ -195,11 +195,19 @@ async fn two_apps_bound_to_one_object_share_rows_that_outlive_both() {
         json!({}),
     )
     .await;
-    ok(
+    let closed = ok(
         &f.app,
         &owner,
         &format!("/api/apps/{b_id}/close"),
         json!({}),
+    )
+    .await;
+    // Delete Refunds for good: its binding goes, the rows saved through it stay.
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{b_id}/delete"),
+        json!({"version": closed["version"], "confirm": "DELETE"}),
     )
     .await;
     let later = file(
@@ -225,7 +233,17 @@ async fn two_apps_bound_to_one_object_share_rows_that_outlive_both() {
     assert_eq!(shared.len(), 1, "{map}");
     assert_eq!(shared[0]["id"], "map/customer");
     assert_eq!(shared[0]["records"], 1);
-    assert_eq!(shared[0]["usedBy"].as_array().unwrap().len(), 3);
+    let users: Vec<&str> = shared[0]["usedBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["appId"].as_str().unwrap())
+        .collect();
+    assert_eq!(users.len(), 2, "{map}");
+    assert!(
+        !users.contains(&b_id.as_str()),
+        "a deleted app is not a user: {map}"
+    );
     assert!(
         !objects
             .iter()
