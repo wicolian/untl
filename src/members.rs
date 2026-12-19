@@ -231,6 +231,8 @@ const READ_OWNER_ONLY: &[&str] = &[
 const BUILDER_WRITES: &[&str] = &[
     "/api/assist/preview",
     "/api/steps/preview",
+    // Every connected-source route: connect, pull, schema (POST
+    // /api/connected/{source}/schema) and the database sources in warehouses.
     "/api/connected",
     "/api/apps",
     "/api/builds",
