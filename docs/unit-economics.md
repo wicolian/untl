@@ -72,7 +72,7 @@ Stripe fees: 2.9% + $0.30 per card payment plus 0.7% for Stripe Billing subscrip
 | **Cost to serve** | **$5.67** | **$9.45** | **$24.82** | **$39.94** |
 | **Gross margin** | **80.4%** | **67.4%** | **87.5%** | **79.9%** |
 
-Team is the entry plan and drops to 67% only when a workspace uses every included build every month; with a 50% safety buffer on the AWS line its expected margin is 77.6%. Scale carries the blended margin above 80%. Pilot costs at most $0.63 in AI (50 builds) plus about $0.80 of AWS for 14 days, so about **$1.43 per trial**: treat it as an acquisition cost.
+Team is the entry plan and drops to 67% only when a workspace uses every included build every month; with a 50% safety buffer on the AWS line its expected margin is 77.7%. Scale carries the blended margin above 80%. Pilot costs at most $0.63 in AI (50 builds) plus about $0.80 of AWS for 14 days, so about **$1.43 per trial**: treat it as an acquisition cost.
 
 ## Spend controls
 
