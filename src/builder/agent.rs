@@ -6,6 +6,7 @@ use super::{
     nexus::{Call, Nexus, Reply},
     prompt::{self, Past},
     sandbox::{self, Sandbox},
+    starters,
 };
 use crate::{appfile, generator};
 use serde_json::{Map, Value, json};
@@ -38,6 +39,8 @@ pub struct Job {
     pub past: Vec<Past>,
     pub files: Files,
     pub notes: String,
+    /// A starter template seeded into a fresh project, when one fits.
+    pub starter: Option<starters::Starter>,
 }
 
 #[derive(Clone)]
@@ -103,6 +106,8 @@ struct Run<'a> {
     failed_before: bool,
     builds: usize,
     refusals: usize,
+    /// Names of the bound map objects; empty for apps with no attached data.
+    bound: Vec<String>,
 }
 
 enum Ran {
@@ -121,14 +126,38 @@ pub async fn run(
 ) -> Result<Done, Failed> {
     let deadline = Instant::now() + time_limit();
     let tools = prompt::tools();
+    let bound: Vec<String> = job.metadata["datasets"]
+        .as_array()
+        .map(|sets| {
+            sets.iter()
+                .filter_map(|s| s["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    // A revision keeps the project's own files; a fresh build may start from a starter.
+    let seeded = if job.files.is_empty() {
+        job.starter.as_ref().map(|s| s.files.clone()).unwrap_or_default()
+    } else {
+        job.files.clone()
+    };
+    let mut steps = steps;
+    if let Some(starter) = &job.starter {
+        steps.add("starter", "ok", &format!("Starting from the {} template", starter.title), "");
+    }
     let mut messages = vec![
         json!({"role": "system", "content": prompt::system()}),
         json!({"role": "user", "content": prompt::request(
-            &job.prompt, &job.metadata, &job.connections, &job.past, &job.files, &job.notes)}),
+            &job.prompt,
+            &job.metadata,
+            &job.connections,
+            &job.past,
+            &job.files,
+            &job.notes,
+            job.starter.as_ref().map(|s| (s.title.as_str(), &s.files)))}),
     ];
     let mut run = Run {
         start: job.files.clone(),
-        project: Project::new(job.files),
+        project: Project::new(seeded),
         sandbox,
         steps,
         last: None,
@@ -136,6 +165,7 @@ pub async fn run(
         failed_before: false,
         builds: 0,
         refusals: 0,
+        bound,
     };
     let mut calls: Vec<Value> = Vec::new();
     let mut stop = String::new();
@@ -490,7 +520,7 @@ impl Run<'_> {
         }
         let (parts, file) = assemble(html, self.project.files.get("src/untl.json").map(String::as_str))
             .map_err(|why| format!("The project compiles, but src/untl.json is not right: {why}"))?;
-        let problems = honest::problems(&self.project.files, &parts.steps);
+        let problems = honest::problems(&self.project.files, &parts.steps, &self.bound);
         self.last = Some(Built { files: self.project.files.clone(), file, parts });
         if problems.is_empty() {
             Ok(format!("Build passed. The app is {} KB. Call finish if the request is done.", html.len() / 1000))
@@ -559,7 +589,7 @@ impl Run<'_> {
         let mut problems = self
             .last
             .as_ref()
-            .map(|b| honest::problems(&b.files, &b.parts.steps))
+            .map(|b| honest::problems(&b.files, &b.parts.steps, &self.bound))
             .unwrap_or_default();
         let asked = request.to_lowercase();
         let named = arguments["needs"].to_string().to_lowercase();
@@ -570,8 +600,10 @@ impl Run<'_> {
                 ));
             }
         }
-        // The checks read text, so they can be wrong. They may hold the agent back twice.
-        if !problems.is_empty() && self.refusals < 2 {
+        // The checks read text, so they can be wrong. They may hold the agent back
+        // twice, or three times when the app is bound to map objects and has more to check.
+        let allowed = if self.bound.is_empty() { 2 } else { 3 };
+        if !problems.is_empty() && self.refusals < allowed {
             self.refusals += 1;
             let text = format!("Not finished. Fix these, build, and call finish again:\n- {}", problems.join("\n- "));
             self.steps.send(id, "finish", "fail", &format!("Found {} to fix before it is ready",

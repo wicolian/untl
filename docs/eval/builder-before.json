@@ -1,0 +1,833 @@
+{
+  "script": "scripts/eval-builder.mjs",
+  "name": "builder-before",
+  "checks": {
+    "mapBound": "The built source reads every bound map object with dataset(\"Name\"), uses at least one of its fields, and does not hard-code sample row values.",
+    "noDeadButtons": "The existing source check finds no button without a working handler (honest.rs dead_buttons, ported here).",
+    "actionsAndTables": "src/untl.json declares at least one app table with columns and at least one action with a non-empty label.",
+    "emptyAndError": "The source renders an empty state (Empty from ui/empty) and an error state (ErrorState or role=alert).",
+    "phoneRenders": "At 390x844 the launched app renders text, has no uncaught error and no horizontal overflow in the app frame.",
+    "fastBuild": "The project builder finished in under 60 s without falling back to the one-page builder."
+  },
+  "method": {
+    "base": "http://127.0.0.1:4451",
+    "promptsFile": "docs/eval/builder-prompts.json",
+    "viewport": "390x844",
+    "session": "untl-eval-builder-before"
+  },
+  "startedAt": "2026-12-19T20:13:26.482Z",
+  "updatedAt": "2026-12-19T20:21:18.394Z",
+  "prompts": [
+    {
+      "id": "b01",
+      "group": "wedge",
+      "prompt": "Usage dashboard for Acme's admins, ending when the deal closes",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b02",
+      "group": "wedge",
+      "prompt": "Approval flow for discount requests over 20%",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b03",
+      "group": "wedge",
+      "prompt": "Integration preview showing Acme's tickets flowing into Jira",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b04",
+      "group": "neighbour",
+      "prompt": "Partner portal for our Q1 summit",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b05",
+      "group": "wedge",
+      "prompt": "Renewal tracker for my book of accounts",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b06",
+      "group": "neighbour",
+      "prompt": "Support ticket triage board for our customer success team",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b07",
+      "group": "wedge",
+      "prompt": "Deal inspection workspace for a prospect call with every account and its open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b08",
+      "group": "wedge",
+      "prompt": "Expansion planner showing which accounts have room to grow",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b09",
+      "group": "neighbour",
+      "prompt": "Customer onboarding tracker for new accounts and their open tickets",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b10",
+      "group": "wedge",
+      "prompt": "QBR brief page for one account with usage, deals and open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b11",
+      "group": "wedge",
+      "prompt": "At-risk account alerts for the renewal team",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b12",
+      "group": "neighbour",
+      "prompt": "Deal registration portal for channel partners",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    }
+  ],
+  "results": [
+    {
+      "id": "b01",
+      "group": "wedge",
+      "prompt": "Usage dashboard for Acme's admins, ending when the deal closes",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:14:20.518Z",
+      "template": "",
+      "title": "Acme usage dashboard",
+      "wallMs": 23635,
+      "onePage": false,
+      "builds": 1,
+      "calls": 7,
+      "tokens": 164234,
+      "costUsd": 0.04244589,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared; no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": false,
+          "detail": "no error state"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "23.6 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 2927 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables, emptyAndError",
+      "source": [
+        "src/App.tsx",
+        "src/components/AccountsPage.tsx",
+        "src/components/DealsPage.tsx",
+        "src/components/Overview.tsx",
+        "src/lib/data.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b02",
+      "group": "wedge",
+      "prompt": "Approval flow for discount requests over 20%",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:14:47.627Z",
+      "template": "",
+      "title": "Discount approvals",
+      "wallMs": 21812,
+      "onePage": false,
+      "builds": 1,
+      "calls": 7,
+      "tokens": 145991,
+      "costUsd": 0.037738995,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "21.8 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 608 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables",
+      "source": [
+        "src/App.tsx",
+        "src/components/NewRequestForm.tsx",
+        "src/components/RequestDetail.tsx",
+        "src/components/RequestList.tsx",
+        "src/lib/deals.ts",
+        "src/lib/requests.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b03",
+      "group": "wedge",
+      "prompt": "Integration preview showing Acme's tickets flowing into Jira",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:15:12.277Z",
+      "template": "",
+      "title": "Acme tickets to Jira",
+      "wallMs": 64092,
+      "onePage": false,
+      "builds": 2,
+      "calls": 24,
+      "tokens": 665885,
+      "costUsd": 0.09871690500000004,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": false,
+          "detail": "64.1 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 1159 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables, fastBuild",
+      "source": [
+        "src/App.tsx",
+        "src/components/ConnectCard.tsx",
+        "src/components/JiraIssues.tsx",
+        "src/components/Overview.tsx",
+        "src/components/TicketDetail.tsx",
+        "src/components/TicketList.tsx",
+        "src/lib/tickets.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b04",
+      "group": "neighbour",
+      "prompt": "Partner portal for our Q1 summit",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:16:19.127Z",
+      "template": "",
+      "title": "Q1 Partner Summit",
+      "wallMs": 36331,
+      "onePage": false,
+      "builds": 1,
+      "calls": 13,
+      "tokens": 371588,
+      "costUsd": 0.059852985,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "36.3 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 1055 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables",
+      "source": [
+        "src/App.tsx",
+        "src/components/Accounts.tsx",
+        "src/components/Deals.tsx",
+        "src/components/Overview.tsx",
+        "src/components/Summit.tsx",
+        "src/lib/portal.ts",
+        "src/lib/summit.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b05",
+      "group": "wedge",
+      "prompt": "Renewal tracker for my book of accounts",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:16:58.343Z",
+      "template": "",
+      "title": "Renewal tracker",
+      "wallMs": 26669,
+      "onePage": false,
+      "builds": 1,
+      "calls": 8,
+      "tokens": 186816,
+      "costUsd": 0.049420365,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared; no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "26.7 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 2620 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables",
+      "source": [
+        "src/App.tsx",
+        "src/components/AccountDetail.tsx",
+        "src/components/AccountsTable.tsx",
+        "src/components/StatsRow.tsx",
+        "src/lib/renewals.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b06",
+      "group": "neighbour",
+      "prompt": "Support ticket triage board for our customer success team",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:17:27.914Z",
+      "template": "",
+      "title": "Support triage board",
+      "wallMs": 45965,
+      "onePage": false,
+      "builds": 2,
+      "calls": 24,
+      "tokens": 591125,
+      "costUsd": 0.062449124999999994,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared; no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "46.0 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 1021 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables",
+      "source": [
+        "src/App.tsx",
+        "src/components/QueueBrief.tsx",
+        "src/components/TicketDetail.tsx",
+        "src/components/TicketList.tsx",
+        "src/lib/triage.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b07",
+      "group": "wedge",
+      "prompt": "Deal inspection workspace for a prospect call with every account and its open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:18:16.758Z",
+      "template": "",
+      "title": "Deal Inspection",
+      "wallMs": 22447,
+      "onePage": false,
+      "builds": 1,
+      "calls": 11,
+      "tokens": 217146,
+      "costUsd": 0.03582414,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "4 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared; no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": false,
+          "detail": "no error state"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "22.4 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 1724 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables, emptyAndError",
+      "source": [
+        "src/App.tsx",
+        "src/components/AccountDetail.tsx",
+        "src/components/AccountList.tsx",
+        "src/components/OverviewStats.tsx",
+        "src/lib/data.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b08",
+      "group": "wedge",
+      "prompt": "Expansion planner showing which accounts have room to grow",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:18:42.017Z",
+      "template": "",
+      "title": "Expansion planner",
+      "wallMs": 37892,
+      "onePage": false,
+      "builds": 2,
+      "calls": 8,
+      "tokens": 193157,
+      "costUsd": 0.037597889999999995,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared; no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "37.9 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 919 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables",
+      "source": [
+        "src/App.tsx",
+        "src/components/AccountDetail.tsx",
+        "src/components/AccountTable.tsx",
+        "src/components/Pitch.tsx",
+        "src/components/PlanBoard.tsx",
+        "src/components/PlannerOverview.tsx",
+        "src/lib/expansion.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b09",
+      "group": "neighbour",
+      "prompt": "Customer onboarding tracker for new accounts and their open tickets",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:13:26.483Z",
+      "template": "",
+      "title": "Onboarding tracker",
+      "wallMs": 44196,
+      "onePage": false,
+      "builds": 1,
+      "calls": 14,
+      "tokens": 350072,
+      "costUsd": 0.07197889500000001,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared; no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "44.2 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 1836 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables",
+      "source": [
+        "src/App.tsx",
+        "src/components/AccountDetail.tsx",
+        "src/components/AccountsList.tsx",
+        "src/components/LogStepDialog.tsx",
+        "src/components/Overview.tsx",
+        "src/components/TicketsPage.tsx",
+        "src/lib/tracker.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b10",
+      "group": "wedge",
+      "prompt": "QBR brief page for one account with usage, deals and open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:19:22.806Z",
+      "template": "",
+      "title": "QBR brief",
+      "wallMs": 19338,
+      "onePage": false,
+      "builds": 1,
+      "calls": 7,
+      "tokens": 136468,
+      "costUsd": 0.02922249,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "4 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared; no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "19.3 s"
+        },
+        "phoneRenders": {
+          "ok": false,
+          "detail": "overflow 642 > 368"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables, phoneRenders",
+      "source": [
+        "src/App.tsx",
+        "src/components/AccountFacts.tsx",
+        "src/components/AccountSelect.tsx",
+        "src/components/BriefPoints.tsx",
+        "src/components/DealsPanel.tsx",
+        "src/components/TicketsPanel.tsx",
+        "src/components/UsagePanel.tsx",
+        "src/lib/qbr.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b11",
+      "group": "wedge",
+      "prompt": "At-risk account alerts for the renewal team",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:19:44.935Z",
+      "template": "",
+      "title": "Renewal risk alerts",
+      "wallMs": 41777,
+      "onePage": false,
+      "builds": 1,
+      "calls": 15,
+      "tokens": 362795,
+      "costUsd": 0.06415350000000002,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no table with columns declared; no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "41.8 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 2025 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables",
+      "source": [
+        "src/App.tsx",
+        "src/components/AccountDetail.tsx",
+        "src/components/AlertList.tsx",
+        "src/components/NotePanel.tsx",
+        "src/lib/risk.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b12",
+      "group": "neighbour",
+      "prompt": "Deal registration portal for channel partners",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-19T20:20:29.549Z",
+      "template": "",
+      "title": "Partner Deal Registration",
+      "wallMs": 45954,
+      "onePage": false,
+      "builds": 1,
+      "calls": 15,
+      "tokens": 338236,
+      "costUsd": 0.07150643999999999,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": false,
+          "detail": "no action with a label declared"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "46.0 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 368px, 260 chars"
+        }
+      },
+      "pass": false,
+      "error": null,
+      "note": "actionsAndTables",
+      "source": [
+        "src/App.tsx",
+        "src/components/Overview.tsx",
+        "src/components/RegisterDialog.tsx",
+        "src/components/RegistrationDetail.tsx",
+        "src/components/RegistrationList.tsx",
+        "src/lib/data.ts",
+        "src/untl.json"
+      ]
+    }
+  ]
+}

@@ -158,7 +158,7 @@ async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
     .await;
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
-        past: vec![], files: Files::new(), notes: String::new(),
+        past: vec![], files: Files::new(), notes: String::new(), starter: None,
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let steps = agent::Steps::new(Box::new(|_| {}));
@@ -195,6 +195,29 @@ async fn a_change_keeps_the_files_and_a_restore_forgets_what_was_undone() {
     let asked = asked[0]["messages"].to_string();
     assert!(asked.contains("<main>One</main>") && asked.contains("New name") && asked.contains("Make the first thing"));
     assert!(!asked.contains("Make it blue") && !asked.contains("Zebra"), "an undone turn came back");
+}
+
+#[test]
+fn the_router_picks_a_template_for_a_template_shaped_prompt() {
+    let meta = json!({"datasets": [
+        {"name": "Accounts", "fields": ["account_id", "name", "arr"], "key": "account_id",
+         "sample": [{"account_id": "a1", "name": "One", "arr": 10}]},
+        {"name": "Deals", "fields": ["deal_id", "account_id", "name", "stage", "amount", "discount_pct"], "key": "deal_id",
+         "sample": [{"deal_id": "d1", "account_id": "a1", "name": "Deal", "stage": "Proposal", "amount": 100, "discount_pct": 25}]},
+        {"name": "Usage", "fields": ["usage_id", "account_id", "week", "active_users", "health_score"], "key": "usage_id",
+         "sample": [{"usage_id": "u1", "account_id": "a1", "week": "2026-11-30", "active_users": 10, "health_score": 70}]}
+    ]});
+    let chosen = |prompt: &str| starters::pick(prompt, &meta).map(|s| s.id);
+    assert_eq!(chosen("Renewal tracker for my book of accounts").as_deref(), Some("tracker"));
+    assert_eq!(chosen("Approval flow for discount requests over 20%").as_deref(), Some("approval"));
+    assert_eq!(chosen("Integration preview showing Acme's tickets flowing into Jira").as_deref(), Some("integration"));
+    assert_eq!(chosen("Partner portal for our Q1 summit").as_deref(), Some("portal"));
+    assert_eq!(chosen("Usage dashboard for Acme's admins, ending when the deal closes").as_deref(), Some("dashboard"));
+    assert_eq!(chosen("Make a thing"), None);
+    let starter = starters::pick("Renewal tracker for my book of accounts", &meta).expect("a starter");
+    assert!(starter.files.contains_key("src/App.tsx") && starter.files.contains_key("src/untl.json"));
+    assert!(starter.files["src/map-config.ts"].contains("dataset(\"Accounts\")"));
+    assert!(starter.files["src/untl.json"].contains("\"tables\"") && starter.files["src/untl.json"].contains("\"label\""));
 }
 
 #[tokio::test]
