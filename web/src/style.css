@@ -279,12 +279,13 @@ textarea::placeholder {
   flex-direction: column;
   justify-content: space-between;
   border-radius: 20px;
+  /* Ink, like a signed contract: the one dark surface on the paper. */
   background: radial-gradient(
     ellipse at 49% 35%,
-    #527bff 1%,
-    #2f59fd 46%,
-    #1643ec 74%,
-    #123bdc
+    #34363b 1%,
+    #232428 46%,
+    #18191c 74%,
+    #121315
   );
   overflow: hidden;
   color: white;
@@ -489,18 +490,14 @@ textarea::placeholder {
   border: 1px solid var(--line);
   border-radius: 20px;
   padding: 18px 16px 14px;
-  box-shadow:
-    var(--soft),
-    0 12px 32px -8px #25355a0c;
+  box-shadow: var(--soft);
   transition:
     box-shadow 0.2s,
     border-color 0.2s;
 }
 .compose:has(textarea:focus-visible) {
   border-color: var(--focus);
-  box-shadow:
-    0 0 0 4px var(--tint),
-    0 5px 24px -6px #2244ff16;
+  box-shadow: 0 0 0 4px var(--tint);
 }
 .compose textarea {
   width: 100%;
