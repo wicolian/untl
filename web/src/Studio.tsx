@@ -145,6 +145,7 @@ import { useCodeGuard } from "./editor/codeGuard";
 import { ModelMenu } from "./editor/ModelMenu";
 import { suggestFor } from "./editor/suggest";
 import { describeChanges } from "./versions";
+import { defaultRuleOf } from "./editor/AccessSheet";
 import { copyText, hasServer, markPublished } from "./editor/files";
 import { parseLocalInput } from "./time";
 import { track } from "./analytics";
@@ -2364,10 +2365,12 @@ export function Studio({
       return;
     }
     let fields: string[] = [];
+    let defaultRule: { field: string; by: "email" | "domain" | "company" | "list" } | undefined;
     try {
-      fields = textFields(
-        (draft.file ? parseAppFile(draft.file).tables : undefined) as Record<string, unknown> | undefined,
-      );
+      const parsed = draft.file ? parseAppFile(draft.file) : null;
+      fields = textFields(parsed?.tables as Record<string, unknown> | undefined);
+      const rule = defaultRuleOf(parsed?.html ?? draft.html);
+      if (rule?.kind === "match") defaultRule = { field: rule.field, by: rule.by };
     } catch {
       fields = [];
     }
@@ -2380,6 +2383,7 @@ export function Studio({
         rows: (rows as Record<string, unknown>[]).slice(0, 300),
         until: parseLocalInput(deadline),
         signIn: context.runtime === "aws",
+        ...(defaultRule ? { defaultRule } : {}),
       },
     });
   }
