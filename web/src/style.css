@@ -3,12 +3,13 @@
   box-sizing: border-box;
 }
 body {
-  background: var(--panel);
+  background: var(--paper);
   color: var(--ink);
   font:
     14px/1.5 Geist,
     Arial,
     sans-serif;
+  font-feature-settings: "ss01", "cv11";
   -webkit-font-smoothing: antialiased;
 }
 input,
@@ -532,8 +533,8 @@ textarea::placeholder {
 }
 .tools .send {
   margin-left: auto;
-  background: #254fff;
-  color: #fff;
+  background: var(--btn);
+  color: var(--on);
   width: 38px;
   min-height: 38px;
   padding: 0;
