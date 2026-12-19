@@ -379,6 +379,10 @@ struct Signup {
     name: String,
     email: String,
     password: String,
+    /// An open invite link token. On a server with closed sign-up it lets the
+    /// invited email, and only that email, create its account.
+    #[serde(default)]
+    invite: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -434,14 +438,14 @@ async fn signup(
     Json(s): Json<Signup>,
 ) -> Outcome<Response> {
     model::label(&s.name)?;
-    authenticate(db, h, Some(s.name.trim().into()), s.email, s.password).await
+    authenticate(db, h, Some(s.name.trim().into()), s.email, s.password, s.invite).await
 }
 async fn login(
     State(db): State<Database>,
     h: HeaderMap,
     Json(s): Json<Login>,
 ) -> Outcome<Response> {
-    authenticate(db, h, None, s.email, s.password).await
+    authenticate(db, h, None, s.email, s.password, None).await
 }
 async fn authenticate(
     db: Database,
@@ -449,6 +453,7 @@ async fn authenticate(
     name: Option<String>,
     email: String,
     password: String,
+    invite: Option<String>,
 ) -> Outcome<Response> {
     let email = email.trim().to_lowercase();
     if email.len() > 254
@@ -513,7 +518,7 @@ async fn authenticate(
                 id
             } else {
                 let owners: i64 = db.query_row("SELECT COUNT(*) FROM owners", [], |r| r.get(0))?;
-                if !signup_allowed(owners, &email) && !crate::members::invited(db, &email, time)? {
+                if !signup_allowed(owners, &email) && !crate::members::invited(db, invite.as_deref(), &email, time)? {
                     return Err(Error::new(
                         StatusCode::FORBIDDEN,
                         "Sign-up is closed on this server. Ask the server owner to set UNTL_SIGNUP_DOMAINS or UNTL_SIGNUP=open.",

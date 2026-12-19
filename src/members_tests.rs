@@ -219,3 +219,25 @@ async fn the_last_owner_cannot_be_removed_or_demoted() {
     let (_, list) = call(&fx.app, &owner, "/api/members", Value::Null).await;
     assert_eq!(list["members"][0]["role"], "owner");
 }
+
+#[tokio::test]
+async fn closed_signup_opens_only_for_the_holder_of_the_invite_link_and_only_for_that_email() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let (_, out) = call(&fx.app, &owner, "/api/members/invite",
+        json!({"email":"invited@example.test","role":"viewer"})).await;
+    let link = out["token"].as_str().unwrap().to_owned();
+    let wrong = "b".repeat(64);
+    fx.db.transact(move |db, time| {
+        use crate::members::invited;
+        // Knowing the invited email is not enough without the link.
+        assert!(!invited(db, None, "invited@example.test", time)?);
+        assert!(!invited(db, Some(&wrong), "invited@example.test", time)?);
+        // The link does not open sign-up for another email.
+        assert!(!invited(db, Some(&link), "squatter@example.test", time)?);
+        assert!(invited(db, Some(&link), "invited@example.test", time)?);
+        // An expired link opens nothing.
+        assert!(!invited(db, Some(&link), "invited@example.test", time + crate::members::INVITE_MS + 1)?);
+        Ok(())
+    }).await.unwrap();
+}

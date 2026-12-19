@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { api, ApiError } from "./api";
 import { Brand } from "./Account";
 
@@ -12,6 +13,8 @@ export default function InviteAccept({ token }: { token: string }) {
   const [error, fail] = useState("");
   const [signIn, askSignIn] = useState(false);
   const [busy, wait] = useState(false);
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
 
   useEffect(() => {
     api<Invite>(`/api/invites/${token}`)
@@ -36,6 +39,23 @@ export default function InviteAccept({ token }: { token: string }) {
     }
   }
 
+  // A new account for the invited email. The invite token lets it through on
+  // a server whose sign-up is closed; the server checks the email matches.
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    if (!invite) return;
+    wait(true);
+    fail("");
+    try {
+      await api("/api/signup", { name, email: invite.email, password, invite: token });
+      await api(`/api/invites/${token}/accept`, {});
+      location.href = "/";
+    } catch (err) {
+      fail((err as Error).message);
+      wait(false);
+    }
+  }
+
   return (
     <main className="zero">
       <Brand />
@@ -46,10 +66,20 @@ export default function InviteAccept({ token }: { token: string }) {
             You are invited as a {invite.role}. Sign in with {invite.email} to join.
           </p>
           {signIn ? (
-            <p>
-              Sign in or create an account with {invite.email} in this browser, then open this link again.{" "}
-              <a href="/">Go to sign in</a>
-            </p>
+            <>
+              <form className="flex flex-col gap-2 max-w-80" onSubmit={create}>
+                <p>New here? Create your account for {invite.email}.</p>
+                <Input required aria-label="Your name" placeholder="Your name"
+                  value={name} onChange={(e) => setName(e.target.value)} />
+                <Input required type="password" minLength={8} aria-label="Password"
+                  placeholder="Password, at least 8 characters"
+                  value={password} onChange={(e) => setPassword(e.target.value)} />
+                <Button type="submit" disabled={busy}>Create account and join</Button>
+              </form>
+              <p>
+                Already have an account? <a href="/">Sign in</a> with {invite.email}, then open this link again.
+              </p>
+            </>
           ) : (
             <Button onClick={join} disabled={busy}>
               Join workspace

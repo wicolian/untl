@@ -121,7 +121,7 @@ pub fn access(db: &Connection, h: &HeaderMap) -> Outcome<Access> {
         )
         .optional()?
         .ok_or_else(Error::signed_out)?;
-    Ok(resolve(db, user, chosen)?)
+    resolve(db, user, chosen)
 }
 
 fn resolve(db: &Connection, user: i64, chosen: Option<i64>) -> Outcome<Access> {
@@ -142,15 +142,18 @@ fn resolve(db: &Connection, user: i64, chosen: Option<i64>) -> Outcome<Access> {
     })
 }
 
-/// True when a pending, unexpired invite exists for this email. Sign-up uses
-/// it so an invited person can make an account on a server whose sign-up is
-/// closed.
-pub fn invited(db: &Connection, email: &str, time: i64) -> Outcome<bool> {
-    Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM invites WHERE email=?1 AND used=0 AND expires>?2)",
-        params![email, time],
-        |r| r.get(0),
-    )?)
+/// True when `token` is an open invite for exactly this email. Sign-up uses it
+/// so an invited person can make an account on a server whose sign-up is
+/// closed. The email alone is never enough: whoever signs up must hold the
+/// invite link.
+pub fn invited(db: &Connection, token: Option<&str>, email: &str, time: i64) -> Outcome<bool> {
+    let Some(token) = token else {
+        return Ok(false);
+    };
+    match open_invite(db, token, time) {
+        Ok((_, invited, _)) => Ok(invited == email),
+        Err(_) => Ok(false),
+    }
 }
 
 /// Team workspaces need one shared database. Hosted accounts each have their
