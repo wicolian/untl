@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { api, agent, agentJson, browserErrors, signup } from "./eval-generator.mjs";
 
 const arg = (name, fallback = "") => {
@@ -36,7 +37,8 @@ if (shots) mkdirSync(shots, { recursive: true });
 process.env.AGENT_BROWSER_IDLE_TIMEOUT_MS = "0";
 
 const fixture = JSON.parse(readFileSync(promptsFile, "utf8"));
-const prompts = fixture.prompts.filter((p) => !only.length || only.includes(p.id));
+const allPrompts = fixture.prompts;
+const prompts = allPrompts.filter((p) => !only.length || only.includes(p.id));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const nowIso = () => new Date().toISOString();
 const MEDIAN = (list) => {
@@ -159,7 +161,7 @@ const BOUND_FIELDS = (fixture, names) => {
   return [...set];
 };
 
-function checkMapBound(files, prompt) {
+export function checkMapBound(files, prompt) {
   const code = Object.entries(files)
     .filter(([p]) => /\.(ts|tsx)$/.test(p))
     .map(([, t]) => t)
@@ -180,6 +182,8 @@ function checkMapBound(files, prompt) {
     for (const row of fixture.map[name].rows) {
       for (const v of Object.values(row)) {
         if (typeof v !== "string" || v.length < 10) continue;
+        // Status codes and dates (lowercase, no space) are fine as UI constants.
+        if (!/[A-Z]/.test(v) && !/\s/.test(v)) continue;
         if (asked.includes(v.toLowerCase())) continue;
         if (code.includes(v) && !invented.includes(v)) invented.push(v);
       }
@@ -209,7 +213,7 @@ function tagAttributes(text) {
   return null;
 }
 
-function checkDeadButtons(files) {
+export function checkDeadButtons(files) {
   const problems = [];
   for (const [path, text] of Object.entries(files)) {
     if (!/\.(ts|tsx|js|jsx)$/.test(path)) continue;
@@ -247,7 +251,7 @@ function checkDeadButtons(files) {
   return { ok: problems.length === 0, detail: problems.slice(0, 4).join("; ") || "no dead buttons" };
 }
 
-function checkActionsAndTables(files) {
+export function checkActionsAndTables(files) {
   const raw = files["src/untl.json"];
   if (!raw) return { ok: false, detail: "src/untl.json is missing" };
   let settings;
@@ -271,7 +275,7 @@ function checkActionsAndTables(files) {
   };
 }
 
-function checkEmptyAndError(files) {
+export function checkEmptyAndError(files) {
   const code = Object.entries(files)
     .filter(([p]) => /\.(ts|tsx)$/.test(p))
     .map(([, t]) => t)
@@ -409,7 +413,7 @@ async function main() {
   }
 
   let doc = null;
-  if (existsSync(out + ".json") && !flag("force")) {
+  if (existsSync(out + ".json")) {
     try {
       doc = JSON.parse(readFileSync(out + ".json", "utf8"));
     } catch {
@@ -424,7 +428,7 @@ async function main() {
       method: { base, promptsFile, viewport: "390x844", session },
       startedAt: nowIso(),
       updatedAt: nowIso(),
-      prompts: prompts.map((p) => ({ id: p.id, group: p.group, prompt: p.prompt, objects: p.objects })),
+      prompts: allPrompts.map((p) => ({ id: p.id, group: p.group, prompt: p.prompt, objects: p.objects })),
       results: [],
     };
   }
@@ -514,7 +518,7 @@ async function main() {
     }
     row.completed = true;
     done.set(row.id, row);
-    doc.results = prompts.map((p) => done.get(p.id)).filter(Boolean);
+    doc.results = allPrompts.map((p) => done.get(p.id)).filter(Boolean);
     doc.updatedAt = nowIso();
     writeFileSync(out + ".json", JSON.stringify(doc, null, 2));
     writeFileSync(out + ".md", renderMarkdown(doc));
@@ -531,12 +535,14 @@ async function main() {
   console.log("done:", doc.results.filter((r) => r.pass).length, "of", doc.results.length, "passed");
 }
 
-main().catch((e) => {
-  console.error(e.stack || e.message);
-  try {
-    agent(session, ["close"]);
-  } catch {
-    /* ignore */
-  }
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((e) => {
+    console.error(e.stack || e.message);
+    try {
+      agent(session, ["close"]);
+    } catch {
+      /* ignore */
+    }
+    process.exitCode = 1;
+  });
+}
