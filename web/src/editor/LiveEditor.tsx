@@ -9,14 +9,10 @@ import {
   type SetStateAction,
 } from "react";
 import {
-  Code2,
   ExternalLink,
   FileText,
-  History,
   Languages,
   Layers3,
-  RefreshCw,
-  Rows3,
   Square,
 } from "lucide-react";
 import { api, ApiError } from "../api";
@@ -56,7 +52,7 @@ import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
 import { Contract } from "./Contract";
-import { UntilLine } from "../UntilLine";
+import { AppOverview } from "./AppOverview";
 
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
 
@@ -618,17 +614,8 @@ export function LiveEditor({
   // Facts the old share panel gave beside the end date; they stay next to the link.
   const linkFacts = (serverApp ? " Its server action decides what is saved." : "") + verified;
 
-  const phoneTab = (id: ViewTab) => () => {
-    if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
-    setTab(id);
-    bumpApp((n) => n + 1);
-  };
+  // Rare things. Open, Share, Extend and Close are on the page itself.
   const moreItems: MenuItem[] = [
-    ...(records !== null || finished
-      ? [{ label: "Records", icon: Rows3, onSelect: phoneTab("records"), phoneOnly: true }]
-      : []),
-    ...(canChange ? [{ label: "Code", icon: Code2, onSelect: phoneTab("code"), phoneOnly: true }] : []),
-    { label: "History", icon: History, onSelect: phoneTab("history"), phoneOnly: true },
     ...(canChange && nexusEnabled
       ? [
           { heading: "Translate" },
@@ -646,61 +633,61 @@ export function LiveEditor({
         ]
       : []),
     ...(reuse ? [{ label: "Reuse as a new app", icon: Layers3, onSelect: () => reuse(app) }] : []),
-    ...(finished && again ? [{ label: "Run again", icon: RefreshCw, onSelect: () => again(app) }] : []),
     ...skill.items,
     { label: "Results report", icon: FileText, onSelect: () => window.open("#report/" + app.id, "_blank", "noopener") },
     ...(finished && app.version > 0
       ? [{ label: "Send to Sheets", icon: ExternalLink, onSelect: () => showSheets(true) }]
       : []),
     ...(evidence ? [{ label: "Evidence and charges", icon: FileText, onSelect: evidence }] : []),
-    ...(!finished ? [{ label: "Close app", icon: Square, danger: true, onSelect: () => confirmClose(true) }] : []),
+    ...(!finished ? [{ label: "Close app", icon: Square, onSelect: () => confirmClose(true) }] : []),
   ];
 
-  const primary = finished ? (
-    again ? (
-      <button type="button" className="u-primary ed-primary" onClick={() => again(app)}>
-        Run again
-      </button>
-    ) : null
-  ) : pendingN !== null ? (
-    <button
-      type="button"
-      className="u-primary ed-primary"
-      disabled={!!busy || !!run}
-      onClick={() => void release(pendingN)}
-    >
-      {busy === "Updating…" ? "Updating…" : "Update"}
-    </button>
-  ) : (
-    <div className="ed-publish">
-      <button
-        type="button"
-        className="u-primary ed-primary"
-        aria-expanded={share}
-        onClick={() => setShare((v) => !v)}
-      >
-        Share
-      </button>
-      <AccessSheet
-        app={app}
-        open={share}
-        onOpenChange={setShare}
-        url={assigned ? undefined : url}
-        justPublished={!!published}
-        autoCopied={published?.copied}
-        linkNote={linkNote + linkFacts}
-        onSaveEnds={assigned ? undefined : changeEnds}
-        embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
-        domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
-        assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
-        reload={load}
-        loadFields={async () => textFields((await baseFile()).parts.tables)}
-        onCloseApp={() => {
-          setShare(false);
-          confirmClose(true);
-        }}
-      />
-    </div>
+  // Share opens the Access sheet: link, who, rows, where and until.
+  const shareSheet = finished ? null : (
+    <AccessSheet
+      app={app}
+      open={share}
+      onOpenChange={setShare}
+      url={assigned ? undefined : url}
+      justPublished={!!published}
+      autoCopied={published?.copied}
+      linkNote={linkNote + linkFacts}
+      onSaveEnds={assigned ? undefined : changeEnds}
+      embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
+      domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
+      assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+      reload={load}
+      loadFields={async () => textFields((await baseFile()).parts.tables)}
+      onCloseApp={() => {
+        setShare(false);
+        confirmClose(true);
+      }}
+    />
+  );
+
+  const leaveCode = () => tab !== "code" || codeGuard.leave();
+  const overview = (
+    <AppOverview
+      app={app}
+      title={title}
+      onTitle={canChange ? setTitle : undefined}
+      onTitleDone={() => void rename()}
+      back={() => {
+        if (leaveCode()) back?.();
+      }}
+      url={url || undefined}
+      records={records}
+      version={liveVersion?.n ?? (app.release || undefined)}
+      pending={pendingN}
+      onUpdate={() => pendingN !== null && void release(pendingN)}
+      updating={busy === "Updating…" || !!run}
+      onShare={() => setShare(true)}
+      shareOpen={share}
+      onSaveEnds={assigned ? undefined : changeEnds}
+      onClose={() => confirmClose(true)}
+      onAgain={again ? () => again(app) : undefined}
+      more={<MoreMenu items={moreItems} labelled />}
+    />
   );
 
   const previewParsed = useMemo(() => {
@@ -962,15 +949,7 @@ export function LiveEditor({
         onTitleDone={() => void rename()}
         titleReadOnly={!canChange}
         state={finished ? "Closed" : "Live"}
-        until={
-          <UntilLine
-            size="row"
-            createdAt={app.createdAt}
-            deadline={app.deadline}
-            closedAt={app.closedAt}
-            now={clock}
-          />
-        }
+        overview={overview}
         contract={
           <Contract
             app={app}
@@ -978,11 +957,12 @@ export function LiveEditor({
             versions={versions.length}
             onAccess={finished ? undefined : () => setShare(true)}
             onHistory={() => {
-              if (tab === "code" && !codeGuard.leave()) return;
-              setTab("history");
+              if (leaveCode()) setTab("history");
             }}
             onCode={() => setTab("code")}
-            onPreview={() => setTab("preview")}
+            onPreview={() => {
+              if (leaveCode()) setTab("preview");
+            }}
           />
         }
         tone={finished ? "closed" : "live"}
@@ -996,9 +976,8 @@ export function LiveEditor({
         }}
         device={device}
         onDevice={setDevice}
-        openHref={!finished && !assigned && url ? url : undefined}
-        primary={primary}
-        more={<MoreMenu items={moreItems} />}
+        primary={null}
+        more={null}
         showApp={showApp}
         banner={banner}
         chat={
@@ -1073,6 +1052,7 @@ export function LiveEditor({
       >
         {stage}
       </EditorShell>
+      {shareSheet}
       {skill.modal}
       {voiceSheet}
       {closing && (
@@ -1089,7 +1069,7 @@ export function LiveEditor({
               Cancel
             </button>
             <button
-              className="u-primary"
+              className="ed-confirm-danger"
               disabled={closingBusy}
               onClick={async () => {
                 setClosingBusy(true);
