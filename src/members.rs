@@ -258,6 +258,7 @@ const BUILDER_WRITES: &[&str] = &[
     "/api/agent-jobs",
     "/api/agent-drafts/",
     "/api/referral/start",
+    "/api/workspace",
 ];
 
 /// Session routes under the token prefixes `/api/assist/` and `/api/steps/`.

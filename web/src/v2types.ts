@@ -7,7 +7,9 @@ export type Provider =
   | "result"
   | "product"
   | "fireflies"
-  | "slack";
+  | "slack"
+  | "openapi"
+  | "mcp";
 export type DataRow = Record<string, string | number | boolean | null>;
 export type Dataset = {
   id: string;

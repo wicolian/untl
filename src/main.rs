@@ -48,6 +48,7 @@ mod search;
 mod sheets;
 mod site;
 mod slack;
+mod sources;
 mod standins;
 mod steps;
 mod store;

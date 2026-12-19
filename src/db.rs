@@ -60,6 +60,8 @@ impl Database {
             .map_err(|_| std::io::Error::other("Could not initialize app tables"))?;
         crate::members::init(&conn)
             .map_err(|_| std::io::Error::other("Could not initialize member tables"))?;
+        crate::sources::init(&conn)
+            .map_err(|_| std::io::Error::other("Could not initialize source tables"))?;
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
     // Serialize read-modify-write, including the last vote, closure and any derived source.

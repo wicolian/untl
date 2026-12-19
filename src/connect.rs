@@ -60,7 +60,7 @@ pub async fn fetch(input: ConnectRequest) -> Outcome<Value> {
 
 // Validate the raw authority before any URL normalization. Only public cloud
 // workspace/account hostnames are accepted, with optional HTTPS and root slash.
-fn base(host: &str, provider: &str) -> Outcome<String> {
+pub(crate) fn base(host: &str, provider: &str) -> Outcome<String> {
     let host = host.strip_prefix("https://").unwrap_or(host);
     let host = host.strip_suffix('/').unwrap_or(host).to_ascii_lowercase();
     let valid = host.len() <= 253
