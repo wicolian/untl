@@ -14,7 +14,7 @@ The loop has five steps: connect, build, share, watch and close. See [The deal l
 
 | Use case | Who | Starter | Status |
 | --- | --- | --- | --- |
-| Partner and event portals | Devrel or partnerships running a hackathon or a partner program | Hackathon portal | Available |
+| Partner and event portals | Devrel or partnerships running a hackathon or a partner program | Buildathon portal, Hackathon portal | Available |
 | Ops consoles | Ops or support teams that change customer records | Admin console | Available. Confirmed writes to Postgres, HTTP APIs, Jira and GitHub work today; action-level write-back to source systems is Coming |
 | Customer mini apps | Product teams with a customer asking for something the roadmap does not have yet | Any starter or a new app, embedded with one script tag | Available. Pre-authenticated embed for signed-in outside users is Coming |
 | Stand-ins | A team covering a broken or missing tool | Code review stand-in in the Gallery | Available |
@@ -34,6 +34,8 @@ The three POC starters take an optional prospect name and an optional map object
 | Integration preview (`poc-integration`) | The prospect's records run through a mocked Read, Map, Send step, with a log | Run the integration preview (anyone), Add a record (anyone), Clear the log (owner), Load sample data (owner) |
 
 ### The other starters
+
+**Buildathon portal.** A full event portal for organizers, builders and judges, built for the row rule "Each person sees rows where email matches their email". *Registration* takes name, email, country, track, model option, team size and links; organizers approve or reject with a reason and set startup verification. *Builder dashboard* shows the track, model option, status chips, team members, a live countdown to the event end and more activities: a builder intro video, community demos (up to 5 takes of 3 minutes each, with a community goal counter), and challenges with release times, entries and a claim history. *Project submission* takes a title, an overview up to 180 characters, a public repo URL, a demo video URL, builders, track, coding agent and model option, social profiles, and a private usage proof (account ID plus two screenshots, shrunk in the browser and visible only to organizers). A readiness toggle resets when anything changes; Submit works only when the project is complete and ready, and the form locks after the event end. *Judging* uses a weighted rubric (business value 30, market readiness 25, technical execution 20, presentation 20, documentation 5). Organizers sync judge sheets, named judges sign in by email and score each criterion from 1 to 10 with a note, the leaderboard ranks by weighted average, and the organizer publishes results so each builder sees their rank on their dashboard. The tables `participants` and `submissions` bind to map objects of the same name when the workspace has them. The owner can load fictional sample builders, projects, proof, demos, claims and scores.
 
 **Hackathon portal.** Three tabs. *Submit a project* takes a title, a team, an `https://` link and a summary. *Judge* takes a judge name, a project and a whole-number score from 1 to 10. Only the organizer can save scores, so a guest cannot score under a judge's name; scoring the same project again for the same judge replaces the earlier score. *Leaderboard* ranks projects by average score and shows how many judges scored each. The owner can load three sample projects and five scores. Embed it in your event site from the Access sheet.
 

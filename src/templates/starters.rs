@@ -29,10 +29,16 @@ pub struct Starter {
     pub job: &'static str,
 }
 
+mod buildathon;
 mod poc;
 pub use poc::label as action_label;
 
-pub const STARTERS: [Starter; 6] = [
+pub const STARTERS: [Starter; 7] = [
+    Starter {
+        id: "buildathon",
+        title: "Buildathon portal",
+        job: "Register builders, review applications and proof, run community demos and challenges, judge on a weighted rubric and publish results.",
+    },
     Starter {
         id: "hackathon",
         title: "Hackathon portal",
@@ -121,23 +127,52 @@ async fn open(
             Some(p) => crate::store::resolve_object(c, user, &p.name, now)?,
             None => None,
         };
-        let label = input
-            .object
-            .as_ref()
-            .map(|p| p.name.trim().to_owned())
-            .filter(|n| !n.is_empty());
-        let (title, file) = match &stored {
-            Some((name, columns)) => build_bound(
-                &input.id,
-                name,
-                label.as_deref().unwrap_or(name),
-                columns,
-                input.prospect.as_deref(),
-            )?,
-            None => build_for(&input.id, input.object.as_ref(), input.prospect.as_deref())?,
+        let (title, file, bound) = if input.id == "buildathon" {
+            // The portal's participants and submissions tables bind to map
+            // objects of the same name when the workspace already has them.
+            let objects = crate::store::bindable(c, user)?;
+            let mut parts: Option<String> = None;
+            let mut subs: Option<String> = None;
+            for (name, fields) in &objects {
+                if name == "participants" && buildathon::compatible("participants", fields) {
+                    parts = Some(name.clone());
+                }
+                if name == "submissions" && buildathon::compatible("submissions", fields) {
+                    subs = Some(name.clone());
+                }
+            }
+            if let Some((name, fields)) = &stored {
+                if name == "participants" && parts.is_none() && buildathon::compatible("participants", fields) {
+                    parts = Some(name.clone());
+                }
+                if name == "submissions" && subs.is_none() && buildathon::compatible("submissions", fields) {
+                    subs = Some(name.clone());
+                }
+            }
+            let file = buildathon::buildathon(parts.as_deref(), subs.as_deref());
+            appfile::parse(&file)?;
+            let bound = parts.clone().or(subs.clone());
+            ("Buildathon portal".to_owned(), file, bound)
+        } else {
+            let label = input
+                .object
+                .as_ref()
+                .map(|p| p.name.trim().to_owned())
+                .filter(|n| !n.is_empty());
+            let (title, file) = match &stored {
+                Some((name, columns)) => build_bound(
+                    &input.id,
+                    name,
+                    label.as_deref().unwrap_or(name),
+                    columns,
+                    input.prospect.as_deref(),
+                )?,
+                None => build_for(&input.id, input.object.as_ref(), input.prospect.as_deref())?,
+            };
+            let bound = stored.map(|(name, _)| name);
+            (title, file, bound)
         };
         let (project, _) = projects::new_project(c, user, &title, &file, "Opened from a starter", AUTHOR, now)?;
-        let bound = stored.map(|(name, _)| name);
         Ok(Json(json!({"project": project, "title": title, "object": bound})))
     })
     .await
@@ -223,6 +258,7 @@ fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: O
             let file = poc::integration(&title, object, bind, prospect);
             (title, file)
         }
+        "buildathon" => ("Buildathon portal".to_owned(), buildathon::buildathon(None, None)),
         "hackathon" => ("Hackathon portal".to_owned(), hackathon()),
         "sales-poc" => {
             let (label, cols) = columns(object, SALES_DEFAULT);
@@ -232,7 +268,7 @@ fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: O
             let (label, cols) = columns(object, ADMIN_DEFAULT);
             (format!("Admin console: {label}"), admin_console(&label, &cols, bind))
         }
-        _ => return Err(Error::bad("Choose a starter: hackathon, sales-poc, admin-console, poc-dashboard, poc-approval or poc-integration.")),
+        _ => return Err(Error::bad("Choose a starter: buildathon, hackathon, sales-poc, admin-console, poc-dashboard, poc-approval or poc-integration.")),
     };
     appfile::parse(&file)?;
     Ok((title, file))

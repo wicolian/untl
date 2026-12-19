@@ -139,6 +139,14 @@ const starterMeta: TemplateMeta[] = [
     kind: "starter",
   },
   {
+    key: "starter-buildathon",
+    title: "Buildathon portal",
+    detail: "Register, submit with proof, run demos and challenges, judge and publish",
+    category: "partner",
+    icon: Sparkles,
+    kind: "starter",
+  },
+  {
     key: "starter-admin-console",
     title: "Admin console",
     detail: "Change customer records with before and after, and an audit log",

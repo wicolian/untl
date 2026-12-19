@@ -29,7 +29,7 @@ An app in another workspace answers 404, never 403, so ids do not leak.
 
 ## 1. POC starters
 
-`GET /api/templates/starters` lists six starters. The three new ones:
+`GET /api/templates/starters` lists seven starters, including the Buildathon portal for events. The three POC ones:
 
 | id | What the prospect gets | Actions (label, who) |
 |---|---|---|
