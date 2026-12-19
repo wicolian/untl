@@ -467,6 +467,13 @@ textarea{height:72px;padding:8px 12px;resize:vertical}
   const t = window.untl && window.untl.tables;
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const form = (el) => Object.fromEntries(new FormData(el));
+  // Rows of the connected list this app is shaped on, when the owner attached it in Studio.
+  const listRows = () => { const d = window.untl && window.untl.data; const rows = d && cfg.label && d[cfg.label]; return Array.isArray(rows) ? rows.slice(0, 200) : []; };
+  async function copyList(fn, extra) {
+    let n = 0;
+    for (const row of listRows()) { const input = {...extra}; for (const c of cfg.cols) if (row[c.name] != null) input[c.name] = row[c.name]; await t.call(fn, input); n++; }
+    return n;
+  }
   if (!t) {
     root.innerHTML = '<p>This app keeps its rows in tables, which open when it is published.</p><p class="muted">Publish it from Studio to try it. The tables and server functions are already declared.</p>';
     return;
@@ -548,7 +555,7 @@ const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note
     note = '';
     const inputs = cols.map((c) => '<label>' + esc(c.name.replace(/_/g, ' ')) + '<input name="' + c.name + '" type="' + (c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text') + '" step="any"' + (c.name === key ? ' required' : '') + '></label>').join('');
     if (!data.records.length) {
-      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample ? 'Load five sample accounts, or add the first record below.' : 'Add the first record below. The columns come from your map.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample accounts</button>' : '') + '</div>';
+      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample ? 'Load five sample accounts, or add the first record below.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample accounts</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
     } else {
       html += chart() + '<h2 class="gap">' + esc(cfg.label) + '</h2><div class="wrap"><table><thead><tr>' + cols.map((c) => '<th' + (c.type === 'number' ? ' class="n"' : '') + '>' + esc(c.name.replace(/_/g, ' ')) + '</th>').join('') + '<th class="n">Notes</th><th></th></tr></thead><tbody>' +
         data.records.map((r) => '<tr>' + cols.map((c) => '<td' + (c.type === 'number' ? ' class="n"' : '') + '>' + fmt(r[c.name]) + '</td>').join('') + '<td class="n">' + data.notes.filter((n) => n.record === r.id).length + '</td><td class="a"><button class="sm" data-open="' + r.id + '">Notes</button></td></tr>').join('') + '</tbody></table></div>';
@@ -559,6 +566,7 @@ const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note
     html += '<h2 class="gap">Add a record</h2><form id="add">' + inputs + '<button type="submit">Add record</button></form>';
     root.innerHTML = html;
     const s = root.querySelector('#sample'); if (s) s.onclick = () => call('load_sample', {}, 'Five sample accounts loaded.');
+    const cp = root.querySelector('#copy'); if (cp) cp.onclick = async () => { cp.disabled = true; cp.textContent = 'Copying…'; try { const n = await copyList('add_record', {}); note = n + ' rows copied.'; await load(); } catch (e) { draw(e.message); } };
     root.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => { open = b.dataset.open; draw(''); }; });
     const n = root.querySelector('#note'); if (n) n.onsubmit = (e) => { e.preventDefault(); call('add_note', {record: open, ...form(e.target)}, 'Note added.'); };
     root.querySelector('#add').onsubmit = (e) => { e.preventDefault(); call('add_record', form(e.target), 'Record added.'); };
@@ -579,7 +587,7 @@ const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, r
     let html = error ? '<p class="err" role="alert">' + esc(error) + '</p>' : note ? '<p class="ok" role="status">' + esc(note) + '</p>' : '';
     note = '';
     if (!data.records.length) {
-      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' records yet.</p><p class="muted">' + (cfg.sample ? 'Load four sample customers to try a confirmed change.' : 'Add the first record below. The columns come from your map.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample customers</button>' : '') + '</div>';
+      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' records yet.</p><p class="muted">' + (cfg.sample ? 'Load four sample customers to try a confirmed change.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample customers</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
     } else {
       html += '<div class="wrap"><table><thead><tr>' + cols.map((c) => '<th>' + esc(label(c.name)) + '</th>').join('') + '<th></th></tr></thead><tbody>' +
         data.records.map((r) => '<tr>' + cols.map((c) => '<td>' + esc(r[c.name]) + '</td>').join('') + '<td class="a"><button class="sm" data-edit="' + r.id + '">Change</button></td></tr>').join('') + '</tbody></table></div>';
@@ -599,6 +607,7 @@ const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, r
       : '<p class="muted">No changes yet. Each change made here is listed with its reason.</p>');
     root.innerHTML = html;
     const s = root.querySelector('#sample'); if (s) s.onclick = () => call('load_sample', {}, 'Four sample customers loaded.');
+    const cp = root.querySelector('#copy'); if (cp) cp.onclick = async () => { cp.disabled = true; cp.textContent = 'Copying…'; try { const n = await copyList('add_record', {reason: 'Copied from the ' + cfg.label + ' list'}); note = n + ' rows copied.'; await load(); } catch (e) { draw(e.message); } };
     root.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => { editing = b.dataset.edit; review = null; draw(''); }; });
     const ed = root.querySelector('#edit'); if (ed) ed.onsubmit = (e) => { e.preventDefault(); review = form(e.target); draw(''); };
     const c = root.querySelector('#cancel'); if (c) c.onclick = () => { editing = null; draw(''); };
