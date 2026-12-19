@@ -361,3 +361,32 @@
   }
 }
 }
+
+/* Per-file changes of a project version (History, Changes). */
+.code-diff-file + .code-diff-file {
+  margin-top: 10px;
+}
+.code-diff-path {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 2px;
+}
+.code-diff-path code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+.code-diff-path small {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.code-diff .diff-gap {
+  color: var(--graphite);
+}
+.code-diff-none {
+  margin: 6px 0 0;
+  color: var(--quiet);
+  font-size: 13px;
+}

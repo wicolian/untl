@@ -3,11 +3,13 @@
 //! one version of the project. The one-page builder (generator.rs) stays as the
 //! fallback when this one cannot run.
 mod agent;
+mod derived;
 mod files;
 mod honest;
 pub mod kit;
 pub mod hosted;
 mod nexus;
+mod project_files;
 mod prompt;
 mod sandbox;
 mod starters;
@@ -55,6 +57,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/builds", post(start))
         .route("/api/builds/{id}", get(show))
         .route("/api/builds/{id}/cancel", post(cancel))
+        .merge(project_files::routes())
 }
 
 #[derive(Deserialize)]
@@ -606,7 +609,12 @@ pub async fn store(
     let source = (!ending.one_page)
         .then(|| {
             serde_json::to_string(&Source {
-                files: ending.files,
+                // Every build keeps its files, with bindings and actions made from them.
+                files: {
+                    let mut files = ending.files;
+                    derived::add(&mut files);
+                    files
+                },
                 page: String::new(),
                 prompt: prompt.chars().take(1000).collect(),
                 summary: ending.summary.clone(),

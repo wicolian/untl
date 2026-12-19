@@ -39,6 +39,7 @@ import {
   type CheckResult,
 } from "./appcheck";
 import CodeView, { type ProjectVersion } from "./CodeView";
+import ProjectCode from "./project/ProjectCode";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile, type Assistant, type Embed } from "./appFile";
 import { liveHands, previewHands } from "./hands";
 import {
@@ -2079,6 +2080,24 @@ export function Studio({
   const editorOpen = isEditorOpen(draft, buildRun);
   const skill = useSkillActions(draft, refresh);
   const codeGuard = useCodeGuard();
+  const codePreview = (parsed: AppFile) => (
+    <Frame
+      key={writeAppFile(parsed)}
+      html={writeAppFile(parsed)}
+      scope={snapshot}
+      server={parsed.server.trim().length > 0}
+      records={
+        usesRecords(parsed.html, parsed.steps) || parsed.feeds?.length
+          ? {
+              mode: "preview",
+              steps: parsed.steps as StepDef[],
+              preview: (body) => api("/api/steps/preview", body),
+              ...previewHands(parsed),
+            }
+          : undefined
+      }
+    />
+  );
   useEffect(() => {
     if (tab !== "history" || !projectId) return;
     let live = true;
@@ -2850,36 +2869,28 @@ export function Studio({
       }
     >
       {tab === "code" && draft && !viewingOlder ? (
-        <CodeView
-          mode="draft"
+        <ProjectCode
           projectId={projectId}
-          initialFile={draftFileOf(shown)}
-          preview={(parsed) => (
-            <Frame
-              key={writeAppFile(parsed)}
-              html={writeAppFile(parsed)}
-              scope={snapshot}
-              server={parsed.server.trim().length > 0}
-              records={
-                usesRecords(parsed.html, parsed.steps) || parsed.feeds?.length
-                  ? {
-                      mode: "preview",
-                      steps: parsed.steps as StepDef[],
-                      preview: (body) => api("/api/steps/preview", body),
-                      ...previewHands(parsed),
-                    }
-                  : undefined
-              }
-            />
-          )}
-          onProject={(pid) => {
-            projectRef.current = pid;
-            setProjectId(pid);
-          }}
-          onApply={applyFile}
-          onClose={() => setTab("preview")}
-          bare
+          refresh={draftVersions.length}
+          preview={(file) => codePreview(parseAppFile(file))}
+          onSaved={(file, label) => applyFile(parseAppFile(file), label)}
           onDirty={codeGuard.onDirty}
+          fallback={
+            <CodeView
+              mode="draft"
+              projectId={projectId}
+              initialFile={draftFileOf(shown)}
+              preview={codePreview}
+              onProject={(pid) => {
+                projectRef.current = pid;
+                setProjectId(pid);
+              }}
+              onApply={applyFile}
+              onClose={() => setTab("preview")}
+              bare
+              onDirty={codeGuard.onDirty}
+            />
+          }
         />
       ) : tab === "history" && draft ? (
         <HistoryView

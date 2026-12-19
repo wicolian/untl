@@ -1253,7 +1253,7 @@ fn bundle_from(
 
 // ---------------------------------------------------------------- archives
 
-fn read_zip(bytes: &[u8]) -> Outcome<BTreeMap<String, Vec<u8>>> {
+pub(crate) fn read_zip(bytes: &[u8]) -> Outcome<BTreeMap<String, Vec<u8>>> {
     if bytes.len() > MAX_ZIP_BYTES {
         return Err(Error::bad_text(format!(
             "The zip is {} MB. Untl imports zips up to {} MB.",

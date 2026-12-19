@@ -22,6 +22,7 @@ import {
 import { api, ApiError } from "../api";
 import { AccessManager } from "../Assignments";
 import { postBuild, type BuildStage } from "../build";
+import ProjectCode from "../project/ProjectCode";
 import CodeView, { type ProjectVersion } from "../CodeView";
 import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
 import { EmbedAuth } from "../EmbedAuth";
@@ -815,6 +816,30 @@ export function LiveEditor({
     </>
   );
 
+  const appPreview = (parsed: AppFile) => {
+    const steps = (parsed.steps as StepDef[]).length
+      ? (parsed.steps as StepDef[])
+      : extractSteps(writeAppFile(parsed));
+    return (
+      <Frame
+        key={writeAppFile(parsed)}
+        scope={app}
+        initial={app.state}
+        html={writeAppFile(parsed)}
+        server={parsed.server.trim().length > 0}
+        records={
+          usesRecords(parsed.html, steps)
+            ? {
+                mode: "preview",
+                initial: (ownerRecords?.records ?? []).slice(0, 50),
+                steps,
+                preview: (body) => api("/api/steps/preview", body),
+              }
+            : undefined
+        }
+      />
+    );
+  };
   let stage: ReactNode;
   if (tab === "outcome")
     stage = (
@@ -873,48 +898,34 @@ export function LiveEditor({
           <strong>Opening the code…</strong>
         </div>
       ) : (
-        <CodeView
-          mode="app"
+        <ProjectCode
           projectId={project}
-          appId={app.id}
-          appRelease={app.release}
-          initialFile={codeFile}
-          preview={(parsed) => {
-            const steps = (parsed.steps as StepDef[]).length
-              ? (parsed.steps as StepDef[])
-              : extractSteps(writeAppFile(parsed));
-            return (
-              <Frame
-                key={writeAppFile(parsed)}
-                scope={app}
-                initial={app.state}
-                html={writeAppFile(parsed)}
-                server={parsed.server.trim().length > 0}
-                records={
-                  usesRecords(parsed.html, steps)
-                    ? {
-                        mode: "preview",
-                        initial: (ownerRecords?.records ?? []).slice(0, 50),
-                        steps,
-                        preview: (body) => api("/api/steps/preview", body),
-                      }
-                    : undefined
-                }
-              />
-            );
-          }}
-          onProject={(id) => setProject(id)}
-          onApply={() => void loadVersions(project)}
-          onReleased={async () => {
-            await load();
-            await loadVersions(project);
-          }}
-          onClose={() => {
-            setTab("preview");
-            void loadVersions(project);
-          }}
-          bare
+          refresh={versions.length}
+          preview={(file) => appPreview(parseAppFile(file))}
+          onSaved={() => void loadVersions(project)}
           onDirty={codeGuard.onDirty}
+          fallback={
+            <CodeView
+              mode="app"
+              projectId={project}
+              appId={app.id}
+              appRelease={app.release}
+              initialFile={codeFile}
+              preview={appPreview}
+              onProject={(id) => setProject(id)}
+              onApply={() => void loadVersions(project)}
+              onReleased={async () => {
+                await load();
+                await loadVersions(project);
+              }}
+              onClose={() => {
+                setTab("preview");
+                void loadVersions(project);
+              }}
+              bare
+              onDirty={codeGuard.onDirty}
+            />
+          }
         />
       );
   else if (showingOther && previewParsed) {
