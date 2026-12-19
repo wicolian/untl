@@ -550,7 +550,7 @@ const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note
     data.records.forEach((r) => { const g = String(r[group.name] ?? 'None'); sums[g] = (sums[g] || 0) + (num ? Number(r[num.name]) || 0 : 1); });
     const rows = Object.entries(sums).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const max = Math.max(1, ...rows.map((x) => x[1]));
-    return '<h2>' + esc(num ? 'Total ' + num.name.replace(/_/g, ' ') + ' by ' + group.name.replace(/_/g, ' ') : 'Records by ' + group.name.replace(/_/g, ' ')) + '</h2><div class="bars">' +
+    return '<h2>' + esc((num ? num.name.charAt(0).toUpperCase() + num.name.slice(1) : 'Records').replace(/_/g, ' ') + ' by ' + group.name.replace(/_/g, ' ')) + '</h2><div class="bars">' +
       rows.map(([g, v]) => '<div class="bar"><span title="' + esc(g) + '">' + esc(g) + '</span><i style="width:' + (v / max * 100).toFixed(1) + '%"></i><b>' + v.toLocaleString() + '</b></div>').join('') + '</div>';
   }
   function draw(error) {
