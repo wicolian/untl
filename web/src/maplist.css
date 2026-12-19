@@ -299,4 +299,25 @@ button.ml-row:focus-visible .ml-go {
 }
 .bm-head.is-list .bm-view {
   align-self: flex-start;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.bm-view {
+  flex: none;
+}
+.bm-view .bm-add {
+  white-space: nowrap;
+}
+/* The shared-objects switch: its link runs on from the sentence. */
+.bm-store > span > .u-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+}
+@media (max-width: 720px) {
+  .bm-head.is-list .bm-view {
+    margin-left: 0;
+  }
 }
