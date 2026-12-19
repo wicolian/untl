@@ -74,7 +74,10 @@ flowchart LR
   Fireworks outage or a revoked key stops both; then the build shows the plain
   busy message, as before.
 - The workspace owner's own Model key (OpenAI, Anthropic, Gemini, OpenRouter,
-  Vercel AI Gateway) is not yet a step in this chain. Calls made with an
+  Vercel AI Gateway) is not yet a step in this chain. That key stays in the
+  browser and goes to the server only on a call made with it. Using it as a
+  backup would mean sending it on every Nexus build, which changes how keys
+  are handled, so it waits for an explicit decision. Calls made with an
   owner's key keep their old behaviour: they go to that provider only.
 - The breaker lives in one server process. Each server replica learns about
   an outage on its own.
