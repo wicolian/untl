@@ -1159,7 +1159,53 @@ export function Studio({
       work("");
     }
   }
+  // A saved project, opened from the business map: its newest file, with
+  // versions saved back to the same project.
+  async function openProject(id: string) {
+    work("Opening app…");
+    fail("");
+    setLimit("");
+    try {
+      const saved = await api<{ versions: { n: number }[] }>(
+        "/api/projects/" + encodeURIComponent(id),
+      );
+      const latest = saved.versions[saved.versions.length - 1];
+      if (!latest) throw Error("This app has no saved version yet.");
+      const version = await api<{ file: string }>(
+        "/api/projects/" + encodeURIComponent(id) + "/versions/" + latest.n,
+      );
+      const parsed = parseAppFile(version.file);
+      const file = writeAppFile(parsed);
+      projectRef.current = id;
+      setProjectId(id);
+      lastProjectFile.current = file;
+      start(
+        {
+          title: parsed.title,
+          html: parsed.html,
+          server: parsed.server,
+          steps: parsed.steps as StepDef[],
+          aiLimit: parsed.aiLimit,
+          assistant: parsed.assistant ?? undefined,
+          embed: parsed.embed ?? undefined,
+          file,
+          model: "Saved app",
+          tokens: 0,
+        },
+        "Opened",
+        false,
+      );
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      work("");
+    }
+  }
   async function openTemplateKey(key: string) {
+    if (key.startsWith("project-")) {
+      await openProject(key.slice(8));
+      return;
+    }
     if (key.startsWith("draft-")) {
       await openAgentDraft({ id: key.slice(6) });
       return;

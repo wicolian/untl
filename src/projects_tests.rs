@@ -940,3 +940,47 @@ async fn the_business_map_is_owner_only_and_shows_only_the_callers_apps() {
     let theirs = ok(&f.app, &other, "/api/map", Value::Null).await;
     assert!(!theirs.to_string().contains("candidates"));
 }
+
+#[tokio::test]
+async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty() {
+    let f = Fixture::new();
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/api/signup")
+                .header("host", "demo.untl.fyi")
+                .header("origin", "https://demo.untl.fyi")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"name": "Guest", "email": "a1b2c3@demo.invalid", "password": "test-password"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let guest: String = response.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().into();
+    let map = ok(&f.app, &guest, "/api/map", Value::Null).await;
+    assert_eq!(map["sample"], true);
+    let titles: Vec<&str> = map["apps"].as_array().unwrap().iter().filter_map(|a| a["title"].as_str()).collect();
+    assert_eq!(titles, vec!["Support desk", "Refunds"]);
+    let shared: Vec<&str> = map["shared"].as_array().unwrap().iter().filter_map(|s| s["name"].as_str()).collect();
+    assert_eq!(shared, vec!["customer", "order"]);
+    assert!(map["links"].as_array().unwrap().iter().any(|l| l["from"].as_str().unwrap().ends_with("/tickets") && l["field"] == "order"));
+    // The support desk writes back to Jira, and that write waits for the owner.
+    let desk = &map["apps"][0];
+    assert_eq!(desk["actions"][0]["tool"], "jira.create");
+    assert_eq!(desk["actions"][0]["confirm"], true);
+    let jira = map["sources"].as_array().unwrap().iter().find(|s| s["kind"] == "jira").unwrap();
+    assert_eq!(jira["usedBy"], json!([desk["id"]]));
+    let list = map["objects"].as_array().unwrap().iter().find(|o| o["kind"] == "list").unwrap();
+    assert_eq!((list["name"].as_str(), list["records"].as_i64()), (Some("Customers"), Some(6)));
+
+    // A real account signed up on its own host gets nothing.
+    let real = signup(&f.app, "realowner").await;
+    let empty = ok(&f.app, &real, "/api/map", Value::Null).await;
+    assert_eq!(empty["sample"], false);
+    assert!(empty["apps"].as_array().unwrap().is_empty());
+    assert!(empty["objects"].as_array().unwrap().is_empty());
+}

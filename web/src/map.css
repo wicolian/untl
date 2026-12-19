@@ -54,6 +54,15 @@
   margin-top: 6px;
   max-width: 760px;
 }
+.bm-head p.bm-sample {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--quiet);
+  font-size: 12.5px;
+}
 .bm-foot {
   color: var(--quiet);
   font-size: 12.5px;

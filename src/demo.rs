@@ -1,0 +1,287 @@
+//! A new demo workspace starts on a small sample company, so the business map
+//! is not empty on the first visit. Two real draft apps share the same
+//! customers and orders, a sample Customers list feeds them, and the support
+//! desk declares one Jira write. Fixed files and rows only: no model call.
+//! Real accounts never get any of it.
+use crate::{api::Outcome, appfile, context, projects};
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+
+/// The author of the seeded app versions. The map reads it to label the
+/// workspace as sample data.
+pub const AUTHOR: &str = "Untl sample";
+/// The origin of the seeded list.
+const ORIGIN: &str = "Sample company";
+
+/// A demo guest: the operator creates it on demo.untl.fyi with a reserved
+/// `.invalid` address that no person can own.
+pub fn wanted(host: &str, email: &str) -> bool {
+    email.ends_with("@demo.invalid")
+        && (host == "demo.untl.fyi"
+            || std::env::var("UNTL_WORKSPACE_SCOPE").is_ok_and(|s| s.starts_with("demo:")))
+}
+
+/// True when this owner's workspace holds the seeded sample apps.
+pub fn seeded(conn: &Connection, owner: i64) -> Outcome<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_versions v JOIN projects p ON p.id=v.project
+          WHERE p.owner=?1 AND v.author=?2)",
+        params![owner, AUTHOR],
+        |r| r.get(0),
+    )?)
+}
+
+/// Seed an empty workspace once. A workspace with any app or list is left alone.
+pub fn seed(conn: &Connection, owner: i64, now: i64) -> Outcome<()> {
+    let used: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE owner=?1)
+             OR EXISTS(SELECT 1 FROM datasets WHERE owner=?1)",
+        [owner],
+        |r| r.get(0),
+    )?;
+    if used {
+        return Ok(());
+    }
+    context::save_dataset(conn, owner, customers_list(), now, None)?;
+    projects::new_project(conn, owner, "Support desk", &support_desk(), "Sample company", AUTHOR, now)?;
+    projects::new_project(conn, owner, "Refunds", &refunds(), "Sample company", AUTHOR, now + 1)?;
+    Ok(())
+}
+
+const CUSTOMERS: [(&str, &str, &str, &str); 6] = [
+    ("Asha Raman", "asha@example.com", "Pro", "Pune"),
+    ("Leo Brandt", "leo@example.com", "Team", "Berlin"),
+    ("Maya Ortiz", "maya@example.com", "Pro", "Austin"),
+    ("Kenji Sato", "kenji@example.com", "Starter", "Osaka"),
+    ("Nora Haddad", "nora@example.com", "Team", "Dubai"),
+    ("Sam Okafor", "sam@example.com", "Starter", "Lagos"),
+];
+
+fn customers_list() -> Value {
+    let rows: Vec<Value> = CUSTOMERS
+        .iter()
+        .map(|(name, email, plan, city)| json!({"name": name, "email": email, "plan": plan, "city": city}))
+        .collect();
+    json!({
+        "name": "Customers", "provider": "csv", "key": "email",
+        "description": "Sample customers of Juniper Supply, a made-up coffee gear shop.",
+        "origin": ORIGIN, "fields": ["name", "email", "plan", "city"], "rows": rows,
+    })
+}
+
+fn people_tables() -> Value {
+    json!({
+        "customers": {"columns": {
+            "name": {"type": "text", "required": true},
+            "email": {"type": "text", "required": true, "unique": true},
+        }},
+        "orders": {"columns": {
+            "number": {"type": "text", "required": true, "unique": true},
+            "customer": {"type": "ref", "table": "customers", "required": true},
+            "total": {"type": "number", "required": true},
+            "placed": {"type": "date"},
+        }},
+    })
+}
+
+/// Server code that fills empty tables with the sample customers and orders.
+const LOAD_PEOPLE: &str = "if (db.list('customers', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
+  const people = [['Asha Raman','asha@example.com'],['Leo Brandt','leo@example.com'],['Maya Ortiz','maya@example.com'],['Kenji Sato','kenji@example.com']];
+  const c = people.map(([name, email]) => db.insert('customers', {name, email}).id);
+  const o = [['JS-1041',0,84,'2026-12-02'],['JS-1042',1,212,'2026-12-05'],['JS-1043',2,39,'2026-12-09'],['JS-1044',0,145,'2026-12-12'],['JS-1045',3,64,'2026-12-15']]
+    .map(([number, who, total, placed]) => db.insert('orders', {number, customer: c[who], total, placed}).id);";
+
+fn support_desk() -> String {
+    let mut tables = people_tables();
+    tables["tickets"] = json!({"columns": {
+        "subject": {"type": "text", "required": true},
+        "customer": {"type": "ref", "table": "customers", "required": true},
+        "order": {"type": "ref", "table": "orders"},
+        "status": {"type": "text", "required": true},
+        "priority": {"type": "text"},
+    }});
+    let functions = json!({
+        "open_ticket": {"code": "function (input, db) {
+  const subject = String(input.subject || '').trim();
+  if (!subject) throw new Error('Write what went wrong.');
+  if (!db.get('customers', input.customer)) throw new Error('Choose a customer.');
+  return db.insert('tickets', {subject, customer: input.customer, order: input.order || null, status: 'open', priority: input.priority || 'normal'});
+}"},
+        "close_ticket": {"ownerOnly": true, "code": "function (input, db) {
+  const t = db.get('tickets', input.id);
+  if (!t) throw new Error('Ticket not found.');
+  return db.update('tickets', t.id, {status: 'closed'});
+}"},
+        "load_sample": {"ownerOnly": true, "code": format!("function (input, db) {{
+  {LOAD_PEOPLE}
+  db.insert('tickets', {{subject: 'Grinder arrived with a cracked hopper', customer: c[0], order: o[0], status: 'open', priority: 'high'}});
+  db.insert('tickets', {{subject: 'Change delivery address for JS-1042', customer: c[1], order: o[1], status: 'open', priority: 'normal'}});
+  db.insert('tickets', {{subject: 'How do I descale the kettle?', customer: c[2], status: 'closed', priority: 'low'}});
+  return {{loaded: true}};
+}}")},
+    });
+    let actions = json!([{
+        "name": "escalate", "label": "Escalate to Jira", "tool": "jira.create", "mode": "ask",
+        "with": {"project": "=SUP", "summary": "subject", "description": "subject", "issuetype": "=Task"},
+    }]);
+    file(
+        "Support desk",
+        "Customer tickets for Juniper Supply, linked to the customer and the order.",
+        "tickets",
+        tables,
+        functions,
+        actions,
+    )
+}
+
+fn refunds() -> String {
+    let mut tables = people_tables();
+    tables["refunds"] = json!({"columns": {
+        "order": {"type": "ref", "table": "orders", "required": true},
+        "customer": {"type": "ref", "table": "customers", "required": true},
+        "amount": {"type": "number", "required": true},
+        "reason": {"type": "text"},
+        "status": {"type": "text", "required": true},
+    }});
+    let functions = json!({
+        "request_refund": {"code": "function (input, db) {
+  const order = db.get('orders', input.order);
+  if (!order) throw new Error('Choose an order.');
+  const amount = Number(input.amount);
+  if (!(amount > 0) || amount > order.total) throw new Error('The refund must be more than 0 and at most the order total.');
+  return db.insert('refunds', {order: order.id, customer: order.customer, amount, reason: String(input.reason || ''), status: 'requested'});
+}"},
+        "approve_refund": {"ownerOnly": true, "code": "function (input, db) {
+  const r = db.get('refunds', input.id);
+  if (!r) throw new Error('Refund not found.');
+  return db.update('refunds', r.id, {status: 'approved'});
+}"},
+        "load_sample": {"ownerOnly": true, "code": format!("function (input, db) {{
+  {LOAD_PEOPLE}
+  db.insert('refunds', {{order: o[0], customer: c[0], amount: 84, reason: 'Cracked hopper on arrival', status: 'requested'}});
+  db.insert('refunds', {{order: o[2], customer: c[2], amount: 12, reason: 'Late delivery credit', status: 'approved'}});
+  return {{loaded: true}};
+}}")},
+    });
+    file(
+        "Refunds",
+        "Refund requests for Juniper Supply orders, approved by the owner.",
+        "refunds",
+        tables,
+        functions,
+        Value::Null,
+    )
+}
+
+fn file(title: &str, intro: &str, main: &str, tables: Value, functions: Value, actions: Value) -> String {
+    let config = json!({"main": main}).to_string();
+    let html = PAGE
+        .replace("{{title}}", title)
+        .replace("{{intro}}", intro)
+        .replace("{{config}}", &config);
+    let parts = appfile::Parts {
+        title: title.into(),
+        html,
+        steps: json!([]),
+        ai_limit: 200,
+        actions,
+        tables,
+        functions,
+        ..Default::default()
+    };
+    appfile::write(&parts)
+}
+
+/// One plain page for both sample apps. In the editor preview it says the
+/// tables open when it is published; once published it lists the main table, lets anyone
+/// with the link add a row through a server function, and lets the owner load
+/// the sample rows into empty tables.
+const PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+:root{--bg:var(--untl-background,#f6f5f2);--card:var(--untl-surface,#fff);--ink:var(--untl-text,#1b1a17);--muted:#6b6862;--line:#e4e1da;--accent:var(--untl-accent,#1c5a43);--radius:var(--untl-radius,12px)}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1d1c1a;--ink:#ecebe7;--muted:#a19e97;--line:#2e2c29}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px;display:grid;gap:16px}
+header h1{font-size:20px;margin:0}header p{margin:4px 0 0;color:var(--muted)}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted);margin-left:8px;vertical-align:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.wrap{overflow-x:auto}.muted{color:var(--muted)}.err{color:#b42318}
+button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px;min-height:40px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+form{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));align-items:end}
+label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:40px}
+</style>
+</head>
+<body>
+<main>
+<header><h1>{{title}}<span class="tag">Sample company</span></h1><p>{{intro}}</p></header>
+<section class="card" id="body"><p class="muted">Loading…</p></section>
+</main>
+<script>
+(function () {
+  const cfg = {{config}};
+  const root = document.getElementById('body');
+  const t = window.untl && window.untl.tables;
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  if (!t) {
+    root.innerHTML = '<p>This app keeps its rows in tables, which open when it is published.</p><p class="muted">Publish it from Studio, then choose Load sample rows to fill it with the sample customers and orders.</p>';
+    return;
+  }
+  let data = {};
+  async function load() {
+    try {
+      const names = ['customers', 'orders', cfg.main];
+      const rows = await Promise.all(names.map((n) => t.read(n)));
+      names.forEach((n, i) => { data[n] = rows[i]; });
+      draw('');
+    } catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p><button id="again">Try again</button>'; root.querySelector('#again').onclick = load; }
+  }
+  const name = (table, id, key) => { const r = (data[table] || []).find((x) => x.id === id); return r ? r[key] : ''; };
+  async function call(fn, input) {
+    try { await t.call(fn, input); await load(); } catch (e) { draw(e.message); }
+  }
+  function draw(error) {
+    const main = data[cfg.main] || [];
+    let html = error ? '<p class="err" role="alert">' + esc(error) + '</p>' : '';
+    if (!data.customers.length) {
+      html += '<p>No rows yet.</p><p class="muted">Load the sample customers, orders and ' + cfg.main + ' to try the app. Only the owner can do this.</p><button class="primary" id="sample">Load sample rows</button>';
+      root.innerHTML = html;
+      root.querySelector('#sample').onclick = () => call('load_sample', {});
+      return;
+    }
+    const customers = data.customers.map((c) => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('');
+    const orders = data.orders.map((o) => '<option value="' + o.id + '">' + esc(o.number) + ', ' + esc(name('customers', o.customer, 'name')) + '</option>').join('');
+    if (cfg.main === 'tickets') {
+      html += '<div class="wrap"><table><thead><tr><th>Ticket</th><th>Customer</th><th>Order</th><th>Priority</th><th>Status</th><th></th></tr></thead><tbody>' +
+        main.map((r) => '<tr><td>' + esc(r.subject) + '</td><td>' + esc(name('customers', r.customer, 'name')) + '</td><td>' + esc(name('orders', r.order, 'number')) + '</td><td>' + esc(r.priority) + '</td><td>' + esc(r.status) + '</td><td>' +
+          (r.status === 'open' ? '<button data-close="' + r.id + '">Close</button>' : '') + '</td></tr>').join('') +
+        '</tbody></table></div><h2 style="font-size:14px;margin:16px 0 8px">Open a ticket</h2><form id="add"><label>Customer<select name="customer">' + customers + '</select></label><label>Order<select name="order"><option value="">None</option>' + orders + '</select></label><label>What went wrong<input name="subject" required maxlength="200"></label><button class="primary">Open ticket</button></form>';
+    } else {
+      html += '<div class="wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Reason</th><th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>' +
+        main.map((r) => '<tr><td>' + esc(name('orders', r.order, 'number')) + '</td><td>' + esc(name('customers', r.customer, 'name')) + '</td><td>' + esc(r.reason) + '</td><td class="n">$' + esc(r.amount) + '</td><td>' + esc(r.status) + '</td><td>' +
+          (r.status === 'requested' ? '<button data-approve="' + r.id + '">Approve</button>' : '') + '</td></tr>').join('') +
+        '</tbody></table></div><h2 style="font-size:14px;margin:16px 0 8px">Request a refund</h2><form id="add"><label>Order<select name="order">' + orders + '</select></label><label>Amount<input name="amount" type="number" min="1" step="1" required></label><label>Reason<input name="reason" maxlength="200"></label><button class="primary">Request refund</button></form>';
+    }
+    root.innerHTML = html;
+    root.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => call('close_ticket', {id: b.dataset.close}); });
+    root.querySelectorAll('[data-approve]').forEach((b) => { b.onclick = () => call('approve_refund', {id: b.dataset.approve}); });
+    root.querySelector('#add').onsubmit = (ev) => {
+      ev.preventDefault();
+      const f = Object.fromEntries(new FormData(ev.target));
+      call(cfg.main === 'tickets' ? 'open_ticket' : 'request_refund', f);
+    };
+  }
+  load();
+})();
+</script>
+</body>
+</html>
+"#;

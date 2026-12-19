@@ -492,6 +492,9 @@ async fn authenticate(
     let key = token();
     let session_id = digest(&key);
     let previous = session(&h);
+    // A new demo guest opens on the sample company; real accounts never do.
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let sample = name.is_some() && crate::demo::wanted(host, &email);
     let body = db
         .transact(move |db, time| {
             let owner = if let Some(id) = id {
@@ -513,7 +516,11 @@ async fn authenticate(
                 if inserted == 0 {
                     return Err(Error::conflict("This email is already registered."));
                 }
-                db.last_insert_rowid()
+                let owner = db.last_insert_rowid();
+                if sample {
+                    crate::demo::seed(db, owner, time)?;
+                }
+                owner
             };
             db.execute("DELETE FROM sessions WHERE digest=?1", [previous])?;
             db.execute(
