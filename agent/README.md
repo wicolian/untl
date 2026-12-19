@@ -215,3 +215,20 @@ While waiting, do not change the delivery fields or switch spreadsheets. That pr
 ### HTTP contract
 
 All routes extend `/api/standins/{id}`. POST `/next` accepts a worker label. POST `/resume` accepts an event ID. POST `/checkpoint` accepts `eventId`, `claimId`, `sequence` and a nested `fact` containing `kind` and `digest`. The `usage` kind also requires the counters and model. CLI and MCP calls flatten the fields. GET `/journal` requires the owner's browser session. A fingerprint alone does not grant access.
+
+## Read the map and call actions
+
+The same agent token can read the business map and call the named actions the workspace owner granted it. Start the MCP server with `--map`:
+
+```sh
+claude mcp add --transport stdio untl -- node /path/to/untl/agent/untl.mjs mcp --map
+```
+
+| Tool | What it does |
+|---|---|
+| `untl.map.describe` | Objects, fields and links as sentences. Definitions only. |
+| `untl.map.query` | Rows of one object (`map/<name>`, `<app id>/<table>`, `list/<id>`) with filters. |
+| `untl.actions.list` | Named actions this token may call, with labels, inputs, declared tables and confirm or reason needs. |
+| `untl.actions.call` | Calls one action through the server action path. |
+
+The owner sets the token's name, allowed objects and actions with `POST /api/writeback/agent-scope` while signed in to Studio. A token with no granted actions can still read the map but every action call returns 403. Confirm-required actions return a pending confirmation for the owner to approve unless the token has auto-confirm for that action. Calls write audit rows naming the token. See [docs/agents.md](../docs/agents.md) and [docs/writeback.md](../docs/writeback.md).

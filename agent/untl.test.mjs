@@ -420,3 +420,85 @@ test('watch passes the event and claim to the command only through the environme
   assert.equal(lines.join('\n').includes(key), false);
   assert.equal(lines.join('\n').includes('claim-secret-1'), false);
 });
+
+test('map mode exposes the four map and action tools and sends only schema fields', async (t) => {
+  const previous = process.env;
+  process.env = {
+    ...previous,
+    UNTL_AGENT_TOKEN: 'fixture-map-token',
+    UNTL_OPERATOR_URL: 'https://operator.example',
+  };
+  t.after(() => {
+    process.env = previous;
+  });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    const path = new URL(url).pathname;
+    requests.push([request.method, path, request.body ? JSON.parse(request.body) : undefined]);
+    if (path === '/api/agent/map/describe')
+      return Response.json({ objects: [], links: [], sentences: ['Accounts has id.'] });
+    if (path === '/api/agent/map/query')
+      return Response.json({ object: 'map/accounts', rows: [{ id: 'r1' }], count: 1 });
+    if (path === '/api/agent/actions') return Response.json({ items: [] });
+    if (path === '/api/agent/actions/call') {
+      const body = JSON.parse(request.body);
+      if (body.action.startsWith('b'.repeat(64)))
+        return Response.json({ error: 'This agent token is not allowed to call this action.' }, { status: 403 });
+      return Response.json({ id: 'c1', pending: true, confirm: 'Run it?' });
+    }
+    if (path === '/api/agent/map/describe' && request.headers.Authorization !== 'Bearer fixture-map-token')
+      return Response.json({ error: 'no' }, { status: 401 });
+    return Response.json({ error: 'This agent token is not allowed to call this action.' }, { status: 403 });
+  });
+  const mapCall = (id, name, args) => ({
+    id,
+    method: 'tools/call',
+    params: { name, arguments: args },
+  });
+  const replies = await exchange(
+    [
+      { id: 1, method: 'tools/list' },
+      mapCall(2, 'untl.map.describe', {}),
+      mapCall(3, 'untl.map.query', { object: 'map/accounts', where: { tier: 'gold' }, limit: 10 }),
+      mapCall(4, 'untl.actions.list', {}),
+      mapCall(5, 'untl.actions.call', { action: 'a'.repeat(64) + '/refund', input: { id: 'r1' }, reason: 'Ticket 42' }),
+      mapCall(6, 'untl.map.query', { object: 'map/accounts', extra: true }),
+      mapCall(7, 'untl.actions.call', { action: 'bad action', input: {} }),
+      mapCall(8, 'untl.actions.call', { action: 'b'.repeat(64) + '/delete', input: {} }),
+    ],
+    { map: true },
+  );
+  assert.deepEqual(
+    replies[0].result.tools.map((tool) => tool.name),
+    ['untl.map.describe', 'untl.map.query', 'untl.actions.list', 'untl.actions.call'],
+  );
+  assert.equal(replies[1].result.isError, undefined);
+  assert.equal(replies[2].result.isError, undefined);
+  assert.equal(replies[3].result.isError, undefined);
+  assert.equal(replies[4].result.isError, undefined);
+  assert.deepEqual(
+    requests.map(([method, path]) => [method, path]),
+    [
+      ['GET', '/api/agent/map/describe'],
+      ['POST', '/api/agent/map/query'],
+      ['GET', '/api/agent/actions'],
+      ['POST', '/api/agent/actions/call'],
+      ['POST', '/api/agent/actions/call'],
+    ],
+  );
+  assert.deepEqual(requests[1][2], { object: 'map/accounts', where: { tier: 'gold' }, limit: 10 });
+  assert.deepEqual(requests[3][2], {
+    action: 'a'.repeat(64) + '/refund',
+    input: { id: 'r1' },
+    reason: 'Ticket 42',
+  });
+  // The refused action keeps the server's plain message.
+  assert.equal(replies[7].result.isError, true);
+  assert.match(replies[7].result.content[0].text, /not allowed to call this action/);
+  // Schema violations never reach the network.
+  for (const reply of [replies[5], replies[6]]) assert.equal(reply.result.isError, true);
+  assert.equal(JSON.stringify(replies).includes('fixture-map-token'), false);
+  const plain = await exchange([{ id: 1, method: 'tools/list' }]);
+  assert.equal(plain[0].result.tools.length, 6);
+  assert.ok(!plain[0].result.tools.some((tool) => tool.name === 'untl.map.describe'));
+});

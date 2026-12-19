@@ -66,6 +66,7 @@ mod templates;
 mod tools;
 mod usage;
 mod voice;
+mod writeback;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
