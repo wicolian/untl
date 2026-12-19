@@ -229,7 +229,7 @@ pub fn normalize_name(raw: &str) -> String {
     words.join(" ")
 }
 
-const FREE_MAIL: &[&str] = &[
+pub(crate) const FREE_MAIL: &[&str] = &[
     "gmail.com",
     "googlemail.com",
     "yahoo.com",
@@ -1430,6 +1430,13 @@ impl Sources {
             }
         }
         let mut merged = present.2.clone();
+        // A restricted caller's record fills only from parts it may see: a
+        // part without the rule field could be another company's record.
+        let fill: Vec<&(String, Map<String, Value>, bool)> = if filter.restricted() {
+            parts.iter().filter(|(_, d, _)| filter.allows(d)).collect()
+        } else {
+            parts.iter().collect()
+        };
         for f in &self.fields {
             let has = |d: &Map<String, Value>| {
                 d.get(f)
@@ -1437,12 +1444,11 @@ impl Sources {
                     .cloned()
             };
             let winner = self.precedence.get(f).and_then(|src| {
-                parts
-                    .iter()
+                fill.iter()
                     .filter(|(s, ..)| s == src)
                     .find_map(|(_, d, _)| has(d))
             });
-            if let Some(v) = winner.or_else(|| parts.iter().find_map(|(_, d, _)| has(d))) {
+            if let Some(v) = winner.or_else(|| fill.iter().find_map(|(_, d, _)| has(d))) {
                 merged.insert(f.clone(), v);
             }
         }

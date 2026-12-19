@@ -618,3 +618,64 @@ test("a background build spends five call units of the ceiling but one AI build"
   assert.equal(await billing.reserve({ scope: "account:b5", store, env, now, build: true }), "billing_spend");
   assert.equal(await billing.reserve({ scope: "account:b5", store, env, now }), null);
 });
+
+test("a stored spend limit never lifts the ceiling past the plan's", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  // A row written before the plan ceiling, or by hand, asks for $10,000 on Pilot.
+  await store.putBilling("account:c", { plan: "free", spendLimitCents: 1000000 });
+  assert.equal(billing.limitsFor(await store.getBilling("account:c"), env).spendLimitCents, 100);
+  // The owner may lower the limit, but not raise it past the plan.
+  const route = (spendLimitCents) =>
+    billing.route({ method: "POST", route: "/api/billing/limits", body: { spendLimitCents }, scope: "account:c", store, env, now });
+  assert.equal((await route(101)).status, 400);
+  assert.equal((await route(50)).status, 200);
+  assert.equal(billing.limitsFor(await store.getBilling("account:c"), env).spendLimitCents, 50);
+});
+
+test("a checkout event for a subscription that is no longer live never sets a paid plan", async (t) => {
+  const secret = "whsec_local_fake";
+  const now = Date.UTC(2026, 11, 17, 12);
+  const t0 = Math.floor(now / 1000);
+  const completed = signed(
+    {
+      type: "checkout.session.completed",
+      livemode: false,
+      data: {
+        object: {
+          mode: "subscription",
+          payment_status: "paid",
+          customer: "cus_test_fake",
+          subscription: "sub_test_fake",
+          metadata: { scope: "account:late", plan: "team" },
+        },
+      },
+    },
+    secret,
+    t0,
+  );
+  // Stripe says the subscription was canceled: the event is received, the plan stays.
+  const { api } = await fakeStripe(t, { subscriptionStatus: "canceled" });
+  const store = memoryStore();
+  const env = { ...envFor(api), UNTL_STRIPE_WEBHOOK_SECRET: secret };
+  const out = await billing.webhook({ rawBody: completed.body, signature: completed.header, store, env, now });
+  assert.equal(out.status, 200);
+  assert.equal(await store.getBilling("account:late"), undefined);
+  // Without a key, a replay of the checkout after the subscription ended is refused too.
+  const offline = { UNTL_BILLING: "1", UNTL_STRIPE_WEBHOOK_SECRET: secret };
+  await store.putBilling("account:late", { plan: "team", subscriptionId: "sub_test_fake" });
+  const ended = signed(
+    {
+      type: "customer.subscription.deleted",
+      livemode: false,
+      data: { object: { id: "sub_test_fake", metadata: { scope: "account:late", plan: "team" } } },
+    },
+    secret,
+    t0,
+  );
+  await billing.webhook({ rawBody: ended.body, signature: ended.header, store, env: offline, now });
+  assert.equal((await store.getBilling("account:late")).plan, "free");
+  await billing.webhook({ rawBody: completed.body, signature: completed.header, store, env: offline, now });
+  assert.equal((await store.getBilling("account:late")).plan, "free");
+});

@@ -1316,7 +1316,7 @@ function approvedRecords(){
  out.sort(function(a,b){return (a.fields.approved_at||0)-(b.fields.approved_at||0)});
  return out;
 }
-function csvCell(v){var s=String(v==null?'':v);if(/[",\\n\\r]/.test(s))return '"'+s.replace(/"/g,'""')+'"';return s}
+function csvCell(v){var s=String(v==null?'':v);if(/^[=+@\\t\\r-]/.test(s))s="'"+s;if(/[",\\n\\r]/.test(s))return '"'+s.replace(/"/g,'""')+'"';return s}
 function csvText(){
  var rows=approvedRecords();
  var lines=['id,customer,subject,topic,product_area,severity,sentiment,owner,approved_at,reply'];

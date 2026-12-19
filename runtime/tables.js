@@ -248,6 +248,11 @@ function parseRule(value) {
 }
 
 const ALL = Object.freeze({ kind: 'all' }), NOTHING = Object.freeze({ kind: 'nothing' });
+// The same list as FREE_MAIL in src/identity.rs.
+const FREE_MAIL = Object.freeze([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com',
+  'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'yandex.com', 'zoho.com', 'mail.com',
+]);
 // The one scope check: which rows of `tableName` this caller may touch.
 // `companies` is the person's companies from the CRM contact object, if any.
 function scopeFilter(rule, viewer, schema, tableName, companies = []) {
@@ -260,7 +265,12 @@ function scopeFilter(rule, viewer, schema, tableName, companies = []) {
   if (!spec || spec.type !== 'text') return NOTHING;
   let values = [], domain = false;
   if (rule.by === 'email') values = [email];
-  else if (rule.by === 'domain') { values = email.includes('@') ? [email.split('@').pop()] : []; domain = true; }
+  else if (rule.by === 'domain') {
+    // A personal mail domain is not a company: everyone at gmail.com would see each other's rows.
+    const at = email.includes('@') ? email.split('@').pop() : '';
+    values = at && !FREE_MAIL.includes(at) ? [at] : [];
+    domain = true;
+  }
   else if (rule.by === 'company') values = companies;
   else if (rule.by === 'list') values = rule.assign?.[email] || [];
   if (!values.length) return NOTHING;
@@ -269,7 +279,22 @@ function scopeFilter(rule, viewer, schema, tableName, companies = []) {
 
 function scopeFilters(rule, viewer, schema, companies = []) {
   const out = {};
-  for (const name of Object.keys(schema.tables)) out[name] = scopeFilter(rule, viewer, schema, name, companies);
+  for (const name of Object.keys(schema.tables)) {
+    let filter = scopeFilter(rule, viewer, schema, name, companies);
+    if (viewer !== 'owner' && rule && rule.kind === 'match') {
+      const extra = {};
+      // A caller who sees no rows may still add one, but never with a value in
+      // the rule field: it could claim rows for someone else.
+      if (filter.kind === 'nothing') extra.stamp = rule.field;
+      // Under the company rule the contact object decides who belongs to which
+      // company, so only the workspace may change it.
+      if (rule.by === 'company' && rule.contacts && schema.tables[name]?.object === rule.contacts.object) {
+        extra.contacts = true;
+      }
+      if (Object.keys(extra).length) filter = Object.freeze({ ...filter, ...extra });
+    }
+    out[name] = filter;
+  }
   return out;
 }
 
@@ -288,12 +313,18 @@ function scopeAllows(filter, data) {
 
 const NOT_YOURS_ADD = 'You can only add rows that belong to you.';
 const NOT_YOURS_CHANGE = 'You can only change rows so they stay yours.';
+const CONTACTS_LOCKED = "Only a workspace owner can change the contacts this app's rule reads.";
 // A new row of a scoped person takes their one value when the field is empty,
 // then must be a row they may see.
 // A new row. NOTHING sees no rows but may still add one, like a form; who may
 // call the action at all is the action's own check.
 function scopeFill(filter, data) {
-  if (filter && filter.kind === 'nothing') return;
+  if (filter && filter.contacts) throw fail(403, CONTACTS_LOCKED);
+  if (filter && filter.kind === 'nothing') {
+    const stamped = filter.stamp ? data[filter.stamp] : null;
+    if (typeof stamped === 'string' && stamped.trim()) throw fail(403, NOT_YOURS_ADD);
+    return;
+  }
   if (filter && filter.kind === 'match') {
     const value = data[filter.column];
     if ((value === null || value === undefined || (typeof value === 'string' && !value.trim())) &&
@@ -774,6 +805,7 @@ class Engine {
     this.guard(tableName, true);
     const row = this.visible(tableName, id);
     if (!row) throw this.noRow(tableName, id);
+    if (this.filter(tableName).contacts) throw fail(403, CONTACTS_LOCKED);
     const data = this.cleanUpdate(tableName, row.data, patch);
     if (!scopeAllows(this.filter(tableName), data)) throw fail(403, NOT_YOURS_CHANGE);
     const size = Buffer.byteLength(JSON.stringify(data));

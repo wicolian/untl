@@ -233,6 +233,22 @@ pub fn open(sealed: &str) -> Outcome<String> {
     String::from_utf8(plain.to_vec()).map_err(|_| Error::internal())
 }
 
+/// The body of a successful reply, or None when the status is not 2xx, the
+/// body cannot be read, or it grows past `max` bytes.
+pub async fn read_capped(mut response: reqwest::Response, max: usize) -> Option<Vec<u8>> {
+    if !response.status().is_success() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > max {
+            return None;
+        }
+    }
+    Some(bytes)
+}
+
 pub fn init(conn: &Connection) -> Outcome<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS hand_connectors(
@@ -1898,6 +1914,7 @@ async fn http_fetch(cfg: &HttpConfig, endpoint: &str, args: &[Value], write: boo
         .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("untl-apps")
+        .no_proxy()
         .resolve(&host, addr)
         .build()
         .map_err(|_| CError::Unreachable)?;
@@ -2006,6 +2023,7 @@ async fn jira_request(cfg: &JiraConfig, method: reqwest::Method, path: &str, bod
         .timeout(Duration::from_secs(JIRA_TIMEOUT_SECS))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("untl-apps")
+        .no_proxy()
         .resolve(&host, addr)
         .build()
         .map_err(|_| CError::Unreachable)?;

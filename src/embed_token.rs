@@ -279,7 +279,7 @@ pub fn check_claims(claims: &Value, app: &str, now_secs: i64) -> Result<Verified
     if exp <= now_secs {
         return Err("expired");
     }
-    if exp <= iat || exp - iat > MAX_LIFETIME {
+    if exp <= iat || exp.checked_sub(iat).is_none_or(|life| life > MAX_LIFETIME) {
         return Err("lifetime");
     }
     if iat > now_secs + SKEW {
@@ -421,8 +421,13 @@ fn load(conn: &Connection, app: &str) -> Outcome<Config> {
         )
         .optional()?;
     Ok(match row {
-        Some((secret, jwks_url, epoch, created, rotated, revoked)) => Config {
-            secret,
+        Some((stored, jwks_url, epoch, created, rotated, revoked)) => Config {
+            // Sealed at rest since 2027; a key saved before that is plain hex.
+            secret: if stored.starts_with("v1:") {
+                crate::connectors::open(&stored)?
+            } else {
+                stored
+            },
             jwks_url,
             epoch,
             created,
@@ -448,6 +453,24 @@ fn status_json(conn: &Connection, app: &str) -> Outcome<Value> {
 
 fn owned_app(conn: &Connection, h: &HeaderMap, id: &str) -> Outcome<(i64, bool)> {
     let user = owner(conn, h)?;
+    owned_row(conn, id, user)
+}
+
+/// The embed key signs end users into the app, so changing it stays with
+/// workspace owners even if the route policy changes.
+fn owner_app(conn: &Connection, h: &HeaderMap, id: &str) -> Outcome<(i64, bool)> {
+    let access = crate::members::access(conn, h)?;
+    if access.role != crate::members::Role::Owner {
+        return Err(Error::new(
+            StatusCode::FORBIDDEN,
+            "Your role in this workspace cannot do this. Ask a workspace owner.",
+            Some("ROLE_FORBIDDEN"),
+        ));
+    }
+    owned_row(conn, id, access.workspace)
+}
+
+fn owned_row(conn: &Connection, id: &str, user: i64) -> Outcome<(i64, bool)> {
     let row: Option<Option<String>> = conn
         .query_row(
             "SELECT d.id FROM custom_apps a LEFT JOIN deployments d ON d.id=a.id
@@ -513,14 +536,15 @@ async fn rotate_secret(
     let target = id.clone();
     let (out, config, hosted) = db
         .transact(move |conn, now| {
-            let (user, hosted) = owned_app(conn, &h, &id)?;
+            let (user, hosted) = owner_app(conn, &h, &id)?;
             let secret = token();
+            let sealed = crate::connectors::seal(&secret)?;
             let epoch = bump_epoch(conn, &id)?;
             conn.execute(
                 "INSERT INTO embed_auth(app,owner,secret,jwks_url,epoch,created,rotated,revoked)
                  VALUES(?1,?2,?3,'',?4,?5,?5,0)
                  ON CONFLICT(app) DO UPDATE SET secret=?3, jwks_url='', epoch=?4, rotated=?5, revoked=0",
-                params![id, user, secret, epoch, now],
+                params![id, user, sealed, epoch, now],
             )?;
             end_sessions(conn, &id)?;
             let config = load(conn, &id)?;
@@ -554,7 +578,7 @@ async fn set_jwks(
     };
     let (out, config, hosted) = db
         .transact(move |conn, now| {
-            let (user, hosted) = owned_app(conn, &h, &id)?;
+            let (user, hosted) = owner_app(conn, &h, &id)?;
             let epoch = bump_epoch(conn, &id)?;
             conn.execute(
                 "INSERT INTO embed_auth(app,owner,secret,jwks_url,epoch,created,rotated,revoked)
@@ -602,7 +626,7 @@ async fn revoke(
     let target = id.clone();
     let (out, hosted) = db
         .transact(move |conn, now| {
-            let (user, hosted) = owned_app(conn, &h, &id)?;
+            let (user, hosted) = owner_app(conn, &h, &id)?;
             let epoch = bump_epoch(conn, &id)?;
             conn.execute(
                 "INSERT INTO embed_auth(app,owner,secret,jwks_url,epoch,created,rotated,revoked)
@@ -645,14 +669,11 @@ async fn fetch_jwks(url: &str) -> Outcome<Value> {
         .send()
         .await
         .map_err(|_| Error::bad("Could not reach your key address. Try again in a moment."))?;
-    if !reply.status().is_success() {
-        return Err(Error::bad(
-            "Could not reach your key address. Try again in a moment.",
-        ));
-    }
-    reply
-        .json::<Value>()
+    // A key set is small: a reply past 64 KB is refused, never buffered.
+    let bytes = crate::connectors::read_capped(reply, 64 * 1024)
         .await
+        .ok_or_else(|| Error::bad("Could not read your key address, or its key set is too large."))?;
+    serde_json::from_slice::<Value>(&bytes)
         .map_err(|_| Error::bad("Your key address did not return a JWKS."))
 }
 
@@ -987,6 +1008,26 @@ mod tests {
             format!("Bearer {session}")
         };
         call(f, "GET", &path, "", &auth, None).await
+    }
+
+    #[tokio::test]
+    async fn the_embed_secret_is_sealed_at_rest_and_still_verifies() {
+        let f = fixture().await;
+        let key = secret(&f).await;
+        let id = f.app_id.clone();
+        let stored: String = f
+            .db
+            .transact(move |conn, _| {
+                Ok(conn.query_row("SELECT secret FROM embed_auth WHERE app=?1", [id], |r| r.get(0))?)
+            })
+            .await
+            .unwrap();
+        assert!(stored.starts_with("v1:"), "stored in the clear");
+        assert!(!stored.contains(&key));
+        let now = crate::model::now() / 1000;
+        let jwt = hs_token(&key, json!({"alg": "HS256", "typ": "JWT"}), &claims(&f.app_id, "ana@acme.test", now, 300, "seal-1"));
+        let (code, out) = exchange(&f, &jwt).await;
+        assert_eq!(code, 200, "{out}");
     }
 
     #[tokio::test]
