@@ -434,3 +434,94 @@ async fn a_poc_dashboard_answers_a_prospect_with_only_that_prospects_rows() {
     // The sample's main account is the prospect as typed, so the filter keeps it.
     assert!(rows.iter().all(|r| r["account"] == "northwind"), "{out}");
 }
+
+#[tokio::test]
+async fn the_end_route_saves_a_deal_goal_manual_and_a_date() {
+    let fx = Fixture::new();
+    let state = crm_state("appointmentscheduled");
+    fake(state).await;
+    let owner = signup(&fx.app, "owner").await;
+    let ws = workspace(&fx.app, &owner).await;
+    connect_hubspot(&fx, &owner).await;
+    let (app, _) = launch(&fx.db, ws, "POC: approval flow", "function (input, db) { return 1; }").await;
+
+    // Deal stage, with the deal id the Access sheet picked.
+    let (code, out) = call(&fx.app, &owner, &format!("/api/apps/{app}/end"), json!({"kind": "deal", "deal": "hubspot:101"})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(json_of(&out)["kind"], "deal");
+    let (_, app_out) = call(&fx.app, &owner, &format!("/api/apps/{app}"), Value::Null).await;
+    assert_eq!(json_of(&app_out)["end"]["kind"], "deal", "{app_out}");
+    let (_, deal_out) = call(&fx.app, &owner, &format!("/api/apps/{app}/deal"), Value::Null).await;
+    assert_eq!(json_of(&deal_out)["deal"]["id"], "hubspot:101", "{deal_out}");
+
+    // A goal needs words, then saves without changing the date.
+    let (code, _) = call(&fx.app, &owner, &format!("/api/apps/{app}/end"), json!({"kind": "goal"})).await;
+    assert_eq!(code, 400);
+    let before = json_of(&app_out)["deadline"].as_i64().unwrap();
+    let (code, out) = call(&fx.app, &owner, &format!("/api/apps/{app}/end"), json!({"kind": "goal", "label": "Security review signed"})).await;
+    assert_eq!(code, 200, "{out}");
+    let (_, app_out) = call(&fx.app, &owner, &format!("/api/apps/{app}"), Value::Null).await;
+    assert_eq!(json_of(&app_out)["end"]["kind"], "goal", "{app_out}");
+    assert_eq!(json_of(&app_out)["end"]["label"], "Security review signed");
+    assert_eq!(json_of(&app_out)["deadline"].as_i64(), Some(before));
+
+    // By hand.
+    let (code, out) = call(&fx.app, &owner, &format!("/api/apps/{app}/end"), json!({"kind": "manual"})).await;
+    assert_eq!(code, 200, "{out}");
+    let (_, app_out) = call(&fx.app, &owner, &format!("/api/apps/{app}"), Value::Null).await;
+    assert_eq!(json_of(&app_out)["end"]["kind"], "manual", "{app_out}");
+
+    // A date moves the deadline.
+    let at = crate::model::now() + 120_000;
+    let (code, out) = call(&fx.app, &owner, &format!("/api/apps/{app}/end"), json!({"kind": "date", "at": at})).await;
+    assert_eq!(code, 200, "{out}");
+    let (_, app_out) = call(&fx.app, &owner, &format!("/api/apps/{app}"), Value::Null).await;
+    assert_eq!(json_of(&app_out)["deadline"].as_i64(), Some(at));
+    assert_eq!(json_of(&app_out)["end"]["kind"], "date");
+
+    // An unknown kind is refused.
+    let (code, _) = call(&fx.app, &owner, &format!("/api/apps/{app}/end"), json!({"kind": "whenever"})).await;
+    assert_eq!(code, 400);
+}
+
+#[tokio::test]
+async fn the_custom_dashboard_sample_rows_match_the_default_domain_rule() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "seller").await;
+    let (code, out) = call(&f.app, &owner, "/api/templates/starter", json!({"id": "poc-dashboard"})).await;
+    assert_eq!(code, 200, "{out}");
+    let opened = json_of(&out);
+    let project = opened["project"].as_str().unwrap();
+    let (_, out) = call(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    let file = json_of(&out)["file"].as_str().unwrap().to_owned();
+    assert!(file.contains("account_domain"), "starter has the domain column");
+    assert!(file.contains("defaultRule"), "starter names its default rule");
+    let deadline = crate::model::now() + 3_600_000;
+    let (code, out) = call(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({"title": opened["title"], "html": file, "file": file, "selection": [], "deadline": deadline, "project": project}),
+    )
+    .await;
+    assert_eq!(code, 200, "{out}");
+    let id = json_of(&out)["id"].as_str().unwrap().to_owned();
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/fn/load_sample"), json!({"input": {}})).await;
+    assert_eq!(code, 200, "{out}");
+    let (code, out) = call(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{id}/rows"),
+        json!({"rule": {"kind": "match", "field": "account_domain", "by": "domain"}}),
+    )
+    .await;
+    assert_eq!(code, 200, "{out}");
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/view-as"), json!({"email": "ana@northwind.example"})).await;
+    assert_eq!(code, 200, "{out}");
+    let seen = json_of(&out);
+    let rows = seen["tables"]["records"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 4, "{seen}");
+    assert!(rows.iter().all(|r| r["account_domain"] == "northwind.example"), "{seen}");
+    let (_, out) = call(&f.app, &owner, &format!("/api/apps/{id}/view-as"), json!({"email": "dana@acme.example"})).await;
+    assert_eq!(json_of(&out)["tables"]["records"]["rows"].as_array().map(Vec::len), Some(0), "{out}");
+}

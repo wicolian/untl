@@ -226,13 +226,18 @@ fn live_row(conn: &Connection, app: &str, create: bool) -> Outcome<LiveRow> {
 }
 
 fn active_app(conn: &Connection, token: &str, now: i64) -> Outcome<String> {
-    conn.query_row(
-        "SELECT id FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
-        params![token, now],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()?
-    .ok_or_else(Error::gone)
+    let (id, snapshot): (String, String) = conn
+        .query_row(
+            "SELECT id,snapshot FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
+            params![token, now],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .ok_or_else(Error::gone)?;
+    if crate::apps::sign_in_required(&snapshot) {
+        return Err(Error::gone());
+    }
+    Ok(id)
 }
 
 fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, message: &'static str) -> Outcome<()> {

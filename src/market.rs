@@ -23,7 +23,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Path, State},
     http::HeaderMap,
     routing::{get, post},
 };
@@ -71,6 +71,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/market/unpublish", post(unpublish))
         .route("/api/market/remove", post(remove))
         .route("/api/market/open", post(open))
+        .route("/api/apps/{id}/template", post(save_app_template))
 }
 
 // ---------------------------------------------------------------- redaction
@@ -833,6 +834,72 @@ async fn save(
 ) -> Outcome<Json<Value>> {
     db.transact(move |conn, time| {
         let workspace = owner(conn, &h)?;
+        Ok(Json(save_template(conn, workspace, &input, time)?))
+    })
+    .await
+}
+
+/// The Close page's "Save as a template": save a closed app with its own title
+/// when the request names none, so one click works.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppTemplate {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    sample_rows: Option<Value>,
+    #[serde(default)]
+    confirm_synthetic: bool,
+}
+
+async fn save_app_template(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<AppTemplate>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, time| {
+        let workspace = owner(conn, &h)?;
+        let app_title: String = conn
+            .query_row(
+                "SELECT title FROM custom_apps WHERE id=?1 AND owner=?2",
+                params![id, workspace],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(Error::missing)?;
+        let title = input
+            .title
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| app_title.clone());
+        let description = input
+            .description
+            .map(|d| d.trim().to_owned())
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| format!("Saved from {app_title} when it closed."));
+        let save = Save {
+            app_id: Some(id),
+            project_id: None,
+            title,
+            description,
+            sample_rows: input.sample_rows,
+            confirm_synthetic: input.confirm_synthetic,
+        };
+        Ok(Json(save_template(conn, workspace, &save, time)?))
+    })
+    .await
+}
+
+fn save_template(
+    conn: &Connection,
+    workspace: i64,
+    input: &Save,
+    time: i64,
+) -> Outcome<Value> {
+    {
         let title = input.title.trim().to_owned();
         label(&title)?;
         if title.chars().count() > MAX_TITLE {
@@ -842,7 +909,7 @@ async fn save(
         if description.chars().count() > MAX_DESCRIPTION {
             return Err(Error::bad("Keep the description to 2,000 characters."));
         }
-        let (_source_title, file, row_rule) = source_file(conn, workspace, &input)?;
+        let (_source_title, file, row_rule) = source_file(conn, workspace, input)?;
         let parts = appfile::parse(&file)?;
         let domain = own_domain(conn, workspace)?;
         let (cleaned, removed) = clean_parts(parts, &domain);
@@ -886,9 +953,8 @@ async fn save(
             ],
         )?;
         let view = find(conn, &id)?.ok_or_else(Error::internal)?;
-        Ok(Json(json!({"template": view, "removed": removed.to_value(), "cleaned": removed.any()})))
-    })
-    .await
+        Ok(json!({"template": view, "removed": removed.to_value(), "cleaned": removed.any()}))
+    }
 }
 
 fn require_owner(conn: &Connection, h: &HeaderMap) -> Outcome<members::Access> {

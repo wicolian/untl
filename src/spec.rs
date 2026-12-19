@@ -18,7 +18,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
@@ -30,6 +30,7 @@ const REDACTED: &str = "[removed]";
 pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/apps/{id}/spec", get(studio))
+        .route("/api/apps/{id}/promote", post(promote))
         .route("/api/agent/apps/{id}/spec", get(agent))
 }
 
@@ -59,6 +60,21 @@ async fn studio(
         }
     }
     Ok(response)
+}
+
+/// The Close page's "Promote to a spec": the same bundle as `GET /spec`, saved
+/// or downloaded by the owner in Studio.
+async fn promote(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(app): Path<String>,
+    Json(_): Json<Value>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let owner = crate::crm::builder(conn, &h)?;
+        bundle(conn, owner, &app, now).map(Json)
+    })
+    .await
 }
 
 /// For an agent token with app drafting on (the `mcp --studio` tools).

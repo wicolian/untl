@@ -119,6 +119,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/apps/{id}/close", post(close))
         .route("/api/apps/{id}/deadline", post(change_deadline))
         .route("/api/apps/{id}/domain", post(change_domain))
+        .route("/api/apps/{id}/outcome", get(outcome))
         .route("/api/share/{key}", get(open).post(save))
 }
 async fn workspace(State(db): State<Database>, h: HeaderMap) -> Reply {
@@ -269,6 +270,10 @@ pub struct Launch {
     pub embed: Option<Value>,
     #[serde(default)]
     pub project: Option<String>,
+    /// Keep the app off the anonymous share link. An import with sign-in sets
+    /// this, so a guest cannot open it until the owner publishes it with sign-in.
+    #[serde(default, rename = "requireSignIn")]
+    pub require_sign_in: bool,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
@@ -442,6 +447,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
           if let Some(theme) = parts.theme { snap["theme"] = json!(theme); }
       }
       if let Some(proof)=evidence{snap["verification"]=proof;}
+      if input.require_sign_in { snap["requireSignIn"] = json!(true); }
       let mut initial=json!({});
       if let Some(plan)=access_plan {
         // No local public grant or unsliced snapshot for assigned deployments.
@@ -526,6 +532,12 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     }
     saved
 }
+/// True when the app must not be opened by an anonymous share-link guest: an
+/// import whose review chose sign-in stays private until published with it.
+pub fn sign_in_required(snapshot: &str) -> bool {
+    serde_json::from_str::<Value>(snapshot).is_ok_and(|s| s["requireSignIn"] == true)
+}
+
 pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     let predicate = if user.is_some() {
         "owner=?1 AND id=?2"
@@ -544,6 +556,9 @@ pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
             Error::gone()
         }
     })?;
+    if user.is_none() && sign_in_required(&r.get::<_, String>(7)?) {
+        return Err(Error::gone());
+    }
     let mut value = summary(r)?;
     if user.is_none()
         && let Some(at) = crate::guest_data::sign_in_at(conn, &r.get::<_, String>(0)?)?
@@ -586,6 +601,12 @@ pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
             }
         } else {
             value["token"] = json!(r.get::<_, Option<String>>(9)?);
+        }
+        if let Some(end) = crate::crm::end_of(conn, key)? {
+            value["end"] = end;
+        }
+        if value["closedAt"].is_i64() && crate::cloud::origin().is_none() {
+            value["outcome"] = local_outcome(conn, user.unwrap_or_default(), key, &snapshot)?;
         }
         if let Some((first, last)) = conn
             .query_row(
@@ -803,6 +824,120 @@ pub async fn status(db: &Database, user: i64, id: String, close: bool) -> Outcom
         Ok(read(conn,Some(user),&id)?.0)
     }).await
 }
+/// What came of a closed app: its table rows, how many records were saved,
+/// and the deal result. Local apps read `app_rows` directly (own tables and
+/// bound map objects) so a closed app still counts; hosted apps ask the runtime.
+async fn outcome(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    let ident = id.clone();
+    let row = db
+        .transact(move |conn, _| {
+            let row = conn
+                .query_row(
+                    "SELECT title,created,deadline,closed,snapshot FROM custom_apps WHERE id=?1 AND owner=?2",
+                    params![ident, user],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, Option<i64>>(3)?,
+                            r.get::<_, String>(4)?,
+                        ))
+                    },
+                )
+                .optional()?
+                .ok_or_else(Error::missing)?;
+            let hosted: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM deployments WHERE id=?1 AND retired=0)",
+                [&ident],
+                |r| r.get(0),
+            )?;
+            Ok((row, hosted))
+        })
+        .await?;
+    let ((title, created, deadline, closed, snapshot), hosted) = row;
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap_or_else(|_| json!({}));
+    let schema = crate::tables::schema_from(&snapshot["tables"]).unwrap_or_default();
+    let mut tables = Vec::new();
+    let mut records = 0i64;
+    for table in &schema.tables {
+        let rows: Vec<Value> = if hosted {
+            let reply = crate::cloud::owner_call(
+                json!({"op": "table", "id": id, "table": table.name}),
+            )
+            .await?;
+            reply["rows"].as_array().cloned().unwrap_or_default()
+        } else {
+            let (key, tbl) = match &table.object {
+                Some(object) => (crate::store::key_of(user), object.clone()),
+                None => (id.clone(), table.name.clone()),
+            };
+            db.transact(move |conn, _| {
+                let mut q = conn.prepare(
+                    "SELECT data FROM app_rows WHERE app=?1 AND tbl=?2 ORDER BY seq, id",
+                )?;
+                let rows = q
+                    .query_map(params![key, tbl], |r| r.get::<_, String>(0))?
+                    .map(|r| {
+                        let text = r?;
+                        Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({})))
+                    })
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .await?
+        };
+        let count = rows.len() as i64;
+        records += count;
+        tables.push(json!({"name": table.name, "rows": rows, "count": count}));
+    }
+    let deal_id = id.clone();
+    let deal = db
+        .transact(move |conn, _| crate::crm::deal_of(conn, user, &deal_id))
+        .await?;
+    Ok(Json(json!({
+        "id": id,
+        "title": title,
+        "createdAt": created,
+        "deadline": deadline,
+        "closedAt": closed,
+        "tables": tables,
+        "tablesKept": tables.len(),
+        "records": records,
+        "deal": deal,
+    })))
+}
+
+/// The rows a local closed app saved, for the app read and the outcome route.
+fn local_outcome(conn: &Connection, owner: i64, id: &str, snapshot: &Value) -> Outcome<Value> {
+    let schema = crate::tables::schema_from(&snapshot["tables"]).unwrap_or_default();
+    let mut tables = Vec::new();
+    let mut records = 0i64;
+    for table in &schema.tables {
+        let (key, tbl) = match &table.object {
+            Some(object) => (crate::store::key_of(owner), object.clone()),
+            None => (id.to_owned(), table.name.clone()),
+        };
+        let mut q = conn.prepare("SELECT data FROM app_rows WHERE app=?1 AND tbl=?2 ORDER BY seq, id")?;
+        let rows = q
+            .query_map(params![key, tbl], |r| r.get::<_, String>(0))?
+            .map(|r| {
+                let text = r?;
+                Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({})))
+            })
+            .collect::<rusqlite::Result<Vec<Value>>>()?;
+        let count = rows.len() as i64;
+        records += count;
+        tables.push(json!({"name": table.name, "rows": rows, "count": count}));
+    }
+    Ok(json!({"tables": tables, "tablesKept": tables.len(), "records": records}))
+}
+
 async fn open(State(db): State<Database>, Path(key): Path<String>) -> Reply {
     if let Some(reply) = crate::cloud::proxy(&db, &key, "", None).await? {
         crate::slack_front::on_guest_open(&db, &key).await;
@@ -852,14 +987,17 @@ async fn save(
         return Err(Error::bad("Store an object up to 256 KB."));
     }
     db.transact(move |conn, now| {
-        let (id, current) = conn
+        let (id, current, snapshot) = conn
             .query_row(
-                "SELECT id,version FROM custom_apps WHERE access=?1 AND closed IS NULL",
+                "SELECT id,version,snapshot FROM custom_apps WHERE access=?1 AND closed IS NULL",
                 [&key],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)),
             )
             .optional()?
             .ok_or_else(Error::gone)?;
+        if sign_in_required(&snapshot) {
+            return Err(Error::gone());
+        }
         if current != body.version {
             return Err(Error::conflict(
                 "Another viewer saved changes. Reload before editing.",
@@ -905,12 +1043,15 @@ async fn guest_status(State(db): State<Database>, Path(key): Path<String>) -> Re
     db.transact(move |conn, _| {
         let v = conn
             .query_row(
-                "SELECT version,release,deadline FROM custom_apps WHERE access=? AND closed IS NULL",
+                "SELECT version,release,deadline,snapshot FROM custom_apps WHERE access=? AND closed IS NULL",
                 [key],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)),
             )
             .optional()?
             .ok_or_else(Error::gone)?;
+        if sign_in_required(&v.3) {
+            return Err(Error::gone());
+        }
         let mut value = json!({"version":v.0,"closed":false,"deadline":v.2});
         if v.1 > 0 { value["release"] = json!(v.1); }
         Ok(Json(value))

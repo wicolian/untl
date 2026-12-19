@@ -475,6 +475,7 @@ async fn build(
             checks: None,
             retention_days: None,
             access_plan: None,
+            require_sign_in: false,
             embed_origin: None,
             custom_domain: false,
             product_versions: Some(scope.versions),
