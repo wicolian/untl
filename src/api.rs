@@ -140,9 +140,12 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::records::routes())
         .merge(crate::tables::routes())
         .merge(crate::map::routes())
+        .merge(crate::inbound::routes())
         .merge(crate::store::routes())
         .merge(crate::referral::routes())
         .merge(crate::site::routes())
+        .merge(crate::members::routes())
+        .merge(crate::brand::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -204,6 +207,19 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
     // sign-in only. No other host has a site surface.
     let site = crate::site::mapped(&db, req.headers()).await;
     let site_page = site.is_some() && (path == "/" || path == "/index.html");
+    // The workspace brand for a page an end user sees: a connected site's
+    // page, a shared app link (also what an embed frames) or a guest link.
+    let brand_page =
+        site_page || (site.is_none() && (path.starts_with("/a/") || path.starts_with("/g/")));
+    let brand = if brand_page {
+        let (site_app, page) = (site.as_ref().map(|s| s.app().to_owned()), path.clone());
+        db.transact(move |conn, _| crate::brand::for_page(conn, &page, site_app.as_deref()))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let mut response = if (site.is_some() && !crate::site::allowed_path(&path))
         || (site.is_none() && path.starts_with("/api/site/"))
     {
@@ -226,6 +242,12 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
         && !same_origin(req.headers())
     {
         Error::new(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
+    } else if api
+        && let Some(refused) =
+            crate::members::check(&db, req.headers(), req.method(), &path).await
+    {
+        // One role check for every Studio route; members::permitted maps them.
+        refused.into_response()
     } else {
         next.run(req).await
     };
@@ -243,13 +265,25 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
         )
         .into_response();
     }
-    if site_page && response.status().is_success() {
+    let html_page = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"text/html"));
+    if (site_page || (brand.is_some() && html_page)) && response.status().is_success() {
         let (parts, body) = response.into_parts();
         response = match axum::body::to_bytes(body, 4 * 1024 * 1024).await {
             Ok(bytes) => {
                 let mut parts = parts;
                 parts.headers.remove(header::CONTENT_LENGTH);
-                Response::from_parts(parts, axum::body::Body::from(crate::site::mark_page(&bytes)))
+                let mut page = if site_page {
+                    crate::site::mark_page(&bytes)
+                } else {
+                    bytes.to_vec()
+                };
+                if let Some(brand) = &brand {
+                    page = crate::brand::inject(&page, brand);
+                }
+                Response::from_parts(parts, axum::body::Body::from(page))
             }
             Err(_) => Error::internal().into_response(),
         };
@@ -359,13 +393,11 @@ fn cookie(h: &HeaderMap, key: &str, body: Value) -> Response {
         format!("untl_session={key}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}");
     ([(header::SET_COOKIE, value)], Json(body)).into_response()
 }
+/// The workspace this session acts on. For a member it is the shared
+/// workspace; for everyone else it is their own account. The route policy in
+/// `members::permitted` has already checked the role in `guard`.
 pub(crate) fn owner(db: &Connection, h: &HeaderMap) -> Outcome<i64> {
-    let key = session(h).ok_or_else(Error::signed_out)?;
-    db.query_row("SELECT owner FROM sessions WHERE digest=?1", [key], |r| {
-        r.get(0)
-    })
-    .optional()?
-    .ok_or_else(Error::signed_out)
+    crate::members::access(db, h).map(|a| a.workspace)
 }
 
 #[derive(Deserialize)]
@@ -374,6 +406,10 @@ struct Signup {
     name: String,
     email: String,
     password: String,
+    /// An open invite link token. On a server with closed sign-up it lets the
+    /// invited email, and only that email, create its account.
+    #[serde(default)]
+    invite: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -429,14 +465,14 @@ async fn signup(
     Json(s): Json<Signup>,
 ) -> Outcome<Response> {
     model::label(&s.name)?;
-    authenticate(db, h, Some(s.name.trim().into()), s.email, s.password).await
+    authenticate(db, h, Some(s.name.trim().into()), s.email, s.password, s.invite).await
 }
 async fn login(
     State(db): State<Database>,
     h: HeaderMap,
     Json(s): Json<Login>,
 ) -> Outcome<Response> {
-    authenticate(db, h, None, s.email, s.password).await
+    authenticate(db, h, None, s.email, s.password, None).await
 }
 async fn authenticate(
     db: Database,
@@ -444,6 +480,7 @@ async fn authenticate(
     name: Option<String>,
     email: String,
     password: String,
+    invite: Option<String>,
 ) -> Outcome<Response> {
     let email = email.trim().to_lowercase();
     if email.len() > 254
@@ -508,7 +545,7 @@ async fn authenticate(
                 id
             } else {
                 let owners: i64 = db.query_row("SELECT COUNT(*) FROM owners", [], |r| r.get(0))?;
-                if !signup_allowed(owners, &email) {
+                if !signup_allowed(owners, &email) && !crate::members::invited(db, invite.as_deref(), &email, time)? {
                     return Err(Error::new(
                         StatusCode::FORBIDDEN,
                         "Sign-up is closed on this server. Ask the server owner to set UNTL_SIGNUP_DOMAINS or UNTL_SIGNUP=open.",
@@ -530,11 +567,20 @@ async fn authenticate(
                 owner
             };
             db.execute("DELETE FROM sessions WHERE digest=?1", [previous])?;
+            // A member signs in to the workspace they joined last; everyone
+            // else to their own, as before.
+            let joined: Option<i64> = db
+                .query_row(
+                    "SELECT workspace FROM members WHERE user=?1 ORDER BY added DESC LIMIT 1",
+                    [owner],
+                    |r| r.get(0),
+                )
+                .optional()?;
             db.execute(
-                "INSERT INTO sessions(digest,owner,expires) VALUES(?1,?2,?3)",
-                params![session_id, owner, time + SESSION_SECONDS * 1000],
+                "INSERT INTO sessions(digest,owner,expires,workspace) VALUES(?1,?2,?3,?4)",
+                params![session_id, owner, time + SESSION_SECONDS * 1000, joined],
             )?;
-            db::state(db, owner)
+            db::state(db, joined.unwrap_or(owner))
         })
         .await?;
     Ok(cookie(&h, &key, body))
@@ -559,7 +605,7 @@ async fn state(State(db): State<Database>, h: HeaderMap) -> Reply {
 // Plain health check for local supervisors and the recovery script. It needs
 // no session and returns no workspace data.
 async fn health() -> Json<Value> {
-    Json(json!({"ok": true}))
+    Json(json!({"ok": true, "nexus": crate::chain::status()}))
 }
 
 #[derive(Deserialize)]

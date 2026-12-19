@@ -16,11 +16,48 @@ const mapParts = [
   { term: "Permissions", text: "Who can see each object and who can change it." },
 ];
 
+const useCases = [
+  {
+    title: "Event and partner portals",
+    who: "Devrel and partnerships at a dev-tools company running a hackathon.",
+    today: "A submissions form, a judging sheet and a leaderboard take an engineer 3 to 5 days, or a tool that keeps your entries.",
+    untl: "The Hackathon portal starter: teams submit, organizers score, the leaderboard ranks live. Embedded in your event site, in your theme.",
+    result: "Live in an hour. It retires after the event, and the entries stay on your map for your CRM.",
+  },
+  {
+    title: "Sales POC on the prospect's data",
+    who: "A sales engineer the day before the call.",
+    today: "A custom demo on the prospect's data takes 2 to 5 days of engineering, so most calls run on sample data.",
+    untl: "Connect their data read-only. The map suggests a Sales POC on their object: a table, a chart and call notes, on a subdomain with sign-in.",
+    result: "A working app on their own data for the call. Your core product does not change.",
+  },
+  {
+    title: "Internal admin console",
+    who: "Ops and support teams that change customer records.",
+    today: "Rows edited by hand in a database console, with no confirm step and no record of who changed what.",
+    untl: "The Admin console starter on the object you pick: each change shows before and after, needs a reason, and is logged.",
+    result: "Safe edits in minutes instead of a ticket, with an audit trail you can show.",
+  },
+  {
+    title: "Embedded dashboards and mini apps",
+    who: "Product teams with a customer who asks for what the roadmap does not have yet.",
+    today: "\u201cNext quarter\u201d loses the deal, or an engineer builds a one-off that stays forever.",
+    untl: "Build it on the map and embed it in your product with one script tag, in your theme.",
+    result: "The customer has it this week. You learn if it belongs in the roadmap first.",
+  },
+];
+
+const suggestions = [
+  { when: "People and submissions or events", app: "Hackathon portal" },
+  { when: "Amounts with dates or stages", app: "Sales POC" },
+  { when: "A status, stage or priority field", app: "Admin console" },
+];
+
 const steps = [
   {
     n: "01",
     title: "Build",
-    text: "Describe the job in New app. Nexus Auto picks the model and builds the app on the map. The chat shows each build step, and a receipt names the model, tokens and time.",
+    text: "Open a starter the map suggests, or describe the job in New app. Nexus Auto changes a proven template instead of writing from nothing. A receipt names the model, tokens and time.",
   },
   {
     n: "02",
@@ -64,11 +101,11 @@ export default async function Home() {
         <section className="mx-auto max-w-[1160px] px-5 pt-16 pb-16 sm:pt-24">
           <div className="max-w-[760px]">
             <h1 className="text-[42px] leading-[1.03] font-semibold tracking-[-0.035em] text-balance text-ink sm:text-[64px]">
-              Permanent intelligence. <span className="text-quiet">Temporary software.</span>
+              Apps on your company&apos;s data. <span className="text-quiet">Without the engineering queue.</span>
             </h1>
-            <p className="mt-6 max-w-[600px] text-[18px] leading-8 text-pretty text-body sm:text-[19px]">
-              Connect your data once. Untl turns it into one business map of your customers, orders, invoices and
-              tickets. Then build temporary apps on that map in minutes.
+            <p className="mt-6 max-w-[620px] text-[18px] leading-8 text-pretty text-body sm:text-[19px]">
+              For B2B SaaS teams of 20 to 500 people. Connect your sources once. Untl maps them, suggests the apps
+              that fit, and you ship one in an hour: inside your product, on your own subdomain, or to your agents.
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <CtaLink cta="try_demo" href={DEMO} className={buttonVariants({ size: "lg" })}>
@@ -99,17 +136,51 @@ export default async function Home() {
           <div className="mx-auto flex max-w-[1160px] flex-col gap-4 px-5 py-8 sm:flex-row sm:items-center sm:gap-8">
             <p className="shrink-0 text-sm font-medium text-ink">Connect once</p>
             <ul className="flex flex-wrap gap-2 text-sm text-body">
-              {["Postgres", "HTTP API", "Jira", "GitHub", "Google Sheets", "Snowflake", "Databricks Genie", "CSV"].map((s) => (
+              {["Postgres", "HTTP API", "Jira", "GitHub", "Google Sheets", "Snowflake", "Databricks Genie", "CSV", "Slack", "Call recordings (Fireflies)"].map((s) => (
                 <li key={s} className="rounded-full border border-line px-3 py-1">{s}</li>
-              ))}
-              {["Slack", "Call recordings"].map((s) => (
-                <li key={s} className="flex items-center gap-2 rounded-full border border-dashed border-line-strong px-3 py-1 text-quiet">
-                  {s} <Badge tone="quiet">Coming</Badge>
-                </li>
               ))}
             </ul>
           </div>
         </section>
+
+        {/* Use cases */}
+        <Section
+          id="use-cases"
+          eyebrow="Who it is for"
+          title="The teams that wait on engineering for small apps."
+          lede={
+            <p>
+              Product, sales engineering, partnerships, devrel and ops have the data and the need. Engineering is busy
+              on the core product. These are the four jobs we start with.
+            </p>
+          }
+        >
+          <ol className="mt-12 divide-y divide-line border-y border-line">
+            {useCases.map((u, i) => (
+              <li key={u.title} className="grid gap-4 py-8 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)] lg:gap-12">
+                <div>
+                  <p className="font-mono text-xs text-quiet">{String(i + 1).padStart(2, "0")}</p>
+                  <h3 className="mt-2 text-[20px] leading-snug font-semibold tracking-[-0.015em] text-ink">{u.title}</h3>
+                  <p className="mt-2 text-[15px] leading-6 text-body">{u.who}</p>
+                </div>
+                <dl className="grid gap-4 text-[15px] leading-6 sm:grid-cols-3 sm:gap-6">
+                  <div>
+                    <dt className="text-xs font-medium tracking-wide text-quiet uppercase">Today</dt>
+                    <dd className="mt-1.5 text-body">{u.today}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-medium tracking-wide text-quiet uppercase">With Untl</dt>
+                    <dd className="mt-1.5 text-body">{u.untl}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs font-medium tracking-wide text-accent uppercase">Result</dt>
+                    <dd className="mt-1.5 font-medium text-ink">{u.result}</dd>
+                  </div>
+                </dl>
+              </li>
+            ))}
+          </ol>
+        </Section>
 
         {/* The map */}
         <Section
@@ -131,6 +202,40 @@ export default async function Home() {
               </div>
             ))}
           </dl>
+        </Section>
+
+        {/* Suggested apps */}
+        <Section
+          id="suggested"
+          eyebrow="Suggested from your map"
+          title="The map knows which app you need next."
+          lede={
+            <p>
+              Untl reads the objects and fields on your map and suggests the starter that fits, shaped on that object.
+              The rules are fixed and need no model call, so the same map gives the same suggestions. One click opens
+              a draft. Nothing goes live until you publish.
+            </p>
+          }
+        >
+          <div className="mt-12 grid gap-8 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)] lg:items-start">
+            <ul className="divide-y divide-line rounded-ui border border-line bg-panel">
+              {suggestions.map((x) => (
+                <li key={x.app} className="flex items-center justify-between gap-4 px-5 py-4">
+                  <span className="text-[15px] text-body">{x.when}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-[15px] font-medium text-ink">
+                    <ArrowRight className="size-4 text-quiet" />
+                    {x.app}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <Shot
+              src="/shots/20-suggested-light.png"
+              darkSrc="/shots/21-suggested-dark.png"
+              alt="The Suggested from your map strip on the Business map: a Sales POC on Orders and an Admin console on Customers, each with Open draft."
+              caption="Customers and Submissions suggest a Hackathon portal. Orders has totals and dates, so it gets a Sales POC. Customers has a status field, so it gets an Admin console."
+            />
+          </div>
         </Section>
 
         {/* Shared objects */}
@@ -260,8 +365,9 @@ export default async function Home() {
                 apps and results stay on your servers.
               </p>
               <p className="mt-3">
-                The only traffic that leaves your network is the model call that builds or edits an app, to the
-                provider you choose. The repository includes a free evaluation license, valid until 18 Jan
+                Or let us host it: each app runs in an isolated guest runtime that scales with traffic and stops when
+                idle, and builds run in a sandbox with no network. On your own servers, the only traffic that leaves
+                your network is the model call that builds or edits an app, to the provider you choose. The repository includes a free evaluation license, valid until 18 Jan
                 2027. Production use needs a commercial license.
               </p>
             </>
@@ -273,6 +379,40 @@ export default async function Home() {
             <ArrowRight />
           </Link>
         </Section>
+
+        {/* Pricing and resilience */}
+        <section className="border-t border-line">
+          <div className="mx-auto grid max-w-[1160px] gap-10 px-5 py-16 md:grid-cols-2">
+            <div>
+              <h2 className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink">Pricing</h2>
+              <p className="mt-2 max-w-[460px] text-[15px] leading-7 text-body">
+                What each plan includes is on the pricing page. What one app costs us to build and run, line by
+                line, is in the unit economics notes.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
+                <Link href="/pricing/" className={buttonVariants({ variant: "link", className: "h-auto p-0" })}>
+                  See pricing
+                  <ArrowRight />
+                </Link>
+                <a href={`${REPO}/blob/main/docs/unit-economics.md`} className={buttonVariants({ variant: "link", className: "h-auto p-0 text-body" })}>
+                  Unit economics
+                  <ArrowUpRight />
+                </a>
+              </div>
+            </div>
+            <div>
+              <h2 className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink">When a model fails</h2>
+              <p className="mt-2 max-w-[460px] text-[15px] leading-7 text-body">
+                Published apps run without a model. Starters and saved skills open with no model call. What happens
+                when a model or provider is down is written down.
+              </p>
+              <a href={`${REPO}/blob/main/docs/resilience.md`} className={buttonVariants({ variant: "link", className: "mt-4 h-auto p-0" })}>
+                Read the resilience notes
+                <ArrowUpRight />
+              </a>
+            </div>
+          </div>
+        </section>
 
         {/* Closing CTA */}
         <section className="border-t border-line bg-panel">

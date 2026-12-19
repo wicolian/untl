@@ -19,7 +19,10 @@ import {
   FileText,
   KeyRound,
   Link,
+  MessageSquare,
+  Mic,
   Plug,
+  RefreshCw,
   Plus,
   Snowflake,
   Sparkles,
@@ -32,10 +35,18 @@ import { addLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
 import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
 import "./connections.css";
 import ProductViews from "./ProductViews";
+import LiveConnect from "./LiveSources";
 import { closeDialog, openDialog } from "./dialog";
 
 type Cell = string | number | boolean | null;
-type Source = "genie" | "snowflake" | "sheets" | "csv" | "json";
+type Source =
+  | "genie"
+  | "snowflake"
+  | "sheets"
+  | "csv"
+  | "json"
+  | "fireflies"
+  | "slack";
 type Remote = "genie" | "snowflake" | "sheets";
 type Sample = {
   provider: Source;
@@ -64,6 +75,8 @@ const PROVIDER_LABEL: Record<Provider, string> = {
   json: "JSON",
   result: "App result",
   product: "Product snapshot",
+  fireflies: "Fireflies call recordings",
+  slack: "Slack messages",
 };
 
 const SOURCES: {
@@ -89,6 +102,18 @@ const SOURCES: {
     title: "Google Sheets",
     line: "Read one range from one spreadsheet.",
     icon: <FileSpreadsheet size={18} />,
+  },
+  {
+    id: "fireflies",
+    title: "Call recordings (Fireflies)",
+    line: "Keep recent meetings as Call records you can refresh.",
+    icon: <Mic size={18} />,
+  },
+  {
+    id: "slack",
+    title: "Slack channels",
+    line: "Keep messages from chosen channels. Read only.",
+    icon: <MessageSquare size={18} />,
   },
   {
     id: "csv",
@@ -394,8 +419,9 @@ export default function Connections({
           </div>
           <h2>Import a snapshot</h2>
           <p>
-            Upload CSV or JSON, or import once from Google Sheets, Snowflake or
-            Databricks Genie. Review the fields before saving.
+            Upload CSV or JSON, import once from Google Sheets, Snowflake or
+            Databricks Genie, or keep Fireflies calls and Slack messages you
+            can refresh. Review the fields before saving.
           </p>
           <div className="cx-empty-actions">
             <button className="cx-btn" onClick={() => setAdding(true)}>
@@ -453,6 +479,9 @@ export default function Connections({
                           ", no key"
                         )}
                         , saved {when(d.createdAt)}
+                        {d.refreshedAt
+                          ? `, refreshed ${when(d.refreshedAt)}`
+                          : ""}
                       </p>
                       {d.description && (
                         <p className="cx-desc">{d.description}</p>
@@ -470,6 +499,24 @@ export default function Connections({
                         />
                         {isOpen ? "Hide" : "Inspect"}
                       </button>
+                      {(d.provider === "fireflies" ||
+                        d.provider === "slack") && (
+                        <button
+                          className="cx-btn"
+                          disabled={busy === `refresh-${d.id}`}
+                          onClick={() =>
+                            run(`refresh-${d.id}`, () =>
+                              api(
+                                `/api/datasets/${encodeURIComponent(d.id)}/refresh`,
+                                {},
+                              ),
+                            )
+                          }
+                        >
+                          <RefreshCw size={15} />
+                          {busy === `refresh-${d.id}` ? "Refreshing…" : "Refresh"}
+                        </button>
+                      )}
                       <button className="cx-btn" onClick={() => onUse(d.id)}>
                         <AppWindow size={15} /> Use in new app
                       </button>
@@ -755,6 +802,10 @@ function SourceIcon({ provider }: { provider: Provider }) {
       return <FileText size={17} />;
     case "json":
       return <FileBraces size={17} />;
+    case "fireflies":
+      return <Mic size={17} />;
+    case "slack":
+      return <MessageSquare size={17} />;
     default:
       return <AppWindow size={17} />;
   }
@@ -1222,6 +1273,20 @@ function AddDialog({
           provider={source}
           onBack={() => setSource(null)}
           onFetched={setSample}
+        />
+      ) : source === "fireflies" || source === "slack" ? (
+        <LiveConnect
+          provider={source}
+          onBack={() => setSource(null)}
+          onFetched={setSample}
+          head={(title, sub, back) => (
+            <DialogHead
+              title={title}
+              sub={sub}
+              onBack={back}
+              step="Step 1 of 2"
+            />
+          )}
         />
       ) : source === "csv" || source === "json" ? (
         <FileStep

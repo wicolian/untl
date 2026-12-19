@@ -8,6 +8,7 @@ export type DocPage = { slug: string; title: string; summary: string; group: str
 export const pages: DocPage[] = [
   { slug: "getting-started", title: "Getting started", summary: "Run Untl on your own machine with the evaluation license.", group: "Start" },
   { slug: "tour", title: "The 2-minute tour", summary: "The judge tour on the hosted demo, step by step.", group: "Start" },
+  { slug: "use-cases", title: "Use cases and starters", summary: "Who Untl is for, the four lead use cases, the starters and how the map suggests them.", group: "Learn" },
   { slug: "concepts", title: "Concepts", summary: "Business map, lists, links, apps, grants, publish and retire, versions.", group: "Learn" },
   { slug: "api-reference", title: "API reference", summary: "Every HTTP route, from the server code.", group: "Build" },
   { slug: "api-recommendations", title: "API recommendations", summary: "Auth, limits, errors, embed, own domain and agent handoff.", group: "Build" },

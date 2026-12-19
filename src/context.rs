@@ -15,7 +15,11 @@ const MAX_EDGES: i64 = 400;
 const MAX_TEXT: usize = 10_000;
 const MAX_DESCRIPTION: usize = 2_000;
 const MAX_ORIGIN: usize = 512;
-const PROVIDERS: [&str; 6] = ["genie", "sheets", "snowflake", "csv", "json", "result"];
+const PROVIDERS: [&str; 8] = [
+    "genie", "sheets", "snowflake", "csv", "json", "result", "fireflies", "slack",
+];
+/// Providers whose lists the owner can refresh from a stored, encrypted credential.
+pub const LIVE_PROVIDERS: [&str; 2] = ["fireflies", "slack"];
 // Names that would shadow or poison Object.prototype / thenables once used as JS keys in the app.
 const RESERVED: [&str; 13] = [
     "prototype",
@@ -127,51 +131,9 @@ pub(crate) fn save_dataset(
     if input.rows.len() > MAX_ROWS {
         return Err(Error::bad("Keep a dataset to 500 records or fewer."));
     }
-    let mut rows = Vec::with_capacity(input.rows.len());
-    for raw in input.rows {
-        if product.is_some() && fields.iter().any(|f| !raw.contains_key(f)) {
-            return Err(Error::bad(
-                "Missing a configured product field. Check the view schema.",
-            ));
-        }
-        let mut row = Map::new();
-        for f in &fields {
-            let v = raw.get(f).cloned().unwrap_or(Value::Null);
-            match &v {
-                Value::Null | Value::Bool(_) | Value::Number(_) => {}
-                Value::String(s) if s.chars().count() <= MAX_TEXT => {}
-                Value::String(_) => {
-                    return Err(Error::bad("A value is longer than 10000 characters."));
-                }
-                _ => {
-                    return Err(Error::bad(
-                        "Values must be text, numbers, true/false or empty.",
-                    ));
-                }
-            }
-            row.insert(f.clone(), v);
-        }
-        if row.values().all(blank) {
-            return Err(Error::bad("Remove empty records before saving."));
-        }
-        rows.push(Value::Object(row));
-    }
-
+    let rows = clean_rows(&fields, input.rows, product.is_some())?;
     let key = input.key.trim().to_string();
-    if !key.is_empty() {
-        if !fields.contains(&key) {
-            return Err(Error::bad("The key must be one of the chosen fields."));
-        }
-        let mut seen = HashSet::new();
-        for r in &rows {
-            let v = &r[&key];
-            if blank(v) || !seen.insert(join_value(v)) {
-                return Err(Error::bad(
-                    "Key values must be present and unique in every record.",
-                ));
-            }
-        }
-    }
+    check_key(&fields, &rows, &key)?;
 
     let count: i64 = db.query_row(
         "SELECT count(*) FROM datasets WHERE owner=?1",
@@ -213,6 +175,97 @@ pub(crate) fn save_dataset(
         params![owner, id, name, now, dataset.to_string()],
     )?;
     Ok(dataset)
+}
+
+/// Records reduced to `fields`, each value flat and within limits.
+fn clean_rows(fields: &[String], raw_rows: Vec<Map<String, Value>>, strict: bool) -> Outcome<Vec<Value>> {
+    let mut rows = Vec::with_capacity(raw_rows.len());
+    for raw in raw_rows {
+        if strict && fields.iter().any(|f| !raw.contains_key(f)) {
+            return Err(Error::bad(
+                "Missing a configured product field. Check the view schema.",
+            ));
+        }
+        let mut row = Map::new();
+        for f in fields {
+            let v = raw.get(f).cloned().unwrap_or(Value::Null);
+            match &v {
+                Value::Null | Value::Bool(_) | Value::Number(_) => {}
+                Value::String(s) if s.chars().count() <= MAX_TEXT => {}
+                Value::String(_) => {
+                    return Err(Error::bad("A value is longer than 10000 characters."));
+                }
+                _ => {
+                    return Err(Error::bad(
+                        "Values must be text, numbers, true/false or empty.",
+                    ));
+                }
+            }
+            row.insert(f.clone(), v);
+        }
+        if row.values().all(blank) {
+            return Err(Error::bad("Remove empty records before saving."));
+        }
+        rows.push(Value::Object(row));
+    }
+
+    Ok(rows)
+}
+
+fn check_key(fields: &[String], rows: &[Value], key: &str) -> Outcome<()> {
+    if key.is_empty() {
+        return Ok(());
+    }
+    if !fields.iter().any(|f| f == key) {
+        return Err(Error::bad("The key must be one of the chosen fields."));
+    }
+    let mut seen = HashSet::new();
+    for r in rows {
+        let v = &r[key];
+        if blank(v) || !seen.insert(join_value(v)) {
+            return Err(Error::bad(
+                "Key values must be present and unique in every record.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One of the owner's lists, by id.
+pub(crate) fn owned(db: &Connection, owner: i64, id: &str) -> Outcome<Option<Value>> {
+    dataset(db, owner, id)
+}
+
+/// Replace the records of a connected list with a fresh pull. The fields and
+/// key the owner approved stay as they were: a field the pull lacks is empty,
+/// a field the owner did not approve is never stored.
+pub(crate) fn refresh_rows(
+    db: &Connection,
+    owner: i64,
+    id: &str,
+    pulled: Vec<Map<String, Value>>,
+    now: i64,
+) -> Outcome<Value> {
+    let mut set = dataset(db, owner, id)?.ok_or_else(Error::missing)?;
+    let fields: Vec<String> = set["fields"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    if pulled.len() > MAX_ROWS {
+        return Err(Error::bad("Keep a dataset to 500 records or fewer."));
+    }
+    let rows = clean_rows(&fields, pulled, false)?;
+    if rows.is_empty() {
+        return Err(Error::bad("The source returned no records this time. The list was kept as it was."));
+    }
+    check_key(&fields, &rows, str_of(&set, "key"))?;
+    set["rows"] = Value::Array(rows);
+    set["refreshedAt"] = json!(now);
+    db.execute(
+        "UPDATE datasets SET body=?3 WHERE owner=?1 AND id=?2",
+        params![owner, id, set.to_string()],
+    )?;
+    Ok(set)
 }
 
 pub fn link(db: &Connection, owner: i64, body: Value) -> Outcome<Value> {

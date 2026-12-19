@@ -938,7 +938,7 @@ fn blocked_text(what: &str, host: &str, reason: &str) -> String {
 
 /// Resolve a host, refuse it when any address is blocked, and give the first
 /// address so the caller connects to exactly what was checked.
-async fn checked_addr(what: &str, host: &str, port: u16, internal: bool) -> Result<std::net::SocketAddr, CError> {
+pub(crate) async fn checked_addr(what: &str, host: &str, port: u16, internal: bool) -> Result<std::net::SocketAddr, CError> {
     let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
         .await
         .map_err(|_| CError::refused(format!("The {what} host {host} did not resolve.")))?

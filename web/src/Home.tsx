@@ -1,3 +1,4 @@
+import { Billing } from "./Billing";
 import {
   useEffect,
   useMemo,
@@ -26,11 +27,13 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { BrandSettings } from "./BrandSettings";
 import CustomList from "./CustomList";
 import { aiApps } from "./skills/aiApps";
 import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
 import type { Run, State } from "./types";
+import Members from "./Members";
 
 export const starterPrompts: {
   label: string;
@@ -720,20 +723,25 @@ export function AppsPage({
 
 export type SettingsSection =
   | "connections"
+  | "brand"
   | "nexus"
   | "keys"
   | "slack"
   | "standins"
   | "workflows"
+  | "plan"
+  | "members"
   | "account";
 
 const sectionList: { id: SettingsSection; label: string }[] = [
   { id: "connections", label: "Connections" },
+  { id: "brand", label: "Brand" },
   { id: "nexus", label: "Nexus usage" },
   { id: "keys", label: "Model keys" },
   { id: "slack", label: "Slack" },
   { id: "standins", label: "Stand-ins" },
   { id: "workflows", label: "Workflows" },
+  { id: "members", label: "Members" },
   { id: "account", label: "Account" },
 ];
 
@@ -805,6 +813,7 @@ export function SettingsPage({
           </p>
           {connections}
         </section>
+        <BrandSettings />
         <section id="settings-nexus" className="settings-section">
           <h2>Nexus usage</h2>
           <p className="settings-lede">
@@ -847,6 +856,18 @@ export function SettingsPage({
               Manage lists
             </button>
           </div>
+        </section>
+        {!demo && <Billing />}
+        <section id="settings-members" className="settings-section">
+          <h2>Members</h2>
+          <p className="settings-lede">
+            Who works in this workspace and what each person may change.
+          </p>
+          {demo ? (
+            <p className="settings-note">Demo workspaces have one owner.</p>
+          ) : (
+            <Members />
+          )}
         </section>
         <section id="settings-account" className="settings-section">
           <h2>Account</h2>

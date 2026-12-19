@@ -34,6 +34,7 @@ import MapGraph, { MapLegend } from "./MapGraph";
 import MapLink from "./MapLink";
 import "./map.css";
 import { track } from "./analytics";
+import { suggestApps, type Suggestion } from "./suggest";
 
 type FieldType = "text" | "number" | "yesno" | "date" | "ref" | "field";
 type MapField = {
@@ -146,6 +147,8 @@ const TYPE_WORDS: Record<FieldType, string> = {
   field: "Field",
 };
 const PROVIDERS: Record<string, string> = {
+  fireflies: "Calls (Fireflies)",
+  slack: "Slack messages",
   csv: "CSV file",
   json: "JSON",
   sheets: "Google Sheets",
@@ -630,6 +633,9 @@ function Workspace({
         </div>
         <MapLegend />
       </header>
+      {onOpenDraft && (
+        <Suggested data={data} onOpenDraft={onOpenDraft} />
+      )}
       <MapGraph
         data={data}
         onPick={onPick}
@@ -645,6 +651,75 @@ function Workspace({
         can see or change it. Use Link on a connected list to point it to
         another list. Drag the canvas to move, scroll to zoom.
       </p>
+    </section>
+  );
+}
+
+/** Suggested apps: fixed rules on the map's objects and fields, no model
+ * call. One click opens a starter app as a draft shaped on that object. */
+function Suggested({
+  data,
+  onOpenDraft,
+}: {
+  data: BusinessMapData;
+  onOpenDraft: (projectId: string) => void;
+}) {
+  const list = useMemo(() => suggestApps(data.objects), [data.objects]);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  if (list.length === 0) return null;
+  const open = (s: Suggestion) => {
+    setBusy(s.starter);
+    setError("");
+    track("map_suggestion_opened", { starter: s.starter });
+    api<{ project: string }>("/api/templates/starter", {
+      id: s.starter,
+      ...(s.object
+        ? { object: { name: s.object.name, fields: s.object.fields } }
+        : {}),
+    })
+      .then((r) => onOpenDraft(r.project))
+      .catch((e: Error) => {
+        setError(e.message);
+        setBusy("");
+      });
+  };
+  return (
+    <section className="bm-suggest" aria-labelledby="bm-suggest-title">
+      <div className="bm-suggest-head">
+        <h2 id="bm-suggest-title">Suggested from your map</h2>
+        <p>
+          Read from your objects and fields by fixed rules. Each opens a proven
+          starter as a draft. Nothing is published until you choose to.
+        </p>
+      </div>
+      <ul>
+        {list.map((s) => (
+          <li key={s.starter}>
+            <div>
+              <strong>
+                {s.title}
+                {s.object && <span className="bm-chip keep">{s.object.name}</span>}
+              </strong>
+              <p>{s.why}</p>
+            </div>
+            <button
+              className="bm-suggest-open"
+              disabled={!!busy}
+              aria-busy={busy === s.starter}
+              onClick={() => open(s)}
+            >
+              {busy === s.starter ? "Opening…" : "Open draft"}
+              <ArrowRight size={14} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

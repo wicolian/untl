@@ -42,6 +42,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { brandMode, pageBrand } from "./brand";
 import {
   AppsPage,
   SettingsPage,
@@ -68,6 +69,7 @@ import { parseLocalInput } from "./time";
 import { copyText } from "./clipboard";
 import { closeDialog, openDialog } from "./dialog";
 import { trackPages } from "./analytics";
+import InviteAccept from "./InviteAccept";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
 const RetentionSettings = lazy(() =>
@@ -411,7 +413,7 @@ function Workspace({
     page.startsWith("settings/");
   const settingsSection: SettingsSection | undefined = settingsSections[page] ??
     (page.startsWith("settings/")
-      ? (page.slice(9) as SettingsSection)
+      ? (page.slice(9).split("?")[0] as SettingsSection)
       : undefined);
   const custom = page.startsWith("app/") ? page.slice(4) : "";
   // Work screens (the map, an app editor) give the canvas the width: the
@@ -1688,14 +1690,16 @@ if (githubResult) {
   history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
 }
 const embedded = location.pathname.match(/^\/embed\/([a-f0-9]{64})$/)?.[1];
-document.documentElement.dataset.mode = embedded
-  ? "light"
-  : localStorage.getItem("untl-theme") || "light";
+document.documentElement.dataset.mode =
+  brandMode(pageBrand()) ??
+  (embedded ? "light" : localStorage.getItem("untl-theme") || "light");
+if (pageBrand()) document.documentElement.dataset.brand = "1";
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
 const limited = location.pathname.match(/^\/l\/([a-f0-9]{64})\/?$/)?.[1];
 const record = location.pathname.match(/^\/r\/([a-f0-9]{64})\/?$/)?.[1];
 const ownRecord = location.pathname.match(/^\/record\/([a-f0-9]{64})\/?$/)?.[1];
 const shared = location.pathname.match(/^\/a\/([a-f0-9]{64})\/?$/)?.[1];
+const invite = location.pathname.match(/^\/invite\/([a-f0-9]{64})\/?$/)?.[1];
 // The server marks the page when this host is an app's own subdomain.
 const siteHost = !!document.querySelector('meta[name="untl-site"]');
 trackTypedText();
@@ -1720,6 +1724,8 @@ createRoot(document.getElementById("root")!).render(
         <RecordOwn token={ownRecord} />
       ) : record ? (
         <RecordView token={record} />
+      ) : invite ? (
+        <InviteAccept token={invite} />
       ) : token ? (
         <GuestView token={token} />
       ) : (

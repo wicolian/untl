@@ -21,14 +21,19 @@ function memoryStore() {
     async getUsage(scope, month) {
       return rows.get(billing.usageId(scope, month));
     },
-    async addUsage(scope, month, { callCostCents, callLimit, spendLimitCents }) {
+    async addUsage(scope, month, { callCostCents, callLimit, spendLimitCents, day, dailyLimitCents }) {
       if (callLimit <= 0) return "plan";
       if (spendLimitCents < callCostCents) return "spend";
       const id = billing.usageId(scope, month);
       const cur = rows.get(id) || { calls: 0, spendCents: 0 };
       if (cur.calls >= callLimit) return "plan";
       if (cur.spendCents > spendLimitCents - callCostCents) return "spend";
+      // Same all-or-nothing rule as the DynamoDB transaction in index.js.
+      const dayId = day === undefined ? undefined : billing.dailyId(day);
+      const today = dayId ? rows.get(dayId) || { spendCents: 0 } : undefined;
+      if (today && today.spendCents > dailyLimitCents - callCostCents) return "day";
       rows.set(id, { calls: cur.calls + 1, spendCents: cur.spendCents + callCostCents });
+      if (today) rows.set(dayId, { spendCents: today.spendCents + callCostCents });
       return "ok";
     },
   };
@@ -75,6 +80,10 @@ async function fakeStripe(t, options = {}) {
           subscription: "sub_test_fake",
         }),
       );
+      return;
+    }
+    if (req.method === "GET" && req.url === "/v1/subscriptions/sub_test_fake") {
+      res.end(JSON.stringify({ id: "sub_test_fake", status: options.subscriptionStatus || "active" }));
       return;
     }
     res.end(JSON.stringify({}));
@@ -302,4 +311,179 @@ test("confirm applies a completed test session only to its own workspace", async
     env: envFor(unpaid.api),
   });
   assert.equal(unpaidResult.status, 409);
+});
+
+test("confirm refuses a completed session whose subscription was cancelled", async (t) => {
+  const { api } = await fakeStripe(t, { scope: "account:alpha", plan: "team", subscriptionStatus: "canceled" });
+  const store = memoryStore();
+  const replay = await billing.route({
+    method: "POST",
+    route: "/api/billing/confirm",
+    body: { sessionId: "cs_test_fake1" },
+    scope: "account:alpha",
+    store,
+    env: envFor(api),
+  });
+  assert.equal(replay.status, 409);
+  assert.equal(await store.getBilling("account:alpha"), undefined);
+});
+
+test("account-wide daily spend ceiling stops AI builds across every workspace", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1", UNTL_BILLING_DAILY_CENTS: "3" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  for (const scope of ["account:a", "account:b", "account:c"]) {
+    await store.putBilling(scope, { plan: "team", spendLimitCents: 2900 });
+  }
+  assert.equal(await billing.reserve({ scope: "account:a", store, env, now }), null);
+  assert.equal(await billing.reserve({ scope: "account:b", store, env, now }), null);
+  assert.equal(await billing.reserve({ scope: "account:a", store, env, now }), null);
+  // Each workspace is well under its own monthly limits, but the day is spent.
+  assert.equal(await billing.reserve({ scope: "account:c", store, env, now }), "billing_day");
+  // A refusal counts nothing against the workspace month.
+  assert.equal((await store.getUsage("account:c", billing.monthKey(now)))?.calls ?? 0, 0);
+  // The next UTC day starts fresh.
+  assert.equal(
+    await billing.reserve({ scope: "account:c", store, env, now: now + 86_400_000 }),
+    null,
+  );
+});
+
+test("Pilot pauses AI builds 14 days after its first build, paid plans do not", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  const start = Date.UTC(2026, 11, 1, 12);
+  assert.equal(await billing.reserve({ scope: "account:p", store, env, now: start }), null);
+  const day13 = start + 13 * 86_400_000;
+  assert.equal(await billing.reserve({ scope: "account:p", store, env, now: day13 }), null);
+  const day14 = start + 14 * 86_400_000;
+  assert.equal(await billing.reserve({ scope: "account:p", store, env, now: day14 }), "billing_pilot");
+  const shown = await billing.route({
+    method: "GET", route: "/api/billing", body: {}, scope: "account:p", store, env, now: day14,
+  });
+  assert.equal(shown.body.current.name, "Pilot");
+  assert.equal(shown.body.pilotEndsAt, day14);
+  await store.putBilling("account:p", { ...(await store.getBilling("account:p")), plan: "team" });
+  assert.equal(await billing.reserve({ scope: "account:p", store, env, now: day14 }), null);
+});
+
+function signed(payload, secret, t) {
+  const crypto = require("node:crypto");
+  const body = JSON.stringify(payload);
+  const v1 = crypto.createHmac("sha256", secret).update(t + "." + body).digest("hex");
+  return { body, header: `t=${t},v1=${v1}` };
+}
+
+test("webhook sets the plan only for a correctly signed test event", async () => {
+  const store = memoryStore();
+  const secret = "whsec_local_fake";
+  const env = { UNTL_BILLING: "1", UNTL_STRIPE_WEBHOOK_SECRET: secret };
+  const now = Date.UTC(2026, 11, 17, 12);
+  const t = Math.floor(now / 1000);
+  const event = {
+    type: "checkout.session.completed",
+    livemode: false,
+    data: {
+      object: {
+        mode: "subscription",
+        payment_status: "paid",
+        customer: "cus_test_1",
+        subscription: "sub_test_1",
+        metadata: { scope: "account:w", plan: "team" },
+      },
+    },
+  };
+  const good = signed(event, secret, t);
+  const call = (rawBody, signature, at = now) =>
+    billing.webhook({ rawBody, signature, store, env, now: at });
+  // Wrong secret, tampered body, and a replay outside 5 minutes are refused.
+  assert.equal((await call(good.body, signed(event, "whsec_other", t).header)).status, 400);
+  assert.equal((await call(good.body.replace("team", "scale"), good.header)).status, 400);
+  assert.equal((await call(good.body, good.header, now + 301_000)).status, 400);
+  assert.equal(await store.getBilling("account:w"), undefined);
+  // Live events are refused even when signed.
+  const live = signed({ ...event, livemode: true }, secret, t);
+  assert.equal((await call(live.body, live.header)).status, 400);
+  // No secret on the server: webhooks are off.
+  const off = await billing.webhook({
+    rawBody: good.body, signature: good.header, store, env: { UNTL_BILLING: "1" }, now,
+  });
+  assert.equal(off.status, 503);
+  const ok = await call(good.body, good.header);
+  assert.equal(ok.status, 200);
+  const row = await store.getBilling("account:w");
+  assert.equal(row.plan, "team");
+  assert.equal(row.stripeCustomerId, "cus_test_1");
+  // A portal switch to the seeded Scale price moves the plan.
+  const switched = signed(
+    {
+      type: "customer.subscription.updated",
+      livemode: false,
+      data: {
+        object: {
+          id: "sub_test_1",
+          status: "active",
+          items: { data: [{ price: { id: "price_test_scale" } }] },
+          metadata: { scope: "account:w", plan: "team" },
+        },
+      },
+    },
+    secret,
+    t,
+  );
+  const withPrices = { ...env, UNTL_STRIPE_PRICE_SCALE: "price_test_scale" };
+  const moved = await billing.webhook({
+    rawBody: switched.body, signature: switched.header, store, env: withPrices, now,
+  });
+  assert.equal(moved.body.plan, "scale");
+  assert.equal((await store.getBilling("account:w")).plan, "scale");
+  // The subscription ending drops the workspace back to Pilot.
+  const ended = signed(
+    {
+      type: "customer.subscription.deleted",
+      livemode: false,
+      data: { object: { id: "sub_test_1", metadata: { scope: "account:w", plan: "team" } } },
+    },
+    secret,
+    t,
+  );
+  assert.equal((await call(ended.body, ended.header)).status, 200);
+  assert.equal((await store.getBilling("account:w")).plan, "free");
+});
+
+test("checkout uses the seeded Stripe price and the portal needs a paid customer", async (t) => {
+  const { api, seen } = await fakeStripe(t);
+  const store = memoryStore();
+  const env = { ...envFor(api), UNTL_STRIPE_PRICE_TEAM: "price_test_team" };
+  const out = await billing.route({
+    method: "POST", route: "/api/billing/checkout", body: { plan: "team" }, scope: "account:s", store, env,
+  });
+  assert.equal(out.status, 200);
+  const sent = new URLSearchParams(seen[0].body);
+  assert.equal(sent.get("line_items[0][price]"), "price_test_team");
+  assert.equal(sent.get("line_items[0][price_data][unit_amount]"), null);
+  assert.equal(sent.get("subscription_data[metadata][scope]"), "account:s");
+  const portal = await billing.route({
+    method: "POST", route: "/api/billing/portal", body: {}, scope: "account:s", store, env,
+  });
+  assert.equal(portal.status, 409);
+  // A claimable-sandbox key counts as a test key.
+  const state = await billing.route({
+    method: "GET", route: "/api/billing", body: {}, scope: "account:s", store,
+    env: { UNTL_BILLING: "1", UNTL_STRIPE_SECRET_KEY: "rkcs_test_abc" },
+  });
+  assert.equal(state.body.stripeMode, "test");
+});
+
+test("a background build spends five call units of the ceiling but one AI build", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  await store.putBilling("account:b5", { plan: "team", spendLimitCents: 9 });
+  assert.equal(await billing.reserve({ scope: "account:b5", store, env, now, build: true }), null);
+  const usage = await store.getUsage("account:b5", billing.monthKey(now));
+  assert.deepEqual(usage, { calls: 1, spendCents: 5 });
+  // 5 of 9 cents spent: a second build would pass the ceiling, a quick call still fits.
+  assert.equal(await billing.reserve({ scope: "account:b5", store, env, now, build: true }), "billing_spend");
+  assert.equal(await billing.reserve({ scope: "account:b5", store, env, now }), null);
 });

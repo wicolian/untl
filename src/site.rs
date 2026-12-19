@@ -878,6 +878,13 @@ pub fn allowed_path(path: &str) -> bool {
 }
 
 /// The SPA page with a marker, so the web app opens the sign-in page.
+impl Site {
+    /// The app this host serves.
+    pub fn app(&self) -> &str {
+        &self.app
+    }
+}
+
 pub fn mark_page(html: &[u8]) -> Vec<u8> {
     let page = String::from_utf8_lossy(html);
     page.replacen("<head>", "<head><meta name=\"untl-site\" content=\"1\">", 1)
@@ -1875,5 +1882,106 @@ mod tests {
             last = f.app.clone().oneshot(req).await.unwrap().status().as_u16();
         }
         assert_eq!(last, 429);
+    }
+
+    async fn page(f: &Fixture, host: &str, path: &str) -> String {
+        let req = Request::builder()
+            .uri(path)
+            .header("host", host)
+            .body(Body::empty())
+            .unwrap();
+        let response = f.app.clone().oneshot(req).await.unwrap();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_workspace_brand_reaches_its_own_pages_and_no_other_workspace() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let brand = json!({"name":"Acme Ops","accent":"#0f766e","radius":4,"font":"serif","mode":"light","powered":false});
+        let (code, saved, _) = call(
+            &f,
+            "studio.local.test",
+            "POST",
+            "/api/brand",
+            &owner,
+            Some(brand),
+        )
+        .await;
+        assert_eq!(code, 200, "{saved}");
+        // A second workspace with its own shared app and no brand.
+        let signup =
+            json!({"name":"other","email":"other@example.test","password":"test-password"});
+        let (code, _, other) = call(
+            &f,
+            "studio.local.test",
+            "POST",
+            "/api/signup",
+            "",
+            Some(signup),
+        )
+        .await;
+        assert_eq!(code, 200);
+        f.db.transact(|conn, now| {
+            conn.execute(
+                "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,access) VALUES(?1,(SELECT MAX(id) FROM owners),'Other','<p>hi</p>','{}',?2,?3,?4)",
+                params!["c".repeat(32), now, now + 86_400_000, "3".repeat(64)],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        connect(
+            &f,
+            &owner,
+            &a,
+            "support.example.test",
+            json!({"mode":"open"}),
+        )
+        .await;
+        // The own-domain sign-in page and the shared link (what an embed
+        // frames) carry the brand as variables and one escaped meta tag.
+        for (host, path) in [
+            ("support.example.test", "/"),
+            ("studio.local.test", &*format!("/a/{}", "1".repeat(64))),
+        ] {
+            let html = page(&f, host, path).await;
+            assert!(html.contains("--accent:#0f766e;"), "{path}: {html}");
+            assert!(
+                html.contains("&quot;name&quot;:&quot;Acme Ops&quot;"),
+                "{path}: {html}"
+            );
+        }
+        // The other workspace's app, and the Studio itself, show no brand.
+        for path in [format!("/a/{}", "3".repeat(64)), "/".to_owned()] {
+            let html = page(&f, "studio.local.test", &path).await;
+            assert!(
+                !html.contains("untl-brand") && !html.contains("Acme"),
+                "{path}: {html}"
+            );
+        }
+        // Once the other workspace saves its own brand, each app shows only its own.
+        let theirs = json!({"name":"Beta Co","accent":"#b42318"});
+        assert_eq!(
+            call(
+                &f,
+                "studio.local.test",
+                "POST",
+                "/api/brand",
+                &other,
+                Some(theirs)
+            )
+            .await
+            .0,
+            200
+        );
+        let html = page(&f, "studio.local.test", &format!("/a/{}", "3".repeat(64))).await;
+        assert!(html.contains("Beta Co") && !html.contains("Acme"), "{html}");
+        let html = page(&f, "support.example.test", "/").await;
+        assert!(
+            html.contains("Acme Ops") && !html.contains("Beta Co"),
+            "{html}"
+        );
     }
 }

@@ -16,8 +16,12 @@ const THEMES: [&str; 3] = ["forest", "ink", "cobalt"];
 const ROLES: [&str; 4] = ["key", "key-label", "label", "detail"];
 const BAD: &str = "Use an Untl layout template with only its format, blocks, theme and field roles.";
 
+mod starters;
+
 pub fn routes() -> Router<Database> {
-    Router::new().route("/api/templates/import", post(check_import))
+    Router::new()
+        .route("/api/templates/import", post(check_import))
+        .merge(starters::routes())
 }
 
 #[derive(Deserialize)]

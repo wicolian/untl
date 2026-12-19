@@ -119,7 +119,7 @@ function createSite({ store, clock, mail, pad = START_PAD_MS }) {
 
   // The answer is the same whether or not the email may sign in, so the page
   // never tells a stranger who is on the list.
-  async function start(event, entry, body) {
+  async function start(event, entry, body, brand = null) {
     const began = Date.now();
     const email = emailOf(body?.email);
     if (!email) return { status: 400, body: { error: 'Enter a valid email address.' } };
@@ -130,7 +130,7 @@ function createSite({ store, clock, mail, pad = START_PAD_MS }) {
     if (mail.ready && !mail.ready()) {
       return { status: 503, body: { error: 'Sign-in email is not set up for this site yet.' } };
     }
-    const work = send(entry, email).catch(error => {
+    const work = send(entry, email, brand).catch(error => {
       console.warn('Untl site code not sent', JSON.stringify({ host: entry.host, error: error?.name }));
     });
     if (pad > 0) {
@@ -146,7 +146,7 @@ function createSite({ store, clock, mail, pad = START_PAD_MS }) {
     return { status: 200, body: { sent: true } };
   }
 
-  async function send(entry, email) {
+  async function send(entry, email, brand) {
     if (!allows(entry.plan, email)) return;
     // The daily caps count only people who may sign in. At the cap nothing
     // is sent, and the answer is the same as for anyone else.
@@ -160,7 +160,7 @@ function createSite({ store, clock, mail, pad = START_PAD_MS }) {
     await store.siteCodeSet(entry.app, email, salt, codeHash(entry.app, email, salt, code), clock() + CODE_MS);
     // A failed send throws to start, which logs it and answers as for anyone
     // else: it must not tell a stranger that this email may sign in.
-    await mail({ host: entry.host, email, code });
+    await mail({ host: entry.host, email, code, ...(brand ? { brand } : {}) });
   }
 
   // Expired, used up, wrong and never requested all read the same.

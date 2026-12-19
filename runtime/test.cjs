@@ -1592,3 +1592,51 @@ test('hosted shared objects: one row set per workspace object, refusals, isolati
   const pushed = await run({ op: 'bindings', id: dupes.appId, bindings: bind(storeX) });
   assert.equal(pushed.status, 400);
 });
+
+// Workspace brand: checked on deploy, kept with the app, and written into the
+// pages its end users see. Never another workspace's, never raw CSS.
+test('a workspace brand is checked, escaped and reaches only its own embed and own-domain pages', async () => {
+  const brand = { name: 'Acme</style><script>alert(1)</script>', accent: '#0F766E', radius: 4, font: 'serif',
+    mode: 'dark', powered: false };
+  const origin = 'https://portal.example.com';
+  const { run, on, connect, sent } = siteHarness();
+  for (const bad of [{ ...brand, accent: 'red;}</style><script>' }, { ...brand, font: 'x;}' },
+    { ...brand, radius: '4px' }, { ...brand, css: 'body{}' }, { ...brand, logo: 'javascript:alert(1)' },
+    { ...brand, logo: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=' }]) {
+    assert.equal((await run({ op: 'deploy', app: { ...app, brand: bad } })).status, 400);
+  }
+  assert.ok((await run({ op: 'deploy', app: { ...assigned, embedOrigin: origin, brand } })).ok);
+  const other = { ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Other' };
+  assert.ok((await run({ op: 'deploy', app: other })).ok);
+  const branded = { ...app, id: '7'.repeat(64), token: '8'.repeat(64), title: 'Branded', brand };
+  assert.ok((await run({ op: 'deploy', app: branded })).ok);
+  const page = async (host, path) => {
+    const event = http(path);
+    event.requestContext.domainName = host;
+    const response = await run(event);
+    assert.equal(response.statusCode, 200);
+    return response.isBase64Encoded ? Buffer.from(response.body, 'base64').toString() : response.body;
+  };
+  const checks = html => {
+    assert.ok(html.includes('--accent:#0f766e;') && html.includes('--radius:4px;'), html);
+    assert.ok(html.includes('&quot;name&quot;:&quot;Acme&lt;/style&gt;&lt;script&gt;'));
+    assert.ok(!html.includes('<script>alert') && html.split('</style>').length === html.split('<style').length);
+  };
+  checks(await page('run.untl.fyi', '/embed/' + id));
+  checks(await page('run.untl.fyi', '/a/' + branded.token));
+  await connect(branded.id, 'branded.example.org', { mode: 'open' });
+  await connect(other.id, 'plain.example.org', { mode: 'open' });
+  checks(await page('branded.example.org', '/'));
+  // Another workspace's app shows no brand on its link or its own domain.
+  for (const html of [await page('run.untl.fyi', '/a/' + other.token), await page('plain.example.org', '/')]) {
+    assert.ok(!html.includes('untl-brand') && !html.includes('Acme'), html);
+  }
+  // The sign-in email carries the brand name for the sender and subject only.
+  body(await on('branded.example.org', '/api/site/signin/start', { email: 'ana@example.com' }));
+  body(await on('plain.example.org', '/api/site/signin/start', { email: 'ana@example.com' }));
+  assert.equal(sent.find(m => m.host === 'branded.example.org').brand, 'Acme/stylescriptalert(1)/script');
+  assert.equal(sent.find(m => m.host === 'plain.example.org').brand, undefined);
+  const { display } = require(process.env.RUNTIME_TEST_ROOT + '/ses.js');
+  assert.equal(display('Acme "Ops"', 'codes@untl.fyi'), '"Acme Ops" <codes@untl.fyi>');
+  assert.equal(display('Café', 'codes@untl.fyi'), '=?UTF-8?B?Q2Fmw6k=?= <codes@untl.fyi>');
+});
