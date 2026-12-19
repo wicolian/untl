@@ -24,6 +24,13 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 const MAX_ASSIGNED: usize = 500;
+pub const NOT_YOURS_ADD: &str = "You can only add rows that belong to you.";
+pub const NOT_YOURS_CHANGE: &str = "You can only change rows so they stay yours.";
+
+/// A scope refusal keeps its 403 when a function lets it end the call.
+pub fn refusal(text: &str) -> bool {
+    text == NOT_YOURS_ADD || text == NOT_YOURS_CHANGE
+}
 const MAX_VALUES: usize = 20;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
@@ -411,9 +418,7 @@ impl Filter {
             }
         }
         if !self.allows(data) {
-            return Err(Error::forbidden(
-                "You can only add rows that belong to you.",
-            ));
+            return Err(Error::forbidden(NOT_YOURS_ADD));
         }
         Ok(())
     }

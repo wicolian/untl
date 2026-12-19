@@ -885,20 +885,55 @@ function dynamo(TableName) {
       };
     },
 
-    async tableList(app, schema, table, now) {
+    // Row scoping: one filter per table for this caller (docs/row-scoping.md).
+    // The caller comes from the route, never from the request body.
+    async scopeFor(app, schema, viewer) {
+      if (viewer === 'owner') return null;
+      if (viewer !== 'link' && !(viewer && typeof viewer.email === 'string')) throw live.fail(500, 'Could not complete this request.');
+      const rule = tablesLib.parseRule(app.rowRule);
+      let companies = [];
+      if (rule && rule.by === 'company' && rule.contacts?.store && viewer.email && app.workspace) {
+        // Contacts come only from this app's own workspace store.
+        const pin = await get(storeOwnerKey(rule.contacts.store));
+        if (pin && unmarshall(pin).owner === app.workspace) {
+          companies = tablesLib.companiesOf(rule, viewer.email, await this.sharedRows(rule.contacts.store, rule.contacts.object));
+        }
+      }
+      return tablesLib.scopeFilters(rule, viewer, schema, companies);
+    },
+    async setRowRule(app, text, now) {
+      const values = { ':now': now };
+      if (text) values[':rule'] = text;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: text ? 'SET rowRule = :rule' : 'REMOVE rowRule',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return false;
+        throw error;
+      }
+    },
+    async tableList(app, schema, table, now, viewer) {
       await this.liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
       const bindings = tablesLib.appBindings(app, schema);
       if (Object.hasOwn(schema.tables, table)) tablesLib.bindingFor(schema, bindings, table, false);
       // Load only the rows of the table asked for: its own rows, or its object's.
       const readable = tablesLib.readableBindings(schema, bindings);
+      const scope = await this.scopeFor(app, schema, viewer);
       const rows = await loadTableRows(app, schema, Object.hasOwn(readable, table) ? { [table]: readable[table] } : {},
         table);
-      return tablesLib.presentRows(schema, table, rows);
+      return tablesLib.presentRows(schema, table, tablesLib.scopedRows(schema, table, rows, scope?.[table]));
     },
-    async tableFn(app, schema, functions, name, input, owner, now) {
+    async tableFn(app, schema, functions, name, input, owner, now, viewer) {
       await this.liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
       const bindings = tablesLib.appBindings(app, schema);
       const readable = tablesLib.readableBindings(schema, bindings);
+      const scope = await this.scopeFor(app, schema, viewer);
       for (let attempt = 0; attempt < 3; attempt++) {
         const meta = await tableMeta(app.id);
         const sharedMetas = {};
@@ -910,7 +945,8 @@ function dynamo(TableName) {
         for (const [table, binding] of Object.entries(readable)) {
           bound.tables[table] = { ...binding, seq: sharedMetas[table].seq };
         }
-        const result = await tablesLib.callFunction({ schema, functions, name, input, rows, seq: meta.seq, owner, bound });
+        const result = await tablesLib.callFunction({ schema, functions, name, input, rows, seq: meta.seq, owner, bound,
+          scope });
         try {
           await saveTableRows(app, schema, rows, result.rows, result.seq, now, meta, readable, sharedMetas, result.seqs);
           return result.value;

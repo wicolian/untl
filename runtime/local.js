@@ -295,20 +295,42 @@ function memoryStore() {
         },
       };
     },
-    async tableList(app, schema, table, now) {
+    // Row scoping, the same shape as DynamoDB (docs/row-scoping.md).
+    scopeFor(app, schema, viewer) {
+      if (viewer === 'owner') return null;
+      if (viewer !== 'link' && !(viewer && typeof viewer.email === 'string')) throw live.fail(500, 'Could not complete this request.');
+      const rule = tables.parseRule(app.rowRule);
+      let companies = [];
+      if (rule && rule.by === 'company' && rule.contacts?.store && viewer.email && app.workspace &&
+          storeOwners.get(rule.contacts.store) === app.workspace) {
+        companies = tables.companiesOf(rule, viewer.email, sharedRows.get(rule.contacts.store + ':' + rule.contacts.object));
+      }
+      return tables.scopeFilters(rule, viewer, schema, companies);
+    },
+    setRowRule(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.rowRule = text; else delete next.rowRule;
+      apps.set(app.id, next);
+      return true;
+    },
+    async tableList(app, schema, table, now, viewer) {
       activeApp(app.id, app.grant, now);
       liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
       const bindings = tables.appBindings(app, schema);
       if (Object.hasOwn(schema.tables, table)) tables.bindingFor(schema, bindings, table, false);
       const readable = tables.readableBindings(schema, bindings);
       const only = Object.hasOwn(readable, table) ? { [table]: readable[table] } : {};
-      return tables.presentRows(schema, table, loadRows(app, schema, only));
+      const scope = this.scopeFor(app, schema, viewer);
+      return tables.presentRows(schema, table, tables.scopedRows(schema, table, loadRows(app, schema, only), scope?.[table]));
     },
-    async tableFn(app, schema, functions, name, input, owner, now) {
+    async tableFn(app, schema, functions, name, input, owner, now, viewer) {
       activeApp(app.id, app.grant, now);
       liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
       const bindings = tables.appBindings(app, schema);
       const readable = tables.readableBindings(schema, bindings);
+      const scope = this.scopeFor(app, schema, viewer);
       // Same shape as DynamoDB: read versions, run, and write only if no other
       // call changed the app's rows or a touched object in between.
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -321,7 +343,7 @@ function memoryStore() {
         }
         const rows = loadRows(app, schema, readable);
         const seq = tableSeqs.get(app.id) || 0;
-        const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner, bound });
+        const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner, bound, scope });
         const touched = Object.keys(readable).filter(table =>
           JSON.stringify(rows[table] || []) !== JSON.stringify(result.rows[table] || []));
         for (const table of touched) {

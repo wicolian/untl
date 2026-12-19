@@ -1037,7 +1037,7 @@ pub fn db_update(
     };
     let data = clean_update(table, &existing, patch)?;
     if !crate::rows::scope_filter(scope, table).allows(&data) {
-        return Err(Error::forbidden("You can only change rows so they stay yours."));
+        return Err(Error::forbidden(crate::rows::NOT_YOURS_CHANGE));
     }
     store_row(conn, scope, &place, schema, table, id, &data, now)
 }
@@ -1338,6 +1338,9 @@ pub fn call_function(
             if missing.as_deref() == Some(text.as_str()) {
                 return Err(Error::missing_text(text));
             }
+            if crate::rows::refusal(&text) && scope.view.viewer != crate::rows::Viewer::Owner {
+                return Err(Error::forbidden_text(text));
+            }
             return Err(bad(text));
         }
         let op = message["op"].as_str().unwrap_or_default().to_owned();
@@ -1528,6 +1531,37 @@ async fn owner_fn(
         Ok(Json(json!({"output": output})))
     })
     .await
+}
+
+fn live_app(conn: &Connection, id: &str, now: i64) -> Outcome<(Schema, Functions)> {
+    let snapshot: String = conn
+        .query_row(
+            "SELECT snapshot FROM custom_apps WHERE id=?1 AND closed IS NULL AND deadline>?2",
+            params![id, now],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(Error::gone)?;
+    load_app(&snapshot)
+}
+
+/// The rows of one table that a signed-in person on the app's own domain may
+/// see. The email comes from the site session, never from the request.
+pub fn person_rows(conn: &Connection, app: &str, email: &str, table: &str, now: i64) -> Outcome<Value> {
+    let (schema, _) = live_app(conn, app, now)?;
+    rate(conn, app, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    Ok(json!({"rows": table_rows(conn, &scope, &schema, table)?}))
+}
+
+/// Run a function for a signed-in person on the app's own domain: every db
+/// call it makes sees and changes only that person's rows.
+pub fn person_call(conn: &Connection, app: &str, email: &str, name: &str, body: &Value, now: i64) -> Outcome<Value> {
+    let input = input_body(body)?;
+    let (schema, functions) = live_app(conn, app, now)?;
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    let output = call_function(conn, &scope, &schema, &functions, name, &input, false, now)?;
+    Ok(json!({"output": output}))
 }
 
 pub fn routes() -> Router<Database> {

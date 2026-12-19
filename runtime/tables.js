@@ -212,6 +212,114 @@ function readableBindings(schema, bindings) {
   return out;
 }
 
+// Row scoping (docs/row-scoping.md). The operator pushes one rule per app; the
+// runtime turns it, with the caller, into one filter per table. The caller is
+// set here only: 'owner' for operator calls, 'link' for a share token, or
+// { email } from a verified site session. Never from a request field.
+const RULE_BY = ['email', 'domain', 'company', 'list'];
+function parseRule(value) {
+  if (value === undefined || value === null || value === '') return null;
+  let rule = value;
+  if (typeof value === 'string') {
+    try { rule = JSON.parse(value); } catch { return { kind: 'broken' }; }
+  }
+  if (!isObject(rule)) return { kind: 'broken' };
+  if (rule.kind === 'all') return { kind: 'all' };
+  if (rule.kind !== 'match' || !validName(rule.field) || !RULE_BY.includes(rule.by)) return { kind: 'broken' };
+  const out = { kind: 'match', field: rule.field, by: rule.by };
+  if (rule.by === 'company') {
+    const c = isObject(rule.contacts) ? rule.contacts : {};
+    out.contacts = {
+      store: storeId(c.store) ? c.store : null,
+      object: validName(c.object) ? c.object : 'contact',
+      email: validName(c.email) ? c.email : 'email',
+      company: validName(c.company) ? c.company : 'company',
+    };
+  }
+  if (rule.by === 'list') {
+    out.assign = {};
+    if (isObject(rule.assign)) {
+      for (const [email, values] of Object.entries(rule.assign)) {
+        if (Array.isArray(values)) out.assign[email.toLowerCase()] = values.filter(v => typeof v === 'string');
+      }
+    }
+  }
+  return out;
+}
+
+const ALL = Object.freeze({ kind: 'all' }), NOTHING = Object.freeze({ kind: 'nothing' });
+// The one scope check: which rows of `tableName` this caller may touch.
+// `companies` is the person's companies from the CRM contact object, if any.
+function scopeFilter(rule, viewer, schema, tableName, companies = []) {
+  if (viewer === 'owner') return ALL;
+  if (rule && rule.kind === 'all') return ALL;
+  if (viewer === 'link') return rule ? NOTHING : ALL;
+  const email = isObject(viewer) && typeof viewer.email === 'string' ? viewer.email.toLowerCase() : null;
+  if (!email || !rule || rule.kind !== 'match') return NOTHING;
+  const spec = schema.tables[tableName]?.columns?.[rule.field];
+  if (!spec || spec.type !== 'text') return NOTHING;
+  let values = [], domain = false;
+  if (rule.by === 'email') values = [email];
+  else if (rule.by === 'domain') { values = email.includes('@') ? [email.split('@').pop()] : []; domain = true; }
+  else if (rule.by === 'company') values = companies;
+  else if (rule.by === 'list') values = rule.assign?.[email] || [];
+  if (!values.length) return NOTHING;
+  return { kind: 'match', column: rule.field, values, domain };
+}
+
+function scopeFilters(rule, viewer, schema, companies = []) {
+  const out = {};
+  for (const name of Object.keys(schema.tables)) out[name] = scopeFilter(rule, viewer, schema, name, companies);
+  return out;
+}
+
+function scopeAllows(filter, data) {
+  if (!filter || filter.kind === 'all') return true;
+  if (filter.kind !== 'match') return false;
+  const raw = data?.[filter.column];
+  if (typeof raw !== 'string') return false;
+  const value = raw.trim().toLowerCase();
+  if (!value) return false;
+  return filter.values.some(v => {
+    const want = String(v).toLowerCase();
+    return value === want || (filter.domain && value.includes('@') && value.split('@').pop() === want);
+  });
+}
+
+const NOT_YOURS_ADD = 'You can only add rows that belong to you.';
+const NOT_YOURS_CHANGE = 'You can only change rows so they stay yours.';
+// A new row of a scoped person takes their one value when the field is empty,
+// then must be a row they may see.
+function scopeFill(filter, data) {
+  if (filter && filter.kind === 'match') {
+    const value = data[filter.column];
+    if ((value === null || value === undefined || (typeof value === 'string' && !value.trim())) &&
+        filter.values.length === 1) data[filter.column] = filter.values[0];
+  }
+  if (!scopeAllows(filter, data)) throw fail(403, NOT_YOURS_ADD);
+}
+
+// The companies of one person in the CRM contact rows.
+function companiesOf(rule, email, contactRows) {
+  if (!rule || rule.by !== 'company' || !rule.contacts || typeof email !== 'string') return [];
+  const out = [];
+  for (const row of contactRows || []) {
+    const data = row?.data || {};
+    const company = typeof data[rule.contacts.company] === 'string' ? data[rule.contacts.company].trim() : '';
+    if (typeof data[rule.contacts.email] === 'string' &&
+        data[rule.contacts.email].trim().toLowerCase() === email.toLowerCase() &&
+        company && !out.some(c => c.toLowerCase() === company.toLowerCase())) out.push(company);
+  }
+  return out;
+}
+
+// Rows of one table a caller may see, for table reads and view-as.
+function scopedRows(schema, tableName, rows, filter) {
+  if (!filter || filter.kind === 'all') return rows;
+  const list = Array.isArray(rows?.[tableName]) ? rows[tableName] : [];
+  return { ...rows, [tableName]: list.filter(row => scopeAllows(filter, row.data)) };
+}
+
 function parseFunctions(value) {
   const functions = {};
   if (value === undefined || value === null) return functions;
@@ -308,8 +416,10 @@ function matches(value, filter) {
 class Engine {
   // `shared` maps each readable bound table to { mode, unique, seq }; `on` is the
   // workspace switch. Without them every bound table is refused.
-  constructor(schema, rows, seq, bound) {
+  constructor(schema, rows, seq, bound, scope) {
     this.schema = schema;
+    // One row filter per table for this caller; none means the owner.
+    this.scope = isObject(scope) ? scope : null;
     this.bound = { on: bound?.on === true, tables: { ...(bound?.tables || {}) } };
     this.seqs = {};
     for (const [name, b] of Object.entries(this.bound.tables)) {
@@ -340,6 +450,20 @@ class Engine {
 
   shared(name) {
     return !!this.schema.tables[name]?.object;
+  }
+
+  filter(name) {
+    return this.scope ? (this.scope[name] || NOTHING) : ALL;
+  }
+
+  // A row the caller may see, or null: someone else's row reads as missing.
+  visible(name, id) {
+    const row = this.list(name).find(item => item.id === id);
+    return row && scopeAllows(this.filter(name), row.data) ? row : null;
+  }
+
+  noRow(name, id) {
+    return fail(this.filter(name).kind === 'all' ? 400 : 404, `No row with id "${id}" in "${name}".`);
   }
 
   list(tableName) {
@@ -431,7 +555,7 @@ class Engine {
       if (spec.type !== 'ref') continue;
       const value = data[col];
       if (value === null || value === undefined) continue;
-      if (!this.list(spec.table).some(row => row.id === value)) {
+      if (!this.visible(spec.table, value)) {
         throw fail(400, `${tableName}.${col} points to a row that is not in "${spec.table}".`);
       }
     }
@@ -440,7 +564,7 @@ class Engine {
   get(tableName, id) {
     this.guard(tableName, false);
     if (typeof id !== 'string') return null;
-    const row = this.list(tableName).find(item => item.id === id);
+    const row = this.visible(tableName, id);
     return row ? this.present(tableName, row) : null;
   }
 
@@ -453,7 +577,8 @@ class Engine {
         throw fail(400, `Unknown list option "${key}". Use where, sort, limit or offset.`);
       }
     }
-    let rows = [...this.list(tableName)];
+    const filter = this.filter(tableName);
+    let rows = this.list(tableName).filter(row => scopeAllows(filter, row.data));
     if (opts.where !== undefined && opts.where !== null) {
       if (!isObject(opts.where)) throw fail(400, 'list where must be an object of column values.');
       for (const col of Object.keys(opts.where)) {
@@ -497,6 +622,7 @@ class Engine {
     this.guard(tableName, true);
     const shared = this.shared(tableName);
     const data = this.cleanInsert(tableName, values);
+    scopeFill(this.filter(tableName), data);
     if (this.totalRows(tableName) >= LIMITS.rows) {
       throw fail(429, shared ? 'Shared objects have reached their 2,000 row limit.' : 'This app has reached its 2,000 row limit.');
     }
@@ -518,10 +644,10 @@ class Engine {
 
   update(tableName, id, patch) {
     this.guard(tableName, true);
-    const rows = this.list(tableName);
-    const row = rows.find(item => item.id === id);
-    if (!row) throw fail(400, `No row with id "${id}" in "${tableName}".`);
+    const row = this.visible(tableName, id);
+    if (!row) throw this.noRow(tableName, id);
     const data = this.cleanUpdate(tableName, row.data, patch);
+    if (!scopeAllows(this.filter(tableName), data)) throw fail(403, NOT_YOURS_CHANGE);
     const size = Buffer.byteLength(JSON.stringify(data));
     if (size > LIMITS.rowBytes) throw fail(429, 'A row can hold at most 8 KB. Split long text across rows or shorten it.');
     const delta = size - Buffer.byteLength(JSON.stringify(row.data));
@@ -537,8 +663,8 @@ class Engine {
   delete(tableName, id) {
     this.guard(tableName, true);
     const rows = this.list(tableName);
-    const index = rows.findIndex(item => item.id === id);
-    if (index < 0) throw fail(400, `No row with id "${id}" in "${tableName}".`);
+    const index = this.visible(tableName, id) ? rows.findIndex(item => item.id === id) : -1;
+    if (index < 0) throw this.noRow(tableName, id);
     for (const [otherName, other] of Object.entries(this.schema.tables)) {
       for (const [col, spec] of Object.entries(other.columns)) {
         if (spec.type !== 'ref' || spec.table !== tableName) continue;
@@ -629,14 +755,16 @@ function runWorker(payload) {
   });
 }
 
-async function callFunction({ schema, functions, name, input, rows, seq, owner, bound }) {
+async function callFunction({ schema, functions, name, input, rows, seq, owner, bound, scope }) {
   const fn = Object.hasOwn(functions, name) ? functions[name] : null;
   if (!fn) throw fail(400, `This app has no server function "${name}".`);
   if (fn.ownerOnly && !owner) throw fail(403, "Only the app's owner can do this.");
   validateInput(input);
-  const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0, bound: bound || null });
+  const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0, bound: bound || null,
+    scope: scope || null });
   if (!result || result.ok !== true) {
-    throw fail(result && result.kind === 'refused' ? 403 : result && result.kind === 'user' ? 400 : 422,
+    throw fail(result && result.kind === 'missing' ? 404 : result && result.kind === 'refused' ? 403
+      : result && result.kind === 'user' ? 400 : 422,
       (result && typeof result.error === 'string' && result.error.slice(0, 300)) || 'The function failed.');
   }
   return {
@@ -664,4 +792,5 @@ module.exports = {
   validateInput, callFunction, preflightFunctions,
   parseBindings, appBindings, bindingFor, bindingStore, readableBindings, NO_BINDINGS, NO_WORKSPACE, storeId,
   validName,
+  parseRule, scopeFilter, scopeFilters, scopeAllows, scopeFill, scopedRows, companiesOf,
 };

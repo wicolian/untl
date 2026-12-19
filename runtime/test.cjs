@@ -1314,6 +1314,52 @@ test('the app learns the signed-in person from the host, and a link guest cannot
   assert.equal(result.state.who.email, 'ana@example.com');
 });
 
+test('row rule: a signed-in person reads and changes only their rows; view-as and a domain rule match', async () => {
+  const { run, on, connect, signIn } = siteHarness();
+  const tables = {
+    deals: { columns: { name: { type: 'text' }, email: { type: 'text' } } },
+  };
+  const functions = {
+    add: { code: "function (input, db) { return db.insert('deals', { name: input.name, email: input.email }); }" },
+    one: { code: "function (input, db) { return db.get('deals', input.id); }" },
+    rename: { code: "function (input, db) { return db.update('deals', input.id, { name: input.name }); }" },
+  };
+  await run({ op: 'deploy', app: { ...app, tables, functions } });
+  const host = 'deals.example.org';
+  await connect(id, host, { mode: 'open' });
+  const ids = {};
+  for (const [name, email] of [['Ana deal', 'ana@acme.test'], ['Carl deal', 'carl@acme.test'], ['Bob deal', 'bob@beta.test']]) {
+    ids[name] = (await run({ op: 'fn', id, name: 'add', input: { name, email } })).result.output.id;
+  }
+  const ana = await signIn(host, 'ana@acme.test');
+  const names = async cookie => body(await on(host, '/api/site/tables/deals', undefined, cookie)).rows.map(r => r.name);
+  // No rule: a signed-in person sees no rows.
+  assert.deepEqual(await names(ana), []);
+  assert.equal((await run({ op: 'rows', id, rule: { kind: 'match', field: 'email', by: 'email' } })).ok, true);
+  assert.deepEqual(await names(ana), ['Ana deal']);
+  // Someone else's row reads as missing and cannot be changed.
+  assert.equal(body(await on(host, '/api/site/fn/one', { input: { id: ids['Bob deal'] } }, ana)).output, null);
+  body(await on(host, '/api/site/fn/rename', { input: { id: ids['Bob deal'], name: 'taken' } }, ana), 404);
+  body(await on(host, '/api/site/fn/add', { input: { name: 'sneak', email: 'bob@beta.test' } }, ana), 403);
+  const owner = (await run({ op: 'table', id, table: 'deals' })).result.rows;
+  assert.equal(owner.find(r => r.id === ids['Bob deal']).name, 'Bob deal');
+  // View-as returns what Ana gets.
+  const seen = (await run({ op: 'view-as', id, email: 'ana@acme.test' })).result;
+  assert.deepEqual(seen.tables.deals.rows, body(await on(host, '/api/site/tables/deals', undefined, ana)).rows);
+  // A link has no person: with a rule that matches people, it sees no rows.
+  const share = '/api/share/' + token + '/tables/deals';
+  assert.deepEqual(body(await run(http(share))).rows, []);
+  // Domain rule: everyone at acme.test sees acme rows, and nothing else.
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'email', by: 'domain' } });
+  assert.deepEqual(await names(ana), ['Ana deal', 'Carl deal']);
+  const bob = await signIn(host, 'bob@beta.test');
+  assert.deepEqual(await names(bob), ['Bob deal']);
+  // Clearing the rule: the link sees every row again, people see none.
+  await run({ op: 'rows', id, rule: null });
+  assert.equal(body(await run(http(share))).rows.length, 3);
+  assert.deepEqual(await names(bob), []);
+});
+
 test('DNS decides who holds a host: a name another live app proves is refused, a lapsed one can be taken', async () => {
   const { run, on, connect, proofs } = siteHarness();
   const other = { ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Other' };

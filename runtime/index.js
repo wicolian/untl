@@ -570,10 +570,12 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const [, kind, name] = tableMatch;
       check(kind === 'tables' ? method === 'GET' : method === 'POST', 405, 'Method not allowed.');
       const schema = tablesLib.parseSchema(snapshot.tables);
-      if (kind === 'tables') return json(200, { rows: await store.tableList(app, schema, name, clock()) });
+      // Every table call on a site runs as the signed-in person: the app's row rule applies.
+      const viewer = { email: user.email };
+      if (kind === 'tables') return json(200, { rows: await store.tableList(app, schema, name, clock(), viewer) });
       const input = withUser(fnBody(event), user);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      return json(200, { output: await store.tableFn(app, schema, functions, name, input, false, clock()) });
+      return json(200, { output: await store.tableFn(app, schema, functions, name, input, false, clock(), viewer) });
     }
     const { title, html, createdAt, data, links, server } = snapshot;
     const current = JSON.parse(app.state);
@@ -684,7 +686,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
-      const rows = await store.tableList(app, schema, event.table, clock());
+      const rows = await store.tableList(app, schema, event.table, clock(), 'owner');
       return { rows };
     }
     if (event.op === 'fn') {
@@ -694,8 +696,39 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      const output = await store.tableFn(app, schema, functions, event.name, event.input, true, clock());
+      const output = await store.tableFn(app, schema, functions, event.name, event.input, true, clock(), 'owner');
       return { output };
+    }
+    if (event.op === 'rows') {
+      // The owner set or cleared the app's row rule (docs/row-scoping.md).
+      check(hex(event.id) && (event.rule === null || object(event.rule)), 400, 'Invalid rule.');
+      const parsed = tablesLib.parseRule(event.rule);
+      check(!parsed || parsed.kind !== 'broken', 400, 'Invalid rule.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const text = event.rule ? JSON.stringify(event.rule) : '';
+      check(text.length <= 60000, 413, 'The rule is too large.');
+      check(await store.setRowRule(app, text, clock()), 409, 'This app was updated already. Reload.');
+      return { ok: true };
+    }
+    if (event.op === 'view-as') {
+      // Exactly the rows one person would get, for the owner's Access sheet.
+      check(hex(event.id) && typeof event.email === 'string' && event.email.includes('@') &&
+        event.email.length <= 254, 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const schema = tablesLib.parseSchema(JSON.parse(app.snapshot).tables);
+      const viewer = { email: event.email.toLowerCase() };
+      const out = {};
+      for (const name of Object.keys(schema.tables)) {
+        try {
+          out[name] = { rows: await store.tableList(app, schema, name, clock(), viewer) };
+        } catch (error) {
+          if (!(error instanceof Failure) && !Number(error?.status)) throw error;
+          out[name] = { rows: [], error: error.message };
+        }
+      }
+      return { tables: out };
     }
     if (event.op === 'release') {
       check(hex(event.id) && Number.isInteger(event.release) && event.release > 0 &&
@@ -1074,11 +1107,11 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
       if (kind === 'tables') {
-        return json(200, { rows: await store.tableList(app, schema, name, clock()) });
+        return json(200, { rows: await store.tableList(app, schema, name, clock(), 'link') });
       }
       const input = withUser(fnBody(event), null);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      const output = await store.tableFn(app, schema, functions, name, input, false, clock());
+      const output = await store.tableFn(app, schema, functions, name, input, false, clock(), 'link');
       return json(200, { output });
     }
     const liveMatch = /^\/api\/share\/([0-9a-f]{64})\/records(?:\/([^/]+))?$/.exec(route);

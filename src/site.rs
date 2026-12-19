@@ -1033,7 +1033,35 @@ pub fn routes() -> Router<Database> {
         .route("/api/site/app", get(open).post(save))
         .route("/api/site/app/status", get(status))
         .route("/api/site/app/action", post(action))
+        .route("/api/site/tables/{name}", get(site_table))
+        .route("/api/site/fn/{name}", post(site_fn))
         .route("/api/site/{kind}/{name}", get(nothing).post(nothing))
+}
+
+/// App tables for the signed-in person, through the app's row rule.
+async fn site_table(State(db): State<Database>, h: HeaderMap, Path(name): Path<String>) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let site = here(conn, &h)?;
+        let (_, email) = signed_in(conn, &h, &site, now)?;
+        live_access(conn, &site.app, now)?;
+        Ok(Json(crate::tables::person_rows(conn, &site.app, &email, &name, now)?))
+    })
+    .await
+}
+
+async fn site_fn(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    Json(body): Json<Value>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let site = here(conn, &h)?;
+        let (_, email) = signed_in(conn, &h, &site, now)?;
+        live_access(conn, &site.app, now)?;
+        Ok(Json(crate::tables::person_call(conn, &site.app, &email, &name, &body, now)?))
+    })
+    .await
 }
 
 async fn me(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
@@ -1983,5 +2011,94 @@ mod tests {
             html.contains("Acme Ops") && !html.contains("Beta Co"),
             "{html}"
         );
+    }
+
+
+    /// Give app `a` a deals table and functions, then add two people's rows as the owner.
+    async fn deals_app(f: &Fixture, owner: &str, a: &str) -> (String, String) {
+        let tables = crate::tables::parse_tables(Some(&json!({
+            "deals": {"columns": {"name": {"type": "text"}, "email": {"type": "text"}}}
+        })))
+        .unwrap();
+        let functions = crate::tables::parse_functions(Some(&json!({
+            "add": {"code": "function (input, db) { return db.insert('deals', input); }"},
+            "one": {"code": "function (input, db) { return db.get('deals', input.id); }"},
+            "rename": {"code": "function (input, db) { return db.update('deals', input.id, {name: input.name}); }"}
+        })))
+        .unwrap();
+        let snapshot = json!({"tables": tables, "functions": functions}).to_string();
+        let id = a.to_owned();
+        f.db.transact(move |conn, _| {
+            conn.execute("UPDATE custom_apps SET snapshot=?1 WHERE id=?2", params![snapshot, id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let mut ids = Vec::new();
+        for (name, email) in [("Ana deal", "ana@acme.test"), ("Bob deal", "bob@beta.test")] {
+            let (code, out, _) = call(
+                f,
+                "studio.local.test",
+                "POST",
+                &format!("/api/apps/{a}/fn/add"),
+                owner,
+                Some(json!({"input": {"name": name, "email": email}})),
+            )
+            .await;
+            assert_eq!(code, 200, "{out}");
+            ids.push(out["output"]["id"].as_str().unwrap().to_owned());
+        }
+        (ids[0].clone(), ids[1].clone())
+    }
+
+    #[tokio::test]
+    async fn a_signed_in_person_reads_and_changes_only_their_own_rows() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let host = "deals.example.test";
+        connect(&f, &owner, &a, host, json!({"mode":"open"})).await;
+        let (_ana_row, bob_row) = deals_app(&f, &owner, &a).await;
+        let ana = sign_in(&f, host, &a, "ana@acme.test").await;
+
+        // No rule yet: a signed-in person sees no rows; only the owner does.
+        let (code, out, _) = call(&f, host, "GET", "/api/site/tables/deals", &ana, None).await;
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(out["rows"], json!([]));
+
+        let rule = json!({"rule": {"kind": "match", "field": "email", "by": "email"}});
+        let path = format!("/api/apps/{a}/rows");
+        let (code, out, _) = call(&f, "studio.local.test", "POST", &path, &owner, Some(rule)).await;
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(out["sentence"], "Each person sees rows where email matches their email.");
+
+        let (_, mine, _) = call(&f, host, "GET", "/api/site/tables/deals", &ana, None).await;
+        let names: Vec<&str> = mine["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["Ana deal"]);
+
+        // Another person's row: a get reads nothing, an update is 404 and changes nothing.
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/one", &ana, Some(json!({"input": {"id": bob_row}}))).await;
+        assert_eq!((code, &out["output"]), (200, &Value::Null), "{out}");
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/rename", &ana,
+            Some(json!({"input": {"id": bob_row, "name": "taken"}}))).await;
+        assert_eq!(code, 404, "{out}");
+        // A row added for someone else is refused; an empty field becomes the person's own.
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/add", &ana,
+            Some(json!({"input": {"name": "sneak", "email": "bob@beta.test"}}))).await;
+        assert_eq!(code, 403, "{out}");
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/add", &ana,
+            Some(json!({"input": {"name": "Ana two"}}))).await;
+        assert_eq!((code, out["output"]["email"].as_str()), (200, Some("ana@acme.test")), "{out}");
+
+        let (_, all, _) = call(&f, "studio.local.test", "GET", &format!("/api/apps/{a}/tables/deals"), &owner, None).await;
+        let bob = all["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(bob_row)).unwrap().clone();
+        assert_eq!(bob["name"], "Bob deal");
+
+        // View-as shows the owner exactly what Ana gets.
+        let (_, mine, _) = call(&f, host, "GET", "/api/site/tables/deals", &ana, None).await;
+        let (code, seen, _) = call(&f, "studio.local.test", "POST", &format!("/api/apps/{a}/view-as"), &owner,
+            Some(json!({"email": "Ana@Acme.test"}))).await;
+        assert_eq!(code, 200, "{seen}");
+        assert_eq!(seen["tables"]["deals"]["rows"], mine["rows"]);
+        assert_eq!(mine["rows"].as_array().unwrap().len(), 2);
     }
 }
