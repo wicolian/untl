@@ -136,3 +136,20 @@ The type check and the bundler run side by side; the bundle is kept only when th
 - A request may write only under `src/`, not the locked files, with the listed file types and size limits.
 - The build reads only `src/` and the installed packages: a Vite plugin refuses any other file (for example `import x from "/proc/self/environ?raw"`), and CSS may not use `@plugin` or `@config` (they would run code) or `@import`, `@reference` or `@source` a path outside `src/`.
 - `tsc` and `vite` run with a small fixed environment (no AWS credentials), no shell, and a deadline inside the Lambda timeout. The Lambda role can write CloudWatch logs and nothing else, and only the hosted Studio role may invoke the function. The handler logs the command, outcome, time and size, never file content or paths.
+
+## Project files
+
+The file tree is the source of truth for a built app. Every stored version keeps its files under `src/`; the single page is only the build output the runtime serves. Each save also writes two files Untl makes, which start with a "Made by Untl" line and are replaced on the next save:
+
+- `src/data/bindings.ts`: a `dataset(...)` reader for each map object the code reads, and a typed row, `read<Table>` and `use<Table>` for each app table in `src/untl.json`.
+- `src/actions.ts`: a typed wrapper for each server function (`call`) and record action (`act`) in `src/untl.json`.
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /api/projects/{id}/files/{n}` | any member | The version's files, which ones Untl made, the locked template files, and `canEdit`. A page-only version answers `kind: "page"`. |
+| `POST /api/projects/{id}/files` | owner, builder | `{files, message, save}`: checks the paths, builds in the sandbox, and stores a new version when `save` is true. A failed build answers `diagnostics` as `file`, `line`, `col`, `message`. |
+| `POST /api/projects/{id}/files/import` | owner, builder | A zip of a project (any folder that holds `src/App.tsx`). Files equal to the template are skipped; a changed locked file is refused. |
+| `GET /api/projects/{id}/files/{n}/zip` | any member | The whole Vite project with `untl.json` and a README. `npm ci && npm run build` builds it. |
+| `GET /api/projects/{id}/files/{n}/manifest` | any member | The version as `untl.json` (see [manifest.md](manifest.md)). |
+
+The same path rules as a sandbox request apply before any build. Viewers read and download only. Another workspace gets 404.

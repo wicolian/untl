@@ -71,6 +71,7 @@ export default function CodeEditor({ path, value, readOnly, problems, jump, onCh
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const states = useRef(new Map<string, EditorState>());
+  const scrolls = useRef(new Map<string, [number, number]>());
   const current = useRef(path);
   const handlers = useRef({ onChange, onSave });
   handlers.current = { onChange, onSave };
@@ -92,6 +93,8 @@ export default function CodeEditor({ path, value, readOnly, problems, jump, onCh
         syntaxHighlighting(highlight),
         language(p),
         EditorState.tabSize.of(2),
+        // The editor column is narrow: wrap long lines rather than scroll them out of sight.
+        EditorView.lineWrapping,
         EditorState.readOnly.of(ro),
         EditorView.editable.of(!ro),
         keymap.of([
@@ -127,8 +130,13 @@ export default function CodeEditor({ path, value, readOnly, problems, jump, onCh
     if (!v) return;
     if (current.current !== path) {
       states.current.set(current.current, v.state);
+      scrolls.current.set(current.current, [v.scrollDOM.scrollLeft, v.scrollDOM.scrollTop]);
       const kept = states.current.get(path);
       v.setState(kept && kept.doc.toString() === value ? kept : make(path, value, readOnly));
+      // Each file keeps its own scroll; a newly opened one starts at the top left.
+      const [left, top] = scrolls.current.get(path) ?? [0, 0];
+      v.scrollDOM.scrollLeft = left;
+      v.scrollDOM.scrollTop = top;
       current.current = path;
     } else if (v.state.doc.toString() !== value) {
       // Replaced from outside (a restore, an import, a discard).
@@ -149,7 +157,7 @@ export default function CodeEditor({ path, value, readOnly, problems, jump, onCh
     const doc = v.state.doc;
     const line = doc.line(Math.min(Math.max(jump.line, 1), doc.lines));
     const at = Math.min(line.from + Math.max(jump.col - 1, 0), line.to);
-    v.dispatch({ selection: { anchor: at }, scrollIntoView: true });
+    v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center", x: "nearest" }) });
     v.focus();
   }, [jump?.seq]);
 
