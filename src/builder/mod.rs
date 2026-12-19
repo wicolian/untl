@@ -477,7 +477,12 @@ fn receipt(kind: &str, calls: &[Value], ms: u64) -> Value {
         return Value::Null;
     };
     let model = last["model"].as_str().unwrap_or("auto");
-    json!(crate::generator::aggregate_receipt("nexus", "nexus", kind, "auto", model, calls, ms))
+    let mut total = crate::generator::aggregate_receipt("nexus", "nexus", kind, "auto", model, calls, ms);
+    // The first call a backup model answered says why the chain moved on.
+    if let Some(why) = calls.iter().filter_map(|c| c["fallback"].as_str()).find(|w| !w.is_empty()) {
+        total.fallback = why.to_owned();
+    }
+    json!(total)
 }
 
 /// Save the finished app as the next version and answer what the page shows.

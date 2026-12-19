@@ -559,7 +559,7 @@ async fn state(State(db): State<Database>, h: HeaderMap) -> Reply {
 // Plain health check for local supervisors and the recovery script. It needs
 // no session and returns no workspace data.
 async fn health() -> Json<Value> {
-    Json(json!({"ok": true}))
+    Json(json!({"ok": true, "nexus": crate::chain::status()}))
 }
 
 #[derive(Deserialize)]

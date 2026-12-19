@@ -6,6 +6,7 @@ mod apps;
 mod assist;
 mod autofix;
 mod builder;
+mod chain;
 mod assignments;
 mod checks;
 mod cloud;

@@ -31,7 +31,33 @@ pub async fn send_nexus(
     key: &str,
     body: &Value,
 ) -> Result<reqwest::Response, Failure> {
-    send_nexus_at(ENDPOINT, client, key, body).await
+    let Some(model) = crate::chain::fallback_model() else {
+        return send_nexus_at(ENDPOINT, client, key, body).await;
+    };
+    let breaker = &crate::chain::NEXUS;
+    let route = breaker.lock().map(|mut b| b.route(std::time::Instant::now())).unwrap_or(crate::chain::Route::Nexus);
+    if route != crate::chain::Route::Skip {
+        match send_nexus_at(ENDPOINT, client, key, body).await {
+            Ok(response) => {
+                if let Ok(mut b) = breaker.lock() {
+                    b.ok();
+                }
+                return Ok(response);
+            }
+            Err(Failure::Status(status)) => {
+                if let Ok(mut b) = breaker.lock() {
+                    b.release();
+                }
+                return Err(Failure::Status(status));
+            }
+            Err(Failure::Busy) => {
+                if let Ok(mut b) = breaker.lock() {
+                    b.fail(std::time::Instant::now(), "Nexus busy, timed out or unreachable");
+                }
+            }
+        }
+    }
+    send_nexus_at(ENDPOINT, client, key, &crate::chain::fallback_body(body, &model)).await
 }
 
 /// Send one Nexus Auto request to the given endpoint while keeping every
@@ -44,13 +70,73 @@ pub async fn send_nexus_deadline_at(
     body: &Value,
     deadline: std::time::Instant,
 ) -> Result<reqwest::Response, Failure> {
+    // Only the real Nexus endpoint has a backup model; test servers keep one provider.
+    let model = crate::chain::fallback_model().filter(|_| endpoint == ENDPOINT);
+    match model {
+        Some(model) => {
+            let fallback = (endpoint, model.as_str());
+            send_chain_at(endpoint, Some(fallback), &crate::chain::NEXUS, client, key, body, deadline).await
+        }
+        None => send_one_deadline_at(endpoint, client, key, body, deadline).await,
+    }
+}
+
+/// Nexus Auto first, then the backup model when Nexus is slow or down, with
+/// the breaker deciding whether Nexus is worth trying at all. A refused
+/// request (any other 4xx) is returned as it is and never moves on.
+async fn send_chain_at(
+    endpoint: &str,
+    fallback: Option<(&str, &str)>,
+    breaker: &std::sync::Mutex<crate::chain::Breaker>,
+    client: &reqwest::Client,
+    key: &str,
+    body: &Value,
+    deadline: std::time::Instant,
+) -> Result<reqwest::Response, Failure> {
+    use crate::chain::Route;
+    let Some((fallback_endpoint, model)) = fallback else {
+        return send_one_deadline_at(endpoint, client, key, body, deadline).await;
+    };
+    let route = breaker.lock().map(|mut b| b.route(std::time::Instant::now())).unwrap_or(Route::Nexus);
+    if route != Route::Skip {
+        match send_one_deadline_at(endpoint, client, key, body, deadline).await {
+            Ok(response) => {
+                if let Ok(mut b) = breaker.lock() {
+                    b.ok();
+                }
+                return Ok(response);
+            }
+            Err(Failure::Status(status)) => {
+                if let Ok(mut b) = breaker.lock() {
+                    b.release();
+                }
+                return Err(Failure::Status(status));
+            }
+            Err(Failure::Busy) => {
+                if let Ok(mut b) = breaker.lock() {
+                    b.fail(std::time::Instant::now(), "Nexus busy, timed out or unreachable");
+                }
+            }
+        }
+    }
+    let body = crate::chain::fallback_body(body, model);
+    send_one_deadline_at(fallback_endpoint, client, key, &body, deadline).await
+}
+
+async fn send_one_deadline_at(
+    endpoint: &str,
+    client: &reqwest::Client,
+    key: &str,
+    body: &Value,
+    deadline: std::time::Instant,
+) -> Result<reqwest::Response, Failure> {
     let retryable = |status: u16| status == 429 || (500..=599).contains(&status);
     for attempt in 0..2 {
         if attempt == 1 {
             if deadline.saturating_duration_since(std::time::Instant::now()) <= RETRY_WAIT {
                 return Err(Failure::Busy);
             }
-            tokio::time::sleep(RETRY_WAIT).await;
+            tokio::time::sleep(crate::chain::jitter(RETRY_WAIT)).await;
         }
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
@@ -89,7 +175,7 @@ async fn send_nexus_at(
     let retryable = |status: u16| status == 429 || (500..=599).contains(&status);
     for attempt in 0..2 {
         if attempt == 1 {
-            tokio::time::sleep(RETRY_WAIT).await;
+            tokio::time::sleep(crate::chain::jitter(RETRY_WAIT)).await;
         }
         match client.post(endpoint).bearer_auth(key).json(body).send().await {
             Ok(response) if response.status().is_success() => return Ok(response),
@@ -391,6 +477,38 @@ mod tests {
         assert!(matches!(busy, Err(Failure::Busy)));
         assert_eq!(hits.load(Ordering::SeqCst), 2);
         assert_eq!(BUSY, "Nexus is busy. Try again in a moment.");
+    }
+
+    #[tokio::test]
+    async fn nexus_down_moves_to_the_backup_model_but_a_refused_request_does_not() {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let body = json!({"model": "auto", "reasoning_effort": "none"});
+        let far = std::time::Instant::now() + Duration::from_secs(20);
+        for (nexus, backup_hits) in [(vec!["503 Service Unavailable", "503 Service Unavailable"], 1), (vec!["400 Bad Request"], 0)] {
+            let primary = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let backup = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let primary_url = format!("http://{}/v1", primary.local_addr().unwrap());
+            let backup_url = format!("http://{}/v1", backup.local_addr().unwrap());
+            let (to_primary, to_backup) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let tries = nexus.len();
+            let server = tokio::spawn(serve(primary, nexus, to_primary.clone()));
+            let spare = tokio::spawn(serve(backup, vec!["200 OK"], to_backup.clone()));
+            let breaker = std::sync::Mutex::new(crate::chain::Breaker::default());
+            let fallback = Some((backup_url.as_str(), "backup-model"));
+            let sent = send_chain_at(&primary_url, fallback, &breaker, &client, "synthetic", &body, far).await;
+            server.await.unwrap();
+            spare.abort();
+            assert_eq!(to_primary.load(Ordering::SeqCst), tries);
+            assert_eq!(to_backup.load(Ordering::SeqCst), backup_hits);
+            if backup_hits == 1 {
+                assert!(sent.is_ok());
+            } else {
+                assert!(matches!(sent, Err(Failure::Status(400))));
+            }
+        }
     }
 
     #[tokio::test]

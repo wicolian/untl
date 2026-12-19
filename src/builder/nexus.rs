@@ -1,10 +1,15 @@
 //! One streamed Nexus call with tools. Streaming lets the page say "Writing
 //! src/App.tsx" while the file is still being written.
 use serde_json::{Value, json};
+use crate::chain::{self, Breaker, Route};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const CALL_LIMIT: Duration = Duration::from_secs(60);
 const MAX_TOKENS: u32 = 16_000;
+/// How long Nexus may take to start its reply when a backup model is ready.
+/// A hung call then costs seconds, not the whole build budget.
+const FIRST_BYTE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, Default)]
 pub struct Call {
@@ -22,6 +27,10 @@ pub struct Reply {
     /// Only `model` and `usage`, the two things a receipt reads.
     pub receipt: Value,
     pub ms: u64,
+    /// Which provider answered: `nexus` or `fireworks-direct`.
+    pub provider: String,
+    /// Why the fallback answered instead of Nexus Auto. Empty when Nexus answered.
+    pub fallback: String,
 }
 
 impl Reply {
@@ -52,10 +61,40 @@ pub struct Nexus {
     pub endpoint: String,
     pub key: String,
     pub client: reqwest::Client,
+    /// The next provider when Nexus Auto cannot answer: endpoint and model.
+    pub fallback: Option<(String, String)>,
+    pub breaker: Arc<Mutex<Breaker>>,
+    /// The first-byte wait for Nexus Auto when there is a fallback.
+    pub first_byte: Duration,
+}
+
+/// Why one attempt failed.
+struct Fault {
+    message: String,
+    /// Another try, or another provider, can help.
+    again: bool,
+    cause: String,
 }
 
 impl Nexus {
+    /// The fallback (a direct Fireworks model on the same key) is on only for
+    /// the real Nexus endpoint, so a test server never gets a second provider.
     pub fn new(endpoint: &str, key: &str) -> Result<Self, String> {
+        let fallback = (endpoint == crate::engine::NEXUS_ENDPOINT)
+            .then(chain::fallback_model)
+            .flatten()
+            .map(|model| (endpoint.to_owned(), model));
+        // The shared breaker only matters when there is somewhere to fall back to.
+        let breaker = if fallback.is_some() { chain::NEXUS.clone() } else { Arc::default() };
+        Self::with_chain(endpoint, key, fallback, breaker)
+    }
+
+    pub fn with_chain(
+        endpoint: &str,
+        key: &str,
+        fallback: Option<(String, String)>,
+        breaker: Arc<Mutex<Breaker>>,
+    ) -> Result<Self, String> {
         Ok(Self {
             endpoint: endpoint.to_owned(),
             key: key.to_owned(),
@@ -63,6 +102,9 @@ impl Nexus {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .map_err(|_| crate::engine::BUSY.to_owned())?,
+            fallback,
+            breaker,
+            first_byte: FIRST_BYTE,
         })
     }
 
@@ -79,48 +121,113 @@ impl Nexus {
             "reasoning_effort": "low", "stream": true, "stream_options": {"include_usage": true},
         });
         let began = Instant::now();
-        let mut last = crate::engine::BUSY.to_owned();
-        for attempt in 0..3u32 {
+        let route = if self.fallback.is_some() {
+            self.breaker.lock().map(|mut b| b.route(Instant::now())).unwrap_or(Route::Nexus)
+        } else {
+            Route::Nexus
+        };
+        // Without a fallback, keep the old three tries; with one, retry once and move on.
+        let tries = if self.fallback.is_some() { 2 } else { 3 };
+        let cause = if route == Route::Skip {
+            let reason = self.breaker.lock().map(|b| b.status(Instant::now())["reason"].as_str().unwrap_or_default().to_owned());
+            format!("Nexus skipped while the breaker is open ({})", reason.unwrap_or_default())
+        } else {
+            // With a backup ready, a Nexus call that does not start soon counts as down.
+            let wait = if self.fallback.is_some() { self.first_byte } else { CALL_LIMIT };
+            match self.attempts(&self.endpoint, &body, tries, wait, deadline, started).await {
+                Ok(mut reply) => {
+                    if let Ok(mut b) = self.breaker.lock() {
+                        b.ok();
+                    }
+                    reply.ms = began.elapsed().as_millis() as u64;
+                    reply.provider = "nexus".into();
+                    return Ok(reply);
+                }
+                Err(fault) if !fault.again => {
+                    if let Ok(mut b) = self.breaker.lock() {
+                        b.release();
+                    }
+                    return Err(fault.message);
+                }
+                Err(fault) => {
+                    if let Ok(mut b) = self.breaker.lock() {
+                        b.fail(Instant::now(), &fault.cause);
+                    }
+                    if self.fallback.is_none() {
+                        return Err(fault.message);
+                    }
+                    fault.cause
+                }
+            }
+        };
+        let Some((endpoint, model)) = &self.fallback else {
+            return Err(crate::engine::BUSY.to_owned());
+        };
+        let body = chain::fallback_body(&body, model);
+        match self.attempts(endpoint, &body, 2, CALL_LIMIT, deadline, started).await {
+            Ok(mut reply) => {
+                reply.ms = began.elapsed().as_millis() as u64;
+                reply.provider = "fireworks-direct".into();
+                reply.fallback = cause;
+                if reply.receipt["model"].is_null() {
+                    reply.receipt["model"] = json!(model);
+                }
+                Ok(reply)
+            }
+            Err(fault) => Err(fault.message),
+        }
+    }
+
+    async fn attempts(
+        &self,
+        endpoint: &str,
+        body: &Value,
+        tries: u32,
+        wait: Duration,
+        deadline: Instant,
+        started: &mut (dyn FnMut(usize, &str, Option<&str>) + Send),
+    ) -> Result<Reply, Fault> {
+        let mut last = Fault { message: crate::engine::BUSY.to_owned(), again: true, cause: "Nexus busy".into() };
+        for attempt in 0..tries {
             if attempt > 0 {
-                tokio::time::sleep(Duration::from_millis(500 * u64::from(attempt))).await;
+                tokio::time::sleep(chain::jitter(Duration::from_millis(500 * u64::from(attempt)))).await;
             }
             let left = deadline.saturating_duration_since(Instant::now()).min(CALL_LIMIT);
             if left < Duration::from_secs(1) {
-                return Err("The build ran out of time.".into());
+                return Err(Fault { message: "The build ran out of time.".into(), again: false, cause: String::new() });
             }
-            match self.once(&body, left, started).await {
-                Ok(mut reply) => {
-                    reply.ms = began.elapsed().as_millis() as u64;
-                    return Ok(reply);
-                }
-                Err((message, true)) => last = message,
-                Err((message, false)) => return Err(message),
+            match self.once(endpoint, body, left, wait, started).await {
+                Ok(reply) => return Ok(reply),
+                Err(fault) if fault.again => last = fault,
+                Err(fault) => return Err(fault),
             }
         }
         Err(last)
     }
 
-    /// The flag on an error says whether another try can help.
     async fn once(
         &self,
+        endpoint: &str,
         body: &Value,
         limit: Duration,
+        wait: Duration,
         started: &mut (dyn FnMut(usize, &str, Option<&str>) + Send),
-    ) -> Result<Reply, (String, bool)> {
-        let busy = |_| (crate::engine::BUSY.to_owned(), true);
-        let mut response = self
-            .client
-            .post(&self.endpoint)
-            .bearer_auth(&self.key)
-            .json(body)
-            .timeout(limit)
-            .send()
-            .await
-            .map_err(busy)?;
+    ) -> Result<Reply, Fault> {
+        let busy = |error: reqwest::Error| Fault {
+            message: crate::engine::BUSY.to_owned(),
+            again: true,
+            cause: chain::cause_of_error(&error),
+        };
+        let request = self.client.post(endpoint).bearer_auth(&self.key).json(body).timeout(limit).send();
+        let slow = || Fault { message: crate::engine::BUSY.to_owned(), again: true, cause: "Nexus timeout".into() };
+        let mut response = tokio::time::timeout(wait.min(limit), request).await.map_err(|_| slow())?.map_err(busy)?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
-            let again = status == 429 || status >= 500;
-            return Err((crate::generator::status_message(status).to_owned(), again));
+            return Err(Fault {
+                message: crate::generator::status_message(status).to_owned(),
+                again: chain::provider_fault(status),
+                cause: chain::cause_of_status(status),
+            });
         }
         let mut stream = Stream::default();
         let mut pending: Vec<u8> = Vec::new();
@@ -133,7 +240,7 @@ impl Nexus {
         }
         stream.line(String::from_utf8_lossy(&pending).trim(), started);
         if stream.reply.calls.is_empty() && stream.reply.text.trim().is_empty() {
-            return Err(("Nexus sent an empty reply.".into(), true));
+            return Err(Fault { message: "Nexus sent an empty reply.".into(), again: true, cause: "Nexus empty reply".into() });
         }
         Ok(stream.reply)
     }

@@ -274,3 +274,109 @@ async fn a_question_makes_no_version_and_a_mixed_turn_keeps_its_answer() {
     let shown = f.call(&me, &format!("/api/projects/{id}"), Value::Null).await.1;
     assert_eq!(shown["versions"][2]["said"]["answer"], "It now says Mixed.");
 }
+
+/// A Nexus endpoint and a backup endpoint on one fake server. `nexus` is the
+/// status Nexus Auto answers with (0 = hang); the backup always answers.
+async fn chain_server(nexus: u16) -> (String, String, Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>) {
+    let (to_nexus, to_backup): (Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>) = Default::default();
+    let (n, b) = (to_nexus.clone(), to_backup.clone());
+    let stream = |model: &str| {
+        format!(
+            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"model": model, "choices": [{"delta": {"content": "Hello"}, "finish_reason": "stop"}]}),
+            json!({"model": model, "choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}}),
+        )
+    };
+    let (good, backup) = (stream("nexus-model"), stream("backup-model"));
+    let app = Router::new()
+        .route(
+            "/nexus",
+            post(move |Json(body): Json<Value>| async move {
+                n.lock().unwrap().push(body);
+                if nexus == 0 {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+                let status = axum::http::StatusCode::from_u16(if nexus == 0 { 200 } else { nexus }).unwrap();
+                (status, [(header::CONTENT_TYPE, "text/event-stream")], good).into_response()
+            }),
+        )
+        .route(
+            "/backup",
+            post(move |Json(body): Json<Value>| async move {
+                b.lock().unwrap().push(body);
+                ([(header::CONTENT_TYPE, "text/event-stream")], backup).into_response()
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("{base}/nexus"), format!("{base}/backup"), to_nexus, to_backup)
+}
+
+fn chained(nexus: &str, backup: &str, breaker: Arc<Mutex<crate::chain::Breaker>>) -> nexus::Nexus {
+    let mut client = nexus::Nexus::with_chain(nexus, "key", Some((backup.to_owned(), "backup-model".into())), breaker).unwrap();
+    client.first_byte = Duration::from_millis(300);
+    client
+}
+
+async fn ask_once(client: &nexus::Nexus) -> Result<nexus::Reply, String> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    client.ask(&[json!({"role": "user", "content": "hi"})], &json!([]), deadline, &mut |_, _, _| {}).await
+}
+
+#[tokio::test]
+async fn a_nexus_outage_or_hang_falls_back_and_the_reply_says_who_answered() {
+    for (status, cause) in [(503, "503"), (0, "timeout")] {
+        let (nexus_url, backup_url, to_nexus, to_backup) = chain_server(status).await;
+        let reply = ask_once(&chained(&nexus_url, &backup_url, Arc::default())).await.unwrap();
+        assert_eq!(reply.provider, "fireworks-direct", "{status}");
+        assert!(reply.fallback.contains(cause), "{status}: {}", reply.fallback);
+        assert_eq!(reply.receipt["model"], "backup-model");
+        assert_eq!(to_nexus.lock().unwrap().len(), 2, "Nexus gets one retry before the fallback");
+        let sent = to_backup.lock().unwrap()[0].clone();
+        assert_eq!(sent["model"], "backup-model");
+        assert!(sent.get("reasoning_effort").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_request_nexus_refuses_never_goes_to_the_backup() {
+    let (nexus_url, backup_url, to_nexus, to_backup) = chain_server(400).await;
+    let breaker: Arc<Mutex<crate::chain::Breaker>> = Arc::default();
+    let error = ask_once(&chained(&nexus_url, &backup_url, breaker.clone())).await.unwrap_err();
+    assert_eq!(error, crate::generator::status_message(400));
+    assert_eq!(to_nexus.lock().unwrap().len(), 1);
+    assert!(to_backup.lock().unwrap().is_empty());
+    assert!(!breaker.lock().unwrap().is_open(), "a refused request says nothing about Nexus health");
+}
+
+#[tokio::test]
+async fn repeated_failures_open_the_breaker_and_later_calls_skip_nexus() {
+    let (nexus_url, backup_url, to_nexus, _) = chain_server(503).await;
+    let breaker: Arc<Mutex<crate::chain::Breaker>> = Arc::default();
+    let client = chained(&nexus_url, &backup_url, breaker.clone());
+    for _ in 0..crate::chain::THRESHOLD {
+        ask_once(&client).await.unwrap();
+    }
+    assert!(breaker.lock().unwrap().is_open());
+    let tried = to_nexus.lock().unwrap().len();
+    let reply = ask_once(&client).await.unwrap();
+    assert_eq!(to_nexus.lock().unwrap().len(), tried, "an open breaker skips Nexus");
+    assert_eq!(reply.provider, "fireworks-direct");
+    assert!(reply.fallback.contains("breaker is open"), "{}", reply.fallback);
+}
+
+#[tokio::test]
+async fn a_healthy_probe_closes_the_breaker() {
+    let (nexus_url, backup_url, to_nexus, to_backup) = chain_server(200).await;
+    let breaker: Arc<Mutex<crate::chain::Breaker>> = Arc::default();
+    let long_ago = Instant::now().checked_sub(crate::chain::OPEN_FOR * 2).unwrap();
+    for _ in 0..crate::chain::THRESHOLD {
+        breaker.lock().unwrap().fail(long_ago, "Nexus error (503)");
+    }
+    let reply = ask_once(&chained(&nexus_url, &backup_url, breaker.clone())).await.unwrap();
+    assert_eq!(reply.provider, "nexus");
+    assert_eq!(to_nexus.lock().unwrap().len(), 1);
+    assert!(to_backup.lock().unwrap().is_empty());
+    assert!(!breaker.lock().unwrap().is_open());
+}

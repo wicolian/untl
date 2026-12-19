@@ -45,6 +45,10 @@ pub struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
     pub at: i64,
+    /// Why a backup model answered instead of Nexus Auto (for example
+    /// "Nexus error (503)"). Empty when Nexus answered every call.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fallback: String,
 }
 
 pub fn ultrafast(model: &str) -> bool {
@@ -97,6 +101,7 @@ pub fn make(
         ms,
         cost_usd,
         at: crate::model::now(),
+        fallback: String::new(),
     }
 }
 
@@ -167,6 +172,7 @@ async fn list(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> 
             }
             models.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
             Ok(json!({
+                "nexus": crate::chain::status(),
                 "receipts": receipts,
                 "totals": {
                     "calls": receipts.len(),
@@ -302,6 +308,7 @@ mod tests {
                     ultrafast: i % 2 == 0,
                     cost_usd: None,
                     at: i as i64,
+                    fallback: String::new(),
                 };
                 r.at = i as i64;
                 record(&db, 1, &r).await.unwrap();

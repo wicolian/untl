@@ -82,8 +82,17 @@ export type Receipt = {
   ultrafast: boolean;
   costUsd?: number;
   at: number;
+  /** Why a backup model answered instead of Nexus Auto. */
+  fallback?: string;
+};
+export type NexusStatus = {
+  state: "closed" | "open";
+  reason?: string;
+  retryInSeconds?: number;
+  text?: string;
 };
 export type ReceiptsData = {
+  nexus?: NexusStatus;
   receipts: Receipt[];
   totals: {
     calls: number;

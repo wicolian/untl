@@ -82,6 +82,13 @@ export default function Nexus() {
           </button>
         </div>
       )}
+      {data?.nexus?.state === "open" && (
+        <p role="status" className="nx-meta nx-breaker">
+          {data.nexus.text ??
+            "Nexus Auto is slow or down. Builds use the backup model until it recovers."}
+          {data.nexus.reason ? ` Last failure: ${data.nexus.reason}.` : ""}
+        </p>
+      )}
       {data && (
         <>
           <div className="nx-totals">
@@ -158,6 +165,11 @@ export default function Nexus() {
                     <span className="nx-when">{when(r.at)}</span>
                   </div>
                   <p className="nx-line">{receiptLine(r)}</p>
+                  {r.fallback && (
+                    <p className="nx-meta">
+                      Backup model answered: {r.fallback}
+                    </p>
+                  )}
                   {!!r.priorModels?.length && (
                     <p className="nx-meta">
                       Earlier {r.priorModels.length === 1 ? "reply" : "replies"}{" "}

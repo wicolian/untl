@@ -139,6 +139,7 @@ pub async fn run(
     };
     let mut calls: Vec<Value> = Vec::new();
     let mut stop = String::new();
+    let mut told_fallback = false;
     for number in 1..=max_calls {
         if cancel.load(Ordering::Relaxed) {
             return Err(Failed { message: "Stopped.".into(), calls });
@@ -177,6 +178,13 @@ pub async fn run(
             }
         };
         calls.push(receipt(&reply));
+        if !reply.fallback.is_empty() && !told_fallback {
+            // Said once per build: which provider answered and why, from the real call.
+            told_fallback = true;
+            let model = reply.receipt["model"].as_str().unwrap_or("the backup model");
+            let text = format!("Nexus Auto did not answer, so {model} is building this ({})", reply.fallback);
+            run.steps.add("fallback", "ok", &text, "");
+        }
         let said = first_line(&reply.text);
         let (text, state) = if said.is_empty() { ("", "gone") } else { (said.as_str(), "ok") };
         run.steps.send(thinking, "think", state, text, "");
@@ -308,6 +316,7 @@ fn receipt(reply: &Reply) -> Value {
     let usage = &reply.receipt["usage"];
     json!({
         "model": reply.receipt["model"], "ms": reply.ms,
+        "provider": reply.provider, "fallback": reply.fallback,
         "usage": {
             "prompt_tokens": usage["prompt_tokens"], "completion_tokens": usage["completion_tokens"],
             "total_tokens": usage["total_tokens"], "cost": usage["cost"],
