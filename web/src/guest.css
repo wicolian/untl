@@ -472,16 +472,16 @@
   align-items: flex-start;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, #d92d20 40%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line));
   border-radius: 8px;
-  background: color-mix(in srgb, #d92d20 8%, var(--panel));
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
   color: var(--ink);
   font-size: 13px;
   line-height: 1.45;
 }
 .gv-error svg {
   margin-top: 2px;
-  color: #d92d20;
+  color: var(--danger);
 }
 :root[data-mode="dark"] .gv-error svg {
   color: #ff8a80;

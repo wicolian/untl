@@ -48,11 +48,15 @@ import { HistoryView } from "./HistoryView";
 import { LiveRecords } from "./LiveRecords";
 import { Modal } from "./Modal";
 import { MoreMenu, type MenuItem } from "./MoreMenu";
-import { SharePanel } from "./SharePanel";
+import { AccessSheet, textFields } from "./AccessSheet";
+import { ActivityFeed } from "./Activity";
+import { ClosePage } from "./ClosePage";
 import { useSkillActions } from "./skill";
 import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
+import { Contract } from "./Contract";
+import { UntilLine } from "../UntilLine";
 
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
 
@@ -151,7 +155,7 @@ export function LiveEditor({
   const serverApp = app.serverEnabled ?? hasServer(app);
   const [published] = useState(() => takePublished(app.id));
   const [share, setShare] = useState(!!published);
-  const [tab, setTab] = useState<ViewTab>(finished ? "records" : "preview");
+  const [tab, setTab] = useState<ViewTab>(finished ? "outcome" : "preview");
   const [device, setDevice] = useState<Device>("desktop");
   const [showApp, bumpApp] = useState(0);
   const [closing, confirmClose] = useState(false);
@@ -182,6 +186,8 @@ export function LiveEditor({
   const [clock, setClock] = useState(() => Date.now());
   const [busy, setBusy] = useState("");
   const [changeError, setChangeError] = useState("");
+  // The last change that failed, so the bar can run it again in one click.
+  const [failed, setFailed] = useState<{ text: string; label: string } | null>(null);
   const [limit, setLimit] = useState("");
   const [refused, setRefused] = useState<number | null>(null);
   const [done, setDone] = useState("");
@@ -339,6 +345,7 @@ export function LiveEditor({
     setChangeError("");
     setLimit("");
     setDone("");
+    setFailed(null);
     setRun({ label, request: ask, step: "sending", startedAt, controller });
     try {
       const base = await baseFile();
@@ -422,7 +429,10 @@ export function LiveEditor({
       else {
         const blocked = nexusLimit(e);
         if (blocked) setLimit(blocked.message);
-        else setChangeError((e as Error).message + " Your request is still here.");
+        else {
+          setChangeError((e as Error).message + " Your request is still here.");
+          setFailed({ text: ask, label });
+        }
       }
     } finally {
       setRun((r) => (r?.controller === controller ? null : r));
@@ -590,9 +600,10 @@ export function LiveEditor({
       ? ownerRecords.records.length
       : tables.reduce((n, t) => n + t.rows.length, 0);
   const tabs: { id: ViewTab; count?: number }[] = [
-    ...(finished ? [] : [{ id: "preview" as const }]),
+    ...(finished ? [{ id: "outcome" as const }] : [{ id: "preview" as const }]),
     ...(records !== null || finished ? [{ id: "records" as const, count: records ?? 0 }] : []),
     ...(canChange ? [{ id: "code" as const }] : []),
+    { id: "activity" as const },
     { id: "history" as const },
   ];
 
@@ -604,9 +615,8 @@ export function LiveEditor({
   const verified = app.verification
     ? ` ${app.verification.checks.length} ${app.verification.checks.length === 1 ? "view" : "views"} reviewed before launch${app.verification.checks.every((c) => c.compared) ? ", replay matched" : ""}.`
     : "";
-  const endsText = finished
-    ? `Closed ${endsLine(app.closedAt!)}.`
-    : `Ends ${endsLine(app.deadline)}.${serverApp ? " Its server action decides what is saved." : ""}${verified}`;
+  // Facts the old share panel gave beside the end date; they stay next to the link.
+  const linkFacts = (serverApp ? " Its server action decides what is saved." : "") + verified;
 
   const phoneTab = (id: ViewTab) => () => {
     if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
@@ -671,25 +681,25 @@ export function LiveEditor({
       >
         Share
       </button>
-      {share && (
-        <SharePanel
-          onClose={() => setShare(false)}
-          url={assigned ? undefined : url}
-          justPublished={!!published}
-          autoCopied={published?.copied}
-          linkNote={linkNote}
-          ends={endsText}
-          deadline={app.deadline}
-          onSaveEnds={assigned ? undefined : changeEnds}
-          embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
-          domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
-          access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
-          onCloseApp={() => {
-            setShare(false);
-            confirmClose(true);
-          }}
-        />
-      )}
+      <AccessSheet
+        app={app}
+        open={share}
+        onOpenChange={setShare}
+        url={assigned ? undefined : url}
+        justPublished={!!published}
+        autoCopied={published?.copied}
+        linkNote={linkNote + linkFacts}
+        onSaveEnds={assigned ? undefined : changeEnds}
+        embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
+        domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
+        assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+        reload={load}
+        loadFields={async () => textFields((await baseFile()).parts.tables)}
+        onCloseApp={() => {
+          setShare(false);
+          confirmClose(true);
+        }}
+      />
     </div>
   );
 
@@ -708,9 +718,26 @@ export function LiveEditor({
       {changeError && (
         <div className="ed-bar is-error" role="alert">
           <span>{changeError}</span>
-          <button className="u-link" onClick={() => setChangeError("")}>
-            Dismiss
-          </button>
+          <span className="ed-bar-actions">
+            {failed && (
+              <button
+                className="u-link"
+                disabled={!!run}
+                onClick={() => void change(failed.text, failed.label)}
+              >
+                Try again
+              </button>
+            )}
+            <button
+              className="u-link"
+              onClick={() => {
+                setChangeError("");
+                setFailed(null);
+              }}
+            >
+              Dismiss
+            </button>
+          </span>
         </div>
       )}
       {error && (
@@ -781,7 +808,18 @@ export function LiveEditor({
   );
 
   let stage: ReactNode;
-  if (tab === "records")
+  if (tab === "outcome")
+    stage = (
+      <ClosePage
+        app={app}
+        tables={tables}
+        again={again}
+        reuse={reuse}
+        onRecords={() => setTab("records")}
+      />
+    );
+  else if (tab === "activity") stage = <ActivityFeed app={app} versions={versions} />;
+  else if (tab === "records")
     stage = (
       <LiveRecords
         app={app}
@@ -923,7 +961,28 @@ export function LiveEditor({
         onTitle={canChange ? setTitle : undefined}
         onTitleDone={() => void rename()}
         titleReadOnly={!canChange}
-        state={finished ? "Closed" : "Live, " + endsIn(app.deadline, clock)}
+        state={finished ? "Closed" : "Live"}
+        until={
+          <UntilLine
+            size="row"
+            createdAt={app.createdAt}
+            deadline={app.deadline}
+            closedAt={app.closedAt}
+            now={clock}
+          />
+        }
+        contract={
+          <Contract
+            app={app}
+            version={liveVersion?.n}
+            versions={versions.length}
+            onAccess={finished ? undefined : () => setShare(true)}
+            onHistory={() => {
+              if (tab === "code" && !codeGuard.leave()) return;
+              setTab("history");
+            }}
+          />
+        }
         tone={finished ? "closed" : "live"}
         initialPane="app"
         tabs={tabs}
@@ -1035,7 +1094,7 @@ export function LiveEditor({
                 try {
                   const closed = await api<AppRun>(path + "/close", {});
                   setApp(closed);
-                  setTab("records");
+                  setTab("outcome");
                   await refresh?.();
                 } catch (e) {
                   fail((e as Error).message);

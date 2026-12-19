@@ -3,6 +3,9 @@ import { ArrowRight, ArrowUpRight, Moon, Sun } from "lucide-react";
 import { api } from "./api";
 import type { State } from "./types";
 import { track } from "./analytics";
+import { jobs, rememberJob, type JobKey } from "./jobs";
+import { optional } from "./optional";
+import "./jobstep.css";
 
 export const isDemo = location.hostname === "demo.untl.fyi";
 
@@ -101,6 +104,8 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
   );
   const [busy, working] = useState(false),
     [error, fail] = useState("");
+  // A new workspace answers one question before Home: the job it came for.
+  const [fresh, setFresh] = useState<State | null>(null);
   return (
     <main className="account">
       <section className="access">
@@ -108,6 +113,18 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
           <Brand />
           <Theme />
         </header>
+        {fresh ? (
+          <JobStep
+            onDone={(job) => {
+              if (job) {
+                rememberJob(job);
+                track("workspace_job", { job });
+                void optional("/api/workspace/job", { job });
+              }
+              onReady(fresh);
+            }}
+          />
+        ) : (
         <form
           aria-busy={busy}
           onSubmit={async (e) => {
@@ -125,7 +142,10 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
               );
               if (!isDemo) localStorage.setItem("untl-returning", "yes");
               else track("demo_started");
-              onReady(s);
+              if (!isDemo && !signing) {
+                working(false);
+                setFresh(s);
+              } else onReady(s);
             } catch (e) {
               fail((e as Error).message);
               working(false);
@@ -227,6 +247,7 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
             </div>
           )}
         </form>
+        )}
         <footer>
           {location.hostname === "app.untl.fyi" ? (
             <a href="https://demo.untl.fyi/">
@@ -260,5 +281,49 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
         </section>
       </aside>
     </main>
+  );
+}
+
+// Sign-up, second step: "What will you build first?". It sets the template
+// chips on Home and the sources suggested first. One click, then Home.
+function JobStep({ onDone }: { onDone: (job: JobKey | null) => void }) {
+  const [picked, pick] = useState<JobKey | null>(null);
+  return (
+    <form
+      className="job-step"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onDone(picked);
+      }}
+    >
+      <h1>What will you build first?</h1>
+      <p>Home starts with apps for this job. You can build anything later.</p>
+      <div className="job-options" role="radiogroup" aria-label="First job">
+        {jobs.map((j) => (
+          <label key={j.key} className={"job-option" + (picked === j.key ? " is-on" : "")}>
+            <input
+              type="radio"
+              name="job"
+              value={j.key}
+              checked={picked === j.key}
+              onChange={() => pick(j.key)}
+            />
+            <span>
+              <strong>{j.label}</strong>
+              <small>{j.detail}</small>
+            </span>
+          </label>
+        ))}
+      </div>
+      <button className="u-primary" disabled={!picked}>
+        <span>Open my workspace</span>
+        <ArrowRight size={17} aria-hidden />
+      </button>
+      <div className="switch">
+        <button type="button" className="u-link" onClick={() => onDone(null)}>
+          Skip for now
+        </button>
+      </div>
+    </form>
   );
 }

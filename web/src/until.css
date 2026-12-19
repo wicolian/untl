@@ -1,0 +1,126 @@
+/* The Until line. Hairline track in graphite, the elapsed part in ink,
+   a now tick, and an amber end mark. */
+.until {
+  --until-c: var(--until-line);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.until-row {
+  width: 100%;
+}
+.until-wide {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+.until-inline .until-track {
+  width: 72px;
+}
+.until-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 64px;
+  height: 9px;
+}
+/* The rail. */
+.until-track::before {
+  content: "";
+  position: absolute;
+  inset: 4px 0 auto;
+  height: 1px;
+  background: var(--line-strong);
+}
+.is-open-end .until-track::before {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--line-strong) 0 3px,
+    transparent 3px 6px
+  );
+}
+.until-start {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 1px;
+  height: 5px;
+  background: var(--graphite);
+}
+.until-done {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  height: 1px;
+  background: var(--ink);
+}
+.until-now {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 9px;
+  margin-left: -0.5px;
+  background: var(--ink);
+}
+.until-end {
+  position: absolute;
+  right: -3px;
+  top: 1px;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  border: 1px solid var(--until-c);
+  background: var(--panel);
+}
+.until-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+  color: var(--until);
+  font-weight: 500;
+}
+.until-rel {
+  color: var(--quiet);
+  font-weight: 400;
+}
+.until-wide .until-label {
+  justify-content: space-between;
+}
+/* Ends within three days: the end mark fills. */
+.until.is-soon .until-end {
+  background: var(--until-c);
+}
+/* Ends today: the only red on the line. */
+.until.is-today {
+  --until-c: var(--danger);
+}
+.until.is-today .until-label {
+  color: var(--danger);
+}
+.until.is-today .until-end {
+  background: var(--danger);
+}
+/* Ended: the whole line is ink, the end mark is solid graphite. */
+.until.is-ended .until-done {
+  background: var(--graphite);
+}
+.until.is-ended .until-now {
+  display: none;
+}
+.until.is-ended .until-end {
+  border-color: var(--graphite);
+  background: var(--graphite);
+}
+.until.is-ended .until-label {
+  color: var(--quiet);
+}
+
+/* In a ledger row the relative time moves to the tooltip, so the line keeps its width. */
+.until-row .until-rel {
+  display: none;
+}

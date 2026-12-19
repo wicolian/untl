@@ -6,7 +6,9 @@ import {
   type RefObject,
 } from "react";
 import {
+  Activity,
   ArrowLeft,
+  Flag,
   Code2,
   ExternalLink,
   Eye,
@@ -15,21 +17,33 @@ import {
   Monitor,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Rows3,
   Smartphone,
 } from "lucide-react";
 import "./editor.css";
+import "./contract.css";
 
-export type ViewTab = "preview" | "records" | "code" | "history";
+export type ViewTab = "preview" | "records" | "code" | "history" | "activity" | "outcome";
 export type Device = "desktop" | "phone";
 export type StateTone = "draft" | "live" | "closed" | "busy";
 
-const tabIcons = { preview: Eye, records: Rows3, code: Code2, history: History };
+const tabIcons = {
+  preview: Eye,
+  records: Rows3,
+  code: Code2,
+  history: History,
+  activity: Activity,
+  outcome: Flag,
+};
 const tabNames = {
   preview: "Preview",
   records: "Records",
   code: "Code",
   history: "History",
+  activity: "Activity",
+  outcome: "Outcome",
 };
 
 // The full-window editor used for a new draft and for a running app: one top
@@ -59,6 +73,8 @@ export function EditorShell({
   banner,
   showApp,
   initialPane = "chat",
+  contract,
+  until,
   children,
 }: {
   label: string;
@@ -85,9 +101,16 @@ export function EditorShell({
   // Changes each time the app should come to the front on a phone.
   showApp?: number;
   initialPane?: "chat" | "app";
+  // The Contract panel on the right: what the app may do, in plain words.
+  contract?: ReactNode;
+  // The Until line beside the state, for an app that has an end.
+  until?: ReactNode;
   children: ReactNode;
 }) {
   const [chatOpen, setChatOpen] = useState(true);
+  const [contractOpen, setContractOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 1180,
+  );
   const [pane, setPane] = useState<"chat" | "app">(initialPane);
   const first = useRef(true);
   useEffect(() => {
@@ -144,6 +167,7 @@ export function EditorShell({
             }}
           />
           <span className={"ed-state is-" + tone}>{state}</span>
+          {until && <span className="ed-until">{until}</span>}
         </div>
         <div className="ed-mid">
           <button
@@ -223,11 +247,29 @@ export function EditorShell({
           )}
         </div>
         <div className="ed-right">
+          {contract && (
+            <button
+              type="button"
+              className="ed-icon ed-contract-toggle"
+              aria-pressed={contractOpen}
+              aria-label={contractOpen ? "Hide the contract" : "Show the contract"}
+              title={contractOpen ? "Hide the contract" : "Show the contract"}
+              onClick={() => setContractOpen((v) => !v)}
+            >
+              {contractOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
+            </button>
+          )}
           {more}
           {primary}
         </div>
       </header>
-      <div className="ed-body">
+      <div
+        className={
+          "ed-body" +
+          (contract ? " has-contract" : "") +
+          (contract && !contractOpen ? " is-contract-hidden" : "")
+        }
+      >
         <aside className="ed-chat" aria-label="Chat">
           {chat}
         </aside>
@@ -241,6 +283,11 @@ export function EditorShell({
             {children}
           </div>
         </div>
+        {contract && (
+          <aside className="ed-contract" aria-label="Contract">
+            {contract}
+          </aside>
+        )}
       </div>
       <nav className="ed-panes" aria-label="Show">
         <button

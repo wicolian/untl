@@ -34,6 +34,8 @@ import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
 import type { Run, State } from "./types";
 import Members from "./Members";
+import { AppLedger, EmptyLedger } from "./AppLedger";
+import { jobChips, jobs, useWorkspaceJob } from "./jobs";
 
 export const starterPrompts: {
   label: string;
@@ -219,6 +221,12 @@ export type HomeProps = {
   onAllTemplates: () => void;
   onOpenTemplate: (key: string) => void;
   onExample: (prompt: string) => void;
+  // The ledger: every app with its Until line. Without it Home shows the
+  // short recent list.
+  apps?: AppSummary[];
+  // Map objects the prompt can @-mention; picking one attaches it as data.
+  mentions?: { id: string; name: string; detail: string }[];
+  onMention?: (id: string) => void;
 };
 
 export function Home({
@@ -239,8 +247,47 @@ export function Home({
   onAllTemplates,
   onOpenTemplate,
   onExample,
+  apps,
+  mentions = [],
+  onMention,
 }: HomeProps) {
   const input = useRef<HTMLTextAreaElement>(null);
+  const job = useWorkspaceJob();
+  const chips =
+    job && job !== "other"
+      ? jobChips[job].map((c) => ({ label: c.label, prompt: c.prompt, icon: Sparkles }))
+      : starterPrompts;
+  const jobLabel = jobs.find((j) => j.key === job)?.label;
+  const [mention, setMention] = useState<{ query: string; at: number } | null>(null);
+  const [active, setActive] = useState(0);
+  const matches = mention
+    ? mentions
+        .filter((m) => m.name.toLowerCase().includes(mention.query.toLowerCase()))
+        .slice(0, 6)
+    : [];
+  function readMention(el: HTMLTextAreaElement) {
+    const before = el.value.slice(0, el.selectionStart ?? el.value.length);
+    const m = /(^|\s)@([^\s@]{0,40})$/.exec(before);
+    if (m && mentions.length) {
+      setMention({ query: m[2], at: before.length - m[2].length - 1 });
+      setActive(0);
+    } else setMention(null);
+  }
+  function pickMention(item: { id: string; name: string }) {
+    if (!mention) return;
+    const el = input.current;
+    const end = el?.selectionStart ?? prompt.length;
+    const next = prompt.slice(0, mention.at) + "@" + item.name + " " + prompt.slice(end);
+    write(next);
+    onPromptChange();
+    onMention?.(item.id);
+    setMention(null);
+    const caret = mention.at + item.name.length + 2;
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(caret, caret);
+    });
+  }
   const cards = homeTemplateKeys
     .map(templateByKey)
     .filter((t): t is TemplateMeta => !!t);
@@ -264,10 +311,39 @@ export function Home({
           onChange={(e) => {
             write(e.target.value);
             onPromptChange();
+            readMention(e.target);
           }}
+          onBlur={() => setTimeout(() => setMention(null), 120)}
           disabled={!!busy}
-          placeholder="Build a launch countdown with a checklist for the team…"
+          placeholder={
+            mentions.length
+              ? "Build a usage dashboard for @Accounts, ending when the deal closes…"
+              : "Build a launch countdown with a checklist for the team…"
+          }
+          role="combobox"
+          aria-expanded={matches.length > 0}
+          aria-controls="mention-list"
+          aria-autocomplete="list"
+          aria-activedescendant={matches.length ? "mention-" + active : undefined}
           onKeyDown={(e) => {
+            if (matches.length) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const step = e.key === "ArrowDown" ? 1 : -1;
+                setActive((i) => (i + step + matches.length) % matches.length);
+                return;
+              }
+              if (e.key === "Enter" || e.key === "Tab") {
+                e.preventDefault();
+                pickMention(matches[active]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMention(null);
+                return;
+              }
+            }
             // Enter sends, Shift+Enter adds a line, as in the editor chat.
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -275,6 +351,28 @@ export function Home({
             }
           }}
         />
+        {matches.length > 0 && (
+          <ul className="mention-list" id="mention-list" role="listbox" aria-label="Map objects">
+            {matches.map((m, i) => (
+              <li
+                key={m.id}
+                id={"mention-" + i}
+                role="option"
+                aria-selected={i === active}
+                className={i === active ? "is-active" : ""}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pickMention(m);
+                }}
+                onMouseEnter={() => setActive(i)}
+              >
+                <Database size={14} strokeWidth={1.5} />
+                <strong>{m.name}</strong>
+                <small>{m.detail}</small>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="tools">
           {tools}
           <button
@@ -292,8 +390,17 @@ export function Home({
         </div>
       </div>
       {below}
-      <div className="home-examples" aria-label="Example requests">
-        {starterPrompts.map((p) => (
+      {mentions.length > 0 && (
+        <p className="composehint">
+          Type @ to use an object from your map.
+        </p>
+      )}
+      <div
+        className="home-examples"
+        aria-label={jobLabel ? "Apps for a " + jobLabel : "Example requests"}
+      >
+        {jobLabel && <span className="home-job">{jobLabel}</span>}
+        {chips.map((p) => (
           <button
             key={p.label}
             type="button"
@@ -313,7 +420,13 @@ export function Home({
         onOpen={onOpenDraft}
         onRefresh={onRefresh}
       />
-      {recent.length > 0 && (
+      {apps &&
+        (apps.length ? (
+          <AppLedger apps={apps} onOpen={onOpen} onAll={onAllApps} limit={6} onChanged={() => void onRefresh()} />
+        ) : (
+          <EmptyLedger first={recent.length === 0} />
+        ))}
+      {!apps && recent.length > 0 && (
         <section className="home-section">
           <div className="u-row">
             <h2>Your apps</h2>
@@ -710,7 +823,17 @@ export function AppsPage({
           />
         </label>
       )}
-      <CustomList runs={runs} apps={apps} query={query} open={onOpen} />
+      {apps.length > 0 && (
+        <AppLedger
+          apps={apps.filter((a) =>
+            a.title.toLowerCase().includes(query.trim().toLowerCase()),
+          )}
+          onOpen={onOpen}
+        />
+      )}
+      {runs.length > 0 && (
+        <CustomList runs={runs} apps={[]} query={query} open={onOpen} />
+      )}
       {tools && (
         <details className="apps-more">
           <summary>More</summary>

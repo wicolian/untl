@@ -35,6 +35,8 @@ import MapLink from "./MapLink";
 import "./map.css";
 import { track } from "./analytics";
 import { suggestApps, type Suggestion } from "./suggest";
+import { MapList, MapListLoading } from "./MapList";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 type FieldType = "text" | "number" | "yesno" | "date" | "ref" | "field";
 type MapField = {
@@ -492,7 +494,12 @@ export default function BusinessMap({
   if (!data)
     return (
       <section className="bm" aria-busy="true">
-        <p className="bm-quiet">Opening the business map…</p>
+        <header className="bm-head is-list">
+          <div>
+            <h1>Business map</h1>
+          </div>
+        </header>
+        <MapListLoading />
       </section>
     );
   if (data.objects.length === 0 && data.apps.length === 0)
@@ -608,9 +615,26 @@ function Workspace({
 }) {
   const dark = useDark();
   const shared = data.objects.filter((o) => o.kind === "object").length;
+  // The map opens as a list; the node graph is one click away and remembered.
+  const [view, setView] = useState<"list" | "graph">(() => {
+    try {
+      return localStorage.getItem("untl-map-view") === "graph" ? "graph" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const pickView = (v: string) => {
+    if (v !== "list" && v !== "graph") return;
+    setView(v);
+    try {
+      localStorage.setItem("untl-map-view", v);
+    } catch {
+      // The choice lasts for this visit only.
+    }
+  };
   return (
     <section className="bm">
-      <header className="bm-head">
+      <header className={"bm-head" + (view === "list" ? " is-list" : "")}>
         <div>
           <h1>Business map</h1>
           <p>
@@ -631,8 +655,34 @@ function Workspace({
             onChanged={onChanged}
           />
         </div>
-        <MapLegend />
+        <div className="bm-view">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={view}
+            onValueChange={pickView}
+            aria-label="Show the map as"
+          >
+            <ToggleGroupItem value="list">
+              <List size={15} /> List
+            </ToggleGroupItem>
+            <ToggleGroupItem value="graph">
+              <Network size={15} /> Graph
+            </ToggleGroupItem>
+          </ToggleGroup>
+          {view === "graph" && <MapLegend />}
+        </div>
       </header>
+      {view === "list" ? (
+        <MapList
+          data={data}
+          onPick={onPick}
+          onOpenApp={onOpenApp}
+          suggested={onOpenDraft && <Suggested data={data} onOpenDraft={onOpenDraft} limit={3} />}
+        />
+      ) : (
+        <>
       {onOpenDraft && (
         <Suggested data={data} onOpenDraft={onOpenDraft} />
       )}
@@ -651,6 +701,8 @@ function Workspace({
         can see or change it. Use Link on a connected list to point it to
         another list. Drag the canvas to move, scroll to zoom.
       </p>
+        </>
+      )}
     </section>
   );
 }
@@ -660,11 +712,16 @@ function Workspace({
 function Suggested({
   data,
   onOpenDraft,
+  limit,
 }: {
   data: BusinessMapData;
   onOpenDraft: (projectId: string) => void;
+  limit?: number;
 }) {
-  const list = useMemo(() => suggestApps(data.objects), [data.objects]);
+  const list = useMemo(
+    () => suggestApps(data.objects).slice(0, limit ?? Infinity),
+    [data.objects, limit],
+  );
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   if (list.length === 0) return null;

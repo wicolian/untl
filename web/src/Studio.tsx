@@ -127,6 +127,9 @@ import salesServer from "./starters/product-preview-server.js?raw";
 import "./studio.css";
 import { Modal } from "./editor/Modal";
 import { EditorShell, type Device, type ViewTab } from "./editor/EditorShell";
+import { UntilLine } from "./UntilLine";
+import { DraftContract } from "./editor/Contract";
+import "./guestpage.css";
 import { Composer, Conversation, type Turn } from "./editor/Conversation";
 import { MoreMenu, type MenuItem } from "./editor/MoreMenu";
 import { PublishPanel } from "./editor/PublishPanel";
@@ -2371,6 +2374,42 @@ export function Studio({
       titleReadOnly={!draft || viewingOlder}
       state={draft ? "Draft" : "Building"}
       tone={draft ? "draft" : "busy"}
+      contract={
+        <DraftContract
+          reads={selection
+            .filter((x) => x.fields.length)
+            .map((x) => ({
+              name: context.datasets.find((d) => d.id === x.id)?.name ?? "A source",
+              fields: x.fields,
+            }))}
+          {...(() => {
+            try {
+              const parts = draft?.file ? parseAppFile(draft.file) : null;
+              return {
+                tables: Object.keys(parts?.tables ?? {}),
+                functions: Object.entries(parts?.functions ?? {}).map(([name, f]) => ({
+                  name,
+                  writes: ((f as { writes?: unknown })?.writes as string[] | undefined) ?? [],
+                  ownerOnly: (f as { owner?: unknown; ownerOnly?: unknown })?.ownerOnly === true,
+                })),
+                writeActions: (parts?.actions ?? []).map((a) =>
+                  typeof a === "string" ? a : String((a as { label?: string; tool?: string })?.label ?? (a as { tool?: string })?.tool ?? ""),
+                ),
+              };
+            } catch {
+              return { tables: [], functions: [], writeActions: [] };
+            }
+          })()}
+          server={!!draft?.server?.trim()}
+          steps={(draft?.steps ?? []).map((x) => ({ name: x.name, label: x.label }))}
+          aiLimit={chosenAiLimit}
+          ends={(() => {
+            const t = parseLocalInput(deadline);
+            return Number.isFinite(t) ? t : null;
+          })()}
+          version={draftVersions.length}
+        />
+      }
       tabs={[{ id: "preview" }, { id: "code" }, { id: "history" }]}
       tab={tab}
       onTab={(t) => {
@@ -2910,6 +2949,24 @@ export function Studio({
       )}
       {!editorOpen ? (
         <Home
+          apps={context.apps}
+          mentions={context.datasets.map((d) => ({
+            id: d.id,
+            name: d.name,
+            detail: plural(d.rows.length, "row") + ", " + plural(d.fields.length, "field"),
+          }))}
+          onMention={(id) => {
+            if (selection.some((s) => s.id === id)) return;
+            const source = context.datasets.find((d) => d.id === id);
+            if (!source) return;
+            const next = [...selection, { id, fields: source.fields }];
+            try {
+              acceptSnapshot(preview(context, next), next);
+              select(next);
+            } catch (e) {
+              fail(e instanceof Error ? e.message : "Could not attach this data.");
+            }
+          }}
           prompt={prompt}
           write={write}
           busy={busy}
@@ -3601,15 +3658,30 @@ export function CustomApp({
   };
   if (expired)
     return (
-      <section className="zero">
-        <Clock3 />
-        <h2>{participant ? "Your access has ended" : "This app has closed"}</h2>
-        <p>
-          {participant
-            ? "Contact the organizer if you still need access. Saved results stay with them."
-            : "The organizer kept the results. This link is no longer active."}
-        </p>
-      </section>
+      <main className="guest-ended">
+        <section>
+          {pageBrand() ? (
+            <BrandMark brand={pageBrand()!} size={28} />
+          ) : (
+            <img src="/mark.svg" width="28" height="28" alt="Untl" />
+          )}
+          <span className="until until-wide is-ended" aria-hidden="true">
+            <span className="until-track">
+              <span className="until-start" />
+              <span className="until-done" style={{ width: "100%" }} />
+              <span className="until-end" />
+            </span>
+          </span>
+          <h1>{participant ? "Your access has ended" : "This app has ended"}</h1>
+          <p>
+            {participant
+              ? "Ask the person who invited you if you still need it. What you saved stays with them."
+              : "It was open for a set time, and that time is over. What people saved stays with the team that sent it."}
+          </p>
+          <p className="guest-ended-next">Need it again? Ask the person who sent you the link.</p>
+          <PoweredBy brand={pageBrand()} />
+        </section>
+      </main>
     );
   if (!app)
     return (
@@ -3804,13 +3876,15 @@ export function CustomApp({
           {app.title}
         </h1>
       </div>
-      <div className="studio-line">
-        <span>
-          <Clock3 size={13} />
-          {finished
-            ? "Closed " + date(app.closedAt!)
-            : "Access ends " + date(app.deadline)}
-        </span>
+      <div className={"studio-line" + (guest ? " is-guest" : "")}>
+        {!guest && (
+          <span>
+            <Clock3 size={13} />
+            {finished
+              ? "Closed " + date(app.closedAt!)
+              : "Access ends " + date(app.deadline)}
+          </span>
+        )}
         <span role="status">
           {newer && !finished
             ? "New version ready"
@@ -3871,7 +3945,17 @@ export function CustomApp({
             voice={app.voice === true}
           />
         )}
-      {guest && <PoweredBy brand={pageBrand()} />}
+      {guest && (
+        <footer className="guest-foot">
+          <UntilLine
+            size="inline"
+            createdAt={app.createdAt}
+            deadline={app.deadline}
+            closedAt={app.closedAt}
+          />
+          <PoweredBy brand={pageBrand()} />
+        </footer>
+      )}
       {voiceListen.sheet}
     </section>
   );
