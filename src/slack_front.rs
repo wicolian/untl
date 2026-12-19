@@ -1117,7 +1117,12 @@ async fn set_alerts(
     Json(input): Json<AlertInput>,
 ) -> Outcome<Json<Value>> {
     db.transact(move |conn, now| {
-        let workspace = crate::api::owner(conn, &h)?;
+        // The role guard already limits this POST to owners; check here too.
+        let access = crate::members::access(conn, &h)?;
+        if access.role != crate::members::Role::Owner {
+            return Err(Error::forbidden("Only a workspace owner can set alert channels."));
+        }
+        let workspace = access.workspace;
         let title: String = conn
             .query_row(
                 "SELECT title FROM custom_apps WHERE id=?1 AND owner=?2",
