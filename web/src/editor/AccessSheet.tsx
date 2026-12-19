@@ -559,6 +559,11 @@ function RowRule({ app, loadFields }: { app: AppRun; loadFields?: () => Promise<
           <p className={"as-sentence" + (reply.rule?.kind === "all" || linkAll ? " is-all" : "")}>
             {reply.sentence || ruleSentence(reply.rule)}
           </p>
+          {reply.rule?.kind === "match" && whoFrom(app) === "link" && (
+            <p className="as-note as-hold as-warn">
+              People opening the plain link see no rows; ask them to sign in.
+            </p>
+          )}
           {reply.check?.blocked && reply.check.message && (
             <p className="as-note as-hold">{reply.check.message}</p>
           )}
