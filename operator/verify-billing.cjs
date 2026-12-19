@@ -432,3 +432,16 @@ test("checkout uses the seeded Stripe price and the portal needs a paid customer
   });
   assert.equal(state.body.stripeMode, "test");
 });
+
+test("a background build spends five call units of the ceiling but one AI build", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  await store.putBilling("account:b5", { plan: "team", spendLimitCents: 9 });
+  assert.equal(await billing.reserve({ scope: "account:b5", store, env, now, build: true }), null);
+  const usage = await store.getUsage("account:b5", billing.monthKey(now));
+  assert.deepEqual(usage, { calls: 1, spendCents: 5 });
+  // 5 of 9 cents spent: a second build would pass the ceiling, a quick call still fits.
+  assert.equal(await billing.reserve({ scope: "account:b5", store, env, now, build: true }), "billing_spend");
+  assert.equal(await billing.reserve({ scope: "account:b5", store, env, now }), null);
+});

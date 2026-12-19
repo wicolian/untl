@@ -27,7 +27,7 @@ const PLANS = [
     product: "untl_scale",
     name: "Untl Scale",
     description: "Per workspace per month. 2,000 AI builds, self-host license, SSO coming.",
-    cents: 14900,
+    cents: 19900,
   },
 ];
 

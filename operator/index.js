@@ -465,18 +465,27 @@ const billingStore = {
         },
       });
     }
+    for (let attempt = 0; ; attempt++) {
     try {
       await db.send(new TransactWriteItemsCommand({ TransactItems: items }));
       return "ok";
     } catch (e) {
       if (e.name !== "TransactionCanceledException") throw e;
       const reasons = (e.CancellationReasons || []).map((r) => r?.Code);
-      if (!reasons.includes("ConditionalCheckFailed")) throw e;
+      // Many workspaces share the day row; retry a conflict a few times.
+      if (!reasons.includes("ConditionalCheckFailed")) {
+        if (attempt < 3 && reasons.includes("TransactionConflict")) {
+          await new Promise((r) => setTimeout(r, 25 * (attempt + 1) + Math.random() * 25));
+          continue;
+        }
+        throw e;
+      }
       if (reasons[0] !== "ConditionalCheckFailed" && reasons[1] === "ConditionalCheckFailed")
         return "day";
       const usage = await get(id);
       const spend = Number(usage?.spendCents?.N || 0) + callCostCents;
       return spend > spendLimitCents ? "spend" : "plan";
+    }
     }
   },
 };
@@ -1461,7 +1470,11 @@ async function route(event) {
       // Check the workspace plan before touching shared daily counters, so an
       // over-quota workspace cannot exhaust the ceiling for other workspaces.
       if (!demo && billing.enabled()) {
-        blocked = await billing.reserve({ scope, store: billingStore });
+        blocked = await billing.reserve({
+          scope,
+          store: billingStore,
+          build: route === "/api/builds",
+        });
       }
       if (!blocked) blocked = await reserveNexus(scope, demo, expires);
     } catch (e) {

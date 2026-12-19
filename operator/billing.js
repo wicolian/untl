@@ -25,7 +25,7 @@ const PLANS = Object.freeze({
     name: "Team",
     priceCents: 2900,
     monthlyCalls: 500,
-    spendLimitCents: 2900,
+    spendLimitCents: 1000,
     trialDays: 0,
     features: Object.freeze([
       "500 AI builds a month per workspace",
@@ -35,9 +35,9 @@ const PLANS = Object.freeze({
   }),
   scale: Object.freeze({
     name: "Scale",
-    priceCents: 14900,
+    priceCents: 19900,
     monthlyCalls: 2000,
-    spendLimitCents: 14900,
+    spendLimitCents: 4000,
     trialDays: 0,
     features: Object.freeze([
       "2,000 AI builds a month per workspace",
@@ -47,6 +47,9 @@ const PLANS = Object.freeze({
   }),
 });
 const CALL_COST_CENTS = 1;
+// A background build runs several model calls (plan, pages, fixes), so it
+// spends this many call units of the ceiling while it counts as one AI build.
+const BUILD_UNITS = 5;
 const MAX_SPEND_LIMIT_CENTS = 1_000_000;
 // Account-wide ceiling: host-paid AI spend across every workspace in one UTC
 // day. It protects the operator's model bill from a burst of paid workspaces.
@@ -67,6 +70,11 @@ function monthKey(ms = Date.now()) {
 function costPerCall(env = process.env) {
   const value = Number(env.UNTL_BILLING_CALL_CENTS ?? CALL_COST_CENTS);
   return Number.isInteger(value) && value >= 0 && value <= 1000 ? value : CALL_COST_CENTS;
+}
+
+function buildUnits(env = process.env) {
+  const value = Number(env.UNTL_BILLING_BUILD_UNITS ?? BUILD_UNITS);
+  return Number.isInteger(value) && value >= 1 && value <= 100 ? value : BUILD_UNITS;
 }
 
 function dailySpendLimit(env = process.env) {
@@ -337,14 +345,14 @@ async function route({ method, route, body, scope, store, env = process.env, fet
 // workspace's monthly spend ceiling and the account-wide daily spend ceiling,
 // all in one atomic store write. Returns null when allowed, or the limit that
 // stopped it. Called before every host-paid model call.
-async function reserve({ scope, store, env = process.env, now = Date.now() }) {
+async function reserve({ scope, store, env = process.env, now = Date.now(), build = false }) {
   const month = monthKey(now);
   const billing = await store.getBilling(scope);
   const ends = pilotEndsAt(billing);
   if (ends !== undefined && now >= ends) return "billing_pilot";
   const limits = limitsFor(billing, env);
   const outcome = await store.addUsage(scope, month, {
-    callCostCents: limits.callCostCents,
+    callCostCents: limits.callCostCents * (build ? buildUnits(env) : 1),
     callLimit: limits.monthlyCalls,
     spendLimitCents: limits.spendLimitCents,
     day: dayKey(now),
@@ -447,6 +455,7 @@ module.exports = {
   dayKey,
   dailyId,
   dailySpendLimit,
+  buildUnits,
   pilotEndsAt,
   priceIdFor,
   verifySignature,
