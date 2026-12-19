@@ -79,7 +79,7 @@ type ObjectData = {
   /** The app that keeps this table, or "" for a shared map object. */
   app: string;
   /** Set on a map object: one set of records the listed apps share. */
-  shared?: { apps: number };
+  shared?: { apps: number; waiting: number };
   /** Other places with a table or list of the same name: separate records. */
   also: string[];
   rows: Row[];
@@ -192,6 +192,11 @@ function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
         ))}
       </ul>
       {data.more > 0 && <div className="mg-more">+ {plural(data.more, "field")}</div>}
+      {data.shared && data.shared.waiting > 0 && (
+        <div className="mg-more mg-waiting">
+          {plural(data.shared.waiting, "app")} waiting for access
+        </div>
+      )}
       {data.also.length > 0 && (
         <div className="mg-more mg-also" title="A separate table or list with the same name. Not the same records.">
           Same name in {data.also.join(", ")}
@@ -335,7 +340,14 @@ function layout(data: BusinessMapData) {
       name: named.name,
       members,
       app: appOf.get(named.app ?? "")?.title ?? "",
-      shared: named.kind === "object" ? { apps: usersOf(named).length } : undefined,
+      shared:
+        named.kind === "object"
+          ? {
+              apps: usersOf(named).length,
+              waiting: (named.usedBy ?? []).filter((u) => u.open && u.granted === false && u.mode === "none")
+                .length,
+            }
+          : undefined,
       also: [
         ...new Set(
           data.objects

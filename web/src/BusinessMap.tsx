@@ -60,8 +60,13 @@ export type MapUse = {
   /** The map's app id (its project, or the app when it has none). */
   app: string;
   table: string;
+  /** What the app really has now: its file's ask, lowered by the owner. */
   mode: "none" | "read" | "write";
+  /** What the app file asks for. */
+  asked?: "none" | "read" | "write";
   open: boolean;
+  /** False until the owner first sets a level for this app and object. */
+  granted?: boolean;
 };
 type MapTool = {
   name: string;
@@ -88,7 +93,7 @@ type MapApp = {
   actions: MapTool[];
   reads: { list: string; name: string; fields: string[] }[];
   /** Tables of this app that use a shared map object instead of own records. */
-  uses?: { object: string; table: string; access: "read" | "write" }[];
+  uses?: { object: string; table: string; access: "none" | "read" | "write"; asked?: "read" | "write" }[];
 };
 type MapLink = {
   /** Set on links between two lists: the edge id the owner can remove. */
@@ -1057,6 +1062,11 @@ function ObjectPage({
   );
 }
 
+/** An open app whose binding the owner has not granted yet. */
+const waiting = (u: MapUse) => u.open && u.granted === false && u.mode === "none";
+/** The file's ask is a ceiling: an app that asks to read never writes. */
+const allowed = (u: MapUse, mode: MapUse["mode"]) => !(mode === "write" && u.asked === "read");
+
 const MODES: { mode: MapUse["mode"]; label: string }[] = [
   { mode: "none", label: "No access" },
   { mode: "read", label: "Read" },
@@ -1203,7 +1213,7 @@ function SharedObjectPage({
   const rules: { who: string; icon: "eye" | "pen" | "lock"; rule: string }[] = [
     { who: "Owner", icon: "pen", rule: "Can view and change every record." },
     ...uses.map((u) => ({
-      who: u.open ? `${title(u)} link guests` : title(u),
+      who: u.open ? `${title(u)} guests` : title(u),
       icon: (!u.open
         ? "lock"
         : u.mode === "write"
@@ -1216,7 +1226,9 @@ function SharedObjectPage({
         | "lock",
       rule: !u.open
         ? "The app is closed. Its link reads nothing."
-        : u.mode === "write"
+        : waiting(u)
+          ? "Waiting for you to grant access. They see nothing until then."
+          : u.mode === "write"
           ? "Can view and change records, only the fields this app declares."
           : u.mode === "read"
             ? "Can view records, only the fields this app declares. Cannot change them."
@@ -1361,24 +1373,51 @@ function SharedObjectPage({
                           {u.open ? "" : ". Closed, the records stay"}
                         </small>
                       </span>
-                      <div
-                        className="bm-seg"
-                        role="radiogroup"
-                        aria-label={`What ${title(u)} may do`}
-                      >
-                        {MODES.map((m) => (
-                          <button
-                            key={m.mode}
-                            role="radio"
-                            aria-checked={u.mode === m.mode}
-                            className={u.mode === m.mode ? "on" : ""}
-                            disabled={saving === key}
-                            onClick={() => change(u, m.mode)}
-                          >
-                            {m.label}
-                          </button>
-                        ))}
-                      </div>
+                      {waiting(u) ? (
+                        <div className="bm-grant">
+                          <span className="bm-grant-ask">Grant access</span>
+                          <div className="bm-grant-actions">
+                            {MODES.filter((m) => m.mode !== "none" && allowed(u, m.mode)).map((m) => (
+                              <button
+                                key={m.mode}
+                                className="bm-grant-btn"
+                                disabled={saving === key}
+                                onClick={() => change(u, m.mode)}
+                              >
+                                {m.label}
+                              </button>
+                            ))}
+                          </div>
+                          <small>
+                            Anyone with {title(u)}'s link will see these
+                            records, only the fields it declares.
+                          </small>
+                        </div>
+                      ) : (
+                        <div
+                          className="bm-seg"
+                          role="radiogroup"
+                          aria-label={`What ${title(u)} may do`}
+                        >
+                          {MODES.map((m) => (
+                            <button
+                              key={m.mode}
+                              role="radio"
+                              aria-checked={u.mode === m.mode}
+                              className={u.mode === m.mode ? "on" : ""}
+                              disabled={saving === key || !allowed(u, m.mode)}
+                              title={
+                                allowed(u, m.mode)
+                                  ? undefined
+                                  : "The app file asks only to read."
+                              }
+                              onClick={() => change(u, m.mode)}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </li>
                   );
                 })}

@@ -1318,8 +1318,61 @@ button.bm-chipnode:hover {
   outline-offset: 1px;
 }
 .bm-seg button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+/* a new binding waits for the owner: one ask, the levels the file allows, and
+   what the grant means for the app's guests */
+.bm-grant {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 10px;
+  flex: 1 1 100%;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--bm-obj) 40%, var(--line));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bm-obj) 6%, var(--panel));
+}
+.bm-grant-ask {
+  color: var(--body);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.bm-grant-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.bm-grant-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--body);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.bm-grant-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--bm-obj) 55%, var(--line));
+}
+.bm-grant-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bm-grant-btn:disabled {
   cursor: progress;
   opacity: 0.6;
+}
+.bm-grant small {
+  grid-column: 1 / -1;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.mg-waiting {
+  color: color-mix(in srgb, var(--bm-obj) 75%, var(--body));
+  font-weight: 550;
 }
 .bm-empty .bm-store {
   margin-top: 24px;
