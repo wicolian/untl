@@ -2,6 +2,36 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: workspace contact lock, voice sign-in, POC rule fails closed, SSO, write-back, billing (branch y27/secfix-c)
+
+**Before:** the company rule's contact object was locked only in the app whose own rule was the company rule. Another
+app of the same workspace bound to that object with write access let a guest, link visitor or signed-in person add
+themself as a contact of any company, and the company-rule app then showed them that company's rows. `/api/voice/<token>`
+answered the share link of an app that chose sign-in. A bound POC dashboard whose object had no text domain or email
+field got no rule, so its link read every row; a later release that bound a table never got the page's default rule.
+SSO domain checks ignored a person of the domain who works alone with no members rows. Write-back rules saved with an
+empty connection fingerprint (before a connection, or by an older server) skipped the connection check forever. A
+Stripe webhook rewrote the whole billing row and reset the spend limit to the plan's maximum.
+
+**After:** a map object that any app of the workspace reads as company-rule contacts is locked for every outside
+caller (guest, link, person, embed, prospect) in every app, local and hosted (the deploy and each rule change carry
+`lockedContacts`; a rule change re-sends it to every live hosted app of the workspace). Voice refuses a sign-in app's
+link with the closed-link 410. A bound POC dashboard with no usable rule field gets a rule that shows link visitors and
+outside people no rows; a release that binds a table applies the stored version file's `defaultRule` when the app has
+no rule yet. SSO for a domain is refused to a workspace creator outside that domain when anyone of the domain has an
+account here. A write-back rule with an empty fingerprint refuses once a connection exists, with the same "save the
+rules again" error. Webhooks update only the plan and Stripe fields; the spend limit the owner set stays (the plan
+still caps it).
+
+**Who sees it:** workspace guests who wrote contact rows through another app (now 403); owners of write-back rules
+saved before 2026-12-20 (save the rules once more); owners who lowered a spend limit and then changed plan (the lower
+limit stays).
+
+**Why:** cc4 re-review of y27/all at 579f324 (P1 contact lock, P2 1-5). Boundary tests: `tables.rs`
+(lock through every app), runtime `test.cjs` (lock through rule change and deploy), `voice.rs`, `store_tests.rs` (POC
+fails closed; release applies default rule), `team_tests.rs` (solo owner domain), `writeback.rs` (empty fingerprint),
+`verify-billing.cjs` (webhook keeps a lowered limit).
+
 ## 2026-12-20: sign-in imports, starter row rules and the demo gate (branch y27/secfix-a)
 
 **Before:** an import whose review chose sign-in was closed to link guests only on a local server. On the hosted
