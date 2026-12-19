@@ -404,7 +404,7 @@ export function EmbedAuth({ app }: { app: AppRun }) {
             </div>
             {snippets && (
               <>
-                <div className="ea-code">
+                <div className="ea-code ea-snippet">
                   <pre><code>{snippets[tab]}</code></pre>
                   <CopyButton text={snippets[tab]} label={tab + " code"} copied={copied} onCopy={copy} />
                 </div>

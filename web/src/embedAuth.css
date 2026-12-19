@@ -134,7 +134,7 @@
   font-size: 12px;
   cursor: pointer;
 }
-.ea-code > .ea-copy {
+.ea-snippet > .ea-copy {
   position: absolute;
   top: 8px;
   right: 8px;
