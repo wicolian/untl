@@ -979,11 +979,30 @@ fn live_access(conn: &Connection, app: &str, now: i64) -> Outcome<String> {
     .ok_or_else(Error::gone)
 }
 
+/// The same fixed-window limiter, with the counters in the database, for
+/// servers that share Postgres storage: every server sees the same counts.
+fn shared_allow(conn: &Connection, bucket: &str, now: i64, limit: i64, window_ms: i64) -> rusqlite::Result<bool> {
+    let window = now / window_ms;
+    conn.execute("DELETE FROM shared_rates WHERE until<=?1", [now])?;
+    let n: i64 = conn.query_row(
+        "INSERT INTO shared_rates(bucket,win,n,until) VALUES(?1,?2,1,?3)
+         ON CONFLICT(bucket) DO UPDATE SET n=CASE WHEN win=excluded.win THEN n+1 ELSE 1 END,
+           win=excluded.win, until=excluded.until
+         RETURNING n",
+        params![bucket, window, (window + 1) * window_ms],
+        |r| r.get(0),
+    )?;
+    Ok(n <= limit)
+}
+
 // A fixed-window limiter for the own server. The hosted runtime keeps its
 // counters in DynamoDB.
 static RATES: LazyLock<Mutex<HashMap<String, (i64, i64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-fn allow(bucket: String, now: i64, limit: i64, window_ms: i64) -> bool {
+fn allow(conn: &Connection, bucket: String, now: i64, limit: i64, window_ms: i64) -> bool {
+    if crate::pgstore::shared() {
+        return shared_allow(conn, &bucket, now, limit, window_ms).unwrap_or(false);
+    }
     let window = now / window_ms;
     let Ok(mut rates) = RATES.lock() else {
         return false;
@@ -1000,8 +1019,20 @@ fn allow(bucket: String, now: i64, limit: i64, window_ms: i64) -> bool {
 }
 
 /// How many uses a bucket has had in this window, without spending one.
-fn used(bucket: &str, now: i64, window_ms: i64) -> i64 {
+fn used(conn: &Connection, bucket: &str, now: i64, window_ms: i64) -> i64 {
     let window = now / window_ms;
+    if crate::pgstore::shared() {
+        return conn
+            .query_row(
+                "SELECT n FROM shared_rates WHERE bucket=?1 AND win=?2",
+                params![bucket, window],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+    }
     RATES
         .lock()
         .ok()
@@ -1124,8 +1155,8 @@ async fn start(
         let site = here(conn, &h)?;
         live_access(conn, &site.app, now)?;
         let email = email_address(&body.email).ok_or_else(|| Error::bad("Enter a valid email address."))?;
-        if !allow(format!("start-ip:{}:{}", site.host, client_ip(&h)), now, 30, 3_600_000)
-            || !allow(format!("start-mail:{}:{email}", site.app), now, 5, CODE_MS)
+        if !allow(conn, format!("start-ip:{}:{}", site.host, client_ip(&h)), now, 30, 3_600_000)
+            || !allow(conn, format!("start-mail:{}:{email}", site.app), now, 5, CODE_MS)
         {
             return Err(Error::throttled());
         }
@@ -1137,8 +1168,8 @@ async fn start(
         }
         // The daily caps count only people who may sign in, so strangers
         // cannot use them up. At the cap nothing is sent, same answer.
-        if !allow(format!("start-app:{}", site.app), now, DAILY_STARTS, DAY_MS)
-            || !allow(format!("start-host:{}", site.host), now, DAILY_STARTS, DAY_MS)
+        if !allow(conn, format!("start-app:{}", site.app), now, DAILY_STARTS, DAY_MS)
+            || !allow(conn, format!("start-host:{}", site.host), now, DAILY_STARTS, DAY_MS)
         {
             eprintln!("untl site {}: daily sign-in limit reached, no code sent", site.host);
             return Ok(Json(json!({"sent":true})));
@@ -1216,7 +1247,7 @@ async fn check(
         .transact(move |conn, now| {
             let site = here(conn, &headers)?;
             live_access(conn, &site.app, now)?;
-            if !allow(format!("check-ip:{}:{}", site.host, client_ip(&headers)), now, 60, 3_600_000) {
+            if !allow(conn, format!("check-ip:{}:{}", site.host, client_ip(&headers)), now, 60, 3_600_000) {
                 return Err(Error::throttled());
             }
             let email = email_address(&body.email);
@@ -1226,11 +1257,11 @@ async fn check(
                 return Ok(None);
             };
             let fails = format!("check-fail:{}:{email}", site.app);
-            if used(&fails, now, DAY_MS) >= DAILY_FAILS {
+            if used(conn, &fails, now, DAY_MS) >= DAILY_FAILS {
                 return Ok(None);
             }
             if !use_code(conn, &site.app, &email, code, now)? || !sign_in_allows(&site.plan, &email) {
-                allow(fails, now, DAILY_FAILS, DAY_MS);
+                allow(conn, fails, now, DAILY_FAILS, DAY_MS);
                 return Ok(None);
             }
             let id: String = conn

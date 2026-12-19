@@ -1,6 +1,10 @@
 {{- if not (or .Values.license.existingSecret .Values.license.value) }}
 {{- fail "Set license.existingSecret or license.value: Untl does not start without a signed license." }}
 {{- end }}
+{{- $ha := include "untl.ha" . }}
+{{- if and (gt (int .Values.server.replicas) 1) (not $ha) }}
+{{- fail "server.replicas > 1 needs Postgres storage: set database.existingSecret or database.url (SQLite holds one writer)." }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,9 +12,16 @@ metadata:
   labels: {{- include "untl.labels" . | nindent 4 }}
     app.kubernetes.io/component: server
 spec:
+  {{- if $ha }}
+  replicas: {{ .Values.server.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  {{- else }}
   replicas: 1
   strategy:
     type: Recreate
+  {{- end }}
   selector:
     matchLabels: {{- include "untl.selector" . | nindent 6 }}
       app.kubernetes.io/component: server
@@ -51,6 +62,24 @@ spec:
                   name: {{ include "untl.modelSecret" . }}
                   key: {{ .Values.modelKey.key }}
             {{- end }}
+            {{- if $ha }}
+            - name: UNTL_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "untl.databaseSecret" . }}
+                  key: {{ .Values.database.key }}
+            - name: UNTL_DATABASE_SCHEMA
+              value: {{ .Values.database.schema | quote }}
+            - name: UNTL_CONNECTORS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.connectorsKey.existingSecret | default (printf "%s-connectors" (include "untl.fullname" .)) }}
+                  key: {{ .Values.database.connectorsKey.key }}
+            {{- if .Values.database.caSecret }}
+            - name: UNTL_DATABASE_CA_FILE
+              value: /run/secrets/untl-db-ca/ca.crt
+            {{- end }}
+            {{- end }}
             {{- with .Values.extraEnv }}{{ toYaml . | nindent 12 }}{{- end }}
           volumeMounts:
             - name: data
@@ -60,6 +89,11 @@ spec:
             - name: license
               mountPath: /run/secrets/untl
               readOnly: true
+            {{- if and $ha .Values.database.caSecret }}
+            - name: database-ca
+              mountPath: /run/secrets/untl-db-ca
+              readOnly: true
+            {{- end }}
           readinessProbe:
             httpGet: { path: /api/health, port: http }
             periodSeconds: 10
@@ -71,7 +105,10 @@ spec:
           securityContext: {{- include "untl.containerSecurity" . | nindent 12 }}
       volumes:
         - name: data
-          {{- if .Values.persistence.enabled }}
+          {{- if $ha }}
+          # The local copy of the Postgres database; rebuilt from Postgres on start.
+          emptyDir: { sizeLimit: {{ .Values.database.cacheSize }} }
+          {{- else if .Values.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "untl.fullname" .)) }}
           {{- else }}
@@ -86,12 +123,41 @@ spec:
             items:
               - key: {{ .Values.license.key }}
                 path: license
+        {{- if and $ha .Values.database.caSecret }}
+        - name: database-ca
+          secret:
+            secretName: {{ .Values.database.caSecret }}
+            defaultMode: 0440
+        {{- end }}
       {{- with .Values.server.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.server.tolerations }}
       tolerations: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.server.affinity }}
-      affinity: {{- toYaml . | nindent 8 }}
+      {{- if .Values.server.affinity }}
+      affinity: {{- toYaml .Values.server.affinity | nindent 8 }}
+      {{- else if and $ha (gt (int .Values.server.replicas) 1) }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {{- include "untl.selector" . | nindent 20 }}
+                    app.kubernetes.io/component: server
       {{- end }}
+{{- if and $ha (gt (int .Values.server.replicas) 1) .Values.server.podDisruptionBudget }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "untl.fullname" . }}
+  labels: {{- include "untl.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "untl.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+{{- end }}

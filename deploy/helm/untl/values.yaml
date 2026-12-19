@@ -24,7 +24,39 @@ planLimit: 200
 # Extra environment for the server (not the sandbox), for example UNTL_GUEST_ORIGIN.
 extraEnv: []
 
+# Storage. Empty (the default): SQLite on the volume below, exactly one server replica.
+# Set a Postgres 14+ connection string (or an existing Secret) to store state in Postgres:
+# then server.replicas may be more than 1 behind the Service. See docs/self-host.md,
+# "High availability".
+database:
+  # Secret with the connection string under `key`, for example
+  #   kubectl -n untl create secret generic untl-database \
+  #     --from-literal=url='postgres://untl:PASSWORD@pg.example.internal:5432/untl?sslmode=require'
+  existingSecret: ""
+  key: url
+  # Or the connection string itself (stored in a Secret this chart creates).
+  url: ""
+  # Postgres schema for Untl's tables. One schema per Untl installation.
+  schema: untl
+  # Optional Secret with a CA bundle (key `ca.crt`) for a Postgres with a private CA.
+  caSecret: ""
+  # Key that seals saved connection secrets; every replica needs the same one. Empty: the chart
+  # makes one Secret (<release>-connectors, kept on uninstall) and reuses it on upgrade.
+  # Moving from SQLite: put the contents of connectors.key from the old volume here.
+  connectorsKey:
+    existingSecret: ""
+    key: connectors-key
+  # Size of each replica's local copy of the database (an emptyDir). At least the database size x 2.
+  cacheSize: 4Gi
+
 server:
+  # Replicas. More than 1 needs `database` (Postgres); with SQLite the chart refuses.
+  replicas: 1
+  # Spread replicas over nodes, and keep at least one up during node drains (replicas > 1).
+  podDisruptionBudget: true
+  # Build progress lives in the server that started the build, so a browser should keep
+  # talking to one server: ClientIP affinity on the Service and cookie affinity on ingress-nginx.
+  stickySessions: true
   # SQLite on a ReadWriteOnce volume: exactly one replica, replaced with Recreate.
   resources:
     requests: { cpu: 250m, memory: 256Mi }
@@ -38,7 +70,11 @@ server:
     restrict: false
     # Allowed when restrict is true: DNS to kube-system and HTTPS to these CIDRs.
     httpsCidrs: ["0.0.0.0/0"]
+    # With `database` set and restrict true: Postgres at these CIDRs and port.
+    postgresCidrs: []
+    postgresPort: 5432
 
+# The SQLite volume. Not used when `database` is set (each replica then keeps a cache in an emptyDir).
 persistence:
   enabled: true
   size: 5Gi

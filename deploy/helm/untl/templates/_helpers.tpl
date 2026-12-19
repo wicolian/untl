@@ -27,6 +27,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- .Values.modelKey.existingSecret | default (printf "%s-model" (include "untl.fullname" .)) -}}
 {{- end -}}
 
+{{- define "untl.databaseSecret" -}}
+{{- .Values.database.existingSecret | default (printf "%s-database" (include "untl.fullname" .)) -}}
+{{- end -}}
+
+{{/* Postgres storage is on: several server replicas may run. */}}
+{{- define "untl.ha" -}}
+{{- if or .Values.database.existingSecret .Values.database.url }}true{{ end -}}
+{{- end -}}
+
 {{- define "untl.containerSecurity" -}}
 allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true

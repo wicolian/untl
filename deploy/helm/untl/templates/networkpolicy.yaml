@@ -1,3 +1,6 @@
+{{- if and .Values.server.egress.restrict (include "untl.ha" .) (not .Values.server.egress.postgresCidrs) }}
+{{- fail "server.egress.restrict=true with Postgres storage needs server.egress.postgresCidrs, or the servers cannot reach Postgres." }}
+{{- end }}
 {{- if and .Values.server.egress.restrict (not .Values.networkPolicy.enabled) }}
 {{- fail "server.egress.restrict=true needs networkPolicy.enabled=true: the server egress policy is a NetworkPolicy." }}
 {{- end }}
@@ -57,5 +60,14 @@ spec:
         {{- end }}
       ports:
         - { port: 443, protocol: TCP }
+    {{- if and (include "untl.ha" .) .Values.server.egress.postgresCidrs }}
+    - to:
+        {{- range .Values.server.egress.postgresCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - { port: {{ .Values.server.egress.postgresPort }}, protocol: TCP }
+    {{- end }}
 {{- end }}
 {{- end }}

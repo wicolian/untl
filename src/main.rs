@@ -19,6 +19,7 @@ mod crm;
 mod inbound;
 mod inbound_extra;
 mod db;
+mod pgstore;
 mod demo;
 mod duration;
 mod embed_token;
@@ -91,6 +92,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return builder::hosted::build().await;
     }
     license::verify()?;
+    if std::env::args().nth(1).as_deref() == Some("--export-sqlite") {
+        let out = std::env::args().nth(2).ok_or("usage: untl --export-sqlite FILE")?;
+        let file = std::env::var_os("UNTL_DB").map(Into::into).unwrap_or_else(|| ".untl/state.sqlite3".into());
+        return db::export_sqlite(file, std::path::PathBuf::from(out)).await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--upload-sqlite") {
+        let file = std::env::args().nth(2).ok_or("usage: untl --upload-sqlite FILE")?;
+        return db::upload_sqlite(std::path::PathBuf::from(file));
+    }
     if std::env::args().nth(1).as_deref() == Some("--build-save") {
         return builder::hosted::save().await;
     }
@@ -116,22 +126,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if remote && std::env::var_os("UNTL_TAILNET_LOGIN").is_some() {
         return Err("UNTL_TAILNET_LOGIN needs a loopback UNTL_ADDR behind Tailscale Serve; unset it when UNTL_ALLOW_REMOTE=1".into());
     }
+    if std::env::var("UNTL_DATABASE_URL").is_ok_and(|v| !v.trim().is_empty()) {
+        connectors::shared_key_ready()?;
+    }
     let database = db::Database::open(
         std::env::var_os("UNTL_DB")
             .map(Into::into)
             .unwrap_or_else(|| ".untl/state.sqlite3".into()),
     )?;
-    tokio::spawn(database.clone().sweep());
-    tokio::spawn(cloud::reclaim(database.clone()));
-    tokio::spawn(apps::retention::sweep(database.clone()));
-    tokio::spawn(hands::sweep(database.clone()));
-    tokio::spawn(slack_front::alert_sweep(database.clone()));
-    tokio::spawn(crm::sweep(database.clone()));
+    // With Postgres storage (several servers) only the leader runs these.
+    let db = database.clone();
+    database.background(move || db.clone().sweep());
+    let db = database.clone();
+    database.background(move || cloud::reclaim(db.clone()));
+    let db = database.clone();
+    database.background(move || apps::retention::sweep(db.clone()));
+    let db = database.clone();
+    database.background(move || hands::sweep(db.clone()));
+    let db = database.clone();
+    database.background(move || slack_front::alert_sweep(db.clone()));
+    let db = database.clone();
+    database.background(move || crm::sweep(db.clone()));
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(listener, api::router(database, "web/dist".into())).await?;
     Ok(())
 }
 
+#[cfg(test)]
+mod pgstore_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]

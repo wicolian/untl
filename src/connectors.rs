@@ -178,7 +178,9 @@ fn key_from(env: Option<String>, hosted: bool, path: &std::path::Path) -> Outcom
 fn key() -> Outcome<[u8; 32]> {
     #[cfg(not(test))]
     {
-        key_from(std::env::var("UNTL_CONNECTORS_KEY").ok(), hosted_server(), &key_path())
+        // Servers that share Postgres storage must all seal with one key, so
+        // none of them makes a key file of its own.
+        key_from(std::env::var("UNTL_CONNECTORS_KEY").ok(), hosted_server() || crate::pgstore::shared(), &key_path())
     }
     #[cfg(test)]
     {
@@ -190,6 +192,30 @@ fn key() -> Outcome<[u8; 32]> {
         }
         Ok(slot.unwrap())
     }
+}
+
+/// With Postgres storage several servers share the database, so the key for
+/// connection secrets must be the same on all of them: it has to come from
+/// UNTL_CONNECTORS_KEY. Checked at start, so a server never seals with a key
+/// the others do not have.
+#[cfg(not(test))]
+pub fn shared_key_ready() -> Result<(), String> {
+    match std::env::var("UNTL_CONNECTORS_KEY").ok().filter(|t| !t.trim().is_empty()) {
+        Some(text) => decode_key(&text).map(|_| ()).map_err(|_| "UNTL_CONNECTORS_KEY must be 64 hexadecimal characters.".into()),
+        None if key_path().exists() => Err(format!(
+            "With UNTL_DATABASE_URL set, set UNTL_CONNECTORS_KEY to the same value on every server. \
+             To keep the connections saved so far, use the key in {}.",
+            key_path().display()
+        )),
+        None => Err("With UNTL_DATABASE_URL set, set UNTL_CONNECTORS_KEY to the same 64 hexadecimal characters on every server \
+             (for example the output of `openssl rand -hex 32`)."
+            .into()),
+    }
+}
+
+#[cfg(test)]
+pub fn shared_key_ready() -> Result<(), String> {
+    Ok(())
 }
 
 /// Refuse early, before any live check, when secrets could not be kept.
