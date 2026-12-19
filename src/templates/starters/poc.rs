@@ -121,6 +121,22 @@ fn records_table(cols: &Cols, object: Option<&str>) -> Value {
     Value::Object(table)
 }
 
+/// The dashboard's default row rule. The sample columns carry account_domain;
+/// a picked object uses its own domain field, else its email field, so a bound
+/// dashboard scopes rows to each person from launch.
+fn default_rule(cols: &Cols) -> Value {
+    let text = |n: &&(String, String)| n.1 == "text";
+    let named = |want: &str| cols.list.iter().filter(text).find(|(n, _)| n == want).map(|(n, _)| n.clone());
+    let containing = |part: &str| cols.list.iter().filter(text).find(|(n, _)| n.contains(part)).map(|(n, _)| n.clone());
+    if let Some(field) = named("account_domain").or_else(|| containing("domain")) {
+        return json!({"kind": "match", "field": field, "by": "domain"});
+    }
+    if let Some(field) = containing("email") {
+        return json!({"kind": "match", "field": field, "by": "email"});
+    }
+    json!({"kind": "match", "field": "account_domain", "by": "domain"})
+}
+
 pub fn dashboard(title: &str, picked: Option<&Picked>, bind: Option<&str>, prospect: Option<&str>) -> String {
     let (label, cols) = columns(picked, DASHBOARD_DEFAULT);
     let object = bind.map(str::to_owned);
@@ -165,7 +181,8 @@ pub fn dashboard(title: &str, picked: Option<&Picked>, bind: Option<&str>, prosp
             "key": key,
             // The starter's default row rule: each person sees rows for their
             // email domain, and the sample rows carry account_domain to match.
-            "defaultRule": {"kind": "match", "field": "account_domain", "by": "domain"},
+            // Launch applies it when the records table is bound to a map object.
+            "defaultRule": default_rule(&cols),
         }),
         DASHBOARD_JS,
         Value::Object(tables),

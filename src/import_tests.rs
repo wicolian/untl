@@ -452,3 +452,84 @@ async fn an_import_that_chose_sign_in_stays_private_and_applies_its_row_rule() {
     assert_eq!(rows.len(), 1, "{ana}");
     assert_eq!(rows[0]["email"], "ana@acme.test");
 }
+
+/// A hosted import: the app has a runtime deployment, so every share route
+/// would otherwise ask the runtime. The refusal must come first.
+#[tokio::test]
+async fn a_hosted_import_that_chose_sign_in_refuses_every_share_route_before_the_runtime() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    let input = json!({
+        "version": 1,
+        "name": "Deal room",
+        "html": page("Deal room", "<h1>Deal room</h1>"),
+        "data": [{"object": "customer", "fields": ["email", "name"], "access": "write"}],
+        "actions": [{
+            "name": "add_customer",
+            "label": "Add customer",
+            "code": "function (input, db) { return db.insert('customer', input); }"
+        }],
+        "roles": {"signIn": {"mode": "open"}},
+        "rowRule": {"mode": "match", "field": "email"},
+        "until": {"kind": "date", "at": now() + 600_000}
+    });
+    let created = ok(&f.app, &owner, "/api/import", json!({"manifest": input, "confirm": true})).await;
+    let id = created["id"].as_str().unwrap().to_owned();
+    let token = created["token"].as_str().unwrap().to_owned();
+    // The runtime this deployment names cannot answer: any call to it fails
+    // with something other than a closed link.
+    rusqlite::Connection::open(&f.path)
+        .unwrap()
+        .execute(
+            "INSERT INTO deployments(id,origin,server) VALUES(?1,'https://untl-none.execute-api.us-east-1.amazonaws.com','')",
+            [&id],
+        )
+        .unwrap();
+    for (path, body) in [
+        (format!("/api/share/{token}"), Value::Null),
+        (format!("/api/share/{token}/status"), Value::Null),
+        (format!("/api/share/{token}/tables/customer"), Value::Null),
+        (format!("/api/share/{token}/records"), Value::Null),
+        (format!("/api/share/{token}"), json!({"state": {}, "version": 0})),
+        (format!("/api/share/{token}/action"), json!({"input": {}, "version": 0})),
+        (format!("/api/share/{token}/fn/add_customer"), json!({"input": {"email": "eve@evil.test", "name": "Eve"}})),
+        (format!("/api/share/{token}/records"), json!({"fields": {"title": "x"}})),
+        (format!("/api/share/{token}/records/r1"), json!({"fields": {"title": "x"}})),
+    ] {
+        let (code, out, _) = call(&f.app, "", &path, body).await;
+        assert_eq!(code, 410, "{path} returned {code} {out}");
+    }
+}
+
+#[tokio::test]
+async fn an_imported_apps_own_domain_sign_in_keeps_the_people_chosen_at_import() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    let input = json!({
+        "version": 1,
+        "name": "Partner room",
+        "html": page("Partner room", "<h1>Partner room</h1>"),
+        "data": [],
+        "actions": [],
+        "roles": {"signIn": {"mode": "domain", "domain": "acme.test"}},
+        "rowRule": {"mode": "all"},
+        "until": {"kind": "date", "at": now() + 600_000}
+    });
+    let created = ok(&f.app, &owner, "/api/import", json!({"manifest": input, "confirm": true})).await;
+    let id = created["id"].as_str().unwrap().to_owned();
+    let domain = format!("/api/apps/{id}/domain");
+    for wider in [
+        json!({"mode": "open"}),
+        json!({"mode": "domain", "domain": "beta.test"}),
+        json!({"mode": "emails", "emails": ["ana@acme.test", "eve@evil.test"]}),
+    ] {
+        let body = json!({"method": "attach", "hostname": "partners.example.test", "signIn": wider});
+        let (code, out, _) = call(&f.app, &owner, &domain, body).await;
+        assert_eq!(code, 400, "{wider} returned {code} {out}");
+        assert!(out.to_string().contains("acme.test"), "{out}");
+    }
+    let body = json!({"method": "attach", "hostname": "partners.example.test", "signIn": {"mode": "emails", "emails": ["ana@acme.test"]}});
+    let (code, out, _) = call(&f.app, &owner, &domain, body).await;
+    assert_eq!(code, 200, "{out}");
+}

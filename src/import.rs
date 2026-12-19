@@ -307,26 +307,62 @@ async fn create_from_manifest(db: &Database, h: &HeaderMap, value: Value) -> Out
         project: None,
         require_sign_in: true,
     };
-    let mut app = apps::publish(db, user, launch).await?;
+    // The review's rule goes in with the launch: stored here and sent with a
+    // hosted deploy, so it holds from the first call on either runtime.
+    let rule = row_rule_of(&manifest.row_rule);
+    let mut app = apps::publish_with(db, user, launch, rule).await?;
     let app_id = app["id"]
         .as_str()
         .ok_or_else(Error::internal)?
         .to_owned();
     let saved = manifest.clone();
-    let rule = row_rule_of(&manifest.row_rule);
     let id = app_id.clone();
-    db.transact(move |conn, now| {
-        manifest::save(conn, user, &id, &saved, now)?;
-        if let Some(rule) = &rule {
-            crate::rows::store_rule(conn, user, &id, Some(rule), now)?;
-        }
-        Ok(())
-    })
-    .await?;
+    db.transact(move |conn, now| manifest::save(conn, user, &id, &saved, now))
+        .await?;
     app["manifest"] = manifest::value(&manifest);
     app["warnings"] = json!(warnings);
     app["rewrites"] = json!(rewrites);
     Ok(Json(app))
+}
+
+/// An imported app's review chose who may sign in. Its own domain may narrow
+/// that, never widen it: a domain plan keeps the domain or lists emails at it,
+/// an email plan lists only chosen emails. An app with no import is unchanged.
+pub fn sign_in_within(conn: &Connection, owner: i64, app: &str, plan: &Value) -> Outcome<()> {
+    let Some(saved) = manifest::stored(conn, owner, app)? else {
+        return Ok(());
+    };
+    let chosen = match saved.get("roles") {
+        Some(roles) => manifest::parse_sign_in(&roles["signIn"])?,
+        None => return Ok(()),
+    };
+    let lower = |v: &Value| v.as_str().map(str::to_ascii_lowercase);
+    let emails = |v: &Value| -> Vec<String> {
+        v["emails"].as_array().into_iter().flatten().filter_map(lower).collect()
+    };
+    let within = match (chosen["mode"].as_str(), plan["mode"].as_str()) {
+        (Some("open"), _) => true,
+        (Some("domain"), Some("domain")) => lower(&plan["domain"]) == lower(&chosen["domain"]),
+        (Some("domain"), Some("emails")) => {
+            let at = format!("@{}", lower(&chosen["domain"]).unwrap_or_default());
+            emails(plan).iter().all(|e| e.ends_with(&at))
+        }
+        (Some("emails"), Some("emails")) => {
+            let allowed = emails(&chosen);
+            emails(plan).iter().all(|e| allowed.contains(e))
+        }
+        _ => false,
+    };
+    if within {
+        return Ok(());
+    }
+    let who = match chosen["mode"].as_str() {
+        Some("domain") => format!("people at {}", chosen["domain"].as_str().unwrap_or_default()),
+        _ => "the emails chosen at import".to_owned(),
+    };
+    Err(Error::bad_text(format!(
+        "This app was imported for {who} only. Choose the same people or fewer."
+    )))
 }
 
 /// The review's row rule as the app's own rule. `match` ties each row to the

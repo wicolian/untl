@@ -1360,6 +1360,35 @@ test('row rule: a signed-in person reads and changes only their rows; view-as an
   assert.deepEqual(await names(bob), []);
 });
 
+test('an app deployed with sign-in answers no anonymous share call, and its deployed row rule scopes own-domain rows', async () => {
+  const { run, on, connect, signIn } = siteHarness();
+  const tables = { customer: { columns: { name: { type: 'text' }, email: { type: 'text' } } } };
+  const functions = { add: { code: "function (input, db) { return db.insert('customer', input); }" } };
+  const deployed = await run({ op: 'deploy', app: { ...app, tables, functions, requireSignIn: true,
+    rowRule: { kind: 'match', field: 'email', by: 'email' } } });
+  assert.equal(deployed.ok, true, JSON.stringify(deployed));
+  for (const [name, email] of [['Ana', 'ana@acme.test'], ['Bob', 'bob@beta.test']]) {
+    await run({ op: 'fn', id, name: 'add', input: { name, email } });
+  }
+  // Every share-link route refuses the anonymous guest: open, page, status,
+  // save, action, tables, functions and live records.
+  for (const event of [http(share), http('/a/' + token), http(share + '/status'), http(share, { state: {}, version: 0 }),
+    http(share + '/action', { input: {}, version: 0 }), http(share + '/tables/customer'),
+    http(share + '/fn/add', { input: { name: 'Eve', email: 'eve@evil.test' } }), http(share + '/records'),
+    http(share + '/records', { fields: { title: 'x' } })]) {
+    body(await run(event), 410);
+  }
+  for (const op of [{ op: 'voice-begin', token }, { op: 'step-begin', token, step: 'x' }]) {
+    assert.equal((await run(op)).status, 410, op.op);
+  }
+  // Sign-in on the app's own domain opens it, and the deployed rule applies
+  // from the first call: Ana sees her row only.
+  const host = 'deals.example.org';
+  await connect(id, host, { mode: 'open' });
+  const ana = await signIn(host, 'ana@acme.test');
+  assert.deepEqual(body(await on(host, '/api/site/tables/customer', undefined, ana)).rows.map(r => r.name), ['Ana']);
+});
+
 test('DNS decides who holds a host: a name another live app proves is refused, a lapsed one can be taken', async () => {
   const { run, on, connect, proofs } = siteHarness();
   const other = { ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Other' };

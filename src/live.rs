@@ -441,6 +441,7 @@ async fn poll(
         return Err(Error::gone());
     }
     let raw_known = query.known.clone().unwrap_or_default();
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(
         &db,
         &token,
@@ -531,6 +532,7 @@ async fn add(
     let fields_value = fields_body(&body)?;
     let fields = steps::validate_fields(&fields_value)?;
     let size = steps::fields_bytes(&fields_value);
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(
         &db,
         &token,
@@ -584,6 +586,7 @@ async fn update(
     if id.len() < 2 || !id.starts_with('r') || !id[1..].bytes().all(|b| b.is_ascii_digit()) {
         return Err(Error::not_found());
     }
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(
         &db,
         &token,
