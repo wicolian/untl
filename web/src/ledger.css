@@ -9,7 +9,7 @@
   margin-bottom: 12px;
 }
 .ledger-head h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 560;
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -27,10 +27,9 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px 10px 14px;
+  padding: 10px 12px;
   margin-bottom: 12px;
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--danger);
+  border: 1px solid var(--danger-edge);
   border-radius: 8px;
   background: var(--panel);
   font-size: 13px;
@@ -98,6 +97,9 @@ button.ledger-row:focus-visible {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--ink);
+}
+.ledger-cols.ledger-row .num {
+  color: inherit;
 }
 .ledger-name {
   display: flex;

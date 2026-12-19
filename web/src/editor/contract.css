@@ -77,7 +77,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 4px;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--quiet);
 }
 .ed-contract {
@@ -183,57 +183,48 @@
   list-style: none;
   overflow: auto;
 }
+/* Each step is a quiet panel; the kind colour lives on its small label
+   only, and a thin line joins one step to the next. */
 .fv-block {
   --fv-fg: var(--body);
-  --fv-bg: var(--well);
-  --fv-line: var(--line-strong);
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 10px 14px 10px 12px;
-  border: 1px solid var(--fv-line);
-  border-left-width: 4px;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--fv-bg);
-  color: var(--fv-fg);
+  background: var(--panel);
+  color: var(--body);
 }
-.fv-block::after {
+.fv-block:not(:last-child)::after {
   content: "";
   position: absolute;
-  left: 22px;
-  bottom: -8px;
-  width: 18px;
-  height: 8px;
-  background: var(--fv-bg);
-  border: 1px solid var(--fv-line);
-  border-top: 0;
-  border-radius: 0 0 4px 4px;
+  left: 20px;
+  bottom: -15px;
+  width: 1px;
+  height: 14px;
+  background: var(--line-strong);
 }
 .fv-block.is-event,
 .fv-block.is-until {
   --fv-fg: var(--until);
-  --fv-bg: var(--until-tint);
-  --fv-line: color-mix(in srgb, var(--until) 40%, var(--line));
 }
 .fv-block.is-read,
 .fv-block.is-feed,
 .fv-block.is-write {
   --fv-fg: var(--verified);
-  --fv-bg: var(--verified-tint);
-  --fv-line: color-mix(in srgb, var(--verified) 40%, var(--line));
 }
 .fv-block.is-action,
 .fv-block.is-function {
   --fv-fg: var(--accent);
-  --fv-bg: var(--tint);
-  --fv-line: color-mix(in srgb, var(--accent) 40%, var(--line));
 }
 .fv-block.is-rule,
 .fv-block.is-show {
-  --fv-fg: var(--body);
-  --fv-bg: var(--well);
-  --fv-line: var(--line-strong);
+  --fv-fg: var(--quiet);
+}
+.fv-icon {
+  color: var(--fv-fg);
 }
 .fv-head {
   display: flex;
@@ -246,7 +237,7 @@
 }
 .fv-label {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--fv-fg);
@@ -254,12 +245,12 @@
 .fv-tag {
   margin-left: auto;
   padding: 0 6px;
-  border: 1px solid var(--fv-line);
+  border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--panel);
   color: var(--quiet);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 16px;
 }
 .fv-title {
@@ -282,7 +273,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--fv-fg);
+  color: var(--accent);
   font-size: 12px;
   font-weight: 540;
   cursor: pointer;

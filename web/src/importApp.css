@@ -55,7 +55,7 @@
   gap: 6px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel);
   color: var(--body);
   font-weight: 520;
@@ -85,7 +85,7 @@
   width: 100%;
   resize: vertical;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--paper);
   padding: 12px;
   font:
@@ -114,7 +114,7 @@
   width: 100%;
   min-height: 38px;
   border: 1px solid var(--line-strong);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--panel);
   color: var(--ink);
   padding: 8px 10px;
@@ -149,7 +149,7 @@
   gap: 10px;
 }
 .import-section h2 {
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: -0.01em;
 }
 .import-count {
@@ -172,7 +172,7 @@
 }
 .import-binding {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -253,9 +253,8 @@
   font-size: 13px;
 }
 .import-warnings {
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--danger);
-  border-radius: 10px;
+  border: 1px solid var(--danger-edge);
+  border-radius: 12px;
   padding: 12px 14px;
   background: var(--danger-tint);
   display: flex;
@@ -280,7 +279,7 @@
 }
 .import-note {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 12px 14px;
   background: var(--well);
   font-size: 13px;
@@ -302,7 +301,7 @@
   position: sticky;
   bottom: 0;
   padding: 12px 0;
-  background: linear-gradient(to top, var(--panel) 70%, transparent);
+  background: linear-gradient(to top, var(--paper) 70%, transparent);
 }
 .import-quiet {
   display: inline-flex;
@@ -311,7 +310,7 @@
   min-height: 38px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--panel);
   color: var(--ink);
   font-weight: 500;
@@ -341,7 +340,7 @@
 }
 .import-error {
   border: 1px solid var(--danger);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 10px 14px;
   background: var(--danger-tint);
   color: var(--danger);

@@ -357,8 +357,8 @@ export default function ResultsReport({
             </p>
             {noKeyNote && (
               <p className="report-note">
-                Summarize results uses Nexus Auto, which is off on this server.
-                Download CSV or print this report instead.
+                Summaries are off on this server. Download CSV or print this
+                report instead.
               </p>
             )}
             {summaryLimit && (

@@ -713,12 +713,6 @@ function Workspace({
           />
         </div>
         <div className="bm-view">
-          {shown === "list" && (
-            <button type="button" className="bm-add" onClick={onAdd}>
-              <Plus size={15} aria-hidden="true" />
-              Add a source
-            </button>
-          )}
           {!narrow && (
           <ToggleGroup
             type="single"
@@ -735,6 +729,12 @@ function Workspace({
               <Network size={15} /> Graph
             </ToggleGroupItem>
           </ToggleGroup>
+          )}
+          {shown === "list" && (
+            <button type="button" className="bm-add" onClick={onAdd}>
+              <Plus size={15} aria-hidden="true" />
+              Add a source
+            </button>
           )}
           {shown === "graph" && <MapLegend />}
         </div>
@@ -1327,25 +1327,25 @@ function StoreSwitch({
         <>
           <span>
             Shared objects are on. An app that names a map object, such as
-            customer, reads and writes one set of records here.
+            customer, reads and writes one set of records here.{" "}
+            <button
+              className="u-link"
+              disabled={busy}
+              onClick={() => (shared ? setAsking(true) : set(false))}
+            >
+              Turn off
+            </button>
           </span>
-          <button
-            className="u-link"
-            disabled={busy}
-            onClick={() => (shared ? setAsking(true) : set(false))}
-          >
-            Turn off
-          </button>
         </>
       ) : (
         <>
           <span>
             Shared objects are off. Turn them on so apps can share one set of
-            records, such as customers, that stays when apps close.
+            records, such as customers, that stays when apps close.{" "}
+            <button className="u-link" disabled={busy} onClick={() => set(true)}>
+              Turn on
+            </button>
           </span>
-          <button className="u-link" disabled={busy} onClick={() => set(true)}>
-            Turn on
-          </button>
         </>
       )}
       {error && (

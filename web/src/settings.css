@@ -91,7 +91,7 @@
   margin-bottom: 14px;
 }
 .set-group-head h3 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   margin: 0;
   color: var(--ink);
@@ -230,6 +230,31 @@
 }
 .set-group-body .si-empty .u-primary {
   margin: 0;
+}
+/* The stand-in page header has nothing to show here once its title is
+   hidden; drop it so the button sits under the lede like every group. */
+.set-group-body .si > header {
+  margin-bottom: 12px;
+}
+.set-group-body .si > header:not(:has(button)) {
+  display: none;
+}
+/* Advanced is rarely used: its actions are quiet, like "Open guided
+   workflows", not the page's one dark button. */
+.set-group-body .si .u-primary {
+  min-height: 36px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--body);
+  font-size: 13px;
+  font-weight: 480;
+  box-shadow: none;
+}
+.set-group-body .si .u-primary:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
 }
 
 /* Brand inside the settings panel: a narrower preview so the Corners

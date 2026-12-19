@@ -2,7 +2,7 @@
 .job-options {
   display: grid;
   border: 1px solid var(--line-strong);
-  border-radius: 9px;
+  border-radius: 8px;
   overflow: hidden;
 }
 .access form .job-option {

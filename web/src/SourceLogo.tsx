@@ -2,6 +2,15 @@ import type { CSSProperties, ReactNode } from "react";
 import { LOGOS, logoContrast } from "./logos";
 import "./connect.css";
 
+/** Swap the first viewBox for the brand-symbol crop, and drop fixed sizes so
+ *  the mark fills its square tile. */
+function cropped(svg: string, box?: string): string {
+  return svg.replace(/<svg\b[^>]*>/, (tag) => {
+    const bare = tag.replace(/\s(width|height)="[^"]*"/g, "");
+    return box ? bare.replace(/viewBox="[^"]*"/, `viewBox="${box}"`) : bare;
+  });
+}
+
 /** One source's official logo, coloured with its brand colour. Monochrome on
  *  the panel where that colour would have poor contrast. */
 export default function SourceLogo({
@@ -17,7 +26,7 @@ export default function SourceLogo({
   }
   if (logo.img) {
     return (
-      <span className={"sl-logo" + (logo.wide ? " sl-logo--wide" : "")}>
+      <span className="sl-logo">
         <img src={logo.img} alt="" className="sl-img" />
       </span>
     );
@@ -34,7 +43,7 @@ export default function SourceLogo({
       data-light-mono={lightMono ? "true" : "false"}
       data-dark-mono={darkMono ? "true" : "false"}
       aria-hidden="true"
-      dangerouslySetInnerHTML={{ __html: logo.svg ?? "" }}
+      dangerouslySetInnerHTML={{ __html: cropped(logo.svg ?? "", logo.box) }}
     />
   );
 }

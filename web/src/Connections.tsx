@@ -2360,20 +2360,22 @@ function ConnectHome({
             </article>
           ))}
         </div>
-        <div className="cx-empty-actions">
+        <div className="cf-sample">
+          <span className="cf-sample-icon" aria-hidden="true">
+            <Sparkles size={15} />
+          </span>
+          <p>
+            <strong>No data yet? Try a sample SaaS dataset.</strong>
+            <span>Accounts, contacts, deals, tickets and product usage, linked. Made-up rows.</span>
+          </p>
           <button
             type="button"
             className="cx-btn"
             onClick={() => void onSample()}
             disabled={sampleBusy}
           >
-            <Sparkles size={15} />
-            {sampleBusy ? "Loading sample…" : "Use a sample SaaS dataset"}
+            {sampleBusy ? "Loading…" : "Load sample"}
           </button>
-          <span className="cx-quiet">
-            Accounts, Contacts, Deals, Tickets and Product usage, linked.
-            Synthetic data.
-          </span>
         </div>
       </section>
 

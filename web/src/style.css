@@ -33,10 +33,10 @@ button {
   cursor: pointer;
   background: transparent;
   transition:
-    background 0.14s,
-    color 0.14s,
-    border-color 0.14s,
-    transform 0.14s;
+    background-color var(--dur-press) ease,
+    color var(--dur-press) ease,
+    border-color var(--dur-press) ease,
+    transform var(--dur-press) var(--ease-out);
 }
 button:disabled {
   cursor: not-allowed;
@@ -79,7 +79,7 @@ h1 {
   letter-spacing: -0.044em;
 }
 h2 {
-  font-size: 22px;
+  font-size: 24px;
 }
 p {
   color: var(--body);
@@ -110,7 +110,7 @@ button.u-primary,
   justify-content: center;
 }
 button.u-primary {
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--btn);
   color: var(--on);
   font-weight: 520;
@@ -124,7 +124,7 @@ button.u-primary:hover:not(:disabled) {
 .u-icon {
   width: 32px;
   height: 32px;
-  border-radius: 7px;
+  border-radius: 6px;
   flex-shrink: 0;
   color: var(--quiet);
 }
@@ -154,7 +154,7 @@ button.u-primary:hover:not(:disabled) {
   justify-content: space-between;
 }
 .brand {
-  font-size: 25px;
+  font-size: 24px;
   font-weight: 645;
   letter-spacing: -1.4px;
   line-height: 32px;
@@ -176,7 +176,7 @@ button.u-primary:hover:not(:disabled) {
   font-size: 14px;
   font-weight: 400;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--panel);
   margin-top: 7px;
   box-shadow: 0 1px 3px #14171c08;
@@ -225,7 +225,8 @@ textarea::placeholder {
 }
 .access form .demo-note {
   padding: 12px 16px;
-  border-left: 2px solid var(--accent);
+  border: 1px solid var(--accent-edge);
+  border-radius: var(--radius);
   color: var(--body);
   font-size: 14px;
   line-height: 1.6;
@@ -246,7 +247,7 @@ textarea::placeholder {
 .access form p {
   margin-bottom: 24px;
   max-width: 380px;
-  font-size: 15px;
+  font-size: 16px;
 }
 .access form label + label {
   margin-top: 16px;
@@ -281,7 +282,7 @@ textarea::placeholder {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  border-radius: 20px;
+  border-radius: 16px;
   /* Ink, like a signed contract: the one dark surface on the paper. */
   background: radial-gradient(
     ellipse at 49% 35%,
@@ -350,7 +351,7 @@ textarea::placeholder {
 }
 .sidebar .brand {
   padding-left: 8px;
-  font-size: 23px;
+  font-size: 24px;
 }
 .sidebar .brand img {
   width: 23px;
@@ -491,7 +492,7 @@ textarea::placeholder {
 }
 .compose {
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 16px;
   padding: 18px 16px 14px;
   box-shadow: var(--soft);
   transition:
@@ -508,7 +509,7 @@ textarea::placeholder {
   resize: none;
   outline: 0;
   background: transparent;
-  font-size: 17px;
+  font-size: 16px;
   min-height: 86px;
   padding: 4px 6px;
 }
@@ -582,7 +583,7 @@ textarea::placeholder {
   margin-bottom: 22px;
 }
 .starters strong {
-  font-size: 15px;
+  font-size: 16px;
 }
 .starters span {
   font-size: 12px;
@@ -617,7 +618,7 @@ textarea::placeholder {
   place-items: center;
   background: var(--well);
   color: var(--quiet);
-  border-radius: 10px;
+  border-radius: 12px;
   width: 36px;
   height: 36px;
   flex-shrink: 0;
@@ -630,7 +631,7 @@ textarea::placeholder {
 .tag {
   background: var(--well);
   color: var(--body);
-  border-radius: 20px;
+  border-radius: 16px;
   font-size: 12px;
   font-weight: 500;
   padding: 4px 10px;
@@ -699,7 +700,7 @@ textarea::placeholder {
 .flow-link {
   padding: 13px 12px;
   background: var(--paper);
-  border-radius: 9px;
+  border-radius: 8px;
   justify-content: start;
 }
 .flow-link svg:last-child {
@@ -726,17 +727,36 @@ dialog.dialog-fallback[open] {
   color: var(--ink);
   background: var(--panel);
   padding: 28px;
-  box-shadow: 0 24px 64px #080e2426;
+  box-shadow: var(--lift);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 12px;
   max-height: 90dvh;
+}
+.u-dialog[open] {
+  animation: u-dialog-in var(--dur-fast) var(--ease-out) both;
+}
+.u-dialog[open]::backdrop {
+  animation: u-fade var(--dur-fast) ease-out both;
+}
+@keyframes u-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes u-fade {
+  from {
+    opacity: 0;
+  }
 }
 .u-dialog:has(.wf-root) {
   width: min(810px, 100% - 28px);
 }
 .u-dialog::backdrop {
-  background: #0b142d55;
-  backdrop-filter: blur(4px);
+  /* Older engines do not pass custom properties to ::backdrop. */
+  background: rgb(23 24 27 / 0.28);
+  background: color-mix(in oklab, var(--ink) 28%, transparent);
+  backdrop-filter: blur(2px);
 }
 .u-dialog h2 {
   margin-bottom: 16px;
@@ -915,7 +935,7 @@ dialog.dialog-fallback[open] {
     font-size: 28px;
   }
   .flow-link small {
-    font-size: 10px;
+    font-size: 11px;
     margin-left: auto;
   }
   .u-top {
@@ -997,7 +1017,7 @@ dialog.dialog-fallback[open] {
   overflow-wrap: anywhere;
   padding: 14px;
   background: var(--paper);
-  border-radius: 10px;
+  border-radius: 12px;
   font:
     12px/1.6 Mono,
     monospace;
@@ -1261,7 +1281,7 @@ dialog.dialog-fallback[open] {
   margin-top: 34px;
 }
 .home-section h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 560;
   letter-spacing: -0.015em;
 }
@@ -1299,7 +1319,7 @@ dialog.dialog-fallback[open] {
   min-width: 0;
 }
 .tpl-card:hover {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
   background: var(--paper);
 }
 .tpl-text {
@@ -1363,7 +1383,7 @@ dialog.dialog-fallback[open] {
   align-items: center;
   gap: 8px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 0 10px;
   background: var(--panel);
   color: var(--quiet);
@@ -1400,11 +1420,13 @@ dialog.dialog-fallback[open] {
   color: var(--body);
   background: var(--panel);
 }
+/* Selected is a state, not an action: ink on a filled chip, no accent. */
 .tpl-filters button.active,
 .settings-nav button.active {
-  background: var(--tint);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--well);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  font-weight: 520;
 }
 .tpl-grid-all {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1509,7 +1531,7 @@ dialog.dialog-fallback[open] {
   scroll-margin-top: 20px;
 }
 .settings-section > h2 {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 570;
   letter-spacing: -0.02em;
 }
@@ -1661,7 +1683,7 @@ dialog.dialog-fallback[open] {
 }
 .plan-meter {
   height: 6px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--well);
   overflow: hidden;
 }
@@ -1762,7 +1784,7 @@ dialog.dialog-fallback[open] {
   border-top: 1px solid var(--line);
 }
 .tpl-group-head h2 {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.015em;
   margin: 0;
@@ -1828,4 +1850,33 @@ dialog.dialog-fallback[open] {
     grid-row: 3;
     justify-self: start;
   }
+}
+/* Template captures are light screens: in dark mode they sit back a step
+   instead of glaring off the page. */
+:root[data-mode="dark"] .tpl-art img {
+  filter: brightness(0.8) contrast(1.05);
+}
+/* Phones: fields read at 16px (iOS also stops zooming on focus) and every
+   button is at least a 44px target. */
+@media (max-width: 760px) and (pointer: coarse), (max-width: 480px) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  button.u-primary,
+  .cx-btn,
+  .ov-btn,
+  .ov-float-pill,
+  .tpl-filters button {
+    min-height: 44px;
+  }
+}
+
+/* A header action that opens a view in place (Gallery "Save an app"):
+   pressed reads as the quiet selected chip, never the accent. */
+.studio-tool[aria-pressed="true"] {
+  background: var(--well);
+  border-color: var(--line-strong);
+  color: var(--ink);
 }

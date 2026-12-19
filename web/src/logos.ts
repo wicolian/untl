@@ -48,7 +48,10 @@ export type Logo = {
   color?: string;
   /** True when the SVG paths carry no fill and are painted by CSS. */
   mono?: boolean;
-  /** True for wordmarks and wide marks that need more than a square. */
+  /** A viewBox that crops a wordmark to the brand's own symbol, so every
+   *  tile is the same square and carries the same weight. */
+  box?: string;
+  /** True when the symbol is wider than tall: the tile trims its side padding. */
   wide?: boolean;
 };
 
@@ -58,21 +61,21 @@ const simple = (svg: string, color: string): Logo => ({
   mono: true,
 });
 
-const asset = (svg: string, color: string, wide = false): Logo => ({
+const asset = (svg: string, color: string, box?: string): Logo => ({
   svg,
   color,
-  wide,
+  box,
 });
 
 export const LOGOS: Record<string, Logo> = {
   // CRM and support
   hubspot: simple(siHubspot, "FF7A59"),
   salesforce: asset(salesforce, "00A1E0"),
-  pipedrive: { svg: pipedrive, color: "192435", mono: true, wide: true },
-  zoho: simple(siZoho, "E42527"),
+  pipedrive: { svg: pipedrive, color: "192435", mono: true, box: "-1.6 4.6 20.6 20.6" },
+  zoho: { ...simple(siZoho, "E42527"), box: "0 6.4 24 11.2", wide: true },
   zendesk: simple(siZendesk, "03363D"),
   intercom: simple(siIntercom, "6AFDEF"),
-  freshdesk: { img: freshworksIco, wide: true },
+  freshdesk: { img: freshworksIco },
   linear: simple(siLinear, "5E6AD2"),
   notion: simple(siNotion, "000000"),
   airtable: simple(siAirtable, "18BFFF"),
@@ -87,7 +90,7 @@ export const LOGOS: Record<string, Logo> = {
   googlebigquery: simple(siGooglebigquery, "669DF6"),
   redshift: asset(redshift, "8C4FFF"),
   sqlserver: asset(sqlserver, "198AB3"),
-  oracle: asset(oracle, "C74634", true),
+  oracle: asset(oracle, "C74634", "-0.8 -4.2 35 35"),
   motherduck: asset(motherduck, "FF9538"),
   clickhouse: simple(siClickhouse, "FFCC01"),
   trino: simple(siTrino, "DD00A1"),
@@ -102,7 +105,7 @@ export const LOGOS: Record<string, Logo> = {
   chargebee: asset(chargebee, "FF3300"),
   // Communication
   slack: asset(slack, "4A154B"),
-  fireflies: asset(fireflies, "E04A4A", true),
+  fireflies: asset(fireflies, "E04A4A", "0 1 22 22"),
   gong: asset(gong, "8039DF"),
   gmail: simple(siGmail, "EA4335"),
   // Anything else

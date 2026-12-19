@@ -562,6 +562,12 @@ function RowRule({ app, loadFields }: { app: AppRun; loadFields?: () => Promise<
           {reply.check?.blocked && reply.check.message && (
             <p className="as-note as-hold">{reply.check.message}</p>
           )}
+          {reply.rule?.kind === "match" && whoFrom(app) === "link" && (
+            <p className="as-note as-hold" role="note">
+              People on the link do not sign in, so they have no email to match and see no rows.
+              Choose who signs in above, or clear the rule.
+            </p>
+          )}
           <span className="as-actions">
             <button type="button" className="u-link" onClick={() => setEditing(true)}>
               {reply.rule ? "Change the rule" : "Set a rule"}

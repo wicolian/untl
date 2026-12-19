@@ -15,7 +15,7 @@
 .cx code,
 .cx-dialog code {
   font-family: Mono, ui-monospace, monospace;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* head */
@@ -105,7 +105,7 @@
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
-  border-radius: 10px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--danger) 7%, var(--panel));
   color: var(--danger);
   font-size: 13px;
@@ -157,7 +157,7 @@
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 11px;
+  border-radius: 12px;
   background: var(--tint);
   color: var(--accent);
 }
@@ -172,6 +172,52 @@
   min-height: 40px;
   padding: 10px 16px;
   font-size: 14px;
+}
+
+/* sample dataset row, under the suggested sources */
+.cf-sample {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.cf-sample-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--quiet);
+}
+.cf-sample p {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  font-size: 13px;
+}
+.cf-sample strong {
+  color: var(--ink);
+  font-weight: 520;
+}
+.cf-sample p span {
+  color: var(--quiet);
+  font-size: 12px;
+}
+@media (max-width: 560px) {
+  .cf-sample {
+    flex-wrap: wrap;
+  }
+  .cf-sample .cx-btn {
+    width: 100%;
+  }
 }
 
 /* sections */
@@ -196,7 +242,7 @@
 .cx-count {
   min-width: 22px;
   padding: 0 7px;
-  border-radius: 99px;
+  border-radius: 999px;
   background: var(--well);
   color: var(--body);
   font-size: 12px;
@@ -207,7 +253,7 @@
   display: inline-flex;
   align-items: center;
   padding: 0 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--tint);
   color: var(--accent);
   font-size: 11px;
@@ -259,7 +305,7 @@
   width: 34px;
   height: 34px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--body);
   flex-shrink: 0;
 }
@@ -276,12 +322,12 @@
   gap: 8px;
 }
 .cx-set-name strong {
-  font-size: 15px;
+  font-size: 16px;
   overflow-wrap: anywhere;
 }
 .cx-meta {
   color: var(--quiet);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
 }
 .cx-desc {
@@ -305,7 +351,7 @@
   margin: 0 16px 14px 62px;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--line));
-  border-radius: 10px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--danger) 5%, var(--panel));
   font-size: 13px;
   line-height: 18px;
@@ -332,12 +378,12 @@
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
 }
 .cx-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
@@ -370,7 +416,7 @@
 .cx-preview-empty {
   padding: 18px;
   border: 1px dashed var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--quiet);
   font-size: 13px;
   text-align: center;
@@ -550,7 +596,7 @@
   min-height: 120px;
   resize: vertical;
   font-family: Mono, ui-monospace, monospace;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
 }
 .cx-textarea-short {
@@ -628,7 +674,7 @@
   padding-right: 32px;
 }
 .cx-dialog-title {
-  font-size: 19px;
+  font-size: 20px;
   line-height: 26px;
 }
 .cx-back {
@@ -691,7 +737,7 @@
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--well);
   color: var(--ink);
   flex-shrink: 0;
@@ -754,7 +800,7 @@
   display: flex;
   gap: 12px;
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .cx-field-list {
   max-height: 268px;
@@ -762,7 +808,7 @@
   padding: 0;
   list-style: none;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow-y: auto;
 }
 .cx-field-list li + li {
@@ -904,7 +950,7 @@
 }
 .cx-proposal code {
   background: var(--well);
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 4px 6px;
   font-size: 12px;
 }
@@ -914,7 +960,7 @@
 .cx-suggest .cx-coverage {
   height: 5px;
   background: var(--well);
-  border-radius: 5px;
+  border-radius: 6px;
   overflow: hidden;
   margin: 1px 0 12px;
 }

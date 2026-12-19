@@ -2,7 +2,7 @@
 .act {
   display: grid;
   gap: 20px;
-  width: min(820px, 100%);
+  width: min(948px, 100%);
   margin: 0 auto;
   padding: 28px 24px 48px;
   font-size: 13px;

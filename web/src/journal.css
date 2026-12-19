@@ -16,7 +16,7 @@
 }
 .wj-bar h3 {
   margin: 0 auto 0 0;
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: -0.02em;
 }
 .wj-bar button {
@@ -24,7 +24,7 @@
 }
 .wj .wj-add {
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   gap: 6px;

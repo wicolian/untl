@@ -344,8 +344,8 @@ export default function ResultsSearch({
               </div>
               {askNoKey && (
                 <p className="search-note">
-                  Ask about these results uses Nexus Auto, which is off on this
-                  server. Your search results and question are still here.
+                  Questions are off on this server. Your results and question
+                  are still here.
                 </p>
               )}
               {askLimit && (

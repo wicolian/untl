@@ -12,7 +12,7 @@
   align-items: baseline;
   gap: 10px;
   margin-bottom: 10px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 560;
   letter-spacing: -0.015em;
   color: var(--ink);
@@ -127,6 +127,9 @@ button.ml-row:focus-visible {
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
+.ml-cols.ml-row .num {
+  color: inherit;
+}
 .ml-name {
   font-weight: 540;
   color: var(--ink);
@@ -147,7 +150,7 @@ button.ml-row:focus-visible .ml-go {
 }
 .ml-ghost span {
   height: 10px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--well);
 }
 .ml-sentences {
@@ -189,8 +192,7 @@ button.ml-row:focus-visible .ml-go {
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--until-line);
+  border: 1px solid var(--until-edge);
   border-radius: 8px;
   background: var(--panel);
   font-size: 13px;
@@ -297,4 +299,25 @@ button.ml-row:focus-visible .ml-go {
 }
 .bm-head.is-list .bm-view {
   align-self: flex-start;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.bm-view {
+  flex: none;
+}
+.bm-view .bm-add {
+  white-space: nowrap;
+}
+/* The shared-objects switch: its link runs on from the sentence. */
+.bm-store > span > .u-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+}
+@media (max-width: 720px) {
+  .bm-head.is-list .bm-view {
+    margin-left: 0;
+  }
 }

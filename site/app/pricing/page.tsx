@@ -20,7 +20,7 @@ const plans = [
     per: "for 14 days",
     lead: "1 builder, 3 active POCs",
     sub: "Demo dataset",
-    items: ["Business map and templates", "3 active POCs", "Published apps with share links"],
+    items: ["Business map and templates", "Published apps with share links"],
     cta: { label: "Try the demo", href: DEMO, id: "try_demo" },
   },
   {
@@ -117,8 +117,8 @@ export default function Pricing() {
                 ) : null}
               </div>
               <p className="mt-3">
-                <span className="text-3xl font-semibold tracking-tight text-ink">{p.price}</span>{" "}
-                <span className="text-sm text-quiet">{p.per}</span>
+                <span className="block text-3xl font-semibold tracking-tight text-ink">{p.price}</span>
+                <span className="mt-1 block text-sm text-quiet">{p.per}</span>
               </p>
               <p className="mt-3 text-sm text-ink">{p.lead}</p>
               <p className="text-sm text-quiet">{p.sub}</p>

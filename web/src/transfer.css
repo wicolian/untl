@@ -10,7 +10,7 @@
   margin: 0;
 }
 .lt-transfer h3 {
-  font-size: 15px;
+  font-size: 16px;
   margin: 20px 0 0;
   letter-spacing: -0.02em;
 }
@@ -59,7 +59,7 @@
   padding: 7px 9px;
   background: var(--panel);
   box-shadow: var(--soft);
-  border-radius: 7px;
+  border-radius: 6px;
 }
 .lt-flow strong svg,
 .lt-fields label span svg {
@@ -113,7 +113,7 @@
   width: 100%;
   border: 1px solid var(--line);
   background: var(--paper);
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--ink);
   padding: 10px;
   font: inherit;
@@ -182,7 +182,7 @@
 .lt-checked {
   border: 1px solid var(--line);
   background: var(--paper);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 10px 12px;
   font-size: 13px;
   color: var(--body);

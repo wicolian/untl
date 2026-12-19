@@ -60,6 +60,8 @@ export function Billing() {
   const [ceiling, setCeiling] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
+  // "off": this server has no billing (404). Any other text is a read error.
+  const [missing, setMissing] = useState("");
 
   async function load() {
     try {
@@ -67,7 +69,8 @@ export function Billing() {
       setState(next);
       setCeiling((next.current.spendLimitCents / 100).toFixed(2));
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) setState(null);
+      if (e instanceof ApiError && e.status === 404) setMissing("off");
+      else setMissing((e as Error).message || "Could not read your plan. Try again.");
     }
   }
   useEffect(() => {
@@ -94,7 +97,19 @@ export function Billing() {
       await load();
     })();
   }, []);
-  if (!state) return null;
+  if (!state) {
+    if (missing === "off")
+      return (
+        <p className="set-quiet">
+          This server has no plan or billing to manage.
+        </p>
+      );
+    return (
+      <p className={missing ? "error" : "set-quiet"} role={missing ? "alert" : "status"}>
+        {missing || "Reading your plan…"}
+      </p>
+    );
+  }
 
   async function go(path: string, body: unknown) {
     setBusy(path);
