@@ -1,0 +1,130 @@
+/* The Contract panel: a ruled sheet beside the preview. */
+.ct {
+  display: grid;
+  align-content: start;
+  gap: 0;
+  padding: 18px 18px 28px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--body);
+}
+.ct-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.ct-head h2 {
+  font-size: 14px;
+  font-weight: 580;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.ct-head p {
+  margin-top: 2px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ct-sec {
+  display: grid;
+  gap: 6px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ct-sec h3 {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--graphite);
+}
+.ct-sec ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ct-sec li {
+  position: relative;
+  padding-left: 12px;
+  color: var(--ink);
+}
+.ct-sec li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.65em;
+  width: 4px;
+  height: 1px;
+  background: var(--graphite);
+}
+.ct-sec .u-link {
+  justify-self: start;
+  font-size: 12px;
+}
+.ct-quiet {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ct-warn {
+  color: var(--until);
+}
+.ct-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--quiet);
+}
+.ed-contract {
+  min-width: 0;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+}
+.ed-body.has-contract {
+  grid-template-columns: 340px minmax(0, 1fr) 300px;
+}
+.ed.is-chat-hidden .ed-body.has-contract {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+.ed-body.has-contract.is-contract-hidden {
+  grid-template-columns: 340px minmax(0, 1fr);
+}
+.ed.is-chat-hidden .ed-body.has-contract.is-contract-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+.is-contract-hidden > .ed-contract {
+  display: none;
+}
+.ed-until {
+  display: inline-flex;
+  width: 220px;
+  margin-left: 4px;
+}
+@media (max-width: 1180px) {
+  .ed-body.has-contract,
+  .ed.is-chat-hidden .ed-body.has-contract {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+  .ed.is-chat-hidden .ed-body.has-contract {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ed-body.has-contract:not(.is-contract-hidden) > .ed-contract {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 4;
+    width: min(320px, 90vw);
+    box-shadow: var(--lift);
+  }
+  .ed-until {
+    display: none;
+  }
+}
+.ed-body.has-contract {
+  position: relative;
+}

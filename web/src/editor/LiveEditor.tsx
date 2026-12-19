@@ -53,6 +53,8 @@ import { useSkillActions } from "./skill";
 import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
+import { Contract } from "./Contract";
+import { UntilLine } from "../UntilLine";
 
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
 
@@ -182,6 +184,8 @@ export function LiveEditor({
   const [clock, setClock] = useState(() => Date.now());
   const [busy, setBusy] = useState("");
   const [changeError, setChangeError] = useState("");
+  // The last change that failed, so the bar can run it again in one click.
+  const [failed, setFailed] = useState<{ text: string; label: string } | null>(null);
   const [limit, setLimit] = useState("");
   const [refused, setRefused] = useState<number | null>(null);
   const [done, setDone] = useState("");
@@ -339,6 +343,7 @@ export function LiveEditor({
     setChangeError("");
     setLimit("");
     setDone("");
+    setFailed(null);
     setRun({ label, request: ask, step: "sending", startedAt, controller });
     try {
       const base = await baseFile();
@@ -422,7 +427,10 @@ export function LiveEditor({
       else {
         const blocked = nexusLimit(e);
         if (blocked) setLimit(blocked.message);
-        else setChangeError((e as Error).message + " Your request is still here.");
+        else {
+          setChangeError((e as Error).message + " Your request is still here.");
+          setFailed({ text: ask, label });
+        }
       }
     } finally {
       setRun((r) => (r?.controller === controller ? null : r));
@@ -708,9 +716,26 @@ export function LiveEditor({
       {changeError && (
         <div className="ed-bar is-error" role="alert">
           <span>{changeError}</span>
-          <button className="u-link" onClick={() => setChangeError("")}>
-            Dismiss
-          </button>
+          <span className="ed-bar-actions">
+            {failed && (
+              <button
+                className="u-link"
+                disabled={!!run}
+                onClick={() => void change(failed.text, failed.label)}
+              >
+                Try again
+              </button>
+            )}
+            <button
+              className="u-link"
+              onClick={() => {
+                setChangeError("");
+                setFailed(null);
+              }}
+            >
+              Dismiss
+            </button>
+          </span>
         </div>
       )}
       {error && (
@@ -923,7 +948,28 @@ export function LiveEditor({
         onTitle={canChange ? setTitle : undefined}
         onTitleDone={() => void rename()}
         titleReadOnly={!canChange}
-        state={finished ? "Closed" : "Live, " + endsIn(app.deadline, clock)}
+        state={finished ? "Closed" : "Live"}
+        until={
+          <UntilLine
+            size="row"
+            createdAt={app.createdAt}
+            deadline={app.deadline}
+            closedAt={app.closedAt}
+            now={clock}
+          />
+        }
+        contract={
+          <Contract
+            app={app}
+            version={liveVersion?.n}
+            versions={versions.length}
+            onAccess={finished ? undefined : () => setShare(true)}
+            onHistory={() => {
+              if (tab === "code" && !codeGuard.leave()) return;
+              setTab("history");
+            }}
+          />
+        }
         tone={finished ? "closed" : "live"}
         initialPane="app"
         tabs={tabs}

@@ -381,7 +381,19 @@ function DocumentFrame({
     <div className={"studio-frame" + (check ? " is-checking" : "")}>
       {error && (
         <div className="studio-warning" role="alert">
-          {error}
+          {error.startsWith("App error. ") ? (
+            <>
+              <strong>The preview stopped working.</strong> Something in the app
+              failed while it ran. Describe what you see in the chat and ask for a
+              fix.
+              <details>
+                <summary>What failed</summary>
+                {error.slice(11)}
+              </details>
+            </>
+          ) : (
+            error
+          )}
         </div>
       )}
       <iframe
