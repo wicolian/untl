@@ -101,8 +101,12 @@ are infrastructure settings, not code.
 
 `GET /api/state` and sign-in return `user` (the signed-in person's own name and
 email), `role` and `workspace` (`{id, name, shared}`). The sidebar and the
-Account section show the member, never the owner. Viewers do not see New app,
-Connect or Publish; Publish shows why it is off.
+Account section show the member and whose workspace they work in, never the
+owner as if it were them. A viewer starts on Apps, does not see New app, and
+Publish is off with the reason on hover. In Settings, Connections, Brand, Model
+keys, Slack, Stand-ins and Workflows show one read-only line for a viewer.
+Billing shows for owners only. The server refuses these writes either way; the
+screens only stop people from meeting a refusal.
 
 ## Audit log
 
