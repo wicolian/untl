@@ -872,11 +872,13 @@
             <div class="ship-row">
               <div class="ship-head">
                 <h3>Your own subdomain</h3>
-                <span class="tag coming">Coming</span>
+                <span class="tag available">Available</span>
               </div>
               <p>
-                Host an app on your own subdomain with end-user sign-in. This
-                is being built and is not available yet.
+                Put an app on a subdomain you own, such as
+                support.example.com. Add the DNS records Untl shows and Untl
+                sets up HTTPS. Your users sign in with a code sent to their
+                email, and you choose who may sign in.
               </p>
             </div>
             <div class="ship-row">
@@ -939,6 +941,10 @@ helm install untl deploy/helm/untl -n untl</code></pre>
             <p>Yes, when the owner confirms the action. Postgres, HTTP API, Jira and GitHub connections support write actions. Untl shows the exact change before it runs, and only the signed-in owner can confirm it. Guests cannot post. Other sources are read only and keep a snapshot.</p>
           </details>
           <details>
+            <summary>Can an app run on my own domain?</summary>
+            <p>Yes. In Studio open Share, then Domain and sign-in. Enter a subdomain such as support.example.com and add the DNS records Untl shows. Untl checks the records, sets up HTTPS and serves the app there. Choose who may sign in: anyone who can read a code sent to their email, a list of emails, or one email domain. After the address goes live, DNS can take up to 15 minutes to answer everywhere.</p>
+          </details>
+          <details>
             <summary>What is a stand-in?</summary>
             <p>When a tool goes offline or reaches its limit, another agent can cover the job. Give it a slot, a deadline and an optional run target. Untl records each result once. You can hand the work back early and keep the scorecard.</p>
           </details>
@@ -956,15 +962,15 @@ helm install untl deploy/helm/untl -n untl</code></pre>
           </details>
           <details>
             <summary>Who can see the data?</summary>
-            <p>Each launch asks you to approve the fields and the people who can use the app. Anyone with a shared app link can see the fields and rows you attach, so use data all participants can share. When the link expires, access ends and the organizer keeps the results.</p>
+            <p>Each app asks you to approve the fields and the people who can use it. Anyone with a shared app link can see the fields and rows you attach, so use data all participants can share. On your own subdomain, people must first sign in with a code sent to their email. When the app ends, access ends and the organizer keeps the results.</p>
           </details>
           <details>
             <summary>How do I try it?</summary>
-            <p>Open a free 24-hour demo workspace. It needs no sign-up and includes five Nexus calls, so you can describe an app and launch it right away. Ready-made apps use no model call. The examples above are simulations.</p>
+            <p>Open a free 24-hour demo workspace. It needs no sign-up and includes five Nexus calls, so you can describe an app and publish it right away. Templates use no model call. The examples above are simulations.</p>
           </details>
           <details>
             <summary>Can I self-host Untl?</summary>
-            <p>Yes. Run one image with Docker Compose or Helm in your own cloud. The source is available on GitHub. A self-hosted operator requires a signed commercial license.</p>
+            <p>Yes. Run one image with Docker Compose or Helm in your own cloud. The source is available on GitHub. A free evaluation license in the repository runs Untl until 18 January 2027. Production use requires a signed commercial license.</p>
           </details>
         </div>
       </section>

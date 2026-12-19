@@ -8,8 +8,8 @@ What is synthetic: the demo workspace, the sample datasets under **Connections �
 
 ## Three ways to start
 
-- **New app** generates an interactive HTML, CSS and JavaScript document from a prompt using the selected model. Source data is optional. Try “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Preview edits are temporary. Review the source, give it a deadline, then launch.
-- **Ready-made apps** offers eight jobs with clearly fictional sample data: event check-in, team poll, stock count follow-up, shift swap, customer feedback, equipment loan, training sign-up and incident log. Each opens without a model call and its HTML loads only when chosen.
+- **New app** builds an app from a prompt using the selected model. With Nexus Auto the app is a small React project that the build sandbox type-checks and builds. Source data is optional. Try "Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal." Review the result, then choose **Publish** and pick an end time (**1 day**, **3 days**, **1 week** or **Pick a time**). The link shows in the **App link** box with **Copy** and **Open**.
+- **Templates** in the sidebar lists 17 starting points with clearly fictional sample data, among them Relief desk, Bid room, Support surge desk, event check-in, team poll, stock count follow-up, shift swap, customer feedback, equipment loan, training sign-up and incident log. Each opens without a model call. Edit it before you publish.
 - **My skills** stores the user's own reusable documents. Campaign studio prepares newsletter drafts, checks subscriber lists and archives campaigns. Customer lifecycle prepares welcome, reply and offboarding drafts. Neither sends email or handles mail delivery. Reopen a skill without an inference call. Revisions or repairs use the selected provider. To move a skill to another workspace, download its JSON and paste it under **Use your own HTML or skill JSON**. Skills carry title and code only. Review code for private text before sharing.
 - **Workflows** offers dedicated review, check-in and awards screens with per-person grants, scoring, automatic completion and the versioned untl/v1 manifest. These use a separate list importer and planner. The guided planner supports the host's Nexus key or local template mode. [Try the five-project walkthrough](../templates/README.md).
 
@@ -51,7 +51,7 @@ Confirm each view and approve the launch. A check lasts up to 15 minutes. Changi
 
 ## Give people separate records
 
-To host an assigned review at a dedicated HTTPS address, see [Custom domains](../infra/site/README.md). The workspace owner verifies DNS and the operator configures TLS.
+To put a link app on your own subdomain, open **Share → Domain and sign-in** on the app. Enter a subdomain such as `support.example.com`, add the TXT record that proves you own it and the record that sends visitors to the app, then choose who may sign in: anyone who can read a code sent to their email, a list of emails, or one email domain. On the hosted service Untl requests the HTTPS certificate and connects the address; after it goes live, DNS can take up to 15 minutes to answer everywhere. Sign-in codes are sent by email with AWS SES. To host an assigned review at a dedicated HTTPS address, see [Custom domains](../infra/site/README.md).
 
 To put the review inside your own product, see [Embed an assigned miniapp](../sdk/README.md#embed-an-assigned-miniapp-in-your-product).
 
