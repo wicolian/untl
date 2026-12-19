@@ -191,7 +191,10 @@ fn redact(text: &str, domain: &str) -> (String, Removed) {
         }
         // Secret prefixes: GitHub, OpenAI-style keys, AWS, Slack, Bearer tokens.
         if boundary_before(i) {
-            let prefixed: &[(&str, usize, &dyn Fn(char) -> bool)] = &[
+            // A secret prefix, the least characters after it, and which
+            // characters belong to the secret.
+            type Prefix<'a> = (&'a str, usize, &'a dyn Fn(char) -> bool);
+            let prefixed: &[Prefix] = &[
                 ("ghp_", 16, &|c: char| c.is_ascii_alphanumeric()),
                 ("gho_", 16, &|c: char| c.is_ascii_alphanumeric()),
                 ("ghu_", 16, &|c: char| c.is_ascii_alphanumeric()),

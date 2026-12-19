@@ -141,7 +141,7 @@ pub(crate) fn draft_project(
     id: &str,
     now: i64,
 ) -> Outcome<(String, String)> {
-    let (title, file) = build(id, None)?;
+    let (title, file) = build_for(id, None, None)?;
     let (project, _) = projects::new_project(
         conn,
         user,
