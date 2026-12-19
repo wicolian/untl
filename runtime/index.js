@@ -158,6 +158,7 @@ function deployment(app, now) {
     workspace = app.workspace;
     demo = app.demo === true;
   }
+  if (bindings && Object.keys(bindings.tables).length) check(!!workspace, 400, tablesLib.NO_WORKSPACE);
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
@@ -746,6 +747,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       let bindings;
       if (event.bindings === null) bindings = null;
       else if (event.bindings !== undefined) bindings = pinnedBindings(app, event.bindings, tablesLib.parseSchema(tables));
+      if (bindings) check(!!workspace, 400, tablesLib.NO_WORKSPACE);
       await noDuplicates(store, bindings);
       const updated = await store.release(app, text, steps, aiLimit, assistant, embed, event.release, clock(),
         usesAi ? { workspace, demo } : undefined,
@@ -825,6 +827,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
       const schema = tablesLib.parseSchema(JSON.parse(app.snapshot).tables);
       const text = pinnedBindings(app, event.bindings, schema);
+      if (text) check(!!app.workspace, 400, tablesLib.NO_WORKSPACE);
       await noDuplicates(store, text);
       const updated = await store.setBindings(app, text, app.workspace || '', clock());
       check(updated, 409, 'This app was updated already. Reload.');

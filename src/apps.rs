@@ -393,6 +393,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
                 crate::store::hosted_plan(conn, user, None, project.as_deref(), &tables)
             })
             .await?;
+        crate::store::hosted_scope(&sent_bindings)?;
         if let Some(bindings) = &sent_bindings {
             launch["bindings"] = bindings.clone();
         }

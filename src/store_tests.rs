@@ -825,3 +825,38 @@ async fn a_field_cannot_become_unique_while_records_share_a_value() {
     )
     .await;
 }
+
+/// A hosted launch or release works out its bindings before the runtime is
+/// called. A field type that clashes with the object is refused there, so the
+/// runtime never takes a version that this server then rolls back.
+#[tokio::test]
+async fn a_hosted_plan_refuses_a_field_type_clash_before_the_runtime_is_called() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    let text = customers(None, json!({"name": {"type": "text"}, "email": {"type": "text"}}));
+    let (code, _) = launch(&f.app, &owner, &file("Desk", text, "customer")).await;
+    assert_eq!(code, 200);
+
+    let conn = rusqlite::Connection::open(&f.path).unwrap();
+    let owner_id: i64 = conn
+        .query_row("SELECT id FROM owners ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    let clash = crate::tables::parse_tables(Some(&customers(
+        None,
+        json!({"name": {"type": "text"}, "email": {"type": "number"}}),
+    )))
+    .unwrap();
+    let refused = crate::store::hosted_plan(&conn, owner_id, None, None, &clash).unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("already has \\\"email\\\" as text"),
+        "{refused:?}"
+    );
+    let fixed = crate::tables::parse_tables(Some(&customers(
+        None,
+        json!({"name": {"type": "text"}, "email": {"type": "text"}}),
+    )))
+    .unwrap();
+    let plan = crate::store::hosted_plan(&conn, owner_id, None, None, &fixed).unwrap().unwrap();
+    assert_eq!(plan["tables"]["customer"]["object"], "customer");
+}

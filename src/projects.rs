@@ -1053,6 +1053,7 @@ async fn release_app(
             } else {
                 None
             };
+            crate::store::hosted_scope(&bindings)?;
             crate::hands::retool(conn, &ident, &parts.feeds, &parts.actions, &steps)?;
             let title = parts.title.clone();
             let html = guest;

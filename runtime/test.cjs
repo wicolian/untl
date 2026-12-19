@@ -1460,7 +1460,7 @@ test('hosted shared objects: one row set per workspace object, refusals, isolati
     n += 1;
     const appId = (n.toString(16)).padStart(2, '0').repeat(32), tok = (n + 100).toString(16).padStart(2, '0').repeat(32);
     const result = await run({ op: 'deploy', app: { ...app, id: appId, token: tok, tables, functions: fns,
-      ...(bindings === undefined ? {} : { bindings }), workspace } });
+      ...(bindings === undefined ? {} : { bindings }), ...(workspace === null ? {} : { workspace }) } });
     return { appId, tok, result, share: '/api/share/' + tok };
   }
   const post = (path, b) => ({ version: '2.0', requestContext: { http: { method: 'POST' } }, rawPath: path, body: JSON.stringify(b) });
@@ -1545,6 +1545,16 @@ test('hosted shared objects: one row set per workspace object, refusals, isolati
   const crossed = await launch({ bindings: bind(storeY), workspace: wsX });
   assert.equal(crossed.result.status, 403);
   assert.match(crossed.result.error, /belongs to another workspace/);
+  // An app sent with no workspace mark has nothing to pin a store to: refused on
+  // deploy and on release, never pinned to an empty workspace.
+  const unscoped = await launch({ bindings: bind(storeX), workspace: null });
+  assert.equal(unscoped.result.status, 400);
+  assert.match(unscoped.result.error, /need a workspace/);
+  const noMark = await launch({ tables: customer(), workspace: null });
+  const late = await run({ op: 'release', id: noMark.appId, release: 1, bindings: bind(storeX),
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: '', tables: customer(), functions: fns } });
+  assert.equal(late.status, 400);
+  assert.match(late.error, /need a workspace/);
   const moved = await run({ op: 'bindings', id: refunds.appId, bindings: bind(storeY) });
   assert.equal(moved.status, 409);
   const yMoved = await run({ op: 'release', id: yApp.appId, release: 1, bindings: bind(storeX),

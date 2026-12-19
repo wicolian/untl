@@ -67,6 +67,8 @@ export type MapUse = {
   open: boolean;
   /** False until the owner first sets a level for this app and object. */
   granted?: boolean;
+  /** Who opens the app: anyone with its link, or the people it is assigned to. */
+  audience?: "link" | "people";
 };
 type MapTool = {
   name: string;
@@ -1063,6 +1065,15 @@ function ObjectPage({
   );
 }
 
+/** Who will see the records once the owner grants access, in plain words. */
+const guestLine = (u: MapUse, app: string) =>
+  (u.audience === "people"
+    ? `People who can open ${app} will see these records, only the fields it declares`
+    : `Anyone with ${app}'s link will see these records, only the fields it declares`) +
+  (allowed(u, "write")
+    ? ", and with Read and write can change them through the app's actions."
+    : ".");
+
 /** An open app whose binding the owner has not granted yet. */
 const waiting = (u: MapUse) => u.open && u.granted === false && u.mode === "none";
 /** The file's ask is a ceiling: an app that asks to read never writes. */
@@ -1389,10 +1400,7 @@ function SharedObjectPage({
                               </button>
                             ))}
                           </div>
-                          <small>
-                            Anyone with {title(u)}'s link will see these
-                            records, only the fields it declares.
-                          </small>
+                          <small>{guestLine(u, title(u))}</small>
                         </div>
                       ) : (
                         <div

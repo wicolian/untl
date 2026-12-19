@@ -91,6 +91,7 @@ function dynamo(TableName) {
     let store = null;
     try { store = Object.values(JSON.parse(text).tables || {})[0]?.store || null; } catch { store = null; }
     if (!store) return null;
+    if (!owner) throw live.fail(400, tablesLib.NO_WORKSPACE);
     return { Put: { TableName, Item: marshall({ id: storeOwnerKey(store), store, owner }),
       ConditionExpression: 'attribute_not_exists(id) OR #owner = :owner',
       ExpressionAttributeNames: { '#owner': 'owner' }, ExpressionAttributeValues: marshall({ ':owner': owner }) } };
@@ -125,11 +126,11 @@ function dynamo(TableName) {
   }
   // Own tables load from the app's keys. A bound table loads only when this call
   // may read it, from its object's keys, under the app's table name.
-  async function loadTableRows(app, schema, readable = {}) {
+  async function loadTableRows(app, schema, readable = {}, only = null) {
     const rows = {};
     const keys = [];
     for (const [table, spec] of Object.entries(schema.tables)) {
-      if (spec.object) continue;
+      if (spec.object || (only !== null && table !== only)) continue;
       const ids = await tableIndex(app.id, table);
       for (const id of Object.keys(ids)) keys.push({ table, id, name: tableRowKey(app.id, table, id) });
     }
@@ -888,7 +889,10 @@ function dynamo(TableName) {
       await this.liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
       const bindings = tablesLib.appBindings(app, schema);
       if (Object.hasOwn(schema.tables, table)) tablesLib.bindingFor(schema, bindings, table, false);
-      const rows = await loadTableRows(app, schema, tablesLib.readableBindings(schema, bindings));
+      // Load only the rows of the table asked for: its own rows, or its object's.
+      const readable = tablesLib.readableBindings(schema, bindings);
+      const rows = await loadTableRows(app, schema, Object.hasOwn(readable, table) ? { [table]: readable[table] } : {},
+        table);
       return tablesLib.presentRows(schema, table, rows);
     },
     async tableFn(app, schema, functions, name, input, owner, now) {

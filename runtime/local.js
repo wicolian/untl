@@ -18,6 +18,7 @@ function memoryStore() {
   }
   function checkOwner(text, owner) {
     const store = text ? bindingStoreOf(text) : null;
+    if (store && !owner) throw live.fail(400, tables.NO_WORKSPACE);
     if (store && storeOwners.has(store) && storeOwners.get(store) !== owner) throw live.fail(403, OTHER_WORKSPACE);
     return store;
   }
@@ -299,7 +300,9 @@ function memoryStore() {
       liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
       const bindings = tables.appBindings(app, schema);
       if (Object.hasOwn(schema.tables, table)) tables.bindingFor(schema, bindings, table, false);
-      return tables.presentRows(schema, table, loadRows(app, schema, tables.readableBindings(schema, bindings)));
+      const readable = tables.readableBindings(schema, bindings);
+      const only = Object.hasOwn(readable, table) ? { [table]: readable[table] } : {};
+      return tables.presentRows(schema, table, loadRows(app, schema, only));
     },
     async tableFn(app, schema, functions, name, input, owner, now) {
       activeApp(app.id, app.grant, now);

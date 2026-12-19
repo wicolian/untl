@@ -122,7 +122,14 @@ re-reads and is refused. A workspace switch change or an owner level change is p
 to the open hosted apps at once (`op: bindings`). Every binding write checks
 `sowner:<store>` in the same transaction, so an app of workspace X can never be bound
 to workspace Y's store, whatever the request says. An app never moves to another
-store.
+store. The pin is the workspace mark: a server with no workspace scope sends none, so
+its hosted apps cannot bind map objects (refused with a plain message, never pinned to
+an empty mark).
+
+The checks that `sync` runs after a hosted launch or release (one type per field, no
+shared values in a field that becomes unique) run first, as a dry run, while the
+bindings are worked out. A clash is refused before the runtime is called, so the runtime
+never holds a version that this server then rolls back.
 
 The runtime role already has item rights on the whole apps table, so the new key
 prefixes need no infrastructure change.

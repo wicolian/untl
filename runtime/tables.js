@@ -655,8 +655,13 @@ async function preflightFunctions(functions) {
   }
 }
 
+// A store is pinned to the workspace that first binds it. An app sent with no
+// workspace mark has nothing to pin, so its bindings are refused, never pinned to ''.
+const NO_WORKSPACE = 'Shared objects on hosted apps need a workspace. Set the workspace scope on this server, then try again.';
+
 module.exports = {
   LIMITS, fail, parseSchema, parseFunctions, Engine, presentRows,
   validateInput, callFunction, preflightFunctions,
-  parseBindings, appBindings, bindingFor, bindingStore, readableBindings, NO_BINDINGS, storeId, validName,
+  parseBindings, appBindings, bindingFor, bindingStore, readableBindings, NO_BINDINGS, NO_WORKSPACE, storeId,
+  validName,
 };

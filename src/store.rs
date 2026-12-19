@@ -395,6 +395,13 @@ pub fn hosted_plan(
     }
     ready(conn, owner, tables)?;
     let store = store_id(conn, owner)?.ok_or_else(Error::internal)?;
+    // The checks `sync` runs after the runtime accepts, run first here: a field
+    // type clash or a unique field with shared values is refused before anything
+    // is sent, so the runtime never holds a version this server then rolls back.
+    for (_, object, _, columns) in &wanted {
+        no_duplicates(conn, owner, object, columns)?;
+        type_clash(conn, owner, object, columns)?;
+    }
     let mut out = Map::new();
     for (tbl, object, asked, columns) in wanted {
         let cap = match app {
@@ -608,6 +615,55 @@ fn no_duplicates(
     Ok(())
 }
 
+/// The fields an object has on record.
+fn stored_fields(conn: &Connection, owner: i64, object: &str) -> Outcome<Map<String, Value>> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT columns FROM map_objects WHERE owner=?1 AND name=?2",
+            params![owner, object],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(stored
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default())
+}
+
+/// One type per field: a binding that gives a field another type is refused.
+fn type_clash(
+    conn: &Connection,
+    owner: i64,
+    object: &str,
+    columns: &Map<String, Value>,
+) -> Outcome<()> {
+    let fields = stored_fields(conn, owner, object)?;
+    for (name, spec) in columns {
+        let kind = spec["type"].as_str().unwrap_or("text");
+        if let Some(old) = fields.get(name)
+            && old["type"].as_str() != Some(kind)
+        {
+            return Err(Error::bad_text(format!(
+                "The map object \"{object}\" already has \"{name}\" as {}. Use the same type in this app.",
+                old["type"].as_str().unwrap_or("another type")
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The workspace mark pins a hosted store. A server with no workspace scope has
+/// no mark to pin, so its hosted apps cannot bind map objects.
+pub fn hosted_scope(plan: &Option<Value>) -> Outcome<()> {
+    if plan.is_some() && crate::cloud::scope_marks().is_none() {
+        return Err(Error::bad(
+            "Shared objects on hosted apps need a workspace. Set the workspace scope on this server, then try again.",
+        ));
+    }
+    Ok(())
+}
+
 /// Add a binding's columns to its object. One type per field: a clash is refused.
 fn grow_object(
     conn: &Connection,
@@ -616,31 +672,12 @@ fn grow_object(
     columns: &Map<String, Value>,
     now: i64,
 ) -> Outcome<()> {
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT columns FROM map_objects WHERE owner=?1 AND name=?2",
-            params![owner, object],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let mut fields: Map<String, Value> = stored
-        .as_deref()
-        .and_then(|t| serde_json::from_str::<Value>(t).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    type_clash(conn, owner, object, columns)?;
+    let mut fields = stored_fields(conn, owner, object)?;
     for (name, spec) in columns {
         let kind = spec["type"].as_str().unwrap_or("text");
-        match fields.get(name) {
-            Some(old) if old["type"].as_str() != Some(kind) => {
-                return Err(Error::bad_text(format!(
-                    "The map object \"{object}\" already has \"{name}\" as {}. Use the same type in this app.",
-                    old["type"].as_str().unwrap_or("another type")
-                )));
-            }
-            Some(_) => {}
-            None => {
-                fields.insert(name.clone(), json!({"type": kind}));
-            }
+        if !fields.contains_key(name) {
+            fields.insert(name.clone(), json!({"type": kind}));
         }
         // Unique sticks: once one app says a field is unique, every write keeps it so.
         if spec["unique"] == true {
@@ -685,7 +722,8 @@ pub fn objects(conn: &Connection, owner: i64) -> Outcome<Vec<Value>> {
         )?;
         let mut used = conn.prepare(
             "SELECT b.app, COALESCE(a.project, b.app), b.tbl, b.asked, b.cap, a.closed IS NULL,
-                    EXISTS(SELECT 1 FROM map_caps c WHERE c.app=b.app AND c.object=b.object)
+                    EXISTS(SELECT 1 FROM map_caps c WHERE c.app=b.app AND c.object=b.object),
+                    a.access IS NOT NULL
              FROM map_bindings b JOIN custom_apps a ON a.id=b.app
              WHERE b.owner=?1 AND b.object=?2 ORDER BY a.created, b.app",
         )?;
@@ -703,6 +741,9 @@ pub fn objects(conn: &Connection, owner: i64) -> Outcome<Vec<Value>> {
                     "open": r.get::<_, bool>(5)?,
                     // false until the owner first sets a level: the map asks to grant it.
                     "granted": r.get::<_, bool>(6)?,
+                    // Who opens the app: anyone with its link, or the people it is
+                    // assigned to (or who sign in to its site).
+                    "audience": if r.get::<_, bool>(7)? { "link" } else { "people" },
                 }))
             })?
             .collect::<rusqlite::Result<_>>()?;
