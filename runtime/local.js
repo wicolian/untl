@@ -7,7 +7,35 @@ const tables = require('./tables');
 function memoryStore() {
   const apps = new Map(), grants = new Map(), rates = new Map();
   const liveHeads = new Map(), livePages = new Map(), liveRates = new Map();
-  const tableRows = new Map(), tableSeqs = new Map();
+  const tableRows = new Map(), tableSeqs = new Map(), tableVersions = new Map();
+  // Shared map objects, keyed by store and object, never by app. Nothing here
+  // is dropped when an app closes or is purged.
+  const sharedRows = new Map(), sharedSeqs = new Map(), sharedVersions = new Map(), storeOwners = new Map();
+  const sharedKey = binding => binding.store + ':' + binding.object;
+  const OTHER_WORKSPACE = 'This map object belongs to another workspace.';
+  function bindingStoreOf(text) {
+    try { return Object.values(JSON.parse(text).tables || {})[0]?.store || null; } catch { return null; }
+  }
+  function checkOwner(text, owner) {
+    const store = text ? bindingStoreOf(text) : null;
+    if (store && storeOwners.has(store) && storeOwners.get(store) !== owner) throw live.fail(403, OTHER_WORKSPACE);
+    return store;
+  }
+  function claimOwner(store, owner) {
+    if (store && !storeOwners.has(store)) storeOwners.set(store, owner);
+  }
+  function loadRows(app, schema, readable) {
+    const own = tableRows.get(app.id) || {};
+    const rows = {};
+    for (const [name, list] of Object.entries(own)) {
+      if (!schema.tables[name]?.object) rows[name] = list;
+    }
+    for (const [name, binding] of Object.entries(readable)) {
+      const list = sharedRows.get(sharedKey(binding));
+      if (list) rows[name] = list;
+    }
+    return rows;
+  }
   const hands = new Map(), handWrites = new Map();
   const siteHosts = new Map(), siteCodes = new Map(), siteUsers = new Map(), siteSessions = new Map(),
     siteRates = new Map();
@@ -36,7 +64,9 @@ function memoryStore() {
   }
   const store = {
     create(app) {
+      const store = checkOwner(app.bindings, app.workspace || '');
       if (apps.has(app.id) || grants.has(app.grant)) return false;
+      claimOwner(store, app.workspace || '');
       grants.set(app.grant, app.id);
       apps.set(app.id, app);
       return true;
@@ -51,7 +81,8 @@ function memoryStore() {
       return true;
     },
     close(id, at) {
-      const { grant, snapshot, ...app } = apps.get(id);
+      // Closing drops the app's object bindings. The object rows stay.
+      const { grant, snapshot, bindings, ...app } = apps.get(id);
       app.closedAt ??= at;
       apps.set(id, app);
       return app;
@@ -266,23 +297,85 @@ function memoryStore() {
     async tableList(app, schema, table, now) {
       activeApp(app.id, app.grant, now);
       liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
-      return tables.presentRows(schema, table, tableRows.get(app.id) || {});
+      const bindings = tables.appBindings(app, schema);
+      if (Object.hasOwn(schema.tables, table)) tables.bindingFor(schema, bindings, table, false);
+      return tables.presentRows(schema, table, loadRows(app, schema, tables.readableBindings(schema, bindings)));
     },
     async tableFn(app, schema, functions, name, input, owner, now) {
       activeApp(app.id, app.grant, now);
       liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
-      const rows = tableRows.get(app.id) || {};
-      const seq = tableSeqs.get(app.id) || 0;
-      const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner });
-      tableRows.set(app.id, result.rows);
-      tableSeqs.set(app.id, result.seq);
-      return result.value;
+      const bindings = tables.appBindings(app, schema);
+      const readable = tables.readableBindings(schema, bindings);
+      // Same shape as DynamoDB: read versions, run, and write only if no other
+      // call changed the app's rows or a touched object in between.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const ownVersion = tableVersions.get(app.id) || 0;
+        const versions = {};
+        const bound = { on: bindings.on, tables: {} };
+        for (const [table, binding] of Object.entries(readable)) {
+          versions[table] = sharedVersions.get(sharedKey(binding)) || 0;
+          bound.tables[table] = { ...binding, seq: sharedSeqs.get(sharedKey(binding)) || 0 };
+        }
+        const rows = loadRows(app, schema, readable);
+        const seq = tableSeqs.get(app.id) || 0;
+        const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner, bound });
+        const touched = Object.keys(readable).filter(table =>
+          JSON.stringify(rows[table] || []) !== JSON.stringify(result.rows[table] || []));
+        for (const table of touched) {
+          if (readable[table].mode !== 'write') throw live.fail(403, 'This app may only read this map object.');
+        }
+        const stale = (tableVersions.get(app.id) || 0) !== ownVersion || touched.some(table =>
+          (sharedVersions.get(sharedKey(readable[table])) || 0) !== versions[table]);
+        if (stale) continue;
+        const own = { ...(tableRows.get(app.id) || {}) };
+        for (const [table, list] of Object.entries(result.rows)) {
+          if (!schema.tables[table]?.object) own[table] = list;
+        }
+        for (const table of Object.keys(own)) {
+          if (!schema.tables[table]?.object && !Object.hasOwn(result.rows, table)) delete own[table];
+        }
+        tableRows.set(app.id, own);
+        tableSeqs.set(app.id, result.seq);
+        tableVersions.set(app.id, ownVersion + 1);
+        for (const table of touched) {
+          const k = sharedKey(readable[table]);
+          sharedRows.set(k, result.rows[table] || []);
+          sharedSeqs.set(k, Math.max(sharedSeqs.get(k) || 0, result.seqs?.[table] || 0));
+          sharedVersions.set(k, versions[table] + 1);
+        }
+        return result.value;
+      }
+      throw live.fail(409, 'The app changed. Try again.');
     },
-    release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks) {
+    setBindings(app, text, owner, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now ||
+          (Number(current.release) || 0) !== (Number(app.release) || 0)) return false;
+      const store = checkOwner(text, owner);
+      claimOwner(store, owner);
+      const next = { ...current };
+      if (text) next.bindings = text; else delete next.bindings;
+      apps.set(app.id, next);
+      return true;
+    },
+    sharedRows(store, object) {
+      return sharedRows.get(store + ':' + object) || [];
+    },
+    storeCounts(store, objects) {
+      const counts = {};
+      for (const object of objects) counts[object] = (sharedRows.get(store + ':' + object) || []).length;
+      return counts;
+    },
+    release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks, bindings) {
       const current = apps.get(app.id);
       if (!current || current.closedAt !== null || current.deadline <= now) return false;
       if ((Number(current.release) || 0) + 1 !== release) return false;
+      const store = bindings?.text ? checkOwner(bindings.text, bindings.owner) : null;
+      claimOwner(store, bindings?.owner);
       const next = { ...current, snapshot, release, steps, aiLimit };
+      if (bindings) {
+        if (bindings.text) next.bindings = bindings.text; else delete next.bindings;
+      }
       if (marks) {
         if (marks.workspace !== undefined) next.workspace = marks.workspace;
         next.demo = marks.demo === true;

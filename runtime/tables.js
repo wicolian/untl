@@ -42,11 +42,24 @@ function parseSchema(value) {
       throw fail(400, `Table name "${name}" must be lowercase letters, digits or _ and at most ${LIMITS.name} characters.`);
     }
     const body = value[name];
-    if (!isObject(body)) throw fail(400, `tables.${name} must be an object with these keys: columns, indexes.`);
+    if (!isObject(body)) throw fail(400, `tables.${name} must be an object with these keys: columns, indexes, object, access.`);
     for (const key of Object.keys(body)) {
-      if (key !== 'columns' && key !== 'indexes') {
-        throw fail(400, `Unknown key "tables.${name}.${key}". Allowed keys: columns, indexes.`);
+      if (!['columns', 'indexes', 'object', 'access'].includes(key)) {
+        throw fail(400, `Unknown key "tables.${name}.${key}". Allowed keys: columns, indexes, object, access.`);
       }
+    }
+    let object = null;
+    if (body.object !== undefined && body.object !== null) {
+      if (!validName(body.object)) {
+        throw fail(400, `tables.${name}.object must be a map object name: lowercase letters, digits or _ and at most ${LIMITS.name} characters.`);
+      }
+      object = body.object;
+    }
+    let access = null;
+    if (body.access !== undefined && body.access !== null) {
+      if (!object) throw fail(400, `tables.${name}.access is only allowed with object.`);
+      if (body.access !== 'read' && body.access !== 'write') throw fail(400, `tables.${name}.access must be read or write.`);
+      access = body.access;
     }
     if (!isObject(body.columns)) throw fail(400, `tables.${name}.columns must be an object of column names.`);
     const columns = {};
@@ -103,7 +116,20 @@ function parseSchema(value) {
         if (!indexes.includes(col)) indexes.push(col);
       }
     }
-    schema.tables[name] = { columns, indexes };
+    if (object && Object.values(columns).some(spec => spec.type === 'ref')) {
+      throw fail(400, `Table "${name}" uses a map object, so it cannot have ref columns yet.`);
+    }
+    schema.tables[name] = object
+      ? { columns, indexes, object, access: access || 'write' }
+      : { columns, indexes };
+  }
+  const objects = new Map();
+  for (const [name, table] of Object.entries(schema.tables)) {
+    if (!table.object) continue;
+    if (objects.has(table.object)) {
+      throw fail(400, `Tables "${objects.get(table.object)}" and "${name}" both use the map object "${table.object}". Use one table for it.`);
+    }
+    objects.set(table.object, name);
   }
   for (const [name, table] of Object.entries(schema.tables)) {
     for (const [col, spec] of Object.entries(table.columns)) {
@@ -113,6 +139,77 @@ function parseSchema(value) {
     }
   }
   return schema;
+}
+
+// Shared map objects. The operator sends each app's bindings: for every table
+// that declares `object`, the workspace store id, the object, the mode the owner
+// allows (already the lower of the file's access and the owner's cap) and the
+// object-wide unique fields. A guest request never carries bindings.
+const MODES = ['none', 'read', 'write'];
+const storeId = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const NO_BINDINGS = Object.freeze({ on: false, tables: Object.freeze({}) });
+
+function parseBindings(value, schema) {
+  if (value === undefined || value === null) return NO_BINDINGS;
+  const bad = () => fail(400, 'Invalid bindings.');
+  if (!isObject(value) || typeof value.on !== 'boolean' || !isObject(value.tables)) throw bad();
+  const tables = {};
+  let store = null;
+  for (const [name, binding] of Object.entries(value.tables)) {
+    const table = schema.tables[name];
+    if (!table || !table.object || !isObject(binding)) throw bad();
+    if (!storeId(binding.store) || binding.object !== table.object || !MODES.includes(binding.mode)) throw bad();
+    if (!Array.isArray(binding.unique) || binding.unique.length > LIMITS.columns ||
+        !binding.unique.every(validName)) throw bad();
+    if (store !== null && binding.store !== store) throw bad();
+    store = binding.store;
+    // The file's own access is a ceiling too: a read table never writes.
+    const mode = table.access === 'read' && binding.mode === 'write' ? 'read' : binding.mode;
+    tables[name] = { store: binding.store, object: binding.object, mode, unique: [...new Set(binding.unique)].sort() };
+  }
+  return { on: value.on, tables };
+}
+
+// The store id the bindings name, or null when they name none.
+function bindingStore(bindings) {
+  const first = Object.values(bindings.tables)[0];
+  return first ? first.store : null;
+}
+
+// Resolve one table: null for an own table, the binding for a shared one, or a
+// refusal with the same words the self-hosted server uses.
+function bindingFor(schema, bindings, tableName, write) {
+  const table = schema.tables[tableName];
+  if (!table || !table.object) return null;
+  if (!bindings.on) {
+    throw fail(403, 'This app uses a shared map object, but shared objects are off for this workspace.');
+  }
+  const binding = bindings.tables[tableName];
+  const mode = binding && binding.object === table.object ? binding.mode : 'none';
+  if (mode === 'none') throw fail(403, 'This app may not use this map object.');
+  if (write && mode !== 'write') throw fail(403, 'This app may only read this map object.');
+  return binding;
+}
+
+// The bindings stored on an app, checked against its current tables. Anything
+// that does not fit refuses every bound table: fail closed, never fall back.
+function appBindings(app, schema) {
+  if (typeof app?.bindings !== 'string' || !app.bindings) return NO_BINDINGS;
+  try {
+    return parseBindings(JSON.parse(app.bindings), schema);
+  } catch {
+    return NO_BINDINGS;
+  }
+}
+
+// The bound tables this call may read, so storage loads only those rows.
+function readableBindings(schema, bindings) {
+  const out = {};
+  if (!bindings.on) return out;
+  for (const [name, binding] of Object.entries(bindings.tables)) {
+    if (schema.tables[name]?.object === binding.object && binding.mode !== 'none') out[name] = binding;
+  }
+  return out;
 }
 
 function parseFunctions(value) {
@@ -209,8 +306,15 @@ function matches(value, filter) {
 }
 
 class Engine {
-  constructor(schema, rows, seq) {
+  // `shared` maps each readable bound table to { mode, unique, seq }; `on` is the
+  // workspace switch. Without them every bound table is refused.
+  constructor(schema, rows, seq, bound) {
     this.schema = schema;
+    this.bound = { on: bound?.on === true, tables: { ...(bound?.tables || {}) } };
+    this.seqs = {};
+    for (const [name, b] of Object.entries(this.bound.tables)) {
+      this.seqs[name] = Number.isInteger(b.seq) && b.seq >= 0 ? b.seq : 0;
+    }
     this.rows = {};
     for (const [table, list] of Object.entries(rows || {})) {
       this.rows[table] = Array.isArray(list)
@@ -227,6 +331,17 @@ class Engine {
     return this.schema.tables[name];
   }
 
+  // Refuse a bound table this call may not read or write.
+  guard(name, write) {
+    const table = this.table(name);
+    if (table.object) bindingFor(this.schema, this.bound, name, write);
+    return table;
+  }
+
+  shared(name) {
+    return !!this.schema.tables[name]?.object;
+  }
+
   list(tableName) {
     if (!Object.hasOwn(this.rows, tableName)) this.rows[tableName] = [];
     return this.rows[tableName];
@@ -241,15 +356,21 @@ class Engine {
     return out;
   }
 
-  totalRows() {
+  // Limits count one place: the app's own tables together, or one shared object.
+  placeLists(tableName) {
+    if (this.shared(tableName)) return [this.list(tableName)];
+    return Object.entries(this.rows).filter(([name]) => !this.shared(name)).map(([, list]) => list);
+  }
+
+  totalRows(tableName) {
     let total = 0;
-    for (const list of Object.values(this.rows)) total += list.length;
+    for (const list of this.placeLists(tableName)) total += list.length;
     return total;
   }
 
-  totalBytes() {
+  totalBytes(tableName) {
     let total = 0;
-    for (const list of Object.values(this.rows)) {
+    for (const list of this.placeLists(tableName)) {
       for (const row of list) total += Buffer.byteLength(JSON.stringify(row.data));
     }
     return total;
@@ -284,12 +405,17 @@ class Engine {
     return data;
   }
 
-  checkUnique(tableName, rowId, data) {
+  // On a shared object an update checks only the fields it changes: rows that
+  // shared a value before a field became unique can still be edited elsewhere.
+  checkUnique(tableName, rowId, data, before = null) {
     const table = this.schema.tables[tableName];
-    for (const [col, spec] of Object.entries(table.columns)) {
-      if (!spec.unique) continue;
+    // A shared object keeps one unique rule for every app that writes it.
+    const unique = new Set(Object.entries(table.columns).filter(([, spec]) => spec.unique).map(([col]) => col));
+    if (table.object) for (const col of this.bound.tables[tableName]?.unique || []) unique.add(col);
+    for (const col of unique) {
       const value = data[col];
       if (value === null || value === undefined) continue;
+      if (before && table.object && before[col] === value) continue;
       for (const row of this.list(tableName)) {
         if (row.id === rowId) continue;
         if (row.data[col] === value) {
@@ -312,14 +438,14 @@ class Engine {
   }
 
   get(tableName, id) {
-    this.table(tableName);
+    this.guard(tableName, false);
     if (typeof id !== 'string') return null;
     const row = this.list(tableName).find(item => item.id === id);
     return row ? this.present(tableName, row) : null;
   }
 
   listRows(tableName, options) {
-    const table = this.table(tableName);
+    const table = this.guard(tableName, false);
     const opts = options === undefined || options === null ? {} : options;
     if (!isObject(opts)) throw fail(400, 'list options must be an object.');
     for (const key of Object.keys(opts)) {
@@ -368,24 +494,30 @@ class Engine {
   }
 
   insert(tableName, values) {
-    this.table(tableName);
+    this.guard(tableName, true);
+    const shared = this.shared(tableName);
     const data = this.cleanInsert(tableName, values);
-    if (this.totalRows() >= LIMITS.rows) throw fail(429, 'This app has reached its 2,000 row limit.');
+    if (this.totalRows(tableName) >= LIMITS.rows) {
+      throw fail(429, shared ? 'Shared objects have reached their 2,000 row limit.' : 'This app has reached its 2,000 row limit.');
+    }
     const size = Buffer.byteLength(JSON.stringify(data));
     if (size > LIMITS.rowBytes) throw fail(429, 'A row can hold at most 8 KB. Split long text across rows or shorten it.');
-    if (this.totalBytes() + size > LIMITS.bytes) throw fail(429, 'This app has reached its 3 MB row limit.');
+    if (this.totalBytes(tableName) + size > LIMITS.bytes) {
+      throw fail(429, shared ? 'Shared objects have reached their 3 MB row limit.' : 'This app has reached its 3 MB row limit.');
+    }
     this.checkUnique(tableName, null, data);
     this.checkRefs(tableName, data);
-    const next = this.seq + 1;
+    // A shared object numbers its own rows, so ids never depend on which app wrote them.
+    const next = (shared ? this.seqs[tableName] || 0 : this.seq) + 1;
     const id = 'r' + next;
-    this.seq = next;
+    if (shared) this.seqs[tableName] = next; else this.seq = next;
     const row = { id, seq: next, data };
     this.list(tableName).push(row);
     return this.present(tableName, row);
   }
 
   update(tableName, id, patch) {
-    this.table(tableName);
+    this.guard(tableName, true);
     const rows = this.list(tableName);
     const row = rows.find(item => item.id === id);
     if (!row) throw fail(400, `No row with id "${id}" in "${tableName}".`);
@@ -393,15 +525,17 @@ class Engine {
     const size = Buffer.byteLength(JSON.stringify(data));
     if (size > LIMITS.rowBytes) throw fail(429, 'A row can hold at most 8 KB. Split long text across rows or shorten it.');
     const delta = size - Buffer.byteLength(JSON.stringify(row.data));
-    if (this.totalBytes() + delta > LIMITS.bytes) throw fail(429, 'This app has reached its 3 MB row limit.');
-    this.checkUnique(tableName, id, data);
+    if (this.totalBytes(tableName) + delta > LIMITS.bytes) {
+      throw fail(429, this.shared(tableName) ? 'Shared objects have reached their 3 MB row limit.' : 'This app has reached its 3 MB row limit.');
+    }
+    this.checkUnique(tableName, id, data, row.data);
     this.checkRefs(tableName, data);
     row.data = data;
     return this.present(tableName, row);
   }
 
   delete(tableName, id) {
-    this.table(tableName);
+    this.guard(tableName, true);
     const rows = this.list(tableName);
     const index = rows.findIndex(item => item.id === id);
     if (index < 0) throw fail(400, `No row with id "${id}" in "${tableName}".`);
@@ -495,17 +629,20 @@ function runWorker(payload) {
   });
 }
 
-async function callFunction({ schema, functions, name, input, rows, seq, owner }) {
+async function callFunction({ schema, functions, name, input, rows, seq, owner, bound }) {
   const fn = Object.hasOwn(functions, name) ? functions[name] : null;
   if (!fn) throw fail(400, `This app has no server function "${name}".`);
   if (fn.ownerOnly && !owner) throw fail(403, "Only the app's owner can do this.");
   validateInput(input);
-  const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0 });
+  const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0, bound: bound || null });
   if (!result || result.ok !== true) {
-    throw fail(result && result.kind === 'user' ? 400 : 422,
+    throw fail(result && result.kind === 'refused' ? 403 : result && result.kind === 'user' ? 400 : 422,
       (result && typeof result.error === 'string' && result.error.slice(0, 300)) || 'The function failed.');
   }
-  return { value: result.value === undefined ? null : result.value, rows: result.rows || {}, seq: result.seq || 0 };
+  return {
+    value: result.value === undefined ? null : result.value, rows: result.rows || {}, seq: result.seq || 0,
+    seqs: result.seqs || {},
+  };
 }
 
 async function preflightFunctions(functions) {
@@ -521,4 +658,5 @@ async function preflightFunctions(functions) {
 module.exports = {
   LIMITS, fail, parseSchema, parseFunctions, Engine, presentRows,
   validateInput, callFunction, preflightFunctions,
+  parseBindings, appBindings, bindingFor, bindingStore, readableBindings, NO_BINDINGS, storeId, validName,
 };

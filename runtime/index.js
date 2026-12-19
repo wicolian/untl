@@ -108,6 +108,13 @@ function deployment(app, now) {
     tablesLib.parseFunctions(app.functions);
     functionDecl = app.functions;
   }
+  // Shared map objects: the operator sends which tables use which object of the
+  // workspace store, and how far each may go. Stored as checked text; anything
+  // that later stops fitting the tables refuses those tables (fail closed).
+  let bindings;
+  if (app.bindings !== undefined && app.bindings !== null) {
+    bindings = tablesLib.parseBindings(app.bindings, tablesLib.parseSchema(app.tables));
+  }
   if (app.html.startsWith(stock.prefix)) app = structuredClone(app);
   const counting = stock.prepare(app, check);
   const assigned = Object.hasOwn(app, 'assignments') ? assignedDeployment(app, now) : null;
@@ -158,7 +165,49 @@ function deployment(app, now) {
     ...(usesAi ? { steps, aiLimit } : {}),
     ...(workspace !== undefined ? { workspace, demo } : {}),
     ...(assistant ? { assistant } : {}), ...(embed ? { embed } : {}),
-    ...(app.voice === true ? { voice: true } : {}) };
+    ...(app.voice === true ? { voice: true } : {}),
+    ...(bindings && Object.keys(bindings.tables).length ? { bindings: JSON.stringify(bindings) } : {}) };
+}
+
+// The store an app's saved bindings name; '' when they cannot be read, which
+// matches no store. An app never moves to another store: a new store means a
+// request for another workspace.
+function storedStore(app) {
+  try {
+    const first = Object.values(JSON.parse(app.bindings).tables || {})[0];
+    return first && tablesLib.storeId(first.store) ? first.store : '';
+  } catch {
+    return '';
+  }
+}
+// A field can become unique only while no two records of the object share a
+// value in it; otherwise every later edit of those records would be refused.
+async function noDuplicates(store, text) {
+  if (!text) return;
+  const bindings = JSON.parse(text);
+  for (const binding of Object.values(bindings.tables)) {
+    if (!binding.unique.length) continue;
+    const rows = await store.sharedRows(binding.store, binding.object);
+    for (const field of binding.unique) {
+      const seen = new Set();
+      for (const row of rows) {
+        const value = row.data?.[field];
+        if (value === null || value === undefined) continue;
+        const key = JSON.stringify(value);
+        if (seen.has(key)) {
+          throw new Failure(400, `Some ${binding.object} records share the same ${field}. Make them different before marking ${field} unique.`);
+        }
+        seen.add(key);
+      }
+    }
+  }
+}
+function pinnedBindings(app, value, schema) {
+  const bindings = tablesLib.parseBindings(value, schema);
+  const store = tablesLib.bindingStore(bindings);
+  const before = typeof app.bindings === 'string' && app.bindings ? storedStore(app) : null;
+  check(!store || before === null || store === before, 409, 'This app belongs to another workspace store.');
+  return Object.keys(bindings.tables).length ? JSON.stringify(bindings) : null;
 }
 
 function requestBody(event, field) {
@@ -692,8 +741,15 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       delete next.embed;
       const text = JSON.stringify(next);
       encodeState(JSON.parse(app.state), text);
+      // undefined keeps the saved bindings (checked again on every call against
+      // the new tables); null drops them; an object replaces them.
+      let bindings;
+      if (event.bindings === null) bindings = null;
+      else if (event.bindings !== undefined) bindings = pinnedBindings(app, event.bindings, tablesLib.parseSchema(tables));
+      await noDuplicates(store, bindings);
       const updated = await store.release(app, text, steps, aiLimit, assistant, embed, event.release, clock(),
-        usesAi ? { workspace, demo } : undefined);
+        usesAi ? { workspace, demo } : undefined,
+        bindings === undefined ? undefined : { text: bindings, owner: workspace || '' });
       check(updated, 409, 'This app was updated already. Reload.');
       return { release: event.release };
     }
@@ -737,6 +793,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         }
         check(app.deadline > clock(), 410, 'This app has closed.');
       }
+      await noDuplicates(store, app.bindings);
       check(await store.create(app), 409, 'App or grant already exists.');
       return { id: app.id, version: 0 };
     }
@@ -760,6 +817,23 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const updated = await store.deadline(app, event.deadline, now);
       check(updated, 409, 'This app was updated already. Reload.');
       return ownerResult(await store.read(app.id), event.withSaves === true);
+    }
+    if (event.op === 'bindings') {
+      // The owner changed an access level or the workspace switch.
+      check(hex(event.id) && object(event.bindings), 400, 'Invalid bindings.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const schema = tablesLib.parseSchema(JSON.parse(app.snapshot).tables);
+      const text = pinnedBindings(app, event.bindings, schema);
+      await noDuplicates(store, text);
+      const updated = await store.setBindings(app, text, app.workspace || '', clock());
+      check(updated, 409, 'This app was updated already. Reload.');
+      return { ok: true };
+    }
+    if (event.op === 'store-count') {
+      check(tablesLib.storeId(event.store) && Array.isArray(event.objects) && event.objects.length <= 64 &&
+        event.objects.every(name => typeof name === 'string' && tablesLib.validName(name)), 400, 'Invalid request.');
+      return { counts: await store.storeCounts(event.store, [...new Set(event.objects)]) };
     }
     if (event.op === 'site') return siteOp(event);
     check(['read', 'close', 'participant', 'access', 'domain', 'purge'].includes(event.op) && hex(event.id));
