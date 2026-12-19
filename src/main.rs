@@ -13,6 +13,7 @@ mod connect;
 mod connectors;
 mod context;
 mod db;
+mod demo;
 mod duration;
 mod engine;
 mod evidence;

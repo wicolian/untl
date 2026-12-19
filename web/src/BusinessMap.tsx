@@ -95,6 +95,8 @@ export type BusinessMapData = {
   shared: { name: string; objects: string[] }[];
   sources: MapSource[];
   otherApps: number;
+  /** True when the workspace holds the seeded sample company (demo only). */
+  sample?: boolean;
 };
 
 const SOURCE_NAMES: Record<string, string> = {
@@ -391,11 +393,13 @@ export default function BusinessMap({
   object,
   onPick,
   onOpenApp,
+  onOpenDraft,
   onBuild,
 }: {
   object: string;
   onPick: (id: string) => void;
   onOpenApp: (appId: string) => void;
+  onOpenDraft?: (projectId: string) => void;
   onBuild: () => void;
 }) {
   const [data, setData] = useState<BusinessMapData | null>(null);
@@ -455,7 +459,14 @@ export default function BusinessMap({
         onOpenApp={onOpenApp}
       />
     );
-  return <Workspace data={data} onPick={onPick} onOpenApp={onOpenApp} />;
+  return (
+    <Workspace
+      data={data}
+      onPick={onPick}
+      onOpenApp={onOpenApp}
+      onOpenDraft={onOpenDraft}
+    />
+  );
 }
 
 function useDark() {
@@ -476,10 +487,12 @@ function Workspace({
   data,
   onPick,
   onOpenApp,
+  onOpenDraft,
 }: {
   data: BusinessMapData;
   onPick: (id: string) => void;
   onOpenApp: (appId: string) => void;
+  onOpenDraft?: (projectId: string) => void;
 }) {
   const dark = useDark();
   return (
@@ -491,10 +504,23 @@ function Workspace({
             Connect data once. Every app reads from it and writes back to it.
             Apps are temporary. The map stays.
           </p>
+          {data.sample && (
+            <p className="bm-sample">
+              <span className="bm-chip keep">Sample company</span>
+              Juniper Supply is made-up data, so you can see the map before you
+              build. Apps you build join it.
+            </p>
+          )}
         </div>
         <MapLegend />
       </header>
-      <MapGraph data={data} onPick={onPick} onOpenApp={onOpenApp} dark={dark} />
+      <MapGraph
+        data={data}
+        onPick={onPick}
+        onOpenApp={onOpenApp}
+        onOpenDraft={onOpenDraft}
+        dark={dark}
+      />
       <p className="bm-foot">
         Choose a business object to see its properties, links, actions and who
         can see or change it. Drag the canvas to move, scroll to zoom.

@@ -366,7 +366,13 @@ function Workspace({
   }
   function openTemplate(key: string) {
     const t = templateByKey(key);
-    if (!t && !key.startsWith("draft-") && !key.startsWith("saved-")) return;
+    if (
+      !t &&
+      !key.startsWith("draft-") &&
+      !key.startsWith("saved-") &&
+      !key.startsWith("project-")
+    )
+      return;
     if (t?.kind === "guided") {
       go("new");
       return;
@@ -1040,6 +1046,7 @@ function Workspace({
               object={page.startsWith("map/") ? page.slice(4) : ""}
               onPick={(id) => go(id ? "map/" + id : "map")}
               onOpenApp={(id) => go("app/" + id)}
+              onOpenDraft={(id) => openTemplate("project-" + id)}
               onBuild={() => studio()}
             />
           ) : page === "templates" ? (

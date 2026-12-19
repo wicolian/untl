@@ -698,11 +698,14 @@ export default function MapGraph({
   data,
   onPick,
   onOpenApp,
+  onOpenDraft,
   dark,
 }: {
   data: BusinessMapData;
   onPick: (id: string) => void;
   onOpenApp: (appId: string) => void;
+  /** A draft has no launched app yet: open its project in Studio. */
+  onOpenDraft?: (projectId: string) => void;
   dark: boolean;
 }) {
   const base = useMemo(() => layout(data), [data]);
@@ -770,6 +773,7 @@ export default function MapGraph({
           else if (n.type === "app") {
             const d = n.data as AppData;
             if (d.app.appId) onOpenApp(d.app.appId);
+            else if (d.app.status === "draft") onOpenDraft?.(d.app.id);
           }
         }}
       >

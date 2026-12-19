@@ -380,6 +380,7 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
     Ok(json!({
         "apps": apps, "objects": objects, "links": links, "shared": shared,
         "sources": sources, "otherApps": quiet,
+        "sample": crate::demo::seeded(conn, user)?,
     }))
 }
 
