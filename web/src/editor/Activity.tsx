@@ -54,9 +54,13 @@ export function readEntry(r: Raw): Entry | null {
 }
 
 function localEntries(app: AppRun, versions: ProjectVersion[]): Entry[] {
-  const out: Entry[] = [{ at: app.createdAt, kind: "start", text: "Launched the app" }];
+  // Version 1 going live is the launch itself: one line, not two.
+  const first = versions.find((v) => v.n === 1);
+  const out: Entry[] = [
+    { at: app.createdAt, kind: "start", who: first?.author, text: "Launched the app" },
+  ];
   for (const v of versions)
-    if (v.live || v.released)
+    if ((v.live || v.released) && v.n !== 1)
       out.push({ at: v.at, kind: "version", who: v.author, text: `Version ${v.n} went live`, detail: v.message });
   if (app.closedAt) out.push({ at: app.closedAt, kind: "end", text: "Closed the app" });
   return out;
