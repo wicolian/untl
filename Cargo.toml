@@ -9,6 +9,7 @@ aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sy
 aws-sdk-lambda = "1"
 aws-config = { version = "1", default-features=false, features=["default-https-client", "rt-tokio"] }
 subtle = "2"
+openidconnect = { version = "4.1", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 argon2 = "0.5"

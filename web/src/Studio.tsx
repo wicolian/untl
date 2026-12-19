@@ -146,6 +146,7 @@ import { describeChanges } from "./versions";
 import { copyText, hasServer, markPublished } from "./editor/files";
 import { parseLocalInput } from "./time";
 import { track } from "./analytics";
+import { useRole, VIEWER_NOTE } from "./role";
 
 const providers = {
   nexus: "Nexus Auto",
@@ -630,6 +631,7 @@ export function Studio({
   } | null>(null);
   const saving = useRef<Promise<void> | null>(null);
   const ownerKey = owner || "local";
+  const viewer = useRole() === "viewer";
   // The fields on screen win. The launch panel can pass an explicit assistant
   // (null turns it off) and allowed sites; otherwise the draft's file is used.
   const draftFileOf = (
@@ -2432,7 +2434,9 @@ export function Studio({
             className="u-primary ed-primary"
             aria-expanded={modal === "publish"}
             title={
-              fault
+              viewer
+                ? VIEWER_NOTE
+                : fault
                 ? "Fix the app error first"
                 : viewingOlder
                   ? "Restore this version or go back to the latest first"
@@ -2440,6 +2444,7 @@ export function Studio({
             }
             onClick={openPublish}
             disabled={
+              viewer ||
               !draft ||
               !draft.title.trim() ||
               (!!busy && modal !== "publish") ||

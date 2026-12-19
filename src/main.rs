@@ -42,6 +42,7 @@ mod live_queries;
 mod map;
 mod market;
 mod members;
+mod sso;
 mod model;
 mod oauth;
 mod pairing;
@@ -149,6 +150,8 @@ mod identity_tests;
 mod members_tests;
 #[cfg(test)]
 mod map_tests;
+#[cfg(test)]
+mod team_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -71,6 +71,7 @@ import { copyText } from "./clipboard";
 import { closeDialog, openDialog } from "./dialog";
 import { trackPages } from "./analytics";
 import InviteAccept from "./InviteAccept";
+import { setRole, useRole, useWorkspaceLabel } from "./role";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
 const RetentionSettings = lazy(() =>
@@ -286,6 +287,8 @@ function Workspace({
   exit: () => void;
 }) {
   const { user, runs, sources } = state;
+  const role = useRole();
+  const place = useWorkspaceLabel();
   const [page, show] = useState(location.hash.slice(1) || "create");
   const [extra, setExtra] = useState<WorkspaceData>();
   const [config, setConfig] = useState<ProviderConfig>({
@@ -478,6 +481,10 @@ function Workspace({
   const live = runs.filter((r) => r.status === "live");
   const guestCount =
     plan?.kind === "awards" ? plan.topN : plan?.reviewers.length;
+  // A viewer cannot build, so the start page opens on the app list.
+  useEffect(() => {
+    if (role === "viewer" && page === "create") go("apps");
+  });
   function go(next: string) {
     location.hash = next;
     show(next);
@@ -742,15 +749,17 @@ function Workspace({
             {rail ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </button>
         </div>
-        <button
-          className="u-primary add"
-          onClick={() => studio()}
-          aria-label="New app"
-          title="New app"
-        >
-          <Plus size={18} />
-          <span className="side-label">New app</span>
-        </button>
+        {role !== "viewer" && (
+          <button
+            className="u-primary add"
+            onClick={() => studio()}
+            aria-label="New app"
+            title="New app"
+          >
+            <Plus size={18} />
+            <span className="side-label">New app</span>
+          </button>
+        )}
         <nav>
           <button
             className={page === "apps" || custom || report || room ? "active" : ""}
@@ -817,7 +826,7 @@ function Workspace({
           <span>{firstGlyph(user.name).toUpperCase()}</span>
           <div className="side-label">
             {user.name}
-            <small>{isDemo ? "24-hour demo" : "Personal workspace"}</small>
+            <small>{isDemo ? "24-hour demo" : place}</small>
           </div>
           <button
             className={"u-icon" + (inSettings ? " active" : "")}
@@ -1611,6 +1620,7 @@ function Root() {
     try {
       const s = await api<State>("/api/state");
       if (n === version.current) {
+        setRole(s.role, s.workspace);
         set(s);
         fail("");
       }
@@ -1647,6 +1657,7 @@ function Root() {
     return <main className="zero">Opening workspace…</main>;
   const change = (s: State | null) => {
     version.current++;
+    setRole(s?.role, s?.workspace);
     set(s);
     if (
       !s ||

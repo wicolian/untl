@@ -168,6 +168,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::members::routes())
         .merge(crate::oauth::routes())
         .merge(crate::sources::routes())
+        .merge(crate::sso::routes())
         .merge(crate::brand::routes())
         .merge(crate::manifest::routes())
         .merge(crate::import::routes())
@@ -268,6 +269,8 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
         // GitHub sends the person back here by a top-level link; the route checks its own state.
         && !(path == "/api/connections/github/callback" && req.method() == axum::http::Method::GET)
         && !(path.starts_with("/api/oauth/") && path.ends_with("/callback") && req.method() == axum::http::Method::GET)
+        // The identity provider sends the person back by a top-level link; the route checks its one-time state.
+        && !(path == "/api/sso/callback" && req.method() == axum::http::Method::GET)
         && !same_origin(req.headers())
     {
         Error::new(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
@@ -406,6 +409,12 @@ async fn spa(uri: Uri, dist: PathBuf) -> Outcome<Response> {
 }
 
 const SESSION_SECONDS: i64 = 7 * 24 * 3600;
+/// Session lifetime in the milliseconds the sessions table stores.
+pub(crate) const SESSION_MS: i64 = SESSION_SECONDS * 1000;
+/// A sign-in response that sets the session cookie, for other sign-in routes (SSO).
+pub(crate) fn sign_in_cookie(h: &HeaderMap, key: &str, body: Value) -> Response {
+    cookie(h, key, body)
+}
 fn digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
@@ -550,7 +559,8 @@ async fn authenticate(
         let _permit = permit;
         let argon = Argon2::default();
         if let Some((id, hash)) = existing {
-            let parsed = PasswordHash::new(&hash).map_err(|_| Error::internal())?;
+            // SSO-only and hosted guest accounts store no password hash.
+            let parsed = PasswordHash::new(&hash).map_err(|_| Error::credentials())?;
             argon
                 .verify_password(password.as_bytes(), &parsed)
                 .map_err(|_| Error::credentials())?;
@@ -613,7 +623,9 @@ async fn authenticate(
                 "INSERT INTO sessions(digest,owner,expires,workspace) VALUES(?1,?2,?3,?4)",
                 params![session_id, owner, time + SESSION_SECONDS * 1000, joined],
             )?;
+            crate::members::record_signin(db, owner, joined.unwrap_or(owner), time, "Password")?;
             db::state(db, joined.unwrap_or(owner))
+                .and_then(|out| crate::members::personal(db, owner, joined.unwrap_or(owner), out))
         })
         .await?;
     Ok(cookie(&h, &key, body))
@@ -632,7 +644,10 @@ async fn logout(
     Ok(cookie(&h, "", json!({})))
 }
 async fn state(State(db): State<Database>, h: HeaderMap) -> Reply {
-    db.transact(move |db, _| db::state(db, owner(db, &h)?).map(Json))
+    db.transact(move |db, _| {
+        let a = crate::members::access(db, &h)?;
+        crate::members::personal(db, a.user, a.workspace, db::state(db, a.workspace)?).map(Json)
+    })
         .await
 }
 // Plain health check for local supervisors and the recovery script. It needs
