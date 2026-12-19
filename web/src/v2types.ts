@@ -1,5 +1,13 @@
 export type Provider =
-  "genie" | "sheets" | "snowflake" | "csv" | "json" | "result" | "product";
+  | "genie"
+  | "sheets"
+  | "snowflake"
+  | "csv"
+  | "json"
+  | "result"
+  | "product"
+  | "fireflies"
+  | "slack";
 export type DataRow = Record<string, string | number | boolean | null>;
 export type Dataset = {
   id: string;
@@ -11,6 +19,7 @@ export type Dataset = {
   key: string;
   createdAt: number;
   origin: string;
+  refreshedAt?: number;
 };
 export type Edge = {
   id: string;

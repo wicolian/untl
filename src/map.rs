@@ -384,11 +384,18 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
             .iter()
             .map(|f| json!({"name": f, "type": "field", "required": false, "unique": list["key"] == *f, "target": null}))
             .collect();
-        objects.push(json!({
+        let mut object = json!({
             "id": id, "app": null, "name": list["name"], "kind": "list",
             "provider": list["provider"], "records": list["rows"].as_array().map_or(0, Vec::len),
             "fields": fields, "readBy": read_by.remove(&id).unwrap_or_default(),
-        }));
+        });
+        // What one record of a connected source is, so the map can name it.
+        match list["provider"].as_str() {
+            Some("fireflies") => object["entity"] = json!("Call"),
+            Some("slack") => object["entity"] = json!("Slack message"),
+            _ => {}
+        }
+        objects.push(object);
     }
     for edge in crate::context::read(conn, user)?["edges"].as_array().cloned().unwrap_or_default() {
         // The edge id lets the owner remove this link from the map through
