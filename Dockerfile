@@ -43,6 +43,8 @@ COPY licensing/issuer.der licensing/
 COPY web/src/starters/ web/src/starters/
 COPY sandbox/template/src/ sandbox/template/src/
 COPY sandbox/template/catalog.json sandbox/template/
+COPY sandbox/template/package.json sandbox/template/package-lock.json sandbox/template/index.html sandbox/template/tsconfig.json sandbox/template/vite.config.ts sandbox/template/components.json sandbox/template/
+COPY templates/ops-console.html templates/
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/src/target,sharing=locked \
     CARGO_BUILD_JOBS=4 cargo build --release --locked \
