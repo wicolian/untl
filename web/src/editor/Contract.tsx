@@ -63,7 +63,7 @@ export function Contract({
   const does: { text: string; confirm?: boolean }[] = [];
   if (entry) {
     for (const r of entry.reads)
-      reads.push(`${cap(r.list)}: ${r.fields.slice(0, 4).join(", ")}${r.fields.length > 4 ? ` and ${r.fields.length - 4} more` : ""}`);
+      reads.push(`${cap(r.name || r.list.replace(/^list\//, ""))}: ${r.fields.slice(0, 4).join(", ")}${r.fields.length > 4 ? ` and ${r.fields.length - 4} more` : ""}`);
     for (const u of entry.uses ?? [])
       reads.push(
         `${cap(u.object.replace(/^map\//, ""))} on the map: ` +

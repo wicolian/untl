@@ -2216,7 +2216,7 @@ async fn execute_local(
                 &pre.meta.as_functions(),
                 &action_tx,
                 &input_tx,
-                &crate::actions::Caller::legacy(true),
+                &crate::actions::Caller { role: "owner", email: None },
                 &extras,
                 now,
             )?
@@ -3820,7 +3820,7 @@ mod tests {
         let job = out["writeback"][0].clone();
         assert_eq!(job["status"], "failed");
         assert_eq!(job["retry"], true);
-        assert!(job["error"].as_str().unwrap().contains("HTTP 500"));
+        assert!(job["error"].as_str().unwrap().contains("HTTP 500"), "{}", job["error"]);
         // The map change stays.
         assert_eq!(row_data(&f, &store::key_of(oid), "deals", "r1")["stage"], "won");
         let failed = ok(&f.app, &owner, "/api/writeback/jobs?status=failed", Value::Null).await;
