@@ -392,10 +392,44 @@ async fn push_result_writes_a_note_on_the_deal_and_keeps_the_result() {
     let notes = state.lock().unwrap().notes.clone();
     assert_eq!(notes.len(), 1);
     let body = notes[0]["properties"]["hs_note_body"].as_str().unwrap();
-    assert!(body.contains("1 opens") && body.contains("Security review passed."), "{body}");
+    assert!(body.contains("1 open,") && body.contains("Security review passed."), "{body}");
     assert_eq!(notes[0]["associations"][0]["to"]["id"], "101");
     let (_, out) = call(&fx.app, &owner, "/api/crm/results", Value::Null).await;
     let out = json_of(&out);
     assert_eq!(out["results"][0]["pushed"], true);
     assert_eq!(out["results"][0]["outcome"], "open");
+}
+
+#[tokio::test]
+async fn a_poc_dashboard_answers_a_prospect_with_only_that_prospects_rows() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "seller").await;
+    let (code, out) = call(&f.app, &owner, "/api/templates/starter", json!({"id": "poc-dashboard", "prospect": "northwind"})).await;
+    assert_eq!(code, 200, "{out}");
+    let opened = json_of(&out);
+    let project = opened["project"].as_str().unwrap();
+    let (code, out) = call(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    assert_eq!(code, 200, "{out}");
+    let file = json_of(&out)["file"].as_str().unwrap().to_owned();
+    let deadline = crate::model::now() + 3_600_000;
+    let (code, out) = call(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({"title": opened["title"], "html": file, "file": file, "selection": [], "deadline": deadline, "project": project}),
+    )
+    .await;
+    assert_eq!(code, 200, "{out}");
+    let id = json_of(&out)["id"].as_str().unwrap().to_owned();
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/fn/load_sample"), json!({"input": {}})).await;
+    assert_eq!(code, 200, "{out}");
+    let (_, out) = call(&f.app, &owner, &format!("/api/apps/{id}"), Value::Null).await;
+    let key = json_of(&out)["token"].as_str().unwrap().to_owned();
+    // The sample holds rows for two accounts; the prospect's link sees one.
+    let (code, out) = call(&f.app, "", &format!("/api/share/{key}/fn/view"), json!({"input": {}})).await;
+    assert_eq!(code, 200, "{out}");
+    let view = &json_of(&out)["output"];
+    let rows = view["rows"].as_array().unwrap();
+    assert_eq!(view["total"], 4, "{out}");
+    assert!(rows.iter().all(|r| r["account"] == "Northwind"), "{out}");
 }

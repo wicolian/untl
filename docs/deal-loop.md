@@ -47,10 +47,14 @@ An app in another workspace answers 404, never 403, so ids do not leak.
   first column named `account`, `prospect`, `company`, `customer`, `account_name` or `company_name` (else the first column).
 - `object` is optional. When given, the records table binds to that map object, read only. Without it the app keeps its
   own table and offers sample data.
-- No model call. The reply is `{ "project": {...}, "title": "..." }`, the same as every starter.
+- No model call. The reply is `{ "project": "<project id>", "title": "..." }`, the same as every starter.
 
 Action labels come from the server (`templates::action_label`), so the usage feed and the spec show
 "Approve a request", not `approve_request`.
+
+Owner controls (Decide, Load sample data, Clear the log) show only to the workspace side. Each POC page calls an
+owner-only `can_manage` function once on load; on the share link it is refused, so the prospect never sees a button
+that would refuse them. The server still checks every owner action on its own.
 
 ## 2. CRM connections
 
