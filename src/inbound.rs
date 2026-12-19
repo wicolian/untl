@@ -410,7 +410,7 @@ fn kind_of(source: &str) -> Outcome<&'static str> {
     match source {
         "fireflies" => Ok(FIREFLIES),
         "slack" => Ok(SLACK),
-        _ => Err(Error::missing()),
+        other => crate::inbound_extra::kind_of(other).ok_or_else(Error::missing),
     }
 }
 
@@ -440,7 +440,13 @@ async fn status(State(db): State<Database>, h: HeaderMap) -> Reply {
                 None => json!({"status": "missing", "label": ""}),
             })
         };
-        Ok(Json(json!({"fireflies": one(FIREFLIES)?, "slack": one(SLACK)?})))
+        let mut out = Map::new();
+        out.insert("fireflies".into(), one(FIREFLIES)?);
+        out.insert("slack".into(), one(SLACK)?);
+        if let Value::Object(extra) = crate::inbound_extra::statuses(conn, user)? {
+            out.extend(extra);
+        }
+        Ok(Json(Value::Object(out)))
     })
     .await
 }
@@ -452,6 +458,9 @@ async fn connect(State(db): State<Database>, h: HeaderMap, Path(source): Path<St
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     if body == json!({"remove": true}) {
         return db.transact(move |conn, _| connectors::remove(conn, user, kind).map(|_| Json(json!({"ok": true})))).await;
+    }
+    if crate::inbound_extra::is_source(&source) {
+        return crate::inbound_extra::connect(&db, user, &source, &body).await;
     }
     let token = parse_token(&body, kind)?;
     connectors::ready()?;
@@ -501,6 +510,9 @@ async fn rows_for(db: &Database, user: i64, kind: &'static str, channels: &[Stri
 async fn pull(State(db): State<Database>, h: HeaderMap, Path(source): Path<String>, Json(body): Json<Value>) -> Reply {
     let kind = kind_of(&source)?;
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    if crate::inbound_extra::is_source(&source) {
+        return crate::inbound_extra::pull(&db, user, &source, &body).await;
+    }
     let channels = if kind == SLACK { chosen(&body)? } else { Vec::new() };
     let rows = rows_for(&db, user, kind, &channels).await?;
     Ok(Json(if kind == FIREFLIES {
@@ -523,13 +535,18 @@ async fn refresh(State(db): State<Database>, h: HeaderMap, Path(id): Path<String
             Ok((user, set))
         })
         .await?;
-    let provider = set["provider"].as_str().unwrap_or_default();
-    if !crate::context::LIVE_PROVIDERS.contains(&provider) {
-        return Err(Error::bad("Only lists from Fireflies or Slack can be refreshed here. Add the data again to update it."));
+    let provider = set["provider"].as_str().unwrap_or_default().to_string();
+    if !crate::context::LIVE_PROVIDERS.contains(&provider.as_str()) {
+        return Err(Error::bad("Only lists from a connected source can be refreshed here. Add the data again to update it."));
     }
-    let kind = kind_of(provider)?;
-    let channels: Vec<String> = set["origin"].as_str().unwrap_or("").split(',').filter(|c| valid_channel(c)).map(str::to_string).collect();
-    let rows = rows_for(&db, user, kind, &channels).await?;
+    let kind = kind_of(&provider)?;
+    let rows = if crate::inbound_extra::is_source(&provider) {
+        let origin = set["origin"].as_str().unwrap_or("").to_string();
+        crate::inbound_extra::fetch_rows(&db, user, kind, &origin).await?
+    } else {
+        let channels: Vec<String> = set["origin"].as_str().unwrap_or("").split(',').filter(|c| valid_channel(c)).map(str::to_string).collect();
+        rows_for(&db, user, kind, &channels).await?
+    };
     db.transact(move |conn, now| crate::context::refresh_rows(conn, user, &id, rows, now).map(Json)).await
 }
 
