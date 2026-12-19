@@ -32,6 +32,7 @@ import {
 import { api } from "./api";
 import MapGraph, { MapLegend } from "./MapGraph";
 import MapLink from "./MapLink";
+import MapConnect from "./MapConnect";
 import "./map.css";
 import { track } from "./analytics";
 import { suggestApps, type Suggestion } from "./suggest";
@@ -438,7 +439,7 @@ export default function BusinessMap({
   onOpenApp: (appId: string) => void;
   onOpenDraft?: (projectId: string) => void;
   onBuild: () => void;
-  /** Go to Connections to add a list. */
+  /** Go to Settings > Connections, for product views and other sources. */
   onAddData?: () => void;
 }) {
   const [data, setData] = useState<BusinessMapData | null>(null);
@@ -454,6 +455,27 @@ export default function BusinessMap({
   const [linking, setLinking] = useState<{ from: string; edge?: string } | null>(null);
   const [fresh, setFresh] = useState("");
   const [said, say] = useState("");
+  // The add-a-source sheet, and the source to focus once it is on the map.
+  const [adding, setAdding] = useState(false);
+  const [focus, setFocus] = useState("");
+  const connect = adding && (
+    <MapConnect
+      onClose={() => setAdding(false)}
+      onMore={
+        onAddData &&
+        (() => {
+          setAdding(false);
+          onAddData();
+        })
+      }
+      onSaved={(d) => {
+        setAdding(false);
+        setFocus("list/" + d.id);
+        load();
+        say(`${d.name} added. It is on the map now.`);
+      }}
+    />
+  );
   const openLink = useCallback(
     (listId: string, edge?: string) =>
       setLinking({ from: listId.replace(/^list\//, ""), edge }),
@@ -513,12 +535,15 @@ export default function BusinessMap({
           </span>
           <h1>Business map</h1>
           <p>
-            When you build an app with tables, its objects, links and access
-            rules show here.
+            Nothing is on your map yet. Add a source, such as a CSV of
+            customers, and every app you build can use its records.
           </p>
-          <button className="u-primary" onClick={onBuild}>
-            Build an app
-            <ArrowRight size={15} />
+          <button className="u-primary" onClick={() => setAdding(true)}>
+            <Plus size={15} />
+            Add a source
+          </button>
+          <button className="u-link bm-empty-alt" onClick={onBuild}>
+            Or build an app first
           </button>
           <StoreSwitch
             on={!!data.store?.on}
@@ -529,6 +554,7 @@ export default function BusinessMap({
             }}
           />
         </div>
+        {connect}
         {live}
       </section>
     );
@@ -577,11 +603,30 @@ export default function BusinessMap({
         onLink={openLink}
         onChanged={changed}
         fresh={fresh}
+        onAdd={() => setAdding(true)}
+        focus={focus}
+        onFocused={() => setFocus("")}
       />
       {linkDialog}
+      {connect}
       {live}
     </>
   );
+}
+
+function useNarrow() {
+  const query = "(max-width: 720px)";
+  const read = () =>
+    typeof window !== "undefined" && !!window.matchMedia?.(query).matches;
+  const [narrow, setNarrow] = useState(read);
+  useEffect(() => {
+    const m = window.matchMedia?.(query);
+    if (!m) return;
+    const on = () => setNarrow(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
 }
 
 function useDark() {
@@ -603,9 +648,11 @@ function Workspace({
   onPick,
   onOpenApp,
   onOpenDraft,
-  onLink,
   onChanged,
   fresh,
+  onAdd,
+  focus,
+  onFocused,
 }: {
   data: BusinessMapData;
   onPick: (id: string) => void;
@@ -614,8 +661,12 @@ function Workspace({
   onLink: (listId: string, edge?: string) => void;
   onChanged: (message: string) => void;
   fresh: string;
+  onAdd: () => void;
+  focus: string;
+  onFocused: () => void;
 }) {
   const dark = useDark();
+  const narrow = useNarrow();
   const shared = data.objects.filter((o) => o.kind === "object").length;
   // The map opens as a list; the node graph is one click away and remembered.
   const [view, setView] = useState<"list" | "graph">(() => {
@@ -634,14 +685,16 @@ function Workspace({
       // The choice lasts for this visit only.
     }
   };
+  // Under 720px the graph has no room: the map reads as a list.
+  const shown = narrow ? "list" : view;
   return (
     <section className="bm">
-      <header className={"bm-head" + (view === "list" ? " is-list" : "")}>
+      <header className={"bm-head" + (shown === "list" ? " is-list" : "")}>
         <div>
           <h1>Business map</h1>
           <p>
-            Connected lists are shared by every app. App tables belong to their
-            app. Results come back as lists. Apps are temporary; the lists stay.
+            Sources are shared by every app. Each app keeps its own tables.
+            Apps close; the sources and results stay.
           </p>
           {data.sample && (
             <p className="bm-sample">
@@ -658,6 +711,13 @@ function Workspace({
           />
         </div>
         <div className="bm-view">
+          {shown === "list" && (
+            <button type="button" className="bm-add" onClick={onAdd}>
+              <Plus size={15} aria-hidden="true" />
+              Add a source
+            </button>
+          )}
+          {!narrow && (
           <ToggleGroup
             type="single"
             variant="outline"
@@ -673,10 +733,11 @@ function Workspace({
               <Network size={15} /> Graph
             </ToggleGroupItem>
           </ToggleGroup>
-          {view === "graph" && <MapLegend />}
+          )}
+          {shown === "graph" && <MapLegend />}
         </div>
       </header>
-      {view === "list" ? (
+      {shown === "list" ? (
         <MapList
           data={data}
           onPick={onPick}
@@ -685,26 +746,19 @@ function Workspace({
         />
       ) : (
         <>
-      {onOpenDraft && (
-        <Suggested data={data} onOpenDraft={onOpenDraft} />
-      )}
-      <MapGraph
-        data={data}
-        onPick={onPick}
-        onOpenApp={onOpenApp}
-        onOpenDraft={onOpenDraft}
-        onLinkList={(id) => onLink(id)}
-        onOpenLink={(edge, from) => onLink(from, edge)}
-        onChanged={onChanged}
-        fresh={fresh}
-        dark={dark}
-      />
-      <p className="bm-foot">
-        Choose an object to see its properties, links, actions and who can see
-        or change it. Drag an object to move it, drag from a field on one
-        connected list to another list to link them, or pick a link in the side
-        panel. Press Enter on a focused object to open it.
-      </p>
+          <MapGraph
+            data={data}
+            onPick={onPick}
+            onOpenApp={onOpenApp}
+            onOpenDraft={onOpenDraft}
+            onAdd={onAdd}
+            onChanged={onChanged}
+            fresh={fresh}
+            focus={focus}
+            onFocused={onFocused}
+            dark={dark}
+          />
+          {onOpenDraft && <Suggested data={data} onOpenDraft={onOpenDraft} />}
         </>
       )}
     </section>
