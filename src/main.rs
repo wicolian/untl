@@ -19,6 +19,7 @@ mod crm;
 mod inbound;
 mod inbound_extra;
 mod db;
+mod pgstore;
 mod demo;
 mod duration;
 mod engine;
@@ -112,17 +113,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(Into::into)
             .unwrap_or_else(|| ".untl/state.sqlite3".into()),
     )?;
-    tokio::spawn(database.clone().sweep());
-    tokio::spawn(cloud::reclaim(database.clone()));
-    tokio::spawn(apps::retention::sweep(database.clone()));
-    tokio::spawn(hands::sweep(database.clone()));
-    tokio::spawn(slack_front::alert_sweep(database.clone()));
-    tokio::spawn(crm::sweep(database.clone()));
+    // With Postgres storage (several servers) only the leader runs these.
+    let db = database.clone();
+    database.background(move || db.clone().sweep());
+    let db = database.clone();
+    database.background(move || cloud::reclaim(db.clone()));
+    let db = database.clone();
+    database.background(move || apps::retention::sweep(db.clone()));
+    let db = database.clone();
+    database.background(move || hands::sweep(db.clone()));
+    let db = database.clone();
+    database.background(move || slack_front::alert_sweep(db.clone()));
+    let db = database.clone();
+    database.background(move || crm::sweep(db.clone()));
     let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(listener, api::router(database, "web/dist".into())).await?;
     Ok(())
 }
 
+#[cfg(test)]
+mod pgstore_tests;
 #[cfg(test)]
 mod live_tests;
 #[cfg(test)]

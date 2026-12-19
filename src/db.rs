@@ -13,7 +13,82 @@ use std::{
 };
 
 #[derive(Clone)]
-pub struct Database(Arc<Mutex<Connection>>);
+pub struct Database(Arc<Store>);
+
+enum Store {
+    Sqlite(Mutex<Connection>),
+    Pg(Arc<crate::pgstore::Pg>),
+}
+
+/// The app tables, created or upgraded on every start.
+fn init(conn: &Connection) -> Outcome<()> {
+    conn.execute_batch("
+        PRAGMA foreign_keys=ON;
+        PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS owners(
+            id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS sessions(
+            digest BLOB PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners, expires INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS expiry ON sessions(expires);
+        CREATE TABLE IF NOT EXISTS sources(
+            owner INTEGER NOT NULL REFERENCES owners, id TEXT NOT NULL, derived INTEGER NOT NULL,
+            body TEXT NOT NULL, PRIMARY KEY(owner,id));
+        CREATE TABLE IF NOT EXISTS runs(
+            owner INTEGER NOT NULL REFERENCES owners, id TEXT NOT NULL, deadline INTEGER,
+            body TEXT NOT NULL, PRIMARY KEY(owner,id));
+        CREATE INDEX IF NOT EXISTS deadlines ON runs(deadline);
+        CREATE TABLE IF NOT EXISTS grants(
+            token TEXT PRIMARY KEY, owner INTEGER NOT NULL, run TEXT NOT NULL,
+            FOREIGN KEY(owner,run) REFERENCES runs(owner,id));
+        CREATE INDEX IF NOT EXISTS by_run ON grants(owner,run);
+    ")?;
+    crate::apps::init(conn)?;
+    crate::members::init(conn)?;
+    crate::recall::init(conn)?;
+    Ok(())
+}
+
+/// The app tables plus the state that a single server keeps in memory and
+/// several servers must share (rate limit counters).
+fn init_shared(conn: &Connection) -> Outcome<()> {
+    init(conn)?;
+    conn.execute_batch("
+        CREATE TABLE IF NOT EXISTS shared_rates(
+            bucket TEXT PRIMARY KEY, win INTEGER NOT NULL, n INTEGER NOT NULL, until INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS shared_rates_until ON shared_rates(until);
+    ")?;
+    Ok(())
+}
+
+/// Run `f` in one write transaction, as every request does: deadline
+/// transitions first, then `f` in a savepoint that rolls back alone when `f`
+/// fails.
+fn run_local<T>(conn: &mut Connection, f: impl FnOnce(&Connection, i64) -> Outcome<T>) -> Outcome<T> {
+    let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let time = now();
+    expire(&tx, time)?;
+    // A rejected request must still persist any deadline transitions.
+    let action = tx.savepoint()?;
+    let result = f(&action, time);
+    if result.is_ok() {
+        action.commit()?;
+    } else {
+        action.finish()?;
+    }
+    tx.commit()?;
+    result
+}
+
+/// The Postgres connection string, when this server stores state in Postgres.
+/// Tests use their own variable, so a server setting never reaches them.
+fn database_url() -> Option<String> {
+    #[cfg(test)]
+    let name = "UNTL_TEST_DATABASE_URL";
+    #[cfg(not(test))]
+    let name = "UNTL_DATABASE_URL";
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
 impl Database {
     pub fn open(path: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
         let parent = path
@@ -28,6 +103,13 @@ impl Database {
         if parent.canonicalize()?.starts_with(web) || path.is_symlink() {
             return Err("Keep UNTL_DB outside the web directory.".into());
         }
+        if let Some(url) = database_url() {
+            return Self::open_postgres(url, path);
+        }
+        Self::open_sqlite(path)
+    }
+
+    pub(crate) fn open_sqlite(path: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
         let file = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -36,59 +118,90 @@ impl Database {
             .open(&path)?;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         let conn = Connection::open(path)?;
-        conn.execute_batch("
-            PRAGMA foreign_keys=ON;
-            PRAGMA secure_delete=ON;
-            CREATE TABLE IF NOT EXISTS owners(
-                id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS sessions(
-                digest BLOB PRIMARY KEY, owner INTEGER NOT NULL REFERENCES owners, expires INTEGER NOT NULL);
-            CREATE INDEX IF NOT EXISTS expiry ON sessions(expires);
-            CREATE TABLE IF NOT EXISTS sources(
-                owner INTEGER NOT NULL REFERENCES owners, id TEXT NOT NULL, derived INTEGER NOT NULL,
-                body TEXT NOT NULL, PRIMARY KEY(owner,id));
-            CREATE TABLE IF NOT EXISTS runs(
-                owner INTEGER NOT NULL REFERENCES owners, id TEXT NOT NULL, deadline INTEGER,
-                body TEXT NOT NULL, PRIMARY KEY(owner,id));
-            CREATE INDEX IF NOT EXISTS deadlines ON runs(deadline);
-            CREATE TABLE IF NOT EXISTS grants(
-                token TEXT PRIMARY KEY, owner INTEGER NOT NULL, run TEXT NOT NULL,
-                FOREIGN KEY(owner,run) REFERENCES runs(owner,id));
-            CREATE INDEX IF NOT EXISTS by_run ON grants(owner,run);
-        ")?;
-        crate::apps::init(&conn)
-            .map_err(|_| std::io::Error::other("Could not initialize app tables"))?;
-        crate::members::init(&conn)
-            .map_err(|_| std::io::Error::other("Could not initialize member tables"))?;
-        crate::recall::init(&conn)
-            .map_err(|_| std::io::Error::other("Could not initialize recall tables"))?;
-        Ok(Self(Arc::new(Mutex::new(conn))))
+        init(&conn).map_err(|_| std::io::Error::other("Could not initialize the database tables"))?;
+        Ok(Self(Arc::new(Store::Sqlite(Mutex::new(conn)))))
     }
+
+    fn open_postgres(url: String, path: PathBuf) -> Result<Self, Box<dyn std::error::Error>> {
+        // Tests: a schema of its own for every database, and the local copy at
+        // the test's own path, so a test that reads the file directly still can.
+        if cfg!(test) {
+            let schema = format!("t_{}", crate::model::token().to_ascii_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), ""));
+            return Self::open_pg(&url, &schema[..schema.len().min(40)], path.clone(), Some(path));
+        }
+        // A server: the local copy is a cache of this process's own next to
+        // UNTL_DB. An existing SQLite file at UNTL_DB is uploaded once, when
+        // Postgres is still empty, and is never changed.
+        let schema = std::env::var("UNTL_DATABASE_SCHEMA").unwrap_or_else(|_| "untl".into());
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("state");
+        let cache = path.with_file_name(format!("{stem}.pgcache-{}.sqlite3", std::process::id()));
+        Self::open_pg(&url, &schema, cache, Some(path))
+    }
+
+    pub(crate) fn open_pg(
+        url: &str,
+        schema: &str,
+        cache: PathBuf,
+        seed: Option<PathBuf>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let pg = crate::pgstore::Pg::open(url, schema, cache, seed, init_shared).map_err(|e| e.to_string())?;
+        Ok(Self(Arc::new(Store::Pg(Arc::new(pg)))))
+    }
+
     // Serialize read-modify-write, including the last vote, closure and any derived source.
     pub async fn transact<T: Send + 'static>(
         &self,
         f: impl FnOnce(&Connection, i64) -> Outcome<T> + Send + 'static,
     ) -> Outcome<T> {
-        let db = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut conn = db.0.lock().map_err(|_| Error::internal())?;
-            let mut tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let time = now();
-            expire(&tx, time)?;
-            // A rejected request must still persist any deadline transitions.
-            let action = tx.savepoint()?;
-            let result = f(&action, time);
-            if result.is_ok() {
-                action.commit()?;
-            } else {
-                action.finish()?;
+        match &*self.0 {
+            Store::Sqlite(_) => {
+                let db = self.clone();
+                tokio::task::spawn_blocking(move || {
+                    let Store::Sqlite(conn) = &*db.0 else { unreachable!() };
+                    let mut conn = conn.lock().map_err(|_| Error::internal())?;
+                    run_local(&mut conn, f)
+                })
+                .await
+                .map_err(|_| Error::internal())?
             }
-            tx.commit()?;
-            result
-        })
-        .await
-        .map_err(|_| Error::internal())?
+            // One transaction at a time across every server; see pgstore.rs.
+            Store::Pg(pg) => pg.transact(move |conn| run_local(conn, f)).await,
+        }
     }
+
+    /// Run a background loop. With Postgres only the server that holds the
+    /// leader lease runs it, so several servers never sweep at once; when
+    /// that server loses the lease the loop stops and another server starts it.
+    pub fn background<F>(&self, make: impl Fn() -> F + Send + 'static)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let Store::Pg(pg) = &*self.0 else {
+            tokio::spawn(make());
+            return;
+        };
+        let pg = pg.clone();
+        pg.lead();
+        tokio::spawn(async move {
+            loop {
+                while !pg.is_leader() {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                let task = tokio::spawn(make());
+                while pg.is_leader() && !task.is_finished() {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                task.abort();
+                let _ = task.await;
+            }
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_leader(&self) -> bool {
+        matches!(&*self.0, Store::Pg(pg) if pg.is_leader())
+    }
+
     pub async fn sweep(self) {
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         loop {
