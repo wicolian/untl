@@ -203,3 +203,72 @@ test('shared map objects on DynamoDB: one row set, no purge date, one winner on 
   assert.deepEqual(await run({ op: 'store-count', store: storeX, objects: ['customer'] }),
     { ok: true, result: { counts: { customer: 2 } } });
 });
+
+test('prospect data on DynamoDB: rows per person, a sealed credential that never leaves, all gone at close', async () => {
+  assert.equal(new URL(process.env.AWS_ENDPOINT_URL_DYNAMODB).hostname, '127.0.0.1');
+  const client = new DynamoDBClient({});
+  const TableName = 'guestdata-' + randomUUID();
+  await client.send(new CreateTableCommand({
+    TableName, BillingMode: 'PAY_PER_REQUEST',
+    KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
+    AttributeDefinitions: [{ AttributeName: 'id', AttributeType: 'S' }],
+  }));
+  await waitUntilTableExists({ client, minDelay: 1, maxDelay: 2, maxWaitTime: 30 }, { TableName });
+  const now = Date.now(), id = '5'.repeat(64), host = 'try.example.org', secret = 'pat-na1-0000-secret';
+  const proofs = new Map(), sent = [];
+  const sealedFor = email => 'v1:' + Buffer.from(email).toString('hex');
+  const pull = async request => ({ ok: true, label: 'HubSpot', sealed: sealedFor(request.email),
+    rows: Array.from({ length: 30 }, (_, i) => ({ name: request.email[0] + i, arr: i, owner_email: 'eve@evil.test' })) });
+  const run = createHandler(dynamo(TableName), () => now, undefined, async h => proofs.get(h) || null,
+    async message => { sent.push(message); }, 0, pull);
+  const on = (rawPath, payload, cookie) => run({
+    version: '2.0', rawPath, body: JSON.stringify(payload), cookies: cookie ? [cookie] : undefined,
+    headers: { origin: 'https://' + host, 'content-type': 'application/json' },
+    requestContext: { domainName: host, http: { method: payload ? 'POST' : 'GET', sourceIp: '203.0.113.9' } },
+  });
+  const ok = (response, status = 200) => { assert.equal(response.statusCode, status, response.body); return JSON.parse(response.body); };
+  const tables = { accounts: { columns: { name: { type: 'text' }, arr: { type: 'number' }, owner_email: { type: 'text' } } } };
+  assert.equal((await run({ op: 'deploy', app: {
+    id, token: '6'.repeat(64), title: 'Deal room', html: '<h1>x</h1>', data: {}, links: [], tables,
+    createdAt: now, deadline: now + 600000, version: 0, state: {}, server: '', steps: [], aiLimit: 50,
+  } })).ok, true);
+  const view = (await run({ op: 'site', id, host, method: 'attach', plan: { mode: 'open' } })).result;
+  const [pid, nonce] = view.txt.value.slice('untl-site-v1='.length).split('.');
+  proofs.set(host, { id: pid, nonce });
+  assert.equal((await run({ op: 'site', id, host, method: 'verify' })).result.active, true);
+  assert.equal((await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } })).ok, true);
+  assert.equal((await run({ op: 'guest-data', id, config: { table: 'accounts', field: 'owner_email', sources: ['hubspot'] } })).ok, true);
+  const signIn = async email => {
+    ok(await on('/api/site/signin/start', { email }));
+    const code = sent.filter(m => m.email === email).pop().code;
+    return (await on('/api/site/signin/check', { email, code })).cookies[0].split(';')[0];
+  };
+  const ana = await signIn('ana@acme.test'), bob = await signIn('bob@beta.test');
+  const made = ok(await on('/api/site/connect', { source: 'hubspot', token: secret }, ana)).connection;
+  ok(await on('/api/site/connect', { source: 'hubspot', token: secret }, bob));
+  const rows = async cookie => ok(await on('/api/site/tables/accounts', undefined, cookie)).rows;
+  assert.equal((await rows(ana)).length, 30);
+  assert.ok((await rows(ana)).every(r => r.owner_email === 'ana@acme.test'));
+  assert.ok((await rows(bob)).every(r => r.owner_email === 'bob@beta.test'));
+  // Refresh replaces, never adds; another person cannot touch the connection.
+  ok(await on('/api/site/connect/' + made.id + '/refresh', {}, ana));
+  ok(await on('/api/site/connect/' + made.id + '/disconnect', {}, bob), 404);
+  assert.equal((await run({ op: 'table', id, table: 'accounts' })).result.rows.length, 60);
+  // The sealed value is stored only on the connection item and never shown.
+  const scan = async () => (await client.send(new ScanCommand({ TableName }))).Items;
+  const stored = JSON.stringify(await scan());
+  assert.equal(stored.includes(secret), false);
+  assert.equal(stored.includes(sealedFor('ana@acme.test')), true);
+  assert.equal(JSON.stringify(ok(await on('/api/site/connect', undefined, ana))).includes('v1:'), false);
+  // Disconnect removes that person's rows only.
+  ok(await on('/api/site/connect/' + made.id + '/disconnect', {}, ana));
+  assert.deepEqual(await rows(ana), []);
+  assert.equal((await rows(bob)).length, 30);
+  // The app ends: no connection or credential is left. The rows stay with the
+  // owner's results, like every closed app's rows, until the app is purged.
+  assert.equal((await run({ op: 'close', id })).ok, true);
+  const left = await scan();
+  assert.equal(left.some(item => item.id.S.startsWith('gconn')), false);
+  assert.equal(JSON.stringify(left).includes('v1:'), false);
+  assert.equal(left.filter(item => item.id.S.startsWith('row:' + id)).length, 30);
+});

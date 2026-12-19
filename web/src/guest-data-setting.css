@@ -1,0 +1,82 @@
+/* Unlayered on purpose: the Share panel's .ed-fold-body label rule is unlayered too. */
+.gds {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink);
+}
+.gds-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gds-head label {
+  font-weight: 550;
+  flex: 1;
+  min-width: 0;
+}
+.gds > p,
+.gds-form > p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--body);
+  margin: 8px 0;
+}
+.gds p[role="alert"] {
+  color: var(--danger);
+}
+.gds p[role="status"] {
+  color: var(--green);
+}
+.gds-form {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 4px;
+}
+.gds-field {
+  display: grid;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.gds-field > span,
+.gds-field > legend {
+  font-size: 13px;
+  font-weight: 520;
+  padding: 0;
+  margin-bottom: 6px;
+}
+.gds-field small,
+.gds-rule {
+  font-size: 12px;
+  color: var(--body);
+}
+.gds-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gds .gds-sources label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.gds .gds-sources label:has([data-state="checked"]) {
+  background: var(--well);
+}
+.gds .gds-warn {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--ink);
+}

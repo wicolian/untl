@@ -14,6 +14,8 @@ const { guestHtml } = require('./appfile');
 const tablesLib = require('./tables');
 const siteLib = require('./site');
 const brandLib = require('./brand');
+const guestdata = require('./guestdata');
+const studio = require('./studio');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 const identity = value => hex(value) && value === value.toLowerCase();
@@ -380,7 +382,7 @@ defaultMail.ready = () => (process.env.UNTL_SITE_PRINT === '1' && !process.env.A
   require('./ses').ready();
 
 function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup,
-  mail = defaultMail, pad = siteLib.START_PAD_MS) {
+  mail = defaultMail, pad = siteLib.START_PAD_MS, pull = studio.pull) {
   const people = siteLib.createSite({ store, clock, mail, pad });
   async function proofFor(host) {
     try {
@@ -518,6 +520,66 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
   }
   const reply = result => json(result.status, result.body, result.cookie);
 
+  // Prospect data (docs/bring-your-data.md): the signed-in person connects
+  // their own source into the table the owner allowed. The address proved who
+  // they are; the rows always carry that email in the rule field.
+  async function guestConnect(app, snapshot, user, method, route, connectMatch, event) {
+    const schema = tablesLib.parseSchema(snapshot.tables);
+    const target = guestdata.liveTarget(app, schema);
+    const email = user.email;
+    if (route === '/api/site/connect' && method === 'GET') {
+      if (!target) return { enabled: false, sources: [], connections: [] };
+      const list = await store.guestList(app.id, email);
+      return { enabled: true, table: target.table, sources: target.sources, connections: list.map(guestdata.view) };
+    }
+    check(method === 'POST', 405, 'Method not allowed.');
+    const now = clock();
+    const list = await store.guestList(app.id, email);
+    if (connectMatch && connectMatch[2] === 'disconnect') {
+      check(list.some(c => c.cid === connectMatch[1]), 404, 'Record not found.');
+      const gone = await store.guestDrop(app, schema, email, connectMatch[1], now);
+      check(gone, 404, 'Record not found.');
+      await store.guestEvent(app.id, guestdata.eventOf('disconnected', email, gone.source, 0, now));
+      return { removed: true };
+    }
+    check(target, 403, 'The app owner has not allowed connecting your own data.');
+    let source, existing, request;
+    if (connectMatch) {
+      existing = list.find(c => c.cid === connectMatch[1]);
+      check(existing, 404, 'Record not found.');
+      source = existing.source;
+      check(existing.sealed !== '', 400, 'Upload the file again to update CSV data.');
+    } else {
+      const body = siteBody(event);
+      source = body.source;
+      check(guestdata.SOURCES.includes(source), 400, 'Choose CSV, Google Sheets, Postgres, MySQL or HubSpot.');
+      existing = list.find(c => c.source === source);
+      check(existing || list.length < guestdata.MAX_CONNECTIONS, 429,
+        'You have connected 8 sources. Disconnect one to add another.');
+      const { source: _drop, ...rest } = body;
+      request = rest;
+    }
+    check(target.sources.includes(source), 403,
+      `The app owner has not allowed ${guestdata.TITLES[source]} as a source. Choose one of the allowed sources.`);
+    check(await store.siteRate('gpull:' + app.id + ':' + email, 30, 3600_000, now), 429,
+      'Too many connects and refreshes. Wait a while and try again.');
+    const reply = await pull({
+      op: connectMatch ? 'refresh' : 'connect', app: app.id, email, source,
+      ...(connectMatch ? { sealed: existing.sealed } : { body: request }),
+      tables: snapshot.tables, table: target.table, field: target.field,
+    });
+    check(reply && reply.ok === true, Number(reply?.status) || 502,
+      typeof reply?.error === 'string' ? reply.error : 'The source could not be read. Try again in a moment.');
+    const data = guestdata.cleanRows(target.spec, target.field, email, reply.rows);
+    const kind = connectMatch ? 'refreshed' : 'connected';
+    const conn = await store.guestReplace(app, schema, target.table, email, source, {
+      cid: existing?.cid || randomBytes(16).toString('hex'),
+      label: guestdata.cleanLabel(reply.label, source), sealed: guestdata.cleanSealed(reply.sealed),
+    }, data, kind, clock());
+    await store.guestEvent(app.id, guestdata.eventOf(kind, email, source, data.length, clock()));
+    return { connection: guestdata.view(conn) };
+  }
+
   // Everything a connected host serves: its page and assets, sign-in, and the
   // app API for signed-in people. Any other path on the host is a 404, so the
   // owner API and other apps are never reachable from it.
@@ -548,9 +610,10 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       return serve(root, route, accept);
     }
     const tableMatch = /^\/api\/site\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
+    const connectMatch = /^\/api\/site\/connect\/([0-9a-f]{32})\/(refresh|disconnect)$/.exec(route);
     const known = ['/api/site/me', '/api/site/signin/start', '/api/site/signin/check', '/api/site/signout',
-      '/api/site/app', '/api/site/app/status', '/api/site/app/action'];
-    check(known.includes(route) || tableMatch, 404, 'Route not found.');
+      '/api/site/app', '/api/site/app/status', '/api/site/app/action', '/api/site/connect'];
+    check(known.includes(route) || tableMatch || connectMatch, 404, 'Route not found.');
     // Every API call checks DNS again: once the TXT record stops naming this
     // app and connection, the host stops answering for it.
     check(matches(await proofFor(host)), 404, 'Route not found.');
@@ -572,6 +635,9 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const user = await people.viewer(event, entry);
     check(user, 401, 'Sign in to continue.');
     const grant = app.grant + ':site:' + user.id;
+    if (route === '/api/site/connect' || connectMatch) {
+      return json(200, await guestConnect(app, snapshot, user, method, route, connectMatch, event));
+    }
     if (tableMatch) {
       const [, kind, name] = tableMatch;
       check(kind === 'tables' ? method === 'GET' : method === 'POST', 405, 'Method not allowed.');
@@ -740,6 +806,19 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(text.length <= 60000, 413, 'The rule is too large.');
       check(await store.setRowRule(app, text, clock()), 409, 'This app was updated already. Reload.');
       return { ok: true };
+    }
+    if (event.op === 'guest-data') {
+      // The owner allowed or stopped prospect data for this app (docs/bring-your-data.md).
+      check(hex(event.id) && (event.config === null || object(event.config)), 400, 'Invalid setting.');
+      const text = guestdata.checkConfig(event.config);
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      check(await store.setGuestData(app, text, clock()), 409, 'This app was updated already. Reload.');
+      return { ok: true };
+    }
+    if (event.op === 'guest-events') {
+      check(hex(event.id), 400, 'Invalid request.');
+      return { events: await store.guestEvents(event.id) };
     }
     if (event.op === 'view-as') {
       // Exactly the rows one person would get, for the owner's Access sheet.
@@ -934,6 +1013,8 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (event.op === 'close' && app.closedAt === null) {
       app = await store.close(app.id, Math.min(clock(), app.deadline));
     }
+    // An ended app keeps no prospect credentials, whether it closed now or before.
+    if (event.op === 'close' && app.closedAt !== null) await store.guestPurge(app.id);
     return ownerResult(app, event.withSaves === true);
   }
 
