@@ -273,7 +273,7 @@ export function SettingsPage({
           lede={
             nexusEnabled
               ? "Untl builds and changes apps with Nexus Auto, the model this server runs. You can use your own model key instead."
-              : "Nexus Auto is off on this server. Add your own model key to build and change apps with AI."
+              : "This server has no built-in model. Add your own model key to build and change apps."
           }
         >
           <ModelUsage

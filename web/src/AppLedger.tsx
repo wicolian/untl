@@ -220,7 +220,7 @@ export function EmptyLedger({ first }: { first: boolean }) {
         />
         <p>
           {first
-            ? "Apps you build show here, each with the date it ends. Describe one above, or start from a job below."
+            ? "Apps you build show here, each with the date it ends. Describe one above, or start from a template below."
             : "No live apps. Describe a new one above, or run an ended one again from All apps."}
         </p>
       </div>
