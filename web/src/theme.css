@@ -58,6 +58,15 @@
   --lift: 0 0 0 1px var(--line-strong), 0 12px 32px -16px #17181b2e;
   --radius: 8px;
   color-scheme: light;
+  /* Motion: one set of curves and durations (Emil Kowalski's numbers).
+     Enter and exit ease out; things moving on screen ease in and out;
+     sheets use the drawer curve. Nothing in the UI runs past 300ms. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-press: 140ms;
+  --dur-fast: 180ms;
+  --dur-panel: 260ms;
   /* Notice edges: a full 1px border in the meaning's colour, never a stripe. */
   --danger-edge: color-mix(in oklab, var(--danger) 34%, var(--line));
   --until-edge: color-mix(in oklab, var(--until-line) 45%, var(--line));
@@ -111,4 +120,53 @@
   --until-edge: color-mix(in oklab, var(--until-line) 50%, var(--line));
   --accent-edge: color-mix(in oklab, var(--accent) 34%, var(--line));
   --verified-edge: color-mix(in oklab, var(--verified) 38%, var(--line));
+}
+
+/*
+ * Motion. Each rule answers "why does this move": a page arriving says
+ * where you are, a card arriving in the chat says something needs you, the
+ * corner card unfolding comes from the pill you pressed. Frequent things
+ * (hover, typing, tabs) do not animate. Reduced motion turns all of it off
+ * (style.css).
+ */
+.stage > :where(section, div):first-of-type {
+  animation: u-arrive var(--dur-panel) var(--ease-out) both;
+}
+.studio-stage > :where(section, div):first-of-type,
+.map-stage > :where(section, div):first-of-type {
+  animation: none;
+}
+@keyframes u-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.ask:not(.ask-done) {
+  transform-origin: top left;
+  animation: u-pop var(--dur-panel) var(--ease-out) both;
+}
+@keyframes u-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+.ov-float-pill,
+.ov-float.is-open {
+  transform-origin: bottom right;
+  animation: u-pop var(--dur-fast) var(--ease-out) both;
+}
+.ledger-alert,
+.cf-sample,
+[role="alert"]:where(.error, .ask-error, .imp-error) {
+  animation: u-arrive var(--dur-fast) var(--ease-out) both;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tpl-card .tpl-art img {
+    transition: transform var(--dur-panel) var(--ease-out);
+  }
+  .tpl-card:hover .tpl-art img {
+    transform: scale(1.025);
+  }
 }

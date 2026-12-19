@@ -33,10 +33,10 @@ button {
   cursor: pointer;
   background: transparent;
   transition:
-    background 0.14s,
-    color 0.14s,
-    border-color 0.14s,
-    transform 0.14s;
+    background-color var(--dur-press) ease,
+    color var(--dur-press) ease,
+    border-color var(--dur-press) ease,
+    transform var(--dur-press) var(--ease-out);
 }
 button:disabled {
   cursor: not-allowed;
@@ -110,7 +110,7 @@ button.u-primary,
   justify-content: center;
 }
 button.u-primary {
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--btn);
   color: var(--on);
   font-weight: 520;
@@ -124,7 +124,7 @@ button.u-primary:hover:not(:disabled) {
 .u-icon {
   width: 32px;
   height: 32px;
-  border-radius: 7px;
+  border-radius: 6px;
   flex-shrink: 0;
   color: var(--quiet);
 }
@@ -176,7 +176,7 @@ button.u-primary:hover:not(:disabled) {
   font-size: 14px;
   font-weight: 400;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--panel);
   margin-top: 7px;
   box-shadow: 0 1px 3px #14171c08;
@@ -282,7 +282,7 @@ textarea::placeholder {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  border-radius: 20px;
+  border-radius: 16px;
   /* Ink, like a signed contract: the one dark surface on the paper. */
   background: radial-gradient(
     ellipse at 49% 35%,
@@ -492,7 +492,7 @@ textarea::placeholder {
 }
 .compose {
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 16px;
   padding: 18px 16px 14px;
   box-shadow: var(--soft);
   transition:
@@ -618,7 +618,7 @@ textarea::placeholder {
   place-items: center;
   background: var(--well);
   color: var(--quiet);
-  border-radius: 10px;
+  border-radius: 12px;
   width: 36px;
   height: 36px;
   flex-shrink: 0;
@@ -631,7 +631,7 @@ textarea::placeholder {
 .tag {
   background: var(--well);
   color: var(--body);
-  border-radius: 20px;
+  border-radius: 16px;
   font-size: 12px;
   font-weight: 500;
   padding: 4px 10px;
@@ -700,7 +700,7 @@ textarea::placeholder {
 .flow-link {
   padding: 13px 12px;
   background: var(--paper);
-  border-radius: 9px;
+  border-radius: 8px;
   justify-content: start;
 }
 .flow-link svg:last-child {
@@ -727,17 +727,36 @@ dialog.dialog-fallback[open] {
   color: var(--ink);
   background: var(--panel);
   padding: 28px;
-  box-shadow: 0 24px 64px #080e2426;
+  box-shadow: var(--lift);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 12px;
   max-height: 90dvh;
+}
+.u-dialog[open] {
+  animation: u-dialog-in var(--dur-fast) var(--ease-out) both;
+}
+.u-dialog[open]::backdrop {
+  animation: u-fade var(--dur-fast) ease-out both;
+}
+@keyframes u-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes u-fade {
+  from {
+    opacity: 0;
+  }
 }
 .u-dialog:has(.wf-root) {
   width: min(810px, 100% - 28px);
 }
 .u-dialog::backdrop {
-  background: #0b142d55;
-  backdrop-filter: blur(4px);
+  /* Older engines do not pass custom properties to ::backdrop. */
+  background: rgb(23 24 27 / 0.28);
+  background: color-mix(in oklab, var(--ink) 28%, transparent);
+  backdrop-filter: blur(2px);
 }
 .u-dialog h2 {
   margin-bottom: 16px;
@@ -998,7 +1017,7 @@ dialog.dialog-fallback[open] {
   overflow-wrap: anywhere;
   padding: 14px;
   background: var(--paper);
-  border-radius: 10px;
+  border-radius: 12px;
   font:
     12px/1.6 Mono,
     monospace;
@@ -1364,7 +1383,7 @@ dialog.dialog-fallback[open] {
   align-items: center;
   gap: 8px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 0 10px;
   background: var(--panel);
   color: var(--quiet);
@@ -1662,7 +1681,7 @@ dialog.dialog-fallback[open] {
 }
 .plan-meter {
   height: 6px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--well);
   overflow: hidden;
 }
@@ -1829,4 +1848,9 @@ dialog.dialog-fallback[open] {
     grid-row: 3;
     justify-self: start;
   }
+}
+/* Template captures are light screens: in dark mode they sit back a step
+   instead of glaring off the page. */
+:root[data-mode="dark"] .tpl-art img {
+  filter: brightness(0.8) contrast(1.05);
 }

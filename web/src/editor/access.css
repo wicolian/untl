@@ -20,7 +20,7 @@
   color: var(--body);
   font-size: 13px;
   outline: none;
-  animation: as-in 220ms cubic-bezier(0.32, 0.72, 0, 1);
+  animation: as-in var(--dur-panel) var(--ease-drawer);
 }
 @keyframes as-in {
   from {
@@ -279,7 +279,7 @@
   grid-auto-flow: column;
   justify-self: start;
   border: 1px solid var(--line-strong);
-  border-radius: 7px;
+  border-radius: 6px;
   overflow: hidden;
 }
 .as-seg button {
