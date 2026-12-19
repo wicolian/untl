@@ -9,7 +9,7 @@ use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LE
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use rand_core::RngCore;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -297,6 +297,11 @@ pub struct PgConfig {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct MyConfig {
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct HttpEndpoint {
     pub name: String,
     pub method: String,
@@ -318,6 +323,23 @@ pub struct JiraConfig {
     pub site: String,
     pub email: String,
     pub token: String,
+}
+
+impl MyConfig {
+    /// Host, port and database only: never the user or password.
+    pub fn label(&self) -> String {
+        let Ok(url) = reqwest::Url::parse(&self.url) else {
+            return String::new();
+        };
+        let host = url.host_str().unwrap_or("").to_string();
+        let port = url.port().unwrap_or(3306);
+        let db = unpercent(url.path().trim_start_matches('/'));
+        if db.is_empty() {
+            format!("{host}:{port}")
+        } else {
+            format!("{host}:{port}/{db}")
+        }
+    }
 }
 
 impl PgConfig {
@@ -414,6 +436,47 @@ pub fn parse_pg(value: &Value) -> Outcome<PgConfig> {
     url.parse::<tokio_postgres::Config>()
         .map_err(|_| Error::bad("The Postgres connection string could not be read. Check the user, host, port and database."))?;
     Ok(PgConfig { url })
+}
+
+fn unpercent(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len()
+            && let (Some(h), Some(l)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn parse_my(value: &Value) -> Outcome<MyConfig> {
+    let obj = value.as_object().ok_or_else(|| Error::bad("Send the MySQL connection string as url."))?;
+    if obj.keys().any(|k| k != "url") {
+        return Err(Error::bad("A MySQL connection takes a url only."));
+    }
+    let url = plain(obj.get("url").unwrap_or(&Value::Null), MAX_URL)
+        .ok_or_else(|| Error::bad("Enter a MySQL connection string such as mysql://user:password@host:3306/database."))?;
+    if !url.starts_with("mysql://") {
+        return Err(Error::bad("The connection string must start with mysql://."));
+    }
+    let parsed = reqwest::Url::parse(&url)
+        .map_err(|_| Error::bad("The MySQL connection string could not be read. Check the user, host, port and database."))?;
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(Error::bad("Remove the query string from the MySQL connection string."));
+    }
+    let user = unpercent(parsed.username());
+    let db = unpercent(parsed.path().trim_start_matches('/'));
+    if user.is_empty() || parsed.host_str().unwrap_or("").is_empty() || db.is_empty() || db.contains('/') {
+        return Err(Error::bad("The MySQL connection string needs a user, host and database, such as mysql://user:password@host:3306/database."));
+    }
+    Ok(MyConfig { url })
 }
 
 fn valid_url(url: &str, allow_http: bool) -> Outcome<reqwest::Url> {
@@ -716,6 +779,167 @@ pub async fn pg_probe(cfg: &PgConfig) -> Result<Value, &'static str> {
         Ok(result) => result,
         Err(_) => Err("failing"),
     }
+}
+
+const MY_CONNECT_FAILED: &str = "Could not connect to the MySQL database. Check the host, port, user and password, and that it allows TLS connections from this server.";
+const MY_TIMEOUT: &str = "The MySQL database did not answer in time. Check the host or read fewer rows.";
+
+/// Resolve, check and pin the MySQL host, then build its options. TLS is
+/// required for every non-local host; a local database on this machine (never
+/// on the hosted service) may connect without TLS, as Postgres does.
+async fn my_opts(cfg: &MyConfig) -> Result<mysql_async::Opts, CError> {
+    let url = reqwest::Url::parse(&cfg.url)
+        .map_err(|_| CError::refused("The MySQL connection string could not be read. Connect it again in Connections."))?;
+    let host = url.host_str().unwrap_or("").to_string();
+    let port = url.port().unwrap_or(3306);
+    let user = unpercent(url.username());
+    let pass = unpercent(url.password().unwrap_or(""));
+    let db = unpercent(url.path().trim_start_matches('/'));
+    let internal = loopback_name(&host) && !hosted_server();
+    let addr = checked_addr("MySQL database", &host, port, internal).await?;
+    let mut builder = mysql_async::OptsBuilder::default()
+        .ip_or_hostname(host.clone())
+        .tcp_port(port)
+        .user(Some(user))
+        .pass(Some(pass))
+        .db_name(Some(db))
+        .prefer_socket(false)
+        .tcp_nodelay(true)
+        .resolved_ips(Some(vec![addr.ip()]));
+    if !internal {
+        builder = builder.ssl_opts(Some(mysql_async::SslOpts::default()));
+    } else {
+        builder = builder.ssl_opts(None::<mysql_async::SslOpts>);
+    }
+    Ok(mysql_async::Opts::from(builder))
+}
+
+async fn my_connect(cfg: &MyConfig) -> Result<mysql_async::Conn, CError> {
+    use mysql_async::prelude::Queryable;
+    let opts = my_opts(cfg).await?;
+    let work = async {
+        let mut conn = mysql_async::Conn::new(opts).await.map_err(|_| CError::refused(MY_CONNECT_FAILED))?;
+        let _ = conn.query_drop("SET SESSION MAX_EXECUTION_TIME=5000").await;
+        conn.query_drop("START TRANSACTION READ ONLY")
+            .await
+            .map_err(|_| CError::refused("The MySQL database refused a read-only transaction."))?;
+        Ok::<_, CError>(conn)
+    };
+    tokio::time::timeout(Duration::from_secs(PG_TIMEOUT_SECS), work)
+        .await
+        .map_err(|_| CError::refused(MY_TIMEOUT))?
+}
+
+async fn my_tables_on(conn: &mut mysql_async::Conn) -> Result<Vec<String>, CError> {
+    use mysql_async::prelude::Queryable;
+    let sql = "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE IN ('BASE TABLE','VIEW') ORDER BY TABLE_NAME LIMIT 100";
+    let work = conn.query_map(sql, |row: mysql_async::Row| row.get::<String, _>(0).unwrap_or_default());
+    match tokio::time::timeout(Duration::from_secs(PG_TIMEOUT_SECS), work).await {
+        Ok(Ok(names)) => Ok(names),
+        Ok(Err(_)) => Err(CError::refused("The MySQL database could not list its tables. Check the user's read permission.")),
+        Err(_) => Err(CError::refused(MY_TIMEOUT)),
+    }
+}
+
+/// Connect, start a read-only transaction and list table and view names.
+pub async fn check_my(c: &MyConfig) -> Outcome<Vec<String>> {
+    let mut conn = my_connect(c).await.map_err(|e| Error::bad_text(e.message()))?;
+    let tables = my_tables_on(&mut conn).await.map_err(|e| Error::bad_text(e.message()))?;
+    let _ = conn.disconnect().await;
+    Ok(tables)
+}
+
+pub fn my_body(c: &MyConfig) -> Value {
+    json!({"url": c.url})
+}
+
+pub fn my_meta(c: &MyConfig, tables: &[String]) -> Value {
+    json!({"label": c.label(), "tables": tables})
+}
+
+fn my_value(v: &mysql_async::Value) -> Value {
+    use mysql_async::Value as V;
+    match v {
+        V::NULL => Value::Null,
+        V::Bytes(b) => {
+            let text = String::from_utf8_lossy(b);
+            let clean: String = text.chars().filter(|c| *c == '\n' || !c.is_control()).collect();
+            let trimmed = clean.trim();
+            if trimmed.chars().count() <= MAX_PG_TEXT {
+                json!(trimmed)
+            } else {
+                json!(trimmed.chars().take(MAX_PG_TEXT - 1).collect::<String>() + "…")
+            }
+        }
+        V::Int(n) => json!(n),
+        V::UInt(n) => match i64::try_from(*n) {
+            Ok(i) => json!(i),
+            Err(_) => json!(n.to_string()),
+        },
+        V::Float(f) => json!(*f as f64),
+        V::Double(d) => {
+            if d.is_finite() {
+                json!(d)
+            } else {
+                json!(d.to_string())
+            }
+        }
+        V::Date(y, m, d, h, mi, s, us) => {
+            let text = if *y == 0 {
+                String::new()
+            } else if *h == 0 && *mi == 0 && *s == 0 && *us == 0 {
+                format!("{y:04}-{m:02}-{d:02}")
+            } else {
+                format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
+            };
+            json!(text)
+        }
+        V::Time(neg, days, h, mi, s, _us) => {
+            let sign = if *neg { "-" } else { "" };
+            json!(format!("{sign}{days} {h:02}:{mi:02}:{s:02}"))
+        }
+    }
+}
+
+/// Read up to MAX_ROWS rows from one table the database lists. The table
+/// name comes from the live schema list, never from the request body alone,
+/// and the query is fixed: a caller cannot supply SQL.
+pub async fn my_rows(c: &MyConfig, table: &str) -> Result<(Vec<String>, Vec<Map<String, Value>>), CError> {
+    use mysql_async::prelude::Queryable;
+    let mut conn = my_connect(c).await?;
+    let tables = my_tables_on(&mut conn).await?;
+    if !tables.iter().any(|t| t == table) {
+        let _ = conn.disconnect().await;
+        return Err(CError::refused("MySQL could not find that table. Pick a table from the list."));
+    }
+    let quoted = format!("`{}`", table.replace('`', "``"));
+    let sql = format!("SELECT * FROM {quoted} LIMIT {MAX_ROWS}");
+    let work = conn.query::<mysql_async::Row, _>(sql);
+    let raw = match tokio::time::timeout(Duration::from_secs(PG_TIMEOUT_SECS), work).await {
+        Ok(Ok(rows)) => rows,
+        Ok(Err(_)) => {
+            let _ = conn.disconnect().await;
+            return Err(CError::refused("The MySQL database could not read that table. Check the user's read permission."));
+        }
+        Err(_) => {
+            let _ = conn.disconnect().await;
+            return Err(CError::refused(MY_TIMEOUT));
+        }
+    };
+    let mut columns: Vec<String> = Vec::new();
+    let mut rows: Vec<Map<String, Value>> = Vec::new();
+    for row in raw {
+        if columns.is_empty() {
+            columns = row.columns_ref().iter().map(|c| c.name_str().into_owned()).collect();
+        }
+        let mut out = Map::new();
+        for (i, name) in columns.iter().enumerate() {
+            out.insert(name.clone(), row.as_ref(i).map(my_value).unwrap_or(Value::Null));
+        }
+        rows.push(out);
+    }
+    let _ = conn.disconnect().await;
+    Ok((columns, rows))
 }
 
 pub fn http_body(c: &HttpConfig) -> Value {
