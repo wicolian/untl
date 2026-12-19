@@ -395,6 +395,29 @@ test("webhook sets the plan only for a correctly signed test event", async () =>
   const row = await store.getBilling("account:w");
   assert.equal(row.plan, "team");
   assert.equal(row.stripeCustomerId, "cus_test_1");
+  // A portal switch to the seeded Scale price moves the plan.
+  const switched = signed(
+    {
+      type: "customer.subscription.updated",
+      livemode: false,
+      data: {
+        object: {
+          id: "sub_test_1",
+          status: "active",
+          items: { data: [{ price: { id: "price_test_scale" } }] },
+          metadata: { scope: "account:w", plan: "team" },
+        },
+      },
+    },
+    secret,
+    t,
+  );
+  const withPrices = { ...env, UNTL_STRIPE_PRICE_SCALE: "price_test_scale" };
+  const moved = await billing.webhook({
+    rawBody: switched.body, signature: switched.header, store, env: withPrices, now,
+  });
+  assert.equal(moved.body.plan, "scale");
+  assert.equal((await store.getBilling("account:w")).plan, "scale");
   // The subscription ending drops the workspace back to Pilot.
   const ended = signed(
     {

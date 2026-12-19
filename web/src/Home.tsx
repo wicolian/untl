@@ -726,6 +726,7 @@ export type SettingsSection =
   | "slack"
   | "standins"
   | "workflows"
+  | "plan"
   | "account";
 
 const sectionList: { id: SettingsSection; label: string }[] = [

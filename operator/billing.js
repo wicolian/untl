@@ -242,8 +242,8 @@ async function route({ method, route, body, scope, store, env = process.env, fet
     const current = await store.getBilling(scope);
     const result = await stripeCall(fetchImpl, env, "POST", "/v1/checkout/sessions", {
       mode: "subscription",
-      success_url: appUrl + "/#billing?session={CHECKOUT_SESSION_ID}",
-      cancel_url: appUrl + "/#billing",
+      success_url: appUrl + "/#settings/plan?session={CHECKOUT_SESSION_ID}",
+      cancel_url: appUrl + "/#settings/plan",
       "line_items[0][quantity]": "1",
       ...line,
       ...(current?.stripeCustomerId ? { customer: current.stripeCustomerId } : {}),
@@ -315,7 +315,7 @@ async function route({ method, route, body, scope, store, env = process.env, fet
     const appUrl = (env.UNTL_APP_URL || "https://app.untl.fyi").replace(/\/+$/, "");
     const result = await stripeCall(fetchImpl, env, "POST", "/v1/billing_portal/sessions", {
       customer: current.stripeCustomerId,
-      return_url: appUrl + "/#billing",
+      return_url: appUrl + "/#settings/plan",
     });
     if (result.error) return reply(result.error[0], { error: result.error[1] });
     if (!sessionUrl(result.json.url) || result.json.livemode !== false) {
@@ -431,6 +431,28 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
       subscriptionId: typeof object.subscription === "string" ? object.subscription : current?.subscriptionId,
     });
     return { status: 200, body: { received: true, plan: planName } };
+  }
+  // A plan change in the Stripe portal moves the subscription to another
+  // seeded price; follow it while the subscription is live.
+  if (
+    event.type === "customer.subscription.updated" &&
+    ["active", "trialing"].includes(object.status) &&
+    current &&
+    object.id === current.subscriptionId
+  ) {
+    const priceId = object.items?.data?.[0]?.price?.id;
+    const next = Object.keys(PLANS).find(
+      (id) => PLANS[id].priceCents > 0 && priceId && priceIdFor(id, env) === priceId,
+    );
+    if (next && next !== current.plan) {
+      await store.putBilling(scope, {
+        ...current,
+        plan: next,
+        spendLimitCents: PLANS[next].spendLimitCents,
+      });
+      return { status: 200, body: { received: true, plan: next } };
+    }
+    return { status: 200, body: { received: true } };
   }
   const ended =
     event.type === "customer.subscription.deleted" ||

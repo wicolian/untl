@@ -411,7 +411,7 @@ function Workspace({
     page.startsWith("settings/");
   const settingsSection: SettingsSection | undefined = settingsSections[page] ??
     (page.startsWith("settings/")
-      ? (page.slice(9) as SettingsSection)
+      ? (page.slice(9).split("?")[0] as SettingsSection)
       : undefined);
   const custom = page.startsWith("app/") ? page.slice(4) : "";
   // Work screens (the map, an app editor) give the canvas the width: the
