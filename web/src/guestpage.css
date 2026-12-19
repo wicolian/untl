@@ -3,6 +3,28 @@
 .studio-line.is-guest:not(:has(span:not(:empty))) {
   display: none;
 }
+/* The top bar names the app quietly; the app's own heading is the title. */
+.studio-shared .studio-head {
+  gap: 10px;
+  min-height: 36px;
+  padding-bottom: 12px;
+}
+.studio-shared .studio-head h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--body);
+  font-size: 14px;
+  font-weight: 520;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .studio-shared {
+    padding: 12px;
+  }
+}
 .guest-foot {
   display: flex;
   flex-wrap: wrap;
