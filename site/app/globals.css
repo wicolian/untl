@@ -332,3 +332,59 @@ body {
   border: 1px solid var(--line);
   border-radius: 10px;
 }
+
+/* Endpoint headings: method tag and path. */
+.prose h3.route a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.prose h3.route code {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+}
+.prose h3.route .route-rest {
+  font-weight: 500;
+  font-size: 0.95rem;
+  color: var(--body);
+}
+.prose .method {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line);
+}
+.prose .method-get {
+  background: var(--positive);
+  color: var(--green);
+}
+.prose .method-post,
+.prose .method-put,
+.prose .method-patch {
+  background: var(--tint);
+  color: var(--accent);
+}
+.prose .method-delete {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+.prose td:first-child code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.prose h2,
+.prose h3,
+.prose h4 {
+  scroll-margin-top: 72px;
+}

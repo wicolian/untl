@@ -1,4 +1,4 @@
-import { Marked, type Tokens } from "marked";
+import { Lexer, Marked, type Tokens } from "marked";
 import { highlight } from "./highlight";
 
 export type Heading = { depth: number; text: string; id: string };
@@ -46,6 +46,12 @@ export async function renderMarkdown(src: string): Promise<{ html: string; headi
         used.set(id, n + 1);
         if (n) id = `${id}-${n}`;
         headings.push({ depth: token.depth, text: token.text.replace(/`/g, ""), id });
+        const route = /^(GET|POST|PUT|PATCH|DELETE) (\/\S+)(.*)$/.exec(token.text);
+        if (route && token.depth === 3) {
+          const [, method, path, rest] = route;
+          const extra = rest ? `<span class="route-rest">${this.parser.parseInline(Lexer.lexInline(rest))}</span>` : "";
+          return `<h3 id="${id}" class="route"><a class="anchor" href="#${id}"><span class="method method-${method.toLowerCase()}">${method}</span><code>${path.replace(/</g, "&lt;")}</code>${extra}</a></h3>`;
+        }
         return `<h${token.depth} id="${id}"><a class="anchor" href="#${id}">${text}</a></h${token.depth}>`;
       },
       link(token) {
