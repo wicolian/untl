@@ -145,7 +145,9 @@ export async function runAgentBuild(
           plan: r.plan,
           needs: r.needs,
           cannot: r.cannot,
-          work: (reply.steps ?? []).map(({ detail: _, ...step }) => step),
+          work: (reply.steps ?? []).map(({ detail, ...step }) =>
+            step.kind === "cite" ? { ...step, detail } : step,
+          ),
         },
       };
     }

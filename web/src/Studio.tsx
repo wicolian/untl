@@ -111,7 +111,8 @@ import { readyMade } from "./skills/readyMade";
 import { aiApps } from "./skills/aiApps";
 import { cleanSteps, extractSteps, usesRecords, type StepDef } from "./liveTypes";
 import { AssistantLauncher, AssistantPanel } from "./Assistant";
-import { useListen, VoiceMic } from "./Voice";
+import { useListen } from "./Voice";
+import { VoiceInput } from "./VoiceInput";
 import {
   loadOwnerRecords,
   hasRecords,
@@ -2820,10 +2821,12 @@ export function Studio({
                     scopeBtn
                   )}
                   {!stock && providerBtn}
-                  {context.voice === true && !stock && (
-                    <VoiceMic
+                  {!stock && (
+                    <VoiceInput
                       endpoint="/api/voice"
-                      label="Speak a change"
+                      serverVoice={context.voice === true}
+                      label="Hold to talk"
+                      iconOnly
                       disabled={!!busy || !draft}
                       onText={(text) => {
                         edit((current) =>
@@ -2981,21 +2984,20 @@ export function Studio({
             <>
               {scopeBtn}
               {providerBtn}
-              {context.voice === true && (
-                <VoiceMic
-                  endpoint="/api/voice"
-                  label="Speak your app idea"
-                  disabled={!!busy}
-                  onText={(text) => {
-                    write((current) =>
-                      (current.trim() ? current.trimEnd() + " " : "") + text,
-                    );
-                    advise(null);
-                    setGuideLimit("");
-                    setCancelled("");
-                  }}
-                />
-              )}
+              <VoiceInput
+                endpoint="/api/voice"
+                serverVoice={context.voice === true}
+                label="Hold to talk"
+                disabled={!!busy}
+                onText={(text) => {
+                  write((current) =>
+                    (current.trim() ? current.trimEnd() + " " : "") + text,
+                  );
+                  advise(null);
+                  setGuideLimit("");
+                  setCancelled("");
+                }}
+              />
             </>
           }
           below={

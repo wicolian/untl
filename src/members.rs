@@ -255,6 +255,7 @@ const BUILDER_WRITES: &[&str] = &[
     "/api/commitments",
     "/api/evidence",
     "/api/voice",
+    "/api/recall",
     "/api/agent-jobs",
     "/api/agent-drafts/",
     "/api/referral/start",
@@ -319,8 +320,8 @@ pub fn permitted(role: Role, method: &Method, path: &str) -> bool {
         return !READ_OWNER_ONLY.iter().any(|p| exact(p, path)) && !path.starts_with("/api/billing");
     }
     if role == Role::Viewer {
-        // Search reads closed results; it changes nothing.
-        return method == Method::POST && path == "/api/search";
+        // Search reads closed results and recall reads the workspace's lists; neither changes anything.
+        return method == Method::POST && (path == "/api/search" || path == "/api/recall");
     }
     method == Method::POST
         && BUILDER_WRITES.iter().any(|p| matches(p, path))

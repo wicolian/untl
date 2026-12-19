@@ -174,6 +174,7 @@ pub(crate) fn save_dataset(
         ON CONFLICT(owner,id) DO UPDATE SET created=excluded.created,body=excluded.body",
         params![owner, id, name, now, dataset.to_string()],
     )?;
+    crate::recall::reindex(db, owner)?;
     Ok(dataset)
 }
 
@@ -265,6 +266,7 @@ pub(crate) fn refresh_rows(
         "UPDATE datasets SET body=?3 WHERE owner=?1 AND id=?2",
         params![owner, id, set.to_string()],
     )?;
+    crate::recall::reindex(db, owner)?;
     Ok(set)
 }
 
@@ -339,6 +341,7 @@ pub fn remove(db: &Connection, owner: i64, id: &str, is_edge: bool) -> Outcome<V
                 "DELETE FROM edges WHERE owner=?1 AND (from_id=?2 OR to_id=?2)",
                 params![owner, id],
             )?;
+            crate::recall::reindex(db, owner)?;
         }
         n
     };
