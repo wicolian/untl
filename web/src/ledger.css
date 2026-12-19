@@ -98,6 +98,9 @@ button.ledger-row:focus-visible {
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
+.ledger-cols.ledger-row .num {
+  color: inherit;
+}
 .ledger-name {
   display: flex;
   align-items: baseline;

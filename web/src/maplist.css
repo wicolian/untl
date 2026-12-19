@@ -127,6 +127,9 @@ button.ml-row:focus-visible {
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
+.ml-cols.ml-row .num {
+  color: inherit;
+}
 .ml-name {
   font-weight: 540;
   color: var(--ink);

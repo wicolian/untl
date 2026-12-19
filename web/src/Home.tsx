@@ -374,9 +374,6 @@ export function Home({
   return (
     <section className="home">
       <div className="hero">
-        <span className="signature">
-          <img src="/mark.svg" alt="" />
-        </span>
         <h1>What do you want to build?</h1>
         <p>Describe an app. Connect data if you need it.</p>
       </div>
@@ -946,7 +943,7 @@ export function AppsPage({
         </div>
         {tools && (
           <details className="apps-more">
-            <summary>More</summary>
+            <summary>Results, retention and repeats</summary>
             {tools}
           </details>
         )}
@@ -987,7 +984,7 @@ export function AppsPage({
       )}
       {tools && (
         <details className="apps-more">
-          <summary>More</summary>
+          <summary>Results, retention and repeats</summary>
           {tools}
         </details>
       )}
