@@ -1843,7 +1843,9 @@ function FileStep({
         rows,
         description: "",
         origin,
-        name: slug(origin === "Pasted" ? "" : origin),
+        // Files name the dataset from the file name; pasted rows from their
+        // first column, so the default is never just "data".
+        name: slug(origin === "Pasted" ? (fields[0] ?? "") : origin),
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not read this data.");
@@ -1952,7 +1954,15 @@ function Review({
   onSaved: (d: Dataset) => Promise<void>;
 }) {
   const uid = useId();
-  const [name, setName] = useState(sample.name);
+  const [name, setName] = useState(() => {
+    const base = sample.name;
+    if (!taken.includes(base.toLowerCase())) return base;
+    for (let i = 2; i < 100; i++) {
+      const next = `${base}_${i}`;
+      if (!taken.includes(next.toLowerCase())) return next;
+    }
+    return base;
+  });
   const [meaning, setMeaning] = useState(sample.description);
   const [picked, setPicked] = useState<string[]>([]);
   const [key, setKey] = useState("");
@@ -2001,12 +2011,21 @@ function Review({
         ? "A dataset with this name exists. Choose another."
         : "";
   const tooMany = fields.length > MAX_FIELDS;
-  const ready =
-    !nameError &&
-    meaning.trim() !== "" &&
-    fields.length > 0 &&
-    !tooMany &&
-    rows.length > 0;
+  const missing =
+    !cleanName
+      ? "Add a name apps can refer to."
+      : nameError
+        ? nameError
+        : meaning.trim() === ""
+          ? "Add what this data means."
+          : fields.length === 0
+            ? "Approve at least one field."
+            : tooMany
+              ? `Pick at most ${MAX_FIELDS} fields.`
+              : rows.length === 0
+                ? "Approve a field with values in at least one record."
+                : "";
+  const ready = !missing;
 
   function toggle(f: string) {
     setPicked((p) => (p.includes(f) ? p.filter((x) => x !== f) : [...p, f]));
@@ -2176,11 +2195,15 @@ function Review({
         </p>
       )}
       <footer className="cx-dialog-foot">
-        <span className="cx-quiet">
-          {fields.length === 0
-            ? "Approve at least one field."
-            : `Saves ${plural(rows.length, "record")} with ${plural(fields.length, "field")}${dropped ? `. ${plural(dropped, "empty record")} skipped` : ""}.`}
-        </span>
+        {ready ? (
+          <span className="cx-quiet">
+            {`Saves ${plural(rows.length, "record")} with ${plural(fields.length, "field")}${dropped ? `. ${plural(dropped, "empty record")} skipped` : ""}.`}
+          </span>
+        ) : (
+          <span className="cx-hint-warn" role="status">
+            {missing}
+          </span>
+        )}
         <button className="u-primary" type="submit" disabled={!ready || busy}>
           {busy ? "Saving…" : "Save dataset"}
         </button>
