@@ -276,26 +276,49 @@ const PAGE: &str = r#"<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{title}}</title>
 <style>
-:root{--bg:var(--untl-background,#f6f5f2);--card:var(--untl-surface,#fff);--ink:var(--untl-text,#1b1a17);--muted:#6b6862;--line:#e4e1da;--accent:var(--untl-accent,#1c5a43);--radius:var(--untl-radius,12px)}
-@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1d1c1a;--ink:#ecebe7;--muted:#a19e97;--line:#2e2c29}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
-main{max-width:860px;margin:0 auto;padding:24px 16px;display:grid;gap:16px}
-header h1{font-size:20px;margin:0}header p{margin:4px 0 0;color:var(--muted)}
-.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted);margin-left:8px;vertical-align:2px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;color:var(--muted);font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums}
-.wrap{overflow-x:auto}.muted{color:var(--muted)}.err{color:#b42318}
-button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 12px;min-height:40px;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-form{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));align-items:end}
-label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
-input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:40px}
+:root{--background:var(--untl-background,#ffffff);--foreground:var(--untl-text,#1b1a17);--card:var(--untl-surface,#ffffff);--primary:var(--untl-accent,#1c5a43);--primary-foreground:#ffffff;--ground:color-mix(in oklab,var(--foreground) 2.5%,var(--background));--muted:color-mix(in oklab,var(--foreground) 5%,var(--background));--muted-foreground:color-mix(in oklab,var(--foreground) 62%,var(--background));--border:color-mix(in oklab,var(--foreground) 12%,var(--background));--input:color-mix(in oklab,var(--foreground) 18%,var(--background));--ring:color-mix(in oklab,var(--primary) 55%,var(--background));--destructive:#c0392b;--radius:var(--untl-radius,12px);--radius-md:calc(var(--radius) * .7);--font:var(--untl-font,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif);--ease-out:cubic-bezier(.23,1,.32,1);color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--background:oklch(.16 .004 286);--foreground:oklch(.96 .003 286);--card:oklch(.2 .005 286);--input:color-mix(in oklab,var(--foreground) 16%,var(--background));--destructive:oklch(.65 .19 25);color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--foreground);font:14px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+main{max-width:880px;margin:0 auto;padding:32px 20px 48px;display:grid;gap:20px}
+header h1{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:24px;line-height:1.2;font-weight:600;letter-spacing:-.02em;margin:0}
+header p{margin:6px 0 0;color:var(--muted-foreground)}
+h2{display:flex;align-items:center;gap:8px;font-size:15px;line-height:1.3;font-weight:600;letter-spacing:-.01em;margin:0 0 12px}
+h2+.wrap,h2+p{margin-top:0}
+.gap{margin-top:28px}
+.badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border:1px solid var(--border);border-radius:calc(var(--radius) * .5);font-size:12px;font-weight:500;letter-spacing:0;color:var(--muted-foreground);background:var(--card);white-space:nowrap}
+.badge.live{border-color:transparent;background:color-mix(in oklab,var(--primary) 12%,var(--card));color:color-mix(in oklab,var(--primary) 80%,var(--foreground))}
+.badge.done{border-color:transparent;background:var(--muted)}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:20px;box-shadow:0 1px 2px rgb(0 0 0 / .04)}
+.wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-md)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:0 12px;border-bottom:1px solid var(--border);vertical-align:middle;white-space:nowrap}
+th{height:40px;font-size:12px;font-weight:500;color:var(--muted-foreground);background:var(--muted)}
+td{height:44px}td:first-child{white-space:normal;min-width:160px}
+tbody tr:last-child td{border-bottom:0}
+@media (hover:hover){tbody tr{transition:background-color 150ms ease}tbody tr:hover{background:color-mix(in oklab,var(--muted) 60%,var(--card))}}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}td.a{text-align:right;width:1%}
+.muted{color:var(--muted-foreground)}
+.empty{margin-top:28px;padding:24px;border:1px dashed var(--input);border-radius:var(--radius-md);text-align:center}
+.empty p{margin:0}.empty .muted{margin:4px 0 16px}
+.err{margin:0 0 16px;padding:10px 12px;border-radius:var(--radius-md);color:var(--destructive);background:color-mix(in oklab,var(--destructive) 8%,var(--card))}
+button{font:inherit;font-size:14px;font-weight:500;height:36px;padding:0 16px;border-radius:var(--radius-md);border:1px solid var(--border);background:var(--card);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0 / .05);cursor:pointer;white-space:nowrap;transition:background-color 150ms ease,transform 160ms var(--ease-out)}
+button:hover{background:var(--muted)}
+button:active{transform:scale(.97)}
+button.primary{background:var(--primary);border-color:var(--primary);color:var(--primary-foreground)}
+button.primary:hover{background:color-mix(in oklab,var(--primary) 88%,var(--foreground))}
+button.sm{height:30px;padding:0 10px;font-size:13px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklab,var(--ring) 45%,transparent)}
+form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));align-items:end;padding-top:16px}
+label{display:grid;gap:6px;font-size:13px;font-weight:500;color:var(--foreground)}
+input,select{font:inherit;font-size:14px;font-weight:400;height:36px;width:100%;min-width:0;padding:0 12px;border:1px solid var(--input);border-radius:var(--radius-md);background:var(--card);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0 / .05);transition:border-color 150ms ease,box-shadow 150ms ease}
+select{appearance:none;padding-right:32px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
+@media (prefers-reduced-motion:reduce){button,tbody tr{transition:none}button:active{transform:none}}
 </style>
 </head>
 <body>
 <main>
-<header><h1>{{title}}<span class="tag">Sample company</span></h1><p>{{intro}}</p></header>
+<header><h1>{{title}}<span class="badge">Sample company</span></h1><p>{{intro}}</p></header>
 <section class="card" id="body"><p class="muted">Loading…</p></section>
 </main>
 <script>
@@ -317,6 +340,7 @@ input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius
       draw('');
     } catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p><button id="again">Try again</button>'; root.querySelector('#again').onclick = load; }
   }
+  const status = (v) => '<span class="badge ' + (v === 'open' || v === 'requested' ? 'live' : 'done') + '">' + esc(v) + '</span>';
   const name = (table, id, key) => { const r = (data[table] || []).find((x) => x.id === id); return r ? r[key] : ''; };
   async function call(fn, input) {
     try { await t.call(fn, input); await load(); } catch (e) { draw(e.message); }
@@ -324,14 +348,14 @@ input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius
   function draw(error) {
     const main = data[cfg.main] || [];
     let html = error ? '<p class="err" role="alert">' + esc(error) + '</p>' : '';
-    html += '<h2 style="font-size:14px;margin:0 0 8px">Customers<span class="tag">Shared with ' + esc(cfg.other) + '</span></h2>' +
+    html += '<h2>Customers<span class="badge">Shared with ' + esc(cfg.other) + '</span></h2>' +
       (data.customers.length ? '<div class="wrap"><table><thead><tr><th>Name</th><th>Email</th></tr></thead><tbody>' +
         data.customers.map((c) => '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.email) + '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No customers yet.</p>');
     if (cfg.main === 'tickets') {
-      html += '<form id="customer" style="margin:8px 0 16px"><label>Name<input name="name" required maxlength="80"></label><label>Email<input name="email" type="email" required maxlength="120"></label><button>Add customer</button></form>';
+      html += '<form id="customer"><label>Name<input name="name" required maxlength="80"></label><label>Email<input name="email" type="email" required maxlength="120"></label><button>Add customer</button></form>';
     }
     if (!data.orders.length) {
-      html += '<p style="margin-top:16px">No orders yet.</p><p class="muted">Load sample orders and ' + cfg.main + ' to try the app. Only the owner can do this.</p><button class="primary" id="sample">Load sample rows</button>';
+      html += '<div class="empty"><p>No orders yet.</p><p class="muted">Load sample orders and ' + cfg.main + ' to try the app. Only the owner can do this.</p><button class="primary" id="sample">Load sample rows</button></div>';
       root.innerHTML = html;
       root.querySelector('#sample').onclick = () => call('load_sample', {});
       bindCustomer();
@@ -340,15 +364,15 @@ input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius
     const customers = data.customers.map((c) => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('');
     const orders = data.orders.map((o) => '<option value="' + o.id + '">' + esc(o.number) + ', ' + esc(name('customers', o.customer, 'name')) + '</option>').join('');
     if (cfg.main === 'tickets') {
-      html += '<h2 style="font-size:14px;margin:16px 0 8px">Tickets</h2><div class="wrap"><table><thead><tr><th>Ticket</th><th>Customer</th><th>Order</th><th>Priority</th><th>Status</th><th></th></tr></thead><tbody>' +
-        main.map((r) => '<tr><td>' + esc(r.subject) + '</td><td>' + esc(name('customers', r.customer, 'name')) + '</td><td>' + esc(name('orders', r.order, 'number')) + '</td><td>' + esc(r.priority) + '</td><td>' + esc(r.status) + '</td><td>' +
-          (r.status === 'open' ? '<button data-close="' + r.id + '">Close</button>' : '') + '</td></tr>').join('') +
-        '</tbody></table></div><h2 style="font-size:14px;margin:16px 0 8px">Open a ticket</h2><form id="add"><label>Customer<select name="customer">' + customers + '</select></label><label>Order<select name="order"><option value="">None</option>' + orders + '</select></label><label>What went wrong<input name="subject" required maxlength="200"></label><button class="primary">Open ticket</button></form>';
+      html += '<h2 class="gap">Tickets</h2><div class="wrap"><table><thead><tr><th>Ticket</th><th>Customer</th><th>Order</th><th>Priority</th><th>Status</th><th></th></tr></thead><tbody>' +
+        main.map((r) => '<tr><td>' + esc(r.subject) + '</td><td>' + esc(name('customers', r.customer, 'name')) + '</td><td>' + esc(name('orders', r.order, 'number')) + '</td><td>' + esc(r.priority) + '</td><td>' + status(r.status) + '</td><td class="a">' +
+          (r.status === 'open' ? '<button class="sm" data-close="' + r.id + '">Close</button>' : '') + '</td></tr>').join('') +
+        '</tbody></table></div><h2 class="gap">Open a ticket</h2><form id="add"><label>Customer<select name="customer">' + customers + '</select></label><label>Order<select name="order"><option value="">None</option>' + orders + '</select></label><label>What went wrong<input name="subject" required maxlength="200"></label><button class="primary">Open ticket</button></form>';
     } else {
-      html += '<h2 style="font-size:14px;margin:16px 0 8px">Refunds</h2><div class="wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Reason</th><th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>' +
-        main.map((r) => '<tr><td>' + esc(name('orders', r.order, 'number')) + '</td><td>' + esc(name('customers', r.customer, 'name')) + '</td><td>' + esc(r.reason) + '</td><td class="n">$' + esc(r.amount) + '</td><td>' + esc(r.status) + '</td><td>' +
-          (r.status === 'requested' ? '<button data-approve="' + r.id + '">Approve</button>' : '') + '</td></tr>').join('') +
-        '</tbody></table></div><h2 style="font-size:14px;margin:16px 0 8px">Request a refund</h2><form id="add"><label>Order<select name="order">' + orders + '</select></label><label>Amount<input name="amount" type="number" min="1" step="1" required></label><label>Reason<input name="reason" maxlength="200"></label><button class="primary">Request refund</button></form>';
+      html += '<h2 class="gap">Refunds</h2><div class="wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Reason</th><th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>' +
+        main.map((r) => '<tr><td>' + esc(name('orders', r.order, 'number')) + '</td><td>' + esc(name('customers', r.customer, 'name')) + '</td><td>' + esc(r.reason) + '</td><td class="n">$' + esc(r.amount) + '</td><td>' + status(r.status) + '</td><td class="a">' +
+          (r.status === 'requested' ? '<button class="sm" data-approve="' + r.id + '">Approve</button>' : '') + '</td></tr>').join('') +
+        '</tbody></table></div><h2 class="gap">Request a refund</h2><form id="add"><label>Order<select name="order">' + orders + '</select></label><label>Amount<input name="amount" type="number" min="1" step="1" required></label><label>Reason<input name="reason" maxlength="200"></label><button class="primary">Request refund</button></form>';
     }
     root.innerHTML = html;
     root.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => call('close_ticket', {id: b.dataset.close}); });
