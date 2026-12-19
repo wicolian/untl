@@ -62,6 +62,8 @@ export async function runAgentBuild(
     selection: Selection[];
     project: string | null;
     fault?: string;
+    // Answers from inline asks, passed to the builder as notes.
+    asked?: unknown[];
   },
   signal: AbortSignal,
   onSteps: (steps: AgentStep[]) => void,
@@ -73,6 +75,7 @@ export async function runAgentBuild(
     selection: input.selection,
     ...(input.project ? { project: input.project } : {}),
     ...(input.fault ? { fault: input.fault } : {}),
+    ...(input.asked?.length ? { asked: input.asked } : {}),
   });
   const stop = () => void api(`/api/builds/${id}/cancel`, {}).catch(() => {});
   if (signal.aborted) {

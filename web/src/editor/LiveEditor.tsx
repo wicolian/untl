@@ -42,6 +42,7 @@ import type { OwnerRecordsData } from "../RecordsReport";
 import { clipUnits } from "../text";
 import type { AppRun, Sketch } from "../v2types";
 import { Composer, Conversation, type Progress, type Turn } from "./Conversation";
+import { askId, plainReason, type Ask, type AskAnswer } from "./asks";
 import { EditorShell, type Device, type ViewTab } from "./EditorShell";
 import { hasServer, takePublished } from "./files";
 import { HistoryView } from "./HistoryView";
@@ -186,8 +187,10 @@ export function LiveEditor({
   const [clock, setClock] = useState(() => Date.now());
   const [busy, setBusy] = useState("");
   const [changeError, setChangeError] = useState("");
-  // The last change that failed, so the bar can run it again in one click.
+  // The last change that failed, so its retry card can run it again.
   const [failed, setFailed] = useState<{ text: string; label: string } | null>(null);
+  // Inline cards in the chat. A failed change waits here as a retry card.
+  const [asks, setAsks] = useState<Ask[]>([]);
   const [limit, setLimit] = useState("");
   const [refused, setRefused] = useState<number | null>(null);
   const [done, setDone] = useState("");
@@ -430,7 +433,14 @@ export function LiveEditor({
         const blocked = nexusLimit(e);
         if (blocked) setLimit(blocked.message);
         else {
-          setChangeError((e as Error).message + " Your request is still here.");
+          // The failure is a card in the chat: the reason in plain words and
+          // one button to run the same change again. An open retry card for an
+          // older failure is replaced, so only one waits at a time.
+          const reason = plainReason((e as Error).message, e instanceof ApiError ? e.status : 0);
+          setAsks((list) => [
+            ...list.filter((a) => a.result || a.tool !== "ask_retry"),
+            { id: askId(), at: Date.now(), request: ask, tool: "ask_retry", args: { reason, request: ask } },
+          ]);
           setFailed({ text: ask, label });
         }
       }
@@ -491,6 +501,17 @@ export function LiveEditor({
       setChangeError((e as Error).message);
       setTitle(app.title);
     }
+  }
+
+  // A card in the chat was answered. Try again runs the same change; Dismiss
+  // keeps the request in the box.
+  function answerAsk(id: string, result: AskAnswer) {
+    const ask = asks.find((a) => a.id === id);
+    setAsks((list) => list.map((a) => (a.id === id ? ({ ...a, result } as Ask) : a)));
+    if (ask?.tool !== "ask_retry" || result.kind !== "retry") return;
+    const same = failed?.text === ask.args.request ? failed : null;
+    setFailed(null);
+    if (result.again) void change(ask.args.request, same?.label);
   }
 
   async function changeEnds(next: number) {
@@ -719,22 +740,7 @@ export function LiveEditor({
         <div className="ed-bar is-error" role="alert">
           <span>{changeError}</span>
           <span className="ed-bar-actions">
-            {failed && (
-              <button
-                className="u-link"
-                disabled={!!run}
-                onClick={() => void change(failed.text, failed.label)}
-              >
-                Try again
-              </button>
-            )}
-            <button
-              className="u-link"
-              onClick={() => {
-                setChangeError("");
-                setFailed(null);
-              }}
-            >
+            <button className="u-link" onClick={() => setChangeError("")}>
               Dismiss
             </button>
           </span>
@@ -1004,6 +1010,8 @@ export function LiveEditor({
         chat={
           <Conversation
             turns={turns}
+            asks={asks}
+            onAnswer={answerAsk}
             viewing={previewN !== null ? String(previewN) : pendingN !== null ? String(pendingN) : null}
             latestId={latestVersionId}
             onView={
