@@ -575,6 +575,14 @@ pub fn sync(
                      ON CONFLICT(app,object) DO NOTHING",
                     params![app, project, object, now, owner],
                 )?;
+                // The draft grant is used once: a later app from the same
+                // project starts at none, like any other new binding.
+                if let Some(project) = project {
+                    conn.execute(
+                        "DELETE FROM map_caps WHERE app=?1 AND object=?2 AND owner=?3",
+                        params![project, object, owner],
+                    )?;
+                }
                 let cap = first_cap(conn, owner, app, None, &object)?;
                 conn.execute(
                     "INSERT INTO map_bindings(app,tbl,owner,object,asked,cap,updated) VALUES(?1,?2,?3,?4,?5,?6,?7)

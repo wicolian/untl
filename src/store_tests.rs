@@ -860,3 +860,29 @@ async fn a_hosted_plan_refuses_a_field_type_clash_before_the_runtime_is_called()
     let plan = crate::store::hosted_plan(&conn, owner_id, None, None, &fixed).unwrap().unwrap();
     assert_eq!(plan["tables"]["customer"]["object"], "customer");
 }
+
+#[tokio::test]
+async fn a_draft_grant_is_used_once_and_never_reaches_a_later_app() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    let conn = rusqlite::Connection::open(&f.path).unwrap();
+    let owner_id: i64 = conn
+        .query_row("SELECT id FROM owners ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
+        .unwrap();
+    let tables = crate::tables::parse_tables(Some(&customers(
+        None,
+        json!({"name": {"type": "text"}, "email": {"type": "text"}}),
+    )))
+    .unwrap();
+    let mode = |app: &str| -> String {
+        conn.query_row("SELECT cap FROM map_bindings WHERE app=?1", [app], |r| r.get(0)).unwrap()
+    };
+    let t = now();
+    crate::store::grant_draft(&conn, owner_id, "proj-1", "customer", crate::store::Mode::Write, t).unwrap();
+    crate::store::sync(&conn, owner_id, "app-a", Some("proj-1"), &tables, t).unwrap();
+    assert_eq!(mode("app-a"), "write");
+    // A second app launched later from the same project gets no copy of the draft grant.
+    crate::store::sync(&conn, owner_id, "app-b", Some("proj-1"), &tables, t + 1).unwrap();
+    assert_eq!(mode("app-b"), "none");
+}
