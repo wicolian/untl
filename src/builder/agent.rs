@@ -134,11 +134,12 @@ pub async fn run(
                 .collect()
         })
         .unwrap_or_default();
-    let seeded = job
-        .starter
-        .as_ref()
-        .map(|s| s.files.clone())
-        .unwrap_or_default();
+    // A revision keeps the project's own files; a fresh build may start from a starter.
+    let seeded = if job.files.is_empty() {
+        job.starter.as_ref().map(|s| s.files.clone()).unwrap_or_default()
+    } else {
+        job.files.clone()
+    };
     let mut steps = steps;
     if let Some(starter) = &job.starter {
         steps.add("starter", "ok", &format!("Starting from the {} template", starter.title), "");
