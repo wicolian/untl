@@ -34,6 +34,8 @@ Rules that always hold:
   the invited email. A new invite for the same email replaces the old link.
 - A server with closed sign-up (`UNTL_SIGNUP=first` or `closed`) still lets an
   invited email create its account while the invite is open.
+- A member signs in to the workspace they joined last; an account with no
+  membership signs in to its own, as before.
 - A member of workspace A can switch only to workspaces they belong to. Any
   other workspace id is a 404.
 

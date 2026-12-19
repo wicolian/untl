@@ -115,7 +115,8 @@ export default function Members() {
   return (
     <div className="flex flex-col gap-4">
       <p className="settings-note">
-        You are {view.role === "owner" ? "an owner" : `a ${view.role}`} of {view.workspace.name}.{" "}
+        You are {view.role === "owner" ? "an owner" : `a ${view.role}`} of{" "}
+        {view.workspace.id === view.you ? "this workspace" : `${view.workspace.name}'s workspace`}.{" "}
         {roleHelp[view.role]}.
       </p>
       {spaces.length > 1 && (
@@ -177,7 +178,7 @@ export default function Members() {
           </Button>
         </div>
       )}
-      <ul className="flex flex-col divide-y divide-border">
+      <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
         {view.members.map((m) => (
           <li key={m.user} className="flex flex-wrap items-center gap-3 py-2">
             <div className="min-w-0 flex-1">

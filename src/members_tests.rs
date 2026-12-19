@@ -241,3 +241,34 @@ async fn closed_signup_opens_only_for_the_holder_of_the_invite_link_and_only_for
         Ok(())
     }).await.unwrap();
 }
+
+#[tokio::test]
+async fn a_member_signs_in_to_the_workspace_they_joined_and_an_owner_to_their_own() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let shared = id(&fx.app, &owner).await;
+    let _ = join(&fx.app, &owner, "member", "viewer").await;
+    let login = |email: &'static str| {
+        let app = fx.app.clone();
+        async move {
+            let req = Request::post("/api/login")
+                .header("host", "test.ts.net")
+                .header("origin", "https://test.ts.net")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"email":email,"password":"test-password"}).to_string()))
+                .unwrap();
+            let response = app.oneshot(req).await.unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+            let cookie = response.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().to_owned();
+            cookie.split(';').next().unwrap().to_owned()
+        }
+    };
+    let member = login("member@example.test").await;
+    assert_eq!(workspace(&fx.app, &member).await, shared);
+    let (code, out) = call(&fx.app, &member, "/api/apps", json!({})).await;
+    assert!(refused(code, &out));
+    let owner = login("owner@example.test").await;
+    assert_eq!(workspace(&fx.app, &owner).await, shared);
+    let (_, list) = call(&fx.app, &owner, "/api/members", Value::Null).await;
+    assert_eq!(list["role"], "owner");
+}

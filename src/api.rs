@@ -540,11 +540,20 @@ async fn authenticate(
                 owner
             };
             db.execute("DELETE FROM sessions WHERE digest=?1", [previous])?;
+            // A member signs in to the workspace they joined last; everyone
+            // else to their own, as before.
+            let joined: Option<i64> = db
+                .query_row(
+                    "SELECT workspace FROM members WHERE user=?1 ORDER BY added DESC LIMIT 1",
+                    [owner],
+                    |r| r.get(0),
+                )
+                .optional()?;
             db.execute(
-                "INSERT INTO sessions(digest,owner,expires) VALUES(?1,?2,?3)",
-                params![session_id, owner, time + SESSION_SECONDS * 1000],
+                "INSERT INTO sessions(digest,owner,expires,workspace) VALUES(?1,?2,?3,?4)",
+                params![session_id, owner, time + SESSION_SECONDS * 1000, joined],
             )?;
-            db::state(db, owner)
+            db::state(db, joined.unwrap_or(owner))
         })
         .await?;
     Ok(cookie(&h, &key, body))
