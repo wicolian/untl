@@ -4,7 +4,7 @@
  * Each suggestion opens a starter app (src/templates/starters.rs) as a draft,
  * shaped on the object it names.
  */
-export type StarterId = "hackathon" | "sales-poc" | "admin-console";
+export type StarterId = "hackathon" | "sales-poc" | "admin-console" | "poc-dashboard";
 
 type Field = { name: string; type: string };
 type Obj = { id: string; name: string; kind: string; fields: Field[]; records?: number };
@@ -94,5 +94,19 @@ export function suggestApps(objects: Obj[]): Suggestion[] {
       object: bound(admin),
     });
   }
+  // Numbers over time on another object: a dashboard with key numbers, a chart and the table.
+  const metric = withFields.find(
+    (o) =>
+      o !== money &&
+      o.fields.some((f) => fieldType(f) === "number") &&
+      o.fields.some((f) => fieldType(f) === "date"),
+  );
+  if (metric && !has("poc-dashboard"))
+    out.push({
+      starter: "poc-dashboard",
+      title: "Custom dashboard",
+      why: `${metric.name} has numbers over time: key numbers, a chart and the table behind them.`,
+      object: bound(metric),
+    });
   return out.slice(0, 3);
 }
