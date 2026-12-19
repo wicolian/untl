@@ -127,6 +127,8 @@ import salesServer from "./starters/product-preview-server.js?raw";
 import "./studio.css";
 import { Modal } from "./editor/Modal";
 import { EditorShell, type Device, type ViewTab } from "./editor/EditorShell";
+import { UntilLine } from "./UntilLine";
+import "./guestpage.css";
 import { Composer, Conversation, type Turn } from "./editor/Conversation";
 import { MoreMenu, type MenuItem } from "./editor/MoreMenu";
 import { PublishPanel } from "./editor/PublishPanel";
@@ -3619,15 +3621,30 @@ export function CustomApp({
   };
   if (expired)
     return (
-      <section className="zero">
-        <Clock3 />
-        <h2>{participant ? "Your access has ended" : "This app has closed"}</h2>
-        <p>
-          {participant
-            ? "Contact the organizer if you still need access. Saved results stay with them."
-            : "The organizer kept the results. This link is no longer active."}
-        </p>
-      </section>
+      <main className="guest-ended">
+        <section>
+          {pageBrand() ? (
+            <BrandMark brand={pageBrand()!} size={28} />
+          ) : (
+            <img src="/mark.svg" width="28" height="28" alt="Untl" />
+          )}
+          <span className="until until-wide is-ended" aria-hidden="true">
+            <span className="until-track">
+              <span className="until-start" />
+              <span className="until-done" style={{ width: "100%" }} />
+              <span className="until-end" />
+            </span>
+          </span>
+          <h1>{participant ? "Your access has ended" : "This app has ended"}</h1>
+          <p>
+            {participant
+              ? "Ask the person who invited you if you still need it. What you saved stays with them."
+              : "It was open for a set time, and that time is over. What people saved stays with the team that sent it."}
+          </p>
+          <p className="guest-ended-next">Need it again? Ask the person who sent you the link.</p>
+          <PoweredBy brand={pageBrand()} />
+        </section>
+      </main>
     );
   if (!app)
     return (
@@ -3822,13 +3839,15 @@ export function CustomApp({
           {app.title}
         </h1>
       </div>
-      <div className="studio-line">
-        <span>
-          <Clock3 size={13} />
-          {finished
-            ? "Closed " + date(app.closedAt!)
-            : "Access ends " + date(app.deadline)}
-        </span>
+      <div className={"studio-line" + (guest ? " is-guest" : "")}>
+        {!guest && (
+          <span>
+            <Clock3 size={13} />
+            {finished
+              ? "Closed " + date(app.closedAt!)
+              : "Access ends " + date(app.deadline)}
+          </span>
+        )}
         <span role="status">
           {newer && !finished
             ? "New version ready"
@@ -3889,7 +3908,17 @@ export function CustomApp({
             voice={app.voice === true}
           />
         )}
-      {guest && <PoweredBy brand={pageBrand()} />}
+      {guest && (
+        <footer className="guest-foot">
+          <UntilLine
+            size="inline"
+            createdAt={app.createdAt}
+            deadline={app.deadline}
+            closedAt={app.closedAt}
+          />
+          <PoweredBy brand={pageBrand()} />
+        </footer>
+      )}
       {voiceListen.sheet}
     </section>
   );

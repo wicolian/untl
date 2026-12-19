@@ -1,0 +1,58 @@
+/* What the end user sees: the app, a quiet footer with its end, and a calm
+   page once it has ended. */
+.studio-line.is-guest:not(:has(span:not(:empty))) {
+  display: none;
+}
+.guest-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 20px;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--quiet);
+}
+.guest-foot .until {
+  flex: 0 1 280px;
+}
+.guest-foot .brand-powered {
+  margin: 0;
+}
+.studio-shared.is-embedded .guest-foot {
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.guest-ended {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 20px;
+  background: var(--paper);
+}
+.guest-ended > section {
+  display: grid;
+  gap: 14px;
+  width: min(100%, 420px);
+  color: var(--body);
+}
+.guest-ended .until {
+  margin: 10px 0 4px;
+}
+.guest-ended h1 {
+  font-size: 24px;
+  font-weight: 580;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.guest-ended p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.guest-ended .guest-ended-next {
+  font-size: 13px;
+  color: var(--quiet);
+}
