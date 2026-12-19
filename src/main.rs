@@ -32,6 +32,7 @@ mod live;
 mod limited;
 mod live_queries;
 mod map;
+mod market;
 mod members;
 mod model;
 mod pairing;
