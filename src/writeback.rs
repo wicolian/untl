@@ -3770,7 +3770,7 @@ mod tests {
         let seen = Arc::new(StdMutex::new(Vec::<Value>::new()));
         let state = (calls.clone(), seen.clone());
         let fake = Router::new().route(
-            "/crm/v3/objects/deal/{id}",
+            "/crm/v3/objects/deals/{id}",
             patch(move |axum::extract::Path(id): axum::extract::Path<String>, Json(body): Json<Value>| {
                 let (calls, seen) = state.clone();
                 async move {
