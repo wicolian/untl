@@ -77,6 +77,43 @@ function dynamo(TableName) {
     const value = unmarshall(item);
     return { seq: Number(value.seq) || 0, bytes: Number(value.bytes) || 0, v: Number(value.v) || 0, exists: true };
   }
+  // Shared map objects: one meta, one index and one item per row for each object
+  // of a workspace store. Keyed by store and object, never by app, and never given
+  // a purge date, so closing, deleting or expiring an app leaves them.
+  const sharedMetaKey = (store, object) => 'smeta:' + store + ':' + object;
+  const sharedIndexKey = (store, object) => 'sidx:' + store + ':' + object;
+  const sharedRowKey = (store, object, id) => 'srow:' + store + ':' + object + ':' + id;
+  // A store belongs to the first workspace that binds an app to it. Every later
+  // binding write checks this item in the same transaction, so an app of
+  // workspace X can never be bound to the store of workspace Y, whatever it sends.
+  const storeOwnerKey = store => 'sowner:' + store;
+  function storeOwnerItem(text, owner) {
+    let store = null;
+    try { store = Object.values(JSON.parse(text).tables || {})[0]?.store || null; } catch { store = null; }
+    if (!store) return null;
+    if (!owner) throw live.fail(400, tablesLib.NO_WORKSPACE);
+    return { Put: { TableName, Item: marshall({ id: storeOwnerKey(store), store, owner }),
+      ConditionExpression: 'attribute_not_exists(id) OR #owner = :owner',
+      ExpressionAttributeNames: { '#owner': 'owner' }, ExpressionAttributeValues: marshall({ ':owner': owner }) } };
+  }
+  const OTHER_WORKSPACE = 'This map object belongs to another workspace.';
+  async function sharedMeta(store, object) {
+    const item = await get(sharedMetaKey(store, object));
+    if (!item) return { seq: 0, bytes: 0, rows: 0, v: 0, exists: false };
+    const value = unmarshall(item);
+    return { seq: Number(value.seq) || 0, bytes: Number(value.bytes) || 0, rows: Number(value.rows) || 0,
+      v: Number(value.v) || 0, exists: true };
+  }
+  async function indexAt(name) {
+    const item = await get(name);
+    if (!item || !item.ids || typeof item.ids.S !== 'string') return {};
+    try {
+      const parsed = JSON.parse(item.ids.S);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
   async function tableIndex(appId, table) {
     const item = await get(tableIndexKey(appId, table));
     if (!item || !item.ids || typeof item.ids.S !== 'string') return {};
@@ -87,33 +124,53 @@ function dynamo(TableName) {
       return {};
     }
   }
-  async function loadTableRows(app, schema) {
+  // Own tables load from the app's keys. A bound table loads only when this call
+  // may read it, from its object's keys, under the app's table name.
+  async function loadTableRows(app, schema, readable = {}, only = null) {
     const rows = {};
     const keys = [];
-    for (const table of Object.keys(schema.tables)) {
+    for (const [table, spec] of Object.entries(schema.tables)) {
+      if (spec.object || (only !== null && table !== only)) continue;
       const ids = await tableIndex(app.id, table);
-      for (const id of Object.keys(ids)) keys.push({ table, id });
+      for (const id of Object.keys(ids)) keys.push({ table, id, name: tableRowKey(app.id, table, id) });
     }
-    for (let i = 0; i < keys.length; i += 100) {
-      const chunk = keys.slice(i, i + 100);
-      const reply = await client.send(new BatchGetItemCommand({
-        RequestItems: { [TableName]: { Keys: chunk.map(k => key(tableRowKey(app.id, k.table, k.id))) } },
-      }));
-      for (const item of (reply.Responses?.[TableName] || [])) {
-        const value = unmarshall(item);
-        let data = {};
-        try { data = JSON.parse(value.data || '{}'); } catch { data = {}; }
-        const tbl = typeof value.tbl === 'string' ? value.tbl : '';
-        const rowid = typeof value.rowid === 'string' ? value.rowid : '';
-        if (!tbl || !rowid) continue;
-        if (!rows[tbl]) rows[tbl] = [];
-        rows[tbl].push({ id: rowid, seq: Number(value.seq) || 0, data });
+    for (const [table, binding] of Object.entries(readable)) {
+      const ids = await indexAt(sharedIndexKey(binding.store, binding.object));
+      for (const id of Object.keys(ids)) {
+        keys.push({ table, id, name: sharedRowKey(binding.store, binding.object, id) });
       }
+    }
+    const tableOf = new Map(keys.map(k => [k.name, k.table]));
+    for (let i = 0; i < keys.length; i += 100) {
+      let pending = keys.slice(i, i + 100).map(k => key(k.name));
+      // BatchGetItem may return some keys unprocessed under load; ask again for those.
+      for (let round = 0; pending.length && round < 5; round++) {
+        const reply = await client.send(new BatchGetItemCommand({
+          RequestItems: { [TableName]: { Keys: pending, ConsistentRead: true } },
+        }));
+        for (const item of (reply.Responses?.[TableName] || [])) {
+          const value = unmarshall(item);
+          let data = {};
+          try { data = JSON.parse(value.data || '{}'); } catch { data = {}; }
+          const tbl = tableOf.get(value.id);
+          const rowid = typeof value.rowid === 'string' ? value.rowid : '';
+          if (!tbl || !rowid) continue;
+          if (!rows[tbl]) rows[tbl] = [];
+          rows[tbl].push({ id: rowid, seq: Number(value.seq) || 0, data });
+        }
+        pending = reply.UnprocessedKeys?.[TableName]?.Keys || [];
+        if (pending.length) await new Promise(done => setTimeout(done, 20 * (round + 1)));
+      }
+      if (pending.length) throw live.fail(503, 'The app is busy. Try again.');
     }
     for (const list of Object.values(rows)) list.sort((a, b) => a.seq - b.seq);
     return rows;
   }
-  async function saveTableRows(app, schema, oldRows, newRows, nextSeq, now, meta) {
+  // One transaction for every change of one call. The app's own meta and each
+  // touched object's meta carry a version check, so a call that read old rows
+  // (and so may have passed a unique check that no longer holds) changes nothing.
+  async function saveTableRows(app, schema, oldRows, newRows, nextSeq, now, meta, readable = {}, sharedMetas = {},
+    sharedSeqs = {}) {
     const before = new Map(), after = new Map();
     for (const [table, list] of Object.entries(oldRows || {})) {
       for (const row of list) before.set(table + ':' + row.id, { table, row });
@@ -139,8 +196,17 @@ function dynamo(TableName) {
     if (changes.length > 80) {
       throw live.fail(422, 'Too many rows changed in one call. Split the work into smaller calls.');
     }
+    const bound = name => !!schema.tables[name]?.object;
+    for (const table of touched) {
+      // The engine refuses writes it may not make; this is the last line.
+      if (bound(table) && (!readable[table] || readable[table].mode !== 'write')) {
+        throw live.fail(403, 'This app may only read this map object.');
+      }
+    }
     let bytes = 0;
-    for (const entry of after.values()) bytes += Buffer.byteLength(JSON.stringify(entry.row.data));
+    for (const entry of after.values()) {
+      if (!bound(entry.table)) bytes += Buffer.byteLength(JSON.stringify(entry.row.data));
+    }
     const purgeAt = app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400;
     const items = [];
     if (meta.exists) {
@@ -158,26 +224,60 @@ function dynamo(TableName) {
         ConditionExpression: 'attribute_not_exists(id)',
       } });
     }
-    for (const change of changes) {
-      if (change.kind === 'put') {
-        items.push({ Put: { TableName, Item: marshall({
-          id: tableRowKey(app.id, change.table, change.row.id),
-          tbl: change.table, rowid: change.row.id, seq: change.row.seq,
-          data: JSON.stringify(change.row.data), updated: now, purgeAt,
-        }) } });
+    for (const table of touched) {
+      if (!bound(table)) continue;
+      const { store, object } = readable[table];
+      const shared = sharedMetas[table];
+      const list = newRows[table] || [];
+      let objectBytes = 0;
+      for (const row of list) objectBytes += Buffer.byteLength(JSON.stringify(row.data));
+      const seq = Math.max(Number(sharedSeqs[table]) || 0, shared.seq);
+      if (shared.exists) {
+        items.push({ Update: {
+          TableName, Key: key(sharedMetaKey(store, object)),
+          ConditionExpression: '#v = :v',
+          UpdateExpression: 'SET seq = :seq, bytes = :bytes, #rows = :rows, #v = :nextv, updated = :now',
+          ExpressionAttributeNames: { '#v': 'v', '#rows': 'rows' },
+          ExpressionAttributeValues: marshall({ ':v': shared.v, ':seq': seq, ':bytes': objectBytes,
+            ':rows': list.length, ':nextv': shared.v + 1, ':now': now }),
+        } });
       } else {
-        items.push({ Delete: { TableName, Key: key(tableRowKey(app.id, change.table, change.row.id)) } });
+        items.push({ Put: {
+          TableName, ConditionExpression: 'attribute_not_exists(id)',
+          Item: marshall({ id: sharedMetaKey(store, object), store, object, seq, bytes: objectBytes,
+            rows: list.length, v: 1, updated: now }),
+        } });
+      }
+    }
+    for (const change of changes) {
+      const shared = bound(change.table) ? readable[change.table] : null;
+      const name = shared
+        ? sharedRowKey(shared.store, shared.object, change.row.id)
+        : tableRowKey(app.id, change.table, change.row.id);
+      if (change.kind === 'put') {
+        items.push({ Put: { TableName, Item: marshall(shared
+          ? { id: name, object: shared.object, rowid: change.row.id, seq: change.row.seq,
+            data: JSON.stringify(change.row.data), updated: now, by: app.id }
+          : { id: name, tbl: change.table, rowid: change.row.id, seq: change.row.seq,
+            data: JSON.stringify(change.row.data), updated: now, purgeAt }) } });
+      } else {
+        items.push({ Delete: { TableName, Key: key(name) } });
       }
     }
     for (const table of touched) {
       const ids = {};
       for (const row of (newRows[table] || [])) ids[row.id] = row.seq;
-      items.push({ Put: { TableName, Item: marshall({ id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } });
+      const shared = bound(table) ? readable[table] : null;
+      items.push({ Put: { TableName, Item: marshall(shared
+        ? { id: sharedIndexKey(shared.store, shared.object), ids: JSON.stringify(ids) }
+        : { id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } });
     }
     try {
       await transact(items);
     } catch (error) {
-      if (cancelled(error) && reason(error, 0)) throw live.fail(409, 'The app changed. Try again.');
+      if (cancelled(error) && (error.CancellationReasons || []).some(r => r?.Code === 'ConditionalCheckFailed')) {
+        throw live.fail(409, 'The app changed. Try again.');
+      }
       throw error;
     }
   }
@@ -197,6 +297,7 @@ function dynamo(TableName) {
         ...(app.assistant ? { assistant: app.assistant } : {}),
         ...(app.embed ? { embed: app.embed } : {}),
         ...(app.voice ? { voice: true } : {}),
+        ...(app.bindings ? { bindings: app.bindings } : {}),
       });
       const code = marshall({ id: pageKey(app), code: app.snapshot, purgeAt });
       const writes = [lookup, item, code].map(Item => ({
@@ -205,10 +306,13 @@ function dynamo(TableName) {
       writes.push({ Put: { TableName, ConditionExpression: 'attribute_not_exists(id)',
         Item: marshall({ id: 'recs:' + app.id, seq: 0, count: 0, rev: 0, pageRevs: {}, bytes: 0,
           used: 0, calls: 0, tokens: 0, cost: 0, failed: 0, reports: {}, claims: {}, purgeAt }) } });
+      const owner = app.bindings ? storeOwnerItem(app.bindings, app.workspace || '') : null;
+      if (owner) writes.push(owner);
       try {
         await client.send(new TransactWriteItemsCommand({ TransactItems: writes }));
         return true;
       } catch (error) {
+        if (owner && cancelled(error) && reason(error, writes.length - 1)) throw live.fail(403, OTHER_WORKSPACE);
         if (error.name === 'TransactionCanceledException' &&
             error.CancellationReasons?.some(reason => reason.Code === 'ConditionalCheckFailed')) return false;
         throw error;
@@ -239,7 +343,8 @@ function dynamo(TableName) {
           await transact([
             { Update: { TableName, Key: key(id),
               ConditionExpression: 'attribute_exists(id) AND (attribute_not_exists(#r) OR #r = :release)',
-              UpdateExpression: 'SET #closed = if_not_exists(#closed, :at) REMOVE #snapshot, #grant',
+              // Closing drops the app's object bindings. The object rows stay.
+              UpdateExpression: 'SET #closed = if_not_exists(#closed, :at) REMOVE #snapshot, #grant, bindings',
               ExpressionAttributeNames: { '#closed': 'closedAt', '#snapshot': 'snapshot', '#grant': 'grant', '#r': 'release' },
               ExpressionAttributeValues: marshall({ ':at': at, ':release': Number(app?.release) || 0 }) } },
             dropPage({ id, release: app?.release }),
@@ -782,17 +887,32 @@ function dynamo(TableName) {
 
     async tableList(app, schema, table, now) {
       await this.liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
-      const rows = await loadTableRows(app, schema);
+      const bindings = tablesLib.appBindings(app, schema);
+      if (Object.hasOwn(schema.tables, table)) tablesLib.bindingFor(schema, bindings, table, false);
+      // Load only the rows of the table asked for: its own rows, or its object's.
+      const readable = tablesLib.readableBindings(schema, bindings);
+      const rows = await loadTableRows(app, schema, Object.hasOwn(readable, table) ? { [table]: readable[table] } : {},
+        table);
       return tablesLib.presentRows(schema, table, rows);
     },
     async tableFn(app, schema, functions, name, input, owner, now) {
       await this.liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
+      const bindings = tablesLib.appBindings(app, schema);
+      const readable = tablesLib.readableBindings(schema, bindings);
       for (let attempt = 0; attempt < 3; attempt++) {
         const meta = await tableMeta(app.id);
-        const rows = await loadTableRows(app, schema);
-        const result = await tablesLib.callFunction({ schema, functions, name, input, rows, seq: meta.seq, owner });
+        const sharedMetas = {};
+        for (const [table, binding] of Object.entries(readable)) {
+          sharedMetas[table] = await sharedMeta(binding.store, binding.object);
+        }
+        const rows = await loadTableRows(app, schema, readable);
+        const bound = { on: bindings.on, tables: {} };
+        for (const [table, binding] of Object.entries(readable)) {
+          bound.tables[table] = { ...binding, seq: sharedMetas[table].seq };
+        }
+        const result = await tablesLib.callFunction({ schema, functions, name, input, rows, seq: meta.seq, owner, bound });
         try {
-          await saveTableRows(app, schema, rows, result.rows, result.seq, now, meta);
+          await saveTableRows(app, schema, rows, result.rows, result.seq, now, meta, readable, sharedMetas, result.seqs);
           return result.value;
         } catch (error) {
           if (attempt < 2 && Number(error?.status) === 409) continue;
@@ -801,7 +921,42 @@ function dynamo(TableName) {
       }
       throw live.fail(409, 'The app changed. Try again.');
     },
-    async release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks) {
+    // The operator pushes new bindings when the owner changes access or the switch.
+    // A binding never moves an app to another store.
+    async setBindings(app, text, owner, now) {
+      const values = { ':now': now, ':release': Number(app.release) || 0 };
+      if (text) values[':b'] = text;
+      const items = [{ Update: {
+        TableName, Key: key(app.id),
+        ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now AND ' +
+          '(attribute_not_exists(#r) OR #r = :release)',
+        UpdateExpression: text ? 'SET bindings = :b' : 'REMOVE bindings',
+        ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline', '#r': 'release' },
+        ExpressionAttributeValues: marshall(values),
+      } }];
+      const ownerItem = text ? storeOwnerItem(text, owner) : null;
+      if (ownerItem) items.push(ownerItem);
+      try {
+        await transact(items);
+        return true;
+      } catch (error) {
+        if (cancelled(error) && reason(error, 0)) return false;
+        if (ownerItem && cancelled(error) && reason(error, 1)) throw live.fail(403, OTHER_WORKSPACE);
+        throw error;
+      }
+    },
+    // Every row of one map object, to check a field before it becomes unique.
+    async sharedRows(store, object) {
+      const rows = await loadTableRows({ id: '' }, { tables: {} }, { rows: { store, object } });
+      return rows.rows || [];
+    },
+    // Row counts per object, for the Business map. Never a row value.
+    async storeCounts(store, objects) {
+      const counts = {};
+      for (const object of objects) counts[object] = (await sharedMeta(store, object)).rows;
+      return counts;
+    },
+    async release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks, bindings) {
       const sets = ['#r = :release', 'steps = :steps', 'aiLimit = :aiLimit'];
       const removes = ['#snapshot'];
       const names = { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' };
@@ -823,6 +978,14 @@ function dynamo(TableName) {
       else removes.push('assistant');
       if (embed) { sets.push('embed = :embed'); values[':embed'] = embed; }
       else removes.push('embed');
+      let ownerItem = null;
+      if (bindings) {
+        if (bindings.text) {
+          sets.push('bindings = :bindings');
+          values[':bindings'] = bindings.text;
+          ownerItem = storeOwnerItem(bindings.text, bindings.owner);
+        } else removes.push('bindings');
+      }
       const expression = 'SET ' + sets.join(', ') + ' REMOVE ' + removes.join(', ');
       try {
         await transact([{ Update: {
@@ -833,10 +996,12 @@ function dynamo(TableName) {
           ExpressionAttributeValues: marshall(values),
         } }, dropPage(app), { Put: { TableName,
           Item: marshall({ id: pageKey({ id: app.id, release }), code: snapshot,
-            purgeAt: app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400 }) } }]);
+            purgeAt: app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400 }) } },
+          ...(ownerItem ? [ownerItem] : [])]);
         return true;
       } catch (error) {
         if (cancelled(error) && reason(error, 0)) return false;
+        if (ownerItem && cancelled(error) && reason(error, 3)) throw live.fail(403, OTHER_WORKSPACE);
         throw error;
       }
     },

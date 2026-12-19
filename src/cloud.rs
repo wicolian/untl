@@ -119,6 +119,9 @@ pub(crate) async fn call_release(body: Value) -> Outcome<Value> {
     if reply["ok"] == true {
         return Ok(reply["result"].clone());
     }
+    if let Some(error) = map_refusal(&reply) {
+        return Err(error);
+    }
     if reply["status"].as_u64() == Some(409) {
         return Err(match reply["error"].as_str() {
             Some("Close this app and launch the new version.") => {
@@ -162,9 +165,35 @@ pub async fn call_function(function: &str, body: Value, wait: Duration) -> Outco
         serde_json::from_slice(result.payload().ok_or_else(Error::internal)?.as_ref())?;
     Ok(reply)
 }
+/// Map object refusals come from our own runtime with plain words the owner can
+/// act on, so they pass through as they are.
+fn map_refusal(reply: &Value) -> Option<Error> {
+    let message = reply["error"].as_str()?;
+    const PLAIN: [&str; 6] = [
+        "This app uses a shared map object",
+        "This app may ",
+        "This map object belongs to another workspace.",
+        "This app belongs to another workspace store.",
+        "Shared objects have reached",
+        "Invalid bindings.",
+    ];
+    let plain = PLAIN.iter().any(|p| message.starts_with(p))
+        || (message.starts_with("Some ") && message.contains(" records share the same "));
+    if !plain || message.len() > 300 {
+        return None;
+    }
+    Some(match reply["status"].as_u64() {
+        Some(403) => Error::forbidden_text(message.to_owned()),
+        Some(409) => Error::conflict_text(message.to_owned()),
+        _ => Error::bad_text(message.to_owned()),
+    })
+}
 fn unpack(reply: Value) -> Outcome<Value> {
     if reply["ok"] == true {
         return Ok(reply["result"].clone());
+    }
+    if let Some(error) = map_refusal(&reply) {
+        return Err(error);
     }
     Err(match reply["status"].as_u64() {
         Some(403) => Error::unassigned(),
@@ -206,6 +235,7 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
                 | "embed"
                 | "tables"
                 | "functions"
+                | "bindings"
         )
     });
     obj.insert("server".into(), json!(server));
@@ -388,6 +418,13 @@ pub async fn proxy(
         429 => Err(Error::throttled()),
         404 => Err(Error::missing()),
         410 => Err(Error::gone()),
+        403 => {
+            // A guest refused by a map object binding sees the runtime's plain words.
+            let reply = reply.json::<Value>().await.unwrap_or(Value::Null);
+            let reply = json!({"status": 403, "error": reply["error"]});
+            Err(map_refusal(&reply)
+                .unwrap_or_else(|| Error::bad("The runtime could not process this request.")))
+        }
         400 | 422 => {
             let message = reply
                 .json::<Value>()

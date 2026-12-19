@@ -1437,3 +1437,158 @@ test('the start answer takes the same time and status whether or not the email m
   ready = false;
   for (const email of ['ana@example.com', 'eve@example.com']) assert.equal((await ask(email)).statusCode, 503);
 });
+
+// Shared map objects on the hosted runtime. Each assertion that a second app sees
+// a row, or is refused, fails if bound tables fall back to app-owned rows.
+test('hosted shared objects: one row set per workspace object, refusals, isolation and races', async () => {
+  const storeX = 'a1'.repeat(32), storeY = 'b2'.repeat(32);
+  const wsX = 'e'.repeat(64), wsY = 'f'.repeat(64);
+  const customer = (columns = { name: { type: 'text', required: true }, email: { type: 'text' }, plan: { type: 'text' } },
+    extra = {}) => ({ customer: { object: 'customer', columns, ...extra } });
+  const fns = {
+    add: { code: "function (input, db) { return db.insert('customer', input); }" },
+    rename: { code: "function (input, db) { return db.update('customer', input.id, { name: input.name }); }" },
+    reemail: { code: "function (input, db) { return db.update('customer', input.id, { email: input.email }); }" },
+  };
+  const bind = (store, mode = 'write', on = true) =>
+    ({ on, tables: { customer: { store, object: 'customer', mode, unique: ['email'] } } });
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  let n = 0;
+  async function launch({ tables = customer(), bindings, workspace = wsX } = {}) {
+    n += 1;
+    const appId = (n.toString(16)).padStart(2, '0').repeat(32), tok = (n + 100).toString(16).padStart(2, '0').repeat(32);
+    const result = await run({ op: 'deploy', app: { ...app, id: appId, token: tok, tables, functions: fns,
+      ...(bindings === undefined ? {} : { bindings }), ...(workspace === null ? {} : { workspace }) } });
+    return { appId, tok, result, share: '/api/share/' + tok };
+  }
+  const post = (path, b) => ({ version: '2.0', requestContext: { http: { method: 'POST' } }, rawPath: path, body: JSON.stringify(b) });
+  const get = path => ({ version: '2.0', requestContext: { http: { method: 'GET' } }, rawPath: path });
+  const list = async (a, status = 200) => body(await run(get(a.share + '/tables/customer')), status);
+  const add = async (a, input, status = 200) => body(await run(post(a.share + '/fn/add', { input })), status);
+
+  // 1. Two apps bound to one object see the same rows and one unique rule.
+  const support = await launch({ bindings: bind(storeX) });
+  const refunds = await launch({ bindings: bind(storeX) });
+  assert.equal(support.result.ok, true, JSON.stringify(support.result));
+  const ana = (await add(support, { name: 'Ana', email: 'ana@x.io', plan: 'pro' })).output;
+  assert.deepEqual((await list(refunds)).rows.map(r => r.name), ['Ana']);
+  assert.match((await add(refunds, { name: 'Ana 2', email: 'ana@x.io' }, 400)).error, /already used/);
+  await add(refunds, { name: 'Bo', email: 'bo@x.io' });
+  assert.deepEqual((await list(support)).rows.map(r => r.name), ['Ana', 'Bo']);
+  assert.deepEqual(await run({ op: 'store-count', store: storeX, objects: ['customer'] }),
+    { ok: true, result: { counts: { customer: 2 } } });
+
+  // An app with the same table and no object keeps its own rows, as before.
+  const plain = await launch({ tables: { customer: { columns: { name: { type: 'text' } } } } });
+  assert.deepEqual((await list(plain)).rows, []);
+
+  // 2. Closing and purging an app drops its binding and keeps the rows.
+  await run({ op: 'close', id: support.appId });
+  const closed = store.read(support.appId);
+  assert.equal(closed.bindings, undefined);
+  assert.equal((await run({ op: 'purge', id: support.appId, deadline: closed.deadline, version: closed.version })).ok, true);
+  assert.deepEqual((await list(refunds)).rows.map(r => r.name), ['Ana', 'Bo']);
+  const later = await launch({ bindings: bind(storeX, 'read') });
+  assert.deepEqual((await list(later)).rows.map(r => r.name), ['Ana', 'Bo']);
+
+  // 3. Switch off, none and read refuse with the self-hosted words; a pushed
+  // level takes effect at once; an object table with no bindings fails closed.
+  assert.match((await add(later, { name: 'Cy' }, 403)).error, /may only read this map object/);
+  const off = await launch({ bindings: bind(storeX, 'write', false) });
+  assert.match((await list(off, 403)).error, /shared objects are off for this workspace/);
+  const none = await launch({ bindings: bind(storeX, 'none') });
+  assert.match((await list(none, 403)).error, /may not use this map object/);
+  const unbound = await launch();
+  assert.match((await list(unbound, 403)).error, /shared objects are off/);
+  assert.equal((await run({ op: 'bindings', id: refunds.appId, bindings: bind(storeX, 'none') })).ok, true);
+  assert.match((await list(refunds, 403)).error, /may not use this map object/);
+  assert.equal((await run({ op: 'bindings', id: refunds.appId, bindings: bind(storeX, 'write') })).ok, true);
+  assert.equal((await list(refunds)).rows.length, 2);
+  // The file's own access is a ceiling: access read never writes, whatever is sent.
+  const reader = await launch({ tables: customer(undefined, { access: 'read' }), bindings: bind(storeX, 'write') });
+  assert.equal((await list(reader)).rows.length, 2);
+  assert.match((await add(reader, { name: 'Di' }, 403)).error, /may only read/);
+
+  // 4. A guest sees only the fields its app declares, and an update through that
+  // app keeps the fields it cannot see.
+  const names = await launch({ tables: customer({ name: { type: 'text', required: true } }), bindings: bind(storeX) });
+  const seen = (await list(names)).rows.find(r => r.id === ana.id);
+  assert.deepEqual(Object.keys(seen).sort(), ['id', 'name']);
+  body(await run(post(names.share + '/fn/rename', { input: { id: ana.id, name: 'Ana B' } })));
+  const full = (await list(refunds)).rows.find(r => r.id === ana.id);
+  assert.deepEqual([full.name, full.email, full.plan], ['Ana B', 'ana@x.io', 'pro']);
+
+  // 5. A guest of one app never reaches rows through a request made for another.
+  const invoices = await launch({ tables: { invoice: { object: 'invoice', columns: { total: { type: 'number' } } } },
+    bindings: { on: true, tables: { invoice: { store: storeX, object: 'invoice', mode: 'write', unique: [] } } } });
+  body(await run(post(invoices.share + '/fn/add', { input: {} })), 400);
+  await run({ op: 'fn', id: invoices.appId, name: 'add', input: {} }).catch(() => {});
+  for (const event of [
+    get(refunds.share + '/tables/invoice'),
+    post(refunds.share, { op: 'table', id: invoices.appId, table: 'invoice' }),
+    post(none.share + '/fn/add', { input: { name: 'Ed' } }),
+    { ...post('/control', { op: 'table', id: refunds.appId, table: 'customer' }) },
+  ]) {
+    const reply = await run(event);
+    assert.ok(reply.statusCode >= 400, JSON.stringify(reply));
+    assert.equal(JSON.stringify(reply).includes('ana@x.io'), false);
+  }
+  assert.equal((await list(refunds)).rows.some(r => r.name === 'Ed'), false);
+
+  // 6. A binding of workspace X never reaches workspace Y's store.
+  const yApp = await launch({ bindings: bind(storeY), workspace: wsY });
+  assert.deepEqual((await list(yApp)).rows, []);
+  await add(yApp, { name: 'Yuki', email: 'ana@x.io' });
+  assert.deepEqual((await list(refunds)).rows.map(r => r.name), ['Ana B', 'Bo']);
+  const crossed = await launch({ bindings: bind(storeY), workspace: wsX });
+  assert.equal(crossed.result.status, 403);
+  assert.match(crossed.result.error, /belongs to another workspace/);
+  // An app sent with no workspace mark has nothing to pin a store to: refused on
+  // deploy and on release, never pinned to an empty workspace.
+  const unscoped = await launch({ bindings: bind(storeX), workspace: null });
+  assert.equal(unscoped.result.status, 400);
+  assert.match(unscoped.result.error, /need a workspace/);
+  const noMark = await launch({ tables: customer(), workspace: null });
+  const late = await run({ op: 'release', id: noMark.appId, release: 1, bindings: bind(storeX),
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: '', tables: customer(), functions: fns } });
+  assert.equal(late.status, 400);
+  assert.match(late.error, /need a workspace/);
+  const moved = await run({ op: 'bindings', id: refunds.appId, bindings: bind(storeY) });
+  assert.equal(moved.status, 409);
+  const yMoved = await run({ op: 'release', id: yApp.appId, release: 1, bindings: bind(storeX),
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: '', tables: customer(), functions: fns } });
+  assert.equal(yMoved.status, 409);
+  assert.deepEqual((await list(yApp)).rows.map(r => r.name), ['Yuki']);
+
+  // A release keeps the saved bindings when none are sent, and drops them on null.
+  const kept = await run({ op: 'release', id: refunds.appId, release: 1,
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: '', tables: customer(), functions: fns } });
+  assert.equal(kept.ok, true, JSON.stringify(kept));
+  assert.equal((await list(refunds)).rows.length, 2);
+  assert.equal((await run({ op: 'release', id: refunds.appId, release: 2, bindings: null,
+    snapshot: { title: 'Poll', html: '<h1>Poll</h1>', server: '', tables: customer(), functions: fns } })).ok, true);
+  assert.match((await list(refunds, 403)).error, /shared objects are off/);
+
+  // 7. Two apps add the same unique email at the same moment: exactly one wins.
+  const one = await launch({ bindings: bind(storeX) });
+  const two = await launch({ bindings: bind(storeX) });
+  const raced = await Promise.all([one, two].map(a => run(post(a.share + '/fn/add', { input: { name: 'Race', email: 'race@x.io' } }))));
+  assert.deepEqual(raced.map(r => r.statusCode).sort(), [200, 400]);
+  assert.equal((await list(one)).rows.filter(r => r.email === 'race@x.io').length, 1);
+
+  // Rows shared a value before the field became unique: they can still be edited.
+  const dupes = await launch({ bindings: { on: true, tables: { customer: { store: storeX, object: 'customer', mode: 'write', unique: [] } } } });
+  const d1 = (await add(dupes, { name: 'Dup 1', email: 'same@x.io' })).output;
+  await add(dupes, { name: 'Dup 2', email: 'same@x.io' });
+  body(await run(post(names.share + '/fn/rename', { input: { id: d1.id, name: 'Dup one' } })));
+  body(await run(post(one.share + '/fn/rename', { input: { id: d1.id, name: 'Dup uno' } })));
+  assert.match(body(await run(post(one.share + '/fn/reemail', { input: { id: d1.id, email: 'bo@x.io' } })), 400).error, /already used/);
+  // While records share a value, no launch, release or level change may make that field unique.
+  const blocked = await launch({ bindings: bind(storeX) });
+  assert.equal(blocked.result.status, 400);
+  assert.match(blocked.result.error, /Some customer records share the same email/);
+  const pushed = await run({ op: 'bindings', id: dupes.appId, bindings: bind(storeX) });
+  assert.equal(pushed.status, 400);
+});

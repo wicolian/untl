@@ -1,4 +1,5 @@
-//! The business map: one read-only view of what the owner's apps declare.
+//! The business map: one view of what the owner's apps declare, plus the map
+//! objects of the workspace's map store (`store.rs`), which own their rows.
 //! Objects are app tables and workspace lists, links are ref columns and list
 //! relationships, actions are server functions, feeds and connector actions,
 //! and sources are connections by status. Definitions only: never a row value,
@@ -19,11 +20,40 @@ pub fn routes() -> Router<Database> {
 }
 
 async fn map(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        Ok(Json(build(conn, user, now)?))
-    })
-    .await
+    let (mut reply, store) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            Ok((build(conn, user, now)?, crate::store::store_id(conn, user)?))
+        })
+        .await?;
+    // Hosted apps keep shared rows in the runtime: add its counts (never values).
+    if let Some(store) = store
+        && crate::cloud::origin().is_some()
+    {
+        let names: Vec<Value> = reply["objects"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter(|o| o["kind"] == "object")
+                    .map(|o| o["name"].clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !names.is_empty()
+            && let Ok(counts) = crate::cloud::owner_call(
+                json!({"op": "store-count", "store": store, "objects": names}),
+            )
+            .await
+            && let Some(list) = reply["objects"].as_array_mut()
+        {
+            for object in list.iter_mut().filter(|o| o["kind"] == "object") {
+                let name = object["name"].as_str().unwrap_or_default().to_owned();
+                let hosted = counts["counts"][name.as_str()].as_i64().unwrap_or(0);
+                object["records"] = json!(object["records"].as_i64().unwrap_or(0) + hosted);
+            }
+        }
+    }
+    Ok(Json(reply))
 }
 
 /// What one app declares, read from its app file or its launch snapshot.
@@ -270,11 +300,43 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
             reads.push(read);
         }
         let mut names = Vec::new();
+        let mut uses = Vec::new();
         if let Some(tables) = declared.tables.as_object() {
+            // A table bound to a map object is not the app's own: it uses the object.
+            let bound: BTreeMap<&str, &str> = tables
+                .iter()
+                .filter_map(|(name, t)| Some((name.as_str(), t["object"].as_str()?)))
+                .collect();
             for (name, table) in tables {
+                if let Some(object) = bound.get(name.as_str()) {
+                    // The access the app really has: the file's ask, lowered by the
+                    // owner's level once launched. A draft shows the file's ask.
+                    let asked = table["access"].as_str().unwrap_or("write");
+                    let stored = match &launch {
+                        Some(_) => match &app {
+                            Some(app) => crate::store::table_access(conn, app, name)?,
+                            None => None,
+                        },
+                        None => None,
+                    };
+                    let (mode, granted) = match stored {
+                        Some((_, mode)) => (mode.as_str(), true),
+                        None => (asked, false),
+                    };
+                    uses.push(json!({"object": format!("map/{object}"), "table": name, "access": mode,
+                        "asked": asked, "launched": granted}));
+                    continue;
+                }
                 let object = format!("{id}/{name}");
-                let fields = fields_of(table, &id);
-                for field in &fields {
+                let mut fields = fields_of(table, &id);
+                for field in &mut fields {
+                    let to_bound = field["target"]
+                        .as_str()
+                        .and_then(|t| t.strip_prefix(&format!("{id}/")))
+                        .and_then(|t| bound.get(t));
+                    if let Some(target) = to_bound {
+                        field["target"] = json!(format!("map/{target}"));
+                    }
                     if let Some(target) = field["target"].as_str() {
                         links.push(json!({"from": object, "field": field["name"], "to": target, "kind": "ref"}));
                     }
@@ -300,7 +362,7 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
             })
             .unwrap_or_default();
         let (feeds, actions) = tools_of(&declared.feeds, &declared.actions);
-        if names.is_empty() && functions.is_empty() && feeds.is_empty() && actions.is_empty() && reads.is_empty() {
+        if names.is_empty() && uses.is_empty() && functions.is_empty() && feeds.is_empty() && actions.is_empty() && reads.is_empty() {
             quiet += 1;
             continue;
         }
@@ -308,10 +370,11 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
             "id": id, "title": title, "status": status,
             "until": launch.as_ref().map(|l| l.until),
             "appId": launch.as_ref().and(app.clone()),
-            "objects": names, "functions": functions, "feeds": feeds, "actions": actions, "reads": reads,
+            "objects": names, "uses": uses, "functions": functions, "feeds": feeds, "actions": actions, "reads": reads,
         }));
     }
 
+    objects.extend(crate::store::objects(conn, user)?);
     for list in &lists {
         let id = format!("list/{}", list["id"].as_str().unwrap_or(""));
         let fields: Vec<Value> = list["fields"]
@@ -345,7 +408,8 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
     // old name, `shared`, so existing clients still read it.
     let mut by_name: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for object in &objects {
-        let owner_key = object["app"].as_str().unwrap_or("lists").to_owned();
+        let place = if object["kind"] == "object" { "map" } else { "lists" };
+        let owner_key = object["app"].as_str().unwrap_or(place).to_owned();
         by_name
             .entry(base_name(object["name"].as_str().unwrap_or("")))
             .or_default()
@@ -386,6 +450,7 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
     Ok(json!({
         "apps": apps, "objects": objects, "links": links, "shared": shared,
         "sources": sources, "otherApps": quiet,
+        "store": {"on": crate::store::enabled(conn, user)?},
         "sample": crate::demo::seeded(conn, user)?,
     }))
 }

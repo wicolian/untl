@@ -156,3 +156,50 @@ test('feed rows, a tool step, one write key and an action result on DynamoDB', a
   // The last result for an action is the one the page shows.
   assert.ok(poll.body.includes('"post":{"status":"failed","error":"no"}'));
 });
+
+test('shared map objects on DynamoDB: one row set, no purge date, one winner on a unique race, workspace pin', async () => {
+  const { run, client, TableName } = await openApp();
+  const now = Date.now();
+  const storeX = 'a1'.repeat(32), storeY = 'b2'.repeat(32), wsX = 'e'.repeat(64), wsY = 'f'.repeat(64);
+  const tables = { customer: { object: 'customer', columns: { name: { type: 'text' }, email: { type: 'text' } } } };
+  const functions = { add: { code: "function (input, db) { return db.insert('customer', input); }" } };
+  const bind = store => ({ on: true, tables: { customer: { store, object: 'customer', mode: 'write', unique: ['email'] } } });
+  let n = 10;
+  const launch = async (store, workspace) => {
+    n += 1;
+    const id = n.toString(16).padStart(2, '0').repeat(32), token = (n + 50).toString(16).padStart(2, '0').repeat(32);
+    const result = await run({ op: 'deploy', app: { id, token, title: 'T', html: '<h1>T</h1>', data: {}, links: [],
+      createdAt: now, deadline: now + 60000, version: 0, state: {}, server: '', tables, functions,
+      bindings: bind(store), workspace } });
+    return { id, token, result };
+  };
+  const call = (a, path, body) => run({ version: '2.0', requestContext: { http: { method: body ? 'POST' : 'GET' } },
+    rawPath: '/api/share/' + a.token + path, body: JSON.stringify(body) });
+  const a = await launch(storeX, wsX), b = await launch(storeX, wsX);
+  assert.equal(a.result.ok, true, JSON.stringify(a.result));
+  assert.equal((await call(a, '/fn/add', { input: { name: 'Ana', email: 'ana@x.io' } })).statusCode, 200);
+  assert.deepEqual(JSON.parse((await call(b, '/tables/customer')).body).rows.map(r => r.name), ['Ana']);
+  // Ten parallel adds of one email from two apps: DynamoDB lets exactly one in.
+  const replies = await Promise.all(Array.from({ length: 10 }, (_, i) =>
+    call(i % 2 ? a : b, '/fn/add', { input: { name: 'Race ' + i, email: 'race@x.io' } })));
+  assert.equal(replies.filter(r => r.statusCode === 200).length, 1, replies.map(r => r.statusCode).join());
+  const rows = JSON.parse((await call(a, '/tables/customer')).body).rows;
+  assert.equal(rows.filter(r => r.email === 'race@x.io').length, 1);
+  // Shared items carry no purge date and no app key; closing an app keeps them.
+  const items = (await client.send(new ScanCommand({ TableName }))).Items;
+  const shared = items.filter(item => /^s(row|idx|meta):/.test(item.id.S));
+  assert.ok(shared.length >= 4);
+  assert.equal(shared.some(item => item.purgeAt), false);
+  assert.equal(shared.some(item => item.id.S.includes(a.id)), false);
+  assert.equal((await run({ op: 'close', id: a.id })).ok, true);
+  const closed = await client.send(new GetItemCommand({ TableName, Key: { id: { S: a.id } } }));
+  assert.equal(closed.Item.bindings, undefined);
+  assert.equal(JSON.parse((await call(b, '/tables/customer')).body).rows.length, 2);
+  // The store belongs to workspace X: an app of workspace Y cannot bind to it.
+  const crossed = await launch(storeX, wsY);
+  assert.equal(crossed.result.status, 403);
+  const y = await launch(storeY, wsY);
+  assert.deepEqual(JSON.parse((await call(y, '/tables/customer')).body).rows, []);
+  assert.deepEqual(await run({ op: 'store-count', store: storeX, objects: ['customer'] }),
+    { ok: true, result: { counts: { customer: 2 } } });
+});

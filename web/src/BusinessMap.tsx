@@ -11,6 +11,7 @@ import {
   AppWindow,
   ArrowLeft,
   ArrowRight,
+  Boxes,
   Calendar,
   CircleCheck,
   Database,
@@ -45,11 +46,29 @@ type MapObject = {
   id: string;
   app: string | null;
   name: string;
-  kind: "table" | "list";
+  kind: "table" | "list" | "object";
   fields: MapField[];
   provider?: string;
   records?: number;
   readBy?: { app: string; fields: string[] }[];
+  /** On a map object: each app table bound to it and what it may do. */
+  usedBy?: MapUse[];
+};
+export type MapUse = {
+  /** The launched app id, used to change its access. */
+  appId: string;
+  /** The map's app id (its project, or the app when it has none). */
+  app: string;
+  table: string;
+  /** What the app really has now: its file's ask, lowered by the owner. */
+  mode: "none" | "read" | "write";
+  /** What the app file asks for. */
+  asked?: "none" | "read" | "write";
+  open: boolean;
+  /** False until the owner first sets a level for this app and object. */
+  granted?: boolean;
+  /** Who opens the app: anyone with its link, or the people it is assigned to. */
+  audience?: "link" | "people";
 };
 type MapTool = {
   name: string;
@@ -75,6 +94,8 @@ type MapApp = {
   feeds: MapTool[];
   actions: MapTool[];
   reads: { list: string; name: string; fields: string[] }[];
+  /** Tables of this app that use a shared map object instead of own records. */
+  uses?: { object: string; table: string; access: "none" | "read" | "write"; asked?: "read" | "write" }[];
 };
 type MapLink = {
   /** Set on links between two lists: the edge id the owner can remove. */
@@ -102,6 +123,8 @@ export type BusinessMapData = {
   otherApps: number;
   /** True when the workspace holds the seeded sample company (demo only). */
   sample?: boolean;
+  /** The shared map store: off until the owner turns it on. */
+  store?: { on: boolean };
 };
 
 const SOURCE_NAMES: Record<string, string> = {
@@ -484,10 +507,37 @@ export default function BusinessMap({
             Build an app
             <ArrowRight size={15} />
           </button>
+          <StoreSwitch
+            on={!!data.store?.on}
+            shared={0}
+            onChanged={(message) => {
+              load();
+              say(message);
+            }}
+          />
         </div>
+        {live}
       </section>
     );
   const picked = data.objects.find((o) => o.id === object);
+  const changed = (message: string) => {
+    load();
+    say(message);
+  };
+  if (picked?.kind === "object")
+    return (
+      <>
+        <SharedObjectPage
+          key={picked.id}
+          object={picked}
+          data={data}
+          onPick={onPick}
+          onOpenApp={onOpenApp}
+          onChanged={changed}
+        />
+        {live}
+      </>
+    );
   if (picked)
     return (
       <>
@@ -512,6 +562,7 @@ export default function BusinessMap({
         onOpenApp={onOpenApp}
         onOpenDraft={onOpenDraft}
         onLink={openLink}
+        onChanged={changed}
         fresh={fresh}
       />
       {linkDialog}
@@ -540,6 +591,7 @@ function Workspace({
   onOpenApp,
   onOpenDraft,
   onLink,
+  onChanged,
   fresh,
 }: {
   data: BusinessMapData;
@@ -547,9 +599,11 @@ function Workspace({
   onOpenApp: (appId: string) => void;
   onOpenDraft?: (projectId: string) => void;
   onLink: (listId: string, edge?: string) => void;
+  onChanged: (message: string) => void;
   fresh: string;
 }) {
   const dark = useDark();
+  const shared = data.objects.filter((o) => o.kind === "object").length;
   return (
     <section className="bm">
       <header className="bm-head">
@@ -563,9 +617,15 @@ function Workspace({
             <p className="bm-sample">
               <span className="bm-chip keep">Sample company</span>
               Juniper Supply is made-up data: two lists you can link, and two
-              draft apps that each keep their own tables.
+              draft apps that share one Customer record set. You control each
+              app&apos;s access on the map.
             </p>
           )}
+          <StoreSwitch
+            on={!!data.store?.on}
+            shared={shared}
+            onChanged={onChanged}
+          />
         </div>
         <MapLegend />
       </header>
@@ -1005,6 +1065,424 @@ function ObjectPage({
   );
 }
 
+/** Who will see the records once the owner grants access, in plain words. */
+const guestLine = (u: MapUse, app: string) =>
+  (u.audience === "people"
+    ? `People who can open ${app} will see these records, only the fields it declares`
+    : `Anyone with ${app}'s link will see these records, only the fields it declares`) +
+  (allowed(u, "write")
+    ? ", and with Read and write can change them through the app's actions."
+    : ".");
+
+/** An open app whose binding the owner has not granted yet. */
+const waiting = (u: MapUse) => u.open && u.granted === false && u.mode === "none";
+/** The file's ask is a ceiling: an app that asks to read never writes. */
+const allowed = (u: MapUse, mode: MapUse["mode"]) => !(mode === "write" && u.asked === "read");
+
+const MODES: { mode: MapUse["mode"]; label: string }[] = [
+  { mode: "none", label: "No access" },
+  { mode: "read", label: "Read" },
+  { mode: "write", label: "Read and write" },
+];
+
+/** The workspace switch for the shared map store, one quiet line in the head. */
+function StoreSwitch({
+  on,
+  shared,
+  onChanged,
+}: {
+  on: boolean;
+  shared: number;
+  onChanged: (message: string) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = (next: boolean) => {
+    setBusy(true);
+    setError("");
+    api<{ on: boolean }>("/api/map/store", { on: next })
+      .then(() => {
+        setAsking(false);
+        onChanged(
+          next
+            ? "Shared objects are on. Apps can now use one set of records."
+            : "Shared objects are off. The records stay.",
+        );
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className={"bm-store" + (on ? " on" : "")}>
+      <Boxes size={14} aria-hidden="true" />
+      {asking ? (
+        <>
+          <span>
+            Apps that use a shared object stop until you turn it back on. The
+            records stay.
+          </span>
+          <button className="u-link" disabled={busy} onClick={() => set(false)}>
+            Turn off
+          </button>
+          <button className="u-link" disabled={busy} onClick={() => setAsking(false)}>
+            Keep on
+          </button>
+        </>
+      ) : on ? (
+        <>
+          <span>
+            Shared objects are on. An app that names a map object, such as
+            customer, reads and writes one set of records here.
+          </span>
+          <button
+            className="u-link"
+            disabled={busy}
+            onClick={() => (shared ? setAsking(true) : set(false))}
+          >
+            Turn off
+          </button>
+        </>
+      ) : (
+        <>
+          <span>
+            Shared objects are off. Turn them on so apps can share one set of
+            records, such as customers, that stays when apps close.
+          </span>
+          <button className="u-link" disabled={busy} onClick={() => set(true)}>
+            Turn on
+          </button>
+        </>
+      )}
+      {error && (
+        <span className="bm-store-error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+const SHARED_SECTIONS = [
+  "Overview",
+  "Properties",
+  "Apps",
+  "Links",
+  "Permissions",
+] as const;
+
+/** A map object: one set of records owned by the workspace, used by apps. */
+function SharedObjectPage({
+  object,
+  data,
+  onPick,
+  onOpenApp,
+  onChanged,
+}: {
+  object: MapObject;
+  data: BusinessMapData;
+  onPick: (id: string) => void;
+  onOpenApp: (appId: string) => void;
+  onChanged: (message: string) => void;
+}) {
+  const byId = new Map(data.objects.map((o) => [o.id, o]));
+  const appOf = new Map(data.apps.map((a) => [a.id, a]));
+  const uses = object.usedBy ?? [];
+  const title = (u: MapUse) => appOf.get(u.app)?.title ?? u.app;
+  const titles = [...new Set(uses.map(title))];
+  const on = !!data.store?.on;
+  const into = data.links.filter((l) => l.to === object.id);
+  const name = (id: string) => byId.get(id)?.name ?? "an object";
+  const records = object.records ?? 0;
+  const counts: Partial<Record<(typeof SHARED_SECTIONS)[number], number>> = {
+    Properties: object.fields.length + 1,
+    Apps: titles.length,
+    Links: into.length,
+  };
+  const [active, setActive] = useState<(typeof SHARED_SECTIONS)[number]>("Overview");
+  const go = (s: (typeof SHARED_SECTIONS)[number]) => {
+    setActive(s);
+    document
+      .getElementById("bm-" + s.toLowerCase())
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const [saving, setSaving] = useState("");
+  const [error, setError] = useState("");
+  const change = (u: MapUse, mode: MapUse["mode"]) => {
+    if (mode === u.mode) return;
+    const key = u.appId + ":" + u.table;
+    setSaving(key);
+    setError("");
+    api("/api/map/bindings", { app: u.appId, table: u.table, mode })
+      .then(() =>
+        onChanged(
+          `${title(u)} now has ${MODES.find((m) => m.mode === mode)!.label.toLowerCase()} on ${object.name}.`,
+        ),
+      )
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setSaving(""));
+  };
+  const rules: { who: string; icon: "eye" | "pen" | "lock"; rule: string }[] = [
+    { who: "Owner", icon: "pen", rule: "Can view and change every record." },
+    ...uses.map((u) => ({
+      who: u.open ? `${title(u)} guests` : title(u),
+      icon: (!u.open
+        ? "lock"
+        : u.mode === "write"
+          ? "pen"
+          : u.mode === "read"
+            ? "eye"
+            : "lock") as
+        | "eye"
+        | "pen"
+        | "lock",
+      rule: !u.open
+        ? "The app is closed. Its link reads nothing."
+        : waiting(u)
+          ? "Waiting for you to grant access. They see nothing until then."
+          : u.mode === "write"
+          ? "Can view and change records, only the fields this app declares."
+          : u.mode === "read"
+            ? "Can view records, only the fields this app declares. Cannot change them."
+            : "Cannot see or change the records.",
+    })),
+    {
+      who: "Other apps",
+      icon: "lock",
+      rule: "Cannot see the records until their app file names this object and you allow it.",
+    },
+  ];
+
+  return (
+    <section className="bm bm-object">
+      <aside className="bm-rail">
+        <button className="bm-back" onClick={() => onPick("")}>
+          <ArrowLeft size={14} />
+          Business map
+        </button>
+        <div className="bm-rail-id">
+          <span className="bm-tile obj shared">
+            <Boxes size={18} />
+          </span>
+          <div>
+            <strong>{object.name}</strong>
+            <small>Shared object, {plural(records, "record")}</small>
+          </div>
+        </div>
+        <nav aria-label="Object sections">
+          {SHARED_SECTIONS.map((s) => (
+            <button
+              key={s}
+              className={active === s ? "active" : ""}
+              onClick={() => go(s)}
+            >
+              {s}
+              {counts[s] !== undefined && <small>{counts[s]}</small>}
+            </button>
+          ))}
+        </nav>
+      </aside>
+
+      <div className="bm-main">
+        <div className="bm-title" id="bm-overview">
+          <span className="bm-tile obj shared">
+            <Boxes size={20} />
+          </span>
+          <div>
+            <h1>{object.name}</h1>
+            <p>
+              Shared by the workspace. Every app below reads the same records.
+              Close or delete an app and the records stay.
+            </p>
+          </div>
+        </div>
+
+        {!on && (
+          <p className="bm-store-note" role="note">
+            Shared objects are off for this workspace, so apps below cannot read
+            or change these records. Turn them on from the Business map. The
+            records are kept.
+          </p>
+        )}
+
+        <dl className="bm-meta">
+          <div>
+            <dt>Kind</dt>
+            <dd>Shared map object</dd>
+          </div>
+          <div>
+            <dt>Used by</dt>
+            <dd>{titles.length ? words(titles) : "No app yet"}</dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd>
+              <span className="bm-chip keep">Stays when apps close</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Records</dt>
+            <dd>{records}</dd>
+          </div>
+          <div>
+            <dt>Name in code</dt>
+            <dd>
+              <code>{object.name}</code>
+            </dd>
+          </div>
+        </dl>
+
+        <div className="bm-pair">
+          <Card id="bm-properties" title="Properties" count={counts.Properties}>
+            <ul className="bm-props">
+              <li>
+                <span className="bm-type-glyph">
+                  <KeyRound size={13} />
+                </span>
+                <code>id</code>
+                <span className="bm-badge key">Primary key</span>
+              </li>
+              {object.fields.map((f) => (
+                <li key={f.name}>
+                  <span className="bm-type-glyph" title={TYPE_WORDS[f.type]}>
+                    <TypeIcon type={f.type} />
+                  </span>
+                  <code>{f.name}</code>
+                  <span className="bm-badge">{TYPE_WORDS[f.type]}</span>
+                  {f.unique && <span className="bm-badge key">Unique</span>}
+                </li>
+              ))}
+            </ul>
+            <p className="bm-quiet bm-links-note">
+              Fields come from the apps that use it. Each app sees only the
+              fields it declares.
+            </p>
+          </Card>
+
+          <Card id="bm-apps" title="Apps" count={counts.Apps}>
+            {uses.length ? (
+              <ul className="bm-rows bm-uses">
+                {uses.map((u) => {
+                  const key = u.appId + ":" + u.table;
+                  return (
+                    <li key={key}>
+                      <AppWindow size={14} />
+                      <span>
+                        {u.open ? (
+                          <button
+                            className="u-link"
+                            onClick={() => onOpenApp(u.appId)}
+                          >
+                            {title(u)}
+                          </button>
+                        ) : (
+                          <strong>{title(u)}</strong>
+                        )}
+                        <small>
+                          {u.table === object.name
+                            ? "Table " + u.table
+                            : `Table ${u.table}, as ${object.name}`}
+                          {u.open ? "" : ". Closed, the records stay"}
+                        </small>
+                      </span>
+                      {waiting(u) ? (
+                        <div className="bm-grant">
+                          <span className="bm-grant-ask">Grant access</span>
+                          <div className="bm-grant-actions">
+                            {MODES.filter((m) => m.mode !== "none" && allowed(u, m.mode)).map((m) => (
+                              <button
+                                key={m.mode}
+                                className="bm-grant-btn"
+                                disabled={saving === key}
+                                onClick={() => change(u, m.mode)}
+                              >
+                                {m.label}
+                              </button>
+                            ))}
+                          </div>
+                          <small>{guestLine(u, title(u))}</small>
+                        </div>
+                      ) : (
+                        <div
+                          className="bm-seg"
+                          role="radiogroup"
+                          aria-label={`What ${title(u)} may do`}
+                        >
+                          {MODES.map((m) => (
+                            <button
+                              key={m.mode}
+                              role="radio"
+                              aria-checked={u.mode === m.mode}
+                              className={u.mode === m.mode ? "on" : ""}
+                              disabled={saving === key || !allowed(u, m.mode)}
+                              title={
+                                allowed(u, m.mode)
+                                  ? undefined
+                                  : "The app file asks only to read."
+                              }
+                              onClick={() => change(u, m.mode)}
+                            >
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="bm-quiet">
+                No app uses it now. Add <code>"object": "{object.name}"</code>{" "}
+                to a table in an app file to use these records.
+              </p>
+            )}
+            {error && (
+              <p className="error" role="alert">
+                {error}
+              </p>
+            )}
+          </Card>
+        </div>
+
+        <Card id="bm-links" title="Links" count={into.length}>
+          {into.length === 0 ? (
+            <p className="bm-quiet">No app table links here yet.</p>
+          ) : (
+            <LinkGraph
+              object={object}
+              into={into.map((l) => ({ id: l.from, label: l.field }))}
+              out={[]}
+              name={name}
+              onPick={onPick}
+            />
+          )}
+        </Card>
+
+        <Card id="bm-permissions" title="Permissions">
+          <ul className="bm-rules">
+            {rules.map((r, i) => (
+              <li key={i}>
+                <span className="bm-who">
+                  {r.icon === "eye" ? (
+                    <Eye size={13} />
+                  ) : r.icon === "pen" ? (
+                    <PenLine size={13} />
+                  ) : (
+                    <Lock size={13} />
+                  )}
+                  {r.who}
+                </span>
+                <span>{r.rule}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+    </section>
+  );
+}
+
 function Card({
   id,
   title,
@@ -1100,7 +1578,13 @@ function LinkGraph({
       className={"bm-chipnode" + (byKind(id) === "list" ? " src" : " obj")}
       onClick={() => onPick(id)}
     >
-      {byKind(id) === "list" ? <List size={12} /> : <Table2 size={12} />}
+      {byKind(id) === "list" ? (
+        <List size={12} />
+      ) : byKind(id) === "object" ? (
+        <Boxes size={12} />
+      ) : (
+        <Table2 size={12} />
+      )}
       <span>
         {name(id)}
         <small>{label}</small>
@@ -1108,7 +1592,8 @@ function LinkGraph({
     </button>
   );
   function byKind(id: string) {
-    return id.startsWith("list/") ? "list" : "table";
+    if (id.startsWith("list/")) return "list";
+    return id.startsWith("map/") ? "object" : "table";
   }
   return (
     <div className="bm-links" ref={root}>
@@ -1122,7 +1607,13 @@ function LinkGraph({
           data-col={1}
           className={"bm-chipnode me " + (object.kind === "list" ? "src" : "obj")}
         >
-          {object.kind === "list" ? <List size={13} /> : <Table2 size={13} />}
+          {object.kind === "list" ? (
+            <List size={13} />
+          ) : object.kind === "object" ? (
+            <Boxes size={13} />
+          ) : (
+            <Table2 size={13} />
+          )}
           <span>{object.name}</span>
         </div>
       </div>

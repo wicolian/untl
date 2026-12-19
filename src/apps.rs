@@ -33,6 +33,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::receipts::init(conn)?;
     crate::live::init(conn)?;
     crate::tables::init(conn)?;
+    crate::store::init(conn)?;
     crate::assist::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;
@@ -316,6 +317,15 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
             "The assistant and embed sites are only available for link apps.",
         ));
     }
+    if let Some(parts) = &file_parts
+        && crate::store::uses_objects(&parts.tables)
+    {
+        let tables = parts.tables.clone();
+        db.transact(move |conn, _| {
+            crate::store::ready(conn, user, &tables)
+        })
+        .await?;
+    }
     if !remote
         && (!input.server.is_empty() || input.checks.is_some() || input.access_plan.is_some())
     {
@@ -372,6 +382,22 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
         .as_str()
         .ok_or_else(Error::internal)?
         .to_owned();
+    // A hosted app that uses map objects gets its bindings with the deploy; a new
+    // app's bindings start with no access until the owner grants it on the map.
+    let mut sent_bindings = None;
+    if remote && let Some(parts) = &file_parts {
+        let tables = parts.tables.clone();
+        let project = input.project.clone().filter(|p| !p.is_empty());
+        sent_bindings = db
+            .transact(move |conn, _| {
+                crate::store::hosted_plan(conn, user, None, project.as_deref(), &tables)
+            })
+            .await?;
+        crate::store::hosted_scope(&sent_bindings)?;
+        if let Some(bindings) = &sent_bindings {
+            launch["bindings"] = bindings.clone();
+        }
+    }
     let guest = if remote {
         Some(crate::cloud::deploy(launch.clone(), &input.server).await?)
     } else {
@@ -417,6 +443,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
       retention::capture(conn,user,&id)?;
       crate::live::save_steps(conn,&id,&steps_value,ai_limit)?;
       if let Some(parts)=&file_parts { crate::hands::launch(conn,user,&id,&parts.feeds,&parts.actions)?; }
+      if let Some(parts)=&file_parts { crate::store::sync(conn,user,&id,input.project.as_deref().filter(|p| !p.is_empty()),&parts.tables,now)?; }
       crate::assist::save(conn,&id,&parsed_assistant,&parsed_embed)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;
@@ -462,6 +489,18 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     }
     if saved.is_ok() && remote && crate::hands::push(db, &ident).await.is_err() {
         eprintln!("App tool settings will be sent on the next change.");
+    }
+    if saved.is_ok() && remote && sent_bindings.is_some() {
+        let app = ident.clone();
+        let stored = db.transact(move |conn, _| crate::store::bindings_of(conn, &app)).await?;
+        if stored != sent_bindings
+            && crate::cloud::owner_call(json!({"op": "bindings", "id": ident, "bindings": stored
+                .unwrap_or(json!({"on": false, "tables": {}}))}))
+            .await
+            .is_err()
+        {
+            eprintln!("Map object access will be sent on the next change.");
+        }
     }
     saved
 }

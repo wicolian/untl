@@ -77,6 +77,12 @@ impl Error {
     pub(crate) fn forbidden(message: &'static str) -> Self {
         Self::new(StatusCode::FORBIDDEN, message, None)
     }
+    pub(crate) fn forbidden_text(message: String) -> Self {
+        Self(StatusCode::FORBIDDEN, std::borrow::Cow::Owned(message), None)
+    }
+    pub(crate) fn conflict_text(message: String) -> Self {
+        Self(StatusCode::CONFLICT, std::borrow::Cow::Owned(message), None)
+    }
     pub fn internal() -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR,
             "Could not complete this request.",
@@ -134,6 +140,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::records::routes())
         .merge(crate::tables::routes())
         .merge(crate::map::routes())
+        .merge(crate::store::routes())
         .merge(crate::referral::routes())
         .merge(crate::site::routes())
         .route("/api/signup", post(signup))

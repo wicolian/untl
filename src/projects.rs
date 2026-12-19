@@ -547,6 +547,8 @@ pub(crate) fn new_built(
         let Some(oldest) = oldest else { break };
         conn.execute("DELETE FROM project_versions WHERE project=?1", [&oldest])?;
         conn.execute("DELETE FROM project_messages WHERE project=?1", [&oldest])?;
+        // A draft's map object grant goes with it.
+        conn.execute("DELETE FROM map_caps WHERE app=?1 AND owner=?2", params![oldest, user])?;
         conn.execute(
             "DELETE FROM projects WHERE id=?1 AND owner=?2",
             params![oldest, user],
@@ -944,7 +946,7 @@ async fn release_app(
     let ident = id.clone();
     let target = id.clone();
     let project_id = input.project.clone();
-    let (release, hosted, snapshot_patch, steps, ai_limit, assistant_value, embed_value, new_snapshot, new_title, new_html) = db
+    let (release, hosted, snapshot_patch, steps, ai_limit, assistant_value, embed_value, new_snapshot, new_title, new_html, sent_bindings) = db
         .transact(move |conn, now| {
             let user = owner(conn, &h)?;
             project_row(conn, user, &input.project)?;
@@ -1044,6 +1046,14 @@ async fn release_app(
                     ));
                 }
             }
+            // A hosted app gets its map object bindings with the release, worked
+            // out the same way `sync` stores them after the runtime accepts it.
+            let bindings = if hosted {
+                crate::store::hosted_plan(conn, user, Some(&ident), Some(&input.project), &parts.tables)?
+            } else {
+                None
+            };
+            crate::store::hosted_scope(&bindings)?;
             crate::hands::retool(conn, &ident, &parts.feeds, &parts.actions, &steps)?;
             let title = parts.title.clone();
             let html = guest;
@@ -1054,6 +1064,7 @@ async fn release_app(
                     params![title, html, new_snapshot, release, input.project, ident],
                 )?;
                 crate::live::save_steps(conn, &ident, &steps, ai_limit)?;
+                crate::store::sync(conn, user, &ident, Some(&input.project), &parts.tables, now)?;
                 let stored_assistant = crate::assist::parse_assistant(Some(&assistant_value))?;
                 let stored_embed = crate::assist::parse_embed(Some(&embed_value), false)?;
                 crate::assist::save(conn, &ident, &stored_assistant, &stored_embed)?;
@@ -1066,7 +1077,7 @@ async fn release_app(
                     params![ident, release, input.version, now, input.project],
                 )?;
             }
-            Ok((release, hosted, patch, steps, ai_limit, assistant_value, embed_value, new_snapshot, title, html))
+            Ok((release, hosted, patch, steps, ai_limit, assistant_value, embed_value, new_snapshot, title, html, bindings))
         })
         .await?;
     if hosted {
@@ -1079,6 +1090,7 @@ async fn release_app(
             "assistant": assistant_value,
             "embed": embed_value,
             "release": release,
+            "bindings": sent_bindings.clone().unwrap_or(Value::Null),
         });
         if let (Some(Value::Object(marks)), Some(obj)) = (crate::cloud::scope_marks(), body.as_object_mut()) {
             for (key, value) in marks {
@@ -1093,10 +1105,11 @@ async fn release_app(
         let mark_project = project_id.clone();
         let mark_app = target.clone();
         let mark_ident = target.clone();
+        let grant_project = project_id.clone();
         let mark_steps = steps.clone();
         let mark_assistant = crate::assist::parse_assistant(Some(&assistant_value))?;
         let mark_embed = crate::assist::parse_embed(Some(&embed_value), true)?;
-        db.transact(move |conn, now| {
+        let stored = db.transact(move |conn, now| {
             conn.execute(
                 "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
                 params![mark_project, version],
@@ -1111,9 +1124,19 @@ async fn release_app(
             )?;
             crate::live::save_steps(conn, &mark_ident, &mark_steps, ai_limit)?;
             crate::assist::save(conn, &mark_ident, &mark_assistant, &mark_embed)?;
-            Ok(())
+            let tables = serde_json::from_str::<Value>(&new_snapshot)?["tables"].take();
+            crate::store::sync(conn, user, &mark_ident, Some(&grant_project), &tables, now)?;
+            crate::store::bindings_of(conn, &mark_ident)
         })
         .await?;
+        if stored != sent_bindings
+            && crate::cloud::owner_call(json!({"op": "bindings", "id": target, "bindings": stored
+                .unwrap_or(json!({"on": false, "tables": {}}))}))
+            .await
+            .is_err()
+        {
+            eprintln!("Map object access will be sent on the next change.");
+        }
     }
     let reply = db
         .transact(move |conn, _| {
