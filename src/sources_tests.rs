@@ -243,7 +243,7 @@ async fn openapi_source_lists_array_endpoints_and_turns_one_into_a_list() {
 
     let (code, out) = call(&fx.app, &owner, "/api/sources/openapi/preview", json!({"path": "/deals", "query": {"stage": "Proposal"}})).await;
     assert_eq!(code, 200, "{out}");
-    assert_eq!(out["fields"], json!(["id", "name", "stage", "amount"]));
+    assert_eq!(out["fields"], json!(["amount", "id", "name", "stage"]));
     assert_eq!(out["rows"].as_array().unwrap().len(), 2);
     assert!(out["rows"][0].get("secret_note").is_none());
 

@@ -388,6 +388,11 @@ fn source_url(raw: &str) -> Outcome<reqwest::Url> {
     Ok(url)
 }
 
+/// Append one checked query pair to a Remote's call URL.
+fn r_url_append(r: &mut Remote, key: &str, text: &str) {
+    r.url.query_pairs_mut().append_pair(key, text);
+}
+
 struct Remote {
     url: reqwest::Url,
     /// The https address as entered, kept for storage and labels.
@@ -489,8 +494,12 @@ fn status_error(status: u16, had_token: bool, what: &str) -> Error {
 /// GET a JSON document under the egress rules. Returns the status and parsed
 /// JSON; non-2xx answers become plain errors.
 async fn get_json(r: &Remote, token: Option<&str>, what: &str) -> Outcome<Value> {
+    get_json_at(r, &r.url, token, what).await
+}
+
+async fn get_json_at(r: &Remote, url: &reqwest::Url, token: Option<&str>, what: &str) -> Outcome<Value> {
     let client = client_for(r)?;
-    let mut request = client.get(r.url.clone()).header("accept", "application/json");
+    let mut request = client.get(url.clone()).header("accept", "application/json");
     if let Some(t) = token {
         request = request.bearer_auth(t);
     }
@@ -763,27 +772,31 @@ async fn preview_openapi(
         .as_array()
         .map(|a| a.iter().filter_map(|q| q.as_str()).collect())
         .unwrap_or_default();
-    if let Some(query) = &input.query {
-        for (key, value) in query {
-            if !allowed.contains(&key.as_str()) {
-                return Err(Error::bad("Only the declared query parameters can be set."));
-            }
-            let text = match value {
-                Value::String(s) => s.clone(),
-                Value::Number(_) | Value::Bool(_) => value.to_string(),
-                _ => return Err(Error::bad("Query values must be text, numbers or true/false.")),
-            };
-            if text.len() > 200 || text.chars().any(|c| c.is_control()) {
-                return Err(Error::bad("Keep query values short and on one line."));
-            }
-            target.query_pairs_mut().append_pair(key, &text);
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for (key, value) in input.query.iter().flat_map(Map::iter) {
+        if !allowed.contains(&key.as_str()) {
+            return Err(Error::bad("Only the declared query parameters can be set."));
         }
+        let text = match value {
+            Value::String(s) => s.clone(),
+            Value::Number(_) | Value::Bool(_) => value.to_string(),
+            _ => return Err(Error::bad("Query values must be text, numbers or true/false.")),
+        };
+        if text.len() > 200 || text.chars().any(|c| c.is_control()) {
+            return Err(Error::bad("Keep query values short and on one line."));
+        }
+        pairs.push((key.clone(), text));
     }
     connectors::ready()?;
     let _slot = connectors::permit(user).await.map_err(|e| Error::bad_text(e.message()))?;
-    let r = remote(target.as_str(), "OpenAPI endpoint").await?;
+    let mut r = remote(target.as_str(), "OpenAPI endpoint").await?;
+    // Query values are checked above; add them only after the egress check,
+    // so the checked address is the one that is called.
+    for (key, text) in &pairs {
+        r_url_append(&mut r, key, text);
+    }
     let token = body["token"].as_str();
-    let value = get_json(&r, token, "OpenAPI endpoint").await?;
+    let value = get_json_at(&r, &r.url, token, "OpenAPI endpoint").await?;
     let array_field = endpoint["arrayField"].as_str();
     let schema_fields: Vec<String> = endpoint["fields"]
         .as_array()
