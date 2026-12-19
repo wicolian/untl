@@ -203,6 +203,9 @@ async fn keys_are_sealed_and_never_reach_a_page_and_lists_stay_with_their_owner(
     let (_, refreshed) = call(&f.app, &owner, &format!("/api/datasets/{}/refresh", calls["id"].as_str().unwrap()), json!({})).await;
     assert_eq!(refreshed["rows"].as_array().unwrap().len(), 2, "{refreshed}");
     pages.push(refreshed);
+    let map = &pages[5];
+    let entity = |name: &str| map["objects"].as_array().unwrap().iter().find(|o| o["name"] == name).unwrap()["entity"].clone();
+    assert_eq!((entity("calls"), entity("slack_messages")), (json!("Call"), json!("Slack message")));
     for page in &pages {
         let text = page.to_string();
         assert!(!text.contains(KEY) && !text.contains(BOT), "a key reached a page: {text}");
