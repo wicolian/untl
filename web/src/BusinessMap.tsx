@@ -494,7 +494,7 @@ export default function BusinessMap({
   if (!data)
     return (
       <section className="bm" aria-busy="true">
-        <header className="bm-head">
+        <header className="bm-head is-list">
           <div>
             <h1>Business map</h1>
           </div>
@@ -634,7 +634,7 @@ function Workspace({
   };
   return (
     <section className="bm">
-      <header className="bm-head">
+      <header className={"bm-head" + (view === "list" ? " is-list" : "")}>
         <div>
           <h1>Business map</h1>
           <p>

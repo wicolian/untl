@@ -290,3 +290,11 @@ button.ml-row:focus-visible .ml-go {
     transition: none;
   }
 }
+
+/* In list view the header sits on the same column as the list below it. */
+.bm-head.is-list {
+  max-width: 1040px;
+}
+.bm-head.is-list .bm-view {
+  align-self: flex-start;
+}
