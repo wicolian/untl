@@ -942,6 +942,42 @@ async fn the_business_map_is_owner_only_and_shows_only_the_callers_apps() {
 }
 
 #[tokio::test]
+async fn a_map_link_carries_its_edge_id_and_only_its_owner_can_remove_it() {
+    let f = Fixture::new();
+    let mine = signup(&f.app, "maplinker").await;
+    let other = signup(&f.app, "mapstranger").await;
+    let list = |name: &str, key: &str, fields: Value, rows: Value| {
+        json!({"name": name, "description": "", "provider": "csv", "origin": "", "key": key, "fields": fields, "rows": rows})
+    };
+    let customers = ok(&f.app, &mine, "/api/datasets",
+        list("customers", "id", json!(["id", "name"]), json!([{"id": "c1", "name": "Ada"}]))).await;
+    let orders = ok(&f.app, &mine, "/api/datasets",
+        list("orders", "order", json!(["order", "customer"]), json!([{"order": "o1", "customer": "c1"}]))).await;
+    ok(&f.app, &mine, "/api/edges", json!({
+        "fromId": orders["id"], "fromField": "customer", "toId": customers["id"], "toField": "id", "label": "placed by",
+    })).await;
+
+    // The map line names the edge, so the map can remove it through the edges API.
+    let map = ok(&f.app, &mine, "/api/map", Value::Null).await;
+    let line = map["links"].as_array().unwrap().iter().find(|l| l["kind"] == "list").unwrap();
+    assert_eq!((line["field"].as_str(), line["toField"].as_str()), (Some("customer"), Some("id")));
+    let id = line["id"].as_str().expect("a map link has its edge id").to_owned();
+    let remove = format!("/api/edges/{id}/remove");
+
+    // Another owner cannot remove it, and it stays on the owner's map.
+    let (code, out, _) = call(&f.app, &other, &remove, json!({})).await;
+    assert_eq!(code, 404, "{out}");
+    let (code, _, _) = call(&f.app, "", &remove, json!({})).await;
+    assert_eq!(code, 401);
+    let map = ok(&f.app, &mine, "/api/map", Value::Null).await;
+    assert!(map["links"].as_array().unwrap().iter().any(|l| l["id"] == id.as_str()));
+
+    ok(&f.app, &mine, &remove, json!({})).await;
+    let map = ok(&f.app, &mine, "/api/map", Value::Null).await;
+    assert!(!map["links"].as_array().unwrap().iter().any(|l| l["kind"] == "list"));
+}
+
+#[tokio::test]
 async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty() {
     let f = Fixture::new();
     let response = f
@@ -976,6 +1012,26 @@ async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty
     assert_eq!(jira["usedBy"], json!([desk["id"]]));
     let list = map["objects"].as_array().unwrap().iter().find(|o| o["kind"] == "list").unwrap();
     assert_eq!((list["name"].as_str(), list["records"].as_i64()), (Some("Customers"), Some(6)));
+    // A second sample list, Orders, is there to link on the map. It is not
+    // linked yet, and its customer field can point at the Customers key.
+    let orders = map["objects"].as_array().unwrap().iter().find(|o| o["kind"] == "list" && o["name"] == "Orders").unwrap();
+    assert_eq!(orders["records"].as_i64(), Some(6));
+    assert!(!map["links"].as_array().unwrap().iter().any(|l| l["kind"] == "list"));
+    let lists = ok(&f.app, &guest, "/api/context", Value::Null).await;
+    let named = |n: &str| lists["datasets"].as_array().unwrap().iter().find(|d| d["name"] == n).unwrap().clone();
+    let (customers, orders) = (named("Customers"), named("Orders"));
+    assert_eq!(customers["origin"], "Sample company");
+    assert_eq!(orders["origin"], "Sample company");
+    let emails: Vec<&Value> = customers["rows"].as_array().unwrap().iter().map(|r| &r["email"]).collect();
+    assert!(orders["rows"].as_array().unwrap().iter().all(|r| emails.contains(&&r["customer"])));
+    let link = ok(
+        &f.app,
+        &guest,
+        "/api/edges",
+        json!({"fromId": orders["id"], "fromField": "customer", "toId": customers["id"], "toField": "email", "label": "placed by"}),
+    )
+    .await;
+    assert!(link["id"].is_string());
 
     // A real account signed up on its own host gets nothing.
     let real = signup(&f.app, "realowner").await;
@@ -983,4 +1039,6 @@ async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty
     assert_eq!(empty["sample"], false);
     assert!(empty["apps"].as_array().unwrap().is_empty());
     assert!(empty["objects"].as_array().unwrap().is_empty());
+    let none = ok(&f.app, &real, "/api/context", Value::Null).await;
+    assert!(none["datasets"].as_array().unwrap().is_empty());
 }

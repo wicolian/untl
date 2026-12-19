@@ -1048,6 +1048,7 @@ function Workspace({
               onOpenApp={(id) => go("app/" + id)}
               onOpenDraft={(id) => openTemplate("project-" + id)}
               onBuild={() => studio()}
+              onAddData={() => go("data")}
             />
           ) : page === "templates" ? (
             <TemplatesPage

@@ -48,7 +48,7 @@ const WRITES = new Set([
   "slack.post",
 ]);
 
-/** Lowercase and singular, so `customers` and `customer` are one object. */
+/** Lowercase and singular, so `customers` and `customer` read as the same name. */
 export function baseName(name: string) {
   const n = name
     .toLowerCase()
@@ -75,7 +75,10 @@ type Row = { name: string; key?: boolean; link?: string; required?: boolean };
 type ObjectData = {
   name: string;
   members: MapObject[];
-  apps: number;
+  /** The app that keeps this table. */
+  app: string;
+  /** Other places with a table or list of the same name: separate records. */
+  also: string[];
   rows: Row[];
   more: number;
   total: number;
@@ -85,6 +88,8 @@ type SourceData = {
   sub: string;
   kind: "connection" | "list";
   missing: boolean;
+  /** Set on connected lists: opens the link dialog for this list. */
+  onLink?: () => void;
 };
 type ActionData = { id: string; name: string; kind: string; write: boolean; source?: string };
 type AppData = { app: MapApp; actions: ActionData[]; reads: string[] };
@@ -94,7 +99,8 @@ const ROW = 26;
 const HEAD = 52;
 const APP_HEAD = 56;
 const PAD = 8;
-const SOURCE_W = 168;
+const ALSO_H = 40;
+const SOURCE_W = 200;
 const SOURCE_H = 56;
 const OBJECT_W = 188;
 const APP_W = 196;
@@ -105,7 +111,7 @@ const ZONE_Y = -84;
 const BAND = -30;
 
 function objectHeight(d: ObjectData) {
-  return 2 + HEAD + d.rows.length * ROW + (d.more ? ROW : 0) + PAD;
+  return 2 + HEAD + d.rows.length * ROW + (d.more ? ROW : 0) + (d.also.length ? ALSO_H : 0) + PAD;
 }
 function appHeight(d: AppData) {
   return 2 + APP_HEAD + d.actions.length * ROW + (d.reads.length ? ROW : 0) + PAD;
@@ -121,6 +127,20 @@ function SourceNode({ data }: NodeProps<Node<SourceData>>) {
         <strong>{data.name}</strong>
         <small>{data.sub}</small>
       </span>
+      {data.onLink && (
+        <button
+          type="button"
+          className="mg-linkbtn nodrag nopan"
+          aria-label={`Link ${data.name} to another list`}
+          title="Link to another list"
+          onClick={(e) => {
+            e.stopPropagation();
+            data.onLink!();
+          }}
+        >
+          <Link2 size={14} />
+        </button>
+      )}
       <Handle type="source" position={Position.Right} id="out" />
       <Handle type="target" position={Position.Right} id="back" />
     </div>
@@ -138,8 +158,9 @@ function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
         <span className="mg-text">
           <strong>{data.name}</strong>
           <span className="mg-sub">
-            <small>{plural(data.total, "field")}</small>
-            {data.apps > 1 && <span className="mg-badge">in {data.apps} apps</span>}
+            <small title={plural(data.total, "field")}>
+              {data.app ? "in " + data.app : plural(data.total, "field")}
+            </small>
           </span>
         </span>
       </div>
@@ -162,6 +183,11 @@ function ObjectNode({ data }: NodeProps<Node<ObjectData>>) {
         ))}
       </ul>
       {data.more > 0 && <div className="mg-more">+ {plural(data.more, "field")}</div>}
+      {data.also.length > 0 && (
+        <div className="mg-more mg-also" title="A separate table or list with the same name. Not the same records.">
+          Same name in {data.also.join(", ")}
+        </div>
+      )}
       <Handle type="source" position={Position.Right} id="out" className="mg-out" />
     </div>
   );
@@ -231,12 +257,12 @@ function layout(data: BusinessMapData) {
   const tables = data.objects.filter((o) => o.kind === "table");
   const appOf = new Map(data.apps.map((a) => [a.id, a]));
 
-  // One business object per name, however many apps declare it.
+  // One object per app table. Two apps with a table of the same name keep
+  // two separate copies today, so they are two cards, never one merged card.
   const groups = new Map<string, MapObject[]>();
-  for (const t of tables) {
-    const key = baseName(t.name);
-    groups.set(key, [...(groups.get(key) ?? []), t]);
-  }
+  for (const t of tables) groups.set(t.id, [t]);
+  const placeOf = (o: MapObject) =>
+    o.kind === "list" ? `${o.name} list` : (appOf.get(o.app ?? "")?.title ?? "another app");
   const groupOf = new Map<string, string>();
   for (const [key, members] of groups)
     for (const m of members) groupOf.set(m.id, key);
@@ -282,11 +308,19 @@ function layout(data: BusinessMapData) {
     const rank = (r: Row) => (r.link ? 0 : r.key ? 1 : r.required ? 2 : 3);
     const sorted = [...all].sort((a, b) => rank(a) - rank(b));
     const rows: Row[] = [{ name: "id", key: true }, ...sorted.slice(0, 4)];
-    const named = members.find((m) => m.name.endsWith("s")) ?? members[0];
+    const named = members[0];
+    const base = baseName(named.name);
     objectData.set(key, {
       name: named.name,
       members,
-      apps: new Set(members.map((m) => m.app)).size,
+      app: appOf.get(named.app ?? "")?.title ?? "",
+      also: [
+        ...new Set(
+          data.objects
+            .filter((o) => o.id !== named.id && baseName(o.name) === base)
+            .map(placeOf),
+        ),
+      ],
       rows: rows.map((r) =>
         r.link
           ? { ...r, link: objectNameOf(r.link) }
@@ -297,8 +331,7 @@ function layout(data: BusinessMapData) {
     });
   }
   function objectNameOf(key: string) {
-    const members = groups.get(key) ?? [];
-    return (members.find((m) => m.name.endsWith("s")) ?? members[0])?.name ?? key;
+    return groups.get(key)?.[0]?.name ?? key;
   }
 
   const sources = data.sources.filter(
@@ -372,7 +405,8 @@ function layout(data: BusinessMapData) {
         missing: false,
       } satisfies SourceData,
     });
-  for (const key of [...groups.keys()].sort()) {
+  const order = (k: string) => `${baseName(groups.get(k)![0].name)} ${objectData.get(k)!.app}`;
+  for (const key of [...groups.keys()].sort((a, b) => order(a).localeCompare(order(b)))) {
     const d = objectData.get(key)!;
     const col = 1 + (maxDepth - Math.min(maxDepth, depth(key)));
     columns[col].push({ id: "obj:" + key, type: "object", h: objectHeight(d), data: d, name: d.name });
@@ -381,19 +415,19 @@ function layout(data: BusinessMapData) {
     columns[appCol].push({ id: "app:" + d.app.id, type: "app", h: appHeight(d), data: d, name: "" });
 
   // Edges, each with its kind, a name to show on hover, and its two handles.
-  type Raw = { kind: Kind; source: string; target: string; label: string; sh: string; th: string };
+  // `link` is the id of an owner-made link between two lists; the owner can
+  // choose that line to see or remove it.
+  type Raw = { kind: Kind; source: string; target: string; label: string; sh: string; th: string; link?: string };
   const raw: Raw[] = [];
-  const add = (kind: Kind, source: string, target: string, label: string, sh = "out", th = "in") => {
-    if (!raw.some((e) => e.kind === kind && e.source === source && e.target === target && e.sh === sh))
-      raw.push({ kind, source, target, label, sh, th });
+  const add = (kind: Kind, source: string, target: string, label: string, sh = "out", th = "in", link?: string) => {
+    if (!raw.some((e) => e.kind === kind && e.source === source && e.target === target && e.sh === sh && e.link === link))
+      raw.push({ kind, source, target, label, sh, th, link });
   };
-  for (const l of lists) {
-    const key = baseName(l.name);
-    if (groups.has(key)) add("reads", l.id, "obj:" + key, `${l.name} list`);
+  // A list feeds only the apps that were launched with it, never a table
+  // that merely has the same name.
+  for (const l of lists)
     for (const r of l.readBy ?? [])
-      if (!groups.has(key) || !groups.get(key)!.some((m) => m.app === r.app))
-        add("reads", l.id, "app:" + r.app, "reads " + r.fields.join(", "));
-  }
+      if (appOf.has(r.app)) add("reads", l.id, "app:" + r.app, "reads " + r.fields.join(", "));
   for (const d of appData)
     for (const a of d.actions)
       if (a.kind === "feed" && a.source && sources.some((s) => s.kind === a.source))
@@ -409,6 +443,20 @@ function layout(data: BusinessMapData) {
       if (app && appOf.has(app))
         add("used", "obj:" + key, "app:" + app, "used by " + appOf.get(app)!.title);
   }
+  // Links the owner made between two connected lists: out of the right side
+  // of one list card, into the right side of the other.
+  const listName = new Map(lists.map((l) => [l.id, l.name]));
+  for (const l of data.links)
+    if (l.kind === "list" && l.id && listName.has(l.from) && listName.has(l.to))
+      add(
+        "links",
+        l.from,
+        l.to,
+        `${l.field} → ${listName.get(l.to)}.${l.toField ?? ""}`,
+        "out",
+        "back",
+        l.id,
+      );
   for (const d of appData)
     for (const a of d.actions)
       if (a.write && a.source && sources.some((s) => s.kind === a.source))
@@ -431,7 +479,7 @@ function layout(data: BusinessMapData) {
     setRanks(c);
   };
   columns[objCols].sort(
-    (a, b) => (b.data as ObjectData).apps - (a.data as ObjectData).apps || a.name.localeCompare(b.name),
+    (a, b) => a.name.localeCompare(b.name) || (a.data as ObjectData).app.localeCompare((b.data as ObjectData).app),
   );
   setRanks(columns[objCols]);
   for (let c = objCols - 1; c >= 1; c--) sortBy(columns[c], () => 1);
@@ -457,8 +505,8 @@ function layout(data: BusinessMapData) {
     }
   });
   const zones: [number, ZoneData][] = [
-    [0, { step: "1", title: "Sources", sub: "Connect data once" }],
-    [1, { step: "2", title: "Business objects", sub: "The map. It stays." }],
+    [0, { step: "1", title: "Sources", sub: "Connected lists are shared" }],
+    [1, { step: "2", title: "Business objects", sub: "Tables each app keeps" }],
     [appCol, { step: "3", title: "Apps and actions", sub: "Temporary. Built on the map." }],
   ];
   for (const [col, z] of zones)
@@ -574,7 +622,7 @@ function layout(data: BusinessMapData) {
     });
   }
   const edges: MapEdge[] = plans.map((p) => ({
-    id: `${p.e.kind}:${p.e.source}:${p.e.sh}:${p.e.target}`,
+    id: `${p.e.kind}:${p.e.source}:${p.e.sh}:${p.e.target}${p.e.link ? ":" + p.e.link : ""}`,
     type: "route",
     source: p.e.source,
     target: p.e.target,
@@ -583,6 +631,7 @@ function layout(data: BusinessMapData) {
     data: {
       kind: p.e.kind,
       label: p.e.label,
+      link: p.e.link,
       gutters: laneX.get(p) ?? [],
       channels: p.picks.map((k) => k.y),
     },
@@ -590,7 +639,7 @@ function layout(data: BusinessMapData) {
   return { nodes, edges, groups };
 }
 
-type RouteData = { kind: Kind; label: string; gutters: number[]; channels: number[] };
+type RouteData = { kind: Kind; label: string; gutters: number[]; channels: number[]; link?: string };
 type MapEdge = Edge<RouteData, "route">;
 
 /** An orthogonal line with round corners through the planned lanes. */
@@ -699,6 +748,9 @@ export default function MapGraph({
   onPick,
   onOpenApp,
   onOpenDraft,
+  onLinkList,
+  onOpenLink,
+  fresh,
   dark,
 }: {
   data: BusinessMapData;
@@ -706,6 +758,12 @@ export default function MapGraph({
   onOpenApp: (appId: string) => void;
   /** A draft has no launched app yet: open its project in Studio. */
   onOpenDraft?: (projectId: string) => void;
+  /** Open the link dialog for a connected list (its map id, `list/...`). */
+  onLinkList?: (listId: string) => void;
+  /** The owner chose a link line between two lists. */
+  onOpenLink?: (linkId: string, fromListId: string) => void;
+  /** A link just made: drawn highlighted, with its label. */
+  fresh?: string;
   dark: boolean;
 }) {
   const base = useMemo(() => layout(data), [data]);
@@ -722,18 +780,27 @@ export default function MapGraph({
   }, [hovered, base]);
   const nodes = base.nodes.map((n) => ({
     ...n,
+    data:
+      onLinkList && n.type === "source" && n.id.startsWith("list/")
+        ? { ...n.data, onLink: () => onLinkList(n.id) }
+        : n.data,
     className: hovered && !near.has(n.id) && n.type !== "zone" ? "dim" : "",
   }));
   const edges = base.edges.map((e) => {
+    const isFresh = !!fresh && e.data!.link === fresh;
     const on =
-      e.id === hoverEdge || (!!hovered && (e.source === hovered || e.target === hovered));
+      isFresh ||
+      e.id === hoverEdge ||
+      (!!hovered && (e.source === hovered || e.target === hovered));
     const kind = e.data!.kind;
+    const pick = !!e.data!.link && !!onOpenLink;
     return {
       ...e,
-      className: `mg-edge ${kind}${on ? " on" : ""}${(hovered || hoverEdge) && !on ? " dim" : ""}`,
+      className: `mg-edge ${kind}${on ? " on" : ""}${pick ? " pick" : ""}${(hovered || hoverEdge) && !on ? " dim" : ""}`,
       animated: kind === "writes",
-      // A label only for the line under the pointer, so labels never pile up.
-      label: e.id === hoverEdge ? e.data!.label : undefined,
+      // A label only for the line under the pointer or a link just made, so
+      // labels never pile up.
+      label: e.id === hoverEdge || isFresh ? e.data!.label : undefined,
       labelBgPadding: [6, 3] as [number, number],
       labelBgBorderRadius: 6,
       markerEnd:
@@ -765,6 +832,10 @@ export default function MapGraph({
         onNodeMouseLeave={() => setHovered("")}
         onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)}
         onEdgeMouseLeave={() => setHoverEdge("")}
+        onEdgeClick={(_, e) => {
+          const link = (e.data as RouteData | undefined)?.link;
+          if (link && onOpenLink) onOpenLink(link, e.source);
+        }}
         onNodeClick={(_, n) => {
           if (n.type === "object") {
             const d = n.data as ObjectData;
