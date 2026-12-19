@@ -27,16 +27,23 @@ function parseConfig(text) {
   let value;
   try { value = JSON.parse(text); } catch { return null; }
   if (!value || typeof value !== 'object') return null;
-  const { table, field, sources } = value;
+  const { table, field, sources, host } = value;
   if (!tablesLib.validName(table) || !tablesLib.validName(field) || !Array.isArray(sources)) return null;
+  if (host !== undefined && !validHost(host)) return null;
   const list = sources.filter(s => SOURCES.includes(s));
-  return list.length ? { table, field, sources: [...new Set(list)] } : null;
+  return list.length ? { table, field, sources: [...new Set(list)], ...(host ? { host } : {}) } : null;
+}
+
+// The app's own address, where a person on the plain share link signs in.
+function validHost(host) {
+  return typeof host === 'string' && host.length <= 253 &&
+    /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host);
 }
 
 function checkConfig(value) {
   if (value === null) return '';
   const cfg = parseConfig(JSON.stringify(value));
-  if (!cfg || Object.keys(value).some(k => !['table', 'field', 'sources'].includes(k))) {
+  if (!cfg || Object.keys(value).some(k => !['table', 'field', 'sources', 'host'].includes(k))) {
     throw fail(400, 'Invalid setting.');
   }
   return JSON.stringify(cfg);

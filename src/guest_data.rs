@@ -249,9 +249,44 @@ fn is_hosted(conn: &Connection, app: &str) -> Outcome<bool> {
 /// The setting the hosted runtime keeps for an app, or null when it is off.
 fn hosted_config(conn: &Connection, app: &str) -> Outcome<Value> {
     Ok(match load_config(conn, app)? {
-        Some(cfg) => json!({"table": cfg.table, "field": cfg.field, "sources": cfg.sources}),
+        Some(cfg) => {
+            let mut out = json!({"table": cfg.table, "field": cfg.field, "sources": cfg.sources});
+            // The runtime names this address on the plain share link, and only
+            // while its own record says the address is live for this app.
+            if let Some(host) = site_host(conn, app, false)? {
+                out["host"] = json!(host);
+            }
+            out
+        }
         None => Value::Null,
     })
+}
+
+fn site_host(conn: &Connection, app: &str, live_only: bool) -> Outcome<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT host FROM site_domains WHERE app=?1 AND (active=1 OR ?2=0)",
+            params![app, live_only],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// For a person on the plain share link, who has no verified email: where to
+/// sign in to connect their own data. Only while the owner allows it, the row
+/// rule still keeps each person to their own email, and the address is live.
+pub fn sign_in_at(conn: &Connection, app: &str) -> Outcome<Option<String>> {
+    if load_config(conn, app)?.is_none() {
+        return Ok(None);
+    }
+    let Some(crate::rows::Rule::Match {
+        by: crate::rows::By::Email,
+        ..
+    }) = crate::rows::rule_of(conn, app)?
+    else {
+        return Ok(None);
+    };
+    Ok(site_host(conn, app, true)?.map(|host| format!("https://{host}")))
 }
 
 /// Send the setting to a hosted app at once, so its own address follows it.
@@ -2336,6 +2371,29 @@ mod tests {
         // Nothing was saved by any refused attempt.
         let (_, listed, _) = call(&f, host, "GET", "/api/site/connect", &ana, None).await;
         assert_eq!(listed["connections"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn the_plain_share_link_names_the_sign_in_address_only_while_prospect_data_is_allowed() {
+        let (f, owner, a) = fixture().await;
+        async fn link(f: &Fixture) -> Value {
+            let share = format!("/api/share/{}", "1".repeat(64));
+            let (code, out, _) = call(f, "studio.local.test", "GET", &share, "", None).await;
+            assert_eq!(code, 200, "{out}");
+            out
+        }
+        let host = "try.example.test";
+        connect_host(&f, &owner, &a, host).await;
+        assert_eq!(set_rule(&f, &owner, &a).await.0, 200);
+        // Off: the share link never names the app's own address.
+        assert!(link(&f).await.get("signInAt").is_none());
+        assert_eq!(allow(&f, &owner, &a, &["csv"]).await.0, 200);
+        assert_eq!(link(&f).await["signInAt"], format!("https://{host}"));
+        // Turned off again: the address is no longer named.
+        let path = format!("/api/apps/{a}/guest-data");
+        let (code, _, _) = call(&f, "studio.local.test", "POST", &path, &owner, Some(json!({"enabled": false}))).await;
+        assert_eq!(code, 200);
+        assert!(link(&f).await.get("signInAt").is_none());
     }
 
     // --- Hosted pull (`untl --guest-pull`) and the MySQL reader ---

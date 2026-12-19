@@ -1913,3 +1913,26 @@ test('hosted prospect data: refused when not allowed, when the rule changed, for
   const bad = await run({ op: 'guest-data', id, config: { table: 'accounts', field: 'owner_email', sources: ['ftp'] } });
   assert.equal(bad.status, 400);
 });
+
+test('hosted prospect data: the plain share link names the sign-in address only while it is allowed and live', async () => {
+  const { run, connect } = guestHarness(() => ({ ok: true, label: 'CSV upload', sealed: '', rows: [] }));
+  await run({ op: 'deploy', app: { ...app, tables: prospectTables } });
+  const host = 'try.example.org';
+  const signInAt = async () => body(await run(http(share))).signInAt;
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  // Allowed, but the address is not proven yet: nothing is named.
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host } });
+  assert.equal(await signInAt(), undefined);
+  await connect(id, host, { mode: 'open' });
+  assert.equal(await signInAt(), 'https://' + host);
+  // A host the app does not own is never named, even when the setting says so.
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host: 'other.example.org' } });
+  assert.equal(await signInAt(), undefined);
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host } });
+  // A rule that no longer keeps each person to their own email, or the setting off: nothing is named.
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'domain' } });
+  assert.equal(await signInAt(), undefined);
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  await run({ op: 'guest-data', id, config: null });
+  assert.equal(await signInAt(), undefined);
+});

@@ -536,6 +536,11 @@ pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         }
     })?;
     let mut value = summary(r)?;
+    if user.is_none()
+        && let Some(at) = crate::guest_data::sign_in_at(conn, &r.get::<_, String>(0)?)?
+    {
+        value["signInAt"] = json!(at);
+    }
     value["html"] = json!(r.get::<_, String>(6)?);
     let mut snapshot: Value = serde_json::from_str(&r.get::<_, String>(7)?)?;
     value["data"] = snapshot["data"].take();

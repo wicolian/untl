@@ -73,7 +73,11 @@ Apps on the hosted runtime (own domain with sign-in) get the same block and rout
   person's email.
 - Closing the app deletes every connection and its credential. The connected rows stay with the app's results,
   like every closed app's rows, and go when the app is purged.
-- On a plain share link (no sign-in) the block stays hidden: there is no verified person to own the rows.
+- On a plain share link there is no verified person to own the rows, so nobody can connect there. While the
+  setting is on, the row rule is by email and the app's own address is live, the share link shows a short note
+  with that address so the person can sign in there. Otherwise nothing is shown. This holds on this server too.
+- The runtime learns the address when the setting is saved. After moving the app to another address, save the
+  setting again.
 
 Infra the hosted path needs (not applied by this change): the runtime role needs `lambda:InvokeFunction` on the
 Studio function, and the runtime needs `UNTL_STUDIO_FUNCTION` set to that function's name.

@@ -523,6 +523,16 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
   // Prospect data (docs/bring-your-data.md): the signed-in person connects
   // their own source into the table the owner allowed. The address proved who
   // they are; the rows always carry that email in the rule field.
+  // A plain share link has no verified person, so it cannot connect data. When
+  // the owner allows it and the app's own address is live, the link names that
+  // address so the person can sign in there.
+  async function guestSignInAt(app, tables) {
+    if (!app.guestData) return null;
+    const target = guestdata.liveTarget(app, tablesLib.parseSchema(tables));
+    if (!target || !target.host) return null;
+    const entry = await store.siteHostGet(target.host);
+    return entry && entry.app === app.id && entry.active ? 'https://' + target.host : null;
+  }
   async function guestConnect(app, snapshot, user, method, route, connectMatch, event) {
     const schema = tablesLib.parseSchema(snapshot.tables);
     const target = guestdata.liveTarget(app, schema);
@@ -1299,10 +1309,12 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         ...(app.release ? { release: app.release } : {}) });
     }
 
-    const { title, html, createdAt, data, links, server } = JSON.parse(app.snapshot);
+    const { title, html, createdAt, data, links, server, tables } = JSON.parse(app.snapshot);
     const current = JSON.parse(app.state);
     if (method === 'GET') {
+      const signInAt = await guestSignInAt(app, tables);
       return json(200, { id, title, html, createdAt, data, links, state: current, deadline: app.deadline,
+        ...(signInAt ? { signInAt } : {}),
         version: app.version, closedAt: null, serverEnabled: !!server,
         ...(app.release ? { release: app.release } : {}),
         ...(app.assistant ? { assistant: live.assistantPublic(app.assistant) } : {}),

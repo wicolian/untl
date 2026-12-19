@@ -1,3 +1,4 @@
+import { ConnectSignInNote } from "./GuestConnect";
 import {
   StockSetup,
   stockHtml,
@@ -3804,6 +3805,7 @@ export function CustomApp({
           {app.title}
         </h1>
       </div>
+      {guest && !site && !participant && app.signInAt && <ConnectSignInNote at={app.signInAt} />}
       <div className="studio-line">
         <span>
           <Clock3 size={13} />

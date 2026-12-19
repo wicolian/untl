@@ -175,6 +175,8 @@ export type AppQuestionNote = {
 };
 export type AppRun = AppSummary &
   Snapshot & {
+    // Plain share link only: the app's own address, where a person signs in to connect their own data.
+    signInAt?: string;
     firstSave?: number;
     lastSave?: number;
     summary?: AppSummaryNote;
