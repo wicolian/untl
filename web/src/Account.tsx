@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUpRight, Moon, Sun } from "lucide-react";
 import { api } from "./api";
 import type { State } from "./types";
 import { track } from "./analytics";
+import SsoSignIn from "./SsoSignIn";
 
 export const isDemo = location.hostname === "demo.untl.fyi";
 
@@ -226,6 +227,7 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
               </button>
             </div>
           )}
+          {signing && !isDemo && <SsoSignIn />}
         </form>
         <footer>
           {location.hostname === "app.untl.fyi" ? (

@@ -70,6 +70,7 @@ import { copyText } from "./clipboard";
 import { closeDialog, openDialog } from "./dialog";
 import { trackPages } from "./analytics";
 import InviteAccept from "./InviteAccept";
+import { setRole, useRole } from "./role";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
 const RetentionSettings = lazy(() =>
@@ -280,6 +281,7 @@ function Workspace({
   exit: () => void;
 }) {
   const { user, runs, sources } = state;
+  const role = useRole();
   const [page, show] = useState(location.hash.slice(1) || "create");
   const [extra, setExtra] = useState<WorkspaceData>();
   const [config, setConfig] = useState<ProviderConfig>({
@@ -736,15 +738,17 @@ function Workspace({
             {rail ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </button>
         </div>
-        <button
-          className="u-primary add"
-          onClick={() => studio()}
-          aria-label="New app"
-          title="New app"
-        >
-          <Plus size={18} />
-          <span className="side-label">New app</span>
-        </button>
+        {role !== "viewer" && (
+          <button
+            className="u-primary add"
+            onClick={() => studio()}
+            aria-label="New app"
+            title="New app"
+          >
+            <Plus size={18} />
+            <span className="side-label">New app</span>
+          </button>
+        )}
         <nav>
           <button
             className={page === "apps" || custom || report || room ? "active" : ""}
@@ -1581,6 +1585,7 @@ function Root() {
     try {
       const s = await api<State>("/api/state");
       if (n === version.current) {
+        setRole(s.role);
         set(s);
         fail("");
       }
@@ -1617,6 +1622,7 @@ function Root() {
     return <main className="zero">Opening workspace…</main>;
   const change = (s: State | null) => {
     version.current++;
+    setRole(s?.role);
     set(s);
     if (
       !s ||

@@ -34,6 +34,7 @@ import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
 import type { Run, State } from "./types";
 import Members from "./Members";
+import { useRole, VIEWER_NOTE } from "./role";
 
 export const starterPrompts: {
   label: string;
@@ -644,15 +645,29 @@ export function AppsPage({
 }) {
   const [query, setQuery] = useState("");
   const [prompt, setPrompt] = useState("");
+  const viewer = useRole() === "viewer";
   const total = runs.length + apps.length;
+  if (!total && viewer)
+    return (
+      <section className="library apps-page">
+        <div className="u-row">
+          <h1>Apps</h1>
+        </div>
+        <div className="apps-empty">
+          <p>No apps yet. Owners and builders make apps here, and you will see them when they do.</p>
+        </div>
+      </section>
+    );
   if (!total)
     return (
       <section className="library apps-page">
         <div className="u-row">
           <h1>Apps</h1>
-          <button className="u-primary" onClick={onNew}>
-            New app
-          </button>
+          {!viewer && (
+            <button className="u-primary" onClick={onNew}>
+              New app
+            </button>
+          )}
         </div>
         <div className="apps-empty">
           <p>No apps yet. Describe the one you need.</p>
@@ -694,9 +709,11 @@ export function AppsPage({
     <section className="library apps-page">
       <div className="u-row">
         <h1>Apps</h1>
-        <button className="u-primary" onClick={onNew}>
-          New app
-        </button>
+        {!viewer && (
+          <button className="u-primary" onClick={onNew}>
+            New app
+          </button>
+        )}
       </div>
       {total > 6 && (
         <label className="tpl-search apps-search">
@@ -780,6 +797,7 @@ export function SettingsPage({
   onSignOut: () => void;
   busy: string;
 }) {
+  const viewer = useRole() === "viewer";
   useEffect(() => {
     if (!section) return;
     const el = document.getElementById("settings-" + section);
@@ -811,7 +829,7 @@ export function SettingsPage({
           <p className="settings-lede">
             Choose what apps can read from your product or a saved list.
           </p>
-          {connections}
+          {viewer ? <p className="settings-note">{VIEWER_NOTE}</p> : connections}
         </section>
         <BrandSettings />
         <section id="settings-nexus" className="settings-section">
