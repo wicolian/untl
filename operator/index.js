@@ -1432,6 +1432,8 @@ async function route(event) {
       body,
       scope,
       store: billingStore,
+      query: event.rawQueryString || "",
+      meter: (appId) => billing.meterFromSnapshot(bytes, appId, Date.now()),
     });
     if (out.status >= 400) return error(out.status, out.body.error, out.body.code);
     return { statusCode: out.status, headers, body: JSON.stringify(out.body) };
