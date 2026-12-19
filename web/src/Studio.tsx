@@ -7,6 +7,7 @@ import {
   stockFields,
 } from "./Stock";
 import { period } from "./Retention";
+import { BrandMark, PoweredBy, pageBrand } from "./brand";
 import { siteOrigin } from "./CustomDomain";
 import { LayoutBinder } from "./LayoutTransfer";
 import Rehearsal, { type Candidate } from "./Rehearsal";
@@ -3793,7 +3794,12 @@ export function CustomApp({
       }
     >
       <div className="studio-head">
-        {guest && <img src="/mark.svg" width="22" height="22" alt="Untl" />}
+        {guest &&
+          (pageBrand() ? (
+            <BrandMark brand={pageBrand()!} size={22} />
+          ) : (
+            <img src="/mark.svg" width="22" height="22" alt="Untl" />
+          ))}
         <h1 ref={headingRef} tabIndex={-1}>
           {app.title}
         </h1>
@@ -3865,6 +3871,7 @@ export function CustomApp({
             voice={app.voice === true}
           />
         )}
+      {guest && <PoweredBy brand={pageBrand()} />}
       {voiceListen.sheet}
     </section>
   );

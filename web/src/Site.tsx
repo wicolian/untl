@@ -1,5 +1,6 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import { api } from "./api";
+import { BrandMark, PoweredBy, pageBrand } from "./brand";
 import "./site.css";
 
 // An app on its owner's own subdomain. People sign in with a code sent to
@@ -29,7 +30,8 @@ export function SitePage() {
     void load();
   }, [load]);
   useEffect(() => {
-    if (me?.title) document.title = me.title;
+    const brand = pageBrand();
+    if (me?.title) document.title = brand ? `${me.title} | ${brand.name}` : me.title;
   }, [me?.title]);
   if (failed)
     return (
@@ -45,6 +47,7 @@ export function SitePage() {
   return (
     <>
       <header className="site-bar">
+        {pageBrand() && <BrandMark brand={pageBrand()!} size={20} />}
         <span>{me.user.email}</span>
         <button
           type="button"
@@ -97,9 +100,15 @@ function SignIn({ me, done }: { me: Me; done: () => Promise<void> }) {
       setBusy(false);
     }
   }
+  const brand = pageBrand();
   return (
     <main className="site-gate">
       <section className="site-card" aria-labelledby="site-title">
+        {brand && (
+          <div className="site-brand">
+            <BrandMark brand={brand} size={28} />
+          </div>
+        )}
         <p className="site-eyebrow">Sign in to</p>
         <h1 id="site-title">{me.title}</h1>
         {!sent ? (
@@ -173,6 +182,7 @@ function SignIn({ me, done }: { me: Me; done: () => Promise<void> }) {
             </div>
           </form>
         )}
+        <PoweredBy brand={brand} />
       </section>
     </main>
   );

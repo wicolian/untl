@@ -41,6 +41,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::autofix::init(conn)?;
     crate::limited::init(conn)?;
     crate::site::init(conn)?;
+    crate::brand::init(conn)?;
     crate::reminders::init(conn)?;
     crate::forward::init(conn)?;
     crate::records::init(conn)?;
@@ -397,6 +398,15 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
         if let Some(bindings) = &sent_bindings {
             launch["bindings"] = bindings.clone();
         }
+    }
+    // The hosted runtime keeps the workspace brand with the app, checked again
+    // there, so its embed and own-domain pages carry it.
+    if remote
+        && let Some(brand) = db
+            .transact(move |conn, _| crate::brand::load(conn, user))
+            .await?
+    {
+        launch["brand"] = brand;
     }
     let guest = if remote {
         Some(crate::cloud::deploy(launch.clone(), &input.server).await?)

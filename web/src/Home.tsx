@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { BrandSettings } from "./BrandSettings";
 import CustomList from "./CustomList";
 import { aiApps } from "./skills/aiApps";
 import { readyMade } from "./skills/readyMade";
@@ -722,6 +723,7 @@ export function AppsPage({
 
 export type SettingsSection =
   | "connections"
+  | "brand"
   | "nexus"
   | "keys"
   | "slack"
@@ -733,6 +735,7 @@ export type SettingsSection =
 
 const sectionList: { id: SettingsSection; label: string }[] = [
   { id: "connections", label: "Connections" },
+  { id: "brand", label: "Brand" },
   { id: "nexus", label: "Nexus usage" },
   { id: "keys", label: "Model keys" },
   { id: "slack", label: "Slack" },
@@ -810,6 +813,7 @@ export function SettingsPage({
           </p>
           {connections}
         </section>
+        <BrandSettings />
         <section id="settings-nexus" className="settings-section">
           <h2>Nexus usage</h2>
           <p className="settings-lede">

@@ -4,6 +4,7 @@ mod api;
 mod appfile;
 mod apps;
 mod assist;
+mod brand;
 mod autofix;
 mod builder;
 mod chain;

@@ -13,6 +13,7 @@ const live = require('./live');
 const { guestHtml } = require('./appfile');
 const tablesLib = require('./tables');
 const siteLib = require('./site');
+const brandLib = require('./brand');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 const identity = value => hex(value) && value === value.toLowerCase();
@@ -124,7 +125,13 @@ function deployment(app, now) {
     check(app.customDomain === true && assigned && domain.hostname(app.embedOrigin));
     assigned.state.domain = domain.fresh();
   }
-  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}) });
+  // The workspace brand comes with the deploy and is checked again here.
+  let brand;
+  if (app.brand !== undefined && app.brand !== null) {
+    brand = brandLib.parse(app.brand);
+    check(brand, 400, 'Invalid brand.');
+  }
+  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}) });
   if (counting) {
     // Refuse jobs whose completed ledger could not fit, before opening access.
     const full = structuredClone(assigned.state);
@@ -522,9 +529,12 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       }
       // The TXT record moved on (to an assigned app, say): that flow decides.
       if (!matches(proof)) return { fallback: proof };
-      if (!liveApp(await store.read(entry.app))) return domain.unavailable();
+      const siteApp = await store.read(entry.app);
+      if (!liveApp(siteApp)) return domain.unavailable();
       const response = await serve(root, '/index.html');
-      response.body = response.body.replace('</head>', '<meta name="untl-site" content="1"></head>');
+      response.body = brandLib.inject(
+        response.body.replace('</head>', '<meta name="untl-site" content="1"></head>'),
+        JSON.parse(siteApp.snapshot).brand);
       return response;
     }
     if (asset.test(route)) {
@@ -548,7 +558,9 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       return json(200, { title: snapshot.title, user: await people.viewer(event, entry),
         ...(entry.plan.mode === 'domain' ? { domain: entry.plan.domain } : {}) });
     }
-    if (route === '/api/site/signin/start') return reply(await people.start(event, entry, siteBody(event)));
+    if (route === '/api/site/signin/start') {
+      return reply(await people.start(event, entry, siteBody(event), brandLib.fromName(snapshot.brand)));
+    }
     if (route === '/api/site/signin/check') return reply(await people.check(event, entry, siteBody(event)));
     if (route === '/api/site/signout') return reply(await people.signOut(event));
     const user = await people.viewer(event, entry);
@@ -1026,8 +1038,8 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         const response = await serve(root,'/index.html');
         const html = response.body;
         response.isBase64Encoded = true;
-        response.body = Buffer.from(html.replace('</head>',
-          '<meta name="untl-parent" content="' + origin + '"></head>')).toString('base64');
+        response.body = Buffer.from(brandLib.inject(html.replace('</head>',
+          '<meta name="untl-parent" content="' + origin + '"></head>'), snapshot.brand)).toString('base64');
         response.headers['content-security-policy'] = headers['content-security-policy'].replace("frame-ancestors 'none'", 'frame-ancestors ' + origin);
         return response;
       }
@@ -1122,7 +1134,10 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const app = id && await store.read(id);
     active(app, grant, clock());
     if (page) {
-      const response = await serve(root, '/index.html', accept);
+      const brand = JSON.parse(app.snapshot).brand;
+      // A branded page is rewritten, so it is served uncompressed.
+      const response = await serve(root, '/index.html', brand ? '' : accept);
+      if (brand) response.body = brandLib.inject(response.body, brand);
       active(app, grant, clock());
       const origins = app.embed && Array.isArray(app.embed.origins) ? app.embed.origins : [];
       if (origins.length) {

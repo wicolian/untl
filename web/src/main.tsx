@@ -42,6 +42,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { brandMode, pageBrand } from "./brand";
 import {
   AppsPage,
   SettingsPage,
@@ -1689,9 +1690,10 @@ if (githubResult) {
   history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
 }
 const embedded = location.pathname.match(/^\/embed\/([a-f0-9]{64})$/)?.[1];
-document.documentElement.dataset.mode = embedded
-  ? "light"
-  : localStorage.getItem("untl-theme") || "light";
+document.documentElement.dataset.mode =
+  brandMode(pageBrand()) ??
+  (embedded ? "light" : localStorage.getItem("untl-theme") || "light");
+if (pageBrand()) document.documentElement.dataset.brand = "1";
 const token = location.pathname.match(/^\/g\/([^/]+)\/?$/)?.[1];
 const limited = location.pathname.match(/^\/l\/([a-f0-9]{64})\/?$/)?.[1];
 const record = location.pathname.match(/^\/r\/([a-f0-9]{64})\/?$/)?.[1];
