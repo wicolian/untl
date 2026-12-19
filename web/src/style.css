@@ -26,7 +26,10 @@ button {
 }
 button {
   padding: 0;
-  border: 0;
+  /* Width only: "border: 0" also set the colour to currentColor, so a
+     shadcn outline button drew an ink border instead of the line colour. */
+  border-width: 0;
+  border-style: solid;
   cursor: pointer;
   background: transparent;
   transition:
