@@ -3,6 +3,9 @@
   margin-top: 16px;
 }
 .gal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
   margin-top: 16px;
 }
 .gal-card {
@@ -31,6 +34,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.gal-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .gal-kind {
   display: inline-flex;

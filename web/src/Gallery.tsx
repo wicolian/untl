@@ -183,17 +183,30 @@ function TemplateCard({
           <Icon size={14} />
           {kindLabel[item.kind]}
         </span>
-        {item.builtin ? (
-          <span className="gal-note">Example</span>
-        ) : item.published ? (
-          <span className="gal-note">
-            <Globe size={12} /> Public
-          </span>
-        ) : (
-          <span className="gal-note">
-            <Lock size={12} /> Private
-          </span>
-        )}
+        <span className="gal-head-right">
+          {item.builtin ? (
+            <span className="gal-note">Example</span>
+          ) : item.published ? (
+            <span className="gal-note">
+              <Globe size={12} /> Public
+            </span>
+          ) : (
+            <span className="gal-note">
+              <Lock size={12} /> Private
+            </span>
+          )}
+          {!item.builtin && (
+            <button
+              className="u-icon"
+              title={"Remove " + item.title}
+              aria-label={"Remove " + item.title}
+              disabled={busy === item.id}
+              onClick={() => onRemove(item.id)}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </span>
       </div>
       <strong>{item.title}</strong>
       {item.description && <p>{item.description}</p>}
@@ -224,17 +237,6 @@ function TemplateCard({
         {!item.builtin && item.published && (
           <button disabled={busy === item.id} onClick={() => onUnpublish(item.id)}>
             Make private
-          </button>
-        )}
-        {!item.builtin && (
-          <button
-            className="u-icon"
-            title={"Remove " + item.title}
-            aria-label={"Remove " + item.title}
-            disabled={busy === item.id}
-            onClick={() => onRemove(item.id)}
-          >
-            <X size={14} />
           </button>
         )}
       </div>
@@ -365,9 +367,18 @@ function SaveForm({ apps, projects, onSaved }: { apps: AppSummary[]; projects: P
           ...(sample ? { confirmSynthetic: confirmed } : {}),
         },
       );
+      const names: Record<string, [string, string]> = {
+        emails: ["email", "emails"],
+        domains: ["domain", "domains"],
+        secrets: ["secret", "secrets"],
+        connections: ["connection", "connections"],
+      };
       const counts = Object.entries(out.removed)
         .filter(([, n]) => n > 0)
-        .map(([what, n]) => n + " " + what)
+        .map(([what, n]) => {
+          const [one, many] = names[what] ?? [what, what];
+          return n + " " + (n === 1 ? one : many);
+        })
         .join(", ");
       setSaved(
         out.cleaned
@@ -671,7 +682,7 @@ export default function Gallery({
           )}
         </div>
       ) : (
-        <div className="tpl-grid tpl-grid-all gal-grid">
+        <div className="gal-grid">
           {shown.map((item) => (
             <TemplateCard
               key={item.id}

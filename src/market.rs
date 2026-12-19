@@ -102,6 +102,10 @@ fn is_token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-')
 }
 
+/// A secret prefix: its text, the shortest run that counts, and the
+/// characters the run takes.
+type Prefix = (&'static str, usize, fn(char) -> bool);
+
 /// The workspace's own email domain, lowercased. The cleaner treats it as a
 /// private domain and removes every occurrence from a template.
 fn own_domain(conn: &Connection, workspace: i64) -> Outcome<String> {
@@ -173,8 +177,31 @@ fn redact(text: &str, domain: &str) -> (String, Removed) {
     };
 
     while i < n {
-        // Connection strings: postgres://, postgresql://, mysql://, mongodb://,
-        // and any URL with a user:password pair in it.
+        // Any URL with a user:password pair in its authority is removed whole.
+        if boundary_before(i) && chars[i].is_ascii_alphabetic() {
+            let mut k = i;
+            while k < n
+                && (chars[k].is_ascii_alphanumeric() || matches!(chars[k], '+' | '.' | '-'))
+            {
+                k += 1;
+            }
+            if k + 3 <= n && chars[k] == ':' && chars[k + 1] == '/' && chars[k + 2] == '/' {
+                let end = eat_until(k + 3, &|c| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | '>' | '<')
+                });
+                let authority: String = chars[k + 3..end]
+                    .iter()
+                    .take_while(|&&c| c != '/')
+                    .collect();
+                if authority.contains('@') && authority.contains(':') {
+                    out.push_str("[removed]");
+                    removed.connections += 1;
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        // Connection strings: postgres://, postgresql://, mysql://, mongodb://.
         if boundary_before(i) {
             let scheme = ["postgres://", "postgresql://", "mysql://", "mongodb://"]
                 .iter()
@@ -191,22 +218,21 @@ fn redact(text: &str, domain: &str) -> (String, Removed) {
         }
         // Secret prefixes: GitHub, OpenAI-style keys, AWS, Slack, Bearer tokens.
         if boundary_before(i) {
-            #[allow(clippy::type_complexity)]
-            let prefixed: &[(&str, usize, &dyn Fn(char) -> bool)] = &[
-                ("ghp_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("gho_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("ghu_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("ghs_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("ghr_", 16, &|c: char| c.is_ascii_alphanumeric()),
-                ("github_pat_", 16, &|c: char| is_token_char(c)),
-                ("sk-", 16, &|c: char| is_token_char(c)),
-                ("xoxb-", 10, &|c: char| is_token_char(c)),
-                ("xoxp-", 10, &|c: char| is_token_char(c)),
-                ("xoxa-", 10, &|c: char| is_token_char(c)),
-                ("xoxr-", 10, &|c: char| is_token_char(c)),
-                ("xoxs-", 10, &|c: char| is_token_char(c)),
-                ("AKIA", 16, &|c: char| c.is_ascii_uppercase() || c.is_ascii_digit()),
-                ("Bearer ", 16, &|c: char| is_token_char(c) || c == '.'),
+            let prefixed: &[Prefix] = &[
+                ("ghp_", 16, |c| c.is_ascii_alphanumeric()),
+                ("gho_", 16, |c| c.is_ascii_alphanumeric()),
+                ("ghu_", 16, |c| c.is_ascii_alphanumeric()),
+                ("ghs_", 16, |c| c.is_ascii_alphanumeric()),
+                ("ghr_", 16, |c| c.is_ascii_alphanumeric()),
+                ("github_pat_", 16, is_token_char),
+                ("sk-", 16, is_token_char),
+                ("xoxb-", 10, is_token_char),
+                ("xoxp-", 10, is_token_char),
+                ("xoxa-", 10, is_token_char),
+                ("xoxr-", 10, is_token_char),
+                ("xoxs-", 10, is_token_char),
+                ("AKIA", 16, |c| c.is_ascii_uppercase() || c.is_ascii_digit()),
+                ("Bearer ", 16, |c| is_token_char(c) || c == '.'),
             ];
             let mut hit = None;
             for (prefix, min, take) in prefixed {
@@ -287,33 +313,6 @@ fn redact(text: &str, domain: &str) -> (String, Removed) {
     (out, removed)
 }
 
-/// The workspace's own domain in a URL is removed by the domain rule; a URL
-/// with a user:password pair is removed whole.
-fn redact_userinfo_urls(text: &str) -> (String, usize) {
-    let mut out = String::with_capacity(text.len());
-    let mut count = 0;
-    let mut rest = text;
-    while let Some(at) = rest.find("://") {
-        let (before, after) = rest.split_at(at + 3);
-        let stop = after
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | '>' | '<'))
-            .unwrap_or(after.len());
-        let (url, tail) = after.split_at(stop);
-        let authority = url.split('/').next().unwrap_or("");
-        if authority.contains('@') && authority.contains(':') {
-            out.push_str(before);
-            out.push_str("[removed]");
-            count += 1;
-        } else {
-            out.push_str(before);
-            out.push_str(url);
-        }
-        rest = tail;
-    }
-    out.push_str(rest);
-    (out, count)
-}
-
 /// The cleaned file text for a template: strips the parts that never belong in
 /// a template (embed origins and assistant settings), writes the app file and
 /// removes emails, secrets, connection strings and the workspace domain.
@@ -321,10 +320,7 @@ fn clean_parts(mut parts: appfile::Parts, domain: &str) -> (String, Removed) {
     parts.assistant = None;
     parts.embed = None;
     let text = appfile::write(&parts);
-    let (text, urls) = redact_userinfo_urls(&text);
-    let (text, mut removed) = redact(&text, domain);
-    removed.connections += urls;
-    (text, removed)
+    redact(&text, domain)
 }
 
 // ---------------------------------------------------------------- sample rows
@@ -1111,15 +1107,12 @@ async fn open(
         }
         // Sample rows load only into the app's own tables, on one click, and
         // only when the template does not already bring its own function.
-        if let Some((name, function)) = sample_function(&sample)
-            && !parts
-                .functions
-                .as_object()
-                .is_some_and(|m| m.contains_key(&name))
-        {
+        if let Some((name, function)) = sample_function(&sample) {
             let mut map = parts.functions.as_object().cloned().unwrap_or_default();
-            map.insert(name, function);
-            parts.functions = Value::Object(map);
+            if !map.contains_key(&name) && map.len() < crate::tables::MAX_FUNCTIONS {
+                map.insert(name, function);
+                parts.functions = Value::Object(map);
+            }
         }
         let opened = appfile::write(&parts);
         appfile::parse(&opened)?;
@@ -1442,6 +1435,10 @@ mod tests {
         assert_eq!(removed.secrets, 2);
         assert_eq!(removed.connections, 1);
         assert!(removed.domains >= 1);
+        let (hidden, userinfo) = redact("see https://bot:s3cret@internal.acme-corp.test/hook", "acme-corp.test");
+        assert!(!hidden.contains("s3cret") && !hidden.contains("internal"), "{hidden}");
+        assert_eq!(userinfo.connections, 1);
+        assert_eq!(userinfo.domains, 0);
         assert!(out.contains("[email]") && out.contains("[domain]"));
         // A public example domain is left alone.
         let (clean, none) = redact("see https://example.com/help", "acme-corp.test");
