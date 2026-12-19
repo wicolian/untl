@@ -294,8 +294,8 @@ function SingleSignOn() {
 
   if (hidden) {
     return (
-      <section className="flex flex-col gap-2 border-t border-border pt-4">
-        <h3 className="m-0 text-base font-medium">Single sign-on</h3>
+      <section className="flex flex-col gap-1 border-t border-border pt-5">
+        <h3 className="m-0 text-base font-semibold text-foreground">Single sign-on</h3>
         <p className="settings-note">
           SSO comes with the Enterprise plan and self-hosted Untl. Contact us to turn it on.
         </p>
@@ -306,9 +306,9 @@ function SingleSignOn() {
   const redirect = `${location.origin}/api/sso/callback`;
 
   return (
-    <section className="flex flex-col gap-3 border-t border-border pt-4">
-      <div>
-        <h3 className="m-0 text-base font-medium">Single sign-on</h3>
+    <section className="flex flex-col gap-3 border-t border-border pt-5">
+      <div className="grid gap-1">
+        <h3 className="m-0 text-base font-semibold text-foreground">Single sign-on</h3>
         <p className="settings-note">
           {sso
             ? `People with an @${sso.domain} email sign in through your identity provider.`
@@ -416,8 +416,8 @@ function AuditExport() {
   }
 
   return (
-    <section className="flex flex-col gap-3 border-t border-border pt-4">
-      <div>
+    <section className="flex flex-col gap-3 border-t border-border pt-5">
+      <div className="grid gap-1">
         <h3 className="m-0 text-base font-medium">Audit log</h3>
         <p className="settings-note">
           Download who joined, left or changed roles, who signed in, and changes to sign-in settings.
