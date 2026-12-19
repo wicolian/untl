@@ -83,6 +83,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return builder::hosted::build().await;
     }
     license::verify()?;
+    if std::env::args().nth(1).as_deref() == Some("--export-sqlite") {
+        let out = std::env::args().nth(2).ok_or("usage: untl --export-sqlite FILE")?;
+        let file = std::env::var_os("UNTL_DB").map(Into::into).unwrap_or_else(|| ".untl/state.sqlite3".into());
+        return db::export_sqlite(file, std::path::PathBuf::from(out)).await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--upload-sqlite") {
+        let file = std::env::args().nth(2).ok_or("usage: untl --upload-sqlite FILE")?;
+        return db::upload_sqlite(std::path::PathBuf::from(file));
+    }
     if std::env::args().nth(1).as_deref() == Some("--build-save") {
         return builder::hosted::save().await;
     }

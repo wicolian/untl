@@ -337,3 +337,16 @@ async fn a_write_that_missed_another_write_is_refused_and_leaves_nothing() {
     add_owner(&a, "next@example.com").await;
     assert_eq!(owners(&b).await, ["first@example.com", "next@example.com"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn export_writes_a_sqlite_copy_that_opens_on_its_own() {
+    let Some(url) = url() else { return };
+    let (schema, dir) = (schema(), dir());
+    let a = replica(&url, &schema, &dir, "a");
+    add_owner(&a, "kept@example.com").await;
+    let b = replica(&url, &schema, &dir, "b");
+    let out = dir.join("export.sqlite3");
+    b.export_for_tests(out.to_string_lossy().to_string()).await.unwrap();
+    let copy = Database::open_sqlite(out).unwrap();
+    assert_eq!(owners(&copy).await, ["kept@example.com"]);
+}

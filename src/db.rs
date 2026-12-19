@@ -198,6 +198,14 @@ impl Database {
     }
 
     #[cfg(test)]
+    pub(crate) async fn export_for_tests(&self, target: String) -> Outcome<()> {
+        match &*self.0 {
+            Store::Pg(pg) => pg.export(target).await,
+            Store::Sqlite(_) => Err(Error::internal()),
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_leader(&self) -> bool {
         matches!(&*self.0, Store::Pg(pg) if pg.is_leader())
     }
@@ -211,6 +219,50 @@ impl Database {
             }
         }
     }
+}
+
+/// `untl --export-sqlite FILE`: a consistent SQLite copy of the whole
+/// database, from Postgres storage or from the SQLite file. For backups, and
+/// to move back to one server on SQLite (set UNTL_DB to the copy).
+pub async fn export_sqlite(file: PathBuf, out: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    if out.exists() {
+        return Err(format!("{} exists already; give a new file name.", out.display()).into());
+    }
+    if database_url().is_none() && !file.exists() {
+        return Err(format!("There is no database at {}.", file.display()).into());
+    }
+    let db = Database::open(file)?;
+    let target = out.to_string_lossy().to_string();
+    match &*db.0 {
+        Store::Sqlite(conn) => {
+            let conn = conn.lock().map_err(|_| "database lock poisoned")?;
+            conn.execute("VACUUM INTO ?1", [&target])?;
+        }
+        Store::Pg(pg) => pg.export(target).await.map_err(|_| "could not export the database")?,
+    }
+    eprintln!("Untl: wrote {}", out.display());
+    Ok(())
+}
+
+/// `untl --upload-sqlite FILE`: put an existing SQLite database into an
+/// empty Postgres (UNTL_DATABASE_URL, UNTL_DATABASE_SCHEMA). Refuses when
+/// Postgres already holds data. The file itself is not changed.
+pub fn upload_sqlite(file: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    let url = database_url().ok_or("Set UNTL_DATABASE_URL to the Postgres to upload to.")?;
+    if !file.is_file() {
+        return Err(format!("There is no SQLite file at {}.", file.display()).into());
+    }
+    let schema = std::env::var("UNTL_DATABASE_SCHEMA").unwrap_or_else(|_| "untl".into());
+    let dir = std::env::temp_dir().join(format!("untl-upload-{}", std::process::id()));
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    let cache = dir.join(format!("state.pgcache-{}.sqlite3", std::process::id()));
+    let opened = crate::pgstore::Pg::open(&url, &schema, cache, Some(file.clone()), init_shared);
+    let _ = fs::remove_dir_all(&dir);
+    if !opened.map_err(|e| e.to_string())?.uploaded() {
+        return Err(format!("Postgres schema {schema} already holds Untl data, so nothing was uploaded.").into());
+    }
+    eprintln!("Untl: uploaded {} to Postgres schema {schema}.", file.display());
+    Ok(())
 }
 
 fn expire(db: &Connection, time: i64) -> Outcome<()> {

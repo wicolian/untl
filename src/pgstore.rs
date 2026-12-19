@@ -60,6 +60,7 @@ struct Conf {
 pub struct Pg {
     conf: Conf,
     local: tokio::sync::Mutex<Local>,
+    uploaded: bool,
     /// Transactions of this server waiting for the local copy.
     waiting: std::sync::atomic::AtomicUsize,
     leader: AtomicBool,
@@ -80,6 +81,8 @@ struct Local {
     /// advisory lock). While it does, no other server writes, so the local
     /// copy is current and a read needs no round trip.
     held: Option<std::time::Instant>,
+    /// Set when this start uploaded an existing SQLite file to an empty Postgres.
+    uploaded: bool,
 }
 
 /// How long a busy server keeps the cluster lock before it lets another
@@ -595,6 +598,7 @@ impl Pg {
         SHARED.store(true, Ordering::Relaxed);
         Ok(Self {
             conf,
+            uploaded: local.uploaded,
             local: tokio::sync::Mutex::new(local),
             waiting: std::sync::atomic::AtomicUsize::new(0),
             leader: AtomicBool::new(false),
@@ -625,6 +629,34 @@ impl Pg {
             }
         });
         rx.await.map_err(|_| Error::internal())?
+    }
+
+    /// Write a SQLite copy of the newest version to `target` (`VACUUM INTO`).
+    pub async fn export(self: &Arc<Self>, target: String) -> Outcome<()> {
+        let pg = self.clone();
+        tokio::spawn(async move {
+            let mut local = pg.local.lock().await;
+            // An empty request brings the local copy to the newest version
+            // and takes the cluster lock, so nothing changes while it is copied.
+            local.run(&pg.conf, Box::new(|_| Ok(()))).await?;
+            let conn = local.conn.take().ok_or_else(Error::internal)?;
+            let copied = tokio::task::spawn_blocking(move || {
+                let r = conn.execute("VACUUM INTO ?1", [&target]);
+                (conn, r)
+            })
+            .await
+            .map_err(|_| Error::internal())?;
+            local.conn = Some(copied.0);
+            local.release(&pg.conf).await;
+            copied.1.map(|_| ()).map_err(|e| infra("export failed", e.into()))
+        })
+        .await
+        .map_err(|_| Error::internal())?
+    }
+
+    /// Whether this start uploaded the SQLite file it was given.
+    pub fn uploaded(&self) -> bool {
+        self.uploaded
     }
 
     pub fn is_leader(&self) -> bool {
@@ -733,7 +765,7 @@ async fn bootstrap(conf: Conf, cache: PathBuf, seed: Option<PathBuf>, init: fn(&
         ))
         .await?;
     drop(client);
-    let mut local = Local { path: cache.clone(), conn: None, remote: Some(conf.remote().await?), version: -1, wal: None, held: None };
+    let mut local = Local { path: cache.clone(), conn: None, remote: Some(conf.remote().await?), version: -1, wal: None, held: None, uploaded: false };
     let remote = local.remote.as_ref().expect("connected");
     let version = remote
         .lock_and_read(&format!("BEGIN; SELECT pg_advisory_xact_lock({});", conf.key), &conf, None)
@@ -742,9 +774,11 @@ async fn bootstrap(conf: Conf, cache: PathBuf, seed: Option<PathBuf>, init: fn(&
     if version == 0 {
         // The first server: upload a database.
         let path = cache.clone();
-        let cap = tokio::task::spawn_blocking(move || -> Result<Captured, Boxed> {
+        let cap = tokio::task::spawn_blocking(move || -> Result<(Captured, bool), Boxed> {
+            let mut uploaded = false;
             match seed.filter(|s| s.exists()) {
                 Some(s) if s != path => {
+                    uploaded = true;
                     for suffix in ["", "-wal", "-shm"] {
                         remove(&wal_path(&path, suffix))?;
                     }
@@ -764,9 +798,11 @@ async fn bootstrap(conf: Conf, cache: PathBuf, seed: Option<PathBuf>, init: fn(&
             let mut pos = None;
             checkpoint(&conn, &path, &mut pos)?;
             drop(conn);
-            Ok(file_pages(&path)?)
+            Ok((file_pages(&path)?, uploaded))
         })
         .await??;
+        let (cap, uploaded) = cap;
+        local.uploaded = uploaded;
         remote.push_commit(1, &cap, false).await?;
         local.version = 1;
         local.conn = Some(open_local(&cache)?);
