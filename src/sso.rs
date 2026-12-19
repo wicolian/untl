@@ -375,7 +375,7 @@ pub fn verify(id_token: &str, jwks: &str, issuer: &str, client_id: &str, nonce: 
     ]);
     let expected = Nonce::new(nonce.to_owned());
     let claims = token.claims(&verifier, &expected).map_err(|e| format!("The ID token was refused: {e}"))?;
-    if claims.email_verified() == Some(false) {
+    if claims.email_verified() != Some(true) {
         return Err("The identity provider has not verified this email.".into());
     }
     let email = claims

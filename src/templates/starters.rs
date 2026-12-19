@@ -155,6 +155,7 @@ pub(crate) fn draft_project(
 }
 
 /// The title and app file for a starter, checked by the app file parser.
+#[cfg(test)]
 fn build(id: &str, object: Option<&Picked>) -> Outcome<(String, String)> {
     build_with(id, object, None, None)
 }
