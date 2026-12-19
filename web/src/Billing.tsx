@@ -57,6 +57,7 @@ function planPrice(p: Plan) {
 // Renders nothing when the server has billing off (self-host, demo, tests).
 export function Billing() {
   const [state, setState] = useState<BillingState | null>(null);
+  const [off, setOff] = useState(false);
   const [ceiling, setCeiling] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState("");
@@ -67,7 +68,10 @@ export function Billing() {
       setState(next);
       setCeiling((next.current.spendLimitCents / 100).toFixed(2));
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) setState(null);
+      if (e instanceof ApiError && e.status === 404) {
+        setState(null);
+        setOff(true);
+      }
     }
   }
   useEffect(() => {
@@ -94,7 +98,14 @@ export function Billing() {
       await load();
     })();
   }, []);
-  if (!state) return null;
+  if (!state)
+    return off ? (
+      <p className="set-quiet">Billing is off on this server.</p>
+    ) : (
+      <p className="set-quiet" role="status">
+        Reading your plan…
+      </p>
+    );
 
   async function go(path: string, body: unknown) {
     setBusy(path);

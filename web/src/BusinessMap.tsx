@@ -825,6 +825,7 @@ function Suggested({
               className="bm-suggest-open"
               disabled={!!busy}
               aria-busy={busy === s.starter}
+              aria-label={`Open draft: ${s.title}`}
               onClick={() => open(s)}
             >
               {busy === s.starter ? "Opening…" : "Open draft"}

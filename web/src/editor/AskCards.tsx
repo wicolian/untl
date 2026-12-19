@@ -524,8 +524,8 @@ function AccessCard({ args, result, addResult }: Render<AccessAskArgs, AccessAns
         </div>
         {!args.signIn && (
           <p className="ask-small">
-            Sign-in by email needs the app on your own subdomain, on hosted Untl. Here it opens by link, and a row
-            rule shows link visitors no rows.
+            Sign-in by email needs the app on your own address. Add one under Where, then choose people here. Until
+            then it opens by link, and a row rule shows link visitors no rows.
           </p>
         )}
         {who === "domain" && (
