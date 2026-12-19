@@ -1,13 +1,18 @@
 # Untl - HackerSquad submission
 
+## Short description
+
+Connect business data once into one map. Spin up AI-built apps on it, ship them embedded or on your own subdomain with sign-in, and every result flows back.
+
 ## Project overview
 
-Untl lets a team describe a temporary web app, attach only the records it needs, try it, launch it with an end time, share one link and save the results. Reuse a working app as a skill without another model call.
+Untl connects a team's business data once and turns it into one Business map: the sources, the business objects in them (such as Customer, Order, Invoice and Ticket), how they link, and which apps use them. On the map the team builds short-lived apps with AI (Nexus Auto). Each app writes its results back to the map and retires on a set date. The map stays. Apps retire.
 
-- **User:** an operations, HR or field lead who needs a short-lived tool without engineering or a permanent seat. Participants open one link.
-- **Problem:** small workflows end up in spreadsheets and chat threads. Forms can now close on a date, but they only collect answers. App builders make richer tools, but the apps are meant to stay, so someone has to close them, move the data out and clean up.
-- **Approach:** Untl treats an app as temporary: describe it, optionally attach data, preview, set audience and end time, launch. At the deadline or close, guest access ends; results can be saved as data or the app as a skill. Builds show real stage, elapsed time and Cancel that keeps the prompt. After Generate, the preview checks the new app for about 0.4 s and Nexus fixes one fault once; in a test, 10 of 10 broken apps were found and 9 fixed, adding a median 2.0 s, and 0 of 50 normal builds needed it. After a revision, translation or repair, the owner compares and keeps the last 5 versions with a code change list. Eight ready-made apps open with no model call. Closed apps offer a readable results report (print or CSV), Run again with fields and audience prefilled, and search with Ask about these. Agent drafting is off by default; an agent can never launch, share, change access, close or delete an app.
-- **Nexus and hosted allowance:** by default planner, generator, repair, layout, summary, question, search, translate and agent draft calls use Nexus Auto and return a receipt with model, tokens, wall time and cost when returned. Hosted: 5 Nexus Auto calls per demo workspace, 300 per UTC day across hosted workspaces, 20 per UTC day per signed-up account when enabled. The host key stays in SSM, never browser, Terraform, logs or Git. Saved skills, templates and Model keys need no Nexus call.
+- **User:** a startup or small business team that needs small internal or customer-facing apps on its own data, such as a support surge desk, an order review or an invoice chase. Their end users open the app inside the team's product, on the team's own subdomain, or through an agent.
+- **Problem:** each small app today costs an engineer a week or two, or one more SaaS tool that copies the data and stays after the job is done. Someone then has to close it, move the data out and clean up.
+- **Approach:** connect sources once (PostgreSQL, internal HTTP APIs, Jira, GitHub, Google Sheets, CSV or JSON, Databricks Genie, Snowflake views). Describe an app; Nexus Auto builds it as a small React project in a build sandbox, fixes build errors and checks the first seconds in the browser. Publish it with an end time. Ship it embedded with one script tag, on your own subdomain with email one-time-code sign-in (TXT proof, managed HTTPS certificate), or to agents with a short-lived token. Confirmed writes go back to Postgres, HTTP APIs, Jira and GitHub. When the app closes, its results stay on the map as a source for the next app, and the app can be saved as a skill and run again with no model call. Untl runs hosted, in your own AWS account, or self-hosted on one image.
+- **Evidence:** 88% of generated apps (127 of 144) pass five browser checks with the corrected checker, 80% (115 of 144) before the fix; median build time 4.5 to 5.1 s for a one-page app and about 10 to 15 s for a React project app; about $0.007 per generated app; $0 to reuse one as a skill (docs/eval/README.md, docs/benchmarks.md).
+- **Nexus and hosted allowance:** by default every builder, repair, layout, summary, question, search, translate and agent draft call uses Nexus Auto and returns a receipt with the chosen model, tokens, wall time and cost when returned. Hosted: 5 Nexus Auto calls per demo workspace, 300 per UTC day across hosted workspaces. The host key stays in SSM, never the browser, Terraform, logs or Git.
 
 ## Builders
 
@@ -19,12 +24,16 @@ Startup.
 
 ## Coding agents
 
-Codex and Claude built most of the runtime, design, source import and guest screens, with first drafts of core parts from a custom harness calling Fireworks Nexus Auto. Most of the final stretch was built by Claude Code agents routed through Nexus Auto, with Claude reviewing, correcting and merging. Codex built one group of changes in that stretch (#83 to #89): safer answers and downloads, delegated tasks, signed owner decisions and scoped agent tools.
+79 of the 140 merged pull requests (#30 to #145, listed in docs/nexus.md) were built mainly by Claude Code agents whose model calls all went through Fireworks Nexus Auto: 11,221 model calls, nearly all on `deepseek-v4p1-flash-1214-ultrafast`, with some on `glm-5p3`. A separate Claude session planned, reviewed, corrected and merged them. Codex built #83 to #89. Claude built the other pull requests, including the Business map (#144); the own subdomain and sign-in (#146) started from a Nexus-written draft and Claude finished it. Pull requests #1 to #29 were built with Codex and Claude, plus 38 Nexus Auto calls for core implementation drafts.
 
 ## Model option
 
-Nexus Auto (open + closed) picks the model by default and records it on the receipt. Model keys lets a user bring their own provider key and model, labelled as their own key. Optional private planning calls Claude and OpenAI with operator keys and Nexus Auto combines the result into an editable brief.
+Nexus Auto picks the model by default and the receipt names it. Model keys lets a user bring their own OpenAI, Anthropic, Google Gemini, OpenRouter, Fireworks or Vercel AI Gateway key and model, labelled as their own key.
 
 ## AI-assistance disclosure
 
-Most of the code was written by AI coding agents (Codex, Claude and agents on Nexus Auto), directed by Koushik. Tests and a live check ran with each change. Generated apps are measured in a real browser: with the current instructions 115 of 144 test runs (80%) passed every check, against 103 of 144 (72%) for the version before it and 44 of 72 (61%) at the start (docs/eval/README.md). We then found three mistakes in our own checker, such as typing plain words into an email field. The corrected checker passes 127 of the same 144 saved apps (88%), against 114 (79%) for the version before. We show both because the fix came after we had seen the results. Median generation time was 4.5 to 5.1 s and one app cost about $0.007. In the final stretch, counted on 17 December, the Nexus Auto build agents made 8,116 model calls and used 1,906 million tokens (1,879 million of them cached), all but 69 calls on `deepseek-v4p1-flash-1214-ultrafast`. Counted at the published standard price for that model this is about $12.15. The app's own generation and evaluation calls are extra.
+Most of the code was written by AI coding agents (Claude Code on Nexus Auto, Claude and Codex), directed by Koushik. Tests and a live check ran with each change. The Fireworks Nexus Savings page for the account, read on 19 Dec 2026 at 12:30 IST, showed $45 of Nexus spend against an estimated $1,020 for the same work on Claude Opus 5.5 (about $975 saved), a 99% cache hit rate, and the models DeepSeek V4.1 Flash, GLM 5.3, GLM 5.3 Flash and Kimi K3.1 Pro. That figure covers all Nexus use on the account: builder agents, the app's own calls and the evaluation runs. Generated apps are measured in a real browser; the method, every run and the checker correction made after we saw the results are in docs/eval/README.md.
+
+## Try it
+
+Judges need no license: open https://demo.untl.fyi/ and choose Start a demo workspace. The 2-minute tour and known limits are at the top of README.md. A local run works out of the box with the included evaluation license, valid until 18 Jan 2027.

@@ -1,87 +1,123 @@
 # Untl
 
-Untl is a tool for teams to describe a temporary web app, attach only the records it needs, try it, launch it with an end time, share one link and save the results. For operations, HR and field leads, and the people who open the link.
+Connect your business data once. Untl turns it into one **Business map**: the sources you connected, the business objects in them (such as Customer, Order, Invoice and Ticket), how those objects link, and which apps use them. On that map you build short-lived apps with AI (Nexus Auto). Each app writes its results back to the map and retires on a date you set. The map stays. Apps retire.
 
-[Studio](https://app.untl.fyi/) · [24-hour demo](https://demo.untl.fyi/) · [Product site](https://untl.fyi/) · [Guides](docs/guides.md) · [Nexus details](docs/nexus.md) · [Security and limits](docs/security.md) · [Build sandbox](docs/sandbox.md) · [Run locally](docs/run-locally.md) · [Agents](docs/agents.md) · [Disclosure](docs/disclosure.md)
+You ship each app where its users are: embedded in your own product with one script tag, on your own subdomain with email sign-in for your end users, or handed to your agents. Untl runs as a hosted service, in your own AWS account, or self-hosted on one image.
+
+[Live demo](https://demo.untl.fyi/) | [Studio](https://app.untl.fyi/) | [Product site](https://untl.fyi/) | [Guides](docs/guides.md) | [Nexus details](docs/nexus.md) | [Evaluation](docs/eval/README.md) | [Security and limits](docs/security.md) | [Run locally](docs/run-locally.md) | [Self-host](docs/self-host.md) | [Agents](docs/agents.md) | [Disclosure](docs/disclosure.md)
 
 ![Untl Studio showing a generated app and its Nexus receipt](docs/studio.png)
 
-## Try it in 60 seconds
+## For judges: 2-minute tour
 
-Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup; the workspace expires after 24 hours.
+You need no license and no account for this tour. It runs on the hosted demo.
 
-To see a finished app with no model call, open any of the eight **Ready-made apps** on the New app page, such as **Team poll** or **Equipment loan**. To watch Nexus build one:
+1. Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup. The workspace and its data expire after 24 hours. Demo data is synthetic.
+2. In the sidebar, open **Business map**. It shows sources, objects, links and the apps that use them. If the map is empty, open **Templates** in the sidebar, open **Support surge desk** (no model call), then come back to **Business map**.
+3. Open **New app**, keep **Nexus Auto** as the model and type "Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal." Press Enter or the arrow button (**Generate app**). The chat shows each build step as it happens. A build takes about 10 to 15 seconds and the numbers change from run to run. Read the receipt under the result. It looks like `Nexus Auto → deepseek-v4p1-flash-1214-ultrafast · 4 replies · 65,241 reported tokens · 11.0 s`. The **Nexus** screen lists every receipt and the totals.
+4. Choose **Publish**. Pick an end time (**1 day**, **3 days**, **1 week** or **Pick a time**) and publish. The link shows in the **App link** box. Choose **Open**, save a goal and see it saved.
+5. Choose **Share**, then open **Domain and sign-in**. This is how an owner puts the app on a subdomain such as `support.example.com`, with email one-time-code sign-in and a rule for who may sign in. You do not need to change DNS for the tour: the panel shows the records an owner adds and the status of each.
+6. Optional: **Close app** ends guest access at once. A new visit to the link shows **This link has closed**. The results stay with the owner: **Use as a source**, **Results report**, **Run again**, or **Save as skill** from the app menu to reuse the app with no model call.
 
-1. Under **New app**, choose **Nexus Auto** and type “Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal.” Choose **Generate app**.
-2. Watch the real stage and elapsed seconds; **Cancel** keeps the prompt. Read the receipt: `Nexus Auto → deepseek-v4p1-flash-1214-ultrafast · 5,121 tokens · 4.3 s`. **Nexus** screen lists receipts and totals.
-3. Choose **Launch**, set an end time, confirm, then **Copy link**.
-4. Open the link, save a goal or answer, and see **Saved**.
-5. Choose **Close app**, or wait for the deadline. A new visit to the link shows **This link has closed**.
-6. Keep the result: **Use as a source**, **Save skill**, **Results report** (an at-a-glance count, tables with plain names, print, PDF or CSV), or **Run again**.
+To run Untl on your own machine instead, the repository includes a free evaluation license, so a local run works out of the box. See [Run it locally](#run-it-locally).
 
-Demo data is synthetic. Model calls are real and count against the allowance; at a limit, saved skills, templates and Model keys still work.
+## Known limits
+
+- **Hosted demo allowance:** 5 Nexus Auto calls per demo workspace, and 300 Nexus Auto calls per UTC day across all hosted workspaces. At a limit, templates, saved skills and Model keys still work.
+- **Own subdomain:** after the address goes live, DNS can take up to 15 minutes to answer everywhere.
+- **Email sign-in codes** are sent with AWS SES. Production access for SES was requested on 19 Dec 2026. Until AWS grants it, codes reach only verified addresses.
+- **Self-host and local runs need a signed license.** The included evaluation license is valid until 18 Jan 2027. Production use needs a commercial license.
+- **Not built yet:** Slack as a data source and call recordings. The site marks both as Coming.
+
+## Business case
+
+**Who buys.** A startup or small business team that needs small internal or customer-facing apps on its own data: a support desk for a surge, an order review, an invoice chase, a sign-up or a poll. Often the team also wants to show the app to its own customers inside its product.
+
+**What it replaces.** Today such an app costs an engineer a week or two, or one more SaaS tool that copies the data into another place and stays after the job is done. With Untl the data is connected once, the map is shared by every app, and each app closes on its own date and hands its results back.
+
+**Pricing.** There are no published prices yet. A self-hosted operator needs a signed commercial license (see [licensing](licensing/README.md)). The hosted plan code runs only in Stripe test mode and is off on the hosted site, so we do not quote it as a price.
+
+**Measured benefit.** Every number here comes from a file in this repository.
+
+| What | Measured | Source |
+| --- | --- | --- |
+| Time to build a one-page app with Nexus Auto | median 4.5 to 5.1 s | [docs/eval](docs/eval/README.md), round 3 |
+| Time to build a React project app | about 10 to 15 s in typical runs; capped at 150 s and 24 replies | receipt above; [docs/nexus.md](docs/nexus.md) |
+| Model cost of one generated app | about $0.007 ($0.068 for 10 builds) | [docs/benchmarks.md](docs/benchmarks.md) |
+| Cost to reuse a working app as a saved skill | 0 tokens, $0, no model call | [docs/benchmarks.md](docs/benchmarks.md) |
+| Apps that pass all five browser checks | 127 of 144 (88%) with the corrected checker; 115 of 144 (80%) before the fix | [docs/eval](docs/eval/README.md) |
+| Broken apps found and fixed by the first-seconds check | 10 of 10 found, 9 fixed, median 2.0 s added | [docs/eval](docs/eval/README.md) |
+| Cost of one 36-prompt evaluation run | $0.22 to $0.29 | [docs/eval](docs/eval/README.md) |
+
+**Assumptions.** We assume a small internal app costs an engineer 5 to 10 working days today; this is our estimate, not a measurement. Model cost per app is measured; a person still spends time to describe, check and publish the app, which we did not measure. At the measured rate, 20 one-page apps a month cost about $0.14 in model calls. The build time and the pass rate change from run to run, so we show ranges.
 
 ## What Nexus does in each step
 
-By default Nexus Auto picks the model. Receipts show source, model, prompt and completion tokens, wall time, Ultra-fast flag and cost when returned. **Nexus** keeps the last 50 receipts per workspace, newest first, no prompt text or rows, plus totals. **Model keys** brings your own key and model. Private planning uses operator Claude and OpenAI keys; Nexus Auto combines the result into an editable brief. See [Nexus details](docs/nexus.md).
+Nexus Auto picks the model. Every receipt shows the source, the model Nexus chose, tokens, wall time, whether the model was Ultra-fast, and cost when Fireworks returns it. The **Nexus** screen keeps the last 50 receipts per workspace, with no prompt text and no rows, plus totals. See [Nexus details](docs/nexus.md).
 
 | Step | What is sent | What the receipt shows |
 | --- | --- | --- |
-| Generate app, agent draft | Prompt, approved dataset names, fields, counts, relationships. No rows. | Nexus Auto, model, tokens, wall time, cost if returned. Kind App. |
-| Revise, Translate, Component layout | App or layout request, attached data structure, change request. | Same fields. Kind Revision or Component layout. |
-| Fix with Nexus | Error and current source; reply is small exact edits. | Same fields. Kind Repair. |
-| Automatic fix after Generate | Error and generated source once; Nexus builds only. | Same fields. Kind Repair; both receipts shown when the fix succeeds. |
-| Summarize results | Title, fields, up to 200 result rows. | Same fields. Kind Results summary, saved with app. |
-| Ask about these results | Question up to 300 characters, up to 200 rows. | Same fields. Kind Results question, saved with app. |
-| Search past results, Ask about these | Query, optional question and top matching closed-app rows, up to 200. | Same fields. Kind Search answer; names apps used. |
+| Generate app (project builder) | Prompt, approved dataset names, fields, counts, relationships. No rows. Build errors go back until the build passes. | Nexus Auto, model, replies, tokens, wall time, cost if returned. |
+| Revise, Translate, Component layout | App or layout request, attached data structure, change request. | Same fields. |
+| Fix with Nexus, automatic fix after Generate | Error and current source; reply is small exact edits. | Same fields. Both receipts shown when the fix succeeds. |
+| Summarize results, Ask about these results | Title, fields, up to 200 result rows, one question up to 300 characters. | Same fields, saved with the app. |
+| Search past results, Ask about these | Query and the top matching closed-app rows, up to 200. | Same fields; names the apps used. |
+| Agent draft | Prompt from an agent with the drafting permission. | Same fields. |
 
-After Generate, each new app is checked for about 0.4 s before it is shown, for a script error, an unhandled rejection, a blank page or sideways scroll at 390 px, and Nexus fixes it once if a check fails. In a test with 10 apps broken on purpose, all 10 were found and 9 fixed, with a median of 2.0 s added; none of 50 normal builds needed it.
+## Models and configuration
 
-If Nexus returns an app that cannot run, Untl tells it exactly what was wrong and asks once more. Both tries count as one use and the receipt adds them up.
-
-We measure this. In the latest evaluation (36 prompts, normal and hosted, each run twice) the current instructions made an app that passed every browser check 115 times of 144 (80%). The version before it passed 103 of 144 (72%) on the same evening, and the first version 44 of 72 (61%). We then found three mistakes in our own checker, such as typing plain words into an email field. The corrected checker passes 127 of the same 144 saved apps (88%), against 114 (79%) for the version before. We show both because the fix came after we had seen the results. Median time was 4.5 to 5.1 s and one app cost about $0.007. Method, both runs and the failures: [docs/eval](docs/eval/README.md).
+| Setting | Value |
+| --- | --- |
+| Default model | Nexus Auto. Untl sends `model: "auto"` to Fireworks Nexus and the receipt names the model Nexus chose, usually `deepseek-v4p1-flash-1214-ultrafast`. |
+| Model keys (bring your own key) | OpenAI, Anthropic, Google Gemini, OpenRouter, Fireworks or Vercel AI Gateway. The key stays in the open tab and passes through the operator for each model call. Receipts say "Your ... key". |
+| `UNTL_LICENSE_FILE` | Required for a local or self-hosted server. Absolute path to a signed license. |
+| `UNTL_FIREWORKS_KEY` | Optional. Turns on Nexus Auto on a local server. Without it, templates, saved skills, your own HTML and Model keys still work. |
+| `UNTL_PLAN_LIMIT` | Optional. Nexus generation attempts per process, default 20. Resets on restart. Not a dollar limit. |
+| `UNTL_ADDR` | Optional. Listener address, default `127.0.0.1:4317`. Must be a loopback address. |
+| `UNTL_DB` | Optional. SQLite state file, default `.untl/state.sqlite3`. |
 
 ## How it fits together
 
 ```mermaid
 flowchart LR
-  B[Browser: Studio and link] --> F[Sandboxed app frame]
-  B --> H[Operator: Node Lambda hosted or Rust local]
-  H --> R[Rust operator]
-  H --> D[(DynamoDB hosted)]
-  R --> S[(SQLite local)]
-  R --> G[Guest runtime Lambda: links and QuickJS]
-  R --> N[Nexus Auto]
-  N --> M[Fireworks models]
-  K[SSM: host key, hosted only] -.-> H
+  S[Sources: Postgres, HTTP API, Jira, GitHub, Sheets, CSV] --> M[Business map]
+  M --> A[Short-lived apps built with Nexus Auto]
+  A -->|results and confirmed writes| M
+  A --> E[Embed in your product]
+  A --> D[Your own subdomain with email sign-in]
+  A --> G[Agents and Claude]
+  A --> N[Nexus Auto on Fireworks]
 ```
+
+The hosted service runs on AWS: a Node Lambda in front of the Rust operator, DynamoDB for state, a guest runtime Lambda for app links, a microVM build sandbox, and the host Nexus key in SSM (never in the browser, Terraform, logs or Git). A local server is the same Rust operator with SQLite.
 
 ## Run it locally
 
-You need stable Rust (edition 2024), a C compiler, Node 22.23 or newer with npm, a symlink-preserving checkout, and a [signed operator license](licensing/README.md) from the publisher. Set `UNTL_LICENSE_FILE` to its absolute path. From the repository root run
+You need stable Rust (edition 2024), a C compiler, Node 22.23 or newer with npm, and a checkout that keeps symlinks. The repository includes `licensing/evaluation.license`: a free evaluation license for judges, reviewers and anyone trying Untl, valid until 18 Jan 2027. Production use needs a commercial license; to ask for one, open a GitHub issue on wicolian/untl titled "License request". From the repository root run
 
 ```sh
-export UNTL_LICENSE_FILE=/absolute/path/to/your-license
+export UNTL_LICENSE_FILE="$PWD/licensing/evaluation.license"
 (cd web && npm ci && npm run build)
+(cd runtime && npm ci --ignore-scripts)
 cargo run --locked
 ```
 
-Open `http://127.0.0.1:4317` and create an account. Each local account owns one workspace; the Rust server serves the React client and stores SQLite state, with no default user or bundled credentials. Set `UNTL_FIREWORKS_KEY` for local Nexus; `UNTL_PLAN_LIMIT` defaults to 20 attempts per process. See [Run locally](docs/run-locally.md) and [Hosted Studio](operator/README.md).
+The first build takes about 2 minutes. Then open `http://127.0.0.1:4317` and create an account. Each local account owns one workspace, with no default user or bundled credentials. Set `UNTL_FIREWORKS_KEY` to use Nexus Auto locally. Without a license the server stops at once with "Set UNTL_LICENSE_FILE to your signed Untl license." On a local server `GET /api/health` returns `{"ok":true}` with no session; the hosted service answers 401 there. Tests, health checks and recovery: [Run locally](docs/run-locally.md).
 
 ## Self-host in your own cloud
 
-One image runs Untl on GCP, Azure, on-prem Kubernetes or a single VM, with the build sandbox in its own container that has no network access. With a license file:
+One image runs Untl on AWS, GCP, Azure, on-prem Kubernetes or a single VM, with the build sandbox in its own container that has no network access:
 
 ```sh
 cp deploy/docker/env.example .env   # set UNTL_LICENSE_PATH, optionally UNTL_FIREWORKS_KEY
 docker compose up -d --build
 ```
 
-Open `http://localhost:4317`. Kubernetes uses the Helm chart in `deploy/helm/untl`. See [Self-host](docs/self-host.md) for the security model, upgrade and backup.
+Kubernetes uses the Helm chart in `deploy/helm/untl`. See [Self-host](docs/self-host.md) for the security model, upgrade and backup.
 
 ## Agents quick start
 
-Agents can reserve stand-ins or draft apps. Drafting is off by default and an agent can never launch. In Studio open **Stand-ins → Connect an agent**, tick **Let this agent draft apps**, create a 24-hour token, and keep it out of prompts, files and version control.
+Agents can draft apps, read results and push code versions. Drafting is off by default and an agent can never publish. In Studio open **Stand-ins → Connect an agent**, tick **Let this agent draft apps**, create a 24-hour token, and keep it out of prompts, files and version control.
 
 ```sh
 export UNTL_OPERATOR_URL=http://127.0.0.1:4317
@@ -89,11 +125,13 @@ read -rs UNTL_AGENT_TOKEN && export UNTL_AGENT_TOKEN
 node agent/untl.mjs draft '{"prompt":"Build a writing timer that saves each finished session."}'
 ```
 
-Open **New app → Drafted by an agent** to preview and launch. MCP: `claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --studio`. CLI, stand-ins, inbox, Cursor and [skill](agent/skills/untl/SKILL.md): [agent/README.md](agent/README.md), [Agents](docs/agents.md).
+MCP: `claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --studio`. More in [agent/README.md](agent/README.md) and [Agents](docs/agents.md).
+
+## Evaluation
+
+The generator evaluation builds each prompt with Nexus Auto on a local server, publishes the app, opens it at 390 px in a real browser, uses it once and reloads it. You need a licensed local server, `UNTL_FIREWORKS_KEY`, [agent-browser](https://github.com/vercel-labs/agent-browser) and `(cd runtime && npm ci --ignore-scripts)`. One 36-prompt run costs about $0.25 in Nexus calls. The reported outputs are the `generator-*.json` and `generator-*.md` files in [docs/eval](docs/eval/README.md); the method and every run are in its README.
 
 ## Limits
 
-- **Hosted allowance:** 5 Nexus Auto calls per demo workspace; 300 Nexus Auto calls per UTC day across all hosted workspaces; 20 Nexus Auto calls per signed-up account per UTC day when enabled by the host. The host key stays in SSM, never browser, Terraform, logs or Git.
-- **Local:** `UNTL_PLAN_LIMIT` defaults to 20 generation attempts per process, resets on restart, not a dollar limit. BYOK keys stay in tab memory.
-- **Data:** local state 256 KB; cloud state 64 KB. Preview up to 500 rows and 40 fields; up to 8 datasets per app. Cloud app: up to 20 assignees, 64 KB results and reassignment history.
-- **Private server:** keep the listener private. Registration lacks email verification, password recovery, organization membership and public abuse controls. Source-available; the published operator needs a signed license. See [Security and limits](docs/security.md) and [Disclosure](docs/disclosure.md).
+- **Data:** local state 256 KB; cloud state 64 KB. Preview up to 500 rows and 40 fields; up to 8 datasets per app.
+- **Private server:** keep the listener private. Registration lacks email verification, password recovery, organization membership and public abuse controls. See [Security and limits](docs/security.md) and [Disclosure](docs/disclosure.md).

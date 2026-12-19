@@ -2,7 +2,17 @@
 
 ## Build time
 
-Most of Untl was built before this final stretch with Codex and Claude directly, plus 38 Fireworks Nexus Auto calls that produced implementation drafts (the manifest compiler, provider adapter, workflow editor, operator controls, template codec, custom app generation prompt, projection helpers, Slack pairing, deadline parsing and email skills). Most of the final stretch was built by Claude Code agents routed only through Nexus Auto, which served open-weight models on Fireworks, nearly all `deepseek-v4p1-flash-1214-ultrafast`: receipts and cost, the hosted demo allowance, Summarize and Ask, Fix with Nexus, Translate, retries, version compare, the results report, search across closed apps, Run again, agent drafts, ready-made apps, faster loading and the generator evaluation. Claude planned that work, reviewed and corrected the changes and merged them. Codex built one group of changes in that stretch (#83 to #89): safer answers and downloads, delegated tasks, signed owner decisions and scoped agent tools. The final Nexus totals are in [submission.md](submission.md).
+Most of Untl's final week was built by coding agents whose every model call went through Fireworks Nexus Auto.
+
+**How.** The builder agents were Claude Code sessions set up with the Nexus setup CLI: `ANTHROPIC_BASE_URL` points at `https://api.fireworks.ai/inference` with the Nexus Ultra-fast plugin, so the session sends no request to Anthropic. Nexus Auto picked the model for each reply. A separate Claude session (Anthropic) planned the work, reviewed and corrected the changes and merged them.
+
+**Which pull requests.** 79 of the 140 merged pull requests had their branch pushed from a Nexus-routed builder session (counted from the builder session logs on 19 Dec 2026, by matching each `git push` to the pull request's branch): #30 to #47, #49, #51 to #57, #59 to #80, #82, #90 to #107, #112, #114 to #116, #119, #123, #133 to #136, #140 and #145. They include receipts and cost, the hosted demo allowance, Summarize and Ask, Fix with Nexus, Translate, retries, version compare, the results report, search across closed apps, Run again, agent drafts, the generator evaluation, AI steps and live records, the app file with versions, voice input, the new start screen and templates, app tables and server functions, and the Postgres, HTTP API and Jira connectors. A pushed branch can also carry fixes from the reviewing session, so read this as "built mainly through Nexus", not "every line".
+
+**How much.** From the same session logs, counted once per message id: 11,221 model calls, 2,521 million cached input tokens, 29.0 million other input tokens and 7.7 million output tokens. Models Nexus Auto chose: `deepseek-v4p1-flash-1214-ultrafast` for 10,805 calls, `glm-5p3` for 337 and `deepseek-v4p1-flash-1214` for 79. At the published DeepSeek V4.1 Flash list price that is about $16.51 (GLM calls priced the same way, so this is a low estimate).
+
+**The account view.** The Fireworks Nexus Savings page for the account, read on 19 Dec 2026 at 12:30 IST, showed $45 of Nexus spend against an estimated $1,020 for the same work on Claude Opus 5.5 (about $975 saved), a 99% cache hit rate, and these models: DeepSeek V4.1 Flash, GLM 5.3, GLM 5.3 Flash and Kimi K3.1 Pro. That page covers all Nexus use on the account: the builder agents, the app's own build, repair, summary and question calls on the demo and local servers, and every evaluation run in [docs/eval](eval/README.md).
+
+**Outside Nexus.** Pull requests #1 to #29 were built before this stretch with Codex and Claude directly, plus 38 Nexus Auto calls that produced implementation drafts (the manifest compiler, provider adapter, workflow editor, operator controls, template codec, custom app generation prompt, projection helpers, Slack pairing, deadline parsing and email skills). Codex built #83 to #89 (safer answers and downloads, delegated tasks, signed owner decisions, scoped agent tools). Claude built the other pull requests not listed above, including the Business map (#144). The own subdomain and email sign-in (#146) started from a Nexus-written draft and was finished by Claude through three review rounds.
 
 ## Run time
 
@@ -30,7 +40,7 @@ On **Apps**, one search box covers the owner's closed apps: titles, saved summar
 
 ## Agent drafts
 
-An agent token with the drafting permission off by default can ask Nexus Auto for an app draft through `untl_draft`. The draft waits in Studio under **Drafted by an agent**; the owner previews, edits and launches it. An agent can never launch, share, change access, close or delete an app. Drafting uses the same Nexus Auto allowance as Studio, and a repeated `requestId` returns the existing draft without another Nexus call. See [agents.md](agents.md).
+An agent token with the drafting permission off by default can ask Nexus Auto for an app draft through `untl_draft`. The draft waits in Studio under **Drafted by an agent**; the owner previews, edits and publishes it. An agent can never publish, share, change access, close or delete an app. Drafting uses the same Nexus Auto allowance as Studio, and a repeated `requestId` returns the existing draft without another Nexus call. See [agents.md](agents.md).
 
 ## Retries and validation
 
