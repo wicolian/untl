@@ -10,7 +10,7 @@ import {
   readCheckResult,
   type CheckResult,
 } from "./appcheck";
-import { documentFor, MAX_INPUT, MAX_STATE } from "./frameBoot";
+import { documentFor, MAX_INPUT, MAX_STATE, type PreviewTables } from "./frameBoot";
 import { RecordsController, type FrameRecords } from "./liveRecords";
 import "./check.css";
 import type { SharedState, Snapshot } from "./v2types";
@@ -66,6 +66,7 @@ function DocumentFrame({
   onAsk,
   onListen,
   assist,
+  preview,
   onHeight,
   user,
   height,
@@ -89,6 +90,9 @@ function DocumentFrame({
   records?: FrameRecords;
   // App tables and server functions. Missing in preview and for apps without them.
   data?: FrameData;
+  // A draft's declared tables and functions, run in memory inside this frame
+  // so its preview shows sample rows without publishing.
+  preview?: PreviewTables;
   // The app's assistant, called from window.untl.ask inside the sandbox.
   onAsk?: (question: string) => Promise<{ answer: string; actions: unknown[] }>;
   // Voice input, called from window.untl.listen inside the sandbox.
@@ -113,6 +117,8 @@ function DocumentFrame({
   recordsCfg.current = records;
   const dataCfg = useRef(data);
   dataCfg.current = data;
+  const previewCfg = useRef(preview);
+  previewCfg.current = preview;
   const askCfg = useRef(onAsk);
   askCfg.current = onAsk;
   const listenCfg = useRef(onListen);
@@ -137,6 +143,7 @@ function DocumentFrame({
         server,
         records: !!recordsCfg.current,
         tables: !!dataCfg.current,
+        previewTables: dataCfg.current ? null : (previewCfg.current ?? null),
         assist: !!assistOn.current,
         listen: !!listenCfg.current,
         grow: !!onHeightRef.current,

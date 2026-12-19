@@ -30,7 +30,7 @@ import { aiApps } from "./skills/aiApps";
 import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
 import type { Run } from "./types";
-import { AppLedger, EmptyLedger } from "./AppLedger";
+import { AppLedger, EmptyLedger, type DraftProject } from "./AppLedger";
 import { jobChips, jobs, useWorkspaceJob } from "./jobs";
 import { useRole } from "./role";
 
@@ -307,6 +307,9 @@ export type HomeProps = {
   // Map objects the prompt can @-mention; picking one attaches it as data.
   mentions?: { id: string; name: string; detail: string }[];
   onMention?: (id: string) => void;
+  // Studio drafts (projects never published), listed with the apps.
+  projects?: DraftProject[];
+  onOpenProject?: (projectId: string) => void;
 };
 
 export function Home({
@@ -330,6 +333,8 @@ export function Home({
   apps,
   mentions = [],
   onMention,
+  projects = [],
+  onOpenProject,
 }: HomeProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const job = useWorkspaceJob();
@@ -501,8 +506,16 @@ export function Home({
         onRefresh={onRefresh}
       />
       {apps &&
-        (apps.length ? (
-          <AppLedger apps={apps} onOpen={onOpen} onAll={onAllApps} limit={6} onChanged={() => void onRefresh()} />
+        (apps.length || (onOpenProject && projects.length) ? (
+          <AppLedger
+            apps={apps}
+            drafts={onOpenProject ? projects : []}
+            onOpen={onOpen}
+            onOpenDraft={onOpenProject}
+            onAll={onAllApps}
+            limit={6}
+            onChanged={() => void onRefresh()}
+          />
         ) : (
           <EmptyLedger first={recent.length === 0} />
         ))}
@@ -878,14 +891,18 @@ export function TemplatesPage({
 export function AppsPage({
   runs,
   apps,
+  projects = [],
   onOpen,
+  onOpenDraft,
   onNew,
   onStartPrompt,
   tools,
 }: {
   runs: Run[];
   apps: AppSummary[];
+  projects?: DraftProject[];
   onOpen: (id: string) => void;
+  onOpenDraft?: (projectId: string) => void;
   onNew: () => void;
   onStartPrompt: (text: string) => void;
   tools?: ReactNode;
@@ -893,7 +910,8 @@ export function AppsPage({
   const [query, setQuery] = useState("");
   const [prompt, setPrompt] = useState("");
   const viewer = useRole() === "viewer";
-  const total = runs.length + apps.length;
+  const drafts = onOpenDraft ? projects : [];
+  const total = runs.length + apps.length + drafts.length;
   if (!total && viewer)
     return (
       <section className="library apps-page">
@@ -974,12 +992,16 @@ export function AppsPage({
           />
         </label>
       )}
-      {apps.length > 0 && (
+      {(apps.length > 0 || drafts.length > 0) && (
         <AppLedger
           apps={apps.filter((a) =>
             a.title.toLowerCase().includes(query.trim().toLowerCase()),
           )}
+          drafts={drafts.filter((d) =>
+            d.title.toLowerCase().includes(query.trim().toLowerCase()),
+          )}
           onOpen={onOpen}
+          onOpenDraft={onOpenDraft}
         />
       )}
       {runs.length > 0 && (
