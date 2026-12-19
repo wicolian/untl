@@ -40,3 +40,33 @@ export const addLink = (l: NewLink) => api<Edge>("/api/edges", l);
 
 export const removeLink = (id: string) =>
   api(`/api/edges/${encodeURIComponent(id)}/remove`, {});
+
+/**
+ * The most likely link from one list: the field whose values are found as the
+ * key of another list most often. Needs most filled values to match, so a
+ * weak guess is never offered. Returns null when nothing clears that bar.
+ */
+export function bestLink(
+  from: Dataset | undefined,
+  datasets: Dataset[],
+  edges: Edge[],
+): { fromField: string; toId: string; toField: string } | null {
+  if (!from) return null;
+  let best: { fromField: string; toId: string; toField: string; hit: number } | null = null;
+  for (const to of datasets) {
+    if (to.id === from.id) continue;
+    const toField = linkTargets(to)[0];
+    if (!toField) continue;
+    const keys = new Set(to.rows.map((r) => text(r[toField])));
+    for (const field of from.fields) {
+      if (field === from.key) continue;
+      if (isLinked(edges, { fromId: from.id, fromField: field, toId: to.id, toField })) continue;
+      const filled = from.rows.filter((r) => !blank(r[field]));
+      if (filled.length === 0) continue;
+      const hit = filled.filter((r) => keys.has(text(r[field]))).length;
+      if (hit / filled.length < 0.8) continue;
+      if (!best || hit > best.hit) best = { fromField: field, toId: to.id, toField, hit };
+    }
+  }
+  return best && { fromField: best.fromField, toId: best.toId, toField: best.toField };
+}

@@ -12,7 +12,8 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { closeDialog, openDialog } from "./dialog";
-import { addLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
+import { addLink, bestLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
+import { Button } from "@/components/ui/button";
 import type { ContextData, Edge } from "./v2types";
 
 /**
@@ -78,7 +79,20 @@ export default function MapLink({
   const others = datasets.filter((d) => d.id !== from);
   const dupe = !!a && !!b && !!fromField && !!toField &&
     isLinked(edges, { fromId: from, fromField, toId: to, toField });
-  const ready = !!a && !!b && !!fromField && !!toField && label.trim() !== "" && !dupe;
+  // A blank meaning falls back to the hint shown in the field.
+  const meaning = label.trim() || (a && b ? `${a.name} belongs to ${b.name}` : "");
+  const ready = !!a && !!b && !!fromField && !!toField && meaning !== "" && !dupe;
+  // Open ready to go: when one field clearly points to another list's key,
+  // choose it, so the happy path is one click on Add link.
+  const guessed = useRef(false);
+  useEffect(() => {
+    if (!ctx || edgeId || guessed.current) return;
+    guessed.current = true;
+    const guess = bestLink(byId.get(fromId), ctx.datasets, ctx.edges);
+    if (!guess) return;
+    setFromField(guess.fromField);
+    setTo(guess.toId);
+  }, [ctx, edgeId, byId, fromId]);
 
   async function submit(ev: FormEvent) {
     ev.preventDefault();
@@ -91,7 +105,7 @@ export default function MapLink({
         fromField,
         toId: to,
         toField,
-        label: label.trim(),
+        label: meaning,
       });
       onChanged(made.id);
     } catch (e) {
@@ -316,11 +330,15 @@ export default function MapLink({
               </div>
               <label className="ml-field" htmlFor={`${uid}-label`}>
                 <span>What the link means</span>
+                <small id={`${uid}-meaning`} className="ml-quiet">
+                  Optional. Leave it blank to use the hint.
+                </small>
                 <input
                   id={`${uid}-label`}
                   value={label}
                   maxLength={60}
                   placeholder={a && b ? `${a.name} belongs to ${b.name}` : "For example, placed by"}
+                  aria-describedby={`${uid}-meaning`}
                   onChange={(e) => setLabel(e.target.value)}
                 />
               </label>
@@ -343,13 +361,12 @@ export default function MapLink({
                   </p>
                 ) : (
                   <p className="ml-quiet">
-                    Choose a field, the list it points to, and what the link
-                    means.
+                    Choose a field and the list it points to.
                   </p>
                 )}
-                <button className="u-primary" type="submit" disabled={!ready || !!busy}>
+                <Button type="submit" disabled={!ready || !!busy}>
                   {busy === "add" ? "Linking…" : "Add link"}
-                </button>
+                </Button>
               </div>
             </form>
           )}
