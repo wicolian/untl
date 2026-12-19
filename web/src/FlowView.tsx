@@ -93,15 +93,21 @@ const dateText = (ms: number) =>
 /** Turn the app's contract into the ordered blocks the column shows. */
 export function flowBlocks(input: FlowViewInput): FlowBlock[] {
   const out: FlowBlock[] = [];
+  // whoUses() names a link with no sign-in "Anyone with the link".
+  const onLink = input.who === "Anyone with the link";
   out.push({
     id: "event",
     kind: "event",
     label: "When",
-    title: "When someone signs in",
+    title: onLink
+      ? "When someone opens the link"
+      : input.who === "Only you"
+        ? "When you open it"
+        : "When someone signs in",
     sub: input.who,
     link:
       input.onAccess && !input.finished
-        ? { label: "Change who signs in", onClick: input.onAccess }
+        ? { label: "Change access", onClick: input.onAccess }
         : undefined,
   });
   for (const r of input.reads) {
@@ -151,7 +157,9 @@ export function flowBlocks(input: FlowViewInput): FlowBlock[] {
     title: input.ruleText,
     sub: input.allRows
       ? "Every person who opens the app sees the same rows."
-      : "Each person sees only the rows that match their rule.",
+      : onLink
+        ? "People on the link do not sign in, so this rule shows them no rows."
+        : undefined,
     link:
       input.onAccess && !input.finished
         ? { label: "Change rows", onClick: input.onAccess }
