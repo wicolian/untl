@@ -36,7 +36,9 @@ app today (2,000 rows, 3 MB, 8 KB a row).
 
 An object's fields are the union of the columns its bindings declare. Each column
 keeps one type: a binding that declares `email` as a number when the object has it
-as text is refused. Fields are kept when the last binding goes, so the map still
+as text is refused. A field that any binding marks `unique` is unique for every app
+that writes the object. `required` stays per app, because an app can only fill the
+fields it declares. Fields are kept when the last binding goes, so the map still
 shows the object.
 
 ## How an app file binds a table
@@ -71,7 +73,8 @@ One optional key on a table in the settings block:
   owner lowered. A release that drops `object` from a table deletes the binding.
 - **Enforced at every call**, not only at launch: a bound table with mode `none`, or
   any bound table while the switch is off, is refused (403). A write through a
-  `read` binding is refused (403) and the whole function call rolls back.
+  `read` binding is refused: the `db` call throws, and if the function does not
+  catch it the call fails and none of its writes are kept.
 - **One workspace only.** The store key comes from the app's owner on the server
   side. No request can name a store, so an app of another owner can never reach it.
 - **Guests only through apps.** A guest reaches rows only with an app's share token,

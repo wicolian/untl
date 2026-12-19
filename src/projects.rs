@@ -1044,6 +1044,9 @@ async fn release_app(
                     ));
                 }
             }
+            if hosted {
+                crate::store::refuse_hosted(&parts.tables)?;
+            }
             crate::hands::retool(conn, &ident, &parts.feeds, &parts.actions, &steps)?;
             let title = parts.title.clone();
             let html = guest;
@@ -1054,6 +1057,7 @@ async fn release_app(
                     params![title, html, new_snapshot, release, input.project, ident],
                 )?;
                 crate::live::save_steps(conn, &ident, &steps, ai_limit)?;
+                crate::store::sync(conn, user, &ident, &parts.tables, now)?;
                 let stored_assistant = crate::assist::parse_assistant(Some(&assistant_value))?;
                 let stored_embed = crate::assist::parse_embed(Some(&embed_value), false)?;
                 crate::assist::save(conn, &ident, &stored_assistant, &stored_embed)?;

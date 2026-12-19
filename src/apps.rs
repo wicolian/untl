@@ -33,6 +33,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::receipts::init(conn)?;
     crate::live::init(conn)?;
     crate::tables::init(conn)?;
+    crate::store::init(conn)?;
     crate::assist::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;
@@ -316,6 +317,18 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
             "The assistant and embed sites are only available for link apps.",
         ));
     }
+    if remote && let Some(parts) = &file_parts {
+        crate::store::refuse_hosted(&parts.tables)?;
+    }
+    if let Some(parts) = &file_parts
+        && crate::store::uses_objects(&parts.tables)
+    {
+        let tables = parts.tables.clone();
+        db.transact(move |conn, _| {
+            crate::store::ready(conn, user, &tables)
+        })
+        .await?;
+    }
     if !remote
         && (!input.server.is_empty() || input.checks.is_some() || input.access_plan.is_some())
     {
@@ -417,6 +430,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
       retention::capture(conn,user,&id)?;
       crate::live::save_steps(conn,&id,&steps_value,ai_limit)?;
       if let Some(parts)=&file_parts { crate::hands::launch(conn,user,&id,&parts.feeds,&parts.actions)?; }
+      if let Some(parts)=&file_parts { crate::store::sync(conn,user,&id,&parts.tables,now)?; }
       crate::assist::save(conn,&id,&parsed_assistant,&parsed_embed)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;

@@ -1,9 +1,12 @@
 //! App tables and server functions. A table is typed rows stored per app;
 //! functions are JavaScript that runs in the QuickJS sandbox with a small
 //! synchronous db API over this app's own tables, one transaction per call.
+//! A table that declares `object` keeps no rows of its own: it reads and writes
+//! the workspace's map store (see `store.rs`) with the mode the owner allows.
 use crate::{
     api::{Error, Outcome, owner},
     db::Database,
+    store::{Place, Scope},
 };
 use axum::{
     Json, Router,
@@ -58,6 +61,8 @@ pub struct Table {
     pub name: String,
     pub columns: Vec<Column>,
     pub indexes: Vec<String>,
+    /// The map object this table reads and writes instead of its own rows.
+    pub object: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -149,7 +154,25 @@ pub fn parse_tables(value: Option<&Value>) -> Outcome<Value> {
                 "Table name \"{name}\" must be lowercase letters, digits or _ and at most {MAX_NAME} characters."
             )));
         }
-        let body = allowed_keys(&map[name], &format!("tables.{name}"), "columns, indexes")?;
+        let body = allowed_keys(&map[name], &format!("tables.{name}"), "columns, indexes, object, access")?;
+        let object = match body.get("object") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(object)) if valid_name(object) => Some(object.clone()),
+            Some(_) => {
+                return Err(bad(format!(
+                    "tables.{name}.object must be a map object name: lowercase letters, digits or _ and at most {MAX_NAME} characters."
+                )));
+            }
+        };
+        let read_only = match body.get("access") {
+            None | Some(Value::Null) => false,
+            Some(Value::String(a)) if object.is_some() && a == "read" => true,
+            Some(Value::String(a)) if object.is_some() && a == "write" => false,
+            Some(_) if object.is_none() => {
+                return Err(bad(format!("tables.{name}.access is only allowed with object.")));
+            }
+            Some(_) => return Err(bad(format!("tables.{name}.access must be read or write."))),
+        };
         let Some(columns_value) = body.get("columns") else {
             return Err(bad(format!("tables.{name}.columns is required.")));
         };
@@ -254,9 +277,14 @@ pub fn parse_tables(value: Option<&Value>) -> Outcome<Value> {
                 }
             }
         }
-        parsed.push((name.clone(), columns, indexes, refs));
+        if object.is_some() && !refs.is_empty() {
+            return Err(bad(format!(
+                "Table \"{name}\" uses a map object, so it cannot have ref columns yet."
+            )));
+        }
+        parsed.push((name.clone(), columns, indexes, refs, object, read_only));
     }
-    for (name, _, _, refs) in &parsed {
+    for (name, _, _, refs, _, _) in &parsed {
         for (_, target) in refs {
             if !names.iter().any(|n| n == target) {
                 return Err(bad(format!(
@@ -266,7 +294,7 @@ pub fn parse_tables(value: Option<&Value>) -> Outcome<Value> {
         }
     }
     let mut out = Map::new();
-    for (name, columns, indexes, _) in parsed {
+    for (name, columns, indexes, _, object, read_only) in parsed {
         let mut cols = Map::new();
         for col in columns {
             let mut spec = Map::new();
@@ -293,6 +321,12 @@ pub fn parse_tables(value: Option<&Value>) -> Outcome<Value> {
         table.insert("columns".into(), Value::Object(cols));
         if !indexes.is_empty() {
             table.insert("indexes".into(), json!(indexes));
+        }
+        if let Some(object) = object {
+            table.insert("object".into(), json!(object));
+            if read_only {
+                table.insert("access".into(), json!("read"));
+            }
         }
         out.insert(name, Value::Object(table));
     }
@@ -337,10 +371,12 @@ pub fn schema_from(value: &Value) -> Outcome<Schema> {
                     .collect()
             })
             .unwrap_or_default();
+        let object = body["object"].as_str().map(str::to_owned);
         schema.tables.push(Table {
             name,
             columns,
             indexes,
+            object,
         });
     }
     Ok(schema)
@@ -467,14 +503,14 @@ fn present(table: &Table, id: &str, stored: &Map<String, Value>) -> Value {
 type StoredRow = (String, i64, Map<String, Value>);
 
 /// A table during schema parsing: name, columns, indexes and ref targets.
-type ParsedTable = (String, Vec<Column>, Vec<String>, Vec<(usize, String)>);
+type ParsedTable = (String, Vec<Column>, Vec<String>, Vec<(usize, String)>, Option<String>, bool);
 
-fn rows_of(conn: &Connection, app: &str, table: &str) -> Outcome<Vec<StoredRow>> {
+fn rows_of(conn: &Connection, place: &Place) -> Outcome<Vec<StoredRow>> {
     let mut stmt = conn.prepare(
         "SELECT id,seq,data FROM app_rows WHERE app=?1 AND tbl=?2 ORDER BY seq ASC",
     )?;
     let rows = stmt
-        .query_map(params![app, table], |r| {
+        .query_map(params![place.key, place.tbl], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -489,22 +525,22 @@ fn rows_of(conn: &Connection, app: &str, table: &str) -> Outcome<Vec<StoredRow>>
     Ok(out)
 }
 
-fn stored_row(conn: &Connection, app: &str, table: &str, id: &str) -> Outcome<Option<Map<String, Value>>> {
+fn stored_row(conn: &Connection, place: &Place, id: &str) -> Outcome<Option<Map<String, Value>>> {
     let data: Option<String> = conn
         .query_row(
             "SELECT data FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
-            params![app, table, id],
+            params![place.key, place.tbl, id],
             |r| r.get(0),
         )
         .optional()?;
     Ok(data.and_then(|text| serde_json::from_str::<Value>(&text).ok()).and_then(|v| v.as_object().cloned()))
 }
 
-fn row_exists(conn: &Connection, app: &str, table: &str, id: &str) -> Outcome<bool> {
+fn row_exists(conn: &Connection, place: &Place, id: &str) -> Outcome<bool> {
     Ok(conn
         .query_row(
             "SELECT 1 FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
-            params![app, table, id],
+            params![place.key, place.tbl, id],
             |_| Ok(()),
         )
         .optional()?
@@ -607,17 +643,19 @@ fn clean_update(table: &Table, stored: &Map<String, Value>, patch: &Value) -> Ou
 
 fn unique_problem(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
+    place: &Place,
     table: &Table,
     row_id: Option<&str>,
     data: &Map<String, Value>,
 ) -> Outcome<()> {
-    for col in table.columns.iter().filter(|c| c.unique) {
+    let shared = scope.unique_fields(place);
+    for col in table.columns.iter().filter(|c| c.unique || shared.contains(&c.name)) {
         let Some(value) = data.get(&col.name) else { continue };
         if value.is_null() {
             continue;
         }
-        for (id, _, existing) in rows_of(conn, app, &table.name)? {
+        for (id, _, existing) in rows_of(conn, place)? {
             if row_id == Some(id.as_str()) {
                 continue;
             }
@@ -634,7 +672,7 @@ fn unique_problem(
 
 fn ref_problem(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
     schema: &Schema,
     table: &Table,
     data: &Map<String, Value>,
@@ -646,8 +684,11 @@ fn ref_problem(
             continue;
         }
         let id = value.as_str().unwrap_or_default();
-        let _ = schema;
-        if !row_exists(conn, app, target, id)? {
+        let place = match schema.table(target) {
+            Some(target_table) => scope.place(target_table, false)?,
+            None => Place { key: scope.app.clone(), tbl: target.clone() },
+        };
+        if !row_exists(conn, &place, id)? {
             return Err(bad(format!(
                 "{}.{} points to a row that is not in \"{target}\".",
                 table.name, col.name
@@ -657,9 +698,11 @@ fn ref_problem(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn store_row(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
+    place: &Place,
     schema: &Schema,
     table: &Table,
     id: &str,
@@ -673,28 +716,26 @@ fn store_row(
             "table_limit",
         ));
     }
-    unique_problem(conn, app, table, Some(id), data)?;
-    ref_problem(conn, app, schema, table, data)?;
+    unique_problem(conn, scope, place, table, Some(id), data)?;
+    ref_problem(conn, scope, schema, table, data)?;
+    let app = place.key.as_str();
     let old: Option<(i64, String)> = conn
         .query_row(
             "SELECT seq,data FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
-            params![app, table.name, id],
+            params![app, place.tbl, id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
     let delta = text.len() as i64 - old.as_ref().map_or(0, |(_, d)| d.len() as i64);
     let (_, bytes) = meta(conn, app)?;
     if bytes + delta > MAX_APP_BYTES {
-        return Err(Error::limit(
-            "This app has reached its 3 MB row limit.",
-            "table_limit",
-        ));
+        return Err(full(place, "This app has reached its 3 MB row limit.", "The map store has reached its 3 MB row limit."));
     }
     match old {
         Some((seq, _)) => {
             conn.execute(
                 "UPDATE app_rows SET data=?1, updated=?2 WHERE app=?3 AND tbl=?4 AND id=?5",
-                params![text, now, app, table.name, id],
+                params![text, now, app, place.tbl, id],
             )?;
             conn.execute(
                 "INSERT INTO app_table_meta(app,seq,bytes) VALUES(?1,0,?2)
@@ -708,7 +749,7 @@ fn store_row(
             let next = seq + 1;
             conn.execute(
                 "INSERT INTO app_rows(app,tbl,id,seq,data,updated) VALUES(?1,?2,?3,?4,?5,?6)",
-                params![app, table.name, id, next, text, now],
+                params![app, place.tbl, id, next, text, now],
             )?;
             conn.execute(
                 "INSERT INTO app_table_meta(app,seq,bytes) VALUES(?1,?2,?3)
@@ -720,17 +761,23 @@ fn store_row(
     Ok(present(table, id, data))
 }
 
-pub fn table_rows(conn: &Connection, app: &str, schema: &Schema, table_name: &str) -> Outcome<Vec<Value>> {
+/// A limit error that names the app or the shared store, whichever is full.
+fn full(place: &Place, app: &'static str, store: &'static str) -> Error {
+    Error::limit(if place.shared() { store } else { app }, "table_limit")
+}
+
+pub fn table_rows(conn: &Connection, scope: &Scope, schema: &Schema, table_name: &str) -> Outcome<Vec<Value>> {
     let table = check_table(schema, table_name)?;
-    Ok(rows_of(conn, app, &table.name)?
+    let place = scope.place(table, false)?;
+    Ok(rows_of(conn, &place)?
         .into_iter()
         .map(|(id, _, data)| present(table, &id, &data))
         .collect())
 }
 
-pub fn db_get(conn: &Connection, app: &str, schema: &Schema, table_name: &str, id: &str) -> Outcome<Value> {
+pub fn db_get(conn: &Connection, scope: &Scope, schema: &Schema, table_name: &str, id: &str) -> Outcome<Value> {
     let table = check_table(schema, table_name)?;
-    match stored_row(conn, app, &table.name, id)? {
+    match stored_row(conn, &scope.place(table, false)?, id)? {
         Some(data) => Ok(present(table, id, &data)),
         None => Ok(Value::Null),
     }
@@ -775,12 +822,13 @@ fn matches_filter(value: &Value, filter: &Value) -> Outcome<bool> {
 
 pub fn db_list(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
     schema: &Schema,
     table_name: &str,
     options: &Value,
 ) -> Outcome<Vec<Value>> {
     let table = check_table(schema, table_name)?;
+    let place = scope.place(table, false)?;
     let opts = match options {
         Value::Null => Map::new(),
         Value::Object(map) => map.clone(),
@@ -793,7 +841,7 @@ pub fn db_list(
             )));
         }
     }
-    let mut rows = rows_of(conn, app, &table.name)?;
+    let mut rows = rows_of(conn, &place)?;
     if let Some(where_value) = opts.get("where").filter(|v| !v.is_null()) {
         let Some(filters) = where_value.as_object() else {
             return Err(bad("list where must be an object of column values."));
@@ -868,13 +916,15 @@ pub fn db_list(
 
 pub fn db_insert(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
     schema: &Schema,
     table_name: &str,
     values: &Value,
     now: i64,
 ) -> Outcome<Value> {
     let table = check_table(schema, table_name)?;
+    let place = scope.place(table, true)?;
+    let app = place.key.as_str();
     let data = clean_insert(table, values)?;
     let (seq, bytes) = meta(conn, app)?;
     let count: i64 = conn.query_row(
@@ -883,10 +933,7 @@ pub fn db_insert(
         |r| r.get(0),
     )?;
     if count >= MAX_ROWS {
-        return Err(Error::limit(
-            "This app has reached its 2,000 row limit.",
-            "table_limit",
-        ));
+        return Err(full(&place, "This app has reached its 2,000 row limit.", "The map store has reached its 2,000 row limit."));
     }
     let text = serde_json::to_string(&Value::Object(data.clone()))?;
     if text.len() > MAX_ROW_BYTES {
@@ -896,17 +943,14 @@ pub fn db_insert(
         ));
     }
     if bytes + text.len() as i64 > MAX_APP_BYTES {
-        return Err(Error::limit(
-            "This app has reached its 3 MB row limit.",
-            "table_limit",
-        ));
+        return Err(full(&place, "This app has reached its 3 MB row limit.", "The map store has reached its 3 MB row limit."));
     }
-    unique_problem(conn, app, table, None, &data)?;
-    ref_problem(conn, app, schema, table, &data)?;
+    unique_problem(conn, scope, &place, table, None, &data)?;
+    ref_problem(conn, scope, schema, table, &data)?;
     let id = format!("r{}", seq + 1);
     conn.execute(
         "INSERT INTO app_rows(app,tbl,id,seq,data,updated) VALUES(?1,?2,?3,?4,?5,?6)",
-        params![app, table.name, id, seq + 1, text, now],
+        params![app, place.tbl, id, seq + 1, text, now],
     )?;
     conn.execute(
         "INSERT INTO app_table_meta(app,seq,bytes) VALUES(?1,?2,?3)
@@ -918,7 +962,7 @@ pub fn db_insert(
 
 pub fn db_update(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
     schema: &Schema,
     table_name: &str,
     id: &str,
@@ -926,22 +970,25 @@ pub fn db_update(
     now: i64,
 ) -> Outcome<Value> {
     let table = check_table(schema, table_name)?;
-    let Some(existing) = stored_row(conn, app, &table.name, id)? else {
+    let place = scope.place(table, true)?;
+    let Some(existing) = stored_row(conn, &place, id)? else {
         return Err(bad(format!("No row with id \"{id}\" in \"{}\".", table.name)));
     };
     let data = clean_update(table, &existing, patch)?;
-    store_row(conn, app, schema, table, id, &data, now)
+    store_row(conn, scope, &place, schema, table, id, &data, now)
 }
 
 pub fn db_delete(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
     schema: &Schema,
     table_name: &str,
     id: &str,
 ) -> Outcome<bool> {
     let table = check_table(schema, table_name)?;
-    let Some(data) = stored_row(conn, app, &table.name, id)? else {
+    let place = scope.place(table, true)?;
+    let app = place.key.as_str();
+    let Some(data) = stored_row(conn, &place, id)? else {
         return Err(bad(format!("No row with id \"{id}\" in \"{}\".", table.name)));
     };
     for other in &schema.tables {
@@ -949,7 +996,7 @@ pub fn db_delete(
             if let ColType::Ref(target) = &col.kind
                 && target == &table.name
             {
-                for (_, _, row) in rows_of(conn, app, &other.name)? {
+                for (_, _, row) in rows_of(conn, &scope.place(other, false)?)? {
                     if row.get(&col.name).and_then(Value::as_str) == Some(id) {
                         return Err(bad(format!(
                             "This row is still used by {}.{}.",
@@ -963,7 +1010,7 @@ pub fn db_delete(
     let text = serde_json::to_string(&Value::Object(data))?;
     conn.execute(
         "DELETE FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
-        params![app, table.name, id],
+        params![app, place.tbl, id],
     )?;
     conn.execute(
         "UPDATE app_table_meta SET bytes=bytes-?1 WHERE app=?2",
@@ -974,7 +1021,7 @@ pub fn db_delete(
 
 fn apply_op(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
     schema: &Schema,
     op: &str,
     args: &Value,
@@ -988,27 +1035,27 @@ fn apply_op(
             .ok_or_else(|| bad("Invalid database request."))
     };
     match op {
-        "get" => db_get(conn, app, schema, &text_arg(0)?, &text_arg(1)?),
+        "get" => db_get(conn, scope, schema, &text_arg(0)?, &text_arg(1)?),
         "list" => {
             let table = text_arg(0)?;
             let options = args.get(1).cloned().unwrap_or_else(|| json!({}));
-            Ok(Value::Array(db_list(conn, app, schema, &table, &options)?))
+            Ok(Value::Array(db_list(conn, scope, schema, &table, &options)?))
         }
         "insert" => {
             let table = text_arg(0)?;
             let values = args.get(1).cloned().unwrap_or(Value::Null);
-            db_insert(conn, app, schema, &table, &values, now)
+            db_insert(conn, scope, schema, &table, &values, now)
         }
         "update" => {
             let table = text_arg(0)?;
             let id = text_arg(1)?;
             let values = args.get(2).cloned().unwrap_or(Value::Null);
-            db_update(conn, app, schema, &table, &id, &values, now)
+            db_update(conn, scope, schema, &table, &id, &values, now)
         }
         "delete" => {
             let table = text_arg(0)?;
             let id = text_arg(1)?;
-            Ok(Value::Bool(db_delete(conn, app, schema, &table, &id)?))
+            Ok(Value::Bool(db_delete(conn, scope, schema, &table, &id)?))
         }
         _ => Err(bad("Invalid database request.")),
     }
@@ -1158,10 +1205,11 @@ fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, messag
 
 /// Run one server function inside the caller's SQLite transaction. Every db
 /// call it makes runs on this app's rows only; an error rolls back all writes.
+/// Bound tables go to the workspace's map store; with `Scope::own` they are refused.
 #[allow(clippy::too_many_arguments)]
 pub fn call_function(
     conn: &Connection,
-    app: &str,
+    scope: &Scope,
     schema: &Schema,
     functions: &Functions,
     name: &str,
@@ -1169,6 +1217,7 @@ pub fn call_function(
     owner: bool,
     now: i64,
 ) -> Outcome<Value> {
+    let app = scope.app.as_str();
     let Some(function) = functions.get(name) else {
         return Err(bad(format!("This app has no server function \"{name}\".")));
     };
@@ -1222,7 +1271,7 @@ pub fn call_function(
         }
         let op = message["op"].as_str().unwrap_or_default().to_owned();
         let args = message.get("args").cloned().unwrap_or(Value::Null);
-        let reply = match apply_op(conn, app, schema, &op, &args, now) {
+        let reply = match apply_op(conn, scope, schema, &op, &args, now) {
             Ok(value) => json!({"ok": true, "value": value}),
             Err(error) => json!({"ok": false, "error": error.message()}),
         };
@@ -1317,7 +1366,8 @@ async fn guest_table(
     db.transact(move |conn, now| {
         let data = app_data(conn, &token, now)?;
         rate(conn, &data.id, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
-        let rows = table_rows(conn, &data.id, &data.schema, &table)?;
+        let scope = crate::store::scope(conn, &data.id)?;
+        let rows = table_rows(conn, &scope, &data.schema, &table)?;
         Ok(Json(json!({"rows": rows})))
     })
     .await
@@ -1337,7 +1387,8 @@ async fn guest_fn(
     }
     db.transact(move |conn, now| {
         let data = app_data(conn, &token, now)?;
-        let output = call_function(conn, &data.id, &data.schema, &data.functions, &name, &input, false, now)?;
+        let scope = crate::store::scope(conn, &data.id)?;
+        let output = call_function(conn, &scope, &data.schema, &data.functions, &name, &input, false, now)?;
         Ok(Json(json!({"output": output})))
     })
     .await
@@ -1364,7 +1415,8 @@ async fn owner_table(
         let row = owned_app(conn, &id, user, now)?.ok_or_else(Error::gone)?;
         let (schema, _) = load_app(&row.1)?;
         rate(conn, &row.0, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
-        let rows = table_rows(conn, &row.0, &schema, &table)?;
+        let scope = crate::store::scope(conn, &row.0)?;
+        let rows = table_rows(conn, &scope, &schema, &table)?;
         Ok(Json(json!({"rows": rows})))
     })
     .await
@@ -1395,7 +1447,8 @@ async fn owner_fn(
     db.transact(move |conn, now| {
         let row = owned_app(conn, &id, user, now)?.ok_or_else(Error::gone)?;
         let (schema, functions) = load_app(&row.1)?;
-        let output = call_function(conn, &row.0, &schema, &functions, &name, &input, true, now)?;
+        let scope = crate::store::scope(conn, &row.0)?;
+        let output = call_function(conn, &scope, &schema, &functions, &name, &input, true, now)?;
         Ok(Json(json!({"output": output})))
     })
     .await
@@ -1484,7 +1537,7 @@ mod tests {
         let now = 1_000;
         let widget = db_insert(
             &conn,
-            "app-a",
+            &Scope::own("app-a"),
             &schema,
             "products",
             &json!({"name": "Widget", "sku": "W1", "stock": 5}),
@@ -1494,7 +1547,7 @@ mod tests {
         let id = widget["id"].as_str().unwrap().to_owned();
         let order = call_function(
             &conn,
-            "app-a",
+            &Scope::own("app-a"),
             &schema,
             &functions,
             "place_order",
@@ -1504,10 +1557,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(order["qty"], 3);
-        assert_eq!(db_get(&conn, "app-a", &schema, "products", &id).unwrap()["stock"], 2);
+        assert_eq!(db_get(&conn, &Scope::own("app-a"), &schema, "products", &id).unwrap()["stock"], 2);
         let err = call_function(
             &conn,
-            "app-a",
+            &Scope::own("app-a"),
             &schema,
             &functions,
             "place_order",
@@ -1517,10 +1570,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.message().contains("Not enough stock"), "{}", err.message());
-        assert_eq!(db_get(&conn, "app-a", &schema, "products", &id).unwrap()["stock"], 2);
-        assert_eq!(table_rows(&conn, "app-a", &schema, "orders").unwrap().len(), 1);
-        assert!(call_function(&conn, "app-a", &schema, &functions, "missing", &json!({}), false, now).is_err());
-        assert!(call_function(&conn, "app-a", &schema, &functions, "place_order", &json!([1]), false, now).is_err());
+        assert_eq!(db_get(&conn, &Scope::own("app-a"), &schema, "products", &id).unwrap()["stock"], 2);
+        assert_eq!(table_rows(&conn, &Scope::own("app-a"), &schema, "orders").unwrap().len(), 1);
+        assert!(call_function(&conn, &Scope::own("app-a"), &schema, &functions, "missing", &json!({}), false, now).is_err());
+        assert!(call_function(&conn, &Scope::own("app-a"), &schema, &functions, "place_order", &json!([1]), false, now).is_err());
     }
 
     #[test]
@@ -1535,7 +1588,7 @@ mod tests {
         }));
         let widget = db_insert(
             &conn,
-            "app-a",
+            &Scope::own("app-a"),
             &schema,
             "products",
             &json!({"name": "Widget", "stock": 1}),
@@ -1545,7 +1598,7 @@ mod tests {
         let id = widget["id"].as_str().unwrap().to_owned();
         let refused = call_function(
             &conn,
-            "app-a",
+            &Scope::own("app-a"),
             &schema,
             &functions,
             "restock",
@@ -1555,10 +1608,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(refused.message().contains("owner"), "{}", refused.message());
-        assert_eq!(db_get(&conn, "app-a", &schema, "products", &id).unwrap()["stock"], 1);
+        assert_eq!(db_get(&conn, &Scope::own("app-a"), &schema, "products", &id).unwrap()["stock"], 1);
         let done = call_function(
             &conn,
-            "app-a",
+            &Scope::own("app-a"),
             &schema,
             &functions,
             "restock",
@@ -1592,18 +1645,18 @@ mod tests {
             params![MAX_ROWS, MAX_ROWS * 12],
         )
         .unwrap();
-        let err = call_function(&conn, "app-a", &schema, &functions, "add", &json!({"text": "y"}), false, 1_000)
+        let err = call_function(&conn, &Scope::own("app-a"), &schema, &functions, "add", &json!({"text": "y"}), false, 1_000)
             .unwrap_err();
         assert!(err.message().contains("2,000 row limit"), "{}", err.message());
         // Another app is unaffected.
-        assert!(db_insert(&conn, "app-b", &schema, "notes", &json!({"text": "y"}), 1_000).is_ok());
+        assert!(db_insert(&conn, &Scope::own("app-b"), &schema, "notes", &json!({"text": "y"}), 1_000).is_ok());
         // Byte cap: a small app near 3 MB refuses one more row.
         conn.execute(
             "UPDATE app_table_meta SET bytes=?1 WHERE app='app-b'",
             [MAX_APP_BYTES - 1],
         )
         .unwrap();
-        let err = db_insert(&conn, "app-b", &schema, "notes", &json!({"text": "more"}), 1_000).unwrap_err();
+        let err = db_insert(&conn, &Scope::own("app-b"), &schema, "notes", &json!({"text": "more"}), 1_000).unwrap_err();
         assert!(err.message().contains("3 MB row limit"), "{}", err.message());
     }
 
@@ -1616,7 +1669,7 @@ mod tests {
         }));
         let a = db_insert(
             &conn,
-            "app-a",
+            &Scope::own("app-a"),
             &schema,
             "products",
             &json!({"name": "Alpha", "sku": "A1", "stock": 1}),
@@ -1625,24 +1678,24 @@ mod tests {
         .unwrap();
         db_insert(
             &conn,
-            "app-b",
+            &Scope::own("app-b"),
             &schema,
             "products",
             &json!({"name": "Beta", "sku": "B1", "stock": 2}),
             1_000,
         )
         .unwrap();
-        let listed = call_function(&conn, "app-a", &schema, &functions, "list_products", &json!({}), false, 1_000)
+        let listed = call_function(&conn, &Scope::own("app-a"), &schema, &functions, "list_products", &json!({}), false, 1_000)
             .unwrap();
         assert_eq!(listed.as_array().unwrap().len(), 1);
         assert_eq!(listed[0]["name"], "Alpha");
         // Unique column, ref to a row in another app, and delete while referenced are refused.
-        assert!(db_insert(&conn, "app-a", &schema, "products", &json!({"name": "Dup", "sku": "A1", "stock": 1}), 1_000).is_err());
-        assert!(db_insert(&conn, "app-a", &schema, "orders", &json!({"product": "r999", "qty": 1}), 1_000).is_err());
+        assert!(db_insert(&conn, &Scope::own("app-a"), &schema, "products", &json!({"name": "Dup", "sku": "A1", "stock": 1}), 1_000).is_err());
+        assert!(db_insert(&conn, &Scope::own("app-a"), &schema, "orders", &json!({"product": "r999", "qty": 1}), 1_000).is_err());
         let id = a["id"].as_str().unwrap();
-        let order = db_insert(&conn, "app-a", &schema, "orders", &json!({"product": id, "qty": 1}), 1_000).unwrap();
+        let order = db_insert(&conn, &Scope::own("app-a"), &schema, "orders", &json!({"product": id, "qty": 1}), 1_000).unwrap();
         assert_eq!(order["product"], id);
-        let err = db_delete(&conn, "app-a", &schema, "products", id).unwrap_err();
+        let err = db_delete(&conn, &Scope::own("app-a"), &schema, "products", id).unwrap_err();
         assert!(err.message().contains("still used"), "{}", err.message());
     }
 
@@ -1656,7 +1709,7 @@ mod tests {
                 "stock": {"type": "number"}
             }}
         }));
-        let row = db_insert(&conn, "app-a", &first, "items", &json!({"name": "Bolt", "note": "aisle 3", "stock": 4}), 1_000)
+        let row = db_insert(&conn, &Scope::own("app-a"), &first, "items", &json!({"name": "Bolt", "note": "aisle 3", "stock": 4}), 1_000)
             .unwrap();
         let id = row["id"].as_str().unwrap().to_owned();
         // Drop note, add active and a required field; old rows stay and read as null.
@@ -1667,13 +1720,13 @@ mod tests {
                 "active": {"type": "yesno"}
             }}
         }));
-        let rows = table_rows(&conn, "app-a", &second, "items").unwrap();
+        let rows = table_rows(&conn, &Scope::own("app-a"), &second, "items").unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].get("note").is_none());
         assert_eq!(rows[0]["active"], Value::Null);
         assert_eq!(rows[0]["stock"], 4);
         // An update under the new schema keeps the hidden note value.
-        db_update(&conn, "app-a", &second, "items", &id, &json!({"active": true}), 2_000).unwrap();
+        db_update(&conn, &Scope::own("app-a"), &second, "items", &id, &json!({"active": true}), 2_000).unwrap();
         // Bringing note back shows the old value, never lost.
         let third = schema(json!({
             "items": {"columns": {
@@ -1683,7 +1736,7 @@ mod tests {
                 "active": {"type": "yesno"}
             }}
         }));
-        let back = db_get(&conn, "app-a", &third, "items", &id).unwrap();
+        let back = db_get(&conn, &Scope::own("app-a"), &third, "items", &id).unwrap();
         assert_eq!(back["note"], "aisle 3");
         assert_eq!(back["active"], true);
     }
