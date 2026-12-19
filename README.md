@@ -1,12 +1,47 @@
 # Untl
 
-Connect your business data once. Untl turns it into one **Business map**: the sources you connected, the business objects in them (such as Customer, Order, Invoice and Ticket), how those objects link, and which apps use them. On that map you build short-lived apps with AI (Nexus Auto). Connected lists are shared by every app; each app keeps its own tables. When an app closes, its results can come back as a list, and confirmed actions write back to the source. Each app retires on a date you set. The lists stay. Apps retire.
+**The no-code app layer that already sits on your company's data.** Connect your sources once. Untl turns them into one **Business map**: the business objects in them (Customer, Order, Ticket, Submission), how they link, and which apps use them. The map suggests apps from what it finds. You open a proven starter, change it in plain words with Nexus Auto, and ship it where its users are: embedded in your product in your own theme, on your own subdomain with email sign-in, or handed to your agents. We host and sandbox each app, or you self-host. Apps retire on a date you set or keep running. The data stays on the map for the next app.
 
-You ship each app where its users are: embedded in your own product with one script tag, on your own subdomain with email sign-in for your end users, or handed to your agents. Untl runs as a hosted service, in your own AWS account, or self-hosted on one image.
-
-[Live demo](https://demo.untl.fyi/) | [Studio](https://app.untl.fyi/) | [Product site](https://untl.fyi/) | [Developer docs](site/content/docs) (built into the `/docs/` pages of the [site](site/)) | [API reference](site/content/docs/api-reference.md) | [Guides](docs/guides.md) | [Nexus details](docs/nexus.md) | [Evaluation](docs/eval/README.md) | [Security and limits](docs/security.md) | [Run locally](docs/run-locally.md) | [Self-host](docs/self-host.md) | [Agents](docs/agents.md) | [Disclosure](docs/disclosure.md)
+[Live demo](https://demo.untl.fyi/) | [Studio](https://app.untl.fyi/) | [Product site](https://untl.fyi/) | [Pricing](https://untl.fyi/pricing) | [Unit economics](docs/unit-economics.md) | [Resilience](docs/resilience.md) | [Developer docs](site/content/docs) | [API reference](site/content/docs/api-reference.md) | [Guides](docs/guides.md) | [Nexus details](docs/nexus.md) | [Evaluation](docs/eval/README.md) | [Security and limits](docs/security.md) | [Run locally](docs/run-locally.md) | [Self-host](docs/self-host.md) | [Agents](docs/agents.md) | [Disclosure](docs/disclosure.md)
 
 ![Untl Studio showing a generated app and its Nexus receipt](docs/studio.png)
+
+## Who it is for
+
+**B2B SaaS teams of 20 to 500 people whose product, sales engineering, partnerships, devrel and ops teams need apps on company data faster than the engineering queue can ship them.** The engineers are busy on the core product. These teams have the data and the need, and today they wait weeks, buy one more tool that copies the data somewhere else, or edit production rows by hand.
+
+| Use case | Who | The pain today | What Untl does | The result |
+| --- | --- | --- | --- | --- |
+| **Event and partner portals** | Devrel or partnerships at a dev-tools company running a hackathon | A submissions form, a judging sheet and a leaderboard take an engineer 3 to 5 days, or a third-party tool that keeps the entries | The **Hackathon portal** starter: teams submit, judges score 1 to 10, the leaderboard ranks live. Embed it in your event site in your own theme, retire it the day after the event | Live in an hour. Entries and scores stay on the map for your CRM and the next event |
+| **Sales POC on the prospect's data** | A sales engineer before a call | A custom demo on the prospect's data takes 2 to 5 days of engineering, or the call runs on generic sample data | Connect the prospect's data (a read-only Postgres user, a Sheet or a CSV export). The map suggests a **Sales POC** shaped on their object: a records table, a chart and call notes, with one click to copy the rows of the attached list. Put it on a subdomain with sign-in for their team | A working app on their own data for the call, with no change to your core product. It retires when the pilot ends |
+| **Internal admin console** | Ops or support changing customer records | Rows edited by hand in a database console: no confirm step, no record of who changed what or why | The **Admin console** starter, shaped on the object you pick: every change shows before and after, needs a reason, and goes in an audit log | Safe edits in minutes instead of a ticket to engineering, with a trail you can show an auditor |
+| **Embedded dashboards and mini apps** | Product teams with a customer asking for something the roadmap does not have yet | "Next quarter" loses the deal, or an engineer builds a one-off that stays forever | Build the mini app on the map, embed it in your product with one script tag, in your theme | The customer gets it this week. You learn if it belongs in the roadmap before you build it properly |
+
+The three starters are real apps with typed tables and server functions. Opening one makes no model call. The map suggests them by fixed rules on your objects and fields (see [Suggested apps](#suggested-apps)).
+
+## How it works
+
+1. **Connect once.** Postgres, HTTP APIs, Jira, GitHub, Google Sheets, Snowflake, Databricks Genie and CSV. Slack and call recordings are **Coming**.
+2. **The map is the ontology.** Each object, its fields, its links and every app that reads or writes it, with per-app access the owner sets.
+3. **The map suggests apps.** "Suggested from your map" reads your objects and fields and offers the starter that fits, shaped on that object.
+4. **The harness changes a proven template, it does not start from nothing.** Nexus Auto edits the starter in plain words, a first-seconds check catches a broken app and fixes it, and every model call has a receipt.
+5. **Ship it where the users are.** Embed (one script tag, your theme), your own subdomain with email one-time-code sign-in, or hand it to agents over MCP.
+6. **We host it, or you do.** Hosted apps run in an isolated guest runtime that scales with traffic and stops when idle; builds run in a microVM sandbox with no network. Self-host the same image on your own cloud.
+7. **Retire or keep.** An app can close on a date (events, proofs, pilots) or keep running. Its results come back to the map as a list.
+
+**Pricing.** See [untl.fyi/pricing](https://untl.fyi/pricing) and the cost per app in [docs/unit-economics.md](docs/unit-economics.md). **Resilience:** what happens when a model or provider fails is in [docs/resilience.md](docs/resilience.md).
+
+## Suggested apps
+
+The Business map shows a "Suggested from your map" strip. The rules are fixed and run in the browser (`web/src/suggest.ts`); the same map always gives the same suggestions, and no model is called.
+
+| Rule | Suggests | Shaped on |
+| --- | --- | --- |
+| A people-like object (name such as Customers, Members, Teams, or an `email` field) and an event-like object (Submissions, Projects, Events, Registrations) | Hackathon portal | Its own submissions and scores tables |
+| An object with a number field (typed, or named like `amount`, `total`, `price`) and a date or a `status`/`stage` field | Sales POC | That object's fields, up to 8, as the records columns. With the list attached in Studio, one click copies its rows (up to 200) |
+| An object with a `status`, `stage`, `state` or `priority` field, else the object with the most records | Admin console | That object's fields, up to 8 |
+
+One click on **Open draft** calls `POST /api/templates/starter` and opens the draft in Studio. Nothing is published until the owner publishes it.
 
 ## For judges: 2-minute tour
 
@@ -32,11 +67,11 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 
 ## Business case
 
-**Who buys.** A startup or small business team that needs small internal or customer-facing apps on its own data: a support desk for a surge, an order review, an invoice chase, a sign-up or a poll. Often the team also wants to show the app to its own customers inside its product.
+**Who buys.** A B2B SaaS company of 20 to 500 people. The budget owner is the head of product, sales engineering, partnerships or ops: the teams that need apps on company data and wait on the engineering queue. See [Who it is for](#who-it-is-for) for the four lead use cases.
 
 **What it replaces.** Today such an app costs an engineer a week or two, or one more SaaS tool that copies the data into another place and stays after the job is done. With Untl the data is connected once as lists that every app shares, and each app closes on its own date; its results can come back as a list.
 
-**Pricing.** There are no published prices yet. A self-hosted operator needs a signed commercial license (see [licensing](licensing/README.md)). The hosted plan code runs only in Stripe test mode and is off on the hosted site, so we do not quote it as a price.
+**Pricing.** See [untl.fyi/pricing](https://untl.fyi/pricing) and [docs/unit-economics.md](docs/unit-economics.md). A self-hosted operator needs a signed commercial license (see [licensing](licensing/README.md)).
 
 **Measured benefit.** Every number here comes from a file in this repository.
 
@@ -61,7 +96,7 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 | 20 small apps a month | $40,000 to $80,000 | about $500 plus $0.14 of model calls |
 | When the job ends | the app stays and someone maintains it | the app closes on its date; its results come back as a list |
 
-**Who starts first, and how a pilot starts today.** The first customer we target is a 10 to 200 person B2B company whose ops or support team asks engineering for small apps every week. A pilot needs no call: sign up at [app.untl.fyi](https://app.untl.fyi/), connect one list (a CSV is enough), build one app and share its link. For data that must stay in-house, run the self-hosted image with the evaluation license. We are not charging yet; pricing will follow the first pilots.
+**Who starts first, and how a pilot starts today.** The first customer we target is a 20 to 500 person B2B SaaS company with a hackathon, a sales pilot or an ops team editing rows by hand this month. A pilot needs no call: sign up at [app.untl.fyi](https://app.untl.fyi/), connect one list (a CSV is enough), build one app and share its link. For data that must stay in-house, run the self-hosted image with the evaluation license. We are not charging yet; pricing will follow the first pilots.
 
 ## What Nexus does in each step
 
@@ -92,8 +127,9 @@ Nexus Auto picks the model. Every receipt shows the source, the model Nexus chos
 
 ```mermaid
 flowchart LR
-  S[Sources: Postgres, HTTP API, Jira, GitHub, Sheets, CSV] --> M[Business map]
-  M --> A[Short-lived apps built with Nexus Auto]
+  S[Sources: Postgres, HTTP API, Jira, GitHub, Sheets, Snowflake, Databricks Genie, CSV] --> M[Business map]
+  M -->|suggests| T[Starters: Hackathon portal, Sales POC, Admin console]
+  T --> A[Apps changed with Nexus Auto]
   A -->|results and confirmed writes| M
   A --> E[Embed in your product]
   A --> D[Your own subdomain with email sign-in]
