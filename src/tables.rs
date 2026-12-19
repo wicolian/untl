@@ -1493,6 +1493,9 @@ fn app_data(conn: &Connection, key: &str, now: i64) -> Outcome<AppData> {
         )
         .optional()?
         .ok_or_else(Error::gone)?;
+    if crate::apps::sign_in_required(&row.1) {
+        return Err(Error::gone());
+    }
     let (schema, functions) = load_app(&row.1)?;
     Ok(AppData {
         id: row.0,

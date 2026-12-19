@@ -172,10 +172,14 @@ every row.
 
 ## New apps bind, they do not copy
 
-- A Sales POC or Admin console starter opened on a map object that is stored on the
-  map binds its records table to that object (`"object": "<name>"`) with the object's
-  own field names. The draft reads the map's rows and its writes land there. A picked
-  table that is not a stored object still shapes a copy, as before.
+- A Sales POC, Admin console or POC starter opened on a map object that is stored on
+  the map binds its records table to that object (`"object": "<name>"`) with the
+  object's own field names. The draft reads the map's rows and its writes land there.
+  The picked name is matched case-insensitively and by display name: "Deal" finds
+  the stored key `deal`, and "Product usage" finds `product_usage`. When the map has
+  no stored object under that name but a connected list does, the object is seeded
+  from the list's fields and rows once, so the starter binds to it and shows its
+  rows. A picked table with no stored object and no list still shapes a copy.
 - The builder gets the workspace's map objects (names and fields, never rows) and is
   told to bind a table that holds the same thing instead of declaring a copy.
 - Deleting an app never deletes the object's rows.

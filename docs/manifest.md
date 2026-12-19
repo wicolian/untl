@@ -224,3 +224,11 @@ row rule and end condition.
 - `roles.signIn` and `rowRule` are saved with the app manifest and returned by
   export. Sign-in is connected through the app's own domain, and the row rule
   is part of the app's contract.
+- The row rule is applied as the app's own rule at import: `all` is Everyone,
+  `match` is each person by their email on the named field, and `assigned`
+  stays in the manifest for a cloud access plan. `GET /api/apps/{id}/rows` and
+  View-as show it from the first call.
+- An import that chose sign-in stays private: its share token is kept for the
+  owner in Studio, but an anonymous guest opening `/a/<token>`,
+  `/api/share/<token>...` or the live records route gets 410 until the owner
+  publishes it with sign-in (an own domain with a sign-in plan).

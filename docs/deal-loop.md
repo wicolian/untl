@@ -100,6 +100,12 @@ Contacts for the share sheet: `GET /api/crm/deals/{id}/contacts` gives `{ "deal"
 Use them to fill the site sign-in email list, so the right people at the prospect can open the POC.
 
 Set the end condition: `POST /api/apps/{id}/until` with `{ "deal": "hubspot:123" }`, or `{ "deal": null }` to clear it.
+The Access sheet saves every end kind through `POST /api/apps/{id}/end` with
+`{ "kind": "date", "at": <ms> }`, `{ "kind": "deal", "deal": "hubspot:123" }` (the
+deal id is optional: without one the kind is kept for the owner to pick a deal),
+`{ "kind": "goal", "label": "..." }` or `{ "kind": "manual" }`. The date stays the
+latest end; goal and manual keep the app open until the owner closes it. The app
+read includes the last saved kind as `end`.
 Reply: `{ "deal": {...}, "until": "Closed Won or Closed Lost" }`. A deal that is already closed is refused (400). A
 closed app is refused (409). The app keeps its own end time too; whichever comes first closes it.
 
@@ -109,7 +115,18 @@ Status: `GET /api/apps/{id}/deal`
 { "deal": { "id": "hubspot:123", "provider": "hubspot", "name": "Northwind renewal", "stage": "closedwon", "checkedAt": 1766190000000, "outcome": "won", "endedAt": 1766190000000 } }
 ```
 
-`outcome` is `won`, `lost` or `null` while open. When the stage turns Closed Won or Closed Lost, Untl closes the app on the
+`outcome` is `won`, `lost` or `null` while open.
+
+Outcome summary: `GET /api/apps/{id}/outcome` returns `{ id, title, createdAt,
+deadline, closedAt, tables: [{ name, rows, count }], tablesKept, records, deal }`
+for a closed app. Local apps read `app_rows` directly (own tables and bound map
+objects); hosted apps ask the runtime for each table. `records` is the total rows
+saved.
+
+Close page next moves: `POST /api/apps/{id}/template` saves the app as a private
+template (its own title and a default description when the body is empty), and
+`POST /api/apps/{id}/promote` returns the same spec bundle as
+`GET /api/apps/{id}/spec`. When the stage turns Closed Won or Closed Lost, Untl closes the app on the
 same path as a manual close and keeps a result row. Other stages never close it.
 
 When the check runs:

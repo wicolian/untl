@@ -7,7 +7,6 @@ use crate::{
     api::{Error, Outcome, owner},
     appfile,
     db::Database,
-    model::now,
     projects,
 };
 use axum::{
@@ -112,21 +111,32 @@ async fn open(
     h: HeaderMap,
     Json(input): Json<Open>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |c, _| {
+    db.transact(move |c, now| {
         let user = owner(c, &h)?;
         // A picked object that lives on the map: the records table binds to it,
-        // so the draft reads and writes the map's rows instead of a copy.
+        // so the draft reads and writes the map's rows instead of a copy. A
+        // display name such as "Deal" or "Product usage" resolves to the stored
+        // key, and a connected list of that name is seeded into the store once.
         let stored = match &input.object {
-            Some(p) => crate::store::bindable(c, user)?
-                .into_iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(p.name.trim())),
+            Some(p) => crate::store::resolve_object(c, user, &p.name, now)?,
             None => None,
         };
+        let label = input
+            .object
+            .as_ref()
+            .map(|p| p.name.trim().to_owned())
+            .filter(|n| !n.is_empty());
         let (title, file) = match &stored {
-            Some((name, columns)) => build_bound(&input.id, name, columns, input.prospect.as_deref())?,
+            Some((name, columns)) => build_bound(
+                &input.id,
+                name,
+                label.as_deref().unwrap_or(name),
+                columns,
+                input.prospect.as_deref(),
+            )?,
             None => build_for(&input.id, input.object.as_ref(), input.prospect.as_deref())?,
         };
-        let (project, _) = projects::new_project(c, user, &title, &file, "Opened from a starter", AUTHOR, now())?;
+        let (project, _) = projects::new_project(c, user, &title, &file, "Opened from a starter", AUTHOR, now)?;
         let bound = stored.map(|(name, _)| name);
         Ok(Json(json!({"project": project, "title": title, "object": bound})))
     })
@@ -167,9 +177,9 @@ fn build_for(id: &str, object: Option<&Picked>, prospect: Option<&str>) -> Outco
 
 /// A starter whose records table binds to a stored map object: the object's
 /// own field names, so the app adds no copy and no renamed field.
-fn build_bound(id: &str, name: &str, columns: &Map<String, Value>, prospect: Option<&str>) -> Outcome<(String, String)> {
+fn build_bound(id: &str, name: &str, label: &str, columns: &Map<String, Value>, prospect: Option<&str>) -> Outcome<(String, String)> {
     let picked = Picked {
-        name: name.to_owned(),
+        name: label.to_owned(),
         fields: columns
             .iter()
             // A ref or other kind has no starter form field; leave it on the object.
@@ -188,7 +198,7 @@ fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: O
     let (title, file) = match id {
         "poc-dashboard" => {
             let title = named("POC: custom dashboard");
-            let file = poc::dashboard(&title, object, prospect);
+            let file = poc::dashboard(&title, object, bind, prospect);
             (title, file)
         }
         "poc-approval" => {
@@ -198,7 +208,7 @@ fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: O
         }
         "poc-integration" => {
             let title = named("POC: integration preview");
-            let file = poc::integration(&title, object, prospect);
+            let file = poc::integration(&title, object, bind, prospect);
             (title, file)
         }
         "hackathon" => ("Hackathon portal".to_owned(), hackathon()),

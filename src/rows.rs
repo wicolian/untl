@@ -313,6 +313,30 @@ fn rule_from_stored(text: &str) -> Option<Rule> {
     }
 }
 
+/// Save or clear an app's row rule. Import uses it too, so a rule chosen at
+/// review applies from the first call.
+pub fn store_rule(
+    conn: &Connection,
+    owner: i64,
+    app: &str,
+    rule: Option<&Rule>,
+    now: i64,
+) -> Outcome<()> {
+    match rule {
+        Some(r) => {
+            conn.execute(
+                "INSERT INTO row_rules(app,owner,rule,updated) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(app) DO UPDATE SET rule=?3, updated=?4",
+                params![app, owner, rule_json(r).to_string(), now],
+            )?;
+        }
+        None => {
+            conn.execute("DELETE FROM row_rules WHERE app=?1", [app])?;
+        }
+    }
+    Ok(())
+}
+
 /// The rule as one sentence for the Studio and the Business map.
 pub fn sentence(rule: Option<&Rule>, link: bool) -> String {
     match rule {
@@ -779,18 +803,7 @@ async fn set(
                 ));
             }
             let user = owner(conn, &h)?;
-            match &parsed {
-                Some(r) => {
-                    conn.execute(
-                        "INSERT INTO row_rules(app,owner,rule,updated) VALUES(?1,?2,?3,?4)
-                         ON CONFLICT(app) DO UPDATE SET rule=?3, updated=?4",
-                        params![app.id, user, rule_json(r).to_string(), now],
-                    )?;
-                }
-                None => {
-                    conn.execute("DELETE FROM row_rules WHERE app=?1", [&app.id])?;
-                }
-            }
+            store_rule(conn, user, &app.id, parsed.as_ref(), now)?;
             let mut out = summary(conn, &app.id)?;
             out["check"] = publish_check(conn, &app.id, &app.schema)?;
             let pushed = hosted_rule(conn, &app.id)?;

@@ -38,21 +38,45 @@ pub fn label(name: &str) -> String {
 
 const DASHBOARD_DEFAULT: (&str, &[(&str, &str)]) = (
     "Product usage",
-    &[("account", "text"), ("feature", "text"), ("events", "number"), ("active_users", "number"), ("day", "date")],
+    &[
+        ("account", "text"),
+        ("account_domain", "text"),
+        ("feature", "text"),
+        ("events", "number"),
+        ("active_users", "number"),
+        ("day", "date"),
+    ],
 );
 const INTEGRATION_DEFAULT: (&str, &[(&str, &str)]) = (
     "Prospect records",
     &[("name", "text"), ("email", "text"), ("plan", "text"), ("external_id", "text")],
 );
 
-/// A map object name the tables check accepts, so the data table can read the
-/// object's rows from the map store instead of keeping a copy.
-fn object_name(picked: Option<&Picked>) -> Option<String> {
-    let name = picked?.name.trim();
-    let ok = name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && name.len() <= crate::tables::MAX_NAME
-        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    ok.then(|| name.to_owned())
+/// The email domain a sample row carries: the prospect's own domain when one
+/// was typed (an email or a domain), else the prospect's name plus .example.
+fn sample_domain(prospect: &str) -> String {
+    let lower = prospect.trim().to_ascii_lowercase();
+    if let Some((_, domain)) = lower.split_once('@')
+        && domain.contains('.')
+    {
+        return domain.to_owned();
+    }
+    let words: String = lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .collect();
+    if words.contains('.') && !words.starts_with('.') && !words.ends_with('.') {
+        return words;
+    }
+    let slug: String = lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if slug.is_empty() {
+        "northwind.example".to_owned()
+    } else {
+        format!("{slug}.example")
+    }
 }
 
 /// The prospect's name as the page and the server function see it.
@@ -97,9 +121,9 @@ fn records_table(cols: &Cols, object: Option<&str>) -> Value {
     Value::Object(table)
 }
 
-pub fn dashboard(title: &str, picked: Option<&Picked>, prospect: Option<&str>) -> String {
+pub fn dashboard(title: &str, picked: Option<&Picked>, bind: Option<&str>, prospect: Option<&str>) -> String {
     let (label, cols) = columns(picked, DASHBOARD_DEFAULT);
-    let object = object_name(picked);
+    let object = bind.map(str::to_owned);
     let prospect = prospect_name(prospect);
     let key = prospect_column(&cols);
     let mut tables = Map::new();
@@ -116,13 +140,14 @@ pub fn dashboard(title: &str, picked: Option<&Picked>, prospect: Option<&str>) -
     if cols.sample && object.is_none() {
         // The sample rows belong to the prospect, so the filtered page shows them.
         let main = if prospect.is_empty() { "Northwind".to_owned() } else { prospect.clone() };
+        let main_domain = sample_domain(&main);
         functions["load_sample"] = json!({"ownerOnly": true, "code": format!("function (input, db) {{
   if (db.list('records', {{limit: 1}}).length) throw new Error('Sample rows are already loaded.');
   const main = {m};
-  const rows = [[main, 'Reports', 420, 38, '2027-01-04'], [main, 'Alerts', 160, 21, '2027-01-04'], [main, 'Exports', 95, 12, '2027-01-05'], [main, 'Reports', 510, 41, '2027-01-06'], ['Brightline', 'Reports', 300, 25, '2027-01-04'], ['Brightline', 'Alerts', 80, 9, '2027-01-05']];
-  rows.forEach(([account, feature, events, active_users, day]) => db.insert('records', {{account, feature, events, active_users, day}}));
+  const rows = [[main, {d}, 'Reports', 420, 38, '2027-01-04'], [main, {d}, 'Alerts', 160, 21, '2027-01-04'], [main, {d}, 'Exports', 95, 12, '2027-01-05'], [main, {d}, 'Reports', 510, 41, '2027-01-06'], ['Brightline', 'brightline.example', 'Reports', 300, 25, '2027-01-04'], ['Brightline', 'brightline.example', 'Alerts', 80, 9, '2027-01-05']];
+  rows.forEach(([account, account_domain, feature, events, active_users, day]) => db.insert('records', {{account, account_domain, feature, events, active_users, day}}));
   return {{loaded: true}};
-}}", m = js(&main))});
+}}", m = js(&main), d = js(&main_domain))});
     }
     let intro = if prospect.is_empty() {
         format!("{label}: key numbers, one chart and the rows behind them.")
@@ -132,7 +157,16 @@ pub fn dashboard(title: &str, picked: Option<&Picked>, prospect: Option<&str>) -
     file(
         title,
         &intro,
-        json!({"cols": cols.config(), "label": label, "sample": cols.sample && object.is_none(), "prospect": prospect, "key": key}),
+        json!({
+            "cols": cols.config(),
+            "label": label,
+            "sample": cols.sample && object.is_none(),
+            "prospect": prospect,
+            "key": key,
+            // The starter's default row rule: each person sees rows for their
+            // email domain, and the sample rows carry account_domain to match.
+            "defaultRule": {"kind": "match", "field": "account_domain", "by": "domain"},
+        }),
         DASHBOARD_JS,
         Value::Object(tables),
         with_manager(functions),
@@ -202,9 +236,9 @@ pub fn approval(title: &str, prospect: Option<&str>) -> String {
     file(title, &intro, json!({"prospect": prospect}), APPROVAL_JS, tables, with_manager(functions))
 }
 
-pub fn integration(title: &str, picked: Option<&Picked>, prospect: Option<&str>) -> String {
+pub fn integration(title: &str, picked: Option<&Picked>, bind: Option<&str>, prospect: Option<&str>) -> String {
     let (label, cols) = columns(picked, INTEGRATION_DEFAULT);
-    let object = object_name(picked);
+    let object = bind.map(str::to_owned);
     let prospect = prospect_name(prospect);
     let mut tables = Map::new();
     tables.insert("records".into(), records_table(&cols, object.as_deref()));

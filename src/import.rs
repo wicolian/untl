@@ -305,6 +305,7 @@ async fn create_from_manifest(db: &Database, h: &HeaderMap, value: Value) -> Out
         assistant: None,
         embed: None,
         project: None,
+        require_sign_in: true,
     };
     let mut app = apps::publish(db, user, launch).await?;
     let app_id = app["id"]
@@ -312,13 +313,37 @@ async fn create_from_manifest(db: &Database, h: &HeaderMap, value: Value) -> Out
         .ok_or_else(Error::internal)?
         .to_owned();
     let saved = manifest.clone();
+    let rule = row_rule_of(&manifest.row_rule);
     let id = app_id.clone();
-    db.transact(move |conn, now| manifest::save(conn, user, &id, &saved, now))
-        .await?;
+    db.transact(move |conn, now| {
+        manifest::save(conn, user, &id, &saved, now)?;
+        if let Some(rule) = &rule {
+            crate::rows::store_rule(conn, user, &id, Some(rule), now)?;
+        }
+        Ok(())
+    })
+    .await?;
     app["manifest"] = manifest::value(&manifest);
     app["warnings"] = json!(warnings);
     app["rewrites"] = json!(rewrites);
     Ok(Json(app))
+}
+
+/// The review's row rule as the app's own rule. `match` ties each row to the
+/// signed-in person's email. `assigned` needs a cloud access plan, which import
+/// does not make on a local server, so the manifest keeps it only.
+fn row_rule_of(value: &Value) -> Option<crate::rows::Rule> {
+    use crate::rows::{By, Contacts, Rule};
+    match value["mode"].as_str()? {
+        "all" => Some(Rule::Everyone),
+        "match" => Some(Rule::Match {
+            field: value["field"].as_str()?.to_owned(),
+            by: By::Email,
+            contacts: Contacts::default(),
+            assign: std::collections::BTreeMap::new(),
+        }),
+        _ => None,
+    }
 }
 
 fn build_tables(manifest: &Manifest, objects: &[Value]) -> Outcome<Value> {
