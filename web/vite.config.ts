@@ -9,6 +9,12 @@ export default defineConfig({
   server: { proxy: { "/api": "http://127.0.0.1:4317" } },
   build: {
     rolldownOptions: {
+      // Registry packages mark files "use client" for Next.js; Vite has no
+      // server components, so the directive means nothing here.
+      onwarn(warning, warn) {
+        if (warning.code === "MODULE_LEVEL_DIRECTIVE") return;
+        warn(warning);
+      },
       output: {
         codeSplitting: {
           minSize: 20000,
