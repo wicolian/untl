@@ -24,7 +24,6 @@ import {
   FileSpreadsheet,
   Hourglass,
   Layers,
-  KeyRound,
   LayoutGrid,
   Menu,
   Network,
@@ -46,10 +45,8 @@ import { api, ApiError } from "./api";
 import { brandMode, pageBrand } from "./brand";
 import {
   AppsPage,
-  SettingsPage,
   TemplatesPage,
   templateByKey,
-  type SettingsSection,
 } from "./Home";
 import { clipUnits, firstGlyph } from "./text";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
@@ -71,6 +68,7 @@ import { copyText } from "./clipboard";
 import { closeDialog, openDialog } from "./dialog";
 import { trackPages } from "./analytics";
 import InviteAccept from "./InviteAccept";
+import { SettingsPage, isSettingsPage, settingsSectionFor } from "./Settings";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
 const RetentionSettings = lazy(() =>
@@ -111,7 +109,6 @@ const Providers = lazy(() =>
 const ResultsReport = lazy(() => import("./ResultsReport"));
 const ResultsSearch = lazy(() => import("./ResultsSearch"));
 const Recurring = lazy(() => import("./Recurring"));
-const Nexus = lazy(() => import("./Nexus"));
 const Evidence = lazy(() => import("./Evidence"));
 const BusinessMap = lazy(() => import("./BusinessMap"));
 const Loading = ({ label = "Opening…" }: { label?: string }) => (
@@ -403,21 +400,8 @@ function Workspace({
     changeSession((prev) => ({ key: prev.key + 1, startModal: which }));
     go("create");
   }
-  const settingsSections: Record<string, SettingsSection | undefined> = {
-    data: "connections",
-    nexus: "nexus",
-    standins: "standins",
-  };
-  const inSettings =
-    page === "data" ||
-    page === "nexus" ||
-    page === "standins" ||
-    page === "settings" ||
-    page.startsWith("settings/");
-  const settingsSection: SettingsSection | undefined = settingsSections[page] ??
-    (page.startsWith("settings/")
-      ? (page.slice(9).split("?")[0] as SettingsSection)
-      : undefined);
+  const inSettings = isSettingsPage(page);
+  const settingsSection = settingsSectionFor(page);
   const custom = page.startsWith("app/") ? page.slice(4) : "";
   // Work screens (the map, an app editor) give the canvas the width: the
   // sidebar shows as an icon rail there unless the owner opens it.
@@ -899,10 +883,11 @@ function Workspace({
           {inSettings ? (
             <SettingsPage
               section={settingsSection}
+              onSection={(id) => go("settings/" + id)}
               user={state.user}
               demo={isDemo}
               runtime={extra?.runtime}
-              hasKey={!!config.key}
+              nexusEnabled={!!extra?.enabled}
               slackLinked={extra?.slack?.linked}
               busy={busy}
               connections={
@@ -917,7 +902,6 @@ function Workspace({
                   <p>Opening connections…</p>
                 )
               }
-              nexus={<Nexus />}
               keys={
                 extra ? (
                   <Providers
@@ -940,20 +924,14 @@ function Workspace({
                   <Slack
                     context={extra}
                     refresh={reloadContext}
-                    connect={() => go("data")}
+                    connect={() => go("settings/data")}
                   />
                 ) : (
                   <p>Opening Slack…</p>
                 )
               }
-              standins={
-                <>
-                  <Standins />
-                  <button className="studio-tool" onClick={() => showAgent(true)}>
-                    <KeyRound /> Connect an agent
-                  </button>
-                </>
-              }
+              standins={<Standins />}
+              onAgent={() => showAgent(true)}
               onWorkflows={() => go("new")}
               onSources={() => go("sources")}
               onAccountId={() => showIdentity(true)}
@@ -975,12 +953,12 @@ function Workspace({
                 config={config}
                 configure={(keep) => {
                   if (typeof keep === "string") preserve(keep);
-                  go("settings/keys");
+                  go("settings/workspace");
                 }}
                 initialPrompt={storedPrompt}
                 connect={(text) => {
                   preserve(text);
-                  go("data");
+                  go("settings/data");
                 }}
                 legacy={() => go("new")}
                 applyConfig={configure}
@@ -994,7 +972,7 @@ function Workspace({
                 startTemplate={session.startTemplate}
                 startModal={session.startModal}
                 autoBuild={session.autoBuild}
-                onConnect={() => go("data")}
+                onConnect={() => go("settings/data")}
                 onStartUsed={() =>
                   // Same key: the screen stays, only the one-time options go.
                   changeSession(
@@ -1081,7 +1059,7 @@ function Workspace({
               onOpenApp={(id) => go("app/" + id)}
               onOpenDraft={(id) => openTemplate("project-" + id)}
               onBuild={() => studio()}
-              onAddData={() => go("data")}
+              onAddData={() => go("settings/data")}
             />
           ) : page === "import" ? (
             <ImportPage onOpen={(id) => go("app/" + id)} onMap={() => go("map")} />

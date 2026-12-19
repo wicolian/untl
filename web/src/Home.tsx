@@ -1,6 +1,4 @@
-import { Billing } from "./Billing";
 import {
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -27,13 +25,11 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
-import { BrandSettings } from "./BrandSettings";
 import CustomList from "./CustomList";
 import { aiApps } from "./skills/aiApps";
 import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
-import type { Run, State } from "./types";
-import Members from "./Members";
+import type { Run } from "./types";
 import { AppLedger, EmptyLedger } from "./AppLedger";
 import { jobChips, jobs, useWorkspaceJob } from "./jobs";
 
@@ -840,184 +836,6 @@ export function AppsPage({
           {tools}
         </details>
       )}
-    </section>
-  );
-}
-
-export type SettingsSection =
-  | "connections"
-  | "brand"
-  | "nexus"
-  | "keys"
-  | "slack"
-  | "standins"
-  | "workflows"
-  | "plan"
-  | "members"
-  | "account";
-
-const sectionList: { id: SettingsSection; label: string }[] = [
-  { id: "connections", label: "Connections" },
-  { id: "brand", label: "Brand" },
-  { id: "nexus", label: "Nexus usage" },
-  { id: "keys", label: "Model keys" },
-  { id: "slack", label: "Slack" },
-  { id: "standins", label: "Stand-ins" },
-  { id: "workflows", label: "Workflows" },
-  { id: "members", label: "Members" },
-  { id: "account", label: "Account" },
-];
-
-export function SettingsPage({
-  section,
-  user,
-  demo,
-  runtime,
-  hasKey,
-  slackLinked,
-  connections,
-  nexus,
-  keys,
-  slack,
-  standins,
-  onWorkflows,
-  onSources,
-  onAccountId,
-  onSignOut,
-  busy,
-}: {
-  section?: SettingsSection;
-  user: State["user"];
-  demo: boolean;
-  runtime?: string;
-  hasKey: boolean;
-  slackLinked?: boolean;
-  connections: ReactNode;
-  nexus: ReactNode;
-  keys: ReactNode;
-  slack: ReactNode;
-  standins: ReactNode;
-  onWorkflows: () => void;
-  onSources: () => void;
-  onAccountId: () => void;
-  onSignOut: () => void;
-  busy: string;
-}) {
-  useEffect(() => {
-    if (!section) return;
-    const el = document.getElementById("settings-" + section);
-    el?.scrollIntoView({ block: "start" });
-  }, [section]);
-  return (
-    <section className="library settings-page">
-      <h1>Settings</h1>
-      <nav className="settings-nav" aria-label="Settings sections">
-        {sectionList.map((s) => (
-          <button
-            key={s.id}
-            className={section === s.id ? "active" : ""}
-            onClick={() =>
-              document
-                .getElementById("settings-" + s.id)
-                ?.scrollIntoView({ behavior: "smooth", block: "start" })
-            }
-          >
-            {s.label}
-            {s.id === "keys" && hasKey && <span>BYOK</span>}
-            {s.id === "slack" && slackLinked && <span>Linked</span>}
-          </button>
-        ))}
-      </nav>
-      <div className="settings-body">
-        <section id="settings-connections" className="settings-section">
-          <h2>Connections</h2>
-          <p className="settings-lede">
-            Choose what apps can read from your product or a saved list.
-          </p>
-          {connections}
-        </section>
-        <BrandSettings />
-        <section id="settings-nexus" className="settings-section">
-          <h2>Nexus usage</h2>
-          <p className="settings-lede">
-            Model calls this workspace made and what they used.
-          </p>
-          {nexus}
-        </section>
-        <section id="settings-keys" className="settings-section">
-          <h2>Model keys</h2>
-          <p className="settings-lede">
-            Choose the model that builds and edits your apps.
-          </p>
-          {keys}
-        </section>
-        <section id="settings-slack" className="settings-section">
-          <h2>Slack</h2>
-          <p className="settings-lede">
-            Ask for an app in Slack, then review the plan before it goes out.
-          </p>
-          {slack}
-        </section>
-        <section id="settings-standins" className="settings-section">
-          <h2>Stand-ins</h2>
-          <p className="settings-lede">
-            Cover a job until its usual tool is back.
-          </p>
-          {standins}
-        </section>
-        <section id="settings-workflows" className="settings-section">
-          <h2>Workflows</h2>
-          <p className="settings-lede">
-            Guided reviews, check-in and awards that run from your list.
-          </p>
-          <div className="settings-links">
-            <button className="u-primary" onClick={onWorkflows}>
-              Open guided workflows
-              <ArrowRight size={15} />
-            </button>
-            <button className="studio-tool" onClick={onSources}>
-              Manage lists
-            </button>
-          </div>
-        </section>
-        {!demo && <Billing />}
-        <section id="settings-members" className="settings-section">
-          <h2>Members</h2>
-          <p className="settings-lede">
-            Who works in this workspace and what each person may change.
-          </p>
-          {demo ? (
-            <p className="settings-note">Demo workspaces have one owner.</p>
-          ) : (
-            <Members />
-          )}
-        </section>
-        <section id="settings-account" className="settings-section">
-          <h2>Account</h2>
-          <p className="settings-lede">
-            {user.name} · {user.email}
-          </p>
-          <p className="settings-note">
-            {demo
-              ? "Demo workspace, kept for 24 hours."
-              : "Personal workspace."}
-          </p>
-          <div className="settings-links">
-            {runtime === "aws" && (
-              <button className="studio-tool" onClick={onAccountId}>
-                Show account ID
-              </button>
-            )}
-            <button
-              className="studio-tool"
-              disabled={!!busy}
-              onClick={onSignOut}
-            >
-              {busy || "Sign out"}
-            </button>
-          </div>
-        </section>
-      </div>
     </section>
   );
 }
