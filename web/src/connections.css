@@ -15,7 +15,7 @@
 .cx code,
 .cx-dialog code {
   font-family: Mono, ui-monospace, monospace;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* head */
@@ -322,12 +322,12 @@
   gap: 8px;
 }
 .cx-set-name strong {
-  font-size: 15px;
+  font-size: 16px;
   overflow-wrap: anywhere;
 }
 .cx-meta {
   color: var(--quiet);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
 }
 .cx-desc {
@@ -383,7 +383,7 @@
 .cx-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
@@ -596,7 +596,7 @@
   min-height: 120px;
   resize: vertical;
   font-family: Mono, ui-monospace, monospace;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
 }
 .cx-textarea-short {
@@ -674,7 +674,7 @@
   padding-right: 32px;
 }
 .cx-dialog-title {
-  font-size: 19px;
+  font-size: 20px;
   line-height: 26px;
 }
 .cx-back {
@@ -800,7 +800,7 @@
   display: flex;
   gap: 12px;
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .cx-field-list {
   max-height: 268px;

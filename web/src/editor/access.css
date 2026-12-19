@@ -259,7 +259,7 @@
 }
 .as-viewas-out th {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 400;
   text-transform: uppercase;
   color: var(--graphite);
@@ -325,7 +325,7 @@
 }
 .as-price-label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   color: var(--graphite);
 }

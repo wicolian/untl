@@ -53,7 +53,7 @@
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 570;
   letter-spacing: -0.02em;
   text-overflow: ellipsis;
@@ -203,7 +203,7 @@
 .ed-menu-head {
   padding: 8px 10px 3px;
   color: var(--quiet);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 520;
 }
 .ed-menu-head:first-child {
@@ -272,7 +272,7 @@
   border-radius: 12px 12px 4px 12px;
   background: var(--well);
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 14px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -310,11 +310,11 @@
 }
 .ed-answer-text {
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 .ed-answer-detail {
   color: var(--body);
-  font-size: 12.5px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 .ed-plan {
@@ -381,7 +381,7 @@
 }
 .ed-meta {
   color: var(--quiet);
-  font-size: 11.5px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 .ed-tag {
@@ -402,7 +402,7 @@
   padding: 4px 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
 }
 .ed-restore:hover:not(:disabled) {
@@ -417,7 +417,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 .ed-progress-head strong {
   font-weight: 540;
@@ -454,7 +454,7 @@
   align-items: center;
   gap: 8px;
   color: var(--quiet);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ed-progress li.is-now,
 .ed-worklog li.is-now {
@@ -475,7 +475,7 @@
 .ed-work {
   padding: 0 2px;
   color: var(--quiet);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ed-work summary {
   cursor: pointer;
@@ -507,7 +507,7 @@
   gap: 6px 8px;
   margin: 0;
   color: var(--quiet);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ed-note > span {
   display: inline-flex;
@@ -516,7 +516,7 @@
 }
 .ed-note small {
   width: 100%;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .ed-note.is-done,
 .ed-note.is-done svg {
@@ -551,7 +551,7 @@
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--body);
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
 }
 .ed-suggest button:hover {
@@ -618,7 +618,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--body);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 480;
   box-shadow: none;
 }
@@ -647,7 +647,7 @@
 .ed-compose-note {
   padding: 0 12px 8px;
   color: var(--quiet);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 /* Stage: the app fills the rest. No frame around the app. */
@@ -813,7 +813,7 @@
 .ed-saved {
   margin: 0;
   color: var(--green);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ed-table h3 span {
   font-size: 12px;
@@ -944,11 +944,11 @@
   color: var(--quiet);
 }
 .ed-pub-who strong {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 540;
 }
 .ed-pub-who p {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ed-pub-row {
   display: flex;
@@ -969,7 +969,7 @@
   padding: 4px 8px;
   border-radius: 6px;
   color: var(--body);
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .ed-seg button:hover {
@@ -1009,11 +1009,11 @@
 }
 .ed-pub-error {
   color: var(--danger);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ed-pub-hint {
   color: var(--body);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ed-pub-said {
   display: flex;
@@ -1064,7 +1064,7 @@
   align-items: center;
   gap: 6px;
   color: var(--green);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 520;
 }
 .ed-link {
@@ -1274,7 +1274,7 @@
   padding: 0 10px 0 12px;
   border-radius: 8px;
   color: var(--body);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 520;
   white-space: nowrap;
 }
@@ -1443,7 +1443,7 @@
 }
 .ed-markdown {
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -1459,7 +1459,7 @@
 }
 .ed-markdown h3 {
   margin: 12px 0 4px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -1513,7 +1513,7 @@
 .ed-markdown table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ed-markdown th,
 .ed-markdown td {

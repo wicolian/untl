@@ -79,7 +79,7 @@ h1 {
   letter-spacing: -0.044em;
 }
 h2 {
-  font-size: 22px;
+  font-size: 24px;
 }
 p {
   color: var(--body);
@@ -154,7 +154,7 @@ button.u-primary:hover:not(:disabled) {
   justify-content: space-between;
 }
 .brand {
-  font-size: 25px;
+  font-size: 24px;
   font-weight: 645;
   letter-spacing: -1.4px;
   line-height: 32px;
@@ -247,7 +247,7 @@ textarea::placeholder {
 .access form p {
   margin-bottom: 24px;
   max-width: 380px;
-  font-size: 15px;
+  font-size: 16px;
 }
 .access form label + label {
   margin-top: 16px;
@@ -351,7 +351,7 @@ textarea::placeholder {
 }
 .sidebar .brand {
   padding-left: 8px;
-  font-size: 23px;
+  font-size: 24px;
 }
 .sidebar .brand img {
   width: 23px;
@@ -509,7 +509,7 @@ textarea::placeholder {
   resize: none;
   outline: 0;
   background: transparent;
-  font-size: 17px;
+  font-size: 16px;
   min-height: 86px;
   padding: 4px 6px;
 }
@@ -583,7 +583,7 @@ textarea::placeholder {
   margin-bottom: 22px;
 }
 .starters strong {
-  font-size: 15px;
+  font-size: 16px;
 }
 .starters span {
   font-size: 12px;
@@ -935,7 +935,7 @@ dialog.dialog-fallback[open] {
     font-size: 28px;
   }
   .flow-link small {
-    font-size: 10px;
+    font-size: 11px;
     margin-left: auto;
   }
   .u-top {
@@ -1281,7 +1281,7 @@ dialog.dialog-fallback[open] {
   margin-top: 34px;
 }
 .home-section h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 560;
   letter-spacing: -0.015em;
 }
@@ -1319,7 +1319,7 @@ dialog.dialog-fallback[open] {
   min-width: 0;
 }
 .tpl-card:hover {
-  border-color: var(--accent);
+  border-color: var(--line-strong);
   background: var(--paper);
 }
 .tpl-text {
@@ -1420,11 +1420,13 @@ dialog.dialog-fallback[open] {
   color: var(--body);
   background: var(--panel);
 }
+/* Selected is a state, not an action: ink on a filled chip, no accent. */
 .tpl-filters button.active,
 .settings-nav button.active {
-  background: var(--tint);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: var(--well);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  font-weight: 520;
 }
 .tpl-grid-all {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1529,7 +1531,7 @@ dialog.dialog-fallback[open] {
   scroll-margin-top: 20px;
 }
 .settings-section > h2 {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 570;
   letter-spacing: -0.02em;
 }
@@ -1782,7 +1784,7 @@ dialog.dialog-fallback[open] {
   border-top: 1px solid var(--line);
 }
 .tpl-group-head h2 {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.015em;
   margin: 0;
@@ -1853,4 +1855,20 @@ dialog.dialog-fallback[open] {
    instead of glaring off the page. */
 :root[data-mode="dark"] .tpl-art img {
   filter: brightness(0.8) contrast(1.05);
+}
+/* Phones: fields read at 16px (iOS also stops zooming on focus) and every
+   button is at least a 44px target. */
+@media (max-width: 760px) and (pointer: coarse), (max-width: 480px) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  button.u-primary,
+  .cx-btn,
+  .ov-btn,
+  .ov-float-pill,
+  .tpl-filters button {
+    min-height: 44px;
+  }
 }

@@ -65,7 +65,7 @@
   max-width: 78ch;
   overflow: hidden;
   color: var(--body);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 20px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -73,7 +73,7 @@
 .ov-owner {
   margin: 0;
   color: var(--quiet);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
 }
 
@@ -88,7 +88,7 @@
   height: 34px;
   padding: 0 14px;
   border-radius: 8px;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 /* style.css resets button borders to the text colour; put the line back. */
 .ov-btn[data-variant="outline"],
@@ -123,7 +123,7 @@
   max-width: 260px;
   background: var(--ink);
   color: var(--on);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 17px;
 }
 .ov-tip svg {
@@ -324,7 +324,7 @@
 .ov-pop-error {
   margin: 0;
   color: var(--danger);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .ov-pop-foot {
   padding-top: 10px;
@@ -367,7 +367,7 @@
   }
   .ov-title {
     width: 100%;
-    font-size: 17px;
+    font-size: 16px;
     line-height: 24px;
   }
   .ov-actions {

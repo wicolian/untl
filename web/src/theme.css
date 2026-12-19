@@ -67,6 +67,18 @@
   --dur-press: 140ms;
   --dur-fast: 180ms;
   --dur-panel: 260ms;
+  /* Type: one scale. Labels 11 and 12, UI text 13 and 14, reading text 16,
+     headings 18, 20, 24, 28, 32. Page titles use one clamp in style.css. */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-body: 16px;
+  --text-lg: 18px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 28px;
+  --text-4xl: 32px;
   /* Notice edges: a full 1px border in the meaning's colour, never a stripe. */
   --danger-edge: color-mix(in oklab, var(--danger) 34%, var(--line));
   --until-edge: color-mix(in oklab, var(--until-line) 45%, var(--line));

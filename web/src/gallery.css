@@ -19,7 +19,7 @@
   min-width: 0;
 }
 .gal-card strong {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -54,9 +54,9 @@
   font-weight: 500;
 }
 .gal-kind[data-kind="standin"] {
-  background: var(--tint);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--body);
 }
 .gal-note {
   display: inline-flex;
@@ -115,7 +115,7 @@
 .gal-ask h3,
 .gal-save h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--ink);
 }
