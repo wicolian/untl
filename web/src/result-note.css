@@ -1,3 +1,4 @@
+@layer legacy {
 .result-note,
 .result-note details > div {
   display: grid;
@@ -16,4 +17,5 @@
   .result-note details {
     display: none;
   }
+}
 }

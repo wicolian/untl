@@ -1,3 +1,4 @@
+@layer legacy {
 .report {
   background: var(--paper);
   border: 1px solid var(--line);
@@ -328,4 +329,5 @@
   body.report-open .report-raw-toggle {
     display: none !important;
   }
+}
 }

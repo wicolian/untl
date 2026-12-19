@@ -1,3 +1,4 @@
+@layer legacy {
 .lo-assistant {
   margin: 16px 0 6px;
 }
@@ -66,4 +67,5 @@
 }
 .lo-add {
   margin-top: 10px;
+}
 }

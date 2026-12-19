@@ -1,3 +1,4 @@
+@layer legacy {
 .code-view {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -358,4 +359,5 @@
   .code-save input {
     width: 120px;
   }
+}
 }

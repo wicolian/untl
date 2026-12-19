@@ -1,3 +1,4 @@
+@layer legacy {
 /* Guest view (/g/:token). Every rule is scoped under .gv. Uses the global tokens:
    --ink --paper --panel --body --quiet --line --accent --tint --well --btn --on --focus */
 
@@ -984,4 +985,5 @@
   .gv .gv-cert-award {
     font-size: 32px;
   }
+}
 }

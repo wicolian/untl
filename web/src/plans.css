@@ -1,3 +1,4 @@
+@layer legacy {
 .recurring {
   display: grid;
   gap: 10px;
@@ -99,4 +100,5 @@
   .recurring-plan {
     align-items: flex-start;
   }
+}
 }

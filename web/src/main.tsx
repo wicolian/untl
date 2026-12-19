@@ -1,3 +1,4 @@
+import "./app.css";
 import { plural } from "./plural";
 import { createRoot } from "react-dom/client";
 import {
@@ -295,7 +296,13 @@ function Workspace({
   const [folded, setFolded] = useState(
     () => localStorage.getItem("untl-sidebar-folded") === "1",
   );
+  const [railOpen, setRailOpen] = useState(false);
   const toggleFolded = () => {
+    if (work) {
+      setRailOpen(rail);
+      if (folded) setFolded(false);
+      return;
+    }
     setFolded((f) => {
       localStorage.setItem("untl-sidebar-folded", f ? "0" : "1");
       return !f;
@@ -406,6 +413,10 @@ function Workspace({
       ? (page.slice(9) as SettingsSection)
       : undefined);
   const custom = page.startsWith("app/") ? page.slice(4) : "";
+  // Work screens (the map, an app editor) give the canvas the width: the
+  // sidebar shows as an icon rail there unless the owner opens it.
+  const work = page === "map" || page.startsWith("map/") || !!custom;
+  const rail = folded || (work && !railOpen);
   const evidenceFor = page.startsWith("evidence/") ? page.slice(9) : "";
   const report = page.startsWith("report/") ? page.slice(7) : "";
   const recent = [
@@ -696,7 +707,7 @@ function Workspace({
       </main>
     );
   return (
-    <div className={"workspace" + (folded ? " folded" : "")}>
+    <div className={"workspace" + (rail ? " folded" : "")}>
       {identity && <AccountId close={() => showIdentity(false)} />}
       {menu && (
         <button
@@ -707,7 +718,7 @@ function Workspace({
       )}
       <aside
         className={
-          "sidebar" + (menu ? " open" : "") + (folded ? " folded" : "")
+          "sidebar" + (menu ? " open" : "") + (rail ? " folded" : "")
         }
       >
         <div className="side-top">
@@ -715,11 +726,11 @@ function Workspace({
           <button
             className="u-icon side-fold"
             onClick={toggleFolded}
-            aria-label={folded ? "Expand navigation" : "Fold navigation"}
-            aria-expanded={!folded}
-            title={folded ? "Expand navigation" : "Fold navigation"}
+            aria-label={rail ? "Expand navigation" : "Fold navigation"}
+            aria-expanded={!rail}
+            title={rail ? "Expand navigation" : "Fold navigation"}
           >
-            {folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            {rail ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </button>
         </div>
         <button

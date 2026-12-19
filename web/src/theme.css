@@ -1,0 +1,81 @@
+/*
+ * Untl tokens. One set for Studio, the guest pages and the product site.
+ * Legacy names (--paper, --ink, ...) are the source; the shadcn names below
+ * read from them, so hand-written CSS and registry components never drift.
+ */
+@font-face {
+  font-family: Geist;
+  src: url("/fonts/geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Mono;
+  src: url("/fonts/mono.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --paper: #f8f9fb;
+  --ink: #12151b;
+  --body: #4d5460;
+  --quiet: #646c7a;
+  --line: #e2e5ea;
+  --line-strong: #cfd4dc;
+  --panel: #fff;
+  --accent: #254fff;
+  --tint: #eef2ff;
+  --well: #f2f4f7;
+  --hover: #eef0f4;
+  --btn: #12151b;
+  --on: #fff;
+  --focus: #244ed9;
+  --danger: #ae3036;
+  --danger-tint: #fdf0f0;
+  --green: #067954;
+  --positive: #e5f7ef;
+  --soft: 0 1px 2px #1a213012, 0 4px 12px -2px #1a21300d;
+  --lift: 0 2px 4px #1a213010, 0 16px 40px -12px #1a213029;
+  --radius: 12px;
+  color-scheme: light;
+
+  --background: var(--panel);
+  --foreground: var(--ink);
+  --card: var(--panel);
+  --card-foreground: var(--ink);
+  --popover: var(--panel);
+  --popover-foreground: var(--ink);
+  --primary: var(--btn);
+  --primary-foreground: var(--on);
+  --secondary: var(--well);
+  --secondary-foreground: var(--ink);
+  --muted: var(--well);
+  --muted-foreground: var(--quiet);
+  --destructive: var(--danger);
+  --border: var(--line);
+  --input: var(--line-strong);
+  --ring: var(--focus);
+}
+:root[data-mode="dark"] {
+  color-scheme: dark;
+  --paper: #0f1116;
+  --ink: #eff1f6;
+  --body: #b9bfcb;
+  --quiet: #a0a7b6;
+  --line: #2a2e37;
+  --line-strong: #3a3f4a;
+  --panel: #16191f;
+  --accent: #97aeff;
+  --tint: #1f2a47;
+  --well: #21252d;
+  --hover: #252a33;
+  --btn: #eff1f6;
+  --on: #12151b;
+  --focus: #9cb0fc;
+  --danger: #ff9997;
+  --danger-tint: #3a1f22;
+  --green: #79dbbb;
+  --positive: #19332c;
+  --soft: 0 1px 2px #0000004d, 0 4px 12px -2px #00000040;
+  --lift: 0 2px 4px #00000059, 0 16px 40px -12px #00000080;
+}

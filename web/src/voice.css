@@ -1,3 +1,4 @@
+@layer legacy {
 .voice-wrap {
   display: inline-flex;
   align-items: flex-end;
@@ -159,4 +160,5 @@
 }
 .tools .voice-wrap.is-open {
   order: 10;
+}
 }

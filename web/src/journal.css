@@ -1,3 +1,4 @@
+@layer legacy {
 .wj {
   margin-top: 24px;
   min-width: 0;
@@ -194,4 +195,5 @@
   .wj input {
     font-size: 16px;
   }
+}
 }

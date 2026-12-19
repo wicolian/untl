@@ -1,3 +1,4 @@
+@layer legacy {
 .nx {
   display: grid;
   gap: 16px;
@@ -193,4 +194,5 @@
 }
 .nx-path:hover {
   background: var(--well);
+}
 }

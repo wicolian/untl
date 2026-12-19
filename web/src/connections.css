@@ -1,3 +1,4 @@
+@layer legacy {
 /* Connections page and its add-data dialog. Every rule is scoped under a cx- class.
    Uses the global --paper --panel --ink --body --quiet --line --tint --accent --well
    --btn --on --focus --danger --green --positive vars. */
@@ -933,4 +934,5 @@
   .cx-suggest .u-primary {
     width: 100%;
   }
+}
 }

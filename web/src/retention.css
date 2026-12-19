@@ -1,3 +1,4 @@
+@layer legacy {
 .archive-setting,
 .archive-delete,
 .archive-tools,
@@ -128,4 +129,5 @@
   .archive-setting {
     flex-wrap: wrap;
   }
+}
 }

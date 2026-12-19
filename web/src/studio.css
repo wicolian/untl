@@ -1,3 +1,4 @@
+@layer legacy {
 .studio-stage:has(.studio-draft),
 .studio-stage:has(.studio-run),
 .studio-stage-wide {
@@ -959,4 +960,5 @@
   .studio.start.home {
     margin-top: 8px;
   }
+}
 }

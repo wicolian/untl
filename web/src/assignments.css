@@ -1,3 +1,4 @@
+@layer legacy {
 .assign,
 .assign-group,
 .assign-body,
@@ -349,4 +350,5 @@
   color: var(--ink);
   padding: 10px;
   margin-bottom: 16px;
+}
 }

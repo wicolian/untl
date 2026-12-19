@@ -1,3 +1,4 @@
+@layer legacy {
 .rm-root {
   box-sizing: border-box;
   color: var(--ink);
@@ -637,4 +638,5 @@
   .rm-col-status {
     width: 92px;
   }
+}
 }

@@ -1,3 +1,4 @@
+@layer legacy {
 /* ImportSource dialog content. Every rule is scoped under .imp. Uses the global
    --ink --paper --panel --body --quiet --line --accent --tint --well --btn --on --focus vars. */
 
@@ -622,4 +623,5 @@
   .imp-select {
     transition: none;
   }
+}
 }

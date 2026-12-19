@@ -1,3 +1,4 @@
+@layer legacy {
 .sr-only {
   position: absolute;
   width: 1px;
@@ -222,4 +223,5 @@
 .studio-records h2 {
   font-size: 15px;
   margin: 0 0 8px;
+}
 }

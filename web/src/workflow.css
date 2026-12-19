@@ -1,3 +1,4 @@
+@layer legacy {
 .wf-root {
   --wf-pad: 16px;
   width: 100%;
@@ -433,4 +434,5 @@
 }
 .wf-json-text {
   font-family: Mono, monospace;
+}
 }

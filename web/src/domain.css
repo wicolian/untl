@@ -1,3 +1,4 @@
+@layer legacy {
 .site-head,
 .site-buttons {
   display: flex;
@@ -205,4 +206,5 @@
 .site-panel p.site-plan-note {
   margin: 8px 0 0;
   font-size: 12px;
+}
 }
