@@ -215,6 +215,8 @@ async fn guest(
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
     }
+    // An app that chose sign-in never answers its share link, voice included.
+    crate::apps::link_open(&db, &token).await?;
     let token_for_tx = token.clone();
     db.transact(move |conn, now| {
         active_app(conn, &token_for_tx, now)?;
@@ -491,6 +493,33 @@ mod tests {
         assert_eq!(code, 410, "{out}");
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
+        *TEST_KEY.lock().unwrap() = None;
+        *TEST_ENDPOINT.lock().unwrap() = None;
+    }
+
+    #[tokio::test]
+    async fn voice_refuses_the_share_link_of_an_app_that_chose_sign_in() {
+        let _guard = LOCK.lock().await;
+        let fixture = Fixture::new();
+        let app = &fixture.app;
+        let cookie = signup(app).await;
+        let (id, token) = launch(app, &cookie, "Desk private").await;
+        let (url, hits) = fake_provider("hello", "eng").await;
+        *TEST_ENDPOINT.lock().unwrap() = Some(url);
+        *TEST_KEY.lock().unwrap() = Some("test-voice-key".into());
+        let db = Database::open(fixture.path.clone()).unwrap();
+        db.transact(move |conn, _| {
+            conn.execute(
+                "UPDATE custom_apps SET snapshot=json_set(snapshot,'$.requireSignIn',json('true')) WHERE id=?1",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let (code, out, _) = call(app, "", &format!("/api/voice/{token}"), "audio/webm", vec![1, 2, 3]).await;
+        assert_eq!(code, 410, "{out}");
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
         *TEST_KEY.lock().unwrap() = None;
         *TEST_ENDPOINT.lock().unwrap() = None;
     }

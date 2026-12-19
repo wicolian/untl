@@ -946,6 +946,8 @@ async fn release_app(
     let ident = id.clone();
     let target = id.clone();
     let project_id = input.project.clone();
+    let ruled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ruled_tx = ruled.clone();
     let (release, hosted, snapshot_patch, steps, ai_limit, assistant_value, embed_value, new_snapshot, new_title, new_html, sent_bindings) = db
         .transact(move |conn, now| {
             let user = owner(conn, &h)?;
@@ -977,6 +979,17 @@ async fn release_app(
             }
             let parts = appfile::parse(&file)?;
             crate::tables::preflight(&crate::tables::functions_from(&parts.functions)?)?;
+            // A release that binds a table gets the page's default rule, read
+            // from the stored version file, unless the app has a rule already.
+            if crate::rows::rule_of(conn, &ident)?.is_none()
+                && let Some(rule) = crate::apps::default_rule(
+                    &parts.html,
+                    &crate::tables::schema_from(&parts.tables).unwrap_or_default(),
+                )
+            {
+                crate::rows::store_rule(conn, user, &ident, Some(&rule), now)?;
+                ruled_tx.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             let deployed_server = crate::cloud::deployment(conn, &ident)?
                 .map(|(_, server, _)| server)
                 .unwrap_or_default();
@@ -1098,6 +1111,9 @@ async fn release_app(
             }
         }
         crate::cloud::call_release(body).await?;
+        if ruled.load(std::sync::atomic::Ordering::SeqCst) {
+            crate::rows::push_workspace(&db, user).await?;
+        }
         if crate::hands::push(&db, &target).await.is_err() {
             eprintln!("App tool settings will be sent on the next change.");
         }

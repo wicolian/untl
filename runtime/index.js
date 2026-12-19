@@ -186,6 +186,13 @@ function deployment(app, now) {
     rowRule = JSON.stringify(app.rowRule);
     check(rowRule.length <= 60000, 413, 'The rule is too large.');
   }
+  // The contact objects the workspace's company rules read: no outside caller
+  // may write them through this app.
+  let lockedContacts;
+  if (app.lockedContacts !== undefined && app.lockedContacts !== null) {
+    check(lockedList(app.lockedContacts), 400, 'Invalid contact lock.');
+    if (app.lockedContacts.length) lockedContacts = JSON.stringify(app.lockedContacts);
+  }
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
@@ -196,7 +203,14 @@ function deployment(app, now) {
     ...(app.voice === true ? { voice: true } : {}),
     ...(app.requireSignIn === true ? { requireSignIn: true } : {}),
     ...(rowRule ? { rowRule } : {}),
+    ...(lockedContacts ? { lockedContacts } : {}),
     ...(bindings && Object.keys(bindings.tables).length ? { bindings: JSON.stringify(bindings) } : {}) };
+}
+
+// A list of contact object names: at most 50 valid map object names.
+function lockedList(value) {
+  return Array.isArray(value) && value.length <= 50 &&
+    value.every(v => tablesLib.parseLocked([v]).length === 1);
 }
 
 // The store an app's saved bindings name; '' when they cannot be read, which
@@ -867,7 +881,12 @@ async function shareViewer(app, event, now) {
       check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
       const text = event.rule ? JSON.stringify(event.rule) : '';
       check(text.length <= 60000, 413, 'The rule is too large.');
+      check(event.locked === undefined || lockedList(event.locked), 400, 'Invalid contact lock.');
       check(await store.setRowRule(app, text, clock()), 409, 'This app was updated already. Reload.');
+      if (event.locked !== undefined) {
+        const lockedText = event.locked.length ? JSON.stringify(event.locked) : '';
+        check(await store.setLocked(app, lockedText, clock()), 409, 'This app was updated already. Reload.');
+      }
       return { ok: true };
     }
     if (event.op === 'guest-data') {

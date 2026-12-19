@@ -260,9 +260,15 @@ async fn save(State(db): State<Database>, h: HeaderMap, Json(input): Json<Config
         // A domain whose people already work together in another workspace
         // belongs to that team: this workspace may not claim it.
         let pattern = format!("%@{domain}");
+        // A person of the domain who works alone, in their own workspace with
+        // no members rows, counts too when the workspace creator is not of the
+        // domain: nobody outside a domain may claim it over its own people.
         let used: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM members m JOIN owners o ON o.id IN (m.user, m.workspace)
-              WHERE m.workspace<>?1 AND o.id<>?1 AND lower(o.email) LIKE ?2)",
+              WHERE m.workspace<>?1 AND o.id<>?1 AND lower(o.email) LIKE ?2)
+             OR (NOT EXISTS(SELECT 1 FROM owners WHERE id=?1 AND lower(email) LIKE ?2)
+              AND EXISTS(SELECT 1 FROM owners o WHERE o.id<>?1 AND lower(o.email) LIKE ?2
+              AND o.id NOT IN (SELECT user FROM members WHERE workspace=?1)))",
             // domain_name allows only letters, digits, dots and dashes: no LIKE wildcards.
             params![a.workspace, pattern],
             |r| r.get(0),

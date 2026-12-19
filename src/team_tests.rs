@@ -527,3 +527,19 @@ async fn sso_is_set_up_only_by_the_workspace_creator_and_never_for_another_teams
     let (code, out) = call(&fx.app, &creator, "/api/sso", config("corp.test")).await;
     assert_eq!(code, 200, "{out}");
 }
+
+#[tokio::test]
+async fn sso_refuses_a_domain_whose_person_works_alone_in_another_workspace() {
+    let fx = Fixture::new();
+    // Ann of corp.test made her own workspace and invited nobody.
+    signup_as(&fx.app, "Ann", "ann@corp.test").await;
+    let eve = signup_as(&fx.app, "Eve", "eve@other.test").await;
+    let signer = Signer::new("k9");
+    let idp = Arc::new(Mutex::new(Provider { jwks: json!({"keys":[signer.jwk()]}), ..Default::default() }));
+    let issuer = provider(idp.clone()).await;
+    let (code, out) = call(&fx.app, &eve, "/api/sso", json!({"issuer":issuer,"clientId":"c","clientSecret":"s","domain":"corp.test"})).await;
+    assert_eq!(code, 409, "{out}");
+    // A domain nobody else uses is still free.
+    let (code, out) = call(&fx.app, &eve, "/api/sso", json!({"issuer":issuer,"clientId":"c","clientSecret":"s","domain":"other.test"})).await;
+    assert_eq!(code, 200, "{out}");
+}

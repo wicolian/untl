@@ -416,6 +416,35 @@ const billingStore = {
       item.pilotStartedAt = { N: String(fields.pilotStartedAt) };
     await db.send(new PutItemCommand({ TableName, Item: item }));
   },
+  // Sets only the plan and Stripe fields a webhook names: a spend limit the
+  // owner set a moment ago is never written back over.
+  async updatePlan(scope, fields) {
+    const names = { "#scope": "scope", "#updated": "updated" };
+    const values = {
+      ":scope": { S: scope },
+      ":now": { N: String(Math.floor(Date.now() / 1000)) },
+    };
+    const sets = ["#scope = :scope", "#updated = :now"];
+    const add = (field, value) => {
+      names["#" + field] = field;
+      values[":" + field] = value;
+      sets.push(`#${field} = :${field}`);
+    };
+    if (typeof fields.plan === "string") add("plan", { S: fields.plan });
+    if (typeof fields.stripeCustomerId === "string") add("stripeCustomerId", { S: fields.stripeCustomerId });
+    if (typeof fields.subscriptionId === "string") add("subscriptionId", { S: fields.subscriptionId });
+    if (typeof fields.endedSubscriptionId === "string") add("endedSubscriptionId", { S: fields.endedSubscriptionId });
+    if (Number.isInteger(fields.pilotStartedAt)) add("pilotStartedAt", { N: String(fields.pilotStartedAt) });
+    await db.send(
+      new UpdateItemCommand({
+        TableName,
+        Key: key(billing.billingId(scope)),
+        UpdateExpression: "SET " + sets.join(", "),
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+      }),
+    );
+  },
   // Sets only the spend limit: the plan and Stripe ids on the row stay as
   // they are, even if a webhook changed them a moment ago.
   async setSpendLimit(scope, cents) {

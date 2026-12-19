@@ -287,7 +287,7 @@ pub async fn publish(db: &Database, user: i64, input: Launch) -> Outcome<Value> 
 /// The row rule a page names in its config ("defaultRule"), as a starter does,
 /// when its field is a text field of the app. A launch applies it, so a link
 /// viewer never reads every row of a starter's bound table.
-fn default_rule(html: &str, schema: &crate::tables::Schema) -> Option<crate::rows::Rule> {
+pub(crate) fn default_rule(html: &str, schema: &crate::tables::Schema) -> Option<crate::rows::Rule> {
     let at = html.find("\"defaultRule\"")? + "\"defaultRule\"".len();
     let rest = html[at..].trim_start().strip_prefix(':')?.trim_start();
     if !rest.starts_with('{') {
@@ -298,14 +298,26 @@ fn default_rule(html: &str, schema: &crate::tables::Schema) -> Option<crate::row
     let field = value["field"].as_str()?;
     // Only a table bound to a map object reads rows the owner did not put in
     // this app; an app's own sample rows keep today's link answer.
-    let bound = schema
-        .tables
-        .iter()
-        .any(|t| t.object.is_some() && t.columns.iter().any(|c| c.name == field));
-    if value["kind"] != "match" || !bound {
+    let mapped = schema.tables.iter().any(|t| t.object.is_some());
+    if value["kind"] != "match" || !mapped {
         return None;
     }
-    crate::rows::parse_rule(&value, schema).ok().flatten()
+    let usable = schema.tables.iter().any(|t| {
+        t.object.is_some()
+            && t.columns
+                .iter()
+                .any(|c| c.name == field && c.kind == crate::tables::ColType::Text)
+    });
+    // A bound table with no usable rule field fails closed: the rule names a
+    // field no table has, so a link visitor and every outside person see no
+    // rows (rows::filter_for gives Filter::Nothing) instead of all of them.
+    let parsed = if usable { crate::rows::parse_rule(&value, schema).ok().flatten() } else { None };
+    Some(parsed.unwrap_or_else(|| crate::rows::Rule::Match {
+        field: field.to_owned(),
+        by: crate::rows::By::Domain,
+        contacts: Default::default(),
+        assign: Default::default(),
+    }))
 }
 
 /// Launch with a row rule chosen before launch (an import's review). Without
@@ -488,6 +500,36 @@ pub async fn publish_with(
             })
             .await?;
     }
+    // The contact objects the workspace's company rules read, this app's own
+    // included: no outside caller of this app may write them.
+    if remote {
+        let own = match &rule {
+            Some(crate::rows::Rule::Match {
+                by: crate::rows::By::Company,
+                contacts,
+                ..
+            }) => Some(contacts.object.clone()),
+            _ => None,
+        };
+        launch["lockedContacts"] = db
+            .transact(move |conn, _| {
+                let mut locked = crate::rows::locked_contacts(conn, user)?;
+                if let Some(own) = own
+                    && !locked.contains(&own)
+                {
+                    locked.push(own);
+                }
+                Ok(json!(locked))
+            })
+            .await?;
+    }
+    let company_rule = matches!(
+        &rule,
+        Some(crate::rows::Rule::Match {
+            by: crate::rows::By::Company,
+            ..
+        })
+    );
     let guest = if remote {
         Some(crate::cloud::deploy(launch.clone(), &input.server).await?)
     } else {
@@ -578,6 +620,14 @@ pub async fn publish_with(
     }).await;
     if saved.is_err() && remote {
         crate::cloud::discard(&ident).await;
+    }
+    // A new company rule locks its contacts in the workspace's other hosted apps.
+    if saved.is_ok()
+        && remote
+        && company_rule
+        && crate::rows::push_workspace(db, user).await.is_err()
+    {
+        eprintln!("The contact lock will be sent to the other apps on the next rule change.");
     }
     if saved.is_ok() && remote && crate::hands::push(db, &ident).await.is_err() {
         eprintln!("App tool settings will be sent on the next change.");

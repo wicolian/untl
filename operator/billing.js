@@ -663,6 +663,14 @@ function verifySignature(rawBody, header, secret, now = Date.now()) {
   });
 }
 
+// A webhook writes only the plan and Stripe fields it changes, never the
+// whole row: a spend limit the owner lowered a moment ago stays as it is.
+// The effective limit is always capped by the plan (limitsFor).
+async function writePlan(store, scope, current, fields) {
+  if (typeof store.updatePlan === "function") return store.updatePlan(scope, fields);
+  return store.putBilling(scope, { ...(current || {}), ...fields });
+}
+
 // Stripe webhook. Needs no session: the signature is the only trust. Sets the
 // workspace plan from a completed test checkout and drops it back to Pilot
 // when the subscription ends.
@@ -711,12 +719,10 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
         return { status: 200, body: { received: true } };
       }
     }
-    await store.putBilling(scope, {
-      ...current,
+    await writePlan(store, scope, current, {
       plan: planName,
-      spendLimitCents: PLANS[planName].spendLimitCents,
-      stripeCustomerId: typeof object.customer === "string" ? object.customer : current?.stripeCustomerId,
-      subscriptionId: typeof object.subscription === "string" ? object.subscription : current?.subscriptionId,
+      ...(typeof object.customer === "string" ? { stripeCustomerId: object.customer } : {}),
+      ...(typeof object.subscription === "string" ? { subscriptionId: object.subscription } : {}),
     });
     return { status: 200, body: { received: true, plan: planName } };
   }
@@ -736,11 +742,7 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
         (priceIdFor(id, env, "month") === priceId || priceIdFor(id, env, "year") === priceId),
     );
     if (next && next !== current.plan) {
-      await store.putBilling(scope, {
-        ...current,
-        plan: next,
-        spendLimitCents: PLANS[next].spendLimitCents,
-      });
+      await writePlan(store, scope, current, { plan: next });
       return { status: 200, body: { received: true, plan: next } };
     }
     return { status: 200, body: { received: true } };
@@ -750,12 +752,10 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
     (event.type === "customer.subscription.updated" &&
       ["canceled", "unpaid", "incomplete_expired"].includes(object.status));
   if (ended && current && object.id === current.subscriptionId) {
-    await store.putBilling(scope, {
-      ...current,
+    await writePlan(store, scope, current, {
       plan: "free",
-      spendLimitCents: PLANS.free.spendLimitCents,
       endedSubscriptionId: current.subscriptionId,
-      pilotStartedAt: current.pilotStartedAt || now,
+      ...(current.pilotStartedAt ? {} : { pilotStartedAt: now }),
     });
     return { status: 200, body: { received: true, plan: "free" } };
   }

@@ -1259,7 +1259,10 @@ fn check_fingerprint(conn: &Connection, owner_id: i64, source: &str) -> Result<(
         .optional()
         .map_err(|e| e.to_string())?
         .unwrap_or_default();
-    if saved.is_empty() || saved == conn_fingerprint(conn, owner_id, source) {
+    // An empty fingerprint was saved before the source was connected (or by
+    // an older server). Once a connection exists it names no target, so the
+    // write waits until the rules are saved again against that connection.
+    if saved == conn_fingerprint(conn, owner_id, source) {
         return Ok(());
     }
     Err("The connection changed after write-back was set up. Save the write-back rules again to send changes to the new connection.".into())
@@ -3924,6 +3927,48 @@ mod tests {
         assert_eq!(seen[1]["id"], "101");
         assert_eq!(seen[1]["body"], json!({"properties": {"dealstage": "won"}}));
         set_test_hubspot_base(None);
+    }
+
+    #[tokio::test]
+    async fn writeback_rules_saved_with_no_connection_fingerprint_wait_for_a_new_save() {
+        let f = Fixture::new();
+        let owner = signup_owner(&f).await;
+        let oid = owner_id(&f);
+        save_conn(
+            &f,
+            oid,
+            "postgres",
+            json!({"url": "postgres://app:x@127.0.0.1:1/crm"}),
+            json!({"label": "127.0.0.1:1/crm"}),
+        );
+        seed_map_object(
+            &f,
+            oid,
+            "accounts",
+            json!({"name": {"type": "text"}, "tier": {"type": "text"}}),
+            vec![("r1", json!({"name": "Acme", "tier": "silver"}))],
+        );
+        ok(
+            &f.app,
+            &owner,
+            "/api/writeback/rules/postgres",
+            json!({"enabled": true, "rules": [{"object": "accounts", "table": "accounts", "key": "id", "columns": {"tier": "tier"}}]}),
+        )
+        .await;
+        // Rules an older server saved, or saved before any connection, carry no fingerprint.
+        raw(&f)
+            .execute("UPDATE writeback_rules SET conn_fp='' WHERE owner=?1", [oid])
+            .unwrap();
+        let out = ok(
+            &f.app,
+            &owner,
+            "/api/writeback/ops/edit",
+            json!({"object": "accounts", "id": "r1", "fields": {"tier": "gold"}, "reason": "upgrade", "confirm": true}),
+        )
+        .await;
+        let job = out["writeback"][0].clone();
+        assert_eq!(job["status"], "failed", "{out}");
+        assert!(job["error"].as_str().unwrap().contains("connection changed"), "{}", job["error"]);
     }
 
     #[tokio::test]

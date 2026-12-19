@@ -2045,6 +2045,67 @@ mod tests {
         std::fs::remove_dir_all(path).ok();
     }
 
+    #[tokio::test]
+    async fn a_contact_object_read_by_any_company_rule_is_locked_through_every_app() {
+        let path = std::path::PathBuf::from("target").join(format!("company-lock-{}", crate::model::token()));
+        std::fs::create_dir_all(&path).unwrap();
+        let db = crate::db::Database::open(path.join("state.sqlite3")).unwrap();
+        let people = schema(json!({
+            "people": {"object": "contact", "columns": {"email": {"type": "text"}, "company": {"type": "text"}}}
+        }));
+        let deals = schema(json!({
+            "people": {"object": "contact", "columns": {"email": {"type": "text"}, "company": {"type": "text"}}},
+            "deals": {"columns": {"name": {"type": "text"}, "account": {"type": "text"}}}
+        }));
+        db.transact(move |conn, now| {
+            conn.execute("INSERT INTO owners(email,name,hash) VALUES('owner@example.test','Owner','x')", [])?;
+            for app in ["app-c", "app-b"] {
+                conn.execute(
+                    "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline) VALUES(?1,1,'App','<p></p>','{}',?2,?3)",
+                    params![app, now, now + 86_400_000],
+                )?;
+                conn.execute(
+                    "INSERT INTO map_bindings(app,tbl,owner,object,asked,cap,updated) VALUES(?1,'people',1,'contact','write','write',?2)",
+                    params![app, now],
+                )?;
+            }
+            conn.execute("INSERT INTO map_store(owner,enabled,store_id,updated) VALUES(1,1,'s1',?1)", [now])?;
+            conn.execute(
+                "INSERT INTO map_objects(owner,name,columns,created,updated) VALUES(1,'contact','{}',?1,?1)",
+                [now],
+            )?;
+            // App C reads `contact` under the company rule; app B matches people by email.
+            conn.execute(
+                "INSERT INTO row_rules(app,owner,rule,updated) VALUES('app-c',1,?1,?2)",
+                params![json!({"kind": "match", "field": "account", "by": "company",
+                    "contacts": {"object": "contact", "email": "email", "company": "company"}}).to_string(), now],
+            )?;
+            conn.execute(
+                "INSERT INTO row_rules(app,owner,rule,updated) VALUES('app-b',1,?1,?2)",
+                params![json!({"kind": "match", "field": "email", "by": "email"}).to_string(), now],
+            )?;
+            let eve = crate::rows::Viewer::Person("eve@evil.test".into());
+            // Through app B, Eve may not add herself as an Acme contact, nor a link guest.
+            for viewer in [eve.clone(), crate::rows::Viewer::Link] {
+                let scope = crate::rows::scope_as(conn, "app-b", viewer)?;
+                let err = db_insert(conn, &scope, &people, "people", &json!({"email": "eve@evil.test", "company": "Acme"}), now)
+                    .unwrap_err();
+                assert_eq!(err.message(), crate::rows::CONTACTS_LOCKED);
+            }
+            // So app C still finds no company for her.
+            let in_c = crate::rows::scope_as(conn, "app-c", eve.clone())?;
+            assert!(in_c.view.companies.is_empty());
+            assert_eq!(crate::rows::scope_filter(&in_c, deals.tables.iter().find(|t| t.name == "deals").unwrap()), crate::rows::Filter::Nothing);
+            // The workspace itself still adds contacts through app B.
+            let owner = crate::store::scope(conn, "app-b")?;
+            assert!(db_insert(conn, &owner, &people, "people", &json!({"email": "ann@acme.test", "company": "Acme"}), now).is_ok());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        std::fs::remove_dir_all(path).ok();
+    }
+
     #[test]
     fn row_caps_and_byte_caps_are_enforced_per_app() {
         let conn = setup();

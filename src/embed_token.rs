@@ -1197,6 +1197,7 @@ mod tests {
             },
             rule: Some(rule),
             companies: vec!["Acme".into()],
+            locked: vec![],
         };
         let schema = crate::tables::schema_from(
             &crate::tables::parse_tables(Some(&json!({

@@ -679,3 +679,49 @@ test("a checkout event for a subscription that is no longer live never sets a pa
   await billing.webhook({ rawBody: completed.body, signature: completed.header, store, env: offline, now });
   assert.equal((await store.getBilling("account:late")).plan, "free");
 });
+
+test("a webhook plan change never writes back over a spend limit the owner just lowered", async () => {
+  const base = memoryStore();
+  const secret = "whsec_local_fake";
+  const env = { UNTL_BILLING: "1", UNTL_STRIPE_WEBHOOK_SECRET: secret, UNTL_STRIPE_PRICE_DESIGN: "price_test_design" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  await base.putBilling("account:r", { plan: "team", spendLimitCents: 20000, subscriptionId: "sub_r" });
+  // The owner lowers the limit while the webhook is between its read and its write.
+  let raced = false;
+  const store = {
+    ...base,
+    async getBilling(scope) {
+      const row = await base.getBilling(scope);
+      if (!raced) {
+        raced = true;
+        await billing.route({ method: "POST", route: "/api/billing/limits", body: { spendLimitCents: 500 }, scope, store: base, env, now });
+      }
+      return row;
+    },
+    async updatePlan(scope, fields) {
+      const row = await base.getBilling(scope);
+      await base.putBilling(scope, { ...row, ...fields });
+    },
+  };
+  const switched = signed(
+    {
+      type: "customer.subscription.updated",
+      livemode: false,
+      data: {
+        object: {
+          id: "sub_r",
+          status: "active",
+          items: { data: [{ price: { id: "price_test_design" } }] },
+          metadata: { scope: "account:r", plan: "team" },
+        },
+      },
+    },
+    secret,
+    Math.floor(now / 1000),
+  );
+  const out = await billing.webhook({ rawBody: switched.body, signature: switched.header, store, env, now });
+  assert.equal(out.body.plan, "design");
+  const row = await base.getBilling("account:r");
+  assert.equal(row.plan, "design");
+  assert.equal(billing.limitsFor(row, env).spendLimitCents, 500);
+});

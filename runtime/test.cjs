@@ -2074,3 +2074,34 @@ test('under the company rule a person cannot join a company, stamp its rows, or 
   assert.equal(tables.scopeFilter(byDomain, { email: 'eve@gmail.com' }, schema, 'deals').kind, 'nothing');
   assert.equal(tables.scopeFilter(byDomain, { email: 'ann@acme.test' }, schema, 'deals').kind, 'match');
 });
+
+test('a contact object any app of the workspace reads under the company rule is locked in every app', async () => {
+  const tables = require('./tables');
+  // App B binds the same contact object with write access, and has no company rule of its own.
+  const schema = tables.parseSchema({
+    people: { object: 'contact', columns: { email: { type: 'text' }, company: { type: 'text' } } },
+  });
+  const bound = { on: true, tables: { people: { object: 'contact', mode: 'write', seq: 0 } } };
+  const { run, store } = await setup();
+  // The operator sends the workspace's locked contacts with a rule change ...
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'email', by: 'email' }, locked: ['contact'] });
+  const stored = await store.read(id);
+  for (const viewer of [{ email: 'eve@evil.test' }, 'link']) {
+    const scope = store.scopeFor(stored, schema, viewer);
+    const engine = new tables.Engine(schema, { people: [{ id: 'r1', seq: 1, data: { email: 'eve@evil.test', company: '' } }] }, 0, bound, null, scope);
+    // Eve may not add herself to Acme through app B, nor change her contact row.
+    assert.throws(() => engine.insert('people', { email: 'eve@evil.test', company: 'Acme' }), e => e.status === 403);
+    if (viewer !== 'link') assert.throws(() => engine.update('people', 'r1', { company: 'Acme' }), e => e.status === 403);
+  }
+  // ... and with the deploy, for an app with no rule at all.
+  const other = 'e'.repeat(64);
+  assert.equal((await run({ op: 'deploy', app: { ...app, id: other, token: 'f'.repeat(64), lockedContacts: ['contact'] } })).ok, true);
+  const linkScope = store.scopeFor(await store.read(other), schema, 'link');
+  const engine = new tables.Engine(schema, {}, 0, bound, null, linkScope);
+  assert.throws(() => engine.insert('people', { email: 'eve@evil.test', company: 'Acme' }), e => e.status === 403);
+  // The workspace itself still edits contacts.
+  const owner = new tables.Engine(schema, {}, 0, bound, null, store.scopeFor(stored, schema, 'owner'));
+  assert.equal(owner.insert('people', { email: 'eve@evil.test', company: 'Acme' }).company, 'Acme');
+  // A lock that is not a list of object names is refused.
+  assert.equal((await run({ op: 'rows', id, rule: null, locked: ['Bad Name'] })).ok, false);
+});

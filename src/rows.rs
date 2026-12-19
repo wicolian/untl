@@ -38,13 +38,20 @@ pub fn refusal(text: &str) -> bool {
 /// company rule the CRM contact object decides who belongs to which company,
 /// so only the workspace may change it: a person who adds themself as a
 /// contact of another company would see that company's rows.
+///
+/// The contact object lives in the workspace store, shared by every app bound
+/// to it, so the lock is workspace wide: when any app of the workspace reads
+/// an object as its company-rule contacts, no outside caller of any app may
+/// add or change rows of that object, whatever that app's own rule is.
 pub fn check_write(view: &View, table: &Table) -> Outcome<()> {
     if view.viewer == Viewer::Owner {
         return Ok(());
     }
-    if let Some(Rule::Match { by: By::Company, contacts, .. }) = &view.rule
-        && table.object.as_deref() == Some(contacts.object.as_str())
-    {
+    let Some(object) = table.object.as_deref() else {
+        return Ok(());
+    };
+    let own = matches!(&view.rule, Some(Rule::Match { by: By::Company, contacts, .. }) if contacts.object == object);
+    if own || view.locked.iter().any(|o| o == object) {
         return Err(Error::forbidden(CONTACTS_LOCKED));
     }
     Ok(())
@@ -419,6 +426,9 @@ pub struct View {
     pub viewer: Viewer,
     pub rule: Option<Rule>,
     pub companies: Vec<String>,
+    /// Map objects any app of the workspace reads as company-rule contacts.
+    /// Outside callers may not write them (`check_write`).
+    pub locked: Vec<String>,
 }
 
 impl Default for View {
@@ -433,6 +443,7 @@ impl View {
             viewer: Viewer::Owner,
             rule: None,
             companies: Vec::new(),
+            locked: Vec::new(),
         }
     }
 }
@@ -604,6 +615,34 @@ fn companies(
     Ok(out)
 }
 
+/// Map objects that any app of this workspace reads as its company-rule
+/// contacts: the contact rows decide who belongs to which company, for every
+/// app bound to them.
+pub fn locked_contacts(conn: &Connection, owner: i64) -> Outcome<Vec<String>> {
+    let mut q = conn.prepare(
+        "SELECT r.rule FROM row_rules r JOIN custom_apps a ON a.id=r.app WHERE a.owner=?1",
+    )?;
+    let rows = q.query_map([owner], |r| r.get::<_, String>(0))?;
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        if let Some(Rule::Match { by: By::Company, contacts, .. }) = rule_from_stored(&row?)
+            && !out.contains(&contacts.object)
+        {
+            out.push(contacts.object);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The locked contact objects of the workspace that owns `app`.
+pub fn locked_for_app(conn: &Connection, app: &str) -> Outcome<Vec<String>> {
+    match app_owner(conn, app)? {
+        Some(owner) => locked_contacts(conn, owner),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// The view of one app for one viewer, read from the app's rule.
 pub fn view_for(conn: &Connection, app: &str, viewer: Viewer) -> Outcome<View> {
     if viewer == Viewer::Owner {
@@ -631,10 +670,12 @@ pub fn view_for(conn: &Connection, app: &str, viewer: Viewer) -> Outcome<View> {
     {
         found.push(company.clone());
     }
+    let locked = locked_for_app(conn, app)?;
     Ok(View {
         viewer,
         rule,
         companies: found,
+        locked,
     })
 }
 
@@ -833,7 +874,7 @@ async fn set(
         .filter(|m| m.len() == 1 && m.contains_key("rule"))
         .map(|m| m["rule"].clone())
         .ok_or_else(|| bad("Send an object with one key: rule."))?;
-    let (out, hosted, pushed) = db
+    let (out, user) = db
         .transact(move |conn, now| {
             let app = owned(conn, &h, &id)?;
             let parsed = parse_rule(&rule, &app.schema)?;
@@ -846,14 +887,49 @@ async fn set(
             store_rule(conn, user, &app.id, parsed.as_ref(), now)?;
             let mut out = summary(conn, &app.id)?;
             out["check"] = publish_check(conn, &app.id, &app.schema)?;
-            let pushed = hosted_rule(conn, &app.id)?;
-            Ok((out, app.hosted.then_some(app.id), pushed))
+            Ok((out, user))
         })
         .await?;
-    if let Some(id) = hosted {
-        push(&id, pushed).await?;
-    }
+    // Every hosted app of the workspace: this one gets its rule, and all of
+    // them get the contact objects the workspace's company rules now lock.
+    push_workspace(&db, user).await?;
     Ok(Json(out))
+}
+
+/// Send every live hosted app of a workspace its rule and the workspace's
+/// locked contact objects, so a rule change in one app locks the contacts in
+/// every app bound to them.
+pub async fn push_workspace(db: &Database, owner: i64) -> Outcome<()> {
+    if crate::cloud::origin().is_none() {
+        return Ok(());
+    }
+    let (targets, locked) = db
+        .transact(move |conn, now| {
+            let locked = locked_contacts(conn, owner)?;
+            let mut q = conn.prepare(
+                "SELECT a.id FROM custom_apps a JOIN deployments d ON d.id=a.id
+                 WHERE a.owner=?1 AND a.closed IS NULL AND a.deadline>?2 AND d.retired=0",
+            )?;
+            let ids = q
+                .query_map(params![owner, now], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut out = Vec::new();
+            for id in ids {
+                out.push((hosted_rule(conn, &id)?, id));
+            }
+            Ok((out, locked))
+        })
+        .await?;
+    for (rule, id) in targets {
+        crate::cloud::owner_call(json!({"op": "rows", "id": id, "rule": rule, "locked": locked}))
+            .await
+            .map_err(|_| {
+                Error::bad(
+                    "The rule is saved, but the hosted app did not get it yet. Try again in a moment.",
+                )
+            })?;
+    }
+    Ok(())
 }
 
 /// Send an app's rule to the hosted runtime at once.
@@ -959,6 +1035,7 @@ mod tests {
             viewer: Viewer::Person(email.into()),
             rule: parse_rule(&rule, &schema()).unwrap(),
             companies: Vec::new(),
+            locked: Vec::new(),
         }
     }
 
@@ -1017,12 +1094,14 @@ mod tests {
             viewer: Viewer::Person("ana@acme.test".into()),
             rule: None,
             companies: vec![],
+            locked: vec![],
         };
         assert_eq!(filter_for(&none, deals), Filter::Nothing);
         let link = View {
             viewer: Viewer::Link,
             rule: None,
             companies: vec![],
+            locked: vec![],
         };
         assert_eq!(filter_for(&link, deals), Filter::All);
         let link_with_rule = View {
@@ -1033,6 +1112,7 @@ mod tests {
             )
             .unwrap(),
             companies: vec![],
+            locked: vec![],
         };
         assert_eq!(filter_for(&link_with_rule, deals), Filter::Nothing);
     }

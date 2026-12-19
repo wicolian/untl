@@ -277,20 +277,35 @@ function scopeFilter(rule, viewer, schema, tableName, companies = []) {
   return { kind: 'match', column: rule.field, values, domain };
 }
 
-function scopeFilters(rule, viewer, schema, companies = []) {
+// The map objects the workspace's company rules read as contacts, as the
+// operator sends them with the deploy and with each rule change.
+function parseLocked(value) {
+  let list = value;
+  if (typeof value === 'string') {
+    try { list = JSON.parse(value); } catch { return []; }
+  }
+  return Array.isArray(list) ? list.filter(validName) : [];
+}
+
+// `locked` names the map objects any app of the workspace reads as its
+// company-rule contacts. The contact rows live in the shared workspace store,
+// so no outside caller of any app may write them, whatever this app's rule is.
+function scopeFilters(rule, viewer, schema, companies = [], locked = []) {
   const out = {};
   for (const name of Object.keys(schema.tables)) {
     let filter = scopeFilter(rule, viewer, schema, name, companies);
-    if (viewer !== 'owner' && rule && rule.kind === 'match') {
+    if (viewer !== 'owner') {
       const extra = {};
-      // A caller who sees no rows may still add one, but never with a value in
-      // the rule field: it could claim rows for someone else.
-      if (filter.kind === 'nothing') extra.stamp = rule.field;
-      // Under the company rule the contact object decides who belongs to which
-      // company, so only the workspace may change it.
-      if (rule.by === 'company' && rule.contacts && schema.tables[name]?.object === rule.contacts.object) {
-        extra.contacts = true;
+      const object = schema.tables[name]?.object;
+      if (rule && rule.kind === 'match') {
+        // A caller who sees no rows may still add one, but never with a value in
+        // the rule field: it could claim rows for someone else.
+        if (filter.kind === 'nothing') extra.stamp = rule.field;
+        // Under the company rule the contact object decides who belongs to which
+        // company, so only the workspace may change it.
+        if (rule.by === 'company' && rule.contacts && object === rule.contacts.object) extra.contacts = true;
       }
+      if (object && locked.includes(object)) extra.contacts = true;
       if (Object.keys(extra).length) filter = Object.freeze({ ...filter, ...extra });
     }
     out[name] = filter;
@@ -972,5 +987,5 @@ module.exports = {
   validateInput, callFunction, preflightFunctions,
   parseBindings, appBindings, bindingFor, bindingStore, readableBindings, NO_BINDINGS, NO_WORKSPACE, storeId,
   validName, ROLES, actionWho, callerAllowed, cleanCaller, auditEntry, actionExtras,
-  parseRule, scopeFilter, scopeFilters, scopeAllows, scopeFill, scopedRows, companiesOf,
+  parseRule, parseLocked, scopeFilter, scopeFilters, scopeAllows, scopeFill, scopedRows, companiesOf,
 };

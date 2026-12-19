@@ -244,6 +244,7 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
                 | "bindings"
                 | "requireSignIn"
                 | "rowRule"
+                | "lockedContacts"
         )
     });
     obj.insert("server".into(), json!(server));

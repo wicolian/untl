@@ -395,6 +395,7 @@ function dynamo(TableName) {
         ...(app.voice ? { voice: true } : {}),
         ...(app.requireSignIn ? { requireSignIn: true } : {}),
         ...(app.rowRule ? { rowRule: app.rowRule } : {}),
+        ...(app.lockedContacts ? { lockedContacts: app.lockedContacts } : {}),
         ...(app.bindings ? { bindings: app.bindings } : {}),
       });
       const code = marshall({ id: pageKey(app), code: app.snapshot, purgeAt });
@@ -1001,7 +1002,7 @@ function dynamo(TableName) {
           viewer.company.trim() && !companies.some(c => c.toLowerCase() === viewer.company.trim().toLowerCase())) {
         companies = [...companies, viewer.company.trim()];
       }
-      return tablesLib.scopeFilters(rule, viewer, schema, companies);
+      return tablesLib.scopeFilters(rule, viewer, schema, companies, tablesLib.parseLocked(app.lockedContacts));
     },
     async setEmbedAuth(app, text, now) {
       const values = { ':now': now };
@@ -1059,6 +1060,23 @@ function dynamo(TableName) {
           TableName, Key: key(app.id),
           ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
           UpdateExpression: text ? 'SET rowRule = :rule' : 'REMOVE rowRule',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return false;
+        throw error;
+      }
+    },
+    async setLocked(app, text, now) {
+      const values = { ':now': now };
+      if (text) values[':locked'] = text;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: text ? 'SET lockedContacts = :locked' : 'REMOVE lockedContacts',
           ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
           ExpressionAttributeValues: marshall(values),
         }));

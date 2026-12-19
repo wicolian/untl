@@ -326,7 +326,7 @@ function memoryStore() {
           viewer.company.trim() && !companies.some(c => c.toLowerCase() === viewer.company.trim().toLowerCase())) {
         companies = [...companies, viewer.company.trim()];
       }
-      return tables.scopeFilters(rule, viewer, schema, companies);
+      return tables.scopeFilters(rule, viewer, schema, companies, tables.parseLocked(app.lockedContacts));
     },
     setEmbedAuth(app, text, now) {
       const current = apps.get(app.id);
@@ -361,6 +361,14 @@ function memoryStore() {
       if (!current || current.closedAt !== null || current.deadline <= now) return false;
       const next = { ...current };
       if (text) next.rowRule = text; else delete next.rowRule;
+      apps.set(app.id, next);
+      return true;
+    },
+    setLocked(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.lockedContacts = text; else delete next.lockedContacts;
       apps.set(app.id, next);
       return true;
     },
