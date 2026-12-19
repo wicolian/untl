@@ -99,7 +99,7 @@ export default async function Home() {
           <div className="mx-auto flex max-w-[1160px] flex-col gap-4 px-5 py-8 sm:flex-row sm:items-center sm:gap-8">
             <p className="shrink-0 text-sm font-medium text-ink">Connect once</p>
             <ul className="flex flex-wrap gap-2 text-sm text-body">
-              {["Postgres", "HTTP API", "Jira", "GitHub", "Google Sheets", "CSV"].map((s) => (
+              {["Postgres", "HTTP API", "Jira", "GitHub", "Google Sheets", "Snowflake", "Databricks Genie", "CSV"].map((s) => (
                 <li key={s} className="rounded-full border border-line px-3 py-1">{s}</li>
               ))}
               {["Slack", "Call recordings"].map((s) => (
@@ -261,8 +261,8 @@ export default async function Home() {
               </p>
               <p className="mt-3">
                 The only traffic that leaves your network is the model call that builds or edits an app, to the
-                provider you choose. A signed commercial license is required. The repository includes a free
-                evaluation license, valid until 18 Jan 2027.
+                provider you choose. The repository includes a free evaluation license, valid until 18 Jan
+                2027. Production use needs a commercial license.
               </p>
             </>
           }
