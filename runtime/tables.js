@@ -212,6 +212,46 @@ function readableBindings(schema, bindings) {
   return out;
 }
 
+// Named actions. A function is an action: it may carry a plain label, the
+// tables it may change, who may call it, a confirm prompt and a required
+// reason. A function with none of these keeps today's rule (ownerOnly means
+// Studio callers; otherwise anyone who can open the app) and may change any table.
+const ROLES = ['owner', 'builder', 'viewer', 'user', 'guest'];
+const ACTION_KEYS = ['code', 'ownerOnly', 'label', 'writes', 'who', 'confirm', 'reason'];
+
+function parseActionKeys(name, spec, out) {
+  if (spec.label !== undefined) {
+    if (typeof spec.label !== 'string' || !spec.label.trim() || spec.label.length > 80) {
+      throw fail(400, `functions.${name}.label must be text up to 80 characters.`);
+    }
+    out.label = spec.label.trim();
+  }
+  if (spec.writes !== undefined) {
+    if (!Array.isArray(spec.writes) || spec.writes.length > LIMITS.tables || !spec.writes.every(validName)) {
+      throw fail(400, `functions.${name}.writes must be a list of table names.`);
+    }
+    out.writes = [...new Set(spec.writes)].sort();
+  }
+  if (spec.who !== undefined) {
+    const list = typeof spec.who === 'string' ? [spec.who] : spec.who;
+    if (!Array.isArray(list) || !list.length || !list.every(role => role === 'anyone' || ROLES.includes(role))) {
+      throw fail(400, `functions.${name}.who must be anyone, or a list of: ${ROLES.join(', ')}.`);
+    }
+    if (spec.ownerOnly !== undefined) throw fail(400, `functions.${name} uses who, so leave out ownerOnly.`);
+    out.who = list.includes('anyone') ? ['anyone'] : [...new Set(list)].sort();
+  }
+  if (spec.confirm !== undefined) {
+    if (typeof spec.confirm !== 'string' || !spec.confirm.trim() || spec.confirm.length > 200) {
+      throw fail(400, `functions.${name}.confirm must be text up to 200 characters.`);
+    }
+    out.confirm = spec.confirm.trim();
+  }
+  if (spec.reason !== undefined) {
+    if (typeof spec.reason !== 'boolean') throw fail(400, `functions.${name}.reason must be true or false.`);
+    if (spec.reason) out.reason = true;
+  }
+}
+
 function parseFunctions(value) {
   const functions = {};
   if (value === undefined || value === null) return functions;
@@ -224,10 +264,10 @@ function parseFunctions(value) {
       throw fail(400, `Function name "${name}" must be lowercase letters, digits or _ and at most ${LIMITS.name} characters.`);
     }
     const spec = value[name];
-    if (!isObject(spec)) throw fail(400, `functions.${name} must be an object with these keys: code, ownerOnly.`);
+    if (!isObject(spec)) throw fail(400, `functions.${name} must be an object with these keys: ${ACTION_KEYS.join(', ')}.`);
     for (const key of Object.keys(spec)) {
-      if (key !== 'code' && key !== 'ownerOnly') {
-        throw fail(400, `Unknown key "functions.${name}.${key}". Allowed keys: code, ownerOnly.`);
+      if (!ACTION_KEYS.includes(key)) {
+        throw fail(400, `Unknown key "functions.${name}.${key}". Allowed keys: ${ACTION_KEYS.join(', ')}.`);
       }
     }
     if (typeof spec.code !== 'string' || !spec.code.trim()) {
@@ -240,8 +280,69 @@ function parseFunctions(value) {
       throw fail(400, `functions.${name}.ownerOnly must be true or false.`);
     }
     functions[name] = { code: spec.code, ownerOnly: spec.ownerOnly === true };
+    parseActionKeys(name, spec, functions[name]);
   }
   return functions;
+}
+
+// Who may call an action. The owner always may. ownerOnly is today's rule:
+// a Studio session (owner or builder) and never a link guest or end user.
+function actionWho(fn) {
+  if (Array.isArray(fn.who)) return fn.who;
+  return fn.ownerOnly ? ['builder', 'owner'] : ['anyone'];
+}
+
+function callerAllowed(fn, caller) {
+  const who = actionWho(fn);
+  return caller.role === 'owner' || who.includes('anyone') || who.includes(caller.role);
+}
+
+// The caller from the server's own checks. Anything else is a link guest.
+function cleanCaller(caller, owner) {
+  if (!isObject(caller)) return { role: owner ? 'owner' : 'guest', email: null };
+  const role = ROLES.includes(caller.role) ? caller.role : 'guest';
+  const email = typeof caller.email === 'string' && caller.email.length <= 254 ? caller.email.toLowerCase() : null;
+  return { role, email };
+}
+
+// One audit row: who called which action, what it touched, and how it ended.
+// Values are capped so a large row never makes a large log.
+const AUDIT = Object.freeze({ changes: 20, text: 200, error: 300 });
+function capValue(value) {
+  if (typeof value === 'string' && value.length > AUDIT.text) return value.slice(0, AUDIT.text) + '...';
+  return value;
+}
+function capFields(fields) {
+  if (!isObject(fields)) return null;
+  const out = {};
+  for (const [key, value] of Object.entries(fields)) out[key] = capValue(value);
+  return out;
+}
+function auditEntry({ app, name, fn, caller, reason, changes, error, at }) {
+  const list = Array.isArray(changes) ? changes : [];
+  return {
+    at, app, action: name, label: fn?.label || null,
+    caller: caller.email || (caller.role === 'guest' ? 'link guest' : caller.role),
+    role: caller.role,
+    reason: typeof reason === 'string' && reason ? reason.slice(0, 500) : null,
+    changes: list.slice(0, AUDIT.changes).map(change => ({
+      op: change.op, table: change.table, object: change.object || null, id: change.id,
+      ...(change.before ? { before: capFields(change.before) } : {}),
+      ...(change.after ? { after: capFields(change.after) } : {}),
+    })),
+    ...(list.length > AUDIT.changes ? { more: list.length - AUDIT.changes } : {}),
+    ok: !error,
+    ...(error ? { error: String(error).slice(0, AUDIT.error) } : {}),
+  };
+}
+
+// What one body may carry with the input: a reason and a confirm mark.
+function actionExtras(fn, body) {
+  const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  if (fn?.reason && !reason) throw fail(400, 'This action needs a reason. Add one and try again.');
+  if (reason.length > 500) throw fail(400, 'Keep the reason under 500 characters.');
+  if (fn?.confirm && body?.confirmed !== true) throw fail(400, 'Confirm this action, then try again.');
+  return { reason: reason || null };
 }
 
 function dateOk(text) {
@@ -308,8 +409,11 @@ function matches(value, filter) {
 class Engine {
   // `shared` maps each readable bound table to { mode, unique, seq }; `on` is the
   // workspace switch. Without them every bound table is refused.
-  constructor(schema, rows, seq, bound) {
+  constructor(schema, rows, seq, bound, writes) {
     this.schema = schema;
+    // The tables this action declared it may change; null keeps today's rule.
+    this.writes = Array.isArray(writes) ? new Set(writes) : null;
+    this.changes = [];
     this.bound = { on: bound?.on === true, tables: { ...(bound?.tables || {}) } };
     this.seqs = {};
     for (const [name, b] of Object.entries(this.bound.tables)) {
@@ -334,8 +438,28 @@ class Engine {
   // Refuse a bound table this call may not read or write.
   guard(name, write) {
     const table = this.table(name);
+    if (write && this.writes && !this.writes.has(name)) {
+      throw fail(403, `This action may not change "${name}". Add it to the action's writes.`);
+    }
     if (table.object) bindingFor(this.schema, this.bound, name, write);
     return table;
+  }
+
+  // What one write changed, for the audit log: only the fields that differ.
+  record(op, tableName, id, before, after) {
+    const table = this.schema.tables[tableName];
+    const change = { op, table: tableName, object: table?.object || null, id };
+    if (op === 'update') {
+      const b = {}, a = {};
+      for (const col of Object.keys(table.columns)) {
+        const was = before?.[col] === undefined ? null : before[col];
+        const now = after?.[col] === undefined ? null : after[col];
+        if (JSON.stringify(was) !== JSON.stringify(now)) { b[col] = was; a[col] = now; }
+      }
+      change.before = b; change.after = a;
+    } else if (op === 'insert') change.after = { ...after };
+    else change.before = { ...before };
+    this.changes.push(change);
   }
 
   shared(name) {
@@ -513,6 +637,7 @@ class Engine {
     if (shared) this.seqs[tableName] = next; else this.seq = next;
     const row = { id, seq: next, data };
     this.list(tableName).push(row);
+    this.record('insert', tableName, id, null, data);
     return this.present(tableName, row);
   }
 
@@ -530,6 +655,7 @@ class Engine {
     }
     this.checkUnique(tableName, id, data, row.data);
     this.checkRefs(tableName, data);
+    this.record('update', tableName, id, row.data, data);
     row.data = data;
     return this.present(tableName, row);
   }
@@ -547,6 +673,7 @@ class Engine {
         }
       }
     }
+    this.record('delete', tableName, id, rows[index].data, null);
     rows.splice(index, 1);
     return true;
   }
@@ -629,19 +756,38 @@ function runWorker(payload) {
   });
 }
 
-async function callFunction({ schema, functions, name, input, rows, seq, owner, bound }) {
+// Run one action. The role check and the declared tables are enforced here,
+// on the server, for every hosted path; ctx is built from the caller the
+// server resolved, never from input.
+async function callFunction({ schema, functions, name, input, rows, seq, owner, caller, app, reason, confirmed, bound }) {
   const fn = Object.hasOwn(functions, name) ? functions[name] : null;
   if (!fn) throw fail(400, `This app has no server function "${name}".`);
-  if (fn.ownerOnly && !owner) throw fail(403, "Only the app's owner can do this.");
+  const who = cleanCaller(caller, owner);
+  if (!callerAllowed(fn, who)) {
+    throw fail(403, fn.ownerOnly || (fn.who || []).every(role => role === 'owner')
+      ? "Only the app's owner can do this." : 'You cannot run this action.');
+  }
+  const extras = actionExtras(fn, { reason, confirmed });
   validateInput(input);
-  const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0, bound: bound || null });
+  const ctx = { user: who, app: { id: typeof app === 'string' ? app : null }, action: name, reason: extras.reason };
+  const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0, bound: bound || null,
+    writes: fn.writes || null, ctx });
   if (!result || result.ok !== true) {
     throw fail(result && result.kind === 'refused' ? 403 : result && result.kind === 'user' ? 400 : 422,
       (result && typeof result.error === 'string' && result.error.slice(0, 300)) || 'The function failed.');
   }
+  // Last line: an action that declared its tables changes no other table.
+  if (fn.writes) {
+    for (const table of new Set([...Object.keys(rows || {}), ...Object.keys(result.rows || {})])) {
+      if (fn.writes.includes(table)) continue;
+      if (JSON.stringify((rows || {})[table] || []) !== JSON.stringify((result.rows || {})[table] || [])) {
+        throw fail(403, `This action may not change "${table}". Add it to the action's writes.`);
+      }
+    }
+  }
   return {
     value: result.value === undefined ? null : result.value, rows: result.rows || {}, seq: result.seq || 0,
-    seqs: result.seqs || {},
+    seqs: result.seqs || {}, changes: Array.isArray(result.changes) ? result.changes : [],
   };
 }
 
@@ -663,5 +809,5 @@ module.exports = {
   LIMITS, fail, parseSchema, parseFunctions, Engine, presentRows,
   validateInput, callFunction, preflightFunctions,
   parseBindings, appBindings, bindingFor, bindingStore, readableBindings, NO_BINDINGS, NO_WORKSPACE, storeId,
-  validName,
+  validName, ROLES, actionWho, callerAllowed, cleanCaller, auditEntry, actionExtras,
 };

@@ -12,7 +12,7 @@ async function main() {
     parentPort.postMessage(await fnvm.preflight(workerData.preflight));
     return;
   }
-  const engine = new tables.Engine(workerData.schema, workerData.rows, workerData.seq, workerData.bound);
+  const engine = new tables.Engine(workerData.schema, workerData.rows, workerData.seq, workerData.bound, workerData.writes);
   // A map object refusal keeps its 403 when the function lets it end the call.
   let refused = null;
   const host = (op, argsText) => {
@@ -33,9 +33,10 @@ async function main() {
       return JSON.stringify({ ok: false, error: message });
     }
   };
-  const result = await fnvm.runFunction({ code: workerData.code, input: workerData.input, host });
+  const result = await fnvm.runFunction({ code: workerData.code, input: workerData.input, host, ctx: workerData.ctx });
   if (result.ok) {
-    parentPort.postMessage({ ok: true, value: result.value, rows: engine.rows, seq: engine.seq, seqs: engine.seqs });
+    parentPort.postMessage({ ok: true, value: result.value, rows: engine.rows, seq: engine.seq, seqs: engine.seqs,
+      changes: engine.changes });
   } else {
     parentPort.postMessage(refused && result.kind === 'user' && result.error === refused
       ? { ok: false, kind: 'refused', error: refused }

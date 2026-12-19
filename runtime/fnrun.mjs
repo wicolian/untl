@@ -54,7 +54,7 @@ async function main() {
     return;
   }
   try {
-    const result = await fnvm.runFunction({ code: request.code, input: request.input, host });
+    const result = await fnvm.runFunction({ code: request.code, input: request.input, host, ctx: request.ctx });
     writeLine({ done: true, ...result });
   } catch {
     writeLine({ done: true, ok: false, kind: 'internal', error: 'The function failed.' });

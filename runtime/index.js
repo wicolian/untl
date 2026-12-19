@@ -247,7 +247,9 @@ function liveBody(event) {
   return body;
 }
 
-function fnBody(event) {
+// An action call: the input, plus a reason and a confirm mark when the action
+// asks for them. The caller is never read from here.
+function actionBody(event) {
   check(typeof event.body === 'string');
   check(event.body.length <= 180_000, 413, 'Request too large.');
   const bytes = Buffer.from(event.body, event.isBase64Encoded ? 'base64' : 'utf8');
@@ -258,11 +260,15 @@ function fnBody(event) {
   } catch {
     throw new Failure(400, 'Invalid JSON.');
   }
-  check(object(body) && Object.keys(body).length === 1 && Object.hasOwn(body, 'input') && object(body.input),
-    400, 'Send an object with one key: input.');
+  check(object(body) && Object.hasOwn(body, 'input') && object(body.input) &&
+    Object.keys(body).every(k => ['input', 'reason', 'confirmed'].includes(k)) &&
+    (body.reason === undefined || typeof body.reason === 'string') &&
+    (body.confirmed === undefined || typeof body.confirmed === 'boolean'),
+  400, 'Send an object with input, and reason or confirmed when the action asks for them.');
   tablesLib.validateInput(body.input);
-  return body.input;
+  return body;
 }
+
 
 function validateBody(body, field) {
   check(object(body) && Object.keys(body).length === 2 && object(body[field]) && epoch(body.version));
@@ -571,9 +577,13 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(kind === 'tables' ? method === 'GET' : method === 'POST', 405, 'Method not allowed.');
       const schema = tablesLib.parseSchema(snapshot.tables);
       if (kind === 'tables') return json(200, { rows: await store.tableList(app, schema, name, clock()) });
-      const input = withUser(fnBody(event), user);
+      const body = actionBody(event);
+      const input = withUser(body.input, user);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      return json(200, { output: await store.tableFn(app, schema, functions, name, input, false, clock()) });
+      // A signed-in end user: the address proved who they are.
+      const caller = { role: 'user', email: user.email };
+      return json(200, { output: await store.tableFn(app, schema, functions, name, input, false, clock(),
+        { caller, reason: body.reason, confirmed: body.confirmed }) });
     }
     const { title, html, createdAt, data, links, server } = snapshot;
     const current = JSON.parse(app.state);
@@ -689,13 +699,33 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     }
     if (event.op === 'fn') {
       check(hex(event.id) && typeof event.name === 'string' && object(event.input), 400, 'Invalid request.');
+      // The operator resolved the Studio session; an older operator sends no caller and means the owner.
+      check(event.caller === undefined || (object(event.caller) && ['owner', 'builder', 'viewer'].includes(event.caller.role) &&
+        (event.caller.email === undefined || event.caller.email === null || typeof event.caller.email === 'string')),
+      400, 'Invalid request.');
       const app = await store.read(event.id);
       check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      const output = await store.tableFn(app, schema, functions, event.name, event.input, true, clock());
+      check((event.reason === undefined || typeof event.reason === 'string') &&
+        (event.confirmed === undefined || typeof event.confirmed === 'boolean'), 400, 'Invalid request.');
+      const caller = event.caller || { role: 'owner', email: null };
+      const output = await store.tableFn(app, schema, functions, event.name, event.input, true, clock(),
+        { caller, reason: event.reason, confirmed: event.confirmed });
       return { output };
+    }
+    if (event.op === 'activity') {
+      // Studio reads an app's action log; guests have no route to it.
+      check(hex(event.id), 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      check(app, 404, 'App not found.');
+      return { entries: await store.activity(app.id, 100) };
+    }
+    if (event.op === 'history') {
+      check(tablesLib.storeId(event.store) && typeof event.object === 'string' && tablesLib.validName(event.object) &&
+        typeof event.record === 'string' && /^r\d{1,12}$/.test(event.record), 400, 'Invalid request.');
+      return { entries: await store.recordHistory(event.store, event.object, event.record, 100) };
     }
     if (event.op === 'release') {
       check(hex(event.id) && Number.isInteger(event.release) && event.release > 0 &&
@@ -1076,9 +1106,11 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       if (kind === 'tables') {
         return json(200, { rows: await store.tableList(app, schema, name, clock()) });
       }
-      const input = withUser(fnBody(event), null);
+      const body = actionBody(event);
+      const input = withUser(body.input, null);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      const output = await store.tableFn(app, schema, functions, name, input, false, clock());
+      const output = await store.tableFn(app, schema, functions, name, input, false, clock(),
+        { caller: { role: 'guest', email: null }, reason: body.reason, confirmed: body.confirmed });
       return json(200, { output });
     }
     const liveMatch = /^\/api\/share\/([0-9a-f]{64})\/records(?:\/([^/]+))?$/.exec(route);
