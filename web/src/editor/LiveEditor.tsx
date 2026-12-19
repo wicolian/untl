@@ -48,7 +48,7 @@ import { HistoryView } from "./HistoryView";
 import { LiveRecords } from "./LiveRecords";
 import { Modal } from "./Modal";
 import { MoreMenu, type MenuItem } from "./MoreMenu";
-import { SharePanel } from "./SharePanel";
+import { AccessSheet } from "./AccessSheet";
 import { useSkillActions } from "./skill";
 import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
@@ -612,9 +612,8 @@ export function LiveEditor({
   const verified = app.verification
     ? ` ${app.verification.checks.length} ${app.verification.checks.length === 1 ? "view" : "views"} reviewed before launch${app.verification.checks.every((c) => c.compared) ? ", replay matched" : ""}.`
     : "";
-  const endsText = finished
-    ? `Closed ${endsLine(app.closedAt!)}.`
-    : `Ends ${endsLine(app.deadline)}.${serverApp ? " Its server action decides what is saved." : ""}${verified}`;
+  // Facts the old share panel gave beside the end date; they stay next to the link.
+  const linkFacts = (serverApp ? " Its server action decides what is saved." : "") + verified;
 
   const phoneTab = (id: ViewTab) => () => {
     if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
@@ -679,25 +678,24 @@ export function LiveEditor({
       >
         Share
       </button>
-      {share && (
-        <SharePanel
-          onClose={() => setShare(false)}
-          url={assigned ? undefined : url}
-          justPublished={!!published}
-          autoCopied={published?.copied}
-          linkNote={linkNote}
-          ends={endsText}
-          deadline={app.deadline}
-          onSaveEnds={assigned ? undefined : changeEnds}
-          embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
-          domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
-          access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
-          onCloseApp={() => {
-            setShare(false);
-            confirmClose(true);
-          }}
-        />
-      )}
+      <AccessSheet
+        app={app}
+        open={share}
+        onOpenChange={setShare}
+        url={assigned ? undefined : url}
+        justPublished={!!published}
+        autoCopied={published?.copied}
+        linkNote={linkNote + linkFacts}
+        onSaveEnds={assigned ? undefined : changeEnds}
+        embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
+        domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
+        assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+        reload={load}
+        onCloseApp={() => {
+          setShare(false);
+          confirmClose(true);
+        }}
+      />
     </div>
   );
 

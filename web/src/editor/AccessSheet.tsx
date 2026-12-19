@@ -1,0 +1,807 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Dialog as DialogPrimitive } from "radix-ui";
+import { Check, Copy, ExternalLink, Square, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { api } from "../api";
+import { copyText } from "../clipboard";
+import { optional } from "../optional";
+import { UntilLine } from "../UntilLine";
+import { resultTables } from "../projection";
+import { parseLocalInput } from "../time";
+import { track } from "../analytics";
+import type { SitePlan } from "../CustomDomain";
+import type { AppRun } from "../v2types";
+import { Fold } from "./Popover";
+import { localTime } from "./PublishPanel";
+import "./access.css";
+
+// The Access sheet. One place for who may open an app, which rows each person
+// sees, where it lives and when it ends, with a View-as check and the price
+// before anything changes. It replaces the share popover.
+
+type Who = "link" | "domain" | "people" | "deal";
+type Match = "email" | "domain" | "company" | "assigned";
+type Rule =
+  | { all: true; sentence?: string }
+  | { all?: false; field: string; match: Match; sentence?: string };
+type Deal = { id: string; name: string; stage?: string; company?: string };
+type Contact = { email: string; name?: string };
+type Impact = {
+  sentence?: string;
+  plan?: string;
+  activeApps?: number;
+  outsideUsers?: number;
+  monthly?: number;
+  within?: boolean;
+};
+
+const MATCH_WORDS: Record<Match, string> = {
+  email: "email",
+  domain: "email domain",
+  company: "company on their CRM contact",
+  assigned: "list I assign",
+};
+
+export function ruleSentence(r: Rule | null): string {
+  if (!r) return "Only you see the rows.";
+  if (r.sentence) return r.sentence;
+  if (r.all) return "Everyone sees all rows.";
+  return `Each person sees rows where ${r.field} matches their ${MATCH_WORDS[r.match]}.`;
+}
+
+function whoFrom(app: AppRun): Who {
+  const p = app.site?.plan;
+  if (p?.mode === "domain") return "domain";
+  if (p?.mode === "emails") return "people";
+  return "link";
+}
+
+const emailList = (text: string) =>
+  [...new Set(text.split(/[\s,;]+/).map((s) => s.trim().toLowerCase()).filter(Boolean))];
+
+export function AccessSheet({
+  app,
+  open,
+  onOpenChange,
+  url,
+  justPublished,
+  autoCopied,
+  linkNote,
+  onSaveEnds,
+  embed,
+  domain,
+  assigned,
+  reload,
+  onCloseApp,
+}: {
+  app: AppRun;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  url?: string;
+  justPublished?: boolean;
+  autoCopied?: boolean;
+  linkNote: string;
+  onSaveEnds?: (deadline: number) => Promise<void>;
+  embed?: ReactNode;
+  domain?: ReactNode;
+  // Apps for chosen people manage access with their own list.
+  assigned?: ReactNode;
+  reload: () => Promise<void>;
+  onCloseApp?: () => void;
+}) {
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const [copied, setCopied] = useState(!!autoCopied);
+  const [copyFailed, setCopyFailed] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 2400);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="as-scrim" />
+        <DialogPrimitive.Content
+          className="as-sheet"
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => {
+            if (!copyButton.current) return;
+            e.preventDefault();
+            copyButton.current.focus();
+          }}
+        >
+          <header className="as-head">
+            <div>
+              <DialogPrimitive.Title className="as-title">
+                {justPublished ? "Your app is live" : "Access"}
+              </DialogPrimitive.Title>
+              <p className="as-sub">{app.title}</p>
+            </div>
+            <DialogPrimitive.Close className="as-x" aria-label="Close">
+              <X size={18} />
+            </DialogPrimitive.Close>
+          </header>
+          <div className="as-body">
+            {url ? (
+              <section className="as-sec as-link-sec">
+                {justPublished && (
+                  <p className="as-done" role="status">
+                    <Check size={15} aria-hidden="true" />
+                    {autoCopied ? "Link copied. Send it to your prospect." : "Copy the link and send it."}
+                  </p>
+                )}
+                <div className="as-link">
+                  <Input
+                    readOnly
+                    aria-label="App link"
+                    value={url}
+                    className="font-mono text-[13px]"
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <Button
+                    ref={copyButton}
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyText(url);
+                      setCopyFailed(!ok);
+                      setCopied(ok);
+                      if (ok) track("access_link_copied", {});
+                    }}
+                  >
+                    {copied ? <Check size={15} /> : <Copy size={15} />}
+                    {copied ? "Copied" : "Copy link"}
+                  </Button>
+                  <Button asChild variant="outline" size="icon" aria-label="Open the app">
+                    <a href={url} target="_blank" rel="noreferrer">
+                      <ExternalLink size={15} />
+                    </a>
+                  </Button>
+                </div>
+                {copyFailed && (
+                  <p className="as-error" role="alert">
+                    Could not copy. Select the link and copy it yourself.
+                  </p>
+                )}
+                <p className="as-note">{linkNote}</p>
+              </section>
+            ) : (
+              <p className="as-note as-sec">{linkNote}</p>
+            )}
+            <section className="as-sec">
+              <h3>Who</h3>
+              {assigned ?? <WhoPicker app={app} reload={reload} />}
+            </section>
+            <section className="as-sec">
+              <h3>Rows</h3>
+              <RowRule app={app} />
+            </section>
+            <section className="as-sec">
+              <h3>View as</h3>
+              <ViewAs app={app} />
+            </section>
+            {(embed || domain) && (
+              <section className="as-sec">
+                <h3>Where</h3>
+                <div className="as-folds">
+                  {domain && <Fold title="Your own address and sign-in">{domain}</Fold>}
+                  {embed && <Fold title="Embed in your product or site">{embed}</Fold>}
+                </div>
+              </section>
+            )}
+            <section className="as-sec">
+              <h3>Until</h3>
+              <Until app={app} onSaveEnds={onSaveEnds} />
+            </section>
+          </div>
+          <footer className="as-foot">
+            <PriceImpact app={app} />
+            {onCloseApp && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="as-close-app"
+                onClick={onCloseApp}
+              >
+                <Square size={13} aria-hidden="true" />
+                Close app
+              </Button>
+            )}
+          </footer>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  );
+}
+
+function WhoPicker({ app, reload }: { app: AppRun; reload: () => Promise<void> }) {
+  const site = app.site;
+  const [who, setWho] = useState<Who>(() => whoFrom(app));
+  const [domain, setDomain] = useState(site?.plan.mode === "domain" ? site.plan.domain : "");
+  const [people, setPeople] = useState(
+    site?.plan.mode === "emails" ? site.plan.emails.join(", ") : "",
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const [crm, setCrm] = useState<"unknown" | "ok" | "missing">("unknown");
+  const [query, setQuery] = useState("");
+  const [deals, setDeals] = useState<Deal[]>([]);
+  const [deal, setDeal] = useState<Deal | null>(null);
+  const [contacts, setContacts] = useState<Contact[] | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void optional<{ deals: Deal[] } | Deal[]>(
+        "/api/crm/deals?q=" + encodeURIComponent(query.trim()),
+      ).then((r) => {
+        if (!alive) return;
+        if (r.state === "missing") return setCrm("missing");
+        if (r.state === "ok") {
+          setCrm("ok");
+          setDeals(Array.isArray(r.data) ? r.data : (r.data.deals ?? []));
+        }
+      });
+    }, query ? 250 : 0);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+  }, [query]);
+  async function pickDeal(d: Deal) {
+    setDeal(d);
+    setContacts(null);
+    const r = await optional<{ contacts: Contact[] } | Contact[]>(
+      `/api/crm/deals/${encodeURIComponent(d.id)}/contacts`,
+    );
+    const list = r.state === "ok" ? (Array.isArray(r.data) ? r.data : (r.data.contacts ?? [])) : [];
+    setContacts(list);
+    setPicked(new Set(list.map((c) => c.email.toLowerCase())));
+  }
+  const needsSite = who !== "link" && !site;
+  const plan: SitePlan | null =
+    who === "link"
+      ? { mode: "open" }
+      : who === "domain"
+        ? domain.trim()
+          ? { mode: "domain", domain: domain.trim().replace(/^@/, "").toLowerCase() }
+          : null
+        : who === "people"
+          ? emailList(people).length
+            ? { mode: "emails", emails: emailList(people) }
+            : null
+          : picked.size
+            ? { mode: "emails", emails: [...picked] }
+            : null;
+  async function save() {
+    if (!plan || !site) return;
+    setBusy(true);
+    setError("");
+    setSaved("");
+    try {
+      await api("/api/apps/" + app.id + "/domain", {
+        method: "signin",
+        hostname: site.host,
+        signIn: plan,
+      });
+      await reload();
+      setSaved(
+        plan.mode === "open"
+          ? "Saved. Anyone with the link can open it."
+          : plan.mode === "domain"
+            ? `Saved. People at ${plan.domain} sign in with their work email.`
+            : `Saved. ${plan.emails.length === 1 ? "1 person signs" : plan.emails.length + " people sign"} in with their email.`,
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const options: { id: Who; label: string; hint: string }[] = [
+    { id: "link", label: "Anyone with the link", hint: "No sign-in. Fast for a first look." },
+    { id: "domain", label: "People at an email domain", hint: "They sign in with a work email, such as acme.com." },
+    { id: "people", label: "Named people", hint: "Only the emails you list." },
+    {
+      id: "deal",
+      label: "Contacts on a CRM deal",
+      hint: crm === "missing" ? "Needs HubSpot or Salesforce connected." : "Pick the deal; its contacts sign in.",
+    },
+  ];
+  return (
+    <div className="as-who">
+      <div className="as-options" role="radiogroup" aria-label="Who may open it">
+        {options.map((o) => (
+          <label
+            key={o.id}
+            className={"as-option" + (who === o.id ? " is-on" : "") + (o.id === "deal" && crm === "missing" ? " is-off" : "")}
+          >
+            <input
+              type="radio"
+              name="as-who"
+              value={o.id}
+              checked={who === o.id}
+              disabled={o.id === "deal" && crm === "missing"}
+              onChange={() => {
+                setWho(o.id);
+                setSaved("");
+                setError("");
+              }}
+            />
+            <span>
+              <strong>{o.label}</strong>
+              <small>{o.hint}</small>
+            </span>
+          </label>
+        ))}
+      </div>
+      {who === "domain" && (
+        <label className="as-field">
+          <span>Email domain</span>
+          <Input
+            value={domain}
+            placeholder="acme.com"
+            onChange={(e) => setDomain(e.target.value)}
+          />
+        </label>
+      )}
+      {who === "people" && (
+        <label className="as-field">
+          <span>Emails, separated by commas</span>
+          <Input
+            value={people}
+            placeholder="dana@acme.com, lee@acme.com"
+            onChange={(e) => setPeople(e.target.value)}
+          />
+        </label>
+      )}
+      {who === "deal" && crm === "ok" && (
+        <div className="as-deal">
+          <label className="as-field">
+            <span>Deal</span>
+            <Input
+              value={query}
+              placeholder="Search deals"
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setDeal(null);
+                setContacts(null);
+              }}
+            />
+          </label>
+          {!deal && (
+            <ul className="as-list">
+              {deals.slice(0, 6).map((d) => (
+                <li key={d.id}>
+                  <button type="button" onClick={() => void pickDeal(d)}>
+                    <strong>{d.name}</strong>
+                    {d.stage && <small>{d.stage}</small>}
+                  </button>
+                </li>
+              ))}
+              {deals.length === 0 && <li className="as-note">No deals match.</li>}
+            </ul>
+          )}
+          {deal && contacts === null && <p className="as-note">Reading contacts on {deal.name}…</p>}
+          {deal && contacts && (
+            <ul className="as-list">
+              {contacts.length === 0 && <li className="as-note">This deal has no contacts with an email.</li>}
+              {contacts.map((c) => {
+                const key = c.email.toLowerCase();
+                return (
+                  <li key={key}>
+                    <label className="as-check">
+                      <input
+                        type="checkbox"
+                        checked={picked.has(key)}
+                        onChange={(e) =>
+                          setPicked((s) => {
+                            const n = new Set(s);
+                            if (e.target.checked) n.add(key);
+                            else n.delete(key);
+                            return n;
+                          })
+                        }
+                      />
+                      {c.name ? `${c.name}, ${c.email}` : c.email}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+      {needsSite ? (
+        <p className="as-note as-hold">
+          Sign-in by email needs the app on your own address. Add one under Where, then choose
+          people here.
+        </p>
+      ) : (
+        site && (
+          <div className="as-actions">
+            <Button type="button" size="sm" disabled={busy || !plan} onClick={() => void save()}>
+              {busy ? "Saving…" : "Save who can open it"}
+            </Button>
+            {saved && (
+              <span className="as-ok" role="status">
+                {saved}
+              </span>
+            )}
+          </div>
+        )
+      )}
+      {error && (
+        <p className="as-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function fieldsOf(app: AppRun): string[] {
+  const seen = new Set<string>();
+  for (const t of resultTables(app.state)) for (const r of t.rows.slice(0, 20)) Object.keys(r).forEach((k) => seen.add(k));
+  return [...seen].filter((k) => !k.startsWith("_")).slice(0, 40);
+}
+
+function RowRule({ app }: { app: AppRun }) {
+  const path = `/api/apps/${encodeURIComponent(app.id)}/rule`;
+  const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
+  const [rule, setRule] = useState<Rule | null>(null);
+  const [editing, setEditing] = useState(false);
+  const fields = useMemo(() => fieldsOf(app), [app]);
+  const [field, setField] = useState(fields.find((f) => /email|owner|company|account|domain/i.test(f)) ?? fields[0] ?? "");
+  const [match, setMatch] = useState<Match>("email");
+  const [all, setAll] = useState(false);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    void optional<{ rule: Rule | null } | Rule | null>(path).then((r) => {
+      if (!alive) return;
+      if (r.state === "ok") {
+        const value =
+          r.data && typeof r.data === "object" && "rule" in r.data ? (r.data.rule ?? null) : (r.data as Rule | null);
+        setRule(value);
+        setState("ok");
+      } else setState(r.state === "missing" ? "missing" : "error");
+    });
+    return () => {
+      alive = false;
+    };
+  }, [path]);
+  if (state === "loading") return <p className="as-note">Reading the row rule…</p>;
+  if (state === "missing")
+    return (
+      <p className="as-note as-hold">
+        {app.accessPlan
+          ? "Each person sees only the rows assigned to them."
+          : "Everyone who opens it sees all rows. A rule per person is not on this server yet."}
+      </p>
+    );
+  if (state === "error") return <p className="as-error">Could not read the row rule. Reload to try again.</p>;
+  async function save() {
+    if (all && !confirmAll) {
+      setError("Tick the box to confirm everyone sees every row.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const body = all ? { all: true } : { field, match };
+      const r = await api<{ rule: Rule | null } | Rule>(path, body);
+      setRule(r && typeof r === "object" && "rule" in r ? (r.rule ?? null) : (r as Rule));
+      setEditing(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="as-rule">
+      {!editing ? (
+        <>
+          <p className={"as-sentence" + (rule?.all ? " is-all" : "")}>{ruleSentence(rule)}</p>
+          <button type="button" className="u-link" onClick={() => setEditing(true)}>
+            Change the rule
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="as-sentence as-builder">
+            Each person sees rows where{" "}
+            <select aria-label="Field" value={field} disabled={all} onChange={(e) => setField(e.target.value)}>
+              {fields.length === 0 && <option value="">no fields yet</option>}
+              {fields.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>{" "}
+            matches their{" "}
+            <select aria-label="Matches" value={match} disabled={all} onChange={(e) => setMatch(e.target.value as Match)}>
+              {(Object.keys(MATCH_WORDS) as Match[]).map((m) => (
+                <option key={m} value={m}>
+                  {MATCH_WORDS[m]}
+                </option>
+              ))}
+            </select>
+            .
+          </p>
+          <label className="as-check">
+            <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
+            Everyone sees all rows instead
+          </label>
+          {all && (
+            <label className="as-check as-warn">
+              <input type="checkbox" checked={confirmAll} onChange={(e) => setConfirmAll(e.target.checked)} />
+              I understand every person who opens it sees every row.
+            </label>
+          )}
+          <div className="as-actions">
+            <Button type="button" size="sm" disabled={busy || (!all && !field)} onClick={() => void save()}>
+              {busy ? "Saving…" : "Save the rule"}
+            </Button>
+            <button type="button" className="u-link" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+      {error && (
+        <p className="as-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ViewAs({ app }: { app: AppRun }) {
+  const [email, setEmail] = useState("");
+  const [state, setState] = useState<"idle" | "busy" | "missing">("idle");
+  const [result, setResult] = useState<{ email: string; rows: Record<string, unknown>[] } | null>(null);
+  const [error, setError] = useState("");
+  async function run() {
+    const who = email.trim().toLowerCase();
+    if (!who.includes("@")) {
+      setError("Enter an email, such as dana@acme.com.");
+      return;
+    }
+    setState("busy");
+    setError("");
+    const r = await optional<{ rows?: Record<string, unknown>[]; tables?: { rows: Record<string, unknown>[] }[] }>(
+      `/api/apps/${encodeURIComponent(app.id)}/view-as`,
+      { email: who },
+    );
+    if (r.state === "missing") return setState("missing");
+    setState("idle");
+    if (r.state === "error") return setError(r.message);
+    const rows = r.data.rows ?? (r.data.tables ?? []).flatMap((t) => t.rows);
+    setResult({ email: who, rows });
+  }
+  if (state === "missing")
+    return (
+      <p className="as-note as-hold">
+        Checking what one person sees is not on this server yet. Open the link in a private window to try it.
+      </p>
+    );
+  const cols = result?.rows.length ? Object.keys(result.rows[0]).filter((k) => !k.startsWith("_")).slice(0, 4) : [];
+  return (
+    <div className="as-viewas">
+      <form
+        className="as-link"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run();
+        }}
+      >
+        <Input
+          type="email"
+          aria-label="Email to view as"
+          placeholder="dana@acme.com"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <Button type="submit" variant="outline" disabled={state === "busy"}>
+          {state === "busy" ? "Checking…" : "View as"}
+        </Button>
+      </form>
+      {error && (
+        <p className="as-error" role="alert">
+          {error}
+        </p>
+      )}
+      {result && (
+        <div className="as-viewas-out" role="status">
+          <p>
+            <strong>{result.email}</strong> sees {result.rows.length.toLocaleString()}{" "}
+            {result.rows.length === 1 ? "row" : "rows"}.
+          </p>
+          {cols.length > 0 && (
+            <table>
+              <thead>
+                <tr>
+                  {cols.map((c) => (
+                    <th key={c}>{c}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {result.rows.slice(0, 5).map((row, i) => (
+                  <tr key={i}>
+                    {cols.map((c) => (
+                      <td key={c}>{String(row[c] ?? "")}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type EndKind = "date" | "deal" | "goal" | "manual";
+
+function Until({ app, onSaveEnds }: { app: AppRun; onSaveEnds?: (deadline: number) => Promise<void> }) {
+  const [kind, setKind] = useState<EndKind>("date");
+  const [value, setValue] = useState(localTime(app.deadline));
+  const [goal, setGoal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [endRoute, setEndRoute] = useState<"unknown" | "missing">("unknown");
+  async function save() {
+    setError("");
+    setNote("");
+    if (kind === "date") {
+      if (!onSaveEnds) return;
+      const next = parseLocalInput(value);
+      if (!Number.isFinite(next) || next <= Date.now()) {
+        setError("Choose an end time in the future.");
+        return;
+      }
+      setBusy(true);
+      try {
+        await onSaveEnds(next);
+        setNote("Saved. The link stops working at that time.");
+      } catch (e) {
+        setError((e as Error).message || "Could not save the end time.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    setBusy(true);
+    const r = await optional(`/api/apps/${encodeURIComponent(app.id)}/end`, {
+      kind,
+      ...(kind === "goal" ? { label: goal.trim() } : {}),
+    });
+    setBusy(false);
+    if (r.state === "missing") return setEndRoute("missing");
+    if (r.state === "error") return setError(r.message);
+    setNote(
+      kind === "deal"
+        ? "Saved. It ends when the deal closes, won or lost. The date stays as the latest end."
+        : kind === "goal"
+          ? "Saved. It ends when you mark the goal met. The date stays as the latest end."
+          : "Saved. It stays open until you close it. The date stays as the latest end.",
+    );
+  }
+  const kinds: { id: EndKind; label: string }[] = [
+    { id: "date", label: "A date" },
+    { id: "deal", label: "Deal stage" },
+    { id: "goal", label: "A goal" },
+    { id: "manual", label: "By hand" },
+  ];
+  return (
+    <div className="as-until">
+      <UntilLine size="wide" createdAt={app.createdAt} deadline={app.deadline} closedAt={app.closedAt} />
+      <div className="as-seg" role="radiogroup" aria-label="It ends on">
+        {kinds.map((k) => (
+          <button
+            key={k.id}
+            type="button"
+            role="radio"
+            aria-checked={kind === k.id}
+            className={kind === k.id ? "is-on" : ""}
+            onClick={() => {
+              setKind(k.id);
+              setError("");
+              setNote("");
+            }}
+          >
+            {k.label}
+          </button>
+        ))}
+      </div>
+      {kind === "date" && (
+        <label className="as-field">
+          <span>Ends at</span>
+          <Input
+            type="datetime-local"
+            value={value}
+            min={localTime(Date.now() + 60000)}
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </label>
+      )}
+      {kind === "goal" && (
+        <label className="as-field">
+          <span>The goal, in a few words</span>
+          <Input value={goal} placeholder="Security review signed" onChange={(e) => setGoal(e.target.value)} />
+        </label>
+      )}
+      {kind !== "date" && endRoute === "missing" ? (
+        <p className="as-note as-hold">
+          Ending on a deal stage, a goal or by hand is not on this server yet. The date above still
+          applies.
+        </p>
+      ) : (
+        <div className="as-actions">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || (kind === "date" && !onSaveEnds) || (kind === "goal" && !goal.trim())}
+            onClick={() => void save()}
+          >
+            {busy ? "Saving…" : "Save the end"}
+          </Button>
+          {note && (
+            <span className="as-ok" role="status">
+              {note}
+            </span>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className="as-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PriceImpact({ app }: { app: AppRun }) {
+  const [impact, setImpact] = useState<Impact | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void optional<Impact>("/api/billing/impact?app=" + encodeURIComponent(app.id)).then((r) => {
+      if (alive && r.state === "ok") setImpact(r.data);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [app.id]);
+  if (!impact) return <span />;
+  const text =
+    impact.sentence ??
+    [
+      impact.activeApps != null ? `${impact.activeApps} active ${impact.activeApps === 1 ? "app" : "apps"}` : "",
+      impact.outsideUsers != null
+        ? `${impact.outsideUsers} outside ${impact.outsideUsers === 1 ? "person" : "people"}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(", ") +
+      (impact.plan ? ` on ${impact.plan}` : "") +
+      (impact.monthly != null ? `, $${impact.monthly.toLocaleString()} a month` : "") +
+      ".";
+  return (
+    <p className={"as-price" + (impact.within === false ? " is-over" : "")}>
+      <span className="as-price-label">Price</span>
+      {text}
+    </p>
+  );
+}
