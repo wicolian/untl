@@ -464,7 +464,7 @@ h2{font-size:15px;line-height:1.3;font-weight:600;margin:0 0 12px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:20px;box-shadow:0 1px 2px rgb(0 0 0 / .04)}
 .tabs{display:flex;gap:4px;padding:4px;background:var(--muted);border-radius:var(--radius-md);width:max-content;max-width:100%;overflow-x:auto}
 .tabs button{border:0;background:transparent;height:32px}
-.tabs button[aria-selected=true]{background:var(--card);box-shadow:0 1px 2px rgb(0 0 0 / .08)}
+.tabs button[aria-selected=true]{background:var(--card);box-shadow:0 0 0 1px var(--border),0 1px 2px rgb(0 0 0 / .08)}
 .wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-md)}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:0 12px;border-bottom:1px solid var(--border);vertical-align:middle;white-space:nowrap}

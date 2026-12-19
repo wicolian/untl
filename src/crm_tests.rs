@@ -392,7 +392,7 @@ async fn push_result_writes_a_note_on_the_deal_and_keeps_the_result() {
     let notes = state.lock().unwrap().notes.clone();
     assert_eq!(notes.len(), 1);
     let body = notes[0]["properties"]["hs_note_body"].as_str().unwrap();
-    assert!(body.contains("1 opens") && body.contains("Security review passed."), "{body}");
+    assert!(body.contains("1 open,") && body.contains("Security review passed."), "{body}");
     assert_eq!(notes[0]["associations"][0]["to"]["id"], "101");
     let (_, out) = call(&fx.app, &owner, "/api/crm/results", Value::Null).await;
     let out = json_of(&out);

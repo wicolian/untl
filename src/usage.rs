@@ -106,6 +106,21 @@ pub async fn by_key(db: &Database, key: &str, kind: Kind, label: &str) {
 }
 
 /// Totals for one app: opens, saves, actions, people and the top actions.
+/// "1 person, 3 opens, 2 actions, 0 saves" for a usage summary.
+pub fn counts(usage: &Value) -> String {
+    let one = |k: &str, a: &str, b: &str| {
+        let v = usage[k].as_i64().unwrap_or(0);
+        format!("{v} {}", if v == 1 { a } else { b })
+    };
+    format!(
+        "{}, {}, {}, {}",
+        one("people", "person", "people"),
+        one("opens", "open", "opens"),
+        one("actions", "action", "actions"),
+        one("saves", "save", "saves")
+    )
+}
+
 pub fn summary(conn: &Connection, app: &str) -> Outcome<Value> {
     let mut stmt = conn.prepare("SELECT at,who,kind,label FROM app_usage WHERE app=?1 ORDER BY at, id")?;
     let rows = stmt

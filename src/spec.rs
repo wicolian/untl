@@ -194,6 +194,8 @@ fn actions_of(functions: &Value) -> Vec<Value> {
         return Vec::new();
     };
     map.iter()
+        // `can_manage` only tells a POC page who is looking; it is not a feature.
+        .filter(|(name, _)| name.as_str() != "can_manage")
         .map(|(name, spec)| {
             let who = if spec["ownerOnly"] == true { "workspace" } else { "anyone with access" };
             json!({"name": name, "label": crate::templates::action_label(name), "who": who})
@@ -295,10 +297,15 @@ fn spec_text(title: &str, manifest: &Value, usage: &Value, deal: Option<&Value>,
     }
     s.push_str(&format!("Status: {}.\n", if closed { "closed" } else { "running" }));
     s.push_str("\n## Who used it\n");
-    let n = |k: &str| usage[k].as_i64().unwrap_or(0);
-    s.push_str(&format!("{} people, {} opens, {} actions, {} saves.\n", n("people"), n("opens"), n("actions"), n("saves")));
+    s.push_str(&format!("{}.\n", crate::usage::counts(usage)));
     for p in usage["peopleList"].as_array().into_iter().flatten().take(20) {
-        s.push_str(&format!("- {}: {} opens, {} actions.\n", p["who"].as_str().unwrap_or(""), p["opens"], p["actions"]));
+        let (o, a) = (p["opens"].as_i64().unwrap_or(0), p["actions"].as_i64().unwrap_or(0));
+        s.push_str(&format!(
+            "- {}: {o} {}, {a} {}.\n",
+            p["who"].as_str().unwrap_or(""),
+            if o == 1 { "open" } else { "opens" },
+            if a == 1 { "action" } else { "actions" }
+        ));
     }
     if let Some(top) = usage["topActions"].as_array().filter(|t| !t.is_empty()) {
         s.push_str("\nMost used actions:\n");

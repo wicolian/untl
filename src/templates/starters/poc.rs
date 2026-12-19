@@ -16,6 +16,7 @@ pub const ACTIONS: &[(&str, &str, &str)] = &[
     ("run_preview", "Run the integration preview", "anyone"),
     ("clear_log", "Clear the integration log", "owner"),
     ("load_sample", "Load sample rows", "owner"),
+    ("can_manage", "Check owner controls", "owner"),
     ("add_record", "Add a record", "anyone"),
 ];
 
@@ -78,6 +79,14 @@ fn prospect_column(cols: &Cols) -> String {
     cols.list[0].0.clone()
 }
 
+/// Every POC page asks once whether its viewer is the workspace side: only
+/// the owner can run this, so a prospect on the share link never sees owner
+/// controls that would refuse them.
+fn with_manager(mut functions: Value) -> Value {
+    functions["can_manage"] = json!({"ownerOnly": true, "code": "function (input, db) { return {owner: true}; }"});
+    functions
+}
+
 fn records_table(cols: &Cols, object: Option<&str>) -> Value {
     let mut table = Map::new();
     table.insert("columns".into(), Value::Object(cols.table()));
@@ -123,7 +132,7 @@ pub fn dashboard(title: &str, picked: Option<&Picked>, prospect: Option<&str>) -
         json!({"cols": cols.config(), "label": label, "sample": cols.sample && object.is_none(), "prospect": prospect, "key": key}),
         DASHBOARD_JS,
         Value::Object(tables),
-        functions,
+        with_manager(functions),
     )
 }
 
@@ -177,17 +186,17 @@ pub fn approval(title: &str, prospect: Option<&str>) -> String {
         "reject_request": {"ownerOnly": true, "code": decide("rejected", true)},
         "load_sample": {"ownerOnly": true, "code": "function (input, db) {
   if (db.list('requests', {limit: 1}).length) throw new Error('Sample requests are already loaded.');
-  [['Extra seats for the analytics team', 'Dana', 'Five more seats for the January pilot.', 1200, '2027-01-04T09:30'], ['SSO for the pilot', 'Ravi', 'Okta sign-in before the security review.', 0, '2027-01-05T11:00'], ['Raise API limit', 'Mei', 'Nightly export hits the limit at 02:00.', 300, '2027-01-06T08:15']]
+  [['Extra seats for the analytics team', 'Dana', 'Five more seats for the January pilot.', 1200, '2026-12-14T09:30'], ['SSO for the pilot', 'Ravi', 'Okta sign-in before the security review.', 0, '2026-12-15T11:00'], ['Raise API limit', 'Mei', 'Nightly export hits the limit at 02:00.', 300, '2026-12-16T08:15']]
     .forEach(([title, requester, detail, amount, created]) => db.insert('requests', {title, requester, detail, amount, status: 'pending', created}));
   return {loaded: true};
 }"},
     });
     let intro = if prospect.is_empty() {
-        "Ask for something, see its status, and decide with a reason. Every decision is kept.".to_owned()
+        "Ask for something, follow the status, and see each decision with its reason.".to_owned()
     } else {
-        format!("Requests from {prospect}: ask, see the status, and decide with a reason. Every decision is kept.")
+        format!("Requests from {prospect}: ask, follow the status, and see each decision with its reason.")
     };
-    file(title, &intro, json!({"prospect": prospect}), APPROVAL_JS, tables, functions)
+    file(title, &intro, json!({"prospect": prospect}), APPROVAL_JS, tables, with_manager(functions))
 }
 
 pub fn integration(title: &str, picked: Option<&Picked>, prospect: Option<&str>) -> String {
@@ -258,10 +267,11 @@ pub fn integration(title: &str, picked: Option<&Picked>, prospect: Option<&str>)
   return {loaded: true};
 }"});
     }
+    let lower = label.to_lowercase();
     let intro = if prospect.is_empty() {
-        format!("{label} flowing through a preview of the integration step, with a log of every record.")
+        format!("Run {lower} through a preview of the integration step. Every record is logged, and nothing leaves Untl.")
     } else {
-        format!("{prospect}'s {label} flowing through a preview of the integration step, with a log of every record.")
+        format!("Run {prospect}'s {lower} through a preview of the integration step. Every record is logged, and nothing leaves Untl.")
     };
     file(
         title,
@@ -269,21 +279,22 @@ pub fn integration(title: &str, picked: Option<&Picked>, prospect: Option<&str>)
         json!({"cols": cols.config(), "label": label, "sample": cols.sample && object.is_none(), "prospect": prospect, "bound": object.is_some()}),
         INTEGRATION_JS,
         Value::Object(tables),
-        functions,
+        with_manager(functions),
     )
 }
 
-const DASHBOARD_JS: &str = r#"let rows = [], total = 0, note = '';
+const DASHBOARD_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let rows = [], total = 0, note = '';
   const cols = cfg.cols, key = cfg.key;
   const nums = cols.filter((c) => c.type === 'number');
   const group = cols.find((c) => c.type === 'text' && c.name !== key) || cols.find((c) => c.name === key) || cols[0];
   const words = (n) => { const s = n.replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); };
   async function load() {
-    try { const out = await t.call('view', {}); rows = out.rows || []; total = out.total || 0; draw(''); }
+    try { manager = await probe; const out = await t.call('view', {}); rows = out.rows || []; total = out.total || 0; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   function tiles() {
-    const items = [['Rows', total.toLocaleString()]].concat(nums.slice(0, 3).map((c) => [words(c.name), rows.reduce((a, r) => a + (Number(r[c.name]) || 0), 0).toLocaleString()]));
+    const items = [['Records', total.toLocaleString()]].concat(nums.slice(0, 2).map((c) => [words(c.name), rows.reduce((a, r) => a + (Number(r[c.name]) || 0), 0).toLocaleString()]));
     return '<div class="tiles">' + items.map(([l, v]) => '<div class="tile"><span class="muted">' + esc(l) + '</span><b>' + esc(v) + '</b></div>').join('') + '</div>';
   }
   function chart() {
@@ -291,8 +302,8 @@ const DASHBOARD_JS: &str = r#"let rows = [], total = 0, note = '';
     rows.forEach((r) => { const g = String(r[group.name] ?? 'None'); sums[g] = (sums[g] || 0) + (num ? Number(r[num.name]) || 0 : 1); });
     const list = Object.entries(sums).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const max = Math.max(1, ...list.map((x) => x[1]));
-    return '<h2 class="gap">' + esc((num ? words(num.name) : 'Rows') + ' by ' + group.name.replace(/_/g, ' ')) + '</h2><div class="bars">' +
-      list.map(([g, v]) => '<div class="bar"><span title="' + esc(g) + '">' + esc(g) + '</span><i style="width:' + (v / max * 100).toFixed(1) + '%"></i><b>' + v.toLocaleString() + '</b></div>').join('') + '</div>';
+    return '<h2 class="gap">' + esc((num ? words(num.name) : 'Records') + ' by ' + group.name.replace(/_/g, ' ')) + '</h2><div class="bars">' +
+      list.map(([g, v]) => '<div class="bar"><span title="' + esc(g) + '">' + esc(g) + '</span><em class="track"><i style="width:' + (v / max * 100).toFixed(1) + '%"></i></em><b>' + v.toLocaleString() + '</b></div>').join('') + '</div>';
   }
   function draw(error) {
     let html = error ? '<p class="err" role="alert">' + esc(error) + '</p>' : note ? '<p class="ok" role="status">' + esc(note) + '</p>' : '';
@@ -305,15 +316,16 @@ const DASHBOARD_JS: &str = r#"let rows = [], total = 0, note = '';
         rows.map((r) => '<tr>' + cols.map((c) => '<td' + (c.type === 'number' ? ' class="n"' : '') + '>' + (typeof r[c.name] === 'number' ? r[c.name].toLocaleString() : esc(r[c.name])) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
       if (total > rows.length) html += '<p class="muted">Showing ' + rows.length + ' of ' + total.toLocaleString() + ' rows.</p>';
     }
-    root.innerHTML = '<style>.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}.tile{display:grid;gap:4px;padding:14px;border:1px solid var(--border);border-radius:var(--radius-md)}.tile b{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}</style>' + html;
+    root.innerHTML = '<style>.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:10px}.tile{display:grid;gap:2px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius-md);min-width:0}.tile span{color:var(--muted-foreground);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tile b{font-size:clamp(18px,5vw,22px);font-weight:600;font-variant-numeric:tabular-nums}.track{display:block;height:8px;border-radius:999px;background:var(--muted);overflow:hidden}.track i{display:block;height:100%;border-radius:999px;background:var(--primary);min-width:4px}</style>' + html;
     const s = root.querySelector('#sample'); if (s) s.onclick = async () => { try { await t.call('load_sample', {}); note = 'Sample usage loaded.'; await load(); } catch (e) { draw(e.message); } };
   }
   load();"#;
 
-const APPROVAL_JS: &str = r#"let data = {requests: [], decisions: []}, tab = 'list', note = '', deciding = null;
+const APPROVAL_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let data = {requests: [], decisions: []}, tab = 'list', note = '', deciding = null;
   const now = () => new Date().toISOString().slice(0, 16);
   async function load() {
-    try { const [r, d] = await Promise.all([t.read('requests'), t.read('decisions')]); data = {requests: r, decisions: d}; draw(''); }
+    try { manager = await probe; const [r, d] = await Promise.all([t.read('requests'), t.read('decisions')]); data = {requests: r, decisions: d}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   async function call(fn, input, done) {
@@ -329,28 +341,32 @@ const APPROVAL_JS: &str = r#"let data = {requests: [], decisions: []}, tab = 'li
     if (tab === 'new') {
       html += '<form id="new"><label>What do you need<input name="title" required maxlength="120"></label><label>Your name<input name="requester" required maxlength="80"></label><label>Amount, if any<input name="amount" type="number" min="0" step="any"></label><label class="full">Details<textarea name="detail" maxlength="1000"></textarea></label><button class="primary" type="submit">Submit request</button></form>';
     } else if (!data.requests.length) {
-      html += '<div class="empty"><p>No requests yet.</p><p class="muted">Submit the first one, or load three sample requests.</p><button class="primary" id="sample">Load sample requests</button></div>';
+      html += '<div class="empty"><p>No requests yet.</p><p class="muted">' + (manager ? 'Load three sample requests, or wait for the first one.' : 'Submit the first one under New request.') + '</p>' + (manager ? '<button class="primary" id="sample">Load sample requests</button>' : '<button class="primary" data-tab="new">New request</button>') + '</div>';
     } else {
       const sorted = data.requests.slice().sort((a, b) => String(b.created).localeCompare(String(a.created)));
-      html += '<div class="wrap"><table><thead><tr><th>Request</th><th>From</th><th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>' +
-        sorted.map((r) => { const d = data.decisions.find((x) => x.request === r.id); return '<tr><td class="w">' + esc(r.title) + (r.detail ? '<div class="muted">' + esc(r.detail) + '</div>' : '') + (d && d.reason ? '<div class="muted">Reason: ' + esc(d.reason) + '</div>' : '') + '</td><td>' + esc(r.requester) + '</td><td class="n">' + (r.amount == null ? '' : Number(r.amount).toLocaleString()) + '</td><td>' + badge(r.status) + '</td><td class="a">' + (r.status === 'pending' ? '<button class="sm" data-decide="' + r.id + '">Decide</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
-      const r = data.requests.find((x) => x.id === deciding);
-      if (r) html += '<h2 class="gap">Decide: ' + esc(r.title) + '</h2><form id="decide"><label>Your name<input name="by" maxlength="80"></label><label class="full">Reason (needed to reject)<textarea name="reason" maxlength="500"></textarea></label><div class="row"><button class="primary" type="submit" name="go" value="approve">Approve</button><button type="submit" name="go" value="reject">Reject</button></div></form>';
+      const decideForm = (r) => '<form id="decide" class="decide"><label>Your name<input name="by" maxlength="80"></label><label class="full">Reason (needed to reject)<textarea name="reason" maxlength="500"></textarea></label><div class="row"><button class="primary" type="submit" name="go" value="approve">Approve</button><button type="submit" name="go" value="reject">Reject</button><button type="button" class="ghost" id="cancel">Cancel</button></div></form>';
+      html += '<ul class="reqs">' + sorted.map((r) => {
+        const d = data.decisions.find((x) => x.request === r.id);
+        const meta = 'From ' + esc(r.requester) + (r.amount == null || r.amount === '' ? '' : ', amount ' + Number(r.amount).toLocaleString());
+        return '<li class="req"><div class="req-main"><b>' + esc(r.title) + '</b>' + (r.detail ? '<span class="muted">' + esc(r.detail) + '</span>' : '') + '<span class="muted">' + meta + '</span>' + (d && d.reason ? '<span>Reason: ' + esc(d.reason) + '</span>' : '') + '</div><div class="req-side">' + badge(r.status) + (manager && r.status === 'pending' && deciding !== r.id ? '<button class="sm" data-decide="' + r.id + '">Decide</button>' : '') + '</div>' + (deciding === r.id ? decideForm(r) : '') + '</li>';
+      }).join('') + '</ul>';
     }
-    root.innerHTML = '<style>.st-approved{border-color:var(--primary)}.st-rejected{color:var(--destructive)}</style>' + html + '</div>';
+    root.innerHTML = '<style>.st-approved{border-color:var(--primary)}.st-rejected{color:var(--destructive)}.reqs{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:var(--radius-md)}.req{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:flex-start;padding:12px 14px;border-bottom:1px solid var(--border)}.req:last-child{border-bottom:0}.req-main{display:grid;gap:2px;min-width:0;flex:1 1 200px}.req-main b{font-weight:500}.req-side{display:grid;gap:8px;justify-items:end;flex:none}.decide{flex-basis:100%;padding-top:12px;border-top:1px dashed var(--border)}button.ghost{border-color:transparent;background:transparent}</style>' + html + '</div>';
     root.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { tab = b.dataset.tab; draw(''); }; });
-    root.querySelectorAll('[data-decide]').forEach((b) => { b.onclick = () => { deciding = b.dataset.decide; draw(''); }; });
+    root.querySelectorAll('[data-decide]').forEach((b) => { b.onclick = () => { deciding = b.dataset.decide; draw(''); const f = root.querySelector('#decide input'); if (f) f.focus(); }; });
+    const c = root.querySelector('#cancel'); if (c) c.onclick = () => { deciding = null; draw(''); };
     const s = root.querySelector('#sample'); if (s) s.onclick = () => call('load_sample', {}, 'Three sample requests loaded.');
     const n = root.querySelector('#new'); if (n) n.onsubmit = (e) => { e.preventDefault(); tab = 'list'; call('submit_request', form(e.target), 'Request submitted. It waits for a decision.'); };
     const d = root.querySelector('#decide'); if (d) d.onsubmit = (e) => { e.preventDefault(); const go = e.submitter && e.submitter.value; const f = form(e.target); call(go === 'reject' ? 'reject_request' : 'approve_request', {request: deciding, by: f.by, reason: f.reason}, go === 'reject' ? 'Request rejected.' : 'Request approved.'); };
   }
   load();"#;
 
-const INTEGRATION_JS: &str = r#"let data = {records: [], runs: []}, note = '';
+const INTEGRATION_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let data = {records: [], runs: []}, note = '';
   const cols = cfg.cols, key = cols[0].name;
   const words = (n) => { const s = n.replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); };
   async function load() {
-    try { const [r, l] = await Promise.all([t.read('records'), t.read('runs')]); data = {records: r, runs: l}; draw(''); }
+    try { manager = await probe; const [r, l] = await Promise.all([t.read('records'), t.read('runs')]); data = {records: r, runs: l}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   async function call(fn, input, done) {
@@ -359,13 +375,13 @@ const INTEGRATION_JS: &str = r#"let data = {records: [], runs: []}, note = '';
   function draw(error) {
     let html = error ? '<p class="err" role="alert">' + esc(error) + '</p>' : note ? '<p class="ok" role="status">' + esc(note) + '</p>' : '';
     note = '';
-    html += '<div class="flow" aria-label="Integration steps"><span class="badge">Source</span><span class="muted">to</span><span class="badge">Map fields</span><span class="muted">to</span><span class="badge">Check</span><span class="muted">to</span><span class="badge">Target (preview)</span></div>';
+    html += '<ol class="flow" aria-label="Integration steps"><li><span class="rank">1</span>Read</li><li><span class="rank">2</span>Map</li><li><span class="rank">3</span>Check and send (preview)</li></ol>';
     if (!data.records.length) {
       html += '<div class="empty gap"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample ? 'Load four sample records, one with a bad email, to see the log.' : cfg.bound ? 'Records show here once the connected data has them.' : 'Add a record below.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample records</button>' : '') + '</div>';
     } else {
       html += '<h2 class="gap">' + esc(cfg.label) + '</h2><div class="wrap"><table><thead><tr>' + cols.map((c) => '<th>' + esc(words(c.name)) + '</th>').join('') + '</tr></thead><tbody>' +
         data.records.slice(0, 50).map((r) => '<tr>' + cols.map((c) => '<td>' + esc(r[c.name]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' +
-        '<div class="row gap"><button class="primary" id="run">Run the preview</button>' + (data.runs.length ? '<button id="clear">Clear the log</button>' : '') + '</div>';
+        '<div class="row gap"><button class="primary" id="run">Run the preview</button>' + (manager && data.runs.length ? '<button id="clear">Clear the log</button>' : '') + '</div>';
     }
     if (data.runs.length) {
       const ok = data.runs.filter((r) => r.step === 'Send (preview)' && r.status === 'ok').length, bad = data.runs.filter((r) => r.status === 'failed').length;
@@ -373,7 +389,7 @@ const INTEGRATION_JS: &str = r#"let data = {records: [], runs: []}, note = '';
         data.runs.slice(-60).reverse().map((r) => '<tr><td>' + esc(r.record) + '</td><td>' + esc(r.step) + '</td><td><span class="badge' + (r.status === 'failed' ? ' bad' : '') + '">' + esc(r.status === 'ok' ? 'OK' : 'Failed') + '</span></td><td class="w"><code>' + esc(r.detail) + '</code></td></tr>').join('') + '</tbody></table></div>';
     }
     if (!cfg.bound) html += '<h2 class="gap">Add a record</h2><form id="add">' + cols.map((c) => '<label>' + esc(words(c.name)) + '<input name="' + c.name + '" type="' + (c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text') + '" step="any"' + (c.name === key ? ' required' : '') + '></label>').join('') + '<button type="submit">Add record</button></form>';
-    root.innerHTML = '<style>.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.badge.bad{color:var(--destructive)}code{font-size:12px;white-space:pre-wrap;word-break:break-word}</style>' + html;
+    root.innerHTML = '<style>.flow{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;list-style:none;margin:0;padding:0;font-size:13px}.flow li{display:flex;gap:8px;align-items:center}.badge.bad{color:var(--destructive)}code{font-size:12px;white-space:pre-wrap;word-break:break-word}</style>' + html;
     const s = root.querySelector('#sample'); if (s) s.onclick = () => call('load_sample', {}, 'Four sample records loaded.');
     const run = root.querySelector('#run'); if (run) run.onclick = () => call('run_preview', {}, (o) => 'Preview done: ' + o.sent + ' would be sent, ' + o.failed + ' failed.');
     const c = root.querySelector('#clear'); if (c) c.onclick = () => call('clear_log', {}, 'Log cleared.');

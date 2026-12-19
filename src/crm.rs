@@ -1074,14 +1074,10 @@ struct Push {
 
 /// The note Untl writes on the deal: what the POC is, its state, and usage.
 pub fn note_text(title: &str, open: bool, usage: &Value, extra: Option<&str>) -> String {
-    let n = |k: &str| usage[k].as_i64().unwrap_or(0);
     let mut text = format!(
-        "Untl POC: {title}\nStatus: {}\nUsage: {} people, {} opens, {} actions, {} saves.",
+        "Untl POC: {title}\nStatus: {}\nUsage: {}.",
         if open { "running" } else { "closed" },
-        n("people"),
-        n("opens"),
-        n("actions"),
-        n("saves"),
+        crate::usage::counts(usage),
     );
     if let Some(list) = usage["topActions"].as_array().filter(|l| !l.is_empty()) {
         let parts: Vec<String> = list
