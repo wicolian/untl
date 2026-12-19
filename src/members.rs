@@ -75,6 +75,9 @@ pub struct Access {
     pub user: i64,
     pub workspace: i64,
     pub role: Role,
+    /// Signed in by SSO: the session reaches only the workspace whose
+    /// identity provider issued it, never the account's other workspaces.
+    pub pinned: bool,
 }
 
 pub fn init(conn: &Connection) -> Outcome<()> {
@@ -129,15 +132,32 @@ fn session_digest(h: &HeaderMap) -> Option<Vec<u8>> {
 /// request, so a removed member loses the shared workspace at once.
 pub fn access(db: &Connection, h: &HeaderMap) -> Outcome<Access> {
     let key = session_digest(h).ok_or_else(Error::signed_out)?;
-    let (user, chosen): (i64, Option<i64>) = db
+    let (user, chosen, pinned): (i64, Option<i64>, Option<i64>) = db
         .query_row(
-            "SELECT owner, workspace FROM sessions WHERE digest=?1",
+            "SELECT owner, workspace, sso FROM sessions WHERE digest=?1",
             [key],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
         .ok_or_else(Error::signed_out)?;
-    resolve(db, user, chosen)
+    let Some(pinned) = pinned else {
+        return resolve(db, user, chosen);
+    };
+    // An SSO session acts on its workspace only. Without that membership it
+    // is signed out; it never falls back to the account's own workspace.
+    let a = resolve(db, user, Some(pinned))?;
+    if a.workspace != pinned {
+        return Err(Error::signed_out());
+    }
+    Ok(Access { pinned: true, ..a })
+}
+
+/// True when this request's session was issued by SSO.
+fn pinned_session(db: &Connection, session: &[u8]) -> Outcome<bool> {
+    Ok(db
+        .query_row("SELECT sso IS NOT NULL FROM sessions WHERE digest=?1", [session], |r| r.get(0))
+        .optional()?
+        .unwrap_or(false))
 }
 
 fn is_guest(db: &Connection, user: i64) -> Outcome<bool> {
@@ -151,7 +171,7 @@ fn resolve(db: &Connection, user: i64, chosen: Option<i64>) -> Outcome<Access> {
         if is_guest(db, user)? {
             return Err(Error::signed_out());
         }
-        Ok(Access { user, workspace: user, role: Role::Owner })
+        Ok(Access { user, workspace: user, role: Role::Owner, pinned: false })
     };
     let Some(workspace) = chosen.filter(|w| *w != user) else {
         return own();
@@ -164,7 +184,7 @@ fn resolve(db: &Connection, user: i64, chosen: Option<i64>) -> Outcome<Access> {
         )
         .optional()?;
     match role.as_deref().and_then(Role::parse) {
-        Some(role) => Ok(Access { user, workspace, role }),
+        Some(role) => Ok(Access { user, workspace, role, pinned: false }),
         None => own(),
     }
 }
@@ -679,6 +699,11 @@ async fn accept(
 ) -> Reply {
     db.transact(move |db, time| {
         let session = session_digest(&h).ok_or_else(Error::signed_out)?;
+        if pinned_session(db, &session)? {
+            return Err(Error::forbidden(
+                "You signed in with single sign-on for one workspace. Sign in with your email to join another.",
+            ));
+        }
         let existing: Option<i64> = db
             .query_row("SELECT owner FROM sessions WHERE digest=?1", [&session], |r| r.get(0))
             .optional()?;
@@ -735,6 +760,12 @@ async fn accept(
 
 fn workspace_list(db: &Connection, a: &Access) -> Outcome<Value> {
     let mut out = Vec::new();
+    if a.pinned {
+        let name: String = db.query_row("SELECT name FROM owners WHERE id=?1", [a.workspace], |r| r.get(0))?;
+        let role = a.role.name();
+        out.push(json!({"id":a.workspace,"name":name,"role":role,"active":true}));
+        return Ok(json!({"workspaces":out}));
+    }
     // A hosted guest has no workspace of its own in this database.
     if !is_guest(db, a.user)? {
         let own: String = db.query_row("SELECT name FROM owners WHERE id=?1", [a.user], |r| r.get(0))?;
@@ -768,6 +799,9 @@ async fn switch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Swit
     db.transact(move |db, _| {
         let session = session_digest(&h).ok_or_else(Error::signed_out)?;
         let a = access(db, &h)?;
+        if a.pinned && input.workspace != a.workspace {
+            return Err(Error::not_found());
+        }
         let chosen = if input.workspace == a.user {
             None
         } else {

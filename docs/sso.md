@@ -18,8 +18,10 @@ Workspace, Keycloak, Auth0 and others).
 4. On the sign-in page people type their work email and choose Sign in with SSO.
 
 Untl reads the provider's discovery document when the owner saves, and refuses
-it unless the issuer matches and every endpoint uses HTTPS (plain HTTP is
-allowed only for `localhost` and `127.0.0.1`, for local tests). The client
+it unless the issuer matches and every endpoint uses HTTPS. Every call to the
+provider (discovery, token, keys) resolves the host first, refuses cloud
+metadata addresses, and connects only to the address it checked. A provider
+on your own network (private address) is allowed on self-host. The client
 secret is encrypted at rest with the server key, like connection secrets, and
 is never sent back to the browser. One domain belongs to one workspace on a
 server.
@@ -35,9 +37,18 @@ server.
   future, and `nonce` equals the one sent.
 - The token has an `email`, `email_verified` is not false, and the email is in
   the saved domain.
+- The callback must come back to the browser that started the sign-in: a
+  short-lived `untl_sso` cookie (HttpOnly, SameSite=Lax, 10 minutes) is checked
+  against the stored state, so a callback link from someone else's sign-in
+  signs nobody in.
 - The email is then mapped to the owner or an existing member. A new person
-  joins as a viewer only when the owner turned that on. Every SSO sign-in and
-  join goes to the audit log.
+  (no account on this server yet) joins as a viewer only when the owner turned
+  that on. An account that already exists on the server but is not a member is
+  refused: it must accept an invite with its own sign-in first. Every SSO
+  sign-in and join goes to the audit log.
+- An SSO session reaches only the workspace whose provider issued it. It
+  cannot switch to the person's other workspaces or accept invites; for that
+  they sign in with their email and password.
 
 A failed sign-in returns to the sign-in page with a short message and no
 session.
@@ -53,4 +64,5 @@ Enterprise plan.
 `src/sso.rs`, using the `openidconnect` crate for ID token verification and
 PKCE. Tests in `src/team_tests.rs` run a local fake provider with its own
 signing key and check that a wrong audience, wrong issuer, expired token, bad
-signature or wrong nonce is refused.
+signature or wrong nonce is refused, that a callback works only in the browser
+that started it, and that an outside account is never signed in or joined.

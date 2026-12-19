@@ -296,36 +296,63 @@ fn query(url: &str, name: &str) -> String {
     url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned()).unwrap()
 }
 
-/// One SSO sign-in: start, let the provider answer with `make(nonce)`, then
-/// follow the callback the way a browser does (top-level, cross-site).
+/// Start an SSO sign-in as a browser: the provider's authorize URL and the
+/// cookie that ties the sign-in to this browser.
+async fn sso_start(fx: &Fixture, email: &str) -> (String, String) {
+    let req = Request::post("/api/sso/start")
+        .header("host", "test.ts.net")
+        .header("origin", "https://test.ts.net")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"email":email}).to_string()))
+        .unwrap();
+    let response = fx.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let browser = response.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap();
+    let browser = browser.split(';').next().unwrap().to_owned();
+    assert!(browser.starts_with("untl_sso="), "{browser}");
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let out: Value = serde_json::from_slice(&bytes).unwrap();
+    (out["url"].as_str().unwrap().to_owned(), browser)
+}
+
+/// Come back from the provider the way a browser does (top-level,
+/// cross-site), with or without the browser cookie: the status, the session
+/// cookie when one was set, and where it sends the browser.
+async fn sso_callback(fx: &Fixture, state: &str, browser: Option<&str>) -> (u16, Option<String>, String) {
+    let mut req = Request::get(format!("/api/sso/callback?code=c1&state={state}"))
+        .header("host", "test.ts.net")
+        .header("sec-fetch-site", "cross-site");
+    if let Some(browser) = browser {
+        req = req.header(header::COOKIE, browser);
+    }
+    let response = fx.app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let cookie = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_owned())
+        .find(|c| c.starts_with("untl_session=") && c != "untl_session=");
+    let location = response.headers().get(header::LOCATION).map(|l| l.to_str().unwrap().to_owned()).unwrap_or_default();
+    (response.status().as_u16(), cookie, location)
+}
+
+/// Get the provider ready to answer this sign-in with `make(nonce)`.
+fn sso_prime(idp: &Arc<Mutex<Provider>>, url: &str, make: &dyn Fn(&str) -> String) {
+    let mut p = idp.lock().unwrap();
+    p.challenge = query(url, "code_challenge");
+    p.next = Some(make(&query(url, "nonce")));
+}
+
+/// One whole SSO sign-in in one browser.
 async fn sso_sign_in(
     fx: &Fixture,
     idp: &Arc<Mutex<Provider>>,
     email: &str,
     make: impl Fn(&str) -> String,
 ) -> (u16, Option<String>, String) {
-    let (code, out) = call(&fx.app, "", "/api/sso/start", json!({"email":email})).await;
-    assert_eq!(code, 200, "{out}");
-    let url = out["url"].as_str().unwrap();
-    let (state, nonce) = (query(url, "state"), query(url, "nonce"));
-    {
-        let mut p = idp.lock().unwrap();
-        p.challenge = query(url, "code_challenge");
-        p.next = Some(make(&nonce));
-    }
-    let req = Request::get(format!("/api/sso/callback?code=c1&state={state}"))
-        .header("host", "test.ts.net")
-        .header("sec-fetch-site", "cross-site")
-        .body(Body::empty())
-        .unwrap();
-    let response = fx.app.clone().oneshot(req).await.unwrap();
-    let cookie = response
-        .headers()
-        .get(header::SET_COOKIE)
-        .map(|c| c.to_str().unwrap().split(';').next().unwrap().to_owned())
-        .filter(|c| c != "untl_session=");
-    let location = response.headers().get(header::LOCATION).map(|l| l.to_str().unwrap().to_owned()).unwrap_or_default();
-    (response.status().as_u16(), cookie, location)
+    let (url, browser) = sso_start(fx, email).await;
+    sso_prime(idp, &url, &make);
+    sso_callback(fx, &query(&url, "state"), Some(&browser)).await
 }
 
 #[tokio::test]
@@ -395,25 +422,81 @@ async fn sso_state_works_once_and_new_people_join_only_when_the_owner_allows_it(
     let (code, out) = call(&fx.app, &new, "/api/apps", json!({})).await;
     assert!(refused(code, &out));
     // A state works once: the same callback again, with a good token ready, is refused.
-    let (_, out) = call(&fx.app, "", "/api/sso/start", json!({"email":"new@corp.test"})).await;
-    let url = out["url"].as_str().unwrap().to_owned();
-    let state = query(&url, "state");
+    let (url, browser) = sso_start(&fx, "new@corp.test").await;
     let make = token_for("new@corp.test");
     for signs_in in [true, false] {
-        {
-            let mut p = idp.lock().unwrap();
-            p.challenge = query(&url, "code_challenge");
-            p.next = Some(make(&query(&url, "nonce")));
-        }
-        let req = Request::get(format!("/api/sso/callback?code=c&state={state}"))
-            .header("host", "test.ts.net")
-            .body(Body::empty())
-            .unwrap();
-        let response = fx.app.clone().oneshot(req).await.unwrap();
-        let set = response.headers().get(header::SET_COOKIE).is_some_and(|c| !c.to_str().unwrap().starts_with("untl_session=;"));
-        assert_eq!(set, signs_in);
+        sso_prime(&idp, &url, &make);
+        let (_, cookie, _) = sso_callback(&fx, &query(&url, "state"), Some(&browser)).await;
+        assert_eq!(cookie.is_some(), signs_in);
     }
     // Members other than the owner cannot read or change the SSO setup.
     let (code, out) = call(&fx.app, &new, "/api/sso", Value::Null).await;
     assert!(refused(code, &out), "{code} {out}");
+}
+
+#[tokio::test]
+async fn sso_callback_signs_in_only_the_browser_that_started_it() {
+    let fx = Fixture::new();
+    let owner = signup_as(&fx.app, "Owner", "owner@corp.test").await;
+    let signer = Signer::new("k3");
+    let idp = Arc::new(Mutex::new(Provider { jwks: json!({"keys":[signer.jwk()]}), ..Default::default() }));
+    let issuer = provider(idp.clone()).await;
+    call(&fx.app, &owner, "/api/sso", json!({"issuer":issuer,"clientId":"c","clientSecret":"s","domain":"corp.test"})).await;
+    let now = chrono::Utc::now().timestamp();
+    let make = |n: &str| signer.sign(&json!({"iss":issuer,"aud":"c","sub":"o","email":"owner@corp.test",
+        "iat":now,"exp":now + 300,"nonce":n}));
+    // A callback link from someone else's sign-in, opened with no cookie or
+    // with another browser's cookie, signs nobody in.
+    let (url, _) = sso_start(&fx, "owner@corp.test").await;
+    sso_prime(&idp, &url, &make);
+    let (code, cookie, location) = sso_callback(&fx, &query(&url, "state"), None).await;
+    assert_eq!((code, cookie.is_none()), (303, true), "{location}");
+    let (url, _) = sso_start(&fx, "owner@corp.test").await;
+    let (_, other) = sso_start(&fx, "owner@corp.test").await;
+    sso_prime(&idp, &url, &make);
+    let (_, cookie, _) = sso_callback(&fx, &query(&url, "state"), Some(&other)).await;
+    assert!(cookie.is_none(), "another browser's cookie");
+}
+
+#[tokio::test]
+async fn sso_never_takes_over_an_account_from_outside_the_workspace() {
+    let fx = Fixture::new();
+    let owner = signup_as(&fx.app, "Owner", "owner@corp.test").await;
+    // Two people with their own workspaces on the same server, both in the domain.
+    let _outsider = signup_as(&fx.app, "Outsider", "outsider@corp.test").await;
+    let member = signup_as(&fx.app, "Member", "member@corp.test").await;
+    let link = invite(&fx.app, &owner, "member@corp.test", "builder").await;
+    let (code, out) = call(&fx.app, &member, &format!("/api/invites/{link}/accept"), json!({})).await;
+    assert_eq!(code, 200, "{out}");
+    let signer = Signer::new("k4");
+    let idp = Arc::new(Mutex::new(Provider { jwks: json!({"keys":[signer.jwk()]}), ..Default::default() }));
+    let issuer = provider(idp.clone()).await;
+    let (code, out) = call(&fx.app, &owner, "/api/sso", json!({"issuer":issuer,"clientId":"c","clientSecret":"s",
+        "domain":"corp.test","joinAsViewer":true})).await;
+    assert_eq!(code, 200, "{out}");
+    let now = chrono::Utc::now().timestamp();
+    let token_for = |email: &'static str| {
+        let (signer, issuer) = (&signer, issuer.clone());
+        move |n: &str| signer.sign(&json!({"iss":issuer,"aud":"c","sub":email,"email":email,"iat":now,"exp":now + 300,"nonce":n}))
+    };
+    // The workspace's provider names an account that is not a member: refused,
+    // even with joining on, and it does not become a member.
+    let (_, cookie, _) = sso_sign_in(&fx, &idp, "outsider@corp.test", token_for("outsider@corp.test")).await;
+    assert!(cookie.is_none(), "an outside account was signed in by another workspace's provider");
+    let (_, out) = call(&fx.app, &owner, "/api/members", Value::Null).await;
+    assert!(!out.to_string().contains("outsider@corp.test"), "{out}");
+    // A member signed in by SSO reaches the shared workspace only, never
+    // their own account's workspace.
+    let (_, cookie, _) = sso_sign_in(&fx, &idp, "member@corp.test", token_for("member@corp.test")).await;
+    let sso = cookie.expect("a member signs in");
+    let (code, out) = call(&fx.app, &sso, "/api/workspaces", Value::Null).await;
+    assert_eq!(code, 200, "{out}");
+    let spaces = out["workspaces"].as_array().unwrap();
+    assert_eq!(spaces.len(), 1, "{out}");
+    let (_, mine) = call(&fx.app, &member, "/api/workspaces", Value::Null).await;
+    let own = mine["workspaces"].as_array().unwrap().iter().find(|w| w["role"] == "owner").unwrap()["id"].clone();
+    let (code, out) = call(&fx.app, &sso, "/api/workspaces/switch", json!({"workspace":own})).await;
+    assert_eq!(code, 404, "{out}");
+    let (_, out) = call(&fx.app, &sso, "/api/members", Value::Null).await;
+    assert_eq!(out["role"], "builder", "{out}");
 }

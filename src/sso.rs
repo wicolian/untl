@@ -50,13 +50,26 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             authorize TEXT NOT NULL, token TEXT NOT NULL, jwks_uri TEXT NOT NULL,
             updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sso_states(
-            digest BLOB PRIMARY KEY, workspace INTEGER NOT NULL,
+            digest BLOB PRIMARY KEY, workspace INTEGER NOT NULL, browser BLOB NOT NULL,
             nonce TEXT NOT NULL, verifier TEXT NOT NULL, expires INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sso_jwks(
             issuer TEXT PRIMARY KEY, body TEXT NOT NULL, fetched INTEGER NOT NULL);",
     )?;
+    // The workspace an SSO session is pinned to (see members::access).
+    let has_sso = conn
+        .prepare("PRAGMA table_info(sessions)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == "sso");
+    if !has_sso {
+        conn.execute("ALTER TABLE sessions ADD COLUMN sso INTEGER", [])?;
+    }
     Ok(())
 }
+
+/// The cookie that ties a started sign-in to the browser that started it, so
+/// a callback URL from someone else's sign-in cannot sign this browser in.
+const BROWSER_COOKIE: &str = "untl_sso";
 
 pub fn routes() -> Router<Database> {
     Router::new()
@@ -92,11 +105,11 @@ fn owner_only(db: &Connection, h: &HeaderMap) -> Outcome<crate::members::Access>
     Ok(a)
 }
 
-/// An issuer must be HTTPS. Plain HTTP is allowed only on the loopback
-/// address, for a provider running on the same machine (and the tests).
+/// An issuer and its endpoints must be HTTPS. The tests run a provider on
+/// the loopback address over plain HTTP; a real server never accepts that.
 fn issuer_url(raw: &str) -> Option<String> {
     let url = reqwest::Url::parse(raw.trim()).ok()?;
-    let loopback = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    let loopback = cfg!(test) && matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
     let ok = (url.scheme() == "https" || (url.scheme() == "http" && loopback))
         && url.username().is_empty()
         && url.password().is_none()
@@ -105,10 +118,23 @@ fn issuer_url(raw: &str) -> Option<String> {
     ok.then(|| raw.trim().trim_end_matches('/').to_owned())
 }
 
-fn http() -> Outcome<reqwest::Client> {
+/// A client for one identity provider URL. The host is resolved and checked
+/// against the shared address block list (cloud metadata is never reached;
+/// private addresses only on self-host, where an in-house provider is
+/// normal), and the connection is pinned to the checked address so a second
+/// DNS answer cannot point it elsewhere.
+async fn http(url: &str) -> Outcome<reqwest::Client> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| Error::bad("The identity provider address is not valid."))?;
+    let host = parsed.host_str().unwrap_or_default().trim_matches(['[', ']']).to_owned();
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let internal = crate::connectors::internal_allowed(true);
+    let addr = crate::connectors::checked_addr("identity provider", &host, port, internal)
+        .await
+        .map_err(|_| Error::bad("This server may not reach that identity provider address."))?;
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
+        .resolve(&host, addr)
         .build()
         .map_err(|_| Error::internal())
 }
@@ -125,7 +151,8 @@ struct Discovery {
 /// issuer it was fetched for.
 async fn discover(issuer: &str) -> Outcome<Discovery> {
     let fail = || Error::bad("Could not read the identity provider's OpenID configuration. Check the issuer URL.");
-    let doc: Discovery = http()?
+    let doc: Discovery = http(issuer)
+        .await?
         .get(format!("{issuer}/.well-known/openid-configuration"))
         .send()
         .await
@@ -268,7 +295,7 @@ fn origin(h: &HeaderMap) -> Outcome<String> {
 struct Start {
     email: String,
 }
-async fn start(State(db): State<Database>, h: HeaderMap, Json(input): Json<Start>) -> Reply {
+async fn start(State(db): State<Database>, h: HeaderMap, Json(input): Json<Start>) -> Outcome<Response> {
     let domain = input
         .email
         .trim()
@@ -277,6 +304,8 @@ async fn start(State(db): State<Database>, h: HeaderMap, Json(input): Json<Start
         .ok_or_else(|| Error::bad("Enter your work email."))?;
     let redirect = format!("{}/api/sso/callback", origin(&h)?);
     let state = token();
+    let browser = token();
+    let browser_digest = digest(&browser);
     let nonce = Nonce::new_random();
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let (state_digest, nonce_text, verifier_text) =
@@ -295,8 +324,8 @@ async fn start(State(db): State<Database>, h: HeaderMap, Json(input): Json<Start
             })?;
             db.execute("DELETE FROM sso_states WHERE expires<=?1", [time])?;
             db.execute(
-                "INSERT INTO sso_states(digest,workspace,nonce,verifier,expires) VALUES(?1,?2,?3,?4,?5)",
-                params![state_digest, workspace, nonce_text, verifier_text, time + STATE_MS],
+                "INSERT INTO sso_states(digest,workspace,browser,nonce,verifier,expires) VALUES(?1,?2,?3,?4,?5,?6)",
+                params![state_digest, workspace, browser_digest, nonce_text, verifier_text, time + STATE_MS],
             )?;
             Ok((authorize, client_id))
         })
@@ -312,7 +341,10 @@ async fn start(State(db): State<Database>, h: HeaderMap, Json(input): Json<Start
         .append_pair("code_challenge", challenge.as_str())
         .append_pair("code_challenge_method", "S256")
         .append_pair("login_hint", input.email.trim());
-    Ok(Json(json!({"url": url.to_string()})))
+    // Lax, so the identity provider's top-level redirect back still carries it.
+    let secure = if origin(&h)?.starts_with("https://") { "; Secure" } else { "" };
+    let cookie = format!("{BROWSER_COOKIE}={browser}; Path=/api/sso; Max-Age=600; HttpOnly; SameSite=Lax{secure}");
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({"url": url.to_string()}))).into_response())
 }
 
 /// The claims Untl uses from a verified ID token.
@@ -372,7 +404,8 @@ async fn jwks(db: &Database, issuer: &str, uri: &str, fresh: bool) -> Outcome<St
     if let Some((body, _)) = cached.filter(|_| !fresh) {
         return Ok(body);
     }
-    let body = http()?
+    let body = http(uri)
+        .await?
         .get(uri)
         .send()
         .await
@@ -420,8 +453,17 @@ struct Tokens {
 fn back(message: &str) -> Response {
     let text: String = message.chars().filter(|c| c.is_ascii_alphanumeric() || " .,'-".contains(*c)).collect();
     let target = format!("/?sso={}", text.replace(' ', "+"));
-    (StatusCode::SEE_OTHER, [(header::LOCATION, target), (header::CACHE_CONTROL, "no-store".into())]).into_response()
+    // A JSON body, so api::guard keeps this redirect as it is (it rewrites
+    // any other non-2xx /api/ answer into a JSON error).
+    (
+        StatusCode::SEE_OTHER,
+        [(header::LOCATION, target), (header::CACHE_CONTROL, "no-store".into()), (header::SET_COOKIE, CLEAR_BROWSER.into())],
+        Json(json!({"error": message})),
+    )
+        .into_response()
 }
+
+const CLEAR_BROWSER: &str = "untl_sso=; Path=/api/sso; Max-Age=0; HttpOnly; SameSite=Lax";
 
 async fn callback(State(db): State<Database>, h: HeaderMap, Query(q): Query<Callback>) -> Response {
     match finish(&db, &h, q).await {
@@ -438,22 +480,32 @@ async fn finish(db: &Database, h: &HeaderMap, q: Callback) -> Result<Response, S
         return Err("Sign-in did not finish. Try again.".into());
     };
     let redirect = format!("{}/api/sso/callback", origin(h).map_err(|_| "Sign-in did not finish.")?);
+    let browser = h
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix(&format!("{BROWSER_COOKIE}=")).map(str::to_owned))
+        .map(|b| digest(&b));
     // The state works once and for ten minutes, whatever happens next.
     let state_digest = digest(&state);
     let started = db
         .transact(move |db, time| {
-            let row: Option<(i64, String, String, i64)> = db
+            let row: Option<(i64, Vec<u8>, String, String, i64)> = db
                 .query_row(
-                    "SELECT workspace,nonce,verifier,expires FROM sso_states WHERE digest=?1",
+                    "SELECT workspace,browser,nonce,verifier,expires FROM sso_states WHERE digest=?1",
                     [&state_digest],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .optional()?;
             db.execute("DELETE FROM sso_states WHERE digest=?1", [&state_digest])?;
-            let Some((workspace, nonce, verifier, expires)) = row.filter(|r| r.3 > time) else {
+            // The callback must come back to the browser that started it.
+            let same_browser = |stored: &[u8]| {
+                browser.as_deref().is_some_and(|b| bool::from(subtle::ConstantTimeEq::ct_eq(b, stored)))
+            };
+            let Some((workspace, _, nonce, verifier, _)) = row.filter(|r| r.4 > time && same_browser(&r.1)) else {
                 return Ok(None);
             };
-            let _ = expires;
             let config: (String, String, String, String, String, bool) = db.query_row(
                 "SELECT issuer,client_id,secret,token,jwks_uri,join_viewer FROM sso_config WHERE workspace=?1",
                 [workspace],
@@ -467,7 +519,8 @@ async fn finish(db: &Database, h: &HeaderMap, q: Callback) -> Result<Response, S
         return Err("This sign-in link has expired. Try again.".into());
     };
     let secret = crate::connectors::open(&sealed).map_err(|_| "Single sign-on is not set up correctly. Ask a workspace owner.")?;
-    let tokens: Tokens = http()
+    let tokens: Tokens = http(&token_url)
+        .await
         .map_err(|_| "Sign-in did not finish.")?
         .post(&token_url)
         .basic_auth(&client_id, Some(&secret))
@@ -513,18 +566,14 @@ async fn finish(db: &Database, h: &HeaderMap, q: Callback) -> Result<Response, S
                         |r| r.get(0),
                     )?)
             };
+            // An account that exists outside this workspace is never joined or
+            // signed in by this workspace's provider: it must accept an invite
+            // with its own sign-in first. Only new people join by SSO.
             let user = match found {
                 Some(user) if member(user)? => user,
-                Some(_) | None if !join_viewer => {
+                Some(_) => return Ok(Err("You are not a member of this workspace. Ask an owner to invite you.")),
+                None if !join_viewer => {
                     return Ok(Err("You are not a member of this workspace. Ask an owner to invite you."));
-                }
-                Some(user) => {
-                    db.execute(
-                        "INSERT INTO members(workspace,user,role,added) VALUES(?1,?2,'viewer',?3)",
-                        params![workspace, user, time],
-                    )?;
-                    record(db, workspace, time, &verified.email, "member.joined", &format!("{} as viewer by SSO", verified.email))?;
-                    user
                 }
                 None => {
                     let name = verified.name.clone().unwrap_or_else(|| verified.email.split('@').next().unwrap_or("Member").to_owned());
@@ -540,9 +589,10 @@ async fn finish(db: &Database, h: &HeaderMap, q: Callback) -> Result<Response, S
                 }
             };
             let chosen = (user != workspace).then_some(workspace);
+            // Pinned: this session reaches this workspace only.
             db.execute(
-                "INSERT INTO sessions(digest,owner,expires,workspace) VALUES(?1,?2,?3,?4)",
-                params![session, user, time + crate::api::SESSION_MS, chosen],
+                "INSERT INTO sessions(digest,owner,expires,workspace,sso) VALUES(?1,?2,?3,?4,?5)",
+                params![session, user, time + crate::api::SESSION_MS, chosen, workspace],
             )?;
             crate::members::record_signin(db, user, workspace, time, "SSO")?;
             Ok(Ok(()))
@@ -554,5 +604,6 @@ async fn finish(db: &Database, h: &HeaderMap, q: Callback) -> Result<Response, S
     *response.status_mut() = StatusCode::SEE_OTHER;
     response.headers_mut().insert(header::LOCATION, header::HeaderValue::from_static("/"));
     response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response.headers_mut().append(header::SET_COOKIE, header::HeaderValue::from_static(CLEAR_BROWSER));
     Ok(response)
 }
