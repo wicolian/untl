@@ -89,3 +89,44 @@ Version 5 changed 23 apps from fail to pass and no app from pass to fail. The th
 ## First-seconds check and automatic fix
 
 After Generate, Studio checks the preview frame for a script error, an unhandled rejection, a blank page or sideways overflow at 390 px, and sends one failed check through the repair path once when the build used Nexus Auto. Method: 30 non-dataset prompts (22 from `scripts/eval-generator.mjs`: p01 to p16 and p19 to p24; 8 from `scripts/eval-prompts-heldout.json`: h01 to h08) on a normal local server, and the first 20 of those on a local server with `UNTL_GUEST_ORIGIN=https://run.untl.fyi`, driven through the real Studio page at 1440; all 50 passed the check and 0 needed the fix. Good apps took about 0.4 s more (normal median 0.364 s, hosted median 0.372 s). To test the repair, 10 good generations (p01 to p10) were each broken on purpose in the reply before Studio saw it, two per kind: missing function, bad selector on load, rejection on load, empty first render and a 600 px wide table. The check found 10 of 10, the automatic fix repaired 9 of 10, and the repaired apps added a median 2.0 s (range 1.9 to 2.8 s). The one failed repair was an empty page with all scripts and body content removed; the page showed Fix with Nexus. On the hosted server, 3 prompts asking for server-enforced limits produced server actions and all 3 passed the check.
+
+## Builder evaluation on the connected map (20 Dec 2026)
+
+The founder's 17 Dec test was that Lovable built an app in seconds while Untl returned HTML with no context. This evaluation measures the project builder (`/api/builds`) on 12 real prompts for the sales-engineering POC wedge and its neighbours. Each prompt runs against a sample SaaS map of four connected objects (Accounts, Deals, Tickets, Usage) with links. The prompts and the sample rows are in [builder-prompts.json](builder-prompts.json).
+
+Method: `scripts/eval-builder.mjs` against a local server with Nexus Auto and `UNTL_PLAN_LIMIT=1000`, a fresh workspace account per run. The four datasets and three links are created through the API. Each prompt sends `POST /api/builds` with the prompt and its bound objects (all their fields), polls until done, reads the saved version source, then launches the app and opens it at 390x844 with agent-browser. Six checks, fixed before the first run:
+
+- `mapBound`: the source calls `dataset("Name")` for every bound object, uses at least one field of each, and does not hard-code sample row values.
+- `noDeadButtons`: the existing `honest.rs` dead-button check (ported to the scorer) finds no button without a working handler.
+- `actionsAndTables`: `src/untl.json` declares at least one app table with columns and at least one action with a non-empty label.
+- `emptyAndError`: the source renders an empty state (`Empty` from `@/components/ui/empty`) and an error state (`ErrorState` or `role="alert"`).
+- `phoneRenders`: at 390x844 the app frame renders text, has no uncaught error and no horizontal overflow.
+- `fastBuild`: the build finished in under 60 s without falling back to the one-page builder.
+
+Before is commit `2d49de5` (baseline results in `builder-before.json` and `.md`). After is commit `347e82f` (results in `builder-after.json` and `.md`), with the one-page prompt change in `2ca1084`.
+
+| ID | Prompt | Before | Before time (s) | After | After template | After time (s) |
+| --- | --- | --- | --- | --- | --- | --- |
+| b01 | Usage dashboard for Acme's admins, ending whe... | FAIL (actionsAndTables, emptyAndError) | 23.6 | PASS | Usage dashboard | 13.9 |
+| b02 | Approval flow for discount requests over 20% | FAIL (actionsAndTables) | 21.8 | PASS | Discount approvals | 27.3 |
+| b03 | Integration preview showing Acme's tickets fl... | FAIL (actionsAndTables, fastBuild) | 64.1 | PASS | Jira integration preview | 10.9 |
+| b04 | Partner portal for our Q1 summit | FAIL (actionsAndTables) | 36.3 | PASS | Partner portal | 9.7 |
+| b05 | Renewal tracker for my book of accounts | FAIL (actionsAndTables) | 26.7 | PASS | Renewal tracker | 9.2 |
+| b06 | Support ticket triage board for our customer ... | FAIL (actionsAndTables) | 46.0 | PASS | Renewal tracker | 32.7 |
+| b07 | Deal inspection workspace for a prospect call... | FAIL (actionsAndTables, emptyAndError) | 22.4 | PASS | Usage dashboard | 20.7 |
+| b08 | Expansion planner showing which accounts have... | FAIL (actionsAndTables) | 37.9 | PASS | Usage dashboard | 44.9 |
+| b09 | Customer onboarding tracker for new accounts ... | FAIL (actionsAndTables) | 44.2 | PASS | Renewal tracker | 17.6 |
+| b10 | QBR brief page for one account with usage, de... | FAIL (actionsAndTables, phoneRenders) | 19.3 | PASS | Usage dashboard | 26.2 |
+| b11 | At-risk account alerts for the renewal team | FAIL (actionsAndTables) | 41.8 | PASS | Usage dashboard | 20.2 |
+| b12 | Deal registration portal for channel partners | FAIL (actionsAndTables) | 46.0 | PASS | Partner portal | 17.5 |
+
+| Run | Passed | Map | Buttons | Actions+tables | Empty/error | Phone | Under 60 s | Median build (s) | Model calls | Tokens | Cost (USD) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 0 of 12 | 12 | 12 | 0 | 10 | 11 | 11 | 36.3 | 153 | 3,723,513 | $0.6609 |
+| After | 12 of 12 | 12 | 12 | 12 | 12 | 12 | 12 | 17.6 | 93 | 2,358,403 | $0.2822 |
+
+The median is the lower middle of 12. Baseline b03 was 64.1 s and b10 overflowed at 642 px wide on a phone; the after run has no failure.
+
+An intermediate try is not in the table: feeding sample rows and the new prompt and repair checks without starter templates. On its first three prompts, b01 and b02 hit the 24-call cap (63 s and 61 s) and b03 fell back to the one-page builder, so the run was stopped after 3 of 12. That is why the builder now routes template-shaped prompts to a working starter (dashboard, approval, integration preview, partner portal, tracker) and edits it.
+
+What this does not cover: one run per prompt, one model (Nexus Auto), synthetic sample rows, a phone check at page load (not full interaction), and connector actions are checked as declarations in the source, not executed against a live Jira or database.
