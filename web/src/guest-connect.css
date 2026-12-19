@@ -230,4 +230,23 @@
     min-height: 40px;
   }
 }
+.gc-signin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gc-signin strong {
+  color: var(--ink);
+  font-weight: 550;
+}
 }

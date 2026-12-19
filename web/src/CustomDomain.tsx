@@ -6,6 +6,7 @@ import type { AppRun } from "./v2types";
 import "./domain.css";
 import { copyText } from "./clipboard";
 import { track } from "./analytics";
+import { GuestDataSetting } from "./GuestDataSetting";
 
 export function siteOrigin(raw: string) {
   const value = raw.trim().toLowerCase();
@@ -537,6 +538,7 @@ export function SiteDomain({
           </button>
         </div>
       )}
+      <GuestDataSetting app={app} />
     </section>
   );
 }

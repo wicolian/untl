@@ -15,6 +15,7 @@ const billing = require("./billing.js");
 const voice = require("./voice.js");
 const github = require("./github.js");
 const domains = require("./domains.js");
+const guestPull = require("./guestpull.js")({ readConnectorsKey: (...a) => readConnectorsKey(...a) });
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
 const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
@@ -1705,6 +1706,9 @@ function workspaceRetry(event) {
   );
 }
 exports.handler = async (event, context) => {
+  // The guest runtime asks for one prospect source read (operator/guestpull.js).
+  if (!Object.hasOwn(event, "requestContext") && event.task === guestPull.TASK)
+    return guestPull.work(event);
   if (
     !Object.hasOwn(event, "requestContext") &&
     event.task === "untl.retire.v1"

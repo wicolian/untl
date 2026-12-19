@@ -234,7 +234,7 @@ export default function GuestConnect() {
                 <span className="gc-item-label">{connection.label}</span>
                 <span className="gc-item-meta">
                   {rowsText(connection.rows)}
-                  {connection.updated ? ` · ${when(connection.updated)}` : ""}
+                  {connection.updated ? `, updated ${when(connection.updated)}` : ""}
                 </span>
               </div>
               <div className="gc-item-actions">
@@ -421,5 +421,29 @@ export default function GuestConnect() {
         </div>
       </form>
     </section>
+  );
+}
+
+// On the plain share link nobody is signed in, so nobody can connect data.
+// When the owner allows it, name the app's own address to sign in there.
+export function ConnectSignInNote({ at }: { at: string }) {
+  let host = "";
+  try {
+    const url = new URL(at);
+    if (url.protocol === "https:") host = url.hostname;
+  } catch {
+    host = "";
+  }
+  if (!host) return null;
+  return (
+    <p className="gc-signin">
+      <span>
+        Try it on your own data: sign in at <strong>{host}</strong> to connect a
+        CSV, Sheet, database or CRM.
+      </span>
+      <a className="u-link" href={"https://" + host + "/"}>
+        Sign in
+      </a>
+    </p>
   );
 }

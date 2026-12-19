@@ -71,6 +71,10 @@ impl Error {
     pub fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "Record not found.", None)
     }
+    /// The HTTP status, for a reply that leaves this process as JSON.
+    pub fn status_code(&self) -> u16 {
+        self.0.as_u16()
+    }
     pub fn message(&self) -> &str {
         &self.1
     }

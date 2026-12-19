@@ -4,10 +4,13 @@
 const { randomBytes } = require('node:crypto');
 const live = require('./live');
 const tables = require('./tables');
+const guestdata = require('./guestdata');
 function memoryStore() {
   const apps = new Map(), grants = new Map(), rates = new Map();
   const liveHeads = new Map(), livePages = new Map(), liveRates = new Map();
   const tableRows = new Map(), tableSeqs = new Map(), tableVersions = new Map();
+  // Prospect connections (docs/bring-your-data.md): one per app, person and source.
+  const guestConns = new Map(), guestEvents = new Map();
   // Shared map objects, keyed by store and object, never by app. Nothing here
   // is dropped when an app closes or is purged.
   const sharedRows = new Map(), sharedSeqs = new Map(), sharedVersions = new Map(), storeOwners = new Map();
@@ -360,6 +363,67 @@ function memoryStore() {
       if (text) next.rowRule = text; else delete next.rowRule;
       apps.set(app.id, next);
       return true;
+    },
+    setGuestData(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.guestData = text; else delete next.guestData;
+      apps.set(app.id, next);
+      return true;
+    },
+    async guestList(appId, email) {
+      return [...guestConns.values()].filter(c => c.app === appId && c.email === email)
+        .sort((a, b) => a.created - b.created).map(c => ({ ...c }));
+    },
+    async guestReplace(app, schema, table, email, source, entry, data, kind, now) {
+      activeApp(app.id, app.grant, now);
+      const k = app.id + ':' + email + ':' + source;
+      const existing = guestConns.get(k);
+      if (kind === 'refreshed' && (!existing || existing.cid !== entry.cid)) throw guestdata.fail(404, 'Record not found.');
+      const own = { ...(tableRows.get(app.id) || {}) };
+      const done = guestdata.replaced(own[table] || [], existing?.rowIds || [], data, tableSeqs.get(app.id) || 0);
+      own[table] = done.rows;
+      if (guestdata.bytesOf(own) > tables.LIMITS.bytes) throw guestdata.fail(429, 'This app has reached its 3 MB row limit.');
+      tableRows.set(app.id, own);
+      tableSeqs.set(app.id, done.seq);
+      tableVersions.set(app.id, (tableVersions.get(app.id) || 0) + 1);
+      const conn = { cid: existing?.cid || entry.cid, app: app.id, email, source, table, label: entry.label,
+        sealed: entry.sealed, rows: data.length, rowIds: done.added.map(r => r.id),
+        created: existing?.created || now, updated: now };
+      guestConns.set(k, conn);
+      return { ...conn };
+    },
+    async guestDrop(app, schema, email, cid, now) {
+      activeApp(app.id, app.grant, now);
+      const found = [...guestConns.entries()].find(([, c]) => c.app === app.id && c.email === email && c.cid === cid);
+      if (!found) return null;
+      const [k, conn] = found;
+      const table = conn.table;
+      const own = { ...(tableRows.get(app.id) || {}) };
+      if (table && own[table] && !schema.tables[table]?.object) {
+        const drop = new Set(conn.rowIds);
+        own[table] = own[table].filter(row => !drop.has(row.id));
+        tableRows.set(app.id, own);
+        tableVersions.set(app.id, (tableVersions.get(app.id) || 0) + 1);
+      }
+      guestConns.delete(k);
+      return { ...conn };
+    },
+    async guestEvent(appId, event) {
+      const list = guestEvents.get(appId) || [];
+      list.push(event);
+      guestEvents.set(appId, list.slice(-200));
+    },
+    async guestEvents(appId) {
+      return [...(guestEvents.get(appId) || [])].reverse();
+    },
+    async guestPurge(appId) {
+      for (const [k, c] of guestConns) if (c.app === appId) guestConns.delete(k);
+    },
+    // Test view only: every stored connection with its sealed value.
+    guestStored() {
+      return [...guestConns.values()].map(c => ({ ...c }));
     },
     async tableList(app, schema, table, now, viewer) {
       activeApp(app.id, app.grant, now);

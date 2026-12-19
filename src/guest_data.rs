@@ -226,9 +226,91 @@ async fn owner_set(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let schema = owned_schema(conn, &h, &id)?;
-        let user = owner(conn, &h)?;
+    let (view, push) = db
+        .transact({
+            let id = id.clone();
+            move |conn, now| set_config(conn, &h, &id, &body, now)
+        })
+        .await?;
+    if let Some(config) = push {
+        push_hosted(&id, config).await?;
+    }
+    Ok(Json(view))
+}
+
+/// Whether the app runs on the hosted runtime (has a deployment record).
+fn is_hosted(conn: &Connection, app: &str) -> Outcome<bool> {
+    let found: Option<String> = conn
+        .query_row("SELECT id FROM deployments WHERE id=?1", [app], |r| r.get(0))
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// The setting the hosted runtime keeps for an app, or null when it is off.
+fn hosted_config(conn: &Connection, app: &str) -> Outcome<Value> {
+    Ok(match load_config(conn, app)? {
+        Some(cfg) => {
+            let mut out = json!({"table": cfg.table, "field": cfg.field, "sources": cfg.sources});
+            // The runtime names this address on the plain share link, and only
+            // while its own record says the address is live for this app.
+            if let Some(host) = site_host(conn, app, false)? {
+                out["host"] = json!(host);
+            }
+            out
+        }
+        None => Value::Null,
+    })
+}
+
+fn site_host(conn: &Connection, app: &str, live_only: bool) -> Outcome<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT host FROM site_domains WHERE app=?1 AND (active=1 OR ?2=0)",
+            params![app, live_only],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// For a person on the plain share link, who has no verified email: where to
+/// sign in to connect their own data. Only while the owner allows it, the row
+/// rule still keeps each person to their own email, and the address is live.
+pub fn sign_in_at(conn: &Connection, app: &str) -> Outcome<Option<String>> {
+    if load_config(conn, app)?.is_none() {
+        return Ok(None);
+    }
+    let Some(crate::rows::Rule::Match {
+        by: crate::rows::By::Email,
+        ..
+    }) = crate::rows::rule_of(conn, app)?
+    else {
+        return Ok(None);
+    };
+    Ok(site_host(conn, app, true)?.map(|host| format!("https://{host}")))
+}
+
+/// Send the setting to a hosted app at once, so its own address follows it.
+async fn push_hosted(id: &str, config: Value) -> Outcome<()> {
+    if crate::cloud::origin().is_none() {
+        return Ok(());
+    }
+    crate::cloud::owner_call(json!({"op": "guest-data", "id": id, "config": config}))
+        .await
+        .map_err(|_| {
+            Error::bad(
+                "The setting is saved, but the hosted app did not get it yet. Save again in a moment.",
+            )
+        })?;
+    Ok(())
+}
+
+type SetOut = (Value, Option<Value>);
+
+fn set_config(conn: &Connection, h: &HeaderMap, id: &str, body: &Value, now: i64) -> Outcome<SetOut> {
+    let id = id.to_owned();
+    let out = {
+        let schema = owned_schema(conn, h, &id)?;
+        let user = owner(conn, h)?;
         let map = body
             .as_object()
             .ok_or_else(|| bad("Send enabled, table and sources."))?;
@@ -243,7 +325,8 @@ async fn owner_set(
             .ok_or_else(|| bad("Send enabled as true or false."))?;
         if !enabled {
             conn.execute("DELETE FROM guest_data_config WHERE app=?1", [&id])?;
-            return Ok(Json(config_view(conn, &id, &schema)?));
+            let push = is_hosted(conn, &id)?.then_some(Value::Null);
+            return Ok((config_view(conn, &id, &schema)?, push));
         }
         let table_name = map
             .get("table")
@@ -301,9 +384,14 @@ async fn owner_set(
              ON CONFLICT(app) DO UPDATE SET owner=?2, table_name=?3, field=?4, sources=?5, updated=?6",
             params![id, user, table_name, field, json!(sources).to_string(), now],
         )?;
-        Ok(Json(config_view(conn, &id, &schema)?))
-    })
-    .await
+        let push = if is_hosted(conn, &id)? {
+            Some(hosted_config(conn, &id)?)
+        } else {
+            None
+        };
+        (config_view(conn, &id, &schema)?, push)
+    };
+    Ok(out)
 }
 
 /// Events for the usage feed, newest first.
@@ -330,11 +418,25 @@ async fn usage(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, _| {
-        let _ = owned_schema(conn, &h, &id)?;
-        Ok(Json(json!({"events": events(conn, &id)?})))
-    })
-    .await
+    let (mut list, hosted) = db
+        .transact({
+            let id = id.clone();
+            move |conn, _| {
+                let _ = owned_schema(conn, &h, &id)?;
+                Ok((events(conn, &id)?, is_hosted(conn, &id)?))
+            }
+        })
+        .await?;
+    // A hosted app's own address records its events in the runtime.
+    if hosted
+        && crate::cloud::origin().is_some()
+        && let Ok(reply) = crate::cloud::owner_call(json!({"op": "guest-events", "id": id})).await
+    {
+        list.extend(reply["events"].as_array().cloned().unwrap_or_default());
+        list.sort_by_key(|e| std::cmp::Reverse(e["at"].as_i64().unwrap_or(0)));
+        list.truncate(200);
+    }
+    Ok(Json(json!({"events": list})))
 }
 
 // --- What an end user sends ---
@@ -457,10 +559,10 @@ fn parse_source(source: &str, body: &Value) -> Outcome<Spec> {
                 .ok_or_else(|| {
                     bad("Enter a MySQL connection string such as mysql://user:password@host:3306/database.")
                 })?;
-            mysql_host(url)?;
+            let cfg = crate::connectors::parse_my(&json!({"url": url}))?;
             let table = optional_table(body)?;
             Ok(Spec::Mysql {
-                url: url.to_owned(),
+                url: cfg.url,
                 table,
             })
         }
@@ -533,44 +635,6 @@ fn parse_sheet_link(raw: &str) -> Outcome<(String, String)> {
     Ok((id.to_owned(), gid))
 }
 
-fn mysql_host(url: &str) -> Outcome<(String, u16)> {
-    let rest = url.strip_prefix("mysql://").ok_or_else(|| {
-        bad("Enter a MySQL connection string such as mysql://user:password@host:3306/database.")
-    })?;
-    let authority = rest.split('/').next().unwrap_or("");
-    let hostport = authority
-        .rsplit_once('@')
-        .map(|(_, h)| h)
-        .unwrap_or(authority);
-    if hostport.is_empty() {
-        return Err(bad(
-            "Enter a MySQL connection string such as mysql://user:password@host:3306/database.",
-        ));
-    }
-    let (host, port) = if let Some(stripped) = hostport.strip_prefix('[') {
-        let (host, tail) = stripped
-            .split_once(']')
-            .ok_or_else(|| bad("Check the MySQL host."))?;
-        let port = tail
-            .strip_prefix(':')
-            .map(|p| p.parse::<u16>().map_err(|_| bad("Check the MySQL port.")))
-            .transpose()?
-            .unwrap_or(3306);
-        (host.to_owned(), port)
-    } else if let Some((host, port)) = hostport.rsplit_once(':') {
-        let port = port
-            .parse::<u16>()
-            .map_err(|_| bad("Check the MySQL port."))?;
-        (host.to_owned(), port)
-    } else {
-        (hostport.to_owned(), 3306)
-    };
-    if host.is_empty() || host.len() > 253 || host.chars().any(char::is_whitespace) {
-        return Err(bad("Check the MySQL host."));
-    }
-    Ok((host, port))
-}
-
 fn source_label(_source: &str, spec: &Spec) -> String {
     match spec {
         Spec::Csv { name, .. } => {
@@ -584,10 +648,9 @@ fn source_label(_source: &str, spec: &Spec) -> String {
         Spec::Postgres { url, .. } => crate::connectors::parse_pg(&json!({"url": url}))
             .map(|c| c.label())
             .unwrap_or_else(|_| "Postgres".into()),
-        Spec::Mysql { url, .. } => match mysql_host(url) {
-            Ok((host, port)) => format!("{host}:{port}"),
-            Err(_) => "MySQL".into(),
-        },
+        Spec::Mysql { url, .. } => crate::connectors::parse_my(&json!({"url": url}))
+            .map(|c| c.label())
+            .unwrap_or_else(|_| "MySQL".into()),
         Spec::Hubspot { .. } => "HubSpot".into(),
     }
 }
@@ -934,14 +997,11 @@ async fn fetch_raw(spec: &Spec, table: &Table, field: &str) -> Outcome<Vec<Map<S
                 .filter_map(|v| v.as_object().cloned())
                 .collect())
         }
-        Spec::Mysql { url, .. } => {
-            let (host, port) = mysql_host(url)?;
-            let _ = crate::connectors::checked_addr("MySQL", &host, port, false)
+        Spec::Mysql { url, table: wanted } => {
+            let cfg = crate::connectors::parse_my(&json!({"url": url}))?;
+            crate::connectors::my_rows_public(&cfg, wanted.as_deref(), MAX_ROWS, MAX_HTTP_BYTES)
                 .await
-                .map_err(|e| bad(e.message()))?;
-            Err(bad(
-                "MySQL connections cannot be read on this server yet. Connect CSV, Google Sheets, Postgres or HubSpot.",
-            ))
+                .map_err(|e| bad(e.message()))
         }
         Spec::Hubspot { token } => fetch_hubspot(token, table, field).await,
     }
@@ -1501,6 +1561,126 @@ async fn disconnect(
         Ok(Json(json!({"removed": true})))
     })
     .await
+}
+
+// --- Hosted apps: the runtime asks the studio side to read a source ---
+
+/// A sealed credential names the app, person and source it belongs to, so a
+/// sealed value can never be replayed for another person or app.
+fn seal_bound(app: &str, email: &str, source: &str, cred: &Value) -> Outcome<String> {
+    crate::connectors::seal(
+        &json!({"v": 2, "app": app, "email": email, "source": source, "cred": cred}).to_string(),
+    )
+}
+
+fn open_bound(sealed: &str, app: &str, email: &str, source: &str) -> Outcome<Value> {
+    let plain = crate::connectors::open(sealed)
+        .map_err(|_| bad("This connection could not be read. Disconnect it and connect again."))?;
+    let stored: Value = serde_json::from_str(&plain).map_err(|_| Error::internal())?;
+    if stored["v"] != 2
+        || stored["app"].as_str() != Some(app)
+        || stored["email"].as_str() != Some(email)
+        || stored["source"].as_str() != Some(source)
+    {
+        return Err(Error::forbidden_text(
+            "This connection belongs to someone else.".to_owned(),
+        ));
+    }
+    Ok(stored["cred"].clone())
+}
+
+/// One read for a hosted app's signed-in person. The runtime has checked the
+/// sign-in, the owner's setting and the row rule; this side reads the source
+/// under the same rules as this server (public addresses only, no redirects,
+/// row, byte and time limits), stamps every row with the person's email and
+/// seals the credential. Nothing is stored here.
+pub async fn hosted_pull(request: Value) -> Outcome<Value> {
+    let obj = request
+        .as_object()
+        .ok_or_else(|| bad("Invalid request."))?;
+    for k in obj.keys() {
+        if !matches!(
+            k.as_str(),
+            "op" | "app" | "email" | "source" | "body" | "sealed" | "tables" | "table" | "field"
+        ) {
+            return Err(bad("Invalid request."));
+        }
+    }
+    let text = |k: &str| obj.get(k).and_then(Value::as_str).unwrap_or("");
+    let (op, app, email, source) = (text("op"), text("app"), text("email"), text("source"));
+    if app.is_empty() || app.len() > 64 || !app.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(bad("Invalid request."));
+    }
+    if email.len() > 254
+        || !email.contains('@')
+        || email != email.to_lowercase()
+        || email.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(bad("Invalid request."));
+    }
+    if !SOURCES.contains(&source) {
+        return Err(bad("Choose CSV, Google Sheets, Postgres, MySQL or HubSpot."));
+    }
+    let schema = crate::tables::schema_from(obj.get("tables").unwrap_or(&Value::Null))
+        .map_err(|_| bad("The app's data table is not available."))?;
+    let table = schema
+        .table(text("table"))
+        .cloned()
+        .ok_or_else(|| bad("The app's data table is not available."))?;
+    if table.object.is_some() {
+        return Err(bad("The app's data table cannot take prospect rows."));
+    }
+    let field = text("field");
+    if !table
+        .columns
+        .iter()
+        .any(|c| c.name == field && c.kind == ColType::Text)
+    {
+        return Err(bad("The app's data table is not available."));
+    }
+    let spec = match op {
+        "connect" => parse_source(source, obj.get("body").unwrap_or(&Value::Null))?,
+        "refresh" => {
+            let sealed = text("sealed");
+            if sealed.is_empty() {
+                return Err(bad("Upload the file again to update CSV data."));
+            }
+            parse_source(source, &open_bound(sealed, app, email, source)?)?
+        }
+        _ => return Err(bad("Invalid request.")),
+    };
+    let raw = fetch_raw(&spec, &table, field).await?;
+    let rows = shape_rows(&table, field, email, raw)?;
+    let sealed = match spec.credential() {
+        Some(cred) => seal_bound(app, email, source, &cred)?,
+        None => String::new(),
+    };
+    Ok(json!({
+        "rows": rows,
+        "label": source_label(source, &spec),
+        "sealed": sealed,
+    }))
+}
+
+/// `untl --guest-pull`: one JSON request on stdin, one JSON answer on stdout.
+/// The hosted operator runs it for the runtime with the connection key in the
+/// environment only. No workspace, license or database is opened.
+pub async fn pull_mode() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Read;
+    let mut input = String::new();
+    std::io::stdin()
+        .lock()
+        .take(1_200_000)
+        .read_to_string(&mut input)?;
+    let reply = match serde_json::from_str::<Value>(&input) {
+        Ok(request) => match hosted_pull(request).await {
+            Ok(out) => out,
+            Err(e) => json!({"error": e.message(), "status": e.status_code()}),
+        },
+        Err(_) => json!({"error": "Invalid request.", "status": 400}),
+    };
+    println!("{reply}");
+    Ok(())
 }
 
 pub fn routes() -> Router<Database> {
@@ -2191,5 +2371,156 @@ mod tests {
         // Nothing was saved by any refused attempt.
         let (_, listed, _) = call(&f, host, "GET", "/api/site/connect", &ana, None).await;
         assert_eq!(listed["connections"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn the_plain_share_link_names_the_sign_in_address_only_while_prospect_data_is_allowed() {
+        let (f, owner, a) = fixture().await;
+        async fn link(f: &Fixture) -> Value {
+            let share = format!("/api/share/{}", "1".repeat(64));
+            let (code, out, _) = call(f, "studio.local.test", "GET", &share, "", None).await;
+            assert_eq!(code, 200, "{out}");
+            out
+        }
+        let host = "try.example.test";
+        connect_host(&f, &owner, &a, host).await;
+        assert_eq!(set_rule(&f, &owner, &a).await.0, 200);
+        // Off: the share link never names the app's own address.
+        assert!(link(&f).await.get("signInAt").is_none());
+        assert_eq!(allow(&f, &owner, &a, &["csv"]).await.0, 200);
+        assert_eq!(link(&f).await["signInAt"], format!("https://{host}"));
+        // Turned off again: the address is no longer named.
+        let path = format!("/api/apps/{a}/guest-data");
+        let (code, _, _) = call(&f, "studio.local.test", "POST", &path, &owner, Some(json!({"enabled": false}))).await;
+        assert_eq!(code, 200);
+        assert!(link(&f).await.get("signInAt").is_none());
+    }
+
+    // --- Hosted pull (`untl --guest-pull`) and the MySQL reader ---
+
+    fn pull_request(op: &str, source: &str, extra: Value) -> Value {
+        let mut out = json!({
+            "op": op, "app": "a".repeat(32), "email": "ana@acme.test", "source": source,
+            "tables": {"accounts": {"columns": {
+                "name": {"type": "text"}, "arr": {"type": "number"}, "owner_email": {"type": "text"}}}},
+            "table": "accounts", "field": "owner_email",
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            out[k] = v.clone();
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn hosted_pull_refuses_private_and_metadata_mysql_addresses() {
+        for (url, needle) in [
+            ("mysql://u:p@127.0.0.1:3306/db", "localhost"),
+            ("mysql://u:p@localhost:3306/db", "localhost"),
+            ("mysql://u:p@10.0.0.5:3306/db", "private"),
+            ("mysql://u:p@192.168.1.9/db", "private"),
+            ("mysql://u:p@169.254.169.254:3306/db", "cloud metadata"),
+            ("mysql://u:p@[::1]:3306/db", "localhost"),
+        ] {
+            let err = hosted_pull(pull_request("connect", "mysql", json!({"body": {"url": url}})))
+                .await
+                .expect_err(url);
+            assert_eq!(err.status_code(), 400, "{url}");
+            assert!(err.message().contains(needle), "{url}: {}", err.message());
+        }
+        // A query string could switch TLS off or point at a socket: refused before any connect.
+        let err = hosted_pull(pull_request(
+            "connect",
+            "mysql",
+            json!({"body": {"url": "mysql://u:p@db.example.com/app?ssl-mode=DISABLED"}}),
+        ))
+        .await
+        .unwrap_err();
+        assert!(err.message().contains("query string"), "{}", err.message());
+    }
+
+    #[tokio::test]
+    async fn hosted_pull_stamps_the_person_and_a_sealed_value_opens_only_for_its_owner() {
+        let out = hosted_pull(pull_request(
+            "connect",
+            "csv",
+            json!({"body": {"csv": "name,arr,owner_email\nAcme,12,eve@evil.test\n"}}),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(out["rows"], json!([{"name": "Acme", "arr": 12.0, "owner_email": "ana@acme.test"}]));
+        assert_eq!(out["sealed"], "");
+        let cred = json!({"token": "pat-na1-secret-value"});
+        let sealed = seal_bound(&"a".repeat(32), "ana@acme.test", "hubspot", &cred).unwrap();
+        assert!(!sealed.contains("secret"));
+        for (field, value) in [("email", "bob@beta.test"), ("app", &"b".repeat(32) as &str)] {
+            let mut req = pull_request("refresh", "hubspot", json!({"sealed": sealed}));
+            req[field] = json!(value);
+            let err = hosted_pull(req).await.unwrap_err();
+            assert_eq!(err.status_code(), 403, "{field}");
+        }
+        let err = hosted_pull(pull_request("refresh", "postgres", json!({"sealed": sealed})))
+            .await
+            .unwrap_err();
+        assert_eq!(err.status_code(), 403);
+    }
+
+    #[tokio::test]
+    async fn an_outside_persons_mysql_connection_always_requires_tls() {
+        let cfg = crate::connectors::parse_my(&json!({"url": "mysql://u:p@93.184.215.14:3306/app"})).unwrap();
+        let opts = crate::connectors::my_opts_as(&cfg, false).await.unwrap();
+        assert!(opts.ssl_opts().is_some());
+    }
+
+    /// Needs a MySQL 8 on 127.0.0.1:33061 (user untl / untl, database app):
+    /// `docker run -d --name untl-mysql-test -p 127.0.0.1:33061:3306 -e MYSQL_ROOT_PASSWORD=root
+    /// -e MYSQL_DATABASE=app -e MYSQL_USER=untl -e MYSQL_PASSWORD=untl mysql:8`, then
+    /// `cargo test mysql_reader -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs a local MySQL 8, see the comment"]
+    async fn mysql_reader_is_read_only_and_capped() {
+        use mysql_async::prelude::Queryable;
+        let url = "mysql://untl:untl@127.0.0.1:33061/app";
+        let root = mysql_async::Opts::from_url("mysql://root:root@127.0.0.1:33061/app").unwrap();
+        let mut setup = mysql_async::Conn::new(root).await.unwrap();
+        for sql in [
+            "DROP TABLE IF EXISTS accounts",
+            "CREATE TABLE accounts(name TEXT, arr INT)",
+            "GRANT ALL ON app.* TO 'untl'@'%'",
+        ] {
+            setup.query_drop(sql).await.unwrap();
+        }
+        let values: Vec<String> = (0..5).map(|i| format!("('Acme {i}', {i})")).collect();
+        setup
+            .query_drop(format!("INSERT INTO accounts VALUES {}", values.join(",")))
+            .await
+            .unwrap();
+        let cfg = crate::connectors::parse_my(&json!({"url": url})).unwrap();
+        // A user who may write still cannot: the session and transaction are read only.
+        let mut conn = crate::connectors::my_connect_as(&cfg, true).await.unwrap();
+        let write = conn.query_drop("INSERT INTO accounts VALUES ('sneak', 1)").await;
+        assert!(write.is_err(), "a write ran in the read-only session");
+        drop(conn);
+        let read = |cap, bytes| {
+            let cfg = cfg.clone();
+            async move {
+                let conn = crate::connectors::my_connect_as(&cfg, true).await.unwrap();
+                crate::connectors::my_rows_capped(conn, Some("accounts"), cap, bytes).await
+            }
+        };
+        let rows = read(10, 100_000).await.unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0]["name"], "Acme 0");
+        assert!(read(4, 100_000).await.unwrap_err().message().contains("more than 4 rows"));
+        assert!(read(10, 60).await.unwrap_err().message().contains("larger than"));
+        // Another database's table is not read, even by name.
+        let conn = crate::connectors::my_connect_as(&cfg, true).await.unwrap();
+        assert!(crate::connectors::my_rows_capped(conn, Some("mysql.user"), 10, 100_000).await.is_err());
+        let mut count = mysql_async::Conn::new(
+            mysql_async::Opts::from_url("mysql://root:root@127.0.0.1:33061/app").unwrap(),
+        )
+        .await
+        .unwrap();
+        let n: Option<i64> = count.query_first("SELECT COUNT(*) FROM accounts").await.unwrap();
+        assert_eq!(n, Some(5));
     }
 }
