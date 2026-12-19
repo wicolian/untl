@@ -1084,6 +1084,11 @@ async fn the_close_page_routes_save_a_template_count_rows_and_promote_a_spec() {
     let closed = ok(&f.app, &owner, &format!("/api/apps/{id}/close"), json!({})).await;
     assert!(closed["closedAt"].is_i64(), "{closed}");
 
+    // The app read carries the same outcome for the Close page.
+    let app_read = ok(&f.app, &owner, &format!("/api/apps/{id}"), Value::Null).await;
+    assert_eq!(app_read["outcome"]["records"], 2, "{app_read}");
+    assert_eq!(app_read["outcome"]["tablesKept"], 1, "{app_read}");
+
     // The outcome summary counts the rows saved in the app's tables.
     let outcome = ok(&f.app, &owner, &format!("/api/apps/{id}/outcome"), Value::Null).await;
     assert_eq!(outcome["records"], 2, "{outcome}");

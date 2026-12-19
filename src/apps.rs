@@ -605,6 +605,9 @@ pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         if let Some(end) = crate::crm::end_of(conn, key)? {
             value["end"] = end;
         }
+        if value["closedAt"].is_i64() && crate::cloud::origin().is_none() {
+            value["outcome"] = local_outcome(conn, user.unwrap_or_default(), key, &snapshot)?;
+        }
         if let Some((first, last)) = conn
             .query_row(
                 "SELECT first,last FROM app_saves WHERE app=?1",
@@ -908,6 +911,31 @@ async fn outcome(
         "records": records,
         "deal": deal,
     })))
+}
+
+/// The rows a local closed app saved, for the app read and the outcome route.
+fn local_outcome(conn: &Connection, owner: i64, id: &str, snapshot: &Value) -> Outcome<Value> {
+    let schema = crate::tables::schema_from(&snapshot["tables"]).unwrap_or_default();
+    let mut tables = Vec::new();
+    let mut records = 0i64;
+    for table in &schema.tables {
+        let (key, tbl) = match &table.object {
+            Some(object) => (crate::store::key_of(owner), object.clone()),
+            None => (id.to_owned(), table.name.clone()),
+        };
+        let mut q = conn.prepare("SELECT data FROM app_rows WHERE app=?1 AND tbl=?2 ORDER BY seq, id")?;
+        let rows = q
+            .query_map(params![key, tbl], |r| r.get::<_, String>(0))?
+            .map(|r| {
+                let text = r?;
+                Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({})))
+            })
+            .collect::<rusqlite::Result<Vec<Value>>>()?;
+        let count = rows.len() as i64;
+        records += count;
+        tables.push(json!({"name": table.name, "rows": rows, "count": count}));
+    }
+    Ok(json!({"tables": tables, "tablesKept": tables.len(), "records": records}))
 }
 
 async fn open(State(db): State<Database>, Path(key): Path<String>) -> Reply {
