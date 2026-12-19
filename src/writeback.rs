@@ -920,6 +920,11 @@ impl ActionMeta {
                 name: self.name.clone(),
                 code: self.code.clone(),
                 owner_only: self.owner_only,
+                label: self.label.clone(),
+                writes: self.writes.clone(),
+                who: self.who.clone(),
+                confirm: self.confirm.clone(),
+                reason: self.reason,
             }],
         }
     }
@@ -2201,16 +2206,21 @@ async fn execute_local(
                 let rows = tables::table_rows(conn, &scope, &pre.schema, &table.name)?;
                 before.insert(table.name.clone(), rows);
             }
-            let output = tables::call_function(
+            // The agent path has already checked who may call and handled the
+            // confirmation; pass the reason through to the action's own checks.
+            let extras = crate::actions::Extras { reason: reason_tx.clone(), confirmed: true };
+            let output = tables::call_action(
                 conn,
                 &scope,
                 &pre.schema,
                 &pre.meta.as_functions(),
                 &action_tx,
                 &input_tx,
-                true,
+                &crate::actions::Caller::legacy(true),
+                &extras,
                 now,
-            )?;
+            )?
+            .0;
             let mut after = BTreeMap::new();
             for table in &pre.schema.tables {
                 let rows = tables::table_rows(conn, &scope, &pre.schema, &table.name)?;
