@@ -153,6 +153,8 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::site::routes())
         .merge(crate::members::routes())
         .merge(crate::brand::routes())
+        .merge(crate::manifest::routes())
+        .merge(crate::import::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
