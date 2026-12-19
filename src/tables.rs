@@ -1025,7 +1025,10 @@ pub fn db_insert(
     let place = scope.place(table, true)?;
     let app = place.key.as_str();
     let mut data = clean_insert(table, values)?;
-    crate::rows::scope_filter(scope, table).fill(&mut data)?;
+    crate::rows::check_write(&scope.view, table)?;
+    let filter = crate::rows::scope_filter(scope, table);
+    filter.fill(&mut data)?;
+    crate::rows::check_stamp(&scope.view, &filter, &data)?;
     let (seq, bytes) = meta(conn, app)?;
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM app_rows WHERE app=?1",
@@ -1071,6 +1074,7 @@ pub fn db_update(
 ) -> Outcome<Value> {
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, true)?;
+    crate::rows::check_write(&scope.view, table)?;
     let Some(existing) = visible_row(conn, scope, table, &place, id)? else {
         return Err(no_row(scope, table, id));
     };
@@ -1987,6 +1991,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(done["stock"], 9);
+    }
+
+    #[tokio::test]
+    async fn under_the_company_rule_a_person_cannot_join_a_company_or_stamp_its_rows() {
+        let path = std::path::PathBuf::from("target").join(format!("company-{}", crate::model::token()));
+        std::fs::create_dir_all(&path).unwrap();
+        let db = crate::db::Database::open(path.join("state.sqlite3")).unwrap();
+        let schema = schema(json!({
+            "people": {"object": "contact", "columns": {"email": {"type": "text"}, "company": {"type": "text"}}},
+            "deals": {"columns": {"name": {"type": "text"}, "account": {"type": "text"}}}
+        }));
+        db.transact(move |conn, now| {
+            conn.execute("INSERT INTO owners(email,name,hash) VALUES('owner@example.test','Owner','x')", [])?;
+            conn.execute(
+                "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline) VALUES('app-c',1,'Deals','<p></p>','{}',?1,?2)",
+                params![now, now + 86_400_000],
+            )?;
+            conn.execute("INSERT INTO map_store(owner,enabled,store_id,updated) VALUES(1,1,'s1',?1)", [now])?;
+            conn.execute(
+                "INSERT INTO map_objects(owner,name,columns,created,updated) VALUES(1,'contact','{}',?1,?1)",
+                [now],
+            )?;
+            conn.execute(
+                "INSERT INTO map_bindings(app,tbl,owner,object,asked,cap,updated) VALUES('app-c','people',1,'contact','write','write',?1)",
+                [now],
+            )?;
+            conn.execute(
+                "INSERT INTO row_rules(app,owner,rule,updated) VALUES('app-c',1,?1,?2)",
+                params![json!({"kind": "match", "field": "account", "by": "company",
+                    "contacts": {"object": "contact", "email": "email", "company": "company"}}).to_string(), now],
+            )?;
+            let person = crate::rows::Viewer::Person("eve@evil.test".into());
+            let scope = crate::rows::scope_as(conn, "app-c", person.clone())?;
+            // Adding herself as a contact of Acme would show her Acme's rows.
+            let err = db_insert(conn, &scope, &schema, "people", &json!({"email": "eve@evil.test", "company": "Acme"}), now)
+                .unwrap_err();
+            assert_eq!(err.message(), crate::rows::CONTACTS_LOCKED);
+            // With no company she sees no deals, and may not stamp one as Acme's.
+            let err = db_insert(conn, &scope, &schema, "deals", &json!({"name": "x", "account": "Acme"}), now).unwrap_err();
+            assert_eq!(err.message(), crate::rows::NOT_YOURS_ADD);
+            assert!(db_insert(conn, &scope, &schema, "deals", &json!({"name": "x"}), now).is_ok());
+            // The contact list stays as the workspace wrote it.
+            let after = crate::rows::scope_as(conn, "app-c", person)?;
+            assert!(after.view.companies.is_empty());
+            // The workspace itself still adds contacts.
+            let owner = crate::store::scope(conn, "app-c")?;
+            assert!(db_insert(conn, &owner, &schema, "people", &json!({"email": "eve@evil.test", "company": "Acme"}), now).is_ok());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        std::fs::remove_dir_all(path).ok();
     }
 
     #[test]

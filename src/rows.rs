@@ -26,10 +26,46 @@ use std::collections::BTreeMap;
 const MAX_ASSIGNED: usize = 500;
 pub const NOT_YOURS_ADD: &str = "You can only add rows that belong to you.";
 pub const NOT_YOURS_CHANGE: &str = "You can only change rows so they stay yours.";
+pub const CONTACTS_LOCKED: &str =
+    "Only a workspace owner can change the contacts this app's rule reads.";
 
 /// A scope refusal keeps its 403 when a function lets it end the call.
 pub fn refusal(text: &str) -> bool {
-    text == NOT_YOURS_ADD || text == NOT_YOURS_CHANGE
+    text == NOT_YOURS_ADD || text == NOT_YOURS_CHANGE || text == CONTACTS_LOCKED
+}
+
+/// Before an outside person adds or changes a row of `table`. Under the
+/// company rule the CRM contact object decides who belongs to which company,
+/// so only the workspace may change it: a person who adds themself as a
+/// contact of another company would see that company's rows.
+pub fn check_write(view: &View, table: &Table) -> Outcome<()> {
+    if view.viewer == Viewer::Owner {
+        return Ok(());
+    }
+    if let Some(Rule::Match { by: By::Company, contacts, .. }) = &view.rule
+        && table.object.as_deref() == Some(contacts.object.as_str())
+    {
+        return Err(Error::forbidden(CONTACTS_LOCKED));
+    }
+    Ok(())
+}
+
+/// A new row from a caller whose filter is `Nothing` under a rule that
+/// matches people: it may not carry anyone's value in the rule field, so it
+/// can never claim rows for another person or company.
+pub fn check_stamp(view: &View, filter: &Filter, data: &Map<String, Value>) -> Outcome<()> {
+    if view.viewer == Viewer::Owner || !matches!(filter, Filter::Nothing) {
+        return Ok(());
+    }
+    if let Some(Rule::Match { field, .. }) = &view.rule
+        && data
+            .get(field)
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty())
+    {
+        return Err(Error::forbidden(NOT_YOURS_ADD));
+    }
+    Ok(())
 }
 const MAX_VALUES: usize = 20;
 
@@ -497,10 +533,14 @@ pub fn filter_for(view: &View, table: &Table) -> Filter {
             }
             let (values, domain) = match by {
                 By::Email => (vec![email.clone()], false),
+                // A personal mail domain is not a company: everyone at
+                // gmail.com would see each other's rows.
                 By::Domain => (
                     email
                         .rsplit_once('@')
-                        .map(|(_, d)| vec![d.to_owned()])
+                        .map(|(_, d)| d.to_ascii_lowercase())
+                        .filter(|d| !crate::identity::FREE_MAIL.contains(&d.as_str()))
+                        .map(|d| vec![d])
                         .unwrap_or_default(),
                     true,
                 ),
@@ -955,6 +995,18 @@ mod tests {
             filter_for(&view, s.table("notes").unwrap()),
             Filter::Nothing
         );
+    }
+
+    #[test]
+    fn a_domain_rule_gives_a_personal_mail_address_no_rows() {
+        let s = schema();
+        let view = person(
+            json!({"kind": "match", "field": "account", "by": "domain"}),
+            "eve@Gmail.com",
+        );
+        let f = filter_for(&view, s.table("deals").unwrap());
+        assert_eq!(f, Filter::Nothing);
+        assert!(!f.allows(&row(json!({"account": "ann@gmail.com"}))));
     }
 
     #[test]

@@ -137,11 +137,15 @@ async fn http(url: &str) -> Outcome<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
+        .no_proxy()
         .resolve(&host, addr)
         .build()
         .map_err(|_| Error::internal())
 }
 
+
+/// Discovery documents and key sets are small; a larger reply is refused.
+const MAX_DOC_BYTES: usize = 64 * 1024;
 #[derive(Deserialize)]
 struct Discovery {
     issuer: String,
@@ -154,17 +158,14 @@ struct Discovery {
 /// issuer it was fetched for.
 async fn discover(issuer: &str) -> Outcome<Discovery> {
     let fail = || Error::bad("Could not read the identity provider's OpenID configuration. Check the issuer URL.");
-    let doc: Discovery = http(issuer)
+    let reply = http(issuer)
         .await?
         .get(format!("{issuer}/.well-known/openid-configuration"))
         .send()
         .await
-        .map_err(|_| fail())?
-        .error_for_status()
-        .map_err(|_| fail())?
-        .json()
-        .await
         .map_err(|_| fail())?;
+    let bytes = crate::connectors::read_capped(reply, MAX_DOC_BYTES).await.ok_or_else(fail)?;
+    let doc: Discovery = serde_json::from_slice(&bytes).map_err(|_| fail())?;
     if doc.issuer.trim_end_matches('/') != issuer {
         return Err(Error::bad("The identity provider names a different issuer. Use the exact issuer URL."));
     }
@@ -239,6 +240,15 @@ async fn save(State(db): State<Database>, h: HeaderMap, Json(input): Json<Config
     let sealed = if secret.is_empty() { None } else { Some(crate::connectors::seal(&secret)?) };
     db.transact(move |db, time| {
         let a = owner_only(db, &h)?;
+        // The identity provider decides who signs in, so only the person who
+        // made the workspace may point it somewhere, not an invited owner.
+        if a.user != a.workspace {
+            return Err(Error::new(
+                StatusCode::FORBIDDEN,
+                "Only the person who made this workspace can set up single sign-on.",
+                Some("ROLE_FORBIDDEN"),
+            ));
+        }
         let taken: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sso_config WHERE domain=?1 AND workspace<>?2)",
             params![domain, a.workspace],
@@ -246,6 +256,19 @@ async fn save(State(db): State<Database>, h: HeaderMap, Json(input): Json<Config
         )?;
         if taken {
             return Err(Error::conflict("Another workspace on this server already uses this domain for SSO."));
+        }
+        // A domain whose people already work together in another workspace
+        // belongs to that team: this workspace may not claim it.
+        let pattern = format!("%@{domain}");
+        let used: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM members m JOIN owners o ON o.id IN (m.user, m.workspace)
+              WHERE m.workspace<>?1 AND o.id<>?1 AND lower(o.email) LIKE ?2)",
+            // domain_name allows only letters, digits, dots and dashes: no LIKE wildcards.
+            params![a.workspace, pattern],
+            |r| r.get(0),
+        )?;
+        if used {
+            return Err(Error::conflict("People of this domain already work in another workspace on this server."));
         }
         let saved: Option<String> = db
             .query_row("SELECT secret FROM sso_config WHERE workspace=?1", [a.workspace], |r| r.get(0))
@@ -407,19 +430,16 @@ async fn jwks(db: &Database, issuer: &str, uri: &str, fresh: bool) -> Outcome<St
     if let Some((body, _)) = cached.filter(|_| !fresh) {
         return Ok(body);
     }
-    let body = http(uri)
+    let reply = http(uri)
         .await?
         .get(uri)
         .send()
         .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| Error::bad("Could not read the identity provider's signing keys."))?
-        .text()
-        .await
         .map_err(|_| Error::bad("Could not read the identity provider's signing keys."))?;
-    if body.len() > 256_000 {
-        return Err(Error::bad("The identity provider's key set is too large."));
-    }
+    let bytes = crate::connectors::read_capped(reply, MAX_DOC_BYTES)
+        .await
+        .ok_or_else(|| Error::bad("Could not read the identity provider's signing keys, or the key set is too large."))?;
+    let body = String::from_utf8(bytes).map_err(|_| Error::bad("Could not read the identity provider's signing keys."))?;
     let (issuer_key, stored) = (issuer.to_owned(), body.clone());
     db.transact(move |db, time| {
         db.execute(

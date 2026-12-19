@@ -503,3 +503,27 @@ async fn sso_never_takes_over_an_account_from_outside_the_workspace() {
     let (_, out) = call(&fx.app, &sso, "/api/members", Value::Null).await;
     assert_eq!(out["role"], "builder", "{out}");
 }
+
+#[tokio::test]
+async fn sso_is_set_up_only_by_the_workspace_creator_and_never_for_another_teams_domain() {
+    let fx = Fixture::new();
+    let signer = Signer::new("k5");
+    let idp = Arc::new(Mutex::new(Provider { jwks: json!({"keys":[signer.jwk()]}), ..Default::default() }));
+    let issuer = provider(idp.clone()).await;
+    let config = |domain: &str| json!({"issuer":issuer,"clientId":"c","clientSecret":"s","domain":domain});
+    // An invited owner may not point the workspace at an identity provider.
+    let creator = signup_as(&fx.app, "Creator", "creator@corp.test").await;
+    let second = signup_as(&fx.app, "Second", "second@corp.test").await;
+    let link = invite(&fx.app, &creator, "second@corp.test", "owner").await;
+    let (code, out) = call(&fx.app, &second, &format!("/api/invites/{link}/accept"), json!({})).await;
+    assert_eq!(code, 200, "{out}");
+    let (code, out) = call(&fx.app, &second, "/api/sso", config("corp.test")).await;
+    assert!(refused(code, &out), "{code} {out}");
+    // A stranger's workspace may not claim the domain corp.test already works in.
+    let stranger = signup_as(&fx.app, "Stranger", "stranger@elsewhere.test").await;
+    let (code, out) = call(&fx.app, &stranger, "/api/sso", config("corp.test")).await;
+    assert_eq!(code, 409, "{out}");
+    // The creator can.
+    let (code, out) = call(&fx.app, &creator, "/api/sso", config("corp.test")).await;
+    assert_eq!(code, 200, "{out}");
+}

@@ -311,8 +311,10 @@ const BUILDER_WRITES: &[&str] = &[
     "/api/map/rename",
     "/api/map/layout",
     "/api/map/link/preview",
-    "/api/oauth/",
-    "/api/workspace",
+    "/api/oauth/check",
+    "/api/oauth/google/start",
+    "/api/oauth/google/disconnect",
+    "/api/workspace/job",
 ];
 
 /// Session routes under the token prefixes `/api/assist/` and `/api/steps/`.
@@ -324,6 +326,9 @@ fn builder_denied(path: &str) -> bool {
     app.ends_with("/domain")
         || app.ends_with("/delete")
         || app.ends_with("/rows")
+        // The embed key signs end users into the app: creating, rotating,
+        // repointing or revoking it stays with owners.
+        || app.contains("/embed-auth")
         || path.starts_with("/api/connections/github/install")
         || path.starts_with("/api/connections/github/disconnect")
 }

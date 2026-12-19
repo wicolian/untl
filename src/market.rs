@@ -234,6 +234,19 @@ fn redact(text: &str, domain: &str) -> (String, Removed) {
                 ("xoxs-", 10, is_token_char),
                 ("AKIA", 16, |c| c.is_ascii_uppercase() || c.is_ascii_digit()),
                 ("Bearer ", 16, |c| is_token_char(c) || c == '.'),
+                // Stripe live keys, Google API keys, HubSpot private app tokens.
+                ("sk_live_", 10, is_token_char),
+                ("rk_live_", 10, is_token_char),
+                ("AIza", 30, is_token_char),
+                ("pat-na1-", 20, is_token_char),
+                ("pat-eu1-", 20, is_token_char),
+                // A JWT: header, claims and signature, all base64url.
+                ("eyJ", 30, |c| is_token_char(c) || c == '.'),
+                // A Slack incoming webhook URL posts as the workspace.
+                ("https://hooks.slack.com/services/", 10, |c| is_token_char(c) || c == '/'),
+                // A key passed in a query string.
+                ("api_key=", 8, is_token_char),
+                ("apikey=", 8, is_token_char),
             ];
             let mut hit = None;
             for (prefix, min, take) in prefixed {
@@ -1486,6 +1499,27 @@ mod tests {
         })
         .await
         .unwrap()
+    }
+
+    #[test]
+    fn redaction_removes_live_keys_jwts_slack_hooks_and_query_keys() {
+        // Built from parts so no scanner mistakes the fixture for a real key.
+        let tail = "abcdefghijKLMNOP0123456789";
+        let text = [
+            format!("stripe {}{tail}", "sk_live_"),
+            format!("restricted {}{tail}", "rk_live_"),
+            format!("google {}{tail}{tail}", "AIza"),
+            format!("hubspot {}{}-2222-3333-4444-{}", "pat-na1-", "1".repeat(8), "5".repeat(12)),
+            format!("jwt {}J9.{}In0.{tail}", "eyJhbGciOiJIUzI1Ni", "eyJzdWIiOiIxMjM0NTY3ODkw"),
+            format!("hook {}T000/B000/{tail}", "https://hooks.slack.com/services/"),
+            format!("url https://api.example.test/v1?{}{tail}", "api_key="),
+        ]
+        .join("\n");
+        let (out, removed) = redact(&text, "");
+        for secret in ["sk_live_", "rk_live_", "AIza", "pat-na1-", "eyJhbGci", "hooks.slack.com/services/T000", "abcdefghijKLMNOP"] {
+            assert!(!out.contains(secret), "{secret} left in {out}");
+        }
+        assert!(removed.secrets >= 7, "{out}");
     }
 
     #[test]

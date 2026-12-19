@@ -408,3 +408,25 @@ fn names_domains_and_similarity() {
     assert!(account_like("HubSpot companies") && account_like("crm_accounts") && account_like("Customers"));
     assert!(!account_like("tickets"));
 }
+
+#[tokio::test]
+async fn a_merged_part_without_the_rule_field_never_fills_a_scoped_persons_record() {
+    let f = Fixture::new();
+    let (a, a_id) = workspace(&f, "alpha").await;
+    let app = account_app(&f, &a).await;
+    ok(&f.app, &a, &format!("/api/apps/{app}/rows"),
+        json!({"rule": {"kind": "match", "field": "domain", "by": "domain"}})).await;
+    seed_accounts(&f, a_id, json!([{"name": "Acme", "domain": "acme.com", "plan": null}]));
+    // A list with no domain at all: nothing proves the record is Acme's.
+    let notes = list(&f, &a, "Billing accounts", json!(["id", "name", "plan"]),
+        json!([{"id": "n1", "name": "Acme", "plan": "other company plan"}])).await;
+    ok(&f.app, &a, "/api/matches/account/accept",
+        json!({"a": r("map:account", "r1"), "b": r(&format!("list:{notes}"), "n1")})).await;
+    let out = ok(&f.app, &a, &format!("/api/apps/{app}/view-as"), json!({"email": "ann@acme.com"})).await;
+    let rows = out["tables"]["accounts"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{out}");
+    assert!(rows[0]["plan"].is_null(), "{out}");
+    // The owner sees the filled record.
+    let all = ok(&f.app, &a, &format!("/api/apps/{app}/tables/accounts"), Value::Null).await;
+    assert_eq!(all["rows"][0]["plan"], "other company plan", "{all}");
+}

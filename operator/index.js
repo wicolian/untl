@@ -410,9 +410,28 @@ const billingStore = {
       item.stripeCustomerId = { S: fields.stripeCustomerId };
     if (typeof fields.subscriptionId === "string")
       item.subscriptionId = { S: fields.subscriptionId };
+    if (typeof fields.endedSubscriptionId === "string")
+      item.endedSubscriptionId = { S: fields.endedSubscriptionId };
     if (Number.isInteger(fields.pilotStartedAt))
       item.pilotStartedAt = { N: String(fields.pilotStartedAt) };
     await db.send(new PutItemCommand({ TableName, Item: item }));
+  },
+  // Sets only the spend limit: the plan and Stripe ids on the row stay as
+  // they are, even if a webhook changed them a moment ago.
+  async setSpendLimit(scope, cents) {
+    await db.send(
+      new UpdateItemCommand({
+        TableName,
+        Key: key(billing.billingId(scope)),
+        UpdateExpression: "SET spendLimitCents = :cents, #scope = :scope, #updated = :now",
+        ExpressionAttributeNames: { "#scope": "scope", "#updated": "updated" },
+        ExpressionAttributeValues: {
+          ":cents": { N: String(cents) },
+          ":scope": { S: scope },
+          ":now": { N: String(Math.floor(Date.now() / 1000)) },
+        },
+      }),
+    );
   },
   async startPilot(scope, now) {
     try {

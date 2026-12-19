@@ -98,6 +98,19 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             created INTEGER NOT NULL,
             decided INTEGER);",
     )?;
+    // Fingerprint of the connection the rules were saved against. Empty on rows saved before it
+    // existed; those keep working until the rules are saved again.
+    let has_fp = conn
+        .prepare("PRAGMA table_info(writeback_rules)")?
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == "conn_fp");
+    if !has_fp {
+        conn.execute(
+            "ALTER TABLE writeback_rules ADD COLUMN conn_fp TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -1191,6 +1204,67 @@ fn connection_available(conn: &Connection, owner_id: i64, source: &str) -> bool 
     }
 }
 
+/// Where write-back for a source lands, as a hash: the Postgres host, port and database, the
+/// Jira site and account, or the HubSpot token. Passwords are left out, so a new Postgres
+/// password keeps the same fingerprint. Empty when the source is not connected.
+fn conn_fingerprint(conn: &Connection, owner_id: i64, source: &str) -> String {
+    let body = match source {
+        "hubspot" => connectors::load(conn, owner_id, "hubspot")
+            .ok()
+            .flatten()
+            .or_else(|| connectors::load(conn, owner_id, "crm").ok().flatten()),
+        _ => connectors::load(conn, owner_id, source).ok().flatten(),
+    };
+    let Some(body) = body else {
+        return String::new();
+    };
+    let target = match source {
+        "postgres" => {
+            let url = body["url"].as_str().unwrap_or_default();
+            match url.parse::<tokio_postgres::Config>() {
+                Ok(cfg) => format!(
+                    "pg|{:?}|{:?}|{}",
+                    cfg.get_hosts(),
+                    cfg.get_ports(),
+                    cfg.get_dbname().unwrap_or_default()
+                ),
+                Err(_) => format!("pg|{url}"),
+            }
+        }
+        "jira" => format!(
+            "jira|{}|{}",
+            body["site"].as_str().unwrap_or_default().trim().trim_end_matches('/').to_lowercase(),
+            body["email"].as_str().unwrap_or_default().trim().to_lowercase()
+        ),
+        _ => format!(
+            "hubspot|{}",
+            body["token"].as_str().or_else(|| body["apiKey"].as_str()).unwrap_or_default()
+        ),
+    };
+    Sha256::digest(target.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Refuses a write when the connection changed after the rules were saved, so rows never go to
+/// a database or account nobody set write-back up for.
+fn check_fingerprint(conn: &Connection, owner_id: i64, source: &str) -> Result<(), String> {
+    let saved: String = conn
+        .query_row(
+            "SELECT conn_fp FROM writeback_rules WHERE owner=?1 AND source=?2",
+            params![owner_id, source],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if saved.is_empty() || saved == conn_fingerprint(conn, owner_id, source) {
+        return Ok(());
+    }
+    Err("The connection changed after write-back was set up. Save the write-back rules again to send changes to the new connection.".into())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RulesInput {
@@ -1230,14 +1304,15 @@ async fn put_rules(
             )));
         }
         conn.execute(
-            "INSERT INTO writeback_rules(owner,source,enabled,rules,updated) VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT(owner,source) DO UPDATE SET enabled=?3, rules=?4, updated=?5",
+            "INSERT INTO writeback_rules(owner,source,enabled,rules,updated,conn_fp) VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(owner,source) DO UPDATE SET enabled=?3, rules=?4, updated=?5, conn_fp=?6",
             params![
                 user,
                 source_name,
                 if input.enabled { 1 } else { 0 },
                 Value::Array(cleaned).to_string(),
-                now
+                now,
+                conn_fingerprint(conn, user, &source_name)
             ],
         )?;
         Ok(())
@@ -1947,7 +2022,8 @@ async fn execute_job(db: &Database, owner_id: i64, job_id: &str) -> Outcome<Valu
                     .optional()?
                     .ok_or_else(Error::missing)?;
                 let cfg = if job.status == "pending" || job.status == "failed" {
-                    load_conn(conn, owner_id, &job.source)
+                    check_fingerprint(conn, owner_id, &job.source)
+                        .and_then(|()| load_conn(conn, owner_id, &job.source))
                 } else {
                     Ok(ConnCfg::Hubspot(String::new()))
                 };
@@ -3848,6 +3924,85 @@ mod tests {
         assert_eq!(seen[1]["id"], "101");
         assert_eq!(seen[1]["body"], json!({"properties": {"dealstage": "won"}}));
         set_test_hubspot_base(None);
+    }
+
+    #[tokio::test]
+    async fn writeback_never_goes_to_a_connection_that_changed_after_the_rules_were_saved() {
+        let f = Fixture::new();
+        let owner = signup_owner(&f).await;
+        let oid = owner_id(&f);
+        save_conn(
+            &f,
+            oid,
+            "postgres",
+            json!({"url": "postgres://app:first@db-a.example:5432/crm"}),
+            json!({"label": "db-a.example:5432/crm"}),
+        );
+        seed_map_object(
+            &f,
+            oid,
+            "accounts",
+            json!({"name": {"type": "text"}, "tier": {"type": "text"}}),
+            vec![("r1", json!({"name": "Acme", "tier": "silver"}))],
+        );
+        ok(
+            &f.app,
+            &owner,
+            "/api/writeback/rules/postgres",
+            json!({"enabled": true, "rules": [{"object": "accounts", "table": "accounts", "key": "id", "columns": {"tier": "tier"}}]}),
+        )
+        .await;
+        // A new password for the same database keeps the rules in force.
+        let saved = conn_fingerprint(&raw(&f), oid, "postgres");
+        save_conn(
+            &f,
+            oid,
+            "postgres",
+            json!({"url": "postgres://app:second@db-a.example:5432/crm"}),
+            json!({"label": "db-a.example:5432/crm"}),
+        );
+        assert_eq!(conn_fingerprint(&raw(&f), oid, "postgres"), saved);
+        // The connection now points at another database: nothing is sent there.
+        save_conn(
+            &f,
+            oid,
+            "postgres",
+            json!({"url": "postgres://app:x@127.0.0.1:1/other"}),
+            json!({"label": "127.0.0.1:1/other"}),
+        );
+        let out = ok(
+            &f.app,
+            &owner,
+            "/api/writeback/ops/edit",
+            json!({"object": "accounts", "id": "r1", "fields": {"tier": "gold"}, "reason": "upgrade", "confirm": true}),
+        )
+        .await;
+        let job = out["writeback"][0].clone();
+        assert_eq!(job["status"], "failed", "{out}");
+        assert!(
+            job["error"].as_str().unwrap().contains("connection changed"),
+            "{}",
+            job["error"]
+        );
+        // Saving the rules again accepts the new connection: the write is tried there.
+        ok(
+            &f.app,
+            &owner,
+            "/api/writeback/rules/postgres",
+            json!({"enabled": true, "rules": [{"object": "accounts", "table": "accounts", "key": "id", "columns": {"tier": "tier"}}]}),
+        )
+        .await;
+        let retried = ok(
+            &f.app,
+            &owner,
+            &format!("/api/writeback/jobs/{}/retry", job["id"].as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+        assert!(
+            !retried["error"].as_str().unwrap_or_default().contains("connection changed"),
+            "{retried}"
+        );
     }
 
     #[tokio::test]

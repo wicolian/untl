@@ -2047,3 +2047,30 @@ test('hosted prospect data: the plain share link names the sign-in address only 
   await run({ op: 'guest-data', id, config: null });
   assert.equal(await signInAt(), undefined);
 });
+
+test('under the company rule a person cannot join a company, stamp its rows, or match by a personal mail domain', () => {
+  const tables = require('./tables');
+  const schema = tables.parseSchema({
+    people: { object: 'contact', columns: { email: { type: 'text' }, company: { type: 'text' } } },
+    deals: { columns: { name: { type: 'text' }, account: { type: 'text' } } },
+  });
+  const rule = tables.parseRule({ kind: 'match', field: 'account', by: 'company',
+    contacts: { object: 'contact', email: 'email', company: 'company' } });
+  const bound = { on: true, tables: { people: { object: 'contact', mode: 'write', seq: 0 } } };
+  // Eve has no company yet, so she sees no deals.
+  const scope = tables.scopeFilters(rule, { email: 'eve@evil.test' }, schema, []);
+  const engine = new tables.Engine(schema, { people: [{ id: 'r1', seq: 1, data: { email: 'eve@evil.test', company: '' } }] }, 0, bound, null, scope);
+  // Adding or changing her contact row to Acme would show her Acme's rows.
+  assert.throws(() => engine.insert('people', { email: 'eve@evil.test', company: 'Acme' }), e => e.status === 403);
+  assert.equal(engine.list('people').length, 1);
+  // She may add a deal, but not one stamped with a company.
+  assert.throws(() => engine.insert('deals', { name: 'x', account: 'Acme' }), e => e.status === 403);
+  assert.equal(engine.insert('deals', { name: 'x' }).name, 'x');
+  // The workspace itself still edits contacts.
+  const owner = new tables.Engine(schema, {}, 0, bound, null, null);
+  assert.equal(owner.insert('people', { email: 'eve@evil.test', company: 'Acme' }).company, 'Acme');
+  // A domain rule never groups everyone at a personal mail domain.
+  const byDomain = tables.parseRule({ kind: 'match', field: 'account', by: 'domain' });
+  assert.equal(tables.scopeFilter(byDomain, { email: 'eve@gmail.com' }, schema, 'deals').kind, 'nothing');
+  assert.equal(tables.scopeFilter(byDomain, { email: 'ann@acme.test' }, schema, 'deals').kind, 'match');
+});

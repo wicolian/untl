@@ -153,6 +153,7 @@ function decodeBilling(item) {
     spendLimitCents: Number.isInteger(spend) ? spend : undefined,
     stripeCustomerId: item.stripeCustomerId?.S,
     subscriptionId: item.subscriptionId?.S,
+    ...(item.endedSubscriptionId?.S ? { endedSubscriptionId: item.endedSubscriptionId.S } : {}),
     ...(Number.isInteger(pilot) ? { pilotStartedAt: pilot } : {}),
   };
 }
@@ -187,9 +188,10 @@ function planLimits(plan) {
 function limitsFor(item, env = process.env) {
   const plan = PLANS[planOf(item)];
   const stored = Number(item?.spendLimitCents);
+  // An owner may lower the AI spend ceiling, never raise it past the plan's.
   const spendLimitCents =
     Number.isInteger(stored) && stored >= 0 && stored <= MAX_SPEND_LIMIT_CENTS
-      ? stored
+      ? Math.min(stored, plan.spendLimitCents)
       : plan.spendLimitCents;
   return {
     plan: planOf(item),
@@ -593,11 +595,19 @@ async function route({
       });
     }
     const current = await store.getBilling(scope);
-    await store.putBilling(scope, {
-      ...current,
-      plan: planOf(current),
-      spendLimitCents: value,
-    });
+    const ceiling = PLANS[planOf(current)].spendLimitCents;
+    if (value > ceiling) {
+      return reply(400, {
+        error: `Your plan allows a monthly spend limit up to ${ceiling} cents.`,
+      });
+    }
+    // Change only the limit, so a plan change from a webhook at the same
+    // moment is never written back over.
+    if (typeof store.setSpendLimit === "function") {
+      await store.setSpendLimit(scope, value);
+    } else {
+      await store.putBilling(scope, { ...current, plan: planOf(current), spendLimitCents: value });
+    }
     return reply(200, { spendLimitCents: value });
   }
   return reply(404, { error: "Unknown route." });
@@ -656,7 +666,7 @@ function verifySignature(rawBody, header, secret, now = Date.now()) {
 // Stripe webhook. Needs no session: the signature is the only trust. Sets the
 // workspace plan from a completed test checkout and drops it back to Pilot
 // when the subscription ends.
-async function webhook({ rawBody, signature, store, env = process.env, now = Date.now() }) {
+async function webhook({ rawBody, signature, store, env = process.env, now = Date.now(), fetchImpl = fetch }) {
   const secret = env.UNTL_STRIPE_WEBHOOK_SECRET || "";
   if (!/^whsec_[A-Za-z0-9_]+$/.test(secret)) {
     return { status: 503, body: { error: "Stripe webhooks are not configured on this server." } };
@@ -685,6 +695,21 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
       !payable(planName)
     ) {
       return { status: 200, body: { received: true } };
+    }
+    // A late or replayed event for a subscription that already ended never
+    // brings the paid plan back.
+    const subscription = typeof object.subscription === "string" ? object.subscription : null;
+    if (subscription && subscription === current?.endedSubscriptionId) {
+      return { status: 200, body: { received: true } };
+    }
+    // With a key, ask Stripe that the subscription is still live.
+    if (TEST_KEY.test(env.UNTL_STRIPE_SECRET_KEY || "")) {
+      if (!subscription) return { status: 200, body: { received: true } };
+      const sub = await stripeCall(fetchImpl, env, "GET", "/v1/subscriptions/" + encodeURIComponent(subscription));
+      if (sub.error) return { status: 503, body: { error: "Could not check the subscription. Stripe will retry." } };
+      if (!["active", "trialing"].includes(sub.json?.status)) {
+        return { status: 200, body: { received: true } };
+      }
     }
     await store.putBilling(scope, {
       ...current,
@@ -729,6 +754,7 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
       ...current,
       plan: "free",
       spendLimitCents: PLANS.free.spendLimitCents,
+      endedSubscriptionId: current.subscriptionId,
       pilotStartedAt: current.pilotStartedAt || now,
     });
     return { status: 200, body: { received: true, plan: "free" } };
