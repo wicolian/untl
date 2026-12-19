@@ -370,6 +370,7 @@ function defaultMail(message) {
   }
   return require('./ses').sendCode(message);
 }
+defaultMail.notice = message => require('./ses').sendNotice(message);
 defaultMail.ready = () => (process.env.UNTL_SITE_PRINT === '1' && !process.env.AWS_LAMBDA_FUNCTION_NAME) ||
   require('./ses').ready();
 
@@ -607,6 +608,14 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
 
   async function control(event) {
     check(object(event));
+    if (event.op === 'notify') {
+      check(typeof event.to === 'string' && /^[^\s@<>]+@[^\s@<>]+$/.test(event.to) &&
+        typeof event.subject === 'string' && event.subject.length >= 3 && event.subject.length <= 200 &&
+        typeof event.text === 'string' && event.text.length >= 1 && event.text.length <= 10_000,
+        400, 'Invalid notice.');
+      const notice = mail.notice || (message => require('./ses').sendNotice(message));
+      return notice({ to: event.to, subject: event.subject, text: event.text });
+    }
     if (event.op === 'rehearse') {
       return rehearse(event, { check, Failure, deployment, preflight, update, encodeState, clock });
     }

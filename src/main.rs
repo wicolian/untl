@@ -34,6 +34,7 @@ mod live_queries;
 mod map;
 mod members;
 mod model;
+mod oauth;
 mod pairing;
 mod participant_agents;
 mod plans;

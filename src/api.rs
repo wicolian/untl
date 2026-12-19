@@ -145,6 +145,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::referral::routes())
         .merge(crate::site::routes())
         .merge(crate::members::routes())
+        .merge(crate::oauth::routes())
         .merge(crate::brand::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
@@ -239,6 +240,7 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
     } else if api
         // GitHub sends the person back here by a top-level link; the route checks its own state.
         && !(path == "/api/connections/github/callback" && req.method() == axum::http::Method::GET)
+        && !(path.starts_with("/api/oauth/") && path.ends_with("/callback") && req.method() == axum::http::Method::GET)
         && !same_origin(req.headers())
     {
         Error::new(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
@@ -379,6 +381,9 @@ async fn spa(uri: Uri, dist: PathBuf) -> Outcome<Response> {
 const SESSION_SECONDS: i64 = 7 * 24 * 3600;
 fn digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
+}
+pub(crate) fn session_digest(h: &HeaderMap) -> Option<Vec<u8>> {
+    session(h)
 }
 fn session(h: &HeaderMap) -> Option<Vec<u8>> {
     header(h, "cookie")?
