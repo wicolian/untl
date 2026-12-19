@@ -13,9 +13,10 @@ export function SiteHeader({ wide = false }: { wide?: boolean }) {
           <span className="text-[17px]">Untl</span>
         </Link>
         <nav className="hidden items-center gap-1 text-sm text-body sm:flex" aria-label="Main">
-          <Link href="/#map" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">The map</Link>
-          <Link href="/#ship" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Ship</Link>
-          <Link href="/#self-host" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Self-host</Link>
+          <Link href="/#layers" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Layers</Link>
+          <Link href="/#deal" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Deal loop</Link>
+          <Link href="/#builders" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Builders</Link>
+          <Link href="/#trust" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Trust</Link>
           <Link href="/pricing/" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Pricing</Link>
           <Link href="/docs/" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Docs</Link>
         </nav>
@@ -41,7 +42,7 @@ export function SiteFooter() {
         <div className="flex items-center gap-2 text-ink">
           <Mark className="size-4 text-accent" />
           <span className="font-semibold">Untl</span>
-          <span className="text-quiet">Permanent intelligence. Temporary software.</span>
+          <span className="text-quiet">Permanent intelligence, temporary software.</span>
         </div>
         <nav className="flex flex-wrap gap-x-5 gap-y-2" aria-label="Footer">
           <Link href="/pricing/" className="hover:text-ink">Pricing</Link>

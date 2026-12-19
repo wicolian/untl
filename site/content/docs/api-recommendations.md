@@ -15,7 +15,7 @@ The server knows seven credentials. Each group of routes accepts only its own.
 | `/api/job`, `/api/job/preview`, `/api/job/results`, `/api/job/propose/{action}` | `Authorization: Bearer untl_job_<...>` | Issued by the owner with `POST /api/agent-jobs`. |
 | `/api/agent/work`, `/api/agent/work/submit` | `Authorization: Bearer untl_p_<...>` | Issued to an assigned participant. |
 | `/api/share/{key}/...`, `/api/assist/{token}`, `/api/voice/{token}`, `/api/steps/{token}` | The 64-hex share key in the path | Anyone with the link. The key stops working when the app closes or passes its deadline (`410`). |
-| `/api/site/...` | Site cookie `__Host-untl_site` (HTTPS) or `untl_site` (HTTP) | Only on a host that the owner connected to an app. |
+| `/api/site/...`, including `/api/site/tables/{name}` and `/api/site/fn/{name}` | Site cookie `__Host-untl_site` (HTTPS) or `untl_site` (HTTP) | Only on a host that the owner connected to an app. Tables and actions apply the app's row rule to the signed-in person. |
 
 Rules that apply to every `/api/` route:
 
@@ -208,3 +208,22 @@ Untl gives agents scoped tokens. An agent can prepare work, but the owner keeps 
 | Draft an app from an agent | `POST /api/agent/apps` | Owner launches. |
 | Sync a product snapshot | `POST /api/products/sync` | Use `sdk/untl.mjs`. |
 | Search closed app results | `POST /api/search` | Query up to 300 characters. |
+| Set the row rule for an app | `POST /api/apps/{id}/rows` | One rule as a sentence; `null` clears it. |
+| Preview what one person sees | `POST /api/apps/{id}/view-as` | Body `{"email": "..."}`. |
+| Read the action log | `GET /api/apps/{id}/activity` | Newest first, 100 entries. |
+| Read action history of a shared record | `GET /api/map/objects/{object}/{record}/history` | Every action in the workspace that changed it. |
+| Import an app | `POST /api/import` | HTML, zip, GitHub repo or manifest. Owner or builder. |
+| Export an app manifest | `GET /api/apps/{id}/manifest` | Any workspace member. |
+| Connect HubSpot or Salesforce | `POST /api/crm/hubspot`, `POST /api/crm/salesforce` | Owner only. Tokens are sealed. |
+| Find a deal and its contacts | `GET /api/crm/deals`, `GET /api/crm/deals/{id}/contacts` | `q` and `provider` optional. |
+| End an app when the deal closes | `POST /api/apps/{id}/until` | Body `{"deal": "hubspot:123"}` or `{"deal": null}`. |
+| Read deal status | `GET /api/apps/{id}/deal` | Checks the stage when the last check is over a minute old. |
+| Read the usage feed | `GET /api/apps/{id}/usage` | Opens, saves, actions, people and the latest 200 events. |
+| Usage digest data | `GET /api/usage/digest?days=7` | 1 to 31 days. Data only. |
+| Push the result to the CRM | `POST /api/apps/{id}/crm/push` | Note on the HubSpot deal or completed Task on the Salesforce opportunity. |
+| Promote to spec | `GET /api/apps/{id}/spec` | Add `?download=1` for a file. Secrets and rows are stripped. |
+| Search calls and Slack messages | `POST /api/recall` | Workspace index only. Read only. |
+| Save, open and publish templates | `POST /api/market/save`, `/open`, `/publish`, `/unpublish`, `/remove` | Owners publish; builders save and open. |
+| List templates and the gallery | `GET /api/market/templates`, `GET /api/market/gallery` | Any member. |
+
+Not built yet: one-click OAuth for data sources, SSO, identity matching across sources, action-level write-back to source systems, agents calling actions through MCP, pre-authenticated embed for signed-in outside users, and a wider catalogue of 25 connectors.

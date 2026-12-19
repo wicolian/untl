@@ -15,9 +15,16 @@ A local server listens on a loopback address. Do not expose the listener directl
 ## App runtime
 
 - A sandboxed browser frame renders the app's HTML, CSS and client JavaScript. It receives the selected snapshot through a message channel.
-- In **Anyone with the link** mode, all viewers see the same selected fields and shared state. Use non-sensitive records, or give people separate records with assigned access.
+- In **Anyone with the link** mode, all viewers see the same selected fields and shared state until a row rule is set. With a row rule, a signed-in person sees only rows that match the rule, checked on the server for every read and write; a link visitor sees no rows. Use non-sensitive records for open links.
+- **Named actions.** Every write goes through a declared action with a role check, an optional confirm and reason, and a check that it changes only its declared tables. A refused write is undone. Every call is logged with the caller and the changes before and after.
+- **Publish check.** Publishing to outside people is blocked while the row rule would show every row of a sensitive shared object, unless the owner confirms.
+- **Imported apps.** Import inlines local scripts and styles, leaves out external scripts and outside requests (listed as warnings), refuses path traversal and links in archives, and never imports server code. The only server code an imported app runs is a named Untl action. Archive and file caps are listed in [Import and the manifest](/docs/import/).
+- **CRM tokens.** HubSpot and Salesforce tokens are sealed like other connection secrets and never returned by any route, the spec export included. Untl calls only `api.hubapi.com` and the Salesforce My Domain host, over HTTPS, without following redirects.
+- **Recall.** The index reads only approved fields from Fireflies and Slack lists. Credential-shaped fields are skipped. Search is read only and scoped to one workspace.
 - A server action runs in a fresh QuickJS worker with no host APIs. The runtime accepts 32 KB of server code, and the server limits the combined launch payload to 345 KB.
 - Close or expiry stops further access, but cannot recall copies already seen or exported.
+- **Self-host.** The same server runs from one image on your own cloud with Docker Compose or Helm. The code is open source, with a commercial self-host licence for production use. The repository includes an evaluation licence valid until 18 Jan 2027.
+- **Not built yet:** one-click OAuth for data sources, SSO, identity matching across sources, action-level write-back to source systems, agents calling actions through MCP, pre-authenticated embed for signed-in outside users, and a wider catalogue of 25 connectors.
 
 ## Connections to your own systems
 
