@@ -177,7 +177,7 @@ impl Conf {
         let mut config: tokio_postgres::Config = url
             .parse()
             .map_err(|_| "UNTL_DATABASE_URL is not a Postgres connection string")?;
-        config.application_name(&format!("untl:{schema}"));
+        config.application_name(format!("untl:{schema}"));
         config.connect_timeout(Duration::from_secs(10));
         config.keepalives(true);
         config.keepalives_idle(Duration::from_secs(10));

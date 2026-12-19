@@ -438,8 +438,7 @@ mod tests {
             // and under load the client can then see the reset instead of the reply.
             let mut request = Vec::new();
             let mut buf = [0u8; 4096];
-            loop {
-                let Ok(n) = stream.read(&mut buf).await else { break };
+            while let Ok(n) = stream.read(&mut buf).await {
                 if n == 0 {
                     break;
                 }
