@@ -253,7 +253,12 @@
   padding: 16px 16px 8px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+}
+/* Short conversations sit next to the composer, like a chat, instead of
+   leaving a tall empty column above it. */
+.ed-log > :first-child {
+  margin-top: auto;
 }
 .ed-turn {
   display: flex;
@@ -283,20 +288,25 @@
   gap: 4px;
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 10px;
+  background: var(--well);
   text-align: left;
+  transition: background-color 150ms cubic-bezier(.23, 1, .32, 1),
+    border-color 150ms cubic-bezier(.23, 1, .32, 1);
 }
-.ed-answer-main:hover:not(:disabled) {
-  background: var(--paper);
+@media (hover: hover) and (pointer: fine) {
+  .ed-answer-main:hover:not(:disabled) {
+    border-color: var(--line);
+  }
 }
 .ed-answer-main:disabled {
   opacity: 1;
   cursor: default;
 }
 .ed-answer.is-viewed .ed-answer-main {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent) inset;
+  border-color: var(--line-strong);
+  background: var(--panel);
 }
 .ed-answer-text {
   color: var(--ink);
@@ -1296,10 +1306,7 @@
 
 /* Readable markdown answers in chat. */
 .ed-answer-message {
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--paper);
+  padding: 2px 2px 0;
   gap: 6px;
 }
 .ed-markdown {
