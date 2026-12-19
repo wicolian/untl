@@ -159,6 +159,17 @@ every row.
   release that would make it unique is refused with the field named. An update checks
   only the fields it changes, so older records can still be edited.
 
+## The demo workspace
+
+A new demo workspace (and only that) starts with the switch on. Its two draft sample
+apps, Support desk and Refunds, both bind `customers` to the `customer` object, and the
+owner's grant for each is recorded up front as write. A draft keeps its grant under its
+project id; its first launch takes it, on self-hosted and hosted servers alike. The six
+sample customers go into the object once. On a self-hosted server the seed writes them;
+on a hosted server records live in the runtime, so the first **Load sample rows** adds
+them, and the second app reuses them by email. Each app keeps its own orders. Real
+accounts are unchanged: the switch stays off.
+
 ## What the map API returns
 
 `GET /api/map` adds `store: { on }` and, for each map object, one entry:

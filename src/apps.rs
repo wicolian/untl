@@ -387,8 +387,11 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
     let mut sent_bindings = None;
     if remote && let Some(parts) = &file_parts {
         let tables = parts.tables.clone();
+        let project = input.project.clone().filter(|p| !p.is_empty());
         sent_bindings = db
-            .transact(move |conn, _| crate::store::hosted_plan(conn, user, None, &tables))
+            .transact(move |conn, _| {
+                crate::store::hosted_plan(conn, user, None, project.as_deref(), &tables)
+            })
             .await?;
         if let Some(bindings) = &sent_bindings {
             launch["bindings"] = bindings.clone();
@@ -439,7 +442,7 @@ pub async fn publish(db: &Database, user: i64, mut input: Launch) -> Outcome<Val
       retention::capture(conn,user,&id)?;
       crate::live::save_steps(conn,&id,&steps_value,ai_limit)?;
       if let Some(parts)=&file_parts { crate::hands::launch(conn,user,&id,&parts.feeds,&parts.actions)?; }
-      if let Some(parts)=&file_parts { crate::store::sync(conn,user,&id,&parts.tables,now)?; }
+      if let Some(parts)=&file_parts { crate::store::sync(conn,user,&id,input.project.as_deref().filter(|p| !p.is_empty()),&parts.tables,now)?; }
       crate::assist::save(conn,&id,&parsed_assistant,&parsed_embed)?;
       for (product,version) in versions {
           conn.execute("INSERT INTO product_runs(product,app,version) VALUES(?,?,?)",params![product,id,version])?;

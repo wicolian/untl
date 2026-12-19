@@ -253,18 +253,94 @@ pub fn uses_objects(tables: &Value) -> bool {
 
 /// The access a new binding of an app to an object starts with: the last level
 /// the owner set for this app and object, kept apart from the binding so a
-/// renamed, dropped or moved table cannot reset it. With no owner choice yet it
-/// is none: every launched app has guests (a share link or assigned people), so
-/// the owner grants access on the Business map before guests see any record.
-fn first_cap(conn: &Connection, app: &str, object: &str) -> Outcome<Mode> {
-    let cap: Option<String> = conn
+/// renamed, dropped or moved table cannot reset it. A draft that was never
+/// launched keeps its grant under its project id; the first launch takes it.
+/// With no owner choice yet it is none: every launched app has guests (a share
+/// link or assigned people), so the owner grants access on the Business map
+/// before guests see any record.
+fn first_cap(
+    conn: &Connection,
+    owner: i64,
+    app: &str,
+    project: Option<&str>,
+    object: &str,
+) -> Outcome<Mode> {
+    for key in std::iter::once(app).chain(project) {
+        let cap: Option<String> = conn
+            .query_row(
+                "SELECT cap FROM map_caps WHERE app=?1 AND object=?2 AND owner=?3",
+                params![key, object, owner],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(cap) = cap.as_deref().and_then(Mode::parse) {
+            return Ok(cap);
+        }
+    }
+    Ok(Mode::None)
+}
+
+/// The owner's grant for a draft project that is not launched yet, such as the
+/// sample apps of a demo workspace. Its first launch starts at this level.
+pub fn grant_draft(
+    conn: &Connection,
+    owner: i64,
+    project: &str,
+    object: &str,
+    mode: Mode,
+    now: i64,
+) -> Outcome<()> {
+    conn.execute(
+        "INSERT INTO map_caps(app,object,owner,cap,updated) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(app,object) DO UPDATE SET cap=?4, updated=?5",
+        params![project, object, owner, mode.as_str(), now],
+    )?;
+    Ok(())
+}
+
+/// Create a map object with its fields and, when it has no records yet, add
+/// these. For a new demo workspace, so its sample apps share one record set.
+pub fn seed_object(
+    conn: &Connection,
+    owner: i64,
+    object: &str,
+    columns: &Map<String, Value>,
+    rows: &[Value],
+    now: i64,
+) -> Outcome<()> {
+    grow_object(conn, owner, object, columns, now)?;
+    let key = key_of(owner);
+    let present: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM app_rows WHERE app=?1 AND tbl=?2)",
+        params![key, object],
+        |r| r.get(0),
+    )?;
+    if present || rows.is_empty() {
+        return Ok(());
+    }
+    let (mut seq, mut bytes): (i64, i64) = conn
         .query_row(
-            "SELECT cap FROM map_caps WHERE app=?1 AND object=?2",
-            params![app, object],
-            |r| r.get(0),
+            "SELECT seq,bytes FROM app_table_meta WHERE app=?1",
+            [&key],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?;
-    Ok(cap.as_deref().and_then(Mode::parse).unwrap_or(Mode::None))
+        .optional()?
+        .unwrap_or((0, 0));
+    for row in rows {
+        seq += 1;
+        let text = row.to_string();
+        bytes += text.len() as i64;
+        conn.execute(
+            "INSERT INTO app_rows(app,tbl,id,seq,data,updated) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![key, object, format!("r{seq}"), seq, text, now],
+        )?;
+    }
+    conn.execute(
+        "INSERT INTO app_table_meta(app,seq,bytes) VALUES(?1,?2,?3)
+         ON CONFLICT(app) DO UPDATE SET seq=?2, bytes=?3",
+        params![key, seq, bytes],
+    )?;
+    Ok(())
 }
 
 /// The unique fields of a stored map object.
@@ -310,6 +386,7 @@ pub fn hosted_plan(
     conn: &Connection,
     owner: i64,
     app: Option<&str>,
+    project: Option<&str>,
     tables: &Value,
 ) -> Outcome<Option<Value>> {
     let wanted = declared(tables);
@@ -331,10 +408,13 @@ pub fn hosted_plan(
                     .optional()?;
                 match current {
                     Some((same, cap)) if same == object => Mode::parse(&cap).unwrap_or(Mode::None),
-                    _ => first_cap(conn, app, &object)?,
+                    _ => first_cap(conn, owner, app, project, &object)?,
                 }
             }
-            None => Mode::None,
+            None => match project {
+                Some(project) => first_cap(conn, owner, project, None, &object)?,
+                None => Mode::None,
+            },
         };
         let mut unique = unique_of(conn, owner, &object)?;
         for (name, spec) in &columns {
@@ -438,7 +518,14 @@ pub fn ready(conn: &Connection, owner: i64, tables: &Value) -> Outcome<()> {
 /// owner's last level for this app and object, or none. So a release never raises
 /// a level the owner set. Tables that no longer declare an object lose their
 /// binding. Object fields grow to the union.
-pub fn sync(conn: &Connection, owner: i64, app: &str, tables: &Value, now: i64) -> Outcome<()> {
+pub fn sync(
+    conn: &Connection,
+    owner: i64,
+    app: &str,
+    project: Option<&str>,
+    tables: &Value,
+    now: i64,
+) -> Outcome<()> {
     ready(conn, owner, tables)?;
     let wanted = declared(tables);
     let keep: Vec<&str> = wanted.iter().map(|(t, ..)| t.as_str()).collect();
@@ -473,7 +560,15 @@ pub fn sync(conn: &Connection, owner: i64, app: &str, tables: &Value, now: i64) 
                 )?;
             }
             _ => {
-                let cap = first_cap(conn, app, &object)?;
+                // A draft's grant moves to the app at its first launch, so the
+                // map shows it as the owner's choice.
+                conn.execute(
+                    "INSERT INTO map_caps(app,object,owner,cap,updated)
+                     SELECT ?1, object, owner, cap, ?4 FROM map_caps WHERE app=?2 AND object=?3 AND owner=?5
+                     ON CONFLICT(app,object) DO NOTHING",
+                    params![app, project, object, now, owner],
+                )?;
+                let cap = first_cap(conn, owner, app, None, &object)?;
                 conn.execute(
                     "INSERT INTO map_bindings(app,tbl,owner,object,asked,cap,updated) VALUES(?1,?2,?3,?4,?5,?6,?7)
                      ON CONFLICT(app,tbl) DO UPDATE SET object=?4, asked=?5, cap=?6, updated=?7",

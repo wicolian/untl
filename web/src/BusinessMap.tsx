@@ -615,7 +615,8 @@ function Workspace({
             <p className="bm-sample">
               <span className="bm-chip keep">Sample company</span>
               Juniper Supply is made-up data: two lists you can link, and two
-              draft apps that each keep their own tables.
+              draft apps that share one Customer record set. You control each
+              app&apos;s access on the map.
             </p>
           )}
           <StoreSwitch

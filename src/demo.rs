@@ -1,10 +1,16 @@
 //! A new demo workspace starts on a small sample company, so the business map
-//! is not empty on the first visit: two draft apps that each keep their own
-//! customers and orders tables, two connected lists (Customers and Orders),
-//! and one Jira write on the support desk. The lists are not linked yet: the
+//! is not empty on the first visit: two draft apps, two connected lists
+//! (Customers and Orders), and one Jira write on the support desk. Shared
+//! objects are on for this workspace only: both apps' `customers` tables use
+//! one `customer` map object, with the owner's write grant already recorded for
+//! each, and each app keeps its own orders. The lists are not linked yet: the
 //! guest links Orders.customer to Customers.email on the map. Fixed files and
 //! rows only: no model call. Real accounts never get any of it.
-use crate::{api::Outcome, appfile, context, projects};
+use crate::{
+    api::Outcome,
+    appfile, context, projects,
+    store::{self, Mode},
+};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
@@ -45,10 +51,30 @@ pub fn seed(conn: &Connection, owner: i64, now: i64) -> Outcome<()> {
     }
     context::save_dataset(conn, owner, customers_list(), now, None)?;
     context::save_dataset(conn, owner, orders_list(), now, None)?;
-    projects::new_project(conn, owner, "Support desk", &support_desk(), "Sample company", AUTHOR, now)?;
-    projects::new_project(conn, owner, "Refunds", &refunds(), "Sample company", AUTHOR, now + 1)?;
+    store::set_enabled(conn, owner, true, now)?;
+    let (desk, _) = projects::new_project(conn, owner, "Support desk", &support_desk(), "Sample company", AUTHOR, now)?;
+    let (refunds, _) = projects::new_project(conn, owner, "Refunds", &refunds(), "Sample company", AUTHOR, now + 1)?;
+    // The owner's grants, recorded up front so both sample apps work once
+    // published: each may read and add customers. The owner can change either
+    // on the map.
+    for project in [&desk, &refunds] {
+        store::grant_draft(conn, owner, project, OBJECT, Mode::Write, now)?;
+    }
+    // The sample customers go into the object once, for both apps. On a hosted
+    // server the records live in the runtime, so the first Load sample rows adds
+    // them there instead (and the second app finds them by email).
+    let columns = people_tables()["customers"]["columns"].as_object().cloned().unwrap_or_default();
+    let rows: Vec<Value> = if crate::cloud::origin().is_none() {
+        CUSTOMERS.iter().map(|(name, email, ..)| json!({"name": name, "email": email})).collect()
+    } else {
+        Vec::new()
+    };
+    store::seed_object(conn, owner, OBJECT, &columns, &rows, now)?;
     Ok(())
 }
+
+/// The map object both sample apps' customers tables use.
+const OBJECT: &str = "customer";
 
 const CUSTOMERS: [(&str, &str, &str, &str); 6] = [
     ("Asha Raman", "asha@example.com", "Pro", "Pune"),
@@ -98,7 +124,7 @@ fn orders_list() -> Value {
 
 fn people_tables() -> Value {
     json!({
-        "customers": {"columns": {
+        "customers": {"object": OBJECT, "columns": {
             "name": {"type": "text", "required": true},
             "email": {"type": "text", "required": true, "unique": true},
         }},
@@ -111,12 +137,29 @@ fn people_tables() -> Value {
     })
 }
 
-/// Server code that fills empty tables with the sample customers and orders.
-const LOAD_PEOPLE: &str = "if (db.list('customers', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
-  const people = [['Asha Raman','asha@example.com'],['Leo Brandt','leo@example.com'],['Maya Ortiz','maya@example.com'],['Kenji Sato','kenji@example.com']];
-  const c = people.map(([name, email]) => db.insert('customers', {name, email}).id);
+/// Server code that fills this app's empty orders table with sample orders.
+/// Customers are the shared map object: the ones already there (from the seed
+/// or the other app) are reused by email, and only missing ones are added.
+fn load_people() -> String {
+    let people: Vec<String> = CUSTOMERS.iter().map(|(name, email, ..)| format!("['{name}','{email}']")).collect();
+    format!(
+        "if (db.list('orders', {{limit: 1}}).length) throw new Error('Sample rows are already loaded.');
+  const known = db.list('customers', {{limit: 500}});
+  const people = [{}];
+  const c = people.map(([name, email]) => (known.find((k) => k.email === email) || db.insert('customers', {{name, email}})).id);
   const o = [['JS-1041',0,84,'2026-12-02'],['JS-1042',1,212,'2026-12-05'],['JS-1043',2,39,'2026-12-09'],['JS-1044',0,145,'2026-12-12'],['JS-1045',3,64,'2026-12-15']]
-    .map(([number, who, total, placed]) => db.insert('orders', {number, customer: c[who], total, placed}).id);";
+    .map(([number, who, total, placed]) => db.insert('orders', {{number, customer: c[who], total, placed}}).id);",
+        people.join(",")
+    )
+}
+
+/// Anyone using a sample app may add a customer to the shared records.
+const ADD_CUSTOMER: &str = "function (input, db) {
+  const name = String(input.name || '').trim();
+  const email = String(input.email || '').trim().toLowerCase();
+  if (!name || !email) throw new Error('Write a name and an email.');
+  return db.insert('customers', {name, email});
+}";
 
 fn support_desk() -> String {
     let mut tables = people_tables();
@@ -139,13 +182,14 @@ fn support_desk() -> String {
   if (!t) throw new Error('Ticket not found.');
   return db.update('tickets', t.id, {status: 'closed'});
 }"},
+        "add_customer": {"code": ADD_CUSTOMER},
         "load_sample": {"ownerOnly": true, "code": format!("function (input, db) {{
-  {LOAD_PEOPLE}
+  {}
   db.insert('tickets', {{subject: 'Grinder arrived with a cracked hopper', customer: c[0], order: o[0], status: 'open', priority: 'high'}});
   db.insert('tickets', {{subject: 'Change delivery address for JS-1042', customer: c[1], order: o[1], status: 'open', priority: 'normal'}});
   db.insert('tickets', {{subject: 'How do I descale the kettle?', customer: c[2], status: 'closed', priority: 'low'}});
   return {{loaded: true}};
-}}")},
+}}", load_people())},
     });
     let actions = json!([{
         "name": "escalate", "label": "Escalate to Jira", "tool": "jira.create", "mode": "ask",
@@ -183,12 +227,13 @@ fn refunds() -> String {
   if (!r) throw new Error('Refund not found.');
   return db.update('refunds', r.id, {status: 'approved'});
 }"},
+        "add_customer": {"code": ADD_CUSTOMER},
         "load_sample": {"ownerOnly": true, "code": format!("function (input, db) {{
-  {LOAD_PEOPLE}
+  {}
   db.insert('refunds', {{order: o[0], customer: c[0], amount: 84, reason: 'Cracked hopper on arrival', status: 'requested'}});
   db.insert('refunds', {{order: o[2], customer: c[2], amount: 12, reason: 'Late delivery credit', status: 'approved'}});
   return {{loaded: true}};
-}}")},
+}}", load_people())},
     });
     file(
         "Refunds",
@@ -201,7 +246,8 @@ fn refunds() -> String {
 }
 
 fn file(title: &str, intro: &str, main: &str, tables: Value, functions: Value, actions: Value) -> String {
-    let config = json!({"main": main}).to_string();
+    let other = if title == "Refunds" { "Support desk" } else { "Refunds" };
+    let config = json!({"main": main, "other": other}).to_string();
     let html = PAGE
         .replace("{{title}}", title)
         .replace("{{intro}}", intro)
@@ -220,9 +266,9 @@ fn file(title: &str, intro: &str, main: &str, tables: Value, functions: Value, a
 }
 
 /// One plain page for both sample apps. In the editor preview it says the
-/// tables open when it is published; once published it lists the main table, lets anyone
-/// with the link add a row through a server function, and lets the owner load
-/// the sample rows into empty tables.
+/// tables open when it is published; once published it lists the shared
+/// customers and the main table, lets anyone with the link add a customer or a
+/// row through a server function, and lets the owner load the sample orders.
 const PAGE: &str = r#"<!doctype html>
 <html lang="en">
 <head>
@@ -259,7 +305,7 @@ input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius
   const t = window.untl && window.untl.tables;
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   if (!t) {
-    root.innerHTML = '<p>This app keeps its rows in tables, which open when it is published.</p><p class="muted">Publish it from Studio, then choose Load sample rows to fill it with the sample customers and orders.</p>';
+    root.innerHTML = '<p>This app keeps its rows in tables, which open when it is published.</p><p class="muted">Publish it from Studio. Its customers are shared with ' + esc(cfg.other) + '; choose Load sample rows to add sample orders.</p>';
     return;
   }
   let data = {};
@@ -278,21 +324,28 @@ input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius
   function draw(error) {
     const main = data[cfg.main] || [];
     let html = error ? '<p class="err" role="alert">' + esc(error) + '</p>' : '';
-    if (!data.customers.length) {
-      html += '<p>No rows yet.</p><p class="muted">Load the sample customers, orders and ' + cfg.main + ' to try the app. Only the owner can do this.</p><button class="primary" id="sample">Load sample rows</button>';
+    html += '<h2 style="font-size:14px;margin:0 0 8px">Customers<span class="tag">Shared with ' + esc(cfg.other) + '</span></h2>' +
+      (data.customers.length ? '<div class="wrap"><table><thead><tr><th>Name</th><th>Email</th></tr></thead><tbody>' +
+        data.customers.map((c) => '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.email) + '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No customers yet.</p>');
+    if (cfg.main === 'tickets') {
+      html += '<form id="customer" style="margin:8px 0 16px"><label>Name<input name="name" required maxlength="80"></label><label>Email<input name="email" type="email" required maxlength="120"></label><button>Add customer</button></form>';
+    }
+    if (!data.orders.length) {
+      html += '<p style="margin-top:16px">No orders yet.</p><p class="muted">Load sample orders and ' + cfg.main + ' to try the app. Only the owner can do this.</p><button class="primary" id="sample">Load sample rows</button>';
       root.innerHTML = html;
       root.querySelector('#sample').onclick = () => call('load_sample', {});
+      bindCustomer();
       return;
     }
     const customers = data.customers.map((c) => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('');
     const orders = data.orders.map((o) => '<option value="' + o.id + '">' + esc(o.number) + ', ' + esc(name('customers', o.customer, 'name')) + '</option>').join('');
     if (cfg.main === 'tickets') {
-      html += '<div class="wrap"><table><thead><tr><th>Ticket</th><th>Customer</th><th>Order</th><th>Priority</th><th>Status</th><th></th></tr></thead><tbody>' +
+      html += '<h2 style="font-size:14px;margin:16px 0 8px">Tickets</h2><div class="wrap"><table><thead><tr><th>Ticket</th><th>Customer</th><th>Order</th><th>Priority</th><th>Status</th><th></th></tr></thead><tbody>' +
         main.map((r) => '<tr><td>' + esc(r.subject) + '</td><td>' + esc(name('customers', r.customer, 'name')) + '</td><td>' + esc(name('orders', r.order, 'number')) + '</td><td>' + esc(r.priority) + '</td><td>' + esc(r.status) + '</td><td>' +
           (r.status === 'open' ? '<button data-close="' + r.id + '">Close</button>' : '') + '</td></tr>').join('') +
         '</tbody></table></div><h2 style="font-size:14px;margin:16px 0 8px">Open a ticket</h2><form id="add"><label>Customer<select name="customer">' + customers + '</select></label><label>Order<select name="order"><option value="">None</option>' + orders + '</select></label><label>What went wrong<input name="subject" required maxlength="200"></label><button class="primary">Open ticket</button></form>';
     } else {
-      html += '<div class="wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Reason</th><th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>' +
+      html += '<h2 style="font-size:14px;margin:16px 0 8px">Refunds</h2><div class="wrap"><table><thead><tr><th>Order</th><th>Customer</th><th>Reason</th><th class="n">Amount</th><th>Status</th><th></th></tr></thead><tbody>' +
         main.map((r) => '<tr><td>' + esc(name('orders', r.order, 'number')) + '</td><td>' + esc(name('customers', r.customer, 'name')) + '</td><td>' + esc(r.reason) + '</td><td class="n">$' + esc(r.amount) + '</td><td>' + esc(r.status) + '</td><td>' +
           (r.status === 'requested' ? '<button data-approve="' + r.id + '">Approve</button>' : '') + '</td></tr>').join('') +
         '</tbody></table></div><h2 style="font-size:14px;margin:16px 0 8px">Request a refund</h2><form id="add"><label>Order<select name="order">' + orders + '</select></label><label>Amount<input name="amount" type="number" min="1" step="1" required></label><label>Reason<input name="reason" maxlength="200"></label><button class="primary">Request refund</button></form>';
@@ -304,6 +357,15 @@ input,select{font:inherit;padding:8px;border:1px solid var(--line);border-radius
       ev.preventDefault();
       const f = Object.fromEntries(new FormData(ev.target));
       call(cfg.main === 'tickets' ? 'open_ticket' : 'request_refund', f);
+    };
+    bindCustomer();
+  }
+  function bindCustomer() {
+    const form = root.querySelector('#customer');
+    if (!form) return;
+    form.onsubmit = (ev) => {
+      ev.preventDefault();
+      call('add_customer', Object.fromEntries(new FormData(ev.target)));
     };
   }
   load();

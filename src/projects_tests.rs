@@ -1033,6 +1033,93 @@ async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty
     .await;
     assert!(link["id"].is_string());
 
+    // Shared objects are on for the demo workspace only. Both sample apps'
+    // customers tables use one customer map object, seeded once with the six
+    // sample customers.
+    assert_eq!(map["store"]["on"], true);
+    let object = map["objects"].as_array().unwrap().iter().find(|o| o["kind"] == "object").unwrap();
+    assert_eq!((object["name"].as_str(), object["records"].as_i64()), (Some("customer"), Some(6)));
+    for app in map["apps"].as_array().unwrap() {
+        let uses = app["uses"].as_array().unwrap();
+        assert!(uses.iter().any(|u| u["object"] == "map/customer" && u["table"] == "customers"), "{app}");
+    }
+
+    // The owner's grants are recorded for the drafts, so a hosted publish sends
+    // write for the customers table of each, not the "none" a new app starts at.
+    let conn = rusqlite::Connection::open(&f.path).unwrap();
+    let owner: i64 = conn
+        .query_row("SELECT id FROM owners WHERE email='a1b2c3@demo.invalid'", [], |r| r.get(0))
+        .unwrap();
+    let drafts: Vec<(String, String)> = {
+        let mut q = conn
+            .prepare(
+                "SELECT p.id, v.file FROM projects p JOIN project_versions v ON v.project=p.id
+                 WHERE p.owner=?1 ORDER BY p.created, p.id",
+            )
+            .unwrap();
+        q.query_map([owner], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(drafts.len(), 2);
+    for (project, file) in &drafts {
+        let tables = appfile::parse(file).unwrap().tables;
+        let plan = crate::store::hosted_plan(&conn, owner, None, Some(project), &tables).unwrap().unwrap();
+        assert_eq!(plan["on"], true);
+        assert_eq!(plan["tables"]["customers"]["object"], "customer");
+        assert_eq!(plan["tables"]["customers"]["mode"], "write", "{plan}");
+    }
+
+    // Publish both drafts: both apps read the same customer records, a customer
+    // saved in Support desk shows in Refunds, and loading Refunds' sample rows
+    // reuses the shared customers instead of adding them again.
+    let mut ids = Vec::new();
+    for (project, file) in &drafts {
+        let launched = ok(
+            &f.app,
+            &guest,
+            "/api/apps",
+            json!({"title": "App", "html": file, "file": file, "selection": [], "deadline": now() + 600_000, "project": project}),
+        )
+        .await;
+        ids.push(launched["id"].as_str().unwrap().to_owned());
+    }
+    let (desk, refunds) = (&ids[0], &ids[1]);
+    let rows = |v: &Value| {
+        let mut out: Vec<(String, String)> = v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["id"].as_str().unwrap().to_owned(), r["email"].as_str().unwrap().to_owned()))
+            .collect();
+        out.sort();
+        out
+    };
+    let in_desk = ok(&f.app, &guest, &format!("/api/apps/{desk}/tables/customers"), Value::Null).await;
+    let in_refunds = ok(&f.app, &guest, &format!("/api/apps/{refunds}/tables/customers"), Value::Null).await;
+    assert_eq!(rows(&in_desk).len(), 6);
+    assert_eq!(rows(&in_desk), rows(&in_refunds));
+    ok(
+        &f.app,
+        &guest,
+        &format!("/api/apps/{desk}/fn/add_customer"),
+        json!({"input": {"name": "Ada Park", "email": "ada@example.com"}}),
+    )
+    .await;
+    ok(&f.app, &guest, &format!("/api/apps/{refunds}/fn/load_sample"), json!({"input": {}})).await;
+    let after = ok(&f.app, &guest, &format!("/api/apps/{refunds}/tables/customers"), Value::Null).await;
+    let emails: Vec<String> = rows(&after).into_iter().map(|(_, e)| e).collect();
+    assert_eq!(emails.len(), 7, "{after}");
+    assert!(emails.contains(&"ada@example.com".to_owned()));
+    let map = ok(&f.app, &guest, "/api/map", Value::Null).await;
+    let object = map["objects"].as_array().unwrap().iter().find(|o| o["kind"] == "object").unwrap();
+    assert_eq!(object["records"].as_i64(), Some(7));
+    let used: Vec<(&str, &str, bool)> = object["usedBy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| (u["appId"].as_str().unwrap(), u["mode"].as_str().unwrap(), u["granted"] == true))
+        .collect();
+    assert_eq!(used, vec![(desk.as_str(), "write", true), (refunds.as_str(), "write", true)]);
+
     // A real account signed up on its own host gets nothing.
     let real = signup(&f.app, "realowner").await;
     let empty = ok(&f.app, &real, "/api/map", Value::Null).await;
@@ -1041,4 +1128,5 @@ async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty
     assert!(empty["objects"].as_array().unwrap().is_empty());
     let none = ok(&f.app, &real, "/api/context", Value::Null).await;
     assert!(none["datasets"].as_array().unwrap().is_empty());
+    assert_eq!(empty["store"]["on"], false);
 }
