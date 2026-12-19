@@ -88,6 +88,8 @@ pub struct Scope {
     bound: BTreeMap<String, (String, Mode)>,
     /// Fields any binding marks unique: one rule for every app that writes.
     unique: BTreeMap<String, Vec<String>>,
+    /// Who is calling and the app's row rule (`rows::scope_filter`). Owner by default.
+    pub view: crate::rows::View,
 }
 
 impl Scope {
@@ -99,6 +101,7 @@ impl Scope {
             enabled: false,
             bound: BTreeMap::new(),
             unique: BTreeMap::new(),
+            view: crate::rows::View::owner(),
         }
     }
 
@@ -197,6 +200,7 @@ pub fn scope(conn: &Connection, app: &str) -> Outcome<Scope> {
         enabled,
         bound,
         unique,
+        view: crate::rows::View::owner(),
     })
 }
 

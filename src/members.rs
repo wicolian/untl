@@ -268,6 +268,7 @@ fn builder_denied(path: &str) -> bool {
     let app = path.strip_prefix("/api/apps/").unwrap_or("");
     app.ends_with("/domain")
         || app.ends_with("/delete")
+        || app.ends_with("/rows")
         || path.starts_with("/api/connections/github/install")
         || path.starts_with("/api/connections/github/disconnect")
 }

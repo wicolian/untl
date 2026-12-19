@@ -34,6 +34,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::live::init(conn)?;
     crate::tables::init(conn)?;
     crate::store::init(conn)?;
+    crate::rows::init(conn)?;
     crate::assist::init(conn)?;
     crate::history::init(conn)?;
     crate::evidence::init(conn)?;
