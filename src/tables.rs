@@ -701,6 +701,9 @@ fn unique_problem(
             .and_then(|t| serde_json::from_str(&t).ok()),
         _ => None,
     };
+    // A scoped viewer (a signed-in outside person) is checked only against
+    // rows they can see: another person's rows are not theirs to collide with.
+    let filter = crate::rows::scope_filter(scope, table);
     for col in table.columns.iter().filter(|c| c.unique || shared.contains(&c.name)) {
         let Some(value) = data.get(&col.name) else { continue };
         if value.is_null() {
@@ -711,6 +714,9 @@ fn unique_problem(
         }
         for (id, _, existing) in rows_of(conn, place)? {
             if row_id == Some(id.as_str()) {
+                continue;
+            }
+            if filter.restricted() && !filter.allows(&existing) {
                 continue;
             }
             if existing.get(&col.name) == Some(value) {
@@ -1562,6 +1568,77 @@ pub fn person_call(conn: &Connection, app: &str, email: &str, name: &str, body: 
     let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
     let output = call_function(conn, &scope, &schema, &functions, name, &input, false, now)?;
     Ok(json!({"output": output}))
+}
+
+/// Replace the rows a signed-in outside person brought from one source: the
+/// old row ids are removed, then each new row is added under their row rule.
+/// Only the app's own table (never a shared map object) can take these rows.
+#[allow(clippy::too_many_arguments)]
+pub fn replace_person_rows(
+    conn: &Connection,
+    app: &str,
+    email: &str,
+    table_name: &str,
+    field: &str,
+    old_ids: &[String],
+    rows: &[Map<String, Value>],
+    now: i64,
+) -> Outcome<Vec<String>> {
+    let (schema, _) = live_app(conn, app, now)?;
+    let table = check_table(&schema, table_name)?;
+    if table.object.is_some() {
+        return Err(Error::bad(
+            "Prospect data goes into a table that keeps its own rows, not a shared map object.",
+        ));
+    }
+    if !table
+        .columns
+        .iter()
+        .any(|c| c.name == field && c.kind == ColType::Text)
+    {
+        return Err(Error::bad_text(format!(
+            "Table \"{table_name}\" has no text column \"{field}\" for the row rule."
+        )));
+    }
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    let place = scope.place(table, true)?;
+    let key = place.key.as_str();
+    for id in old_ids {
+        let old: Option<String> = conn
+            .query_row(
+                "SELECT data FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
+                params![key, place.tbl, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(text) = old {
+            conn.execute(
+                "DELETE FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
+                params![key, place.tbl, id],
+            )?;
+            conn.execute(
+                "UPDATE app_table_meta SET bytes=bytes-?1 WHERE app=?2",
+                params![text.len() as i64, key],
+            )?;
+        }
+    }
+    let mut ids = Vec::with_capacity(rows.len());
+    for values in rows {
+        let saved = db_insert(
+            conn,
+            &scope,
+            &schema,
+            table_name,
+            &Value::Object(values.clone()),
+            now,
+        )?;
+        if let Some(id) = saved["id"].as_str()
+            && !id.is_empty()
+        {
+            ids.push(id.to_owned());
+        }
+    }
+    Ok(ids)
 }
 
 pub fn routes() -> Router<Database> {

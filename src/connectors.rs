@@ -1250,6 +1250,43 @@ pub async fn pg_rows(cfg: &PgConfig, sql: &str, args: &[Value]) -> Result<Vec<Va
     Ok(clean_rows(pg_query_json(cfg, sql, args, true, MAX_ROWS).await?, MAX_ROWS))
 }
 
+/// Read rows for an outside person's own connection: private addresses are
+/// always refused, unlike an owner connection on an own server. Same read-only
+/// transaction, statement timeout and answer size cap as `pg_rows`.
+pub async fn pg_rows_public(cfg: &PgConfig, sql: &str, cap: usize) -> Result<Vec<Value>, CError> {
+    guard_read(sql)?;
+    let mut client = pg_connect_as(cfg, false).await?;
+    let tx = client
+        .build_transaction()
+        .read_only(true)
+        .start()
+        .await
+        .map_err(|_| CError::refused("Postgres refused to start a read."))?;
+    tx.batch_execute(&format!("SET LOCAL statement_timeout = {PG_STATEMENT_MS}"))
+        .await
+        .map_err(|_| CError::refused("Postgres refused the time limit for the query."))?;
+    let wrapped = format!(
+        "SELECT CASE WHEN octet_length(_t) <= {MAX_PG_BYTES} THEN _t END FROM (SELECT COALESCE(json_agg(row_to_json(_q)), '[]'::json)::text AS _t FROM (SELECT * FROM ({}) AS _s LIMIT {}) AS _q) AS _w",
+        without_semicolon(sql),
+        cap + 1
+    );
+    let stmt = tx.prepare(&wrapped).await.map_err(pg_query_error)?;
+    let rows = tokio::time::timeout(Duration::from_secs(PG_TIMEOUT_SECS), tx.query(&stmt, &[]))
+        .await
+        .map_err(|_| CError::refused("The query ran out of time. Make it smaller or add an index."))?
+        .map_err(pg_query_error)?;
+    let text: Option<String> = rows.first().map(|r| r.get(0)).unwrap_or_else(|| Some("[]".into()));
+    let text = text.ok_or_else(|| {
+        CError::refused(format!(
+            "The query's answer is larger than {} KB. Select fewer rows or shorter columns.",
+            MAX_PG_BYTES / 1000
+        ))
+    })?;
+    let list: Value = serde_json::from_str(&text)
+        .map_err(|_| CError::refused("Postgres returned rows this tool could not read."))?;
+    Ok(clean_rows(list.as_array().cloned().unwrap_or_default(), cap))
+}
+
 /// The query's rows as text for the model, untrusted data.
 pub async fn pg_text(cfg: &PgConfig, sql: &str, args: &[Value]) -> Result<String, CError> {
     guard_read(sql)?;

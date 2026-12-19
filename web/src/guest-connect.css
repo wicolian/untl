@@ -1,0 +1,233 @@
+@layer legacy {
+.gc {
+  width: min(100% - 24px, 760px);
+  margin: 12px auto 0;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-size: 14px;
+}
+.gc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.gc-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.gc-sub {
+  margin: 4px 0 0;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gc-target {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--quiet);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.gc-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.gc-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.gc-item-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.gc-item-label {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.gc-item-meta {
+  color: var(--quiet);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.gc-item-actions {
+  display: flex;
+  gap: 4px;
+}
+.gc-empty {
+  margin: 12px 0 0;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gc-notice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--positive);
+  color: var(--green);
+  font-size: 13px;
+}
+.gc-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.gc-error {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.gc-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+.gc-chip {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--body);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.gc-chip[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--tint);
+  color: var(--ink);
+}
+.gc-chip:focus-visible,
+.gc-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.gc-chip:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.gc-form {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.gc-field {
+  display: grid;
+  gap: 5px;
+}
+.gc-field [data-slot="label"] {
+  color: var(--body);
+  font-size: 13px;
+}
+.gc-field [data-slot="input"] {
+  min-height: 40px;
+  border-color: var(--line-strong);
+  background: var(--well);
+  color: var(--ink);
+  font-size: 14px;
+}
+.gc-file {
+  font: inherit;
+  font-size: 13px;
+  color: var(--body);
+  min-height: 40px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--well);
+}
+.gc-textarea {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--ink);
+  font-family: Mono, ui-monospace, monospace;
+  font-size: 13px;
+}
+.gc-textarea:focus-visible,
+.gc-file:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.gc-hint {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.gc-submit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.gc-privacy {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.4;
+  flex: 1 1 220px;
+}
+@media (max-width: 560px) {
+  .gc {
+    width: calc(100% - 16px);
+    margin-top: 8px;
+    padding: 14px;
+  }
+  .gc-item-actions {
+    width: 100%;
+  }
+  .gc-item-actions [data-slot="button"] {
+    flex: 1;
+    min-height: 40px;
+  }
+  .gc-submit [data-slot="button"] {
+    width: 100%;
+    min-height: 44px;
+  }
+  .gc-chip {
+    min-height: 40px;
+  }
+}
+}

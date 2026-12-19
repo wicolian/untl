@@ -752,6 +752,11 @@ async fn set(
         .transact(move |conn, now| {
             let app = owned(conn, &h, &id)?;
             let parsed = parse_rule(&rule, &app.schema)?;
+            if !crate::guest_data::rule_ok(conn, &app.id, &parsed)? {
+                return Err(bad(
+                    "This app lets prospects connect their own data, so its row rule must stay each person by their email on the same field.",
+                ));
+            }
             let user = owner(conn, &h)?;
             match &parsed {
                 Some(r) => {
