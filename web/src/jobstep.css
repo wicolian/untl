@@ -82,3 +82,11 @@
   font-size: 13px;
   color: var(--destructive);
 }
+/* The map-ready dialog reuses Connections' footer; keep its button inline here. */
+.connect-step .cx-dialog-foot .u-primary {
+  width: auto;
+  flex: none;
+}
+.connect-step .cx-dialog-foot > span {
+  flex: 1 1 auto;
+}

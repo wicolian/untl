@@ -1427,6 +1427,7 @@ async function shareViewer(app, event, now) {
       const signInAt = await guestSignInAt(app, tables);
       return json(200, { id, title, html, createdAt, data, links, state: current, deadline: app.deadline,
         ...(signInAt ? { signInAt } : {}),
+        ...(app.rowRule ? { rowsScoped: true } : {}),
         version: app.version, closedAt: null, serverEnabled: !!server,
         ...(app.release ? { release: app.release } : {}),
         ...(app.assistant ? { assistant: live.assistantPublic(app.assistant) } : {}),

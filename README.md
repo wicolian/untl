@@ -99,7 +99,7 @@ A demo workspace opens in the middle of a sales week for Juniper Data, a made-up
 5. Open the **Activity** tab: opens, people and actions, including Ana's.
 6. Open **Globex: approval flow**, **Change access**, and view as `ben@globex.example`: only the Globex requests.
 7. Open **Brightline: sync preview**. The outcome page shows how long it ran and **The deal**: Brightline sync pilot, **Closed won**, with the result written on the deal. **Next** offers **Run it again**, **Save as a template** and **Promote to a spec**.
-8. Choose **Templates** and filter by category. Any template opens with no model call. To build your own app with Nexus Auto, type a prompt on the home screen; the receipt names the model, tokens and wall time.
+8. Choose **Templates** and filter by **Sales POCs**, **Partner and events**, **Ops consoles**, **Customer apps**, **Internal tools** or **Other**. **Partner and events** includes the Hackathon portal and the Buildathon portal (register, submit with proof, run demos and challenges, judge and publish). Any template opens with no model call. To build your own app with Nexus Auto, type a prompt on the home screen; the receipt names the model, tokens and wall time.
 
 The workspace and its data expire after 24 hours. The CRM in the story is staged: no HubSpot or Salesforce account is connected.
 

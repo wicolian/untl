@@ -55,8 +55,8 @@ fn wanted_in(scope: Option<&str>, hosted: bool, host: &str, email: &str) -> bool
 pub fn seeded(conn: &Connection, owner: i64) -> Outcome<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM project_versions v JOIN projects p ON p.id=v.project
-          WHERE p.owner=?1 AND v.author=?2)",
-        params![owner, AUTHOR],
+          WHERE p.owner=?1 AND v.author IN (?2, ?3))",
+        params![owner, AUTHOR, STORY],
         |r| r.get(0),
     )?)
 }
@@ -166,7 +166,7 @@ fn people_tables() -> Value {
 fn load_people() -> String {
     let people: Vec<String> = CUSTOMERS.iter().map(|(name, email, ..)| format!("['{name}','{email}']")).collect();
     format!(
-        "if (db.list('orders', {{limit: 1}}).length) throw new Error('Sample rows are already loaded.');
+        "if (db.list('orders', {{limit: 1}}).length) return {{loaded: false}};
   const known = db.list('customers', {{limit: 500}});
   const people = [{}];
   const c = people.map(([name, email]) => (known.find((k) => k.email === email) || db.insert('customers', {{name, email}})).id);
@@ -518,12 +518,14 @@ fn story_apps(conn: &Connection, owner: i64) -> Outcome<Value> {
     Ok(json!({"ready": true, "apps": apps}))
 }
 
-async fn story(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
+async fn story(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>) -> Outcome<Json<Value>> {
     let host = h
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_owned();
+    // The viewer's clock decides what "today" means for the app that ends today.
+    let tz_offset = body.get("tzOffset").and_then(Value::as_i64).unwrap_or(0);
     let planned = db
         .transact(move |conn, now| {
             let user = owner(conn, &h)?;
@@ -535,7 +537,7 @@ async fn story(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>>
             if storied(conn, user)? {
                 return Ok(Err(story_apps(conn, user)?));
             }
-            Ok(Ok(plan(conn, user, now)?))
+            Ok(Ok(plan(conn, user, now, tz_offset)?))
         })
         .await?;
     let plan = match planned {
@@ -616,8 +618,23 @@ async fn story(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>>
 
 /// The first transaction: lists, the usage object, the identity review and
 /// the three drafts. Nothing here calls out.
-fn plan(conn: &Connection, user: i64, now: i64) -> Outcome<Plan> {
+fn plan(conn: &Connection, user: i64, now: i64, tz_offset: i64) -> Outcome<Plan> {
     let remote = crate::cloud::origin().is_some();
+    // The story replaces the sample company's two drafts so Your apps lists
+    // only the three apps of the tour.
+    let seeded: Vec<String> = conn
+        .prepare(
+            "SELECT DISTINCT p.id FROM projects p JOIN project_versions v ON v.project=p.id
+             WHERE p.owner=?1 AND p.app IS NULL AND v.author=?2",
+        )?
+        .query_map(params![user, AUTHOR], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for project in seeded {
+        conn.execute("DELETE FROM project_versions WHERE project=?1", [&project])?;
+        conn.execute("DELETE FROM project_messages WHERE project=?1", [&project])?;
+        conn.execute("DELETE FROM map_caps WHERE app=?1 AND owner=?2", params![project, user])?;
+        conn.execute("DELETE FROM projects WHERE id=?1 AND owner=?2", params![project, user])?;
+    }
     saas_map(conn, user, now)?;
     store::set_enabled(conn, user, true, now)?;
     let columns: serde_json::Map<String, Value> = USAGE_FIELDS
@@ -648,12 +665,26 @@ fn plan(conn: &Connection, user: i64, now: i64) -> Outcome<Plan> {
     let file = retitle(&file, &title, "Globex: approval flow", |parts| {
         parts.functions["load_sample"] = json!({"ownerOnly": true, "code": GLOBEX_REQUESTS});
     })?;
-    let approval = draft(conn, user, "Globex: approval flow", &file, now + 1, now + 20 * HOUR)?;
+    let approval = draft(conn, user, "Globex: approval flow", &file, now + 1, end_of_local_day(now, tz_offset))?;
 
     let (title, file) = crate::templates::poc_file("poc-integration", None, Some("Brightline"))?;
     let file = retitle(&file, &title, "Brightline: sync preview", |_| {})?;
     let closed = draft(conn, user, "Brightline: sync preview", &file, now + 2, now + 23 * HOUR)?;
     Ok(Plan { user, dashboard, approval, closed })
+}
+
+/// A time later today in the viewer's day, a few minutes before local midnight.
+/// Near midnight it falls back to a moment just before the day turns.
+fn end_of_local_day(now: i64, offset_minutes: i64) -> i64 {
+    let offset = offset_minutes.clamp(-14 * 60, 14 * 60) * 60_000;
+    let local = now - offset;
+    let midnight = (local.div_euclid(DAY) + 1) * DAY + offset;
+    let room = midnight - now;
+    if room > 60_000 {
+        (midnight - 5 * 60_000).max(now + 60_000)
+    } else {
+        now + (room / 2).max(1_000)
+    }
 }
 
 fn draft(conn: &Connection, user: i64, title: &str, file: &str, at: i64, deadline: i64) -> Outcome<Planned> {
@@ -682,7 +713,7 @@ fn usage_loader() -> String {
     let rows: Vec<String> = USAGE_ROWS.iter().map(|r| usage_row(r).to_string()).collect();
     format!(
         "function (input, db) {{
-  if (db.list('records', {{limit: 1}}).length) throw new Error('Sample rows are already loaded.');
+  if (db.list('records', {{limit: 1}}).length) return {{loaded: false}};
   [{}].forEach((r) => db.insert('records', r));
   return {{loaded: true}};
 }}",
@@ -692,7 +723,7 @@ fn usage_loader() -> String {
 
 /// Requests from Globex people (and one from Northwind, which Globex never sees).
 const GLOBEX_REQUESTS: &str = "function (input, db) {
-  if (db.list('requests', {limit: 1}).length) throw new Error('Sample requests are already loaded.');
+  if (db.list('requests', {limit: 1}).length) return {loaded: false};
   [['Single sign-on for 40 analysts', 'ben@globex.example', 'Okta sign-in before the January rollout.', 0, '2026-12-17T09:30'],
    ['Raise the export limit to 5 GB', 'ben@globex.example', 'The finance export stops at 2 GB.', 300, '2026-12-17T14:10'],
    ['Sandbox workspace for QA', 'mia@globex.example', 'A copy of the pilot data for testing.', 0, '2026-12-18T11:00'],

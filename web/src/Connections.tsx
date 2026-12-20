@@ -3393,7 +3393,7 @@ function McpFlow({
 
 /* ---------- connect flow: map naming in 30 seconds ---------- */
 
-function NamingDialog({
+export function NamingDialog({
   datasets,
   edges,
   suggestions,

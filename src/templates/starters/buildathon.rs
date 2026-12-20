@@ -554,7 +554,7 @@ const PUBLISH_RESULTS: &str = r#"function (input, db, ctx) {
 }"#;
 
 const LOAD_SAMPLE: &str = r##"function (input, db) {
-  if (db.list('participants', {limit: 1}).length || db.list('submissions', {limit: 1}).length) throw new Error('Sample data is already loaded.');
+  if (db.list('participants', {limit: 1}).length || db.list('submissions', {limit: 1}).length) return {loaded: false};
   const shot = (label, n) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#e8efe9"/><text x="20" y="38" font-family="sans-serif" font-size="15" fill="#1b1a17">' + label + '</text><rect x="20" y="120" width="' + n + '" height="36" fill="#1c5a43"/></svg>');
   const people = [
     ['maya@lumen.example', 'Maya Iyer', 'India', 'Agents and automation', 'Nexus Auto', 3, 'Team Lumen', 'Maya Iyer, Ravi Shah, Ana Dias', 'https://lumen.example', 'approved', '', 'verified', '2026-12-15T10:15'],

@@ -158,7 +158,7 @@ pub fn dashboard(title: &str, picked: Option<&Picked>, bind: Option<&str>, prosp
         let main = if prospect.is_empty() { "Northwind".to_owned() } else { prospect.clone() };
         let main_domain = sample_domain(&main);
         functions["load_sample"] = json!({"ownerOnly": true, "code": format!("function (input, db) {{
-  if (db.list('records', {{limit: 1}}).length) throw new Error('Sample rows are already loaded.');
+  if (db.list('records', {{limit: 1}}).length) return {{loaded: false}};
   const main = {m};
   const rows = [[main, {d}, 'Reports', 420, 38, '2027-01-04'], [main, {d}, 'Alerts', 160, 21, '2027-01-04'], [main, {d}, 'Exports', 95, 12, '2027-01-05'], [main, {d}, 'Reports', 510, 41, '2027-01-06'], ['Brightline', 'brightline.example', 'Reports', 300, 25, '2027-01-04'], ['Brightline', 'brightline.example', 'Alerts', 80, 9, '2027-01-05']];
   rows.forEach(([account, account_domain, feature, events, active_users, day]) => db.insert('records', {{account, account_domain, feature, events, active_users, day}}));
@@ -239,7 +239,7 @@ pub fn approval(title: &str, prospect: Option<&str>) -> String {
         "approve_request": {"ownerOnly": true, "code": decide("approved", false)},
         "reject_request": {"ownerOnly": true, "code": decide("rejected", true)},
         "load_sample": {"ownerOnly": true, "code": "function (input, db) {
-  if (db.list('requests', {limit: 1}).length) throw new Error('Sample requests are already loaded.');
+  if (db.list('requests', {limit: 1}).length) return {loaded: false};
   [['Extra seats for the analytics team', 'Dana', 'Five more seats for the January pilot.', 1200, '2026-12-14T09:30'], ['SSO for the pilot', 'Ravi', 'Okta sign-in before the security review.', 0, '2026-12-15T11:00'], ['Raise API limit', 'Mei', 'Nightly export hits the limit at 02:00.', 300, '2026-12-16T08:15']]
     .forEach(([title, requester, detail, amount, created]) => db.insert('requests', {title, requester, detail, amount, status: 'pending', created}));
   return {loaded: true};
@@ -315,7 +315,7 @@ pub fn integration(title: &str, picked: Option<&Picked>, bind: Option<&str>, pro
     }
     if cols.sample && object.is_none() {
         functions["load_sample"] = json!({"ownerOnly": true, "code": "function (input, db) {
-  if (db.list('records', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
+  if (db.list('records', {limit: 1}).length) return {loaded: false};
   [['Asha Raman', 'asha@northwind.example', 'Enterprise', 'NW-1001'], ['Leo Brandt', 'leo@northwind.example', 'Team', 'NW-1002'], ['Maya Ortiz', 'maya.northwind.example', 'Team', 'NW-1003'], ['', 'ops@northwind.example', 'Starter', 'NW-1004']]
     .forEach(([name, email, plan, external_id]) => db.insert('records', name ? {name, email, plan, external_id} : {name: 'Unnamed', email, plan, external_id}));
   return {loaded: true};
@@ -364,7 +364,12 @@ const DASHBOARD_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => 
     note = '';
     if (cfg.prospect) html += '<p class="row"><span class="badge">' + esc(cfg.prospect) + '</span><span class="muted">Only rows for this account show here.</span></p>';
     if (!rows.length) {
-      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' rows' + (cfg.prospect ? ' for ' + esc(cfg.prospect) : '') + ' yet.</p><p class="muted">' + (cfg.sample && manager ? 'Load sample usage to see the dashboard.' : 'Rows show here as soon as the connected data has them.') + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample usage</button>' : '') + '</div>';
+      const hidden = !manager && !!(window.untl && window.untl.rowsScoped === true);
+      const signIn = window.untl && window.untl.signInAt;
+      const hint = hidden
+        ? (signIn ? '<a href="' + esc(signIn) + '">Sign in</a> to see your rows.' : 'Nothing here is shared with this link.')
+        : (cfg.sample && manager ? 'Load sample usage to see the dashboard.' : 'Rows show here as soon as the connected data has them.');
+      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' rows' + (cfg.prospect ? ' for ' + esc(cfg.prospect) : '') + ' yet.</p><p class="muted">' + hint + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample usage</button>' : '') + '</div>';
     } else {
       html += tiles() + chart() + '<h2 class="gap">' + esc(cfg.label) + '</h2><div class="wrap"><table><thead><tr>' + cols.map((c) => '<th' + (c.type === 'number' ? ' class="n"' : '') + '>' + esc(words(c.name)) + '</th>').join('') + '</tr></thead><tbody>' +
         rows.map((r) => '<tr>' + cols.map((c) => '<td' + (c.type === 'number' ? ' class="n"' : '') + '>' + (typeof r[c.name] === 'number' ? r[c.name].toLocaleString() : esc(r[c.name])) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>';
@@ -395,7 +400,12 @@ const APPROVAL_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => t
     if (tab === 'new') {
       html += '<form id="new"><label>What do you need<input name="title" required maxlength="120"></label><label>Your name<input name="requester" required maxlength="80"></label><label>Amount, if any<input name="amount" type="number" min="0" step="any"></label><label class="full">Details<textarea name="detail" maxlength="1000"></textarea></label><button class="primary" type="submit">Submit request</button></form>';
     } else if (!data.requests.length) {
-      html += '<div class="empty"><p>No requests yet.</p><p class="muted">' + (manager ? 'Load three sample requests, or wait for the first one.' : 'Submit the first one under New request.') + '</p>' + (manager ? '<button class="primary" id="sample">Load sample requests</button>' : '<button class="primary" data-tab="new">New request</button>') + '</div>';
+      const hidden = !manager && !!(window.untl && window.untl.rowsScoped === true);
+      const signIn = window.untl && window.untl.signInAt;
+      const hint = hidden
+        ? (signIn ? '<a href="' + esc(signIn) + '">Sign in</a> to see your rows.' : 'Nothing here is shared with this link.')
+        : (manager ? 'Load three sample requests, or wait for the first one.' : 'Submit the first one under New request.');
+      html += '<div class="empty"><p>No requests yet.</p><p class="muted">' + hint + '</p>' + (hidden ? '' : manager ? '<button class="primary" id="sample">Load sample requests</button>' : '<button class="primary" data-tab="new">New request</button>') + '</div>';
     } else {
       const sorted = data.requests.slice().sort((a, b) => String(b.created).localeCompare(String(a.created)));
       const decideForm = (r) => '<form id="decide" class="decide"><label>Your name<input name="by" maxlength="80"></label><label class="full">Reason (needed to reject)<textarea name="reason" maxlength="500"></textarea></label><div class="row"><button class="primary" type="submit" name="go" value="approve">Approve</button><button type="submit" name="go" value="reject">Reject</button><button type="button" class="ghost" id="cancel">Cancel</button></div></form>';
@@ -431,7 +441,12 @@ const INTEGRATION_JS: &str = r#"const probe = t.call('can_manage', {}).then(() =
     note = '';
     html += '<ol class="flow" aria-label="Integration steps"><li><span class="rank">1</span>Read</li><li><span class="rank">2</span>Map</li><li><span class="rank">3</span>Check and send (preview)</li></ol>';
     if (!data.records.length) {
-      html += '<div class="empty gap"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample && manager ? 'Load four sample records, one with a bad email, to see the log.' : cfg.bound ? 'Records show here once the connected data has them.' : 'Add a record below.') + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample records</button>' : '') + '</div>';
+      const hidden = !manager && !!(window.untl && window.untl.rowsScoped === true);
+      const signIn = window.untl && window.untl.signInAt;
+      const hint = hidden
+        ? (signIn ? '<a href="' + esc(signIn) + '">Sign in</a> to see your rows.' : 'Nothing here is shared with this link.')
+        : (cfg.sample && manager ? 'Load four sample records, one with a bad email, to see the log.' : cfg.bound ? 'Records show here once the connected data has them.' : 'Add a record below.');
+      html += '<div class="empty gap"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + hint + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample records</button>' : '') + '</div>';
     } else {
       html += '<h2 class="gap">' + esc(cfg.label) + '</h2><div class="wrap"><table><thead><tr>' + cols.map((c) => '<th>' + esc(words(c.name)) + '</th>').join('') + '</tr></thead><tbody>' +
         data.records.slice(0, 50).map((r) => '<tr>' + cols.map((c) => '<td>' + esc(r[c.name]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' +
