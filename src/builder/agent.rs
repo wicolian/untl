@@ -158,7 +158,11 @@ pub async fn run(
         }
         steps.add("intent", "ok", &format!("Understood: {}", clip(&intent.job, 80)), &detail);
     }
-    let skills = super::skills::render(&super::skills::pick(&job.prompt, &job.metadata, job.intent.as_ref()));
+    let template = job.starter.is_some();
+    let skills = super::skills::render(
+        &super::skills::pick(&job.prompt, &job.metadata, job.intent.as_ref(), template),
+        template,
+    );
     let skill_ids = super::skills::shown(&skills);
     if !skill_ids.is_empty() {
         steps.add(
@@ -171,8 +175,11 @@ pub async fn run(
     if let Some(starter) = &job.starter {
         steps.add("starter", "ok", &format!("Starting from the {} template", starter.title), "");
     }
+    // The skills block rides in the system message, after the fixed prompt, so
+    // the prefix stays byte-stable across every call of the build and Nexus
+    // prompt caching can reuse it instead of charging for it on each call.
     let mut messages = vec![
-        json!({"role": "system", "content": prompt::system()}),
+        json!({"role": "system", "content": prompt::system_with(&skills)}),
         json!({"role": "user", "content": prompt::request(
             &job.prompt,
             &job.metadata,
