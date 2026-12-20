@@ -162,7 +162,7 @@ every interrupt:
 the resumed run as cancelled. The server keeps no pause state between runs:
 everything the resumed run needs is in its `RunAgentInput`.
 
-## Example
+## Examples
 
 [`examples/ag-ui-client/`](../examples/ag-ui-client/) is a small
 `@ag-ui/client` program that signs in, starts a build, prints the events,
@@ -177,6 +177,20 @@ UNTL_URL=http://127.0.0.1:3000 UNTL_EMAIL=you@example.test UNTL_PASSWORD=secret 
 
 `HttpAgent` reads the SSE stream, so it talks to a self-host server directly.
 On hosted, read the events from the cursor endpoint with `after`.
+
+[`examples/ag-ui-copilotkit/`](../examples/ag-ui-copilotkit/) is a minimal
+React page using CopilotKit's AG-UI client (`CopilotKitProvider`,
+`CopilotChat`, `useAgent`, `useInterrupt`) with an `HttpAgent` registered
+directly, no CopilotKit runtime. It signs in, streams reasoning and tool
+steps, answers Untl's interrupt cards and shows the saved version; its
+`untlFetch` wrapper falls back to the cursor endpoint on hosted. See its
+[README](../examples/ag-ui-copilotkit/README.md).
+
+[`examples/ag-ui-python/`](../examples/ag-ui-python/) is a short terminal
+script using the official `ag-ui-protocol` Python SDK for the input and event
+models with `httpx` for SSE, and `--cursor` for the hosted cursor endpoint. It
+prints the same events, answers interrupts and prints the saved version. See
+its [README](../examples/ag-ui-python/README.md).
 
 ## Studio
 
