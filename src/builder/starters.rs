@@ -27,7 +27,7 @@ const SHAPES: [Shape; 5] = [
         words: &[
             "dashboard", "usage", "analytics", "metric", "chart", "kpi", "report", "brief", "qbr",
             "health", "risk", "alert", "expansion", "grow", "adoption", "overview", "workspace",
-            "inspection",
+            "inspection", "console", "ops", "active users", "api calls",
         ],
     },
     Shape {
@@ -48,7 +48,11 @@ const SHAPES: [Shape; 5] = [
     Shape {
         id: "tracker",
         title: "Renewal tracker",
-        words: &["tracker", "renewal", "book of accounts", "pipeline", "checklist", "onboarding", "board", "triage", "planner", "track"],
+        words: &[
+            "tracker", "renewal", "book of accounts", "pipeline", "checklist", "onboarding",
+            "board", "triage", "planner", "track", "ticket", "support", "escalation", "filter",
+            "customer success", "status page",
+        ],
     },
 ];
 

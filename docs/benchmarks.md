@@ -64,3 +64,18 @@ Twelve connected-map POC prompts (Accounts, Deals, Tickets, Usage) built through
 The six checks per prompt: bound map objects used and no invented rows; no dead buttons; app table and labelled action declared; empty and error states; renders at phone width with no overflow; builds in under 60 s. Before the change, every prompt failed the actions-and-tables check and b10 overflowed on a phone; after, all 12 passed.
 
 What this does not show: one run per prompt and one model. It does not measure design quality or human review time, and it does not execute Jira or database actions against a live connection.
+
+## Builder: 33 prompts, 3 repeats (20 Dec 2026)
+
+33 connected-map prompts (the 12 above, 18 more B2B prompts and 3 non-template prompts) built through `/api/builds` on a local server with Nexus Auto, 3 repeats each (99 builds per version), then launched and opened at 390x844 with agent-browser. Full method, per-check rates, variance and per-prompt rows are in [docs/eval/README.md](eval/README.md); per-repeat files are `docs/eval/builder-30x3-before-r1..3.json` and `builder-30x3-after-r1..3.json`, and `builder-nontemplate-before-r1..3.json` / `builder-nontemplate-after-r1..3.json`.
+
+| Version | Commit | Passed of 90 | Median build (s) | P90 build (s) | Model loop builds | Tokens | Cost (USD) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | `bb84666` | 66 (73.3%) | 22.9 | 47.4 | 156 | 25,091,338 | $3.1671 |
+| After | `b3ab878` | 84 (93.3%) | 22.9 | 45.2 | 124 | 22,333,742 | $3.0330 |
+
+Per check over 90 builds: mapBound 78.9% to 98.9%, noDeadButtons 100% to 98.9%, actionsAndTables 97.8% to 98.9%, emptyAndError 100% to 98.9%, phoneRenders 95.6% to 96.7%, fastBuild 95.6% to 95.6%. Repeat totals were 21, 22, 23 before and 30, 25, 29 after. The dominant before failure was sample values copied into source (19 of 19 mapBound failures).
+
+The 3 non-template prompts (check-in desk, field visit log, return request form): 8 of 9 passed before at median 53.6 s and p90 75.1 s, 7 of 9 after at median 46.8 s and p90 89.3 s; max 21 calls and 3 builds before, 24 calls and 3 builds after. No `actions.ts` type-error loop happened in these runs; the loop cause fixed in `6426d2d` is that agent edits to the generated `src/actions.ts` and `src/data/bindings.ts` were overwritten on the next build, plus action names that camel-case to keywords or imports made the generated file invalid.
+
+What this does not show: one model, synthetic rows, 3 repeats per prompt, a phone check at page load only, and no live connector actions. The 30-prompt after run used `b3ab878`; the non-template after run used `6426d2d`.
