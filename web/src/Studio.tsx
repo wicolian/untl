@@ -148,13 +148,12 @@ import { PlanPanel } from "./editor/PlanPanel";
 import { parsePlan, planProblems, type Plan } from "./editor/plan";
 import { PromptGallery } from "./PromptGallery";
 import { describeChanges } from "./versions";
-import { defaultRuleOf } from "./editor/AccessSheet";
 import { copyText, hasServer, markPublished } from "./editor/files";
 import { parseLocalInput } from "./time";
 import { track } from "./analytics";
-import { useRole, VIEWER_NOTE } from "./role";
+import { restorePlan, savePlan } from "./editor/planDraft";
+import { useRole, useWorkspaceId, VIEWER_NOTE } from "./role";
 import { optional } from "./optional";
-import { textFields } from "./editor/AccessSheet";
 import { AskPageContext } from "./editor/AskCards";
 import {
   askId,
@@ -486,6 +485,7 @@ export function Providers({
 }
 type Props = {
   draftReturn: { current?: DraftReturn };
+  initialProject?: string;
   restoreStored: boolean;
   refresh: () => Promise<void>;
   context: WorkspaceData;
@@ -605,6 +605,7 @@ export function Studio({
   onStartUsed,
   onConnect,
   keyedConfig,
+  initialProject,
 }: Props) {
   const reusedDraft: Sketch | null =
     (reuse ?? again)
@@ -632,9 +633,30 @@ export function Studio({
       : null;
   const [prompt, write] = useState(initialPrompt),
     [revision, edit] = useState("");
-  const [mode, setMode] = useState<"plan" | "build">("plan");
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [planRequest, setPlanRequest] = useState("");
+  const [mode, setModeState] = useState<"plan" | "build">(() => {
+    try {
+      return localStorage.getItem("untl.buildMode") === "plan" ? "plan" : "build";
+    } catch {
+      return "build";
+    }
+  });
+  const setMode = (next: "plan" | "build") => {
+    setModeState(next);
+    try {
+      localStorage.setItem("untl.buildMode", next);
+    } catch {
+      /* private mode: the choice lasts for this page only */
+    }
+  };
+  const workspaceId = useWorkspaceId();
+  const planOwner = JSON.stringify([owner, workspaceId]);
+  const [restoredPlan] = useState(() =>
+    restoreStored && !reuse && !again && !seed && !startTemplate && !autoBuild && !startModal
+      ? restorePlan(planOwner, initialProject)
+      : null,
+  );
+  const [plan, setPlan] = useState<Plan | null>(restoredPlan?.plan ?? null);
+  const [planRequest, setPlanRequest] = useState(restoredPlan?.plan.purpose ?? "");
   const [planRun, setPlanRun] = useState<{
     controller: AbortController;
     startedAt: number;
@@ -671,6 +693,24 @@ export function Studio({
   >([]);
   const [projectId, setProjectId] = useState<string | null>(null);
   const projectRef = useRef<string | null>(null);
+  // A draft has its own address from the moment it has a project id.
+  useEffect(() => {
+    if (!projectId && !initialProject) return;
+    const id = projectId || initialProject;
+    if (!id) return;
+    if (location.hash.startsWith("#app/") || location.hash === "#create/" + id) return;
+    history.replaceState(null, "", "#create/" + id);
+    // Let the workspace know this is a work screen (rail folded, full width).
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  }, [projectId, initialProject]);
+  const initialOpened = useRef(false);
+  useEffect(() => {
+    if (initialProject && !restoredPlan && !initialOpened.current && !projectId && !draft) {
+      initialOpened.current = true;
+      void openTemplateKey("project-" + initialProject);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialProject]);
   const lastProjectFile = useRef<string>("");
   const saveTimer = useRef<number | undefined>(undefined);
   const pendingSave = useRef<{
@@ -852,13 +892,26 @@ export function Studio({
     );
   }
   const [selection, select] = useState<Selection[]>(() => {
+    if (restoredPlan) return restoredPlan.selection.filter((s) =>
+      context.datasets.some((d) => d.id === s.id),
+    );
     if (seed) return [{ id: seed, fields: [] }];
     if (again) return reuseSelection(again, context.datasets);
     return [];
   });
   const [pending, pick] = useState(selection);
+  const planProject = useRef(initialProject);
+  const hadPlan = useRef(false);
+  useEffect(() => {
+    if (!plan && !hadPlan.current) return;
+    hadPlan.current = !!plan;
+    if (!savePlan(planOwner, planProject.current, plan ? { plan, selection } : null)) {
+      setPlanError("This browser could not save your plan. Keep this tab open until you build.");
+    }
+  }, [plan, selection, planOwner]);
   // Why this draft cannot be published here, shown inside the Publish panel.
   const [publishBlock, setPublishBlock] = useState("");
+  const [contractRequest, setContractRequest] = useState(0);
   const [modal, open] = useState<
     "scope" | "publish" | "source" | "layout" | "stock" | null
   >(
@@ -944,6 +997,8 @@ export function Studio({
   const replays = useRef<Record<string, Replay>>({});
   // The answers the next build carries to the builder as notes.
   const asked = useRef<unknown[]>([]);
+  // The intent read from the request before a new app is built, with its text.
+  const intentRef = useRef<{ prompt: string; value: unknown } | null>(null);
   // A build waiting for a page change (new data in the context, a new model
   // config) before it can start again with fresh state.
   const [resume, setResume] = useState<{
@@ -992,6 +1047,11 @@ export function Studio({
   const revisionRef = useRef<HTMLTextAreaElement>(null);
   const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (restoredPlan) {
+      setModeState("plan");
+      write(restoredPlan.plan.purpose);
+      return;
+    }
     const returning = draftReturn.current;
     if (reuse || seed || followUp || again) return;
     const saved = returning
@@ -1456,9 +1516,23 @@ export function Studio({
           }
         }
       }
+      // The intent step runs first, so the plan is written for the right
+      // person and audience. A plan is editable, so its question is not asked
+      // here; the build that follows reuses this intent.
+      if (intentRef.current?.prompt !== clean) {
+        const read = await optional<{ intent: unknown }>("/api/builder/intent", {
+          prompt: clean,
+          selection: chosen,
+        });
+        if (controller.signal.aborted) return;
+        intentRef.current =
+          read.state === "ok" && read.data.intent ? { prompt: clean, value: read.data.intent } : null;
+      }
+      const intent = intentRef.current?.prompt === clean ? intentRef.current.value : undefined;
       const reply = await api<{ plan: unknown }>("/api/builder/plan", {
         prompt: clean,
         selection: chosen,
+        ...(intent ? { intent } : {}),
       });
       if (controller.signal.aborted) return;
       setPlan(parsePlan(reply.plan));
@@ -1488,7 +1562,7 @@ export function Studio({
     if (planProblems(plan, planObjects).length) return;
     setPlanError("");
     setApprovedPlan(plan);
-    void build(false, undefined, false, plan);
+    void build(false, { text: planRequest.trim() || plan.purpose, nexus: true }, false, plan);
   }
   async function build(
     repair = false,
@@ -1499,9 +1573,9 @@ export function Studio({
     // New apps on Nexus, and every change to one, go to the project builder.
     const viaAgent =
       context.enabled &&
-      (draft
+      (!!approved || (draft
         ? isProject(draft.html)
-        : config.provider === "nexus" && !(components && selection.length > 0));
+        : config.provider === "nexus" && !(components && selection.length > 0)));
     const viaNexus =
       viaAgent ||
       (repair && context.enabled) ||
@@ -1539,6 +1613,36 @@ export function Studio({
           pick(attach);
           asked.current = [{ kind: "data", via: "list", name: check.data.matched ?? "" }];
           setResume({ repair, request, datasetId: attach[0].id });
+          return;
+        }
+      }
+    }
+    // The intent step: one fast call reads the request into who, the job,
+    // audience, data and end condition. When something essential is missing
+    // the chat asks one short question in a card.
+    if (!draft && !repair && viaAgent && context.enabled && intentRef.current?.prompt !== text) {
+      work("Reading your request…");
+      const read = await optional<{
+        intent: unknown;
+        question?: string | null;
+      }>("/api/builder/intent", { prompt: text, selection });
+      work("");
+      if (read.state === "ok" && read.data.intent) {
+        intentRef.current = { prompt: text, value: read.data.intent };
+        if (read.data.question) {
+          const info = read.data.intent as { who?: string; job?: string };
+          pushAsk(
+            {
+              tool: "ask_intent",
+              request: text,
+              args: {
+                question: read.data.question,
+                ...(info.who ? { who: info.who } : {}),
+                ...(info.job ? { job: info.job } : {}),
+              },
+            },
+            { repair, request },
+          );
           return;
         }
       }
@@ -1864,8 +1968,11 @@ export function Studio({
       throw Error("Your app could not be saved. Check your connection and try again.");
     const notes = asked.current;
     asked.current = [];
+    const intent =
+      intentRef.current?.prompt === prompt ? intentRef.current.value : undefined;
+    intentRef.current = null;
     const built = await runAgentBuild(
-      { prompt, selection, project, fault, asked: notes, ...(plan ? { plan } : {}) },
+      { prompt, selection, project, fault, asked: notes, intent, ...(plan ? { plan } : {}) },
       controller.signal,
       onSteps,
     );
@@ -2465,48 +2572,6 @@ export function Studio({
         signIn: plan,
       });
   }
-  // Publish from the chat: the Access card, then a confirm card. The panel
-  // stays one click away for the options the cards leave out.
-  function startInlinePublish() {
-    if (!draft || busy) return;
-    if (modal === "publish") return open(null);
-    // Stock counts, review layouts, server steps and reused plans have their
-    // own checks and options: the full panel handles them.
-    if (
-      fault ||
-      viewingOlder ||
-      stock ||
-      unpackSpec(draft.html) ||
-      (draft.server?.trim() && context.runtime !== "aws") ||
-      (againPlan && !launchSelection.length) ||
-      requiresTest
-    ) {
-      openPublish();
-      return;
-    }
-    let fields: string[] = [];
-    let defaultRule: { field: string; by: "email" | "domain" | "company" | "list" } | undefined;
-    try {
-      const parsed = draft.file ? parseAppFile(draft.file) : null;
-      fields = textFields(parsed?.tables as Record<string, unknown> | undefined);
-      const rule = defaultRuleOf(parsed?.html ?? draft.html);
-      if (rule?.kind === "match") defaultRule = { field: rule.field, by: rule.by };
-    } catch {
-      fields = [];
-    }
-    const rows = Object.values(snapshot.data ?? {})[0] ?? [];
-    pushAsk({
-      tool: "ask_access",
-      args: {
-        title: draft.title.trim() || "this app",
-        fields,
-        rows: (rows as Record<string, unknown>[]).slice(0, 300),
-        until: parseLocalInput(deadline),
-        signIn: context.runtime === "aws",
-        ...(defaultRule ? { defaultRule } : {}),
-      },
-    });
-  }
   function answerAsk(id: string, result: AskAnswer) {
     setAsks((list) => list.map((a) => (a.id === id ? ({ ...a, result } as Ask) : a)));
     const replay = replays.current[id];
@@ -2558,6 +2623,11 @@ export function Studio({
         return again();
       case "retry":
         return result.again ? again() : closeIfIdle();
+      case "intent": {
+        if ("skip" in result) return again();
+        asked.current = [...asked.current, { kind: "intent", answer: result.answer }];
+        return again();
+      }
       case "access": {
         if ("cancel" in result) return;
         pendingAccess.current = result;
@@ -2896,6 +2966,9 @@ export function Studio({
       }}
       device={device}
       onDevice={setDevice}
+      plan={!draft && !!(plan || planRun)}
+      contractRequest={contractRequest}
+      onReload={() => reset((x) => x + 1)}
       initialPane={draft || plan || planRun ? "app" : "chat"}
       showApp={showApp}
       more={draft ? <MoreMenu items={draftMore} disabled={!draft} /> : null}
@@ -2915,7 +2988,7 @@ export function Studio({
                   ? "Restore this version or go back to the latest first"
                   : undefined
             }
-            onClick={startInlinePublish}
+            onClick={openPublish}
             disabled={
               viewer ||
               !draft ||
@@ -2931,6 +3004,16 @@ export function Studio({
           {modal === "publish" && draft && (
             <PublishPanel
               onClose={() => open(null)}
+              title={draft.title.trim() || "this app"}
+              canDo={
+                hasServer(draft) || (draft.steps?.length ?? 0) > 0
+                  ? "Saves answers to its own tables. Reads nothing from your map."
+                  : "Runs in this browser. Reads nothing from your map."
+              }
+              onDetails={() => {
+                open(null);
+                setContractRequest((n) => n + 1);
+              }}
               hosted={context.runtime === "aws"}
               assigned={hasData && !!access.plan}
               deadline={deadline}
@@ -2987,7 +3070,6 @@ export function Studio({
                 ) : undefined
               }
               sitesCount={launchSites.origins.length}
-              accessOpen={!!stock}
               access={
                 hasData ? (
                   <>
@@ -3304,7 +3386,11 @@ export function Studio({
             </>
           }
           suggestions={
-            draft && !stock && !viewingOlder ? suggestFor(shown.html) : []
+            draft && !stock && !viewingOlder && !revision.trim()
+              ? suggestFor(shown.html).filter(
+                  (text) => !draftVersions.some((v) => v.request === text),
+                )
+              : []
           }
           onSuggest={(text) => {
             edit(text);
@@ -3338,7 +3424,7 @@ export function Studio({
                   ? "Stock counts use built-in rules"
                   : viewingOlder
                     ? "Restore this version to change it"
-                    : "Ask a question or request a change…"
+                    : "Ask for a change…"
               }
               inputRef={revisionRef}
               tools={
@@ -3377,7 +3463,7 @@ export function Studio({
                   ? "This count uses the built-in rules. Reviewers see only assigned items."
                   : needsKey
                     ? "Add a model key to change this app by chat."
-                    : `Sends the app, data field names and your request to ${config.provider === "nexus" ? "Nexus Auto" : active}.`
+                    : undefined
               }
             />
             ) : (
@@ -3387,11 +3473,16 @@ export function Studio({
                   setPlanRequest(value);
                   setPlanError("");
                 }}
-                onSend={() => void requestPlan(planRequest)}
+                onSend={() => {
+                  const text = planRequest.trim();
+                  if (!text) return;
+                  setPlanRequest("");
+                  void requestPlan(text);
+                }}
                 onStop={() => planRun?.controller.abort()}
                 busy={!!planRun}
                 disabled={!!planRun || !!busy}
-                placeholder="Describe the app you want to plan…"
+                placeholder="Describe an app. Type @ to use your map…"
                 tools={
                   <div
                     className="mode-switch"
@@ -3401,9 +3492,10 @@ export function Studio({
                     <button
                       type="button"
                       aria-pressed={mode === "plan"}
+                      title="Get a plan to check before anything is built."
                       onClick={() => setMode("plan")}
                     >
-                      Plan first
+                      Plan
                     </button>
                     <button
                       type="button"
@@ -3418,11 +3510,10 @@ export function Studio({
                         if (text) void build(false, { text });
                       }}
                     >
-                      Build now
+                      Build
                     </button>
                   </div>
                 }
-                note="Sends your request and the map's field names to Nexus Auto."
               />
             )
           }
@@ -3607,9 +3698,21 @@ export function Studio({
             write(text);
             setMode("plan");
             advise(null);
-            void requestPlan(text);
+            setCancelled("");
+            requestAnimationFrame(() =>
+              document
+                .querySelector<HTMLTextAreaElement>(".studio-request")
+                ?.focus(),
+            );
           }}
-          build={() => void (mode === "plan" ? requestPlan(prompt) : build())}
+          build={() => {
+            const wantsPlan =
+              mode === "plan" ||
+              selection.some((s) => s.fields.length > 0) ||
+              /(^|\s)@[^\s@]+/.test(prompt);
+            if (wantsPlan) void requestPlan(prompt);
+            else void build();
+          }}
           onPromptChange={() => {
             advise(null);
             setGuideLimit("");
@@ -3727,9 +3830,7 @@ export function Studio({
                   {busy ||
                     (needsKey
                       ? "Add a model key to generate an app, or start with a template."
-                      : config.key
-                        ? `${config.model} uses your ${active} key. Rows stay in Untl.`
-                        : "Only your request and approved schema go to the model. Rows stay here.")}
+                      : "Rows stay in Untl. Only your request and field names go to the model.")}
                 </div>
               )}
               {cancelled && !busy && !draft && !buildRun ? (

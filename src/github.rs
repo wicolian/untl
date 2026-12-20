@@ -193,7 +193,12 @@ fn refusal(status: u16, body: &[u8]) -> GhError {
     }
 }
 
-async fn call(access: &Access, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value, GhError> {
+async fn raw(
+    access: &Access,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<(u16, Vec<u8>), GhError> {
     let client = client().ok_or(GhError::Unreachable)?;
     let mut request = client
         .request(method, format!("{}{path}", api()))
@@ -215,6 +220,11 @@ async fn call(access: &Access, method: reqwest::Method, path: &str, body: Option
     let response = request.send().await.map_err(|_| GhError::Unreachable)?;
     let status = response.status().as_u16();
     let bytes = read_body(response).await?;
+    Ok((status, bytes))
+}
+
+async fn call(access: &Access, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<Value, GhError> {
+    let (status, bytes) = raw(access, method, path, body).await?;
     if !(200..300).contains(&status) {
         return Err(refusal(status, &bytes));
     }
@@ -222,6 +232,26 @@ async fn call(access: &Access, method: reqwest::Method, path: &str, body: Option
         return Ok(Value::Null);
     }
     serde_json::from_slice(&bytes).map_err(|_| GhError::Unreachable)
+}
+
+/// One call for the repository and git data routes, which read a 404 as "not there yet".
+pub(crate) async fn send(
+    access: &Access,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<(u16, Value), GhError> {
+    let (status, bytes) = raw(access, method, path, body).await?;
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    Ok((status, value))
+}
+
+pub(crate) fn decode_b64(text: &str) -> Option<Vec<u8>> {
+    b64_decode(text)
 }
 
 pub async fn get(access: &Access, path: &str) -> Result<Value, GhError> {

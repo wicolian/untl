@@ -237,11 +237,145 @@
   display: none;
 }
 .ed-chat {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--line);
   background: var(--panel);
+}
+.ed-chat > .ed-chat-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+}
+.ed-chat-open {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  width: 28px;
+  height: 28px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.ed-main {
+  position: relative;
+}
+/* Preview toolbar: devices, reload, open in a new tab. Shown on Preview only. */
+.ed-stage-tools {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--soft);
+}
+.ed-stage-tools .ed-icon {
+  width: 28px;
+  height: 28px;
+}
+.ed-stage-tools .ed-device {
+  margin: 0;
+}
+.ed-plan-label {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--well);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 540;
+}
+.ed-until-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+button.ed-state {
+  cursor: pointer;
+}
+button.ed-state:hover {
+  background: var(--well);
+}
+.ed-until-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 8;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px #10131a24, var(--soft);
+}
+.ed-until-pop h2 {
+  font-size: 14px;
+  font-weight: 560;
+}
+.ed-until-presets {
+  display: flex;
+  gap: 6px;
+}
+.ed-until-btn {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ed-until-btn:hover:not(:disabled) {
+  background: var(--well);
+}
+.ed-until-date {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.ed-until-date label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ed-until-date input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 13px;
+}
+.ed-until-note {
+  color: var(--body);
+  font-size: 13px;
+}
+.ed-until-close {
+  align-self: flex-start;
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 500;
+}
+.ed-until-close:hover {
+  text-decoration: underline;
 }
 .ed-main {
   display: flex;
@@ -554,16 +688,24 @@
 }
 .ed-suggest {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ed-suggest::-webkit-scrollbar {
+  display: none;
 }
 .ed-suggest button {
-  padding: 4px 10px;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--body);
   font-size: 13px;
   text-align: left;
+  white-space: nowrap;
 }
 .ed-suggest button:hover {
   background: var(--well);
@@ -915,7 +1057,7 @@
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 6;
+  z-index: 10;
   width: 400px;
   max-height: calc(100dvh - 72px);
   overflow: auto;
@@ -1333,12 +1475,15 @@
     display: none;
   }
 }
+@media (max-width: 1279px) {
+  .ed-body,
+  .ed-body.has-contract.is-contract-hidden {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+}
 @media (max-width: 1099px) {
   .ed-device {
     display: none;
-  }
-  .ed-body {
-    grid-template-columns: 340px minmax(0, 1fr);
   }
 }
 @media (max-width: 760px) {
@@ -1405,6 +1550,13 @@
   .ed-phone-only {
     display: flex !important;
   }
+  .ed-contract-toggle {
+    display: none;
+  }
+  .ed-stage-tools {
+    top: 6px;
+    right: 6px;
+  }
   .ed-pop,
   .ed-menu {
     position: fixed;
@@ -1413,6 +1565,17 @@
     left: 8px;
     width: auto;
     max-height: calc(100dvh - 120px);
+  }
+  /* The state pill sits at the right edge on a phone; anchor the panel to the
+     window so it does not run off the side. */
+  .ed-until-pop {
+    position: fixed;
+    top: 56px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: calc(100dvh - 120px);
+    overflow: auto;
   }
   .ed-stage.is-phone {
     padding: 0;
@@ -1538,4 +1701,165 @@
   color: var(--ink);
   font-weight: 560;
   background: var(--well);
+}
+
+/* Facts at the top of the Activity tab (moved from the old app header). */
+.ed-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.ed-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.ed-facts dt {
+  margin-bottom: 3px;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 520;
+}
+.ed-facts dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.ed-facts dd span {
+  display: block;
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+/* Share popover: live line, owner, who can open it, footer links. */
+.ed-pub-live {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 540;
+}
+.ed-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ed-share-access {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ed-share-label {
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 520;
+}
+.ed-share-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.ed-share-foot .u-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Clean chat turns: built line folds the steps and receipt; summary clamps. */
+.ed-built {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ed-built-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 500;
+}
+.ed-built-toggle:hover {
+  color: var(--ink);
+}
+.ed-built-toggle svg {
+  transition: transform 0.14s;
+}
+.ed-built-toggle svg.is-open {
+  transform: rotate(180deg);
+}
+.ed-answer-text.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ed-more-text {
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ed-more-text:hover {
+  color: var(--ink);
+}
+.ed-changes {
+  align-self: flex-start;
+  font-size: 13px;
+  color: var(--body);
+}
+.ed-changes summary {
+  cursor: pointer;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 500;
+  list-style: none;
+}
+.ed-changes summary::-webkit-details-marker {
+  display: none;
+}
+.ed-changes summary::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg) translateY(-1px);
+}
+.ed-changes[open] summary::before {
+  transform: rotate(45deg);
+}
+.ed-changes .ed-plan,
+.ed-changes .ed-answer-detail {
+  margin-top: 4px;
+  padding-left: 12px;
+}
+.ed-chip-actions {
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.ed-answer:hover .ed-chip-actions,
+.ed-answer:focus-within .ed-chip-actions {
+  opacity: 1;
 }

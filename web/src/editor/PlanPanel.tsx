@@ -1,4 +1,7 @@
 import { useMemo, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
 import { Plus, X } from "lucide-react";
 import {
   Select,
@@ -83,17 +86,10 @@ function PlanDiagram({ plan }: { plan: Plan }) {
         edges.push(curve(COLS[0] + W, mid(oi), COLS[1], mid(si)));
     }
   });
-  if (cols.screens.length && cols.actions.length) {
-    edges.push(
-      curve(
-        COLS[1] + W,
-        mid((cols.screens.length - 1) / 2),
-        COLS[2],
-        mid((cols.actions.length - 1) / 2),
-      ),
-    );
-  }
   plan.actions.forEach((action, ai) => {
+    const screen = action.screen ?? 0;
+    if (cols.screens[screen])
+      edges.push(curve(COLS[1] + W, mid(screen), COLS[2], mid(ai)));
     for (const write of action.writes) {
       const ti = cols.tables.findIndex((n) => n.key === "table-" + plan.tables.findIndex((t) => t.name === write));
       if (ti >= 0) edges.push(curve(COLS[2] + W, mid(ai), COLS[3], mid(ti)));
@@ -103,6 +99,17 @@ function PlanDiagram({ plan }: { plan: Plan }) {
   const titles = ["Reads from map", "Screens", "Actions", "Writes to"];
   return (
     <div className="plan-figure">
+      <div className="plan-mobile-flow">
+        {plan.screens.map((screen, index) => (
+          <div key={index}>
+            <strong>{screen.name || "Untitled screen"}</strong>
+            {screen.reads.length > 0 && <span>Reads {screen.reads.map((r) => r.object).join(", ")}</span>}
+            {plan.actions.filter((a) => (a.screen ?? 0) === index).map((action, i) => (
+              <span key={i}>{action.label || "Untitled action"} → {action.writes.join(", ") || "Choose a table"}</span>
+            ))}
+          </div>
+        ))}
+      </div>
       <svg
         className="plan-svg"
         viewBox={`0 0 ${VIEW_W} ${height}`}
@@ -272,10 +279,19 @@ export function PlanPanel({
         <header className="plan-head">
           <div>
             <h2>Your plan</h2>
-            <p className="plan-purpose">{plan.purpose}</p>
-            <p className="plan-who">
-              For {plan.who} <span aria-hidden="true">·</span> {endLine(plan.end)}
-            </p>
+            <p className="plan-quiet">{endLine(plan.end)}</p>
+            <div className="plan-summary">
+              <div className="plan-field">
+                <Label htmlFor="plan-purpose">Purpose</Label>
+                <Textarea id="plan-purpose" rows={2} value={plan.purpose} maxLength={240}
+                  onChange={(e) => onChange({ ...plan, purpose: e.target.value })} />
+              </div>
+              <div className="plan-field">
+                <Label htmlFor="plan-audience">Who will use it</Label>
+                <Textarea id="plan-audience" rows={2} value={plan.who} maxLength={160}
+                  onChange={(e) => onChange({ ...plan, who: e.target.value })} />
+              </div>
+            </div>
           </div>
         </header>
 
@@ -299,7 +315,13 @@ export function PlanPanel({
                     maxLength={48}
                     onChange={(e) => setScreen(i, { name: e.target.value })}
                   />
-                  <span className="plan-line">{screen.shows}</span>
+                  <Input
+                    className="plan-description"
+                    aria-label={`What screen ${i + 1} shows`}
+                    value={screen.shows}
+                    maxLength={200}
+                    onChange={(e) => setScreen(i, { shows: e.target.value })}
+                  />
                 </div>
                 <div className="plan-chips">
                   {screen.reads.length === 0 && (
@@ -355,6 +377,10 @@ export function PlanPanel({
                       onChange({
                         ...plan,
                         screens: plan.screens.filter((_, at) => at !== i),
+                        actions: plan.actions.map((a) => {
+                          const index = a.screen ?? 0;
+                          return { ...a, screen: index === i ? 0 : index > i ? index - 1 : index };
+                        }),
                       })
                     }
                   >
@@ -471,7 +497,7 @@ export function PlanPanel({
         <section className="plan-card" aria-label="Actions">
           <div className="plan-card-head">
             <h3>Actions</h3>
-            <span>Who can run each one, and what it writes</span>
+            <span>Where it runs, who can run it and what it writes</span>
           </div>
           <div className="plan-rows">
             {plan.actions.length === 0 && (
@@ -490,6 +516,17 @@ export function PlanPanel({
                   <span className="plan-line">{action.does}</span>
                 </div>
                 <div className="plan-action-controls">
+                  <Select value={String(action.screen ?? 0)}
+                    onValueChange={(value) => setAction(i, { screen: Number(value) })}>
+                    <SelectTrigger className="plan-who" aria-label={`Screen for ${action.label}`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {plan.screens.map((s, index) => (
+                        <SelectItem key={index} value={String(index)}>{s.name || `Screen ${index + 1}`}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <Select
                     value={action.who}
                     onValueChange={(value) =>

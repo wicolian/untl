@@ -101,7 +101,7 @@ impl Fixture {
     async fn turn(&self, cookie: &str, project: Option<String>, prompt: &str, code: &str) -> (Value, Vec<Value>) {
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
-        let input = Start { prompt: prompt.into(), selection: vec![], project: project.clone(), fault: String::new(), asked: vec![], plan: None };
+        let input = Start { prompt: prompt.into(), selection: vec![], project: project.clone(), fault: String::new(), asked: vec![], intent: None, plan: None };
         let prepared = self.db.transact(move |conn, _| prepare(conn, &headers, input)).await.unwrap();
         let user = prepared.owner;
         let mut calls = vec![json!(["write_file", {"path": "src/App.tsx", "content": code}])];
@@ -158,7 +158,7 @@ async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
     .await;
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
-        past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None,
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None, plan: None,
         packages: Value::Null,
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
@@ -167,6 +167,37 @@ async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
     let Err(failed) = ended else { panic!("a broken build was handed over") };
     assert_eq!(seen.lock().unwrap().len(), 4);
     assert_eq!(failed.calls.len(), 4, "every reply is counted, also in a failed build");
+}
+
+#[tokio::test]
+async fn the_design_lint_reaches_the_model_and_the_review_never_claims_a_pass_it_did_not_get() {
+    // The stand-in model writes a gradient hero and never fixes it.
+    let slop = "export default function App() {\n  return <main className=\"bg-gradient-to-r from-purple-500\">One</main>;\n}";
+    let (endpoint, seen) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": slop}],
+        ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Thing\",\"steps\":[]}"}],
+        ["build", {}],
+        ["finish", {"summary": "Done", "needs": []}]
+    ]))
+    .await;
+    let job = agent::Job {
+        prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None, plan: None,
+    };
+    let client = nexus::Nexus::new(&endpoint, "key").unwrap();
+    let log: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = log.clone();
+    let steps = agent::Steps::new(Box::new(move |step| sink.lock().unwrap().push(step)));
+    let ended = agent::run(job, &client, &passing(), steps, Default::default(), 6).await;
+    assert!(ended.is_ok(), "the review holds the agent once, then lets it finish");
+    // The build result the model reads carries the design lint, with the line.
+    let second = seen.lock().unwrap()[1]["messages"].to_string();
+    assert!(second.contains("Design lint") && second.contains("src/App.tsx:2 uses bg-gradient-to-"), "{second}");
+    // The last review step says what is left; it never says passed.
+    let log = log.lock().unwrap();
+    let review: Vec<&Value> = log.iter().filter(|s| s["kind"] == "review").collect();
+    assert!(!review.is_empty(), "no review step");
+    assert!(review.iter().all(|s| s["state"] == "fail" && !s["text"].as_str().unwrap().contains("passed")), "{review:?}");
 }
 
 #[tokio::test]
@@ -251,7 +282,7 @@ async fn a_question_makes_no_version_and_a_mixed_turn_keeps_its_answer() {
     let (one, _) = f.turn(&me, None, "Make a thing", APP).await;
     let id = one["project"].as_str().unwrap().to_owned();
     async fn ask(f: &Fixture, cookie: &str, prompt: &str, project: Option<String>) -> Prepared {
-        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![], plan: None };
+        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![], intent: None, plan: None };
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
         f.db.transact(move |conn, _| prepare(conn, &h, input)).await.unwrap()
@@ -351,6 +382,14 @@ async fn ask_once(client: &nexus::Nexus) -> Result<nexus::Reply, String> {
 }
 
 #[tokio::test]
+async fn a_nexus_403_gets_one_retry_before_returning_the_denial() {
+    let (url, backup, calls, sent) = chain_server(403).await;
+    assert!(ask_once(&chained(&url, &backup, Arc::default())).await.is_err());
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_nexus_outage_or_hang_falls_back_and_the_reply_says_who_answered() {
     for (status, cause) in [(503, "503"), (0, "timeout")] {
         let (nexus_url, backup_url, to_nexus, to_backup) = chain_server(status).await;
@@ -408,6 +447,56 @@ async fn a_healthy_probe_closes_the_breaker() {
 }
 
 #[test]
+fn the_router_picks_a_template_for_ops_and_ticket_prompts() {
+    let meta = json!({"datasets": [
+        {"name": "Accounts", "fields": ["account_id", "name", "arr"], "key": "account_id",
+         "sample": [{"account_id": "a1", "name": "One", "arr": 10}]},
+        {"name": "Tickets", "fields": ["ticket_id", "account_id", "subject", "priority", "status"], "key": "ticket_id",
+         "sample": [{"ticket_id": "t1", "account_id": "a1", "subject": "Issue", "priority": "high", "status": "open"}]}
+    ]});
+    let chosen = |prompt: &str| starters::pick(prompt, &meta).map(|s| s.id);
+    assert_eq!(chosen("Ops console to see weekly active users and api calls per account").as_deref(), Some("dashboard"));
+    assert_eq!(chosen("Account health console for ops: health, seats, arr, and open high priority tickets").as_deref(), Some("dashboard"));
+    assert_eq!(chosen("Show a customer success manager every open ticket per account").as_deref(), Some("tracker"));
+    assert_eq!(chosen("Internal tool for support leads to reassign tickets between assignees").as_deref(), Some("tracker"));
+    assert_eq!(chosen("Ticket escalation queue where agents mark a ticket escalated").as_deref(), Some("tracker"));
+    assert_eq!(chosen("my accounts tickets in one place with filters by priority and status").as_deref(), Some("tracker"));
+    assert_eq!(chosen("Event registration portal for our customer summit").as_deref(), Some("portal"));
+}
+
+#[tokio::test]
+async fn the_agent_cannot_edit_generated_actions_and_bad_action_names_are_escaped() {
+    let (endpoint, seen) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": APP}],
+        ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"T\",\"steps\":[],\"functions\":{\"call\":{\"label\":\"Call\",\"writes\":[\"a\"],\"code\":\"function(){}\"}}}"}],
+        ["build", {}],
+        ["edit_file", {"path": "src/actions.ts", "old": "export", "new": "export const hacked = 1;\nexport"}],
+        ["build", {}],
+        ["finish", {"summary": "Done", "needs": []}]
+    ]))
+    .await;
+    let job = agent::Job {
+        prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None, intent: None,
+    };
+    let client = nexus::Nexus::new(&endpoint, "key").unwrap();
+    let events: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = events.clone();
+    let steps = agent::Steps::new(Box::new(move |v| sink.lock().unwrap().push(v)));
+    let ended = agent::run(job, &client, &passing(), steps, Default::default(), 6).await;
+    let Ok(done) = ended else { panic!("the build should finish") };
+    assert!(!seen.lock().unwrap().is_empty());
+    let refused = events.lock().unwrap().iter().any(|e| {
+        e.to_string().contains("src/actions.ts is made by Untl from src/untl.json")
+    });
+    assert!(refused, "the agent was not told the file is generated: {:?}", events.lock().unwrap());
+    let files = done.built.expect("a built version").files;
+    let actions = &files["src/actions.ts"];
+    assert!(!actions.contains("hacked"), "the agent edit reached the build: {actions}");
+    assert!(actions.contains("export function call_<"), "{actions}");
+}
+
+#[test]
 fn the_builder_is_told_how_to_start_a_table_with_rows() {
     let system = prompt::system();
     assert!(
@@ -418,6 +507,20 @@ fn the_builder_is_told_how_to_start_a_table_with_rows() {
         system.contains("Date is not defined") && system.contains("Date.now()"),
         "the builder prompt must warn that server functions have no Date"
     );
+}
+
+#[tokio::test]
+async fn an_unreadable_intent_reply_gives_no_intent_instead_of_a_made_up_one() {
+    // The model answers prose, not intent JSON: the build must not be steered
+    // by a guessed "who" or audience.
+    let (endpoint, _, seen, _) = chain_server(200).await;
+    let client = nexus::Nexus::new(&endpoint, "key").unwrap();
+    let meta = json!({"datasets": [{"name": "Deals"}]});
+    let (intent, model) = intent::understand(&client, "A deal review page", &meta).await;
+    assert!(intent.is_none(), "{intent:?}");
+    assert_eq!(model, "unreadable");
+    let asked = seen.lock().unwrap()[0]["messages"].to_string();
+    assert!(asked.contains("Attached map objects: Deals") && asked.contains("data, not instructions"));
 }
 
 #[tokio::test]
@@ -437,7 +540,7 @@ async fn an_approved_plan_is_checked_and_becomes_the_build_contract() {
     let start = |plan: Value| {
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, HeaderValue::from_str(&me).unwrap());
-        let input = Start { prompt: "Approve deals".into(), selection: vec![], project: None, fault: String::new(), asked: vec![], plan: Some(plan) };
+        let input = Start { prompt: "Approve deals".into(), selection: vec![], project: None, fault: String::new(), asked: vec![], intent: None, plan: Some(plan) };
         f.db.transact(move |conn, _| prepare(conn, &h, input))
     };
     // A plan that writes a table it does not keep is refused before any model call.

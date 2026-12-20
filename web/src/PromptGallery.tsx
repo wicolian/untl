@@ -134,8 +134,7 @@ export function PromptGallery({
     >
       <div className="gal-head">
         <div>
-          <h2>Start from a prompt</h2>
-          <p>Pick a job, change the names, and get a plan to approve.</p>
+          <p>Pick a job, change the names, then edit and send.</p>
         </div>
       </div>
       <div className="gal-tabs" role="tablist" aria-label="Prompt categories">
@@ -183,7 +182,7 @@ export function PromptGallery({
               disabled={disabled}
               onClick={() => onPick(fillPrompt(prompt, values))}
             >
-              Plan this
+              Use prompt
               <ArrowRight size={14} aria-hidden="true" />
             </button>
           </article>

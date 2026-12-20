@@ -76,6 +76,9 @@ pub struct Table {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Action {
+    /// Index into screens. Older plans put actions on the first screen.
+    #[serde(default)]
+    pub screen: usize,
     pub label: String,
     pub who: String,
     #[serde(default)]
@@ -237,6 +240,9 @@ pub fn check(plan: &Plan, metadata: &Value) -> Result<(), String> {
         return Err(format!("A plan names at most {MAX_ACTIONS} actions."));
     }
     for action in &plan.actions {
+        if action.screen >= plan.screens.len() {
+            return Err(format!("Choose an existing screen for \"{}\".", action.label));
+        }
         text(&action.label, MAX_NAME, "An action label")?;
         text(&action.does, MAX_LINE, &format!("What \"{}\" does", action.label))?;
         if !WHO.contains(&action.who.as_str()) {
@@ -287,13 +293,13 @@ pub fn from_text(text: &str) -> Result<Plan, String> {
 const PLANNER: &str = r##"You plan small web apps for teams. The person described an app in one request. You do not write code. Reply with one JSON object and nothing else: no markdown, no code fence, no words before or after.
 
 THE SHAPE
-{"purpose":"one plain sentence: what the app does","who":"who uses it and where they are","starter":"dashboard|approval|integration|portal|tracker or null","screens":[{"name":"2 to 3 words","shows":"one line: what the person sees here","reads":[{"object":"a map object name","fields":["only fields that exist"]}]}],"tables":[{"name":"snake_case","columns":["snake_case"]}],"actions":[{"label":"Short verb phrase","who":"anyone|team|owner","writes":["table name"],"does":"one line: what it saves or changes"}],"rowRule":"one sentence: one record per what, and who may change it","end":{"kind":"date|stage","value":"2027-01-31 or the deal stage"}}
+{"purpose":"one plain sentence: what the app does","who":"who uses it and where they are","starter":"dashboard|approval|integration|portal|tracker or null","screens":[{"name":"2 to 3 words","shows":"one line: what the person sees here","reads":[{"object":"a map object name","fields":["only fields that exist"]}]}],"tables":[{"name":"snake_case","columns":["snake_case"]}],"actions":[{"screen":0,"label":"Short verb phrase","who":"anyone|team|owner","writes":["table name"],"does":"one line: what it saves or changes"}],"rowRule":"one sentence: one record per what, and who may change it","end":{"kind":"date|stage","value":"2027-01-31 or the deal stage"}}
 
 RULES
 - purpose and who: plain words a non-programmer uses, no jargon.
 - screens: 1 to 4. Each reads only objects from ATTACHED DATA and only fields listed there. When no map objects are attached, reads is [].
 - tables: only the tables the app keeps for what people add or decide (0 to 4). names and columns are lowercase letters, digits or _, never id.
-- actions: 1 to 5. label is a short verb phrase the person reads on the button (Approve request, Add note). who is "anyone" (everyone with the link), "team" (the owner and their team) or "owner" (the owner only). writes lists tables from tables. Every table is written by at least one action.
+- actions: 1 to 5. screen is the zero-based index of the screen that contains the action. label is a short verb phrase the person reads on the button (Approve request, Add note). who is "anyone" (everyone with the link), "team" (the owner and their team) or "owner" (the owner only). writes lists tables from tables. Every table is written by at least one action.
 - rowRule: the rule for one row, for example "One note per deal row; anyone with the link can add a note." or "One request per deal; the team approves or rejects it once."
 - end: how the app stops. kind "date" with YYYY-MM-DD when the request names a date or an event with a date (use a sensible near future date when they say "the end of the month" and give the real date); kind "stage" with the stage name when the work ends at a deal or ticket stage (for example Closed Won, Shipped).
 - starter: when ATTACHED DATA lists map objects and one fits, pick dashboard (numbers, chart, table), approval (requests the team approves), integration (records flowing into a tool with a log), portal (outside people register or submit) or tracker (a list of accounts or work with a checklist). Otherwise null.
@@ -473,6 +479,7 @@ mod tests {
         assert!(refused(&|v| v["screens"][0]["reads"][0]["object"] = json!("Invoices")));
         assert!(refused(&|v| v["screens"][0]["reads"][0]["fields"] = json!(["name", "margin"])));
         assert!(refused(&|v| v["actions"][0]["who"] = json!("admins")));
+        assert!(refused(&|v| v["actions"][0]["screen"] = json!(1)));
         assert!(refused(&|v| v["actions"][0]["writes"] = json!(["ledger"])));
         assert!(refused(&|v| v["actions"][0]["writes"] = json!([])));
         assert!(refused(&|v| v["tables"][0]["name"] = json!("Approvals")));
@@ -589,6 +596,7 @@ mod tests {
             &[],
             &super::super::files::Files::new(),
             "",
+            None,
             None,
             Some(&plan),
         );
