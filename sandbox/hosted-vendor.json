@@ -1,0 +1,17 @@
+{
+  "three": {
+    "name": "three",
+    "version": "0.187.0",
+    "file": "three@0.187.0-bb46a954f962f0e60fd0d22c1a9049f1108082d26beb14af339d8e233d3b1930.js",
+    "sha256": "bb46a954f962f0e60fd0d22c1a9049f1108082d26beb14af339d8e233d3b1930",
+    "integrity": "sha384-jPq+o3ZHQ+tgcTlQ/FPuXiv5SDWESIHvGYnAQIcPPGvO36/5YJKCRp/D9dtGOIW9",
+    "url": "/vendor/three@0.187.0-bb46a954f962f0e60fd0d22c1a9049f1108082d26beb14af339d8e233d3b1930.js",
+    "specs": [
+      "three",
+      "three/examples/jsm/controls/OrbitControls.js",
+      "three/examples/jsm/controls/PointerLockControls.js",
+      "three/addons/controls/OrbitControls.js",
+      "three/addons/controls/PointerLockControls.js"
+    ]
+  }
+}

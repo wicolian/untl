@@ -217,9 +217,11 @@ impl Nexus {
             if left < Duration::from_secs(1) {
                 return Err(Fault { message: "The build ran out of time.".into(), again: false, cause: String::new() });
             }
-            // Only retry an initial Nexus Auto denial. A persistent 403
-            // never opens the breaker or routes the request to a backup.
-            let retry_denial = attempt == 0 && body["model"] == "auto";
+            // Retry a Nexus Auto denial on every attempt before the last one
+            // (three tries without a backup, two with one). The final denial is
+            // fatal: a persistent 403 never opens the breaker or routes the
+            // request to a backup.
+            let retry_denial = body["model"] == "auto" && attempt + 1 < tries;
             match self.once(endpoint, body, left, wait, retry_denial, started).await {
                 Ok(reply) => return Ok(reply),
                 Err(fault) if fault.again => last = fault,
@@ -248,8 +250,13 @@ impl Nexus {
         let mut response = tokio::time::timeout(wait.min(limit), request).await.map_err(|_| slow())?.map_err(busy)?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
+            let message = if status == 403 {
+                chain::REFUSED.to_owned()
+            } else {
+                crate::generator::status_message(status).to_owned()
+            };
             return Err(Fault {
-                message: crate::generator::status_message(status).to_owned(),
+                message,
                 again: chain::provider_fault(status) || (status == 403 && retry_denial),
                 cause: chain::cause_of_status(status),
             });

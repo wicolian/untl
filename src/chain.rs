@@ -126,6 +126,10 @@ pub fn provider_fault(status: u16) -> bool {
     status == 408 || status == 429 || (500..=599).contains(&status)
 }
 
+/// Plain line for a Nexus Auto 403 that outlasts its retry. The person has no
+/// provider key to check, so the own-key wording of `status_message` would mislead.
+pub const REFUSED: &str = "Nexus Auto refused this request. Nothing was changed. Try again in a moment.";
+
 /// A plain word for why the fallback ran, for receipts and the build chat.
 pub fn cause_of_status(status: u16) -> String {
     match status {

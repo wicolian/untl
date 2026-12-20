@@ -22,6 +22,13 @@ def files():
             raise SystemExit("Unexpected symlink in web build.")
         if file.is_file():
             yield file, "static/" + file.relative_to(WEB).as_posix()
+    # The pinned vendor builds the hosted guest runtime serves at /vendor/ (three.js).
+    for file in sorted((ROOT / "vendor").iterdir()):
+        if file.suffix not in (".js", ".txt"):
+            continue
+        if file.is_symlink():
+            raise SystemExit("Unexpected symlink in runtime vendor folder.")
+        yield file, "static/vendor/" + file.name
     lock = json.loads((ROOT / "package-lock.json").read_text())["packages"]
     for name, package in sorted(lock.items()):
         if not name or package.get("dev"):

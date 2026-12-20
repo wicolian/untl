@@ -11,6 +11,7 @@ import {
   type CheckResult,
 } from "./appcheck";
 import { documentFor, MAX_INPUT, MAX_STATE, type PreviewTables } from "./frameBoot";
+import { FRAME_ALLOW, FRAME_SANDBOX } from "./framePolicy";
 import { RecordsController, type FrameRecords } from "./liveRecords";
 import "./check.css";
 import type { SharedState, Snapshot } from "./v2types";
@@ -426,9 +427,9 @@ function DocumentFrame({
             ? { height: Math.min(8000, Math.max(120, height)) + "px" }
             : undefined
         }
-        sandbox="allow-scripts allow-forms"
+        sandbox={FRAME_SANDBOX}
         referrerPolicy="no-referrer"
-        allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+        allow={FRAME_ALLOW}
       />
     </div>
   );
