@@ -1541,6 +1541,45 @@ pub fn read_one(
     ))
 }
 
+/// Match data the hosted runtime needs to read one object through its
+/// canonical records: the object's fields, the owner's per-field precedence,
+/// and every accepted group with its members and the values from other
+/// sources (other map objects and connected lists) already mapped to the
+/// object's field names. Empty groups when nothing is matched.
+pub fn hosted_match(conn: &Connection, owner: i64, object: &str) -> Outcome<Value> {
+    let here = format!("map:{object}");
+    let mut src = Sources::new(conn, owner, object)?;
+    let mut out = Vec::new();
+    for g in groups(conn, owner, object)? {
+        let mut outside: Vec<&Ref> = g.members.iter().filter(|m| m.source != here).collect();
+        if outside.iter().any(|m| m.source.starts_with("list:")) && src.lists.is_none() {
+            src.lists = Some(lists(conn, owner)?);
+        }
+        let order = |m: &Ref| {
+            let list = m.source.strip_prefix("list:");
+            let at = list.and_then(|l| src.lists.as_ref()?.iter().position(|x| x.0 == l));
+            (list.is_some(), at.unwrap_or(usize::MAX), m.source.clone(), m.id.clone())
+        };
+        outside.sort_by_key(|m| order(m));
+        let mut parts = Vec::new();
+        for m in outside {
+            if let Some(data) = src.outside(conn, m)? {
+                parts.push(json!({"source": m.source, "data": data}));
+            }
+        }
+        out.push(json!({
+            "record": g.record, "anchor": g.anchor, "made": g.made,
+            "members": g.members.iter().map(Ref::json).collect::<Vec<_>>(),
+            "parts": parts,
+        }));
+    }
+    Ok(json!({
+        "fields": fields_of(conn, owner, object)?,
+        "precedence": settings(conn, owner, object)?.precedence,
+        "groups": out,
+    }))
+}
+
 /// True when a store row is part of a canonical record. Deleting it from an
 /// app is refused: a split comes first, and sources keep their records.
 pub fn matched(conn: &Connection, place: &Place, id: &str) -> Outcome<bool> {
@@ -1743,15 +1782,18 @@ async fn scan(
     h: HeaderMap,
     Path(object): Path<String>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        check_object(conn, user, &object)?;
-        let accepted = auto_accept(conn, user, &object, now)?;
-        let mut out = review(conn, user, &object)?;
-        out["autoAccepted"] = json!(accepted);
-        Ok(Json(out))
-    })
-    .await
+    let (user, out) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            check_object(conn, user, &object)?;
+            let accepted = auto_accept(conn, user, &object, now)?;
+            let mut out = review(conn, user, &object)?;
+            out["autoAccepted"] = json!(accepted);
+            Ok((user, Json(out)))
+        })
+        .await?;
+    crate::store::push(&db, user, None).await?;
+    Ok(out)
 }
 
 async fn accept_route(
@@ -1760,14 +1802,17 @@ async fn accept_route(
     Path(object): Path<String>,
     Json(body): Json<PairBody>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        let record = accept(conn, user, &object, &body.a, &body.b, "owner", now)?;
-        let mut out = review(conn, user, &object)?;
-        out["record"] = record;
-        Ok(Json(out))
-    })
-    .await
+    let (user, out) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            let record = accept(conn, user, &object, &body.a, &body.b, "owner", now)?;
+            let mut out = review(conn, user, &object)?;
+            out["record"] = record;
+            Ok((user, Json(out)))
+        })
+        .await?;
+    crate::store::push(&db, user, None).await?;
+    Ok(out)
 }
 
 async fn reject_route(
@@ -1776,12 +1821,15 @@ async fn reject_route(
     Path(object): Path<String>,
     Json(body): Json<PairBody>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        reject(conn, user, &object, &body.a, &body.b, now)?;
-        Ok(Json(review(conn, user, &object)?))
-    })
-    .await
+    let (user, out) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            reject(conn, user, &object, &body.a, &body.b, now)?;
+            Ok((user, Json(review(conn, user, &object)?)))
+        })
+        .await?;
+    crate::store::push(&db, user, None).await?;
+    Ok(out)
 }
 
 async fn split_route(
@@ -1790,13 +1838,16 @@ async fn split_route(
     Path(object): Path<String>,
     Json(body): Json<SplitBody>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        check_object(conn, user, &object)?;
-        split(conn, user, &object, &body.record, body.reject, now)?;
-        Ok(Json(review(conn, user, &object)?))
-    })
-    .await
+    let (user, out) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            check_object(conn, user, &object)?;
+            split(conn, user, &object, &body.record, body.reject, now)?;
+            Ok((user, Json(review(conn, user, &object)?)))
+        })
+        .await?;
+    crate::store::push(&db, user, None).await?;
+    Ok(out)
 }
 
 async fn settings_route(
@@ -1805,20 +1856,23 @@ async fn settings_route(
     Path(object): Path<String>,
     Json(body): Json<SettingsBody>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
-        let turned_on = body.auto == Some(true);
-        save_settings(conn, user, &object, body.auto, body.precedence.as_ref(), now)?;
-        let accepted = if turned_on {
-            auto_accept(conn, user, &object, now)?
-        } else {
-            0
-        };
-        let mut out = review(conn, user, &object)?;
-        out["autoAccepted"] = json!(accepted);
-        Ok(Json(out))
-    })
-    .await
+    let (user, out) = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            let turned_on = body.auto == Some(true);
+            save_settings(conn, user, &object, body.auto, body.precedence.as_ref(), now)?;
+            let accepted = if turned_on {
+                auto_accept(conn, user, &object, now)?
+            } else {
+                0
+            };
+            let mut out = review(conn, user, &object)?;
+            out["autoAccepted"] = json!(accepted);
+            Ok((user, Json(out)))
+        })
+        .await?;
+    crate::store::push(&db, user, None).await?;
+    Ok(out)
 }
 
 async fn history(

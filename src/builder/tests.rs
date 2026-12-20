@@ -101,7 +101,7 @@ impl Fixture {
     async fn turn(&self, cookie: &str, project: Option<String>, prompt: &str, code: &str) -> (Value, Vec<Value>) {
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
-        let input = Start { prompt: prompt.into(), selection: vec![], project: project.clone(), fault: String::new(), asked: vec![] };
+        let input = Start { prompt: prompt.into(), selection: vec![], project: project.clone(), fault: String::new(), asked: vec![], plan: None };
         let prepared = self.db.transact(move |conn, _| prepare(conn, &headers, input)).await.unwrap();
         let user = prepared.owner;
         let mut calls = vec![json!(["write_file", {"path": "src/App.tsx", "content": code}])];
@@ -158,7 +158,7 @@ async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
     .await;
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
-        past: vec![], files: Files::new(), notes: String::new(), starter: None,
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None,
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let steps = agent::Steps::new(Box::new(|_| {}));
@@ -250,7 +250,7 @@ async fn a_question_makes_no_version_and_a_mixed_turn_keeps_its_answer() {
     let (one, _) = f.turn(&me, None, "Make a thing", APP).await;
     let id = one["project"].as_str().unwrap().to_owned();
     async fn ask(f: &Fixture, cookie: &str, prompt: &str, project: Option<String>) -> Prepared {
-        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![] };
+        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![], plan: None };
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
         f.db.transact(move |conn, _| prepare(conn, &h, input)).await.unwrap()
@@ -454,4 +454,47 @@ async fn the_agent_cannot_edit_generated_actions_and_bad_action_names_are_escape
     let actions = &files["src/actions.ts"];
     assert!(!actions.contains("hacked"), "the agent edit reached the build: {actions}");
     assert!(actions.contains("export function call_<"), "{actions}");
+}
+
+#[tokio::test]
+async fn an_approved_plan_is_checked_and_becomes_the_build_contract() {
+    let f = Fixture::new();
+    let me = f.signup("ann").await;
+    let plan = json!({
+        "purpose": "Track deals through approval.",
+        "who": "Sales reps and their managers.",
+        "starter": null,
+        "screens": [{"name": "Deals", "shows": "Open deals waiting for a decision", "reads": []}],
+        "tables": [{"name": "decisions", "columns": ["deal", "status"]}],
+        "actions": [{"label": "Record decision", "who": "team", "writes": ["decisions"], "does": "Saves approve or reject."}],
+        "rowRule": "One decision per deal; the team decides once.",
+        "end": {"kind": "stage", "value": "Closed Won"}
+    });
+    let start = |plan: Value| {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_str(&me).unwrap());
+        let input = Start { prompt: "Approve deals".into(), selection: vec![], project: None, fault: String::new(), asked: vec![], plan: Some(plan) };
+        f.db.transact(move |conn, _| prepare(conn, &h, input))
+    };
+    // A plan that writes a table it does not keep is refused before any model call.
+    let mut bad = plan.clone();
+    bad["actions"][0]["writes"] = json!(["missing"]);
+    assert!(start(bad).await.is_err());
+
+    let prepared = start(plan).await.unwrap();
+    assert!(prepared.plan.is_some());
+    let (endpoint, seen) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": APP}],
+        ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Thing\",\"steps\":[]}"}],
+        ["build", {}],
+        ["finish", {"summary": "Built it.", "needs": []}]
+    ]))
+    .await;
+    let ending = work_at(prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &passing()).await;
+    assert!(ending.ok, "{}", ending.message);
+    let sent = seen.lock().unwrap()[0].to_string();
+    assert!(sent.contains("APPROVED PLAN"), "the plan must reach the builder");
+    assert!(sent.contains("Record decision") && sent.contains("who: team"));
+    assert!(sent.contains("One decision per deal; the team decides once."));
+    assert!(sent.contains("Closed Won"));
 }

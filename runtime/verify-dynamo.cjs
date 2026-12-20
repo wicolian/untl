@@ -320,3 +320,82 @@ test('prospect data on DynamoDB: rows per person, a sealed credential that never
   assert.equal(JSON.stringify(left).includes('v1:'), false);
   assert.equal(left.filter(item => item.id.S.startsWith('row:' + id)).length, 30);
 });
+
+test('identity matching on DynamoDB: merged read, scoped parts, split restores, cross-workspace never', async () => {
+  assert.equal(new URL(process.env.AWS_ENDPOINT_URL_DYNAMODB).hostname, '127.0.0.1');
+  const client = new DynamoDBClient({});
+  const TableName = 'identity-' + randomUUID();
+  await client.send(new CreateTableCommand({
+    TableName, BillingMode: 'PAY_PER_REQUEST',
+    KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }],
+    AttributeDefinitions: [{ AttributeName: 'id', AttributeType: 'S' }],
+  }));
+  await waitUntilTableExists({ client, minDelay: 1, maxDelay: 2, maxWaitTime: 30 }, { TableName });
+  const now = Date.now(), storeX = 'a1'.repeat(32), storeY = 'b2'.repeat(32);
+  const wsX = 'e'.repeat(64), wsY = 'f'.repeat(64);
+  const run = createHandler(dynamo(TableName), () => now);
+  const tables = { customer: { object: 'customer', columns: {
+    name: { type: 'text' }, domain: { type: 'text' }, plan: { type: 'text' }, email: { type: 'text' } } } };
+  const functions = {
+    add: { code: "function (input, db) { return db.insert('customer', input); }" },
+    plan: { code: "function (input, db) { return db.update('customer', input.id, { plan: input.plan }); }" },
+  };
+  const fields = ['name', 'domain', 'plan', 'email'];
+  const bind = (store, match) => ({ on: true, tables: { customer: {
+    store, object: 'customer', mode: 'write', unique: [], ...(match ? { match } : {}) } } });
+  let n = 40;
+  const launch = async (workspace, bindings) => {
+    n += 1;
+    const id = n.toString(16).padStart(2, '0').repeat(32), token = (n + 80).toString(16).padStart(2, '0').repeat(32);
+    const result = await run({ op: 'deploy', app: { id, token, title: 'T', html: '<h1>T</h1>', data: {}, links: [],
+      createdAt: now, deadline: now + 600000, version: 0, state: {}, server: '', tables, functions, bindings, workspace } });
+    return { id, token, result };
+  };
+  const post = (a, name, body) => run({ version: '2.0', requestContext: { http: { method: 'POST' } },
+    rawPath: '/api/share/' + a.token + '/fn/' + name, body: JSON.stringify(body) });
+  const a = await launch(wsX, bind(storeX));
+  assert.equal(a.result.ok, true, JSON.stringify(a.result));
+  for (const row of [
+    { name: 'Acme', domain: 'acme.com', plan: null, email: 'ann@acme.com' },
+    { name: 'Globex', domain: 'globex.com', plan: 'starter', email: 'bob@globex.com' },
+    { name: 'Initech', domain: 'initech.com', plan: null, email: 'cy@initech.com' }]) {
+    assert.equal((await post(a, 'add', { input: row })).statusCode, 200);
+  }
+  const match = { fields, precedence: { name: 'list:hub' }, groups: [{
+    record: 'rec1', anchor: 'r1', made: false,
+    members: [{ source: 'map:customer', id: 'r1' }, { source: 'list:hub', id: 'h1' }],
+    parts: [{ source: 'list:hub', data: { name: 'Acme Inc', domain: 'acme.com', plan: 'enterprise', email: 'ann@acme.com' } }],
+  }] };
+  assert.equal((await run({ op: 'bindings', id: a.id, bindings: bind(storeX, match) })).ok, true);
+  const ownerRows = async () => (await run({ op: 'table', id: a.id, table: 'customer' })).result.rows;
+  let list = await ownerRows();
+  assert.equal(list.length, 3);
+  assert.deepEqual([list[0].id, list[0].name, list[0].plan], ['r1', 'Acme Inc', 'enterprise']);
+  // An action writes only the named store row, not the pushed part.
+  const changed = await post(a, 'plan', { input: { id: 'r1', plan: 'custom' } });
+  assert.equal(changed.statusCode, 200, changed.body);
+  assert.equal(JSON.parse(changed.body).output.plan, 'custom');
+  // Split restores the rows as stored, including the action's write.
+  assert.equal((await run({ op: 'bindings', id: a.id, bindings: bind(storeX, { fields, precedence: {}, groups: [] }) })).ok, true);
+  list = await ownerRows();
+  assert.deepEqual(list.map(r => [r.id, r.name, r.plan]), [['r1', 'Acme', 'custom'], ['r2', 'Globex', 'starter'], ['r3', 'Initech', null]]);
+  // Scoped people see only their parts; a wrong merge is hidden from both.
+  assert.equal((await run({ op: 'rows', id: a.id, rule: { kind: 'match', field: 'email', by: 'email' } })).ok, true);
+  const seen = async email => (await run({ op: 'view-as', id: a.id, email })).result.tables.customer.rows;
+  await run({ op: 'bindings', id: a.id, bindings: bind(storeX, match) });
+  assert.deepEqual((await seen('ann@acme.com')).map(r => [r.id, r.name, r.plan]), [['r1', 'Acme Inc', 'custom']]);
+  assert.deepEqual((await seen('bob@globex.com')).map(r => r.name), ['Globex']);
+  await run({ op: 'bindings', id: a.id, bindings: bind(storeX, { fields, precedence: {}, groups: [{
+    record: 'rec3', anchor: 'r3', made: false,
+    members: [{ source: 'map:customer', id: 'r3' }, { source: 'list:crm', id: 'h3' }],
+    parts: [{ source: 'list:crm', data: { name: 'Initech', domain: 'globex.com', plan: 'secret plan', email: 'bob@globex.com' } }],
+  }] }) });
+  assert.deepEqual((await seen('bob@globex.com')).map(r => r.name), ['Globex']);
+  assert.deepEqual(await seen('cy@initech.com'), []);
+  // Cross-workspace never: workspace Y cannot bind workspace X's store or read its rows.
+  const crossed = await launch(wsY, bind(storeX, match));
+  assert.equal(crossed.result.status, 403);
+  const b = await launch(wsY, bind(storeY, match));
+  assert.equal(b.result.ok, true, JSON.stringify(b.result));
+  assert.deepEqual((await run({ op: 'table', id: b.id, table: 'customer' })).result.rows, []);
+});

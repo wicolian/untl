@@ -192,7 +192,58 @@ pub struct Past {
     pub answered: bool,
 }
 
+/// The approved plan in plain lines. It is the contract the build follows.
+pub fn plan_text(plan: &super::plan::Plan) -> String {
+    let mut out = String::from(
+        "APPROVED PLAN (the owner approved this plan. It is the contract: build exactly this. Every screen, the tables, each action's label and who can run it, the row rule and the end condition must match it. Where the request below and this plan differ, the plan wins.)\n",
+    );
+    out.push_str(&format!("Purpose: {}\n", plan.purpose));
+    out.push_str(&format!("Who uses it: {}\n", plan.who));
+    out.push_str("Screens:\n");
+    for screen in &plan.screens {
+        out.push_str(&format!("- {}: {}", screen.name, screen.shows));
+        if !screen.reads.is_empty() {
+            let reads: Vec<String> = screen
+                .reads
+                .iter()
+                .map(|r| format!("{} ({})", r.object, r.fields.join(", ")))
+                .collect();
+            out.push_str(&format!(" Reads: {}.", reads.join("; ")));
+        }
+        out.push('\n');
+    }
+    if plan.tables.is_empty() {
+        out.push_str("Tables: none.\n");
+    } else {
+        out.push_str("Tables:\n");
+        for table in &plan.tables {
+            out.push_str(&format!("- {}: {}\n", table.name, table.columns.join(", ")));
+        }
+    }
+    out.push_str("Actions (in src/untl.json functions, with these labels and who; who \"anyone\" is \"anyone\", \"team\" is [\"owner\",\"builder\"], \"owner\" is [\"owner\"]):\n");
+    for action in &plan.actions {
+        out.push_str(&format!(
+            "- {} (who: {}, writes: {}): {}\n",
+            action.label,
+            action.who,
+            action.writes.join(", "),
+            action.does
+        ));
+    }
+    out.push_str(&format!("Row rule: {}\n", plan.row_rule));
+    let end = match plan.end.kind.as_str() {
+        "date" => format!("Ends on {}", plan.end.value),
+        _ => format!("Ends when the stage is {}", plan.end.value),
+    };
+    out.push_str(&format!("{end}. Show this end condition in the app and pass it as the launch deadline or end stage.\n"));
+    if let Some(starter) = &plan.starter {
+        out.push_str(&format!("Starter: {starter}.\n"));
+    }
+    out
+}
+
 /// The context of this turn. Everything here is data, not instructions.
+#[allow(clippy::too_many_arguments)]
 pub fn request(
     prompt: &str,
     metadata: &Value,
@@ -201,6 +252,7 @@ pub fn request(
     files: &Files,
     notes: &str,
     starter: Option<(&str, &Files)>,
+    plan: Option<&super::plan::Plan>,
 ) -> String {
     let mut out = String::new();
     let sets = metadata["datasets"].as_array().map_or(0, Vec::len);
@@ -215,6 +267,10 @@ pub fn request(
     out.push_str(&format!("CONNECTIONS\n{connections}\n\n"));
     out.push_str(GITHUB);
     out.push_str(CONNECTORS);
+    if let Some(plan) = plan {
+        out.push_str(&plan_text(plan));
+        out.push('\n');
+    }
     if files.is_empty() {
         if let Some((title, starter_files)) = starter {
             out.push_str(&format!(

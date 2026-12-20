@@ -56,6 +56,9 @@ const SHAPES: [Shape; 5] = [
     },
 ];
 
+/// The starter ids a plan may name.
+pub const IDS: [&str; 5] = ["dashboard", "approval", "integration", "portal", "tracker"];
+
 /// The starter that fits this prompt and these bound map objects, if any.
 pub fn pick(prompt: &str, metadata: &Value) -> Option<Starter> {
     let sets = parse_sets(metadata);
@@ -75,6 +78,16 @@ pub fn pick(prompt: &str, metadata: &Value) -> Option<Starter> {
         }
     }
     let (_, shape) = best?;
+    Some(build(shape, &sets))
+}
+
+/// One named starter for these bound map objects, when the id is known.
+pub fn get(id: &str, metadata: &Value) -> Option<Starter> {
+    let sets = parse_sets(metadata);
+    if sets.is_empty() {
+        return None;
+    }
+    let shape = SHAPES.iter().find(|s| s.id == id)?;
     Some(build(shape, &sets))
 }
 

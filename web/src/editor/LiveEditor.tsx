@@ -33,7 +33,7 @@ import {
   type ProjectMessage,
 } from "../agentBuild";
 import { NexusLimit, nexusLimit } from "../NexusLimit";
-import { plainFieldName } from "../readable";
+import { plainFieldName, plainTableName } from "../readable";
 import { period } from "../Retention";
 import { SheetDelivery } from "../SheetDelivery";
 import type { OwnerRecordsData } from "../RecordsReport";
@@ -49,7 +49,8 @@ import { Modal } from "./Modal";
 import { MoreMenu, type MenuItem } from "./MoreMenu";
 import { AccessSheet, defaultRuleOf, textFields } from "./AccessSheet";
 import { ActivityFeed } from "./Activity";
-import { ClosePage } from "./ClosePage";
+import { ClosePage, type AppOutcome } from "./ClosePage";
+import { optional } from "../optional";
 import { useSkillActions } from "./skill";
 import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
@@ -157,6 +158,35 @@ export function LiveEditor({
   const [tab, setTab] = useState<ViewTab>(finished ? "outcome" : "preview");
   const [device, setDevice] = useState<Device>("desktop");
   const [showApp, bumpApp] = useState(0);
+  // The rows a closed app kept. The app read carries them when it closed on
+  // this server; the outcome route has them for any closed app. Loaded once
+  // here and shared by the Outcome tab, the Records tab and the header count.
+  const [outcome, setOutcome] = useState<AppOutcome | null>(app.outcome ?? null);
+  const [outcomeDone, setOutcomeDone] = useState(!!app.outcome || !finished);
+  useEffect(() => {
+    if (app.outcome) {
+      setOutcome(app.outcome);
+      setOutcomeDone(true);
+      return;
+    }
+    if (!finished) {
+      setOutcome(null);
+      setOutcomeDone(true);
+      return;
+    }
+    let live = true;
+    setOutcomeDone(false);
+    void optional<AppOutcome>(
+      `/api/apps/${encodeURIComponent(app.id)}/outcome`,
+    ).then((r) => {
+      if (!live) return;
+      if (r.state === "ok") setOutcome(r.data);
+      setOutcomeDone(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [app.id, app.outcome, finished]);
   const [closing, confirmClose] = useState(false);
   const [closingBusy, setClosingBusy] = useState(false);
   const [sheets, showSheets] = useState(false);
@@ -613,14 +643,27 @@ export function LiveEditor({
   // An app with a server action keeps records even before the first one.
   const keeps =
     !!(app.server || app.serverEnabled) || /\buntl\.save\b/.test(app.html || "");
-  const records = !finished && !assigned && !keeps && !ownerRecords && tables.length === 0 && !app.summary && !app.questions?.length
-    ? null
-    : ownerRecords
-      ? ownerRecords.records.length
-      : tables.reduce((n, t) => n + t.rows.length, 0);
+  // A closed app's Records tab reads the kept tables from the outcome: the
+  // owner table route refuses closed apps, and the outcome has the rows.
+  const recordTables = finished ? (outcome?.tables ?? []) : tables;
+  const recordTableNames = finished
+    ? recordTables.map((t) =>
+        plainTableName(
+          t.name,
+          recordTables.map((item) => item.name),
+        ),
+      )
+    : tableNames;
+  const records = finished
+    ? (outcome?.records ?? null)
+    : !assigned && !keeps && !ownerRecords && tables.length === 0 && !app.summary && !app.questions?.length
+      ? null
+      : ownerRecords
+        ? ownerRecords.records.length
+        : tables.reduce((n, t) => n + t.rows.length, 0);
   const tabs: { id: ViewTab; count?: number }[] = [
     ...(finished ? [{ id: "outcome" as const }] : [{ id: "preview" as const }]),
-    ...(records !== null || finished ? [{ id: "records" as const, count: records ?? 0 }] : []),
+    ...(records !== null || finished ? [{ id: "records" as const, count: records ?? undefined }] : []),
     ...(canChange ? [{ id: "code" as const }] : []),
     { id: "activity" as const },
     { id: "history" as const },
@@ -839,7 +882,8 @@ export function LiveEditor({
     stage = (
       <ClosePage
         app={app}
-        tables={tables}
+        tables={recordTables}
+        outcome={outcome}
         again={again}
         reuse={reuse}
         onRecords={() => setTab("records")}
@@ -857,12 +901,13 @@ export function LiveEditor({
         refresh={refresh}
         back={back}
         ownerRecords={ownerRecords}
-        tables={tables}
-        tableNames={tableNames}
+        tables={recordTables}
+        tableNames={recordTableNames}
+        loadingOutcome={finished && !outcomeDone}
         newer={newer}
         nexusEnabled={nexusEnabled}
         onUseTable={(i) => {
-          setTableName(clipUnits(app.title + " " + (tableNames[i] ?? "results"), 100));
+          setTableName(clipUnits(app.title + " " + (recordTableNames[i] ?? "results"), 100));
           setTableError("");
           chooseTable(i);
         }}
@@ -1146,7 +1191,7 @@ export function LiveEditor({
           />
         </Modal>
       )}
-      {table !== null && tables[table] && (
+      {table !== null && recordTables[table] && (
         <Modal title="Save results as data" close={() => chooseTable(null)}>
           <p>
             Only save fields you may reuse. You can pick fields before
@@ -1161,7 +1206,7 @@ export function LiveEditor({
             />
           </label>
           <p className="studio-note">
-            Fields: {Object.keys(tables[table].rows[0]).map(plainFieldName).join(", ")}
+            Fields: {Object.keys(recordTables[table].rows[0]).map(plainFieldName).join(", ")}
           </p>
           {tableError && <p role="alert">{tableError}</p>}
           <div className="studio-footer">
@@ -1172,7 +1217,7 @@ export function LiveEditor({
               disabled={tableBusy || !tableName.trim()}
               className="u-primary"
               onClick={async () => {
-                const t = tables[table];
+                const t = recordTables[table];
                 setTableBusy(true);
                 try {
                   const s = await api<{ id: string }>("/api/datasets", {

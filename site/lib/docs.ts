@@ -18,8 +18,10 @@ export const pages: DocPage[] = [
   { slug: "templates-and-standins", title: "Templates, gallery and stand-ins", summary: "Save an app as a template, publish it to the gallery, and cover a broken tool with a stand-in.", group: "Operate" },
   { slug: "recall", title: "Voice and recall", summary: "Hold to talk in Studio, and search over Fireflies calls and Slack messages.", group: "Operate" },
   { slug: "self-host", title: "Self-host", summary: "One image in your own cloud, with the evaluation license.", group: "Operate" },
+  { slug: "leaving-untl", title: "Leaving Untl", summary: "Export an app, run it on its own, move to self-host, and what you lose without the hosted service.", group: "Operate" },
   { slug: "nexus", title: "Nexus and models", summary: "How Nexus Auto picks a model and what each receipt shows.", group: "Operate" },
   { slug: "security", title: "Security and analytics", summary: "The security model, limits, and what analytics sends.", group: "Operate" },
+  { slug: "sandbox", title: "Why apps run in a sandbox", summary: "How an AI-built app is boxed in, from the build sandbox to row rules, actions and the end date.", group: "Operate" },
   { slug: "unit-economics", title: "Unit economics", summary: "Plans, cost to serve, gross margin per plan, assumptions and comparables.", group: "Operate" },
 ];
 
