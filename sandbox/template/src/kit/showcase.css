@@ -130,3 +130,19 @@
   .kit-tile { transition: translate var(--kit-enter) var(--kit-ease); }
   .kit-tile:has(.kit-open:hover) { translate: 0 -3px; }
 }
+
+/* The preview owns its surface. Live totals would contradict example rows. */
+.kit-dashboard:has(> .kit-workspace > .kit-sample) > dl { display: none; }
+.kit-workspace:has(> .kit-sample), .kit-result:has(> .kit-sample),
+.kit-ticket:has(> [data-slot="card"]) {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.kit-sample > [data-slot="card"] {
+  border: 0;
+  padding-block: 0;
+}
+.kit-sample > [data-slot="card"] > :is([data-slot="card-header"], [data-slot="card-content"]) {
+  padding-inline: 0;
+}

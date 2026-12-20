@@ -1,5 +1,5 @@
 // Ready-to-compose blocks. Data and persistence stay with the app.
-import { useState, type FormEvent, type ReactNode } from "react";
+import { Children, isValidElement, useState, type FormEvent, type ReactNode } from "react";
 import { HeroBand, FeatureCards, Leaderboard, Timeline } from "@/kit/showcase";
 import { SampleData } from "@/kit/sample";
 import { Button } from "@/components/ui/button";
@@ -36,6 +36,9 @@ export function PortalHome({ tracks, onRegister, children, schedule, ...intro }:
   schedule?: { time: string; title: string; description?: string }[];
   children?: ReactNode;
 }) {
+  // A portal can bring its own preview with the live tabs as its fallback.
+  // In that case leave the full width for it and offer Clear sample only once.
+  const customPreview = Children.toArray(children).some(child => isValidElement(child) && child.type === SampleData);
   const total = tracks.reduce((sum, track) => sum + track.count, 0);
   return (
     <PageBody>
@@ -49,7 +52,7 @@ export function PortalHome({ tracks, onRegister, children, schedule, ...intro }:
           onOpen={item => onRegister(item.title)}
         />
       </section>
-      <div className="grid items-start gap-6 md:grid-cols-2">
+      <div className="kit-grid items-start">
         <section className="space-y-5 py-4">
           <h2 className="text-xl font-semibold tracking-tight">How it works</h2>
           <Timeline items={schedule ?? [
@@ -58,14 +61,14 @@ export function PortalHome({ tracks, onRegister, children, schedule, ...intro }:
             { time: "03", title: "Judges review the entries" },
           ]} />
         </section>
-        <SampleData empty={total === 0}>
+        {!customPreview && <SampleData empty={total === 0}>
           <h3 className="font-semibold">Team standings</h3>
           <Leaderboard unit="points" entries={[
             { name: "River Club", score: 9, names: ["Ari Shaw", "Jun Lee", "Ira Rao"] },
             { name: "Night Shift", score: 8, names: ["Mel Ray", "Kai Reed"] },
             { name: "Open Book", score: 7, names: ["Liv Das", "Jo Bell"] },
           ]} />
-        </SampleData>
+        </SampleData>}
       </div>
       {children}
     </PageBody>
@@ -80,7 +83,7 @@ export function DashboardPanel({ title, description, actions, metrics, children 
   return (
     <>
       <AppHeader title={title} description={description} actions={actions} />
-      <PageBody>
+      <PageBody className="kit-dashboard">
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-5">
           {metrics.map(({ label, value }) => (
             <div key={label} className="min-w-0 wrap-anywhere">
@@ -89,7 +92,7 @@ export function DashboardPanel({ title, description, actions, metrics, children 
             </div>
           ))}
         </dl>
-        <div className="overflow-x-auto rounded-xl border bg-card p-4 sm:p-6">{children}</div>
+        <div className="kit-workspace overflow-x-auto rounded-xl border bg-card p-4 sm:p-6">{children}</div>
       </PageBody>
     </>
   );
@@ -125,7 +128,7 @@ export function FormFlow({ title, description, submit, onSave, children, result 
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <Button type="submit" disabled={saving}>{saving && <Spinner />}{saving ? "Saving..." : submit}</Button>
         </form>
-        <section aria-live="polite" className="p-4 sm:p-8">{result}</section>
+        <section aria-live="polite" className="kit-result p-4 sm:p-8">{result}</section>
       </PageBody>
     </>
   );

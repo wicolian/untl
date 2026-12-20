@@ -196,7 +196,7 @@ export function KanbanBoard({ columns }: { columns: readonly { title: string; ca
         <section key={title} className="min-w-0 rounded-xl bg-muted p-3 wrap-anywhere">
           <h3 className="flex items-center justify-between gap-2 p-2 pb-4 font-semibold">{title}<span className="kit-label">{cards.length}</span></h3>
           <div className="kit-arrive grid gap-3">
-            {cards.length ? cards.map((card, i) => <div className="rounded-lg border bg-card p-4" key={i}>{card}</div>)
+            {cards.length ? cards.map((card, i) => <div className="kit-ticket rounded-lg border bg-card p-4" key={i}>{card}</div>)
               : <p className="p-4 text-sm text-muted-foreground">No items in this stage.</p>}
           </div>
         </section>

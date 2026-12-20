@@ -24,11 +24,11 @@ export function SampleData({ empty, children, fallback = null }: {
   const cleared = useSyncExternalStore(subscribe, () => dismissed);
   if (!empty || cleared || datasetNames().length) return fallback;
   return (
-    <section aria-label="Sample data" className="kit-feature space-y-4 p-5 sm:p-6">
+    <section aria-label="Sample data" className="kit-sample kit-feature space-y-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <div>
           <h2 className="font-semibold">Sample data</h2>
-          <p className="text-sm text-muted-foreground">Preview only. Clear for this visit.</p>
+          <p className="text-sm text-muted-foreground">For this visit only.</p>
         </div>
         <Button type="button" variant="outline" onClick={clear}>Clear sample</Button>
       </div>
