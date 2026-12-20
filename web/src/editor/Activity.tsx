@@ -11,7 +11,7 @@ import "./activity.css";
 type Raw = Record<string, unknown>;
 export type Entry = {
   at: number;
-  kind: "open" | "action" | "version" | "access" | "end" | "start" | "error";
+  kind: "preview" | "open" | "action" | "version" | "access" | "end" | "start" | "error";
   who?: string;
   text: string;
   detail?: string;
@@ -37,6 +37,8 @@ export function readEntry(r: Raw): Entry | null {
     return { at, kind: "error", who, text: `${name ?? "An action"} failed`, detail: error, cost };
   if (kind === "open" || kind === "visit")
     return { at, kind: "open", who, text: "Opened the app", cost };
+  if (r.action === "view_as" && kind === "access")
+    return { at, kind: "preview", who, text: "checked visible rows" };
   if (kind === "access")
     return { at, kind: "access", who, text: String(r.text ?? r.summary ?? "Changed who can open it") };
   if (kind === "version")
@@ -103,7 +105,7 @@ export function ActivityFeed({ app, versions }: { app: AppRun; versions: Project
     server && server !== "missing" ? server.reduce((sum, e) => sum + (e.cost ?? 0), 0) : null;
   const people =
     server && server !== "missing"
-      ? new Set(server.map((e) => e.who).filter(Boolean)).size
+      ? new Set(server.filter((e) => e.kind !== "preview").map((e) => e.who).filter(Boolean)).size
       : null;
   return (
     <div className="act">
@@ -138,7 +140,7 @@ export function ActivityFeed({ app, versions }: { app: AppRun; versions: Project
             <span className="act-mark" aria-hidden="true" />
             <span className="act-when">{when(e.at)}</span>
             <span className="act-text">
-              {e.who && <strong>{e.who} </strong>}
+              {e.who && <strong>{e.who}{e.kind === "preview" ? " · " : " "}</strong>}
               {e.text}
               {e.detail && <small>{e.detail}</small>}
             </span>

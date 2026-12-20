@@ -93,6 +93,23 @@
   max-width: 100%;
   overflow-x: auto;
 }
+.plan-mobile-flow { display: none; }
+.plan-figure { container-type: inline-size; }
+@container (max-width: 539px) {
+  .plan-figure .plan-svg { display: none; }
+  .plan-mobile-flow {
+    display: grid;
+    gap: 12px;
+    padding: 4px;
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
+  }
+  .plan-mobile-flow span {
+    display: block;
+    margin-top: 3px;
+    color: var(--body);
+  }
+}
 .plan-svg {
   display: block;
   width: 100%;

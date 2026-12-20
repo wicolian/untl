@@ -32,6 +32,10 @@ function subscribe(f: () => void) {
   };
 }
 
+export function useWorkspaceId() {
+  return useSyncExternalStore(subscribe, () => place?.id);
+}
+
 export function useRole(): Role {
   return useSyncExternalStore(subscribe, () => current);
 }

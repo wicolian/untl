@@ -99,6 +99,17 @@ function PlanDiagram({ plan }: { plan: Plan }) {
   const titles = ["Reads from map", "Screens", "Actions", "Writes to"];
   return (
     <div className="plan-figure">
+      <div className="plan-mobile-flow">
+        {plan.screens.map((screen, index) => (
+          <div key={index}>
+            <strong>{screen.name || "Untitled screen"}</strong>
+            {screen.reads.length > 0 && <span>Reads {screen.reads.map((r) => r.object).join(", ")}</span>}
+            {plan.actions.filter((a) => (a.screen ?? 0) === index).map((action, i) => (
+              <span key={i}>{action.label || "Untitled action"} → {action.writes.join(", ") || "Choose a table"}</span>
+            ))}
+          </div>
+        ))}
+      </div>
       <svg
         className="plan-svg"
         viewBox={`0 0 ${VIEW_W} ${height}`}

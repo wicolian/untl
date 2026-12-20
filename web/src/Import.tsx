@@ -199,10 +199,10 @@ export default function ImportPage({
 
   const unboundObjects = useMemo(
     () =>
-      objects.filter(
+      [...objectByName.values()].filter(
         (o) => !bindings.some((b) => b.object === o.name),
       ),
-    [objects, bindings],
+    [objectByName, bindings],
   );
 
   function startReview(res: Proposal) {
