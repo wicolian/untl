@@ -533,6 +533,12 @@ button.ed-state:hover {
   justify-self: start;
   margin-top: 4px;
 }
+.ed-need-state {
+  grid-column: 2;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.4;
+}
 .ed-answer-head {
   display: flex;
   flex-wrap: wrap;

@@ -12,8 +12,9 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
+    response::Response,
     routing::{get, post},
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -57,6 +58,9 @@ pub fn routes() -> Router<Database> {
         .route("/api/sources/openapi/preview", post(preview_openapi))
         .route("/api/sources/mcp", post(connect_mcp))
         .route("/api/sources/mcp/preview", post(preview_mcp))
+        .route("/api/sources/mcp/status", get(mcp_status))
+        .route("/api/sources/mcp/oauth/start", post(mcp_oauth_start))
+        .route("/api/sources/mcp/oauth/callback", get(mcp_oauth_callback))
         .route("/api/sources/{kind}/remove", post(remove_source))
         .route("/api/sources/health", get(health))
         .route("/api/connected/mysql/tables", get(mysql_tables))
@@ -565,7 +569,8 @@ fn fields_of(doc: &Value, schema: &Value) -> Vec<Value> {
 }
 
 /// Find the list a response schema describes: an array of objects, or an
-/// object with exactly one array-of-objects property (a common list wrapper).
+/// object holding one array of objects (a common list wrapper), including
+/// nested wrappers such as `{"data": {"items": [...]}}`.
 fn array_of_objects<'a>(doc: &'a Value, schema: &'a Value) -> Option<(Option<String>, &'a Value)> {
     let schema = deref(doc, schema);
     let items_object = |items: &'a Value| {
@@ -575,17 +580,133 @@ fn array_of_objects<'a>(doc: &'a Value, schema: &'a Value) -> Option<(Option<Str
     if schema["type"] == "array" && schema.get("items").is_some_and(items_object) {
         return Some((None, &schema["items"]));
     }
-    if schema["type"] == "object"
-        && let Some(properties) = schema["properties"].as_object()
-        && properties.len() == 1
-    {
-        let (name, spec) = properties.iter().next()?;
+    if schema["type"] != "object" {
+        return None;
+    }
+    let properties = schema["properties"].as_object()?;
+    let mut arrays: Vec<(&String, &Value)> = Vec::new();
+    for (name, spec) in properties {
         let spec = deref(doc, spec);
         if spec["type"] == "array" && spec.get("items").is_some_and(items_object) {
-            return Some((Some(name.clone()), &spec["items"]));
+            arrays.push((name, &spec["items"]));
+        }
+    }
+    if arrays.len() == 1 {
+        let (name, items) = arrays[0];
+        return Some((Some(name.clone()), items));
+    }
+    if arrays.len() > 1 {
+        for preferred in ENVELOPE_KEYS {
+            if let Some((name, items)) = arrays.iter().find(|(n, _)| n.as_str() == preferred) {
+                return Some((Some((*name).clone()), items));
+            }
+        }
+        return None;
+    }
+    // A nested envelope: one object property that itself holds the list.
+    for (name, spec) in properties {
+        let spec = deref(doc, spec);
+        if spec["type"] == "object"
+            && let Some(inner) = spec["properties"].as_object()
+        {
+            for (child, child_spec) in inner {
+                let child_spec = deref(doc, child_spec);
+                if child_spec["type"] == "array" && child_spec.get("items").is_some_and(items_object) {
+                    return Some((Some(format!("{name}.{child}")), &child_spec["items"]));
+                }
+            }
         }
     }
     None
+}
+
+/// Property names that commonly wrap a list in an API answer, in the order
+/// Untl prefers them when an answer holds more than one array.
+const ENVELOPE_KEYS: [&str; 9] = ["data", "items", "results", "records", "rows", "values", "nodes", "list", "content"];
+
+/// Every array of objects in a JSON answer, at the top level or one level
+/// inside an envelope. The path is "" for a bare array, "data" for a wrapped
+/// one and "data.items" for a nested one.
+pub fn list_candidates(value: &Value) -> Vec<(String, Vec<Value>)> {
+    let mut out = Vec::new();
+    let objects = |a: &Vec<Value>| -> Vec<Value> { a.iter().filter(|v| v.is_object()).cloned().collect() };
+    match value {
+        Value::Array(a) => {
+            let objs = objects(a);
+            if !objs.is_empty() {
+                out.push((String::new(), objs));
+            }
+        }
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            for k in &keys {
+                if let Some(a) = map.get(*k).and_then(Value::as_array) {
+                    let objs = objects(a);
+                    if !objs.is_empty() {
+                        out.push(((*k).clone(), objs));
+                    }
+                }
+            }
+            for k in &keys {
+                if let Some(inner) = map.get(*k).and_then(Value::as_object) {
+                    let mut inner_keys: Vec<&String> = inner.keys().collect();
+                    inner_keys.sort();
+                    for ik in inner_keys {
+                        if let Some(a) = inner.get(ik).and_then(Value::as_array) {
+                            let objs = objects(a);
+                            if !objs.is_empty() {
+                                out.push((format!("{k}.{ik}"), objs));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The records at an explicit dotted path, if it holds an array of objects.
+fn follow_path(value: &Value, path: &str) -> Option<Vec<Value>> {
+    let mut current = value;
+    for part in path.split('.') {
+        current = current.get(part)?;
+    }
+    let a = current.as_array()?;
+    Some(a.iter().filter(|v| v.is_object()).cloned().collect())
+}
+
+/// The list Untl reads from an answer: an explicit path, the only list in the
+/// answer, or the list under a common envelope key. A plain object with no
+/// list at all is one record.
+fn pick_list(value: &Value, array_field: Option<&str>) -> Outcome<Vec<Value>> {
+    if let Some(path) = array_field.filter(|p| !p.is_empty()) {
+        return match follow_path(value, path) {
+            Some(items) if !items.is_empty() => Ok(items),
+            _ => Err(Error::bad_text(format!("The answer has no list of records at {path}. Pick another path."))),
+        };
+    }
+    let candidates = list_candidates(value);
+    if candidates.is_empty() {
+        return if value.is_object() {
+            Ok(vec![value.clone()])
+        } else {
+            Err(Error::bad("The answer held no records. Pick another endpoint or tool."))
+        };
+    }
+    if candidates.len() == 1 {
+        return Ok(candidates.into_iter().next().unwrap().1);
+    }
+    for preferred in ENVELOPE_KEYS {
+        if let Some((_, items)) = candidates.iter().find(|(p, _)| p == preferred) {
+            return Ok(items.clone());
+        }
+    }
+    Err(Error::bad(
+        "The answer holds more than one list of records. Pick which one to use.",
+    ))
 }
 
 /// GET endpoints that return an array of records and can be called with no
@@ -636,11 +757,15 @@ pub fn list_endpoints(doc: &Value) -> Outcome<Vec<Value>> {
             .as_object()
             .and_then(|c| c.iter().find(|(k, _)| k.starts_with("application/json")).map(|(_, v)| v))
             .and_then(|media| media.get("schema"));
-        let Some(schema) = schema else { continue };
-        let Some((array_field, items)) = array_of_objects(doc, schema) else {
-            continue;
+        // A document with no response schema (common in real APIs) still
+        // lists the endpoint: the live answer is inspected when it is fetched.
+        let (array_field, fields) = match schema {
+            Some(schema) => match array_of_objects(doc, schema) {
+                Some((array_field, items)) => (array_field, fields_of(doc, items)),
+                None => continue,
+            },
+            None => (None, Vec::new()),
         };
-        let fields = fields_of(doc, items);
         let summary: String = operation["summary"]
             .as_str()
             .or_else(|| operation["description"].as_str())
@@ -742,6 +867,8 @@ struct OpenApiPick {
     path: String,
     #[serde(default)]
     query: Option<Map<String, Value>>,
+    #[serde(default)]
+    array_path: Option<String>,
 }
 
 async fn preview_openapi(
@@ -796,16 +923,61 @@ async fn preview_openapi(
     }
     let token = body["token"].as_str();
     let value = get_json_at(&r, &r.url, token, "OpenAPI endpoint").await?;
-    let array_field = endpoint["arrayField"].as_str();
+    let origin = format!("{} {}", r.host, input.path);
+    let name = slug(input.path.split('/').rfind(|s| !s.is_empty()).unwrap_or("list"));
+    let explicit = input.array_path.as_deref().map(str::trim).filter(|p| !p.is_empty());
+    if let Some(path) = explicit
+        && (path.len() > 200 || path.chars().any(|c| c.is_control()))
+    {
+        return Err(Error::bad("Pick one of the lists in the answer."));
+    }
     let schema_fields: Vec<String> = endpoint["fields"]
         .as_array()
         .map(|a| a.iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect())
         .unwrap_or_default();
-    let (fields, rows) = rows_from(&value, array_field, &schema_fields)?;
+    // The schema's wrapper name is a hint only: if the live answer puts the
+    // list elsewhere, look for it under the common envelopes.
+    let declared = endpoint["arrayField"].as_str().filter(|p| follow_path(&value, p).is_some());
+    if explicit.is_none() {
+        let candidates = list_candidates(&value);
+        let preferred = ENVELOPE_KEYS.iter().find_map(|k| candidates.iter().find(|(p, _)| p.as_str() == *k));
+        if candidates.len() > 1 && preferred.is_none() {
+            let choices: Vec<Value> = candidates
+                .iter()
+                .map(|(path, items)| {
+                    let mut fields: Vec<String> = Vec::new();
+                    for item in items.iter().take(20) {
+                        if let Some(map) = item.as_object() {
+                            for key in map.keys() {
+                                if fields.len() >= MAX_FIELDS {
+                                    break;
+                                }
+                                if !fields.contains(key) && key.chars().count() <= 100 && !key.chars().any(char::is_control) {
+                                    fields.push(key.clone());
+                                }
+                            }
+                        }
+                    }
+                    json!({"path": path, "count": items.len(), "fields": fields})
+                })
+                .collect();
+            return Ok(Json(json!({
+                "choice": choices, "description": endpoint["summary"],
+                "origin": origin, "name": name,
+            })));
+        }
+    }
+    let array_field = explicit.or(declared);
+    // Schema fields are used only when they fit the live rows; a document
+    // with no schema (or one that does not match) takes fields from the data.
+    let (fields, rows) = match rows_from(&value, array_field, &schema_fields) {
+        Ok(pair) => pair,
+        Err(_) if explicit.is_none() && declared.is_some() => rows_from(&value, None, &schema_fields)?,
+        Err(e) => return Err(e),
+    };
     Ok(Json(json!({
         "fields": fields, "rows": rows, "description": endpoint["summary"],
-        "origin": format!("{} {}", r.host, input.path),
-        "name": slug(input.path.split('/').rfind(|s| !s.is_empty()).unwrap_or("list")),
+        "origin": origin, "name": name,
     })))
 }
 
@@ -1113,10 +1285,12 @@ async fn connect_mcp(
         })
         .take(MAX_TOOLS)
         .collect();
-    let meta = json!({"label": label, "url": url, "signature": signature});
+    let meta = json!({"label": label, "url": url, "signature": signature, "tools": tools, "resources": listed_resources});
     let body = json!({"url": url, "token": token});
+    let tools_out = tools.clone();
+    let resources_out = listed_resources.clone();
     db.transact(move |conn, now| connectors::save(conn, user, "mcp", &body, &meta, now)).await?;
-    Ok(Json(json!({"ok": true, "label": label, "tools": tools, "resources": listed_resources})))
+    Ok(Json(json!({"ok": true, "label": label, "tools": tools_out, "resources": resources_out})))
 }
 
 #[derive(Deserialize)]
@@ -1144,16 +1318,37 @@ async fn preview_mcp(
     Json(input): Json<McpPick>,
 ) -> Outcome<Json<Value>> {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
-    let body = db
+    let (mut body, meta) = db
         .transact(move |conn, _| {
-            connectors::load(conn, user, "mcp")?.ok_or_else(|| Error::bad("Connect the MCP server first."))
+            let body = connectors::load(conn, user, "mcp")?.ok_or_else(|| Error::bad("Connect the MCP server first."))?;
+            let meta = connectors::meta_of(conn, user, "mcp")?.unwrap_or(Value::Null);
+            Ok((body, meta))
         })
         .await?;
-    let url = body["url"].as_str().ok_or_else(|| Error::bad("Connect the MCP server again."))?;
-    let token = body["token"].as_str().map(str::to_string);
     connectors::ready()?;
     let _slot = connectors::permit(user).await.map_err(|e| Error::bad_text(e.message()))?;
-    let mut client = McpClient::open(url, token).await?;
+    let mut refreshed = false;
+    if body["oauth"].is_object()
+        && let Some(next) = mcp_refresh_token(&body, false).await?
+    {
+        body = next;
+        refreshed = true;
+    }
+    let mut client = match open_mcp_refreshing(&body, false).await {
+        Ok((client, next)) => {
+            if let Some(next) = next {
+                body = next;
+                refreshed = true;
+            }
+            client
+        }
+        Err(e) => return Err(e),
+    };
+    if refreshed {
+        let body_save = body.clone();
+        let meta_save = meta.clone();
+        db.transact(move |conn, now| connectors::save(conn, user, "mcp", &body_save, &meta_save, now)).await?;
+    }
     let tools = client.list("tools/list", "tools").await?;
     let info = tools
         .iter()
@@ -1240,6 +1435,486 @@ async fn remove_source(
     .await
 }
 
+// ---------------------------------------------------------------- MCP OAuth
+
+/// Where the browser returns after the authorization server signs the
+/// person in. Same base rule as the other OAuth flows.
+fn mcp_redirect_uri(h: &HeaderMap) -> String {
+    let base = std::env::var("UNTL_OAUTH_BASE_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let host = h.get("host").and_then(|v| v.to_str().ok()).unwrap_or("127.0.0.1:4317");
+            let scheme = if crate::api::secure(h) { "https" } else { "http" };
+            format!("{scheme}://{host}")
+        });
+    format!("{base}/api/sources/mcp/oauth/callback")
+}
+
+fn https_endpoint(raw: &str, what: &str) -> Outcome<reqwest::Url> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > 500 || raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(Error::bad_text(format!("The {what} gave an address Untl cannot use.")));
+    }
+    let url = reqwest::Url::parse(raw).map_err(|_| Error::bad_text(format!("The {what} gave an address Untl cannot use.")))?;
+    if url.scheme() != "https" || url.host_str().is_none_or(str::is_empty) || !url.username().is_empty() || url.password().is_some() {
+        return Err(Error::bad_text(format!("The {what} must use an https address.")));
+    }
+    Ok(url)
+}
+
+/// The `resource_metadata` URL a 401 answer points to, if any.
+fn resource_metadata_of(header: &str) -> Option<String> {
+    let lower = header.to_ascii_lowercase();
+    let at = lower.find("resource_metadata=")?;
+    let rest = header[at + "resource_metadata=".len()..].trim_start();
+    if let Some(stripped) = rest.strip_prefix('"') {
+        let end = stripped.find('"')?;
+        Some(stripped[..end].to_string())
+    } else {
+        let end = rest.find(|c: char| c == ',' || c.is_whitespace()).unwrap_or(rest.len());
+        Some(rest[..end].to_string())
+    }
+}
+
+/// One unauthenticated initialize, to learn whether the server wants OAuth
+/// and where its protected resource metadata lives.
+async fn mcp_probe(raw: &str) -> Outcome<(u16, Option<String>)> {
+    let r = remote(raw, "MCP server").await?;
+    let client = client_for(&r)?;
+    let response = client
+        .post(r.url.clone())
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": MCP_PROTOCOL, "capabilities": {},
+            "clientInfo": {"name": "Untl", "version": env!("CARGO_PKG_VERSION")}
+        }}))
+        .send()
+        .await
+        .map_err(|_| Error::bad("Could not reach the MCP server. Check the address and try again."))?;
+    let status = response.status().as_u16();
+    let metadata = response
+        .headers()
+        .get("www-authenticate")
+        .and_then(|v| v.to_str().ok())
+        .and_then(resource_metadata_of);
+    Ok((status, metadata))
+}
+
+async fn fetch_meta(url: &str, what: &str) -> Outcome<Value> {
+    let r = remote(url, what).await?;
+    get_json(&r, None, what).await
+}
+
+async fn post_form(r: &Remote, pairs: &[(&str, &str)], what: &str) -> Outcome<(u16, Value)> {
+    let client = client_for(r)?;
+    let response = client
+        .post(r.url.clone())
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("accept", "application/json")
+        .body(crate::oauth::form_body(pairs))
+        .send()
+        .await
+        .map_err(|_| Error::bad_text(format!("Could not reach the {what}.")))?;
+    let (status, _, bytes) = body_of(response).await?;
+    Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+}
+
+async fn post_json(r: &Remote, body: &Value, what: &str) -> Outcome<(u16, Value)> {
+    let client = client_for(r)?;
+    let response = client
+        .post(r.url.clone())
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .json(body)
+        .send()
+        .await
+        .map_err(|_| Error::bad_text(format!("Could not reach the {what}.")))?;
+    let (status, _, bytes) = body_of(response).await?;
+    Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+}
+
+struct McpAuth {
+    authorize: String,
+    token: String,
+    client_id: String,
+    client_secret: String,
+    resource: String,
+    scope: String,
+}
+
+/// MCP authorization discovery: protected resource metadata (from the 401
+/// answer or the well-known address), authorization server metadata, then
+/// dynamic client registration when the server offers it. Every address is
+/// fetched under the same egress rules as the MCP server itself.
+async fn discover_mcp_auth(url: &str, redirect: &str) -> Outcome<McpAuth> {
+    let mcp = source_url(url)?;
+    let (status, pointed) = mcp_probe(url).await?;
+    if (200..300).contains(&status) {
+        return Err(Error::bad("This MCP server does not ask for a sign-in. Use List tools."));
+    }
+    if !matches!(status, 401 | 403) {
+        return Err(Error::bad_text(format!("The MCP server refused the request (status {status}).")));
+    }
+    let mut resource_meta: Option<Value> = None;
+    let mut last_error: Option<Error> = None;
+    // Header metadata first, then the well-known addresses (path first, then root).
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(raw) = pointed
+        && let Ok(u) = https_endpoint(&raw, "MCP server")
+        && u.query().is_none()
+        && u.fragment().is_none()
+    {
+        candidates.push(u.to_string());
+    }
+    let mut well = mcp.clone();
+    let path = mcp.path().trim_end_matches('/').to_string();
+    if !path.is_empty() {
+        well.set_path(&format!("/.well-known/oauth-protected-resource{path}"));
+        candidates.push(well.to_string());
+    }
+    let mut root = mcp.clone();
+    root.set_path("/.well-known/oauth-protected-resource");
+    root.set_query(None);
+    root.set_fragment(None);
+    if !candidates.iter().any(|c| *c == root.to_string()) {
+        candidates.push(root.to_string());
+    }
+    for candidate in candidates {
+        match fetch_meta(&candidate, "MCP server").await {
+            Ok(v) if v.is_object() => {
+                resource_meta = Some(v);
+                break;
+            }
+            Ok(_) => {}
+            Err(e) => last_error = Some(e),
+        }
+    }
+    let Some(resource_meta) = resource_meta else {
+        return Err(last_error.unwrap_or_else(|| {
+            Error::bad("This MCP server did not say how to sign in. Paste a bearer token instead.")
+        }));
+    };
+    let resource = resource_meta["resource"].as_str().unwrap_or("");
+    if resource.trim_end_matches('/') != mcp.as_str().trim_end_matches('/') {
+        return Err(Error::bad("The MCP server's sign-in metadata is for a different address."));
+    }
+    let issuer = resource_meta["authorization_servers"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| Error::bad("This MCP server did not name an authorization server."))?;
+    let issuer_url = https_endpoint(&issuer, "MCP authorization server")?;
+    let issuer_trim = issuer.trim_end_matches('/').to_string();
+    let issuer_path = issuer_url.path().trim_end_matches('/').to_string();
+    let mut rfc = issuer_url.clone();
+    rfc.set_query(None);
+    rfc.set_fragment(None);
+    rfc.set_path(&format!("/.well-known/oauth-authorization-server{issuer_path}"));
+    let oidc = format!("{issuer_trim}/.well-known/openid-configuration");
+    let mut server_meta: Option<Value> = None;
+    for candidate in [rfc.to_string(), oidc] {
+        if let Ok(v) = fetch_meta(&candidate, "MCP authorization server").await
+            && v.is_object()
+        {
+            server_meta = Some(v);
+            break;
+        }
+    }
+    let Some(server_meta) = server_meta else {
+        return Err(Error::bad("Could not read the MCP authorization server's details."));
+    };
+    let meta_issuer = server_meta["issuer"].as_str().unwrap_or("").trim_end_matches('/');
+    if meta_issuer != issuer_trim {
+        return Err(Error::bad("The MCP authorization server's details do not match its address."));
+    }
+    let authorize = https_endpoint(server_meta["authorization_endpoint"].as_str().unwrap_or(""), "MCP authorization server")?;
+    let token = https_endpoint(server_meta["token_endpoint"].as_str().unwrap_or(""), "MCP authorization server")?;
+    let scope = resource_meta["scopes_supported"]
+        .as_array()
+        .or_else(|| server_meta["scopes_supported"].as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str())
+                .filter(|s| !s.is_empty() && s.len() <= 80 && s.chars().all(|c| c.is_ascii_graphic()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    let (client_id, client_secret): (String, String);
+    if let Some(register_raw) = server_meta["registration_endpoint"].as_str().filter(|s| !s.is_empty()) {
+        let register = https_endpoint(register_raw, "MCP authorization server")?;
+        if register.query().is_some() || register.fragment().is_some() {
+            return Err(Error::bad("The MCP authorization server gave an unusable registration address."));
+        }
+        let r = remote(register.as_str(), "MCP authorization server").await?;
+        let mut body = json!({
+            "client_name": "Untl", "client_uri": "https://untl.fyi",
+            "redirect_uris": [redirect], "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"], "token_endpoint_auth_method": "none"
+        });
+        if !scope.is_empty() {
+            body["scope"] = json!(scope);
+        }
+        let (status, reply) = post_json(&r, &body, "MCP authorization server").await?;
+        if !(200..300).contains(&status) {
+            return Err(Error::bad("The MCP authorization server refused to register Untl."));
+        }
+        if !matches!(reply["token_endpoint_auth_method"].as_str(), None | Some("none")) {
+            return Err(Error::bad("The MCP authorization server wants a client secret, which Untl cannot keep in a browser sign-in."));
+        }
+        client_id = reply["client_id"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 200 && s.bytes().all(|b| b.is_ascii_graphic()))
+            .ok_or_else(|| Error::bad("The MCP authorization server did not return a client id."))?
+            .to_string();
+        client_secret = reply["client_secret"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 400 && s.bytes().all(|b| b.is_ascii_graphic()))
+            .unwrap_or("")
+            .to_string();
+    } else if let Ok(id) = std::env::var("UNTL_MCP_OAUTH_CLIENT_ID")
+        && !id.trim().is_empty()
+    {
+        client_id = id.trim().to_string();
+        client_secret = String::new();
+    } else {
+        return Err(Error::bad(
+            "This MCP server does not offer app registration, so Untl cannot sign in to it yet. Paste a bearer token instead.",
+        ));
+    }
+    Ok(McpAuth {
+        authorize: authorize.to_string(),
+        token: token.to_string(),
+        client_id,
+        client_secret,
+        resource: mcp.as_str().to_string(),
+        scope,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OAuthIn {
+    url: String,
+}
+
+async fn mcp_oauth_start(State(db): State<Database>, h: HeaderMap, Json(input): Json<OAuthIn>) -> Outcome<Json<Value>> {
+    let session = crate::api::session_digest(&h).ok_or_else(Error::signed_out)?;
+    let headers = h.clone();
+    let user = db.transact(move |conn, _| owner(conn, &headers)).await?;
+    let url = source_url(&input.url)?.as_str().to_string();
+    connectors::ready()?;
+    let redirect = mcp_redirect_uri(&h);
+    let callback = reqwest::Url::parse(&redirect).map_err(|_| Error::bad("Use HTTPS to connect an MCP server."))?;
+    if callback.scheme() != "https" && !matches!(callback.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
+        return Err(Error::bad("Use HTTPS to connect an MCP server."));
+    }
+    let _slot = connectors::permit(user).await.map_err(|e| Error::bad_text(e.message()))?;
+    let auth = discover_mcp_auth(&url, &redirect).await?;
+    let state = crate::model::token();
+    let verifier = crate::oauth::pkce_verifier();
+    let mut target = https_endpoint(&auth.authorize, "MCP authorization server")?;
+    {
+        let mut q = target.query_pairs_mut();
+        q.append_pair("response_type", "code")
+            .append_pair("client_id", &auth.client_id)
+            .append_pair("redirect_uri", &redirect)
+            .append_pair("state", &state)
+            .append_pair("code_challenge", &crate::oauth::pkce_challenge(&verifier))
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("resource", &auth.resource);
+        if !auth.scope.is_empty() {
+            q.append_pair("scope", &auth.scope);
+        }
+    }
+    let sealed = connectors::seal(&json!({
+        "client_id": auth.client_id, "client_secret": auth.client_secret, "verifier": verifier,
+        "token_endpoint": auth.token, "resource": auth.resource, "url": url,
+    }).to_string())?;
+    let hash = crate::oauth::state_hash(&state);
+    let expires = crate::model::now() + crate::oauth::STATE_MS;
+    db.transact(move |conn, now| {
+        conn.execute(
+            "DELETE FROM oauth_states WHERE expires<=?1 OR (owner=?2 AND provider='mcp')",
+            rusqlite::params![now, user],
+        )?;
+        conn.execute(
+            "INSERT INTO oauth_states(state_hash,provider,owner,session,verifier,redirect_uri,expires) VALUES(?1,'mcp',?2,?3,?4,?5,?6)",
+            rusqlite::params![hash, user, session, sealed, redirect, expires],
+        )?;
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({"url": target.as_str()})))
+}
+
+async fn mcp_oauth_callback(State(db): State<Database>, h: HeaderMap, Query(q): Query<crate::oauth::CallbackQuery>) -> Response {
+    let result = mcp_oauth_finish(&db, &h, q).await.err().unwrap_or("connected");
+    crate::oauth::back("mcp", result)
+}
+
+async fn mcp_oauth_finish(db: &Database, h: &HeaderMap, q: crate::oauth::CallbackQuery) -> Result<(), &'static str> {
+    let session = crate::api::session_digest(h).ok_or("signin")?;
+    let headers = h.clone();
+    let workspace = db.transact(move |conn, _| owner(conn, &headers)).await.map_err(|_| "signin")?;
+    let state = q.state.ok_or("refused")?;
+    let row = crate::oauth::consume(db, crate::oauth::state_hash(&state), "mcp", session, workspace).await?;
+    if q.error.is_some() {
+        return Err("refused");
+    }
+    let code = q.code.filter(|c| !c.is_empty()).ok_or("refused")?;
+    let saved: Value = serde_json::from_str(&row.verifier).map_err(|_| "expired")?;
+    let token_endpoint = saved["token_endpoint"].as_str().ok_or("refused")?;
+    let r = remote(token_endpoint, "MCP authorization server").await.map_err(|_| "refused")?;
+    let client_id = saved["client_id"].as_str().unwrap_or("");
+    let secret = saved["client_secret"].as_str().unwrap_or("");
+    let resource = saved["resource"].as_str().unwrap_or("");
+    let verifier = saved["verifier"].as_str().unwrap_or("");
+    let url = saved["url"].as_str().ok_or("refused")?.to_string();
+    let mut pairs: Vec<(&str, &str)> = vec![
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("client_id", client_id),
+        ("redirect_uri", row.redirect_uri.as_str()),
+        ("code_verifier", verifier),
+        ("resource", resource),
+    ];
+    if !secret.is_empty() {
+        pairs.push(("client_secret", secret));
+    }
+    let (status, reply) = post_form(&r, &pairs, "MCP authorization server").await.map_err(|_| "refused")?;
+    if !(200..300).contains(&status) {
+        return Err("refused");
+    }
+    let access = reply["access_token"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= MAX_TOKEN)
+        .ok_or("refused")?
+        .to_string();
+    let refresh = reply["refresh_token"].as_str().unwrap_or("").to_string();
+    let expires_in = reply["expires_in"].as_i64().filter(|n| *n > 0).unwrap_or(3600);
+    connectors::ready().map_err(|_| "error")?;
+    let _slot = connectors::permit(row.owner).await.map_err(|_| "error")?;
+    let mut client = McpClient::open(&url, Some(access.clone())).await.map_err(|_| "refused")?;
+    let (infos, resources) = mcp_catalogue(&mut client).await.map_err(|_| "refused")?;
+    let label = client.r.host.clone();
+    let pub_url = client.r.pub_url.clone();
+    client.close().await;
+    let tools: Vec<Value> = infos
+        .iter()
+        .filter(|t| t.read && t.usable)
+        .map(|t| json!({"name": t.name, "description": t.description, "args": t.args}))
+        .collect();
+    let listed_resources: Vec<Value> = resources
+        .iter()
+        .filter_map(|r| {
+            Some(json!({
+                "uri": r["uri"].as_str()?,
+                "name": r["name"].as_str().unwrap_or(""),
+                "description": r["description"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(140).collect::<String>(),
+            }))
+        })
+        .take(MAX_TOOLS)
+        .collect();
+    if tools.is_empty() && listed_resources.is_empty() {
+        return Err("refused");
+    }
+    let meta = json!({
+        "label": label, "url": pub_url, "signature": mcp_signature(&infos),
+        "tools": tools, "resources": listed_resources, "auth": "oauth",
+    });
+    let now = crate::model::now();
+    let body = json!({"url": pub_url, "token": access, "oauth": {
+        "refresh": refresh, "client_id": client_id, "client_secret": secret,
+        "token_endpoint": token_endpoint, "resource": resource, "expires_at": now + expires_in * 1000,
+    }});
+    let owner_id = row.owner;
+    db.transact(move |conn, now| connectors::save(conn, owner_id, "mcp", &body, &meta, now))
+        .await
+        .map_err(|_| "error")?;
+    Ok(())
+}
+
+async fn mcp_status(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    let meta = db.transact(move |conn, _| connectors::meta_of(conn, user, "mcp")).await?;
+    Ok(Json(match meta {
+        Some(m) => json!({
+            "connected": true, "label": m["label"], "url": m["url"],
+            "tools": m["tools"].as_array().cloned().unwrap_or_default(),
+            "resources": m["resources"].as_array().cloned().unwrap_or_default(),
+        }),
+        None => json!({"connected": false}),
+    }))
+}
+
+/// Refresh an OAuth access token for an MCP connection when it is near
+/// expiry (or when `force` is set after a refusal). Returns the updated body
+/// when a refresh happened. The token endpoint is called under the same
+/// egress rules as every other address.
+async fn mcp_refresh_token(body: &Value, force: bool) -> Outcome<Option<Value>> {
+    let oauth = &body["oauth"];
+    let Some(refresh) = oauth["refresh"].as_str().filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let expires_at = oauth["expires_at"].as_i64().unwrap_or(0);
+    let now = crate::model::now();
+    if !force && expires_at > now + 60_000 {
+        return Ok(None);
+    }
+    let endpoint = oauth["token_endpoint"].as_str().ok_or_else(|| Error::bad("Connect the MCP server again."))?;
+    let r = remote(endpoint, "MCP authorization server").await?;
+    let client_id = oauth["client_id"].as_str().unwrap_or("");
+    let resource = oauth["resource"].as_str().unwrap_or("");
+    let secret = oauth["client_secret"].as_str().unwrap_or("");
+    let mut pairs: Vec<(&str, &str)> = vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh),
+        ("client_id", client_id),
+        ("resource", resource),
+    ];
+    if !secret.is_empty() {
+        pairs.push(("client_secret", secret));
+    }
+    let (status, reply) = post_form(&r, &pairs, "MCP authorization server").await?;
+    let access = reply["access_token"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= MAX_TOKEN && (200..300).contains(&status))
+        .ok_or_else(|| Error::bad("The MCP server sign-in expired. Sign in again."))?;
+    let mut updated = body.clone();
+    updated["token"] = json!(access);
+    if let Some(next_refresh) = reply["refresh_token"].as_str().filter(|s| !s.is_empty()) {
+        updated["oauth"]["refresh"] = json!(next_refresh);
+    }
+    let expires_in = reply["expires_in"].as_i64().filter(|n| *n > 0).unwrap_or(3600);
+    updated["oauth"]["expires_at"] = json!(now + expires_in * 1000);
+    Ok(Some(updated))
+}
+
+/// Open the MCP client, refreshing an expired OAuth token first and retrying
+/// once when the server refuses the stored token.
+async fn open_mcp_refreshing(body: &Value, force: bool) -> Outcome<(McpClient, Option<Value>)> {
+    let url = body["url"].as_str().ok_or_else(|| Error::bad("Connect the MCP server again."))?;
+    let token = body["token"].as_str().map(str::to_string);
+    match McpClient::open(url, token).await {
+        Ok(client) => Ok((client, None)),
+        Err(e) if body["oauth"].is_object() && (force || e.message().contains("refused the token")) => {
+            if let Some(next) = mcp_refresh_token(body, true).await? {
+                let url = next["url"].as_str().unwrap_or(url);
+                let client = McpClient::open(url, next["token"].as_str().map(str::to_string)).await?;
+                Ok((client, Some(next)))
+            } else {
+                Err(e)
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
 // ---------------------------------------------------------------- rows from JSON
 
 fn flatten(value: &Value) -> Value {
@@ -1261,36 +1936,12 @@ fn blank(v: &Value) -> bool {
     }
 }
 
-/// Turn a JSON answer into flat records: an array of objects, or an object
-/// with one array-of-objects property, or one object. Fields come from the
-/// schema when given, else from the first rows.
+/// Turn a JSON answer into flat records: an array of objects, an object
+/// holding one array of objects (a common list envelope, including nested
+/// ones), or one object. Fields come from the schema when given, else from
+/// the first rows.
 pub fn rows_from(value: &Value, array_field: Option<&str>, schema_fields: &[String]) -> Outcome<(Vec<String>, Vec<Value>)> {
-    let items: Vec<&Value> = match value {
-        Value::Array(a) => a.iter().filter(|v| v.is_object()).collect(),
-        Value::Object(map) => {
-            if let Some(field) = array_field {
-                map.get(field)
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter(|v| v.is_object()).collect())
-                    .unwrap_or_default()
-            } else {
-                let arrays: Vec<(&String, &Vec<Value>)> = map
-                    .iter()
-                    .filter_map(|(k, v)| v.as_array().map(|a| (k, a)))
-                    .filter(|(_, a)| !a.is_empty() && a.iter().all(Value::is_object))
-                    .collect();
-                if arrays.len() == 1 {
-                    arrays[0].1.iter().collect()
-                } else {
-                    vec![value]
-                }
-            }
-        }
-        _ => Vec::new(),
-    };
-    if items.is_empty() {
-        return Err(Error::bad("The answer held no records. Pick another endpoint or tool."));
-    }
+    let items = pick_list(value, array_field)?;
     let mut fields: Vec<String> = schema_fields.iter().take(MAX_FIELDS).cloned().collect();
     if fields.is_empty() {
         for item in items.iter().take(50) {
@@ -1762,6 +2413,20 @@ async fn health(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>
     let (jira_body, jira_meta) = take("jira", &mut saved);
     let (oa_body, oa_meta) = take("openapi", &mut saved);
     let (mcp_body, mcp_meta) = take("mcp", &mut saved);
+    let mcp_body = match mcp_body {
+        Some(b) if b["oauth"].is_object() => match mcp_refresh_token(&b, false).await {
+            Ok(Some(next)) => {
+                let meta_save = mcp_meta.clone().unwrap_or(Value::Null);
+                let next_save = next.clone();
+                let _ = db
+                    .transact(move |conn, now| connectors::save(conn, user, "mcp", &next_save, &meta_save, now))
+                    .await;
+                Some(next)
+            }
+            _ => Some(b),
+        },
+        other => other,
+    };
     connectors::ready()?;
     let _slot = connectors::permit(user).await.map_err(|e| Error::bad_text(e.message()))?;
     let checks = async {

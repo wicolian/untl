@@ -28,11 +28,19 @@ export function isLinked(edges: Edge[], l: Omit<NewLink, "label">): boolean {
   );
 }
 
-/** How many records in `from` find a record in `to` through these fields. */
+/** Lowercase, trim and collapse spaces, so names match across sources. */
+export const loose = (v: Cell | undefined) =>
+  text(v).trim().toLowerCase().replace(/\s+/g, " ");
+
+/** How many records in `from` find a record in `to` through these fields.
+ *  Exact values match first; names also match ignoring case and spacing. */
 export function matchLine(from: Dataset, ff: string, to: Dataset, tf: string) {
-  const targets = new Set(to.rows.map((r) => text(r[tf])));
+  const exact = new Set(to.rows.map((r) => text(r[tf])));
+  const byName = new Set(to.rows.map((r) => loose(r[tf])).filter(Boolean));
   const filled = from.rows.filter((r) => !blank(r[ff]));
-  const hit = filled.filter((r) => targets.has(text(r[ff]))).length;
+  const hit = filled.filter(
+    (r) => exact.has(text(r[ff])) || byName.has(loose(r[ff])),
+  ).length;
   return `${hit} of ${from.rows.length} match`;
 }
 
@@ -58,12 +66,16 @@ export function bestLink(
     const toField = linkTargets(to)[0];
     if (!toField) continue;
     const keys = new Set(to.rows.map((r) => text(r[toField])));
+    const looseKeys = new Set(to.rows.map((r) => loose(r[toField])).filter(Boolean));
     for (const field of from.fields) {
       if (field === from.key) continue;
       if (isLinked(edges, { fromId: from.id, fromField: field, toId: to.id, toField })) continue;
       const filled = from.rows.filter((r) => !blank(r[field]));
       if (filled.length === 0) continue;
-      const hit = filled.filter((r) => keys.has(text(r[field]))).length;
+      // Exact key matches win; name-like fields can also match ignoring case and spacing.
+      const exactHit = filled.filter((r) => keys.has(text(r[field]))).length;
+      const looseHit = filled.filter((r) => looseKeys.has(loose(r[field]))).length;
+      const hit = Math.max(exactHit, looseHit);
       if (hit / filled.length < 0.8) continue;
       if (!best || hit > best.hit) best = { fromField: field, toId: to.id, toField, hit };
     }

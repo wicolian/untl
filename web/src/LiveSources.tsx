@@ -248,10 +248,10 @@ const EXTRA: Record<ExtraLive, ExtraCopy> = {
     reads: "Untl reads up to 200 issues. It never creates or changes an issue.",
     name: "issues",
     connect: [field("token", "Personal API key", "lin_api_…", { secret: true })],
-    pull: [],
+    pull: [choose("team", "Team", [], "")],
     preview: (r) => ({
       strong: String(r.identifier ? `${r.identifier} ${r.title ?? ""}` : r.title || r.id || ""),
-      quiet: String(r.state ?? ""),
+      quiet: [r.state, r.priority].filter(Boolean).join(", "),
     }),
   },
   notion: {
@@ -352,11 +352,11 @@ const EXTRA: Record<ExtraLive, ExtraCopy> = {
   },
   posthog: {
     title: "Connect PostHog",
-    sub: "One record per event seen in the last 30 days, with event count and distinct people.",
+    sub: "A summary from the last 30 days, per event or per company or group, with counts and distinct people.",
     steps: [
       "In PostHog, open Account settings, Personal API keys.",
       "Create a key with Query Read permission for the project.",
-      "Paste the key (it starts with phx_), pick us or eu, and enter the project id.",
+      "Paste the key (it starts with phx_) and pick us or eu. Untl lists the projects the key can read.",
     ],
     reads: "Untl runs one fixed summary query. It never changes a project.",
     name: "events",
@@ -372,9 +372,24 @@ const EXTRA: Record<ExtraLive, ExtraCopy> = {
         "us",
       ),
     ],
-    pull: [field("project_id", "Project id", "12345")],
+    pull: [
+      choose("project_id", "Project", [], ""),
+      choose(
+        "breakdown",
+        "Summarize by",
+        [
+          ["event", "Events"],
+          ["group", "Companies or groups (group analytics)"],
+        ],
+        "event",
+      ),
+      field("group_index", "Group type index", "0", {
+        defaultValue: "0",
+        hint: "0 is usually companies. Check PostHog group analytics settings for the index.",
+      }),
+    ],
     preview: (r) => ({
-      strong: String(r.event ?? ""),
+      strong: String(r.company ?? r.event ?? ""),
       quiet: `${r.events ?? ""} events, ${r.people ?? ""} people`,
     }),
   },
@@ -543,6 +558,9 @@ export default function LiveConnect({
   const [values, setValues] = useState<Record<string, string>>({});
   const [pullValues, setPullValues] = useState<Record<string, string>>({});
   const [tables, setTables] = useState<string[] | null>(null);
+  const [teams, setTeams] = useState<{ id: string; name: string; key: string }[] | null>(null);
+  const [projects, setProjects] = useState<{ id: string; name: string }[] | null>(null);
+  const [projectError, setProjectError] = useState("");
   const [channels, setChannels] = useState<Channel[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState("");
@@ -576,6 +594,28 @@ export default function LiveConnect({
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, [connected, provider]);
 
+  useEffect(() => {
+    if (!connected || provider !== "linear") return;
+    api<{ teams: { id: string; name: string; key: string }[] }>("/api/connected/linear/teams")
+      .then((r) => setTeams(r.teams))
+      .catch((e) => {
+        setTeams([]);
+        setError(e instanceof Error ? e.message : String(e));
+      });
+  }, [connected, provider]);
+
+  useEffect(() => {
+    if (!connected || provider !== "posthog") return;
+    setProjects(null);
+    setProjectError("");
+    api<{ projects: { id: string; name: string }[] }>("/api/connected/posthog/projects")
+      .then((r) => setProjects(r.projects))
+      .catch((e) => {
+        setProjects([]);
+        setProjectError(e instanceof Error ? e.message : String(e));
+      });
+  }, [connected, provider]);
+
   // Defaults for the pull inputs (for example the object picker) once connected.
   useEffect(() => {
     if (!connected || !extra) return;
@@ -607,11 +647,12 @@ export default function LiveConnect({
     if (!extra) {
       const secret = token.trim();
       if (!secret) return;
-      setToken("");
       void work("test", async () => {
         const out = await api<{ label: string }>(`/api/connected/${provider}`, {
           token: secret,
         });
+        // Keep the key in the field when the test fails.
+        setToken("");
         setStatus({ status: "connected", label: out.label });
       });
       return;
@@ -625,9 +666,9 @@ export default function LiveConnect({
       }
       body[spec.name] = raw;
     }
-    setValues({});
     void work("test", async () => {
       const out = await api<{ label: string }>(`/api/connected/${provider}`, body);
+      setValues({});
       setStatus({ status: "connected", label: out.label });
     });
   };
@@ -654,9 +695,14 @@ export default function LiveConnect({
       for (const spec of extra.pull) {
         const raw = (pullValues[spec.name] ?? "").trim();
         if (!raw) {
+          // Linear reads every team unless one is picked.
+          if (provider === "linear" && spec.name === "team") continue;
+          // The group index only matters when summarizing by group.
+          if (provider === "posthog" && spec.name === "group_index" && pullValues.breakdown !== "group") continue;
           setError(`Fill in ${spec.label}.`);
           return;
         }
+        if (provider === "posthog" && spec.name === "group_index" && pullValues.breakdown !== "group") continue;
         body[spec.name] = raw;
       }
       const out = await api<Pulled>(`/api/connected/${provider}/pull`, body);
@@ -666,11 +712,39 @@ export default function LiveConnect({
   const pullReady = extra
     ? extra.pull.every((spec) => {
         if (provider === "mysql" && spec.name === "table") return !!pullValues.table;
+        if (provider === "linear" && spec.name === "team") return true;
+        if (provider === "posthog" && spec.name === "group_index" && pullValues.breakdown !== "group") return true;
         return (pullValues[spec.name] ?? "").trim() !== "";
       })
     : provider === "fireflies" || picked.length > 0;
 
   const pullField = (spec: FieldSpec) => {
+    if (provider === "posthog" && spec.name === "group_index" && pullValues.breakdown !== "group") {
+      return null;
+    }
+    if (provider === "posthog" && spec.name === "project_id" && projects && projects.length > 0) {
+      const id = `${uid}-pull-project_id`;
+      return (
+        <div className="cx-field" key={spec.name}>
+          <Label htmlFor={id}>Project</Label>
+          <Select
+            id={id}
+            className="cx-input"
+            value={pullValues.project_id ?? ""}
+            disabled={busy !== ""}
+            onValueChange={(v) => setPullValues((p) => ({ ...p, project_id: v }))}
+          >
+            <option value="">Pick a project</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} ({p.id})
+              </option>
+            ))}
+          </Select>
+          <p className="cx-hint">Projects this key can read.</p>
+        </div>
+      );
+    }
     const dynamic =
       provider === "mysql" && spec.name === "table"
         ? {
@@ -683,7 +757,32 @@ export default function LiveConnect({
                   ? "No tables found for this user."
                   : "One table or view from your database.",
           }
-        : spec;
+        : provider === "linear" && spec.name === "team"
+          ? {
+              ...spec,
+              options: [
+                { value: "", label: "All teams" },
+                ...(teams ?? []).map((t) => ({
+                  value: t.id,
+                  label: t.key ? `${t.name} (${t.key})` : t.name,
+                })),
+              ],
+              hint:
+                teams === null
+                  ? "Loading teams…"
+                  : "Issues from one team, or from every team you can read.",
+            }
+          : provider === "posthog" && spec.name === "project_id"
+            ? {
+                ...spec,
+                hint:
+                  projects === null
+                    ? "Loading projects…"
+                    : projectError
+                      ? `Could not list projects (${projectError}). Enter the project id.`
+                      : "No projects found for this key. Enter the project id.",
+              }
+            : spec;
     return (
       <SpecField
         key={spec.name}

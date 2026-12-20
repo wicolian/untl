@@ -4120,6 +4120,9 @@ export function Studio({
             value={pending}
             onChange={pick}
             onConnect={() => connect(prompt)}
+            onRelink={async () => {
+              await refresh();
+            }}
           />
           {alert}
           <div className="studio-footer">

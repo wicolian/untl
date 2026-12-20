@@ -13,6 +13,7 @@ import {
   Eye,
 } from "lucide-react";
 import type { ContextData, Selection } from "./v2types";
+import MapLink from "./MapLink";
 import "./studio.css";
 
 const PROVIDERS: Record<string, string> = {
@@ -32,13 +33,18 @@ export default function Scope({
   value,
   onChange,
   onConnect,
+  onRelink,
 }: {
   context: ContextData;
   value: Selection[];
   onChange: (v: Selection[]) => void;
   onConnect: () => void;
+  /** Reload the map after a link between two sources changes. */
+  onRelink?: () => Promise<void> | void;
 }) {
   const [open, setOpen] = useState<string | null>(value[0]?.id ?? null);
+  const [linking, setLinking] = useState(false);
+  const [linkNote, setLinkNote] = useState("");
 
   const byName = useMemo(() => {
     const m: Record<string, (typeof context.datasets)[number]> = {};
@@ -218,11 +224,17 @@ export default function Scope({
           );
         })}
       </ul>
-      {context.edges.length > 0 && (
+      {(context.edges.length > 0 || (context.datasets.length >= 2 && onRelink)) && (
         <div className="scope-links">
           <h4 className="scope-links-title">
             <Link2 size={14} /> Relationships
           </h4>
+          {context.edges.length === 0 && (
+            <p className="scope-hint">
+              No links yet. Link two sources so apps can join their records.
+            </p>
+          )}
+          {context.edges.length > 0 && (
           <ul className="scope-linklist">
             {context.edges.map((e) => {
               const both = picked[e.fromId] && picked[e.toId];
@@ -256,7 +268,40 @@ export default function Scope({
               );
             })}
           </ul>
+          )}
+          {context.datasets.length >= 2 && onRelink && (
+            <button
+              type="button"
+              className="scope-link-add"
+              onClick={() => {
+                setLinkNote("");
+                setLinking(true);
+              }}
+            >
+              <Plus size={13} /> Link two sources
+            </button>
+          )}
+          {linkNote && (
+            <p className="scope-hint" role="status">
+              {linkNote}
+            </p>
+          )}
         </div>
+      )}
+      {linking && context.datasets[0] && (
+        <MapLink
+          fromId={context.datasets[0].id}
+          onClose={() => setLinking(false)}
+          onChanged={async (made) => {
+            await onRelink?.();
+            if (made) {
+              setLinking(false);
+              setLinkNote("Link added. Both sources are linked on the map.");
+            } else {
+              setLinkNote("Link removed. Both sources stay.");
+            }
+          }}
+        />
       )}
       <p className="scope-privacy">
         <Users size={13} /> The model sees names, descriptions, selected field

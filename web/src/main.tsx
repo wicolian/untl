@@ -936,7 +936,7 @@ function Workspace({
             title="Import an app"
           >
             <Upload />
-            <span className="side-label">Import</span>
+            <span className="side-label">Import app</span>
           </button>
           <button
             className={page === "settings/data" ? "active" : ""}
