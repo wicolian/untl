@@ -383,7 +383,7 @@ function Workspace({
   // reload of the unaddressed editor, resolve the newest server draft before
   // Studio can restore an older local copy and replace the URL with its id.
   const [recoverDraft, setRecoverDraft] = useState(() =>
-    location.hash === "#create" && !tryPrompt &&
+    location.hash === "#create" && !tryPrompt && !history.state?.untlPlan &&
     (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload",
   );
   const [edits, setEdits] = useState(new Map<string, number>());

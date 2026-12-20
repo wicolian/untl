@@ -13,6 +13,7 @@ use axum::{
     extract::State,
     http::HeaderMap,
 };
+use chrono::{Datelike, Days, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -146,18 +147,15 @@ fn identifier(name: &str) -> bool {
         && !name.starts_with(|c: char| c.is_ascii_digit())
 }
 
-fn date(value: &str) -> bool {
-    let b = value.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
-        return false;
-    }
-    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
-    if !(digits(0..4) && digits(5..7) && digits(8..10)) {
-        return false;
-    }
-    let month: u32 = value[5..7].parse().unwrap_or(0);
-    let day: u32 = value[8..10].parse().unwrap_or(0);
-    (1..=12).contains(&month) && (1..=31).contains(&day)
+fn future_date(value: &str, today: NaiveDate) -> bool {
+    value.len() == 10 && value.parse::<NaiveDate>().is_ok_and(|date| date > today && date.to_string() == value)
+}
+
+fn suggested_end(prompt: &str, today: NaiveDate) -> NaiveDate {
+    let weekend = prompt.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("weekend"));
+    // End on Sunday. On a Sunday the next weekend ends seven days later.
+    let days = if weekend { 7 - u64::from(today.weekday().num_days_from_monday()) } else { 30 };
+    today + Days::new(days)
 }
 
 /// Refuse a plan that breaks the shape or names data the workspace does not
@@ -261,8 +259,8 @@ pub fn check(plan: &Plan, metadata: &Value) -> Result<(), String> {
         }
     }
     match plan.end.kind.as_str() {
-        "date" if !date(plan.end.value.trim()) => {
-            return Err("The end date must look like 2027-01-31.".into());
+        "date" if !future_date(&plan.end.value, Utc::now().date_naive()) => {
+            return Err("Choose an end date after today.".into());
         }
         "stage" if plan.end.value.trim().is_empty() || plan.end.value.chars().count() > 60 => {
             return Err("The end stage needs 1 to 60 characters.".into());
@@ -326,6 +324,9 @@ fn request(input: &PlanInput) -> String {
     if let Some(starter) = &input.starter {
         out.push_str(&format!("A starter that fits by keyword: {starter}.\n\n"));
     }
+    let today = Utc::now().date_naive();
+    let default = suggested_end(&input.prompt, today);
+    out.push_str(&format!("Today is {today} UTC. End dates must be later. If no date is given, use {default} for date-based plans.\n\n"));
     out.push_str(&format!("THE REQUEST\n{}", input.prompt));
     out
 }
@@ -360,7 +361,13 @@ pub async fn plan_at(input: &PlanInput, nexus: &Nexus) -> Outcome<(Plan, Value)>
             .await
             .map_err(Error::bad_text)?;
         calls.push(call_receipt(&reply));
-        let checked = from_text(&reply.text).and_then(|plan| {
+        let checked = from_text(&reply.text).and_then(|mut plan| {
+            // Correct model suggestions only. A person editing a date must
+            // see the validation error before approving a different deadline.
+            let today = Utc::now().date_naive();
+            if plan.end.kind == "date" && !future_date(&plan.end.value, today) {
+                plan.end.value = suggested_end(&input.prompt, today).to_string();
+            }
             check(&plan, &input.metadata)?;
             Ok(plan)
         });
@@ -539,6 +546,23 @@ mod tests {
             starter: Some("approval".into()),
             intent: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_stale_weekend_plan_gets_a_future_end_and_cannot_be_approved_with_a_past_date() {
+        let mut proposal = good();
+        proposal["end"] = json!({"kind": "date", "value": "2000-09-20"});
+        let (endpoint, _) = text_nexus(vec![proposal.to_string()]).await;
+        let nexus = Nexus::new(&endpoint, "key").unwrap();
+        let mut request = input();
+        request.prompt = "A volunteer shift signup board for a weekend food drive".into();
+        let today = chrono::Utc::now().date_naive();
+        let (mut plan, _) = plan_at(&request, &nexus).await.unwrap();
+        let end: chrono::NaiveDate = plan.end.value.parse().unwrap();
+        assert!(end > today && end <= today + chrono::Days::new(7));
+        assert_eq!(chrono::Datelike::weekday(&end), chrono::Weekday::Sun);
+        plan.end.value = today.to_string();
+        assert!(check(&plan, &request.metadata).is_err());
     }
 
     #[tokio::test]
