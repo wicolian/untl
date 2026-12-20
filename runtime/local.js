@@ -356,19 +356,14 @@ function memoryStore() {
       if (!session || session.app !== appId || session.expires <= now) return null;
       return session.data;
     },
-    setRowRule(app, text, now) {
+    setRowRule(app, text, now, locked) {
       const current = apps.get(app.id);
       if (!current || current.closedAt !== null || current.deadline <= now) return false;
       const next = { ...current };
       if (text) next.rowRule = text; else delete next.rowRule;
-      apps.set(app.id, next);
-      return true;
-    },
-    setLocked(app, text, now) {
-      const current = apps.get(app.id);
-      if (!current || current.closedAt !== null || current.deadline <= now) return false;
-      const next = { ...current };
-      if (text) next.lockedContacts = text; else delete next.lockedContacts;
+      if (locked !== undefined) {
+        if (locked) next.lockedContacts = locked; else delete next.lockedContacts;
+      }
       apps.set(app.id, next);
       return true;
     },

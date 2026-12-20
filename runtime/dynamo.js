@@ -1085,31 +1085,24 @@ function dynamo(TableName) {
       if (value.app !== appId || Number(value.expires) <= now) return null;
       try { return JSON.parse(value.data); } catch { return null; }
     },
-    async setRowRule(app, text, now) {
+    async setRowRule(app, text, now, locked) {
+      // A rule and its contact lock must become visible together.
       const values = { ':now': now };
-      if (text) values[':rule'] = text;
-      try {
-        await client.send(new UpdateItemCommand({
-          TableName, Key: key(app.id),
-          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
-          UpdateExpression: text ? 'SET rowRule = :rule' : 'REMOVE rowRule',
-          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
-          ExpressionAttributeValues: marshall(values),
-        }));
-        return true;
-      } catch (error) {
-        if (error.name === 'ConditionalCheckFailedException') return false;
-        throw error;
+      const set = [], remove = [];
+      for (const [field, value] of [['rowRule', text], ['lockedContacts', locked]]) {
+        if (value === undefined) continue;
+        if (value) {
+          values[':' + field] = value;
+          set.push(field + ' = :' + field);
+        } else remove.push(field);
       }
-    },
-    async setLocked(app, text, now) {
-      const values = { ':now': now };
-      if (text) values[':locked'] = text;
+      const update = [set.length && 'SET ' + set.join(', '), remove.length && 'REMOVE ' + remove.join(', ')]
+        .filter(Boolean).join(' ');
       try {
         await client.send(new UpdateItemCommand({
           TableName, Key: key(app.id),
           ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
-          UpdateExpression: text ? 'SET lockedContacts = :locked' : 'REMOVE lockedContacts',
+          UpdateExpression: update,
           ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
           ExpressionAttributeValues: marshall(values),
         }));

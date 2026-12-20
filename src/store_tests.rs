@@ -1114,6 +1114,12 @@ async fn a_publish_request_cannot_strip_the_projects_stored_rule() {
     let f = Fixture::new();
     let owner = signup(&f.app, "seller").await;
     ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    // A starter binds only an existing map object, never an arbitrary label.
+    ok(&f.app, &owner, "/api/datasets", json!({
+        "name": "Product usage", "provider": "csv", "description": "Events per account.",
+        "fields": ["id", "account_domain", "events"], "key": "id",
+        "rows": [{"id": "U-1", "account_domain": "northwind.example", "events": 42}]
+    })).await;
     let opened = ok(&f.app, &owner, "/api/templates/starter", json!({
         "id": "poc-dashboard", "object": {"name": "Product usage", "fields": [
             {"name": "account_domain", "type": "text"}, {"name": "events", "type": "number"}

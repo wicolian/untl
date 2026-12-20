@@ -920,22 +920,30 @@ pub async fn push_workspace(db: &Database, owner: i64) -> Outcome<()> {
             Ok((out, locked))
         })
         .await?;
-    let mut failures = 0;
-    for (rule, id) in targets {
-        let payload = json!({"op": "rows", "id": id, "rule": rule, "locked": locked});
-        for attempt in 0..3 {
-            match crate::cloud::owner_call(payload.clone()).await {
-                Ok(_) => break,
-                Err(e) if attempt < 2 && matches!(e.status_code(), 409 | 429 | 500..=599) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(100 << attempt)).await;
+    use futures_util::{StreamExt, stream};
+    let failures = stream::iter(targets)
+        .map(|(rule, id)| {
+            let payload = json!({"op": "rows", "id": id, "rule": rule, "locked": locked});
+            async move {
+                for wait in [0, 100, 250] {
+                    if wait > 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                    }
+                    // The cloud adapter also returns transport failures as
+                    // bad requests. Replaying this full replacement is safe.
+                    match crate::cloud::owner_call(payload.clone()).await {
+                        Ok(_) => return true,
+                        Err(e) if matches!(e.status_code(), 401 | 403 | 404 | 410) => break,
+                        Err(_) => {}
+                    }
                 }
-                Err(_) => {
-                    failures += 1;
-                    break;
-                }
+                false
             }
-        }
-    }
+        })
+        .buffer_unordered(4)
+        .filter(|sent| std::future::ready(!*sent))
+        .count()
+        .await;
     if failures > 0 {
         return Err(Error::bad_text(format!(
             "The rule is saved. Hosted apps still missing this update: {failures}. Save the rule again before sharing."

@@ -681,7 +681,6 @@ fn check_matches(tables: &Map<String, Value>) -> Outcome<()> {
     }
     Ok(())
 }
-}
 
 /// Open hosted apps of a workspace that have bindings: the ones a switch or a
 /// level change must reach.

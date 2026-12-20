@@ -909,11 +909,8 @@ async function shareViewer(app, event, now) {
       const text = event.rule ? JSON.stringify(event.rule) : '';
       check(text.length <= 60000, 413, 'The rule is too large.');
       check(event.locked === undefined || lockedList(event.locked), 400, 'Invalid contact lock.');
-      check(await store.setRowRule(app, text, clock()), 409, 'This app was updated already. Reload.');
-      if (event.locked !== undefined) {
-        const lockedText = event.locked.length ? JSON.stringify(event.locked) : '';
-        check(await store.setLocked(app, lockedText, clock()), 409, 'This app was updated already. Reload.');
-      }
+      const locked = event.locked === undefined ? undefined : event.locked.length ? JSON.stringify(event.locked) : '';
+      check(await store.setRowRule(app, text, clock(), locked), 409, 'This app was updated already. Reload.');
       return { ok: true };
     }
     if (event.op === 'guest-data') {
