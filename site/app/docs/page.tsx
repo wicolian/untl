@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
+import { ArrowRight } from "@/components/icons";
 import { pages } from "@/lib/docs";
 
-export const metadata: Metadata = { title: "Docs", description: "Run Untl, learn the concepts, and call the API." };
+export const metadata: Metadata = {
+  title: "Docs",
+  description: "Run Untl, learn the concepts and call the API.",
+};
 
 export default function DocsIndex() {
   return (
@@ -11,22 +15,34 @@ export default function DocsIndex() {
       <div className="prose">
         <h1>Untl docs</h1>
         <p>
-          Untl is the governed runtime for disposable software on company data. These pages show how the three layers
-          work, how the sales engineering POC loop runs, how to import an app built elsewhere, and how to call the
-          API. Every API detail here comes from the server code.
+          Start with a shared map of your business. Build an app on it and decide who can change each record.
         </p>
       </div>
-      <ul className="mt-8 grid max-w-[68ch] gap-3 sm:grid-cols-2">
-        {pages.map((p) => (
-          <li key={p.slug}>
-            <Link href={`/docs/${p.slug}/`} className="block h-full rounded-[14px] border border-line bg-panel p-4 transition-colors hover:border-line-strong">
-              <span className="t-mono text-quiet">{p.group}</span>
-              <span className="mt-1 block font-medium text-ink">{p.title}</span>
-              <span className="mt-1 block text-[14px] leading-6 text-body">{p.summary}</span>
+      <div className="doc-start">
+        {pages
+          .filter((p) => p.group === "Start")
+          .map((p) => (
+            <Link key={p.slug} href={"/docs/" + p.slug + "/"}>
+              <strong>
+                {p.title} <ArrowRight />
+              </strong>
+              {p.summary}
             </Link>
-          </li>
-        ))}
-      </ul>
+          ))}
+      </div>
+      {["Learn", "Build", "Operate"].map((group) => (
+        <section key={group} className="doc-list">
+          <h2 className="eyebrow">{group}</h2>
+          {pages
+            .filter((p) => p.group === group)
+            .map((p) => (
+              <Link key={p.slug} href={"/docs/" + p.slug + "/"}>
+                <strong>{p.title}</strong>
+                <span>{p.summary}</span>
+              </Link>
+            ))}
+        </section>
+      ))}
     </DocsShell>
   );
 }

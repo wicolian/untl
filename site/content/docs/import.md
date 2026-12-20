@@ -1,14 +1,14 @@
 # Import and the manifest
 
-Untl can run an app built somewhere else: a Claude artifact or single HTML page, a Lovable or v0 zip export (built Vite/React output, or source with a built `dist/`), or a public GitHub repository from Codex. Untl reads it, proposes bindings to the workspace's map objects, shows them for confirmation, and creates an app that runs in Untl's runtime with sign-in, rows and an end time like any other app.
+Untl can run an app built somewhere else: a single HTML page, a zip export (built Vite/React output, or source with a built `dist/`), or a public GitHub repository. Untl reads it, proposes bindings to the workspace's map objects, shows them for confirmation, and creates an app that runs in Untl's runtime with sign-in, rows and an end time like any other app.
 
 The contract between the app and Untl is the app manifest (`untl.json`).
 
 ## Flow
 
 1. **Read the app.** `POST /api/import` with one source:
-   - JSON `{"html": "<!doctype html>..."}` or a raw `text/html` body: a single HTML page or Claude artifact.
-   - A raw `application/zip` body: a Lovable or v0 export. Untl finds `dist/index.html`, `build/index.html`, `index.html` or the shallowest `index.html` in the archive, strips a single common top folder, and inlines local scripts and stylesheets into one page.
+   - JSON `{"html": "<!doctype html>..."}` or a raw `text/html` body: a single HTML page.
+   - A raw `application/zip` body: a built app export. Untl finds `dist/index.html`, `build/index.html`, `index.html` or the shallowest `index.html` in the archive, strips a single common top folder, and inlines local scripts and stylesheets into one page.
    - JSON `{"github": "https://github.com/owner/repo"}` or `https://github.com/owner/repo/tree/<branch>`: a public repository. Untl downloads the tarball from `codeload.github.com` only, never another host and never following a redirect.
    - JSON `{"manifest": {...}}`: a manifest to review, or with `"confirm": true` to create the app directly.
 
@@ -49,7 +49,7 @@ curl -sS -H 'content-type: text/html' --data-binary @app.html \
 curl -sS -H 'content-type: application/zip' --data-binary @export.zip \
   https://your-untl.example/api/import
 
-# Read a public GitHub repo (Codex output).
+# Read a public GitHub repo.
 curl -sS -H 'content-type: application/json' \
   -d '{"github":"https://github.com/owner/repo"}' \
   https://your-untl.example/api/import

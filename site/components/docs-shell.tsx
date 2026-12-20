@@ -68,6 +68,7 @@ export function DocsShell({
         </aside>
         <main className="docs-main">
           <DocsNavSheet>{nav}</DocsNavSheet>
+          <Toc headings={headings} />
           {children}
           {slug ? (
             <p className="docs-edit">
@@ -101,9 +102,6 @@ export function DocsShell({
             </div>
           ) : null}
         </main>
-        <aside className="docs-toc">
-          <Toc headings={headings} />
-        </aside>
       </div>
       <SiteFooter />
       <DocsView />
