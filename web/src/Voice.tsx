@@ -207,6 +207,7 @@ export function useVoice(
     try {
       media = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
+      if (cancelledRun.current >= mine || run.current !== mine) return;
       busy.current = false;
       setError(micError(err));
       setState("error");
@@ -214,7 +215,6 @@ export function useVoice(
     }
     if (cancelledRun.current >= mine || run.current !== mine) {
       for (const track of media.getTracks()) track.stop();
-      busy.current = false;
       return;
     }
     stream.current = media;
@@ -235,6 +235,7 @@ export function useVoice(
     }
     recorder.current = active;
     active.ondataavailable = (event) => {
+      if (cancelledRun.current >= mine || run.current !== mine) return;
       if (event.data && event.data.size > 0) chunks.current.push(event.data);
     };
     active.onerror = () => {

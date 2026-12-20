@@ -4,7 +4,8 @@
   inset: 0;
   z-index: 60;
   display: grid;
-  grid-template-rows: 52px minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, 1fr);
+  container: editor / inline-size;
   background: var(--panel);
   color: var(--ink);
 }
@@ -22,8 +23,9 @@
 
 /* Top bar: one row. Left: back, name, state. Middle: views. Right: More, primary. */
 .ed-top {
+  z-index: 10;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: 12px;
   padding: 0 10px;
@@ -96,7 +98,9 @@
   white-space: nowrap;
 }
 .ed-state.is-live {
-  color: var(--green);
+  color: var(--verified);
+  background: var(--verified-tint);
+  border-color: transparent;
 }
 .ed-state.is-live::before,
 .ed-state.is-busy::before {
@@ -117,9 +121,14 @@
     opacity: 0.3;
   }
 }
-.ed-tabs {
+.ed-tabs,
+.ed-views {
   display: inline-flex;
+  align-items: center;
   gap: 2px;
+}
+.ed-views {
+  border: 1px solid var(--line);
   padding: 3px;
   border-radius: 8px;
   background: var(--well);
@@ -134,6 +143,34 @@
   color: var(--body);
   font-size: 13px;
   font-weight: 500;
+}
+.ed-views > .ed-tab svg {
+  display: none;
+}
+.ed-tab.is-quiet {
+  color: var(--quiet);
+  font-weight: 460;
+}
+.ed-views + .ed-tab {
+  margin-left: 8px;
+}
+.ed-views + .ed-tab::before {
+  content: "";
+  height: 16px;
+  margin: 0 10px 0 -12px;
+  border-left: 1px solid var(--line);
+}
+.ed-tab.is-quiet[aria-selected="true"],
+.ed-tab.is-quiet:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.ed-views .ed-tab[aria-selected="true"] {
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.ed-chat-toggle[aria-expanded="true"] {
+  background: var(--well);
+  color: var(--ink);
 }
 .ed-tab:hover {
   color: var(--ink);
@@ -220,9 +257,6 @@
 .ed-menu-head:first-child {
   padding-top: 4px;
 }
-.ed-phone-only {
-  display: none !important;
-}
 
 /* Body: chat on the left, the app on the right. */
 .ed-body {
@@ -243,24 +277,6 @@
   min-height: 0;
   border-right: 1px solid var(--line);
   background: var(--panel);
-}
-.ed-chat > .ed-chat-toggle {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-  width: 28px;
-  height: 28px;
-}
-.ed-chat-open {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 4;
-  width: 28px;
-  height: 28px;
-  background: var(--panel);
-  border: 1px solid var(--line);
 }
 .ed-main {
   position: relative;
@@ -413,8 +429,10 @@ button.ed-state:hover {
 .ed-ask {
   align-self: flex-end;
   max-width: 88%;
-  padding: 8px 12px;
-  border-radius: 12px 12px 4px 12px;
+  margin: 0;
+  padding: 12px 16px;
+  line-height: 1.5;
+  border-radius: 18px 18px 6px 18px;
   background: var(--well);
   color: var(--ink);
   font-size: 14px;
@@ -432,9 +450,9 @@ button.ed-state:hover {
   align-items: flex-start;
   gap: 4px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 12px 16px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--well);
   text-align: left;
   transition: background-color 150ms cubic-bezier(.23, 1, .32, 1),
@@ -554,9 +572,10 @@ button.ed-state:hover {
   background: var(--well);
 }
 .ed-progress {
-  padding: 10px 12px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--well) 44%, var(--panel));
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 16px;
 }
 .ed-progress-head {
   display: flex;
@@ -870,27 +889,20 @@ button.ed-state:hover {
 .ed-stage.is-history {
   padding: 24px clamp(16px, 3vw, 40px) 40px;
 }
-.ed-stage.is-code {
-  padding: 12px;
+.ed-stage:is(.is-code, .is-split) {
+  container: stage / inline-size;
 }
-.ed-stage.is-code > .code-view {
+.ed-stage > .code-view.is-bare {
+  height: 100%;
+  min-height: 300px;
   margin: 0;
-}
-.code-view.is-bare {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
   padding: 0;
+  gap: 0;
+  border: none;
+  border-radius: 0;
 }
-.code-view.is-bare .code-head {
-  justify-content: flex-start;
-}
-/* Fill the window under the top bar and the code tools (about 190px). */
-@media (min-width: 901px) {
-  .code-view.is-bare .code-text,
-  .code-view.is-bare .code-preview .studio-frame iframe {
-    height: max(440px, calc(100dvh - 190px));
-  }
+.ed-stage > .pc {
+  padding: 8px 12px 12px;
 }
 .ed-empty,
 .ed-building {
@@ -1459,20 +1471,44 @@ button.ed-state:hover {
 .ed-panes {
   display: none;
 }
-/* Half a laptop (about 900 to 1280px): the app keeps the width. */
-@media (max-width: 1279px) {
+@container editor (max-width: 1200px) {
   .ed-tab.is-quiet {
     padding: 0 8px;
   }
   .ed-tab.is-quiet .ed-tab-name {
     display: none;
   }
-  /* Code gets the whole width; the Preview tab shows the result. */
-  .code-view.is-bare .code-split {
-    grid-template-columns: minmax(0, 1fr);
+}
+@container editor (max-width: 1010px) {
+  .ed-top {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
   }
-  .code-view.is-bare .code-preview {
+  .ed-title {
+    width: 100%;
+  }
+  .ed-state.is-live {
+    font-size: 0;
+    gap: 0;
+    padding: 10px;
+  }
+  .ed-views .ed-tab {
+    padding: 0 7px;
+  }
+}
+@container editor (max-width: 860px) {
+  .ed-views .ed-tab-name,
+  .ed-tab .ed-count {
     display: none;
+  }
+  .ed-views > .ed-tab svg {
+    display: block;
+  }
+  .ed-right {
+    gap: 2px;
+  }
+  .ed-primary {
+    padding-inline: 8px;
   }
 }
 @media (max-width: 1279px) {
@@ -1495,7 +1531,8 @@ button.ed-state:hover {
     gap: 6px;
     padding: 0 6px;
   }
-  .ed-mid {
+  .ed-mid,
+  .ed-chat-toggle {
     display: none;
   }
   .ed-title {
@@ -1512,6 +1549,7 @@ button.ed-state:hover {
   .ed-state.is-live {
     font-size: 0;
     gap: 0;
+    padding: 10px;
   }
   .ed-primary {
     padding: 7px 12px;
@@ -1534,7 +1572,35 @@ button.ed-state:hover {
     border-top: 1px solid var(--line);
     background: var(--panel);
   }
-  .ed-panes button {
+  .ed-panes:has(.ed-tabs) {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .ed-panes .ed-tabs {
+    justify-content: space-evenly;
+  }
+  @media (min-width: 375px) {
+    .ed-panes .ed-views .ed-tab-name {
+      display: block;
+    }
+    .ed-panes .ed-views .ed-tab svg {
+      display: none;
+    }
+    .ed-panes .ed-views .ed-tab {
+      padding: 0 8px;
+    }
+  }
+  .ed-panes .ed-tab {
+    height: 36px;
+    min-width: 36px;
+    justify-content: center;
+    padding: 0;
+  }
+  .ed-panes .ed-views + .ed-tab::before {
+    display: none;
+  }
+  .ed-panes > button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1547,11 +1613,15 @@ button.ed-state:hover {
     color: var(--ink);
     box-shadow: inset 0 2px 0 var(--ink);
   }
-  .ed-phone-only {
-    display: flex !important;
+  .ed-right .ed-primary {
+    max-width: 26vw;
+    overflow: hidden;
+    font-size: 12px;
+    white-space: normal;
+    line-height: 1.2;
   }
-  .ed-contract-toggle {
-    display: none;
+  .ed-right .ed-icon {
+    width: 30px;
   }
   .ed-stage-tools {
     top: 6px;

@@ -43,7 +43,7 @@ import { clipUnits } from "../text";
 import type { AppRun, Sketch } from "../v2types";
 import { Composer, Conversation, type Progress, type Turn } from "./Conversation";
 import { askId, plainReason, type Ask, type AskAnswer } from "./asks";
-import { EditorShell, type Device, type ViewTab } from "./EditorShell";
+import { EditorShell, isCodeTab, type Device, type ViewTab } from "./EditorShell";
 import { hasServer, takePublished } from "./files";
 import { HistoryView } from "./HistoryView";
 import { LiveRecords } from "./LiveRecords";
@@ -304,9 +304,10 @@ export function LiveEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, shownN, liveVersion?.n]);
 
+  const codeOpen = isCodeTab(tab);
   // Code tab: the project file, made from the running app the first time.
   useEffect(() => {
-    if (tab !== "code" || !canChange) return;
+    if (!codeOpen || !canChange) return;
     let live = true;
     ensureProject()
       .then(async (reply) => {
@@ -337,7 +338,7 @@ export function LiveEditor({
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, canChange, app.id, app.release]);
+  }, [codeOpen, canChange, app.id, app.release]);
 
   async function baseFile(): Promise<{ project: string; file: string; parts: AppFile }> {
     const reply = await ensureProject();
@@ -670,7 +671,7 @@ export function LiveEditor({
         : tables.reduce((n, t) => n + t.rows.length, 0);
   const tabs: { id: ViewTab; count?: number }[] = [
     ...(finished ? [{ id: "outcome" as const }] : [{ id: "preview" as const }]),
-    ...(canChange ? [{ id: "code" as const }] : []),
+    ...(canChange ? [{ id: "split" as const }, { id: "code" as const }] : []),
     ...(records !== null || finished ? [{ id: "records" as const, count: records ?? undefined }] : []),
     ...(!finished ? [{ id: "activity" as const }] : []),
     { id: "history" as const },
@@ -688,22 +689,7 @@ export function LiveEditor({
   const linkFacts = (serverApp ? " Its server action decides what is saved." : "") + verified;
 
   // Rare things. Open, Share, Extend and Close are on the page itself.
-  const viewLabels: Record<string, string> = {
-    preview: "Preview",
-    outcome: "Outcome",
-    records: "Records",
-    code: "Code",
-    activity: "Activity",
-    history: "History",
-  };
   const moreItems: MenuItem[] = [
-    ...tabs
-      .filter((t) => (finished ? t.id !== "outcome" : t.id !== "preview"))
-      .map((t): MenuItem => ({
-        label: viewLabels[t.id],
-        onSelect: () => setTab(t.id),
-        phoneOnly: true,
-      })),
     ...(canChange && nexusEnabled
       ? [
           { heading: "Translate" },
@@ -800,7 +786,7 @@ export function LiveEditor({
     </>
   );
 
-  const leaveCode = () => tab !== "code" || codeGuard.leave();
+  const leaveCode = () => !codeOpen || codeGuard.leave();
   const previewParsed = useMemo(() => {
     if (!previewFile) return null;
     try {
@@ -977,7 +963,7 @@ export function LiveEditor({
         onRelease={canChange ? (n) => void release(n) : undefined}
       />
     );
-  else if (tab === "code" && canChange)
+  else if (codeOpen && canChange)
     stage =
       codeFile === null ? (
         <div className="ed-empty">
@@ -985,6 +971,8 @@ export function LiveEditor({
         </div>
       ) : (
         <ProjectCode
+          split={tab === "split"}
+          onPreview={() => setTab("split")}
           projectId={project}
           refresh={versions.length}
           preview={(file) => appPreview(parseAppFile(file))}
@@ -992,10 +980,13 @@ export function LiveEditor({
           onDirty={codeGuard.onDirty}
           fallback={
             <CodeView
+              split={tab === "split"}
               mode="app"
               projectId={project}
               appId={app.id}
               appRelease={app.release}
+              pendingVersion={pendingN}
+              liveHref={url}
               initialFile={codeFile}
               preview={appPreview}
               onProject={(id) => setProject(id)}
@@ -1066,7 +1057,7 @@ export function LiveEditor({
       <EditorShell
         label="App editor"
         back={() => {
-          if (tab === "code" && !codeGuard.leave()) return;
+          if (codeOpen && !codeGuard.leave()) return;
           back?.();
         }}
         backLabel="All apps"
@@ -1099,10 +1090,11 @@ export function LiveEditor({
         }
         tone={finished ? "closed" : "live"}
         initialPane="app"
+        chatEnabled={canChange && nexusEnabled}
         tabs={tabs}
         tab={tab}
         onTab={(t) => {
-          if (tab === "code" && t !== "code" && !codeGuard.leave()) return;
+          if (codeOpen && !isCodeTab(t) && !codeGuard.leave()) return;
           setTab(t);
           if (t === "preview") setPreviewN(null);
         }}
@@ -1170,6 +1162,7 @@ export function LiveEditor({
               finished
                 ? undefined
                 : (id) => {
+                    if (!leaveCode()) return;
                     const n = Number(id);
                     setTab("preview");
                     bumpApp((x) => x + 1);
