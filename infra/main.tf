@@ -49,6 +49,7 @@ provider "aws" {
       iam              = endpoints.value
       lambda           = endpoints.value
       dynamodb         = endpoints.value
+      s3               = endpoints.value
       cloudwatchlogs   = endpoints.value
       cloudwatchevents = endpoints.value
       sts              = endpoints.value

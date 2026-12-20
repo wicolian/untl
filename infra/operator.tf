@@ -75,6 +75,7 @@ resource "aws_iam_role_policy" "studio" {
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:${local.operator}" },
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/github-app" },
       { Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:ConditionCheckItem"], Effect = "Allow", Resource = aws_dynamodb_table.studio.arn },
+      { Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Effect = "Allow", Resource = "${aws_s3_bucket.workspaces.arn}/ws/*" },
       { Action = ["dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"], Effect = "Allow", Resource = aws_dynamodb_table.retirements.arn },
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.studio.arn}:*" },
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = aws_lambda_function.runtime.arn },
@@ -167,6 +168,7 @@ resource "aws_lambda_function" "studio" {
   environment {
     variables = {
       UNTL_WORKSPACES       = aws_dynamodb_table.studio.name
+      UNTL_WORKSPACE_BUCKET = aws_s3_bucket.workspaces.id
       UNTL_RETIREMENTS      = aws_dynamodb_table.retirements.name
       UNTL_GUEST_ORIGIN     = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
       UNTL_NEXUS_ACCOUNTS   = "1"
@@ -181,7 +183,12 @@ resource "aws_lambda_function" "studio" {
       UNTL_SITE_FROM = var.site_from
     }
   }
-  depends_on = [aws_iam_role_policy.studio]
+  depends_on = [
+    aws_iam_role_policy.studio,
+    aws_s3_bucket_public_access_block.workspaces,
+    aws_s3_bucket_server_side_encryption_configuration.workspaces,
+    aws_s3_bucket_lifecycle_configuration.workspaces,
+  ]
 }
 resource "aws_apigatewayv2_integration" "studio" {
   api_id                 = aws_apigatewayv2_api.guest.id

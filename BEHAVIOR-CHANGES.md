@@ -2,6 +2,10 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: Larger hosted workspaces
+
+Studio and background builds now save workspaces up to 128 MB before compression. Snapshots that exceed nine 340 KB compressed chunks or 32 MB before compression use private S3 storage. Smaller snapshots keep the existing DynamoDB format. A save over 128 MB still returns 413 and leaves the last saved version intact. Demo access still expires after 24 hours. Self-hosted workspaces are unchanged.
+
 ## 2026-12-20: Studio build progress
 
 - Studio groups the builder's steps into expandable stages. A running build can show the latest passing preview before the final version is saved. Intermediate previews run inside the preview frame with in-memory tables. Changes made there do not carry over to the next build.
