@@ -24,7 +24,7 @@ A run has walls on every side. An app holds at most 2,000 rows and 3 MB in its o
 
 If the model provider is slow or down, Untl retries once, then moves to a backup model and says so in the receipt. A spend or budget refusal never falls back. A limit someone set on purpose stays set.
 
-<!-- docs/resilience.md, src/chain.rs, src/engine.rs -->
+<!-- docs/resilience.md, src/chain.rs, src/engine.rs, operator/billing.js (spend ceiling) -->
 
 ## A pass, not a master key
 
