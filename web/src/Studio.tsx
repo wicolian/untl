@@ -661,6 +661,9 @@ export function Studio({
   );
   const [plan, setPlan] = useState<Plan | null>(restoredPlan?.plan ?? null);
   const [planRequest, setPlanRequest] = useState(restoredPlan?.plan.purpose ?? "");
+  // What is typed in the plan composer. Separate from the sent request so the
+  // box clears as soon as a message goes out.
+  const [planInput, setPlanInput] = useState(restoredPlan?.plan.purpose ?? "");
   const [planRun, setPlanRun] = useState<{
     controller: AbortController;
     startedAt: number;
@@ -1694,7 +1697,12 @@ export function Studio({
   // Plan mode: one call turns the request into an editable plan. No code yet.
   async function requestPlan(text: string) {
     const clean = text.trim();
-    if (!clean || busy || planRun) return;
+    // A failed or refused send puts the text back in the composer.
+    const giveBack = () => setPlanInput((current) => (current.trim() ? current : clean));
+    if (!clean || busy || planRun) {
+      if (clean) giveBack();
+      return;
+    }
     const brandUrl = brandDomainFromPrompt(clean);
     if (brandUrl) {
       void startBrandImport({ url: brandUrl }, `Reading ${brandUrl}…`);
@@ -1702,6 +1710,7 @@ export function Studio({
     }
     if (!context.enabled) {
       fail("Plan mode needs Nexus Auto on this workspace. Switch to Build now or add a model key.");
+      giveBack();
       return;
     }
     setPlanError("");
@@ -1758,6 +1767,7 @@ export function Studio({
       setApprovedPlan(null);
     } catch (e) {
       if (controller.signal.aborted) return;
+      giveBack();
       const blocked = nexusLimit(e);
       if (blocked) setLimit(blocked.message);
       else
@@ -1820,6 +1830,10 @@ export function Studio({
         return;
       }
     }
+    // The composer clears as soon as the message is sent. A failed send puts
+    // the text back so nothing is lost.
+    const submitted = !request && !repair && draft && revision === text ? revision : null;
+    if (submitted !== null) edit("");
     const planForBuild = approved ?? (draft ? undefined : approvedPlan ?? undefined);
     // A new app whose request names data the map does not hold asks for it
     // in the chat first. A server without the check builds as before.
@@ -1984,7 +1998,7 @@ export function Studio({
           return;
         }
         if (!built.sketch) {
-          if (!request) edit("");
+          if (submitted !== null) edit((current) => (current.trim() ? current : submitted));
           return;
         }
         const sketch = built.sketch;
@@ -2149,6 +2163,7 @@ export function Studio({
         setDone({ label: verb, ms });
       }
     } catch (e) {
+      if (submitted !== null) edit((current) => (current.trim() ? current : submitted));
       const aborted =
         e instanceof DOMException
           ? e.name === "AbortError"
@@ -3790,7 +3805,6 @@ export function Studio({
               <PromptGallery
                 compact
                 onPick={(text) => {
-                  setPlanRequest(text);
                   void requestPlan(text);
                 }}
               />
@@ -3893,15 +3907,15 @@ export function Studio({
             />
             ) : (
               <Composer
-                value={planRequest}
+                value={planInput}
                 onChange={(value) => {
-                  setPlanRequest(value);
+                  setPlanInput(value);
                   setPlanError("");
                 }}
                 onSend={() => {
-                  const text = planRequest.trim();
+                  const text = planInput.trim();
                   if (!text) return;
-                  setPlanRequest("");
+                  setPlanInput("");
                   void requestPlan(text);
                 }}
                 onStop={() => planRun?.controller.abort()}
@@ -3916,9 +3930,9 @@ export function Studio({
                       onPlan={() => setMode("plan")}
                       onBuild={() => {
                         setMode("build");
-                        const text = planRequest.trim();
+                        const text = planInput.trim();
                         setPlan(null);
-                        setPlanRequest("");
+                        setPlanInput("");
                         setPlanError("");
                         if (text) write(text);
                         if (text) void build(false, { text });
@@ -3955,6 +3969,7 @@ export function Studio({
             onApprove={approvePlan}
             onBack={() => {
               write(planRequest);
+              setPlanInput(planRequest);
               setPlan(null);
               setPlanRequest("");
               setPlanError("");
