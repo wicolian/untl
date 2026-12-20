@@ -48,7 +48,9 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       redirect: "error",
     });
     const expires = Number(response.headers.get("x-untl-demo-expiry"));
-    if (expires > 0) demoExpiry = expires;
+    if (response.ok && ["/api/state", "/api/signup", "/api/login", "/api/demo", "/api/try", "/api/logout"].includes(path)) {
+      demoExpiry = expires > 0 ? expires : undefined;
+    }
   } catch {
     throw new ApiError("Connection lost. Check your network and try again.", 0);
   }

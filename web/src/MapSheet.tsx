@@ -70,9 +70,11 @@ export function MapRecords({ object, apps }: { object: MapObject; apps: Business
       : (object.usedBy ?? []).filter((u) => u.mode !== "none" && u.open);
   const [index, setIndex] = useState(0);
   const source = sources[index];
-  const path =
-    source &&
-    "/api/apps/" + encodeURIComponent(source.appId) + "/tables/" + encodeURIComponent(source.table);
+  // The live table route closes with the link. Only the owner outcome
+  // retains app-owned rows. Shared objects still require a live grant.
+  const archived = object.kind === "table" && app?.status === "closed";
+  const path = source && "/api/apps/" + encodeURIComponent(source.appId) +
+    (archived ? "/outcome" : "/tables/" + encodeURIComponent(source.table));
   const [rows, setRows] = useState<DataRow[] | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -89,7 +91,13 @@ export function MapRecords({ object, apps }: { object: MapObject; apps: Business
           if (!ds) throw new Error("This list is no longer available.");
           return ds.rows;
         })
-      : api<{ rows: DataRow[] }>(path!).then((r) => r.rows);
+      : archived
+        ? api<{ tables: { name: string; rows: DataRow[] }[] }>(path!).then((result) => {
+            const table = result.tables.find((t) => t.name === object.name);
+            if (!table) throw new Error("This table is not in the saved results.");
+            return table.rows;
+          })
+        : api<{ rows: DataRow[] }>(path!).then((r) => r.rows);
     load
       .then((result) => {
         if (alive) setRows(result);
@@ -100,7 +108,7 @@ export function MapRecords({ object, apps }: { object: MapObject; apps: Business
     return () => {
       alive = false;
     };
-  }, [object.id, list, path, attempt]);
+  }, [object.id, object.name, archived, list, path, attempt]);
 
   if (!list && !path)
     return (

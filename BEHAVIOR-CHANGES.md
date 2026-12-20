@@ -2,6 +2,12 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: Demo planning, saved results and Studio previews
+
+- In a hosted demo, planning returns the generation slot that approval needs. The shared daily limit still counts each call. Date-based plans and imports respect the demo expiry.
+- When a hosted app closes, the owner keeps its final app table rows in Results and can open them from the Business map. Closed guest links stay closed. Deploy the guest runtime before the operator so it can return the rows. Apps retired by an earlier operator are not backfilled.
+- A generic registration request no longer selects a partner summit starter. A plan with no starter stays blank. Studio previews follow the editor theme, and Gallery separates workspace examples from public templates.
+
 ## 2026-12-20: brand import from a website, PDF or pasted guidelines (branch feat/brand-import)
 
 **Before:** the workspace brand in Settings > Brand was typed in by hand (name, logo, accent, corners, font, appearance). The builder ignored the workspace brand: it chose its own theme and copy, and an imported brand could not reach generated apps.
