@@ -634,6 +634,13 @@ async fn a_named_http_action_calls_the_api_and_keeps_the_secret_off_every_respon
     assert_eq!(out["output"]["post"]["title"], json!("A post from the API"));
     assert_eq!(seen.lock().unwrap().last().unwrap().clone(), ("1".to_owned(), "SECRET-API-KEY".to_owned()));
     assert!(!out.to_string().contains("SECRET-API-KEY"), "{out}");
+    // A path parameter that looks like another host stays inside the connector's host.
+    let (code, out) = call(&f.app, &owner, &format!("/api/apps/{id}/fn/fetch_post"), json!({"input": {"id": "//elsewhere.test/x"}})).await;
+    assert_eq!(code, 200, "{out}");
+    let (got_id, got_key) = seen.lock().unwrap().last().unwrap().clone();
+    assert!(got_id.contains("elsewhere.test"), "{got_id}");
+    assert_eq!(got_key, "SECRET-API-KEY");
+    assert_eq!(out["output"]["post"]["id"], json!("//elsewhere.test/x"));
 
     // A link guest may call an action open to anyone.
     let (code, out) = call(&f.app, "", &format!("/api/share/{token}/fn/fetch_post"), json!({"input": {"id": "2"}})).await;

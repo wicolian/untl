@@ -776,7 +776,7 @@ impl Gate {
             let dist = &meta["dist"];
             let integrity = dist["integrity"]
                 .as_str()
-                .filter(|i| i.starts_with("sha512-"))
+                .and_then(|i| i.split_whitespace().find(|part| part.starts_with("sha512-")))
                 .ok_or_else(|| Refusal(format!("{pkg}@{ver} has no sha512 integrity in the registry metadata, so the gate refuses it.")))?
                 .to_string();
             let tarball = dist["tarball"]

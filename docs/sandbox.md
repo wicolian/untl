@@ -115,8 +115,7 @@ The frame that shows an app allows inline code and same-origin vendor scripts on
 | --- | --- | --- |
 | Template counter | 354,197 | 135,905 |
 | Six-file app (dialog, select, tabs, table, dropdown, checkbox, switch, tooltip, progress, sonner) | 501,570 | 193,628 |
-| 3D campus scene (`Scene3D`: lights, shadows, orbit and walk controls, procedural meshes) | 978,040 | 330,333 |
-| Smallest 3D scene (`Scene3D`, two meshes) | 966,827 | 325,465 |
+| 3D scene (`Scene3D`, two meshes; three.js as a separate vendor file) | 414,770 (app code only) | 147,199 |
 
 Untl launches a page up to 300 KB (`generator::MAX_PAGE_BYTES`; 160 KB before this sandbox), and the page, its action and its data share the 345 KB launch budget. A runtime page item holds the page plus its data snapshot, under 350 KB, so no DynamoDB item comes near 400 KB and page code stays in DynamoDB.
 

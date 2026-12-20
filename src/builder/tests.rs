@@ -183,6 +183,7 @@ async fn the_design_lint_reaches_the_model_and_the_review_never_claims_a_pass_it
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
         past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None, plan: None,
+        packages: Value::Null,
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let log: Arc<Mutex<Vec<Value>>> = Default::default();
@@ -478,6 +479,7 @@ async fn the_agent_cannot_edit_generated_actions_and_bad_action_names_are_escape
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
         past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None, intent: None,
+        packages: Value::Null,
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let events: Arc<Mutex<Vec<Value>>> = Default::default();
@@ -588,7 +590,7 @@ async fn a_package_added_in_one_project_stays_out_of_another_workspace() {
     let prepare_for = |cookie: String, prompt: &str, project: Option<String>| {
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
-        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![], plan: None };
+        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![], intent: None, plan: None };
         let db = f.db.clone();
         async move { db.transact(move |conn, _| prepare(conn, &headers, input)).await.unwrap() }
     };
