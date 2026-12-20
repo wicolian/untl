@@ -3,6 +3,7 @@
 use super::{
     files::{Files, Project},
     honest,
+    intent::Intent,
     nexus::{Call, Nexus, Reply},
     prompt::{self, Past},
     sandbox::{self, Sandbox},
@@ -41,6 +42,8 @@ pub struct Job {
     pub notes: String,
     /// A starter template seeded into a fresh project, when one fits.
     pub starter: Option<starters::Starter>,
+    /// What the intent step understood from the request, when it ran.
+    pub intent: Option<Intent>,
     /// The approved plan this build must follow, when one was approved.
     pub plan: Option<super::plan::Plan>,
 }
@@ -110,6 +113,8 @@ struct Run<'a> {
     refusals: usize,
     /// Names of the bound map objects; empty for apps with no attached data.
     bound: Vec<String>,
+    /// The design and UX self-review ran once, so it never loops.
+    reviewed: bool,
 }
 
 enum Ran {
@@ -143,6 +148,26 @@ pub async fn run(
         job.files.clone()
     };
     let mut steps = steps;
+    if let Some(intent) = &job.intent {
+        let mut detail = format!("For {} ({}).", intent.who, intent.audience.as_str());
+        if !intent.data.is_empty() {
+            detail.push_str(&format!(" Data: {}.", intent.data.join(", ")));
+        }
+        if !intent.end.is_empty() {
+            detail.push_str(&format!(" Ends: {}.", intent.end));
+        }
+        steps.add("intent", "ok", &format!("Understood: {}", clip(&intent.job, 80)), &detail);
+    }
+    let skills = super::skills::render(&super::skills::pick(&job.prompt, &job.metadata, job.intent.as_ref()));
+    let skill_ids = super::skills::shown(&skills);
+    if !skill_ids.is_empty() {
+        steps.add(
+            "skills",
+            "ok",
+            &format!("Loaded {} skills: {}", skill_ids.len(), skill_ids.join(", ")),
+            "",
+        );
+    }
     if let Some(starter) = &job.starter {
         steps.add("starter", "ok", &format!("Starting from the {} template", starter.title), "");
     }
@@ -156,6 +181,7 @@ pub async fn run(
             &job.files,
             &job.notes,
             job.starter.as_ref().map(|s| (s.title.as_str(), &s.files)),
+            job.intent.as_ref(),
             job.plan.as_ref())}),
     ];
     let mut run = Run {
@@ -169,6 +195,7 @@ pub async fn run(
         builds: 0,
         refusals: 0,
         bound,
+        reviewed: false,
     };
     let mut calls: Vec<Value> = Vec::new();
     let mut stop = String::new();
@@ -221,6 +248,9 @@ pub async fn run(
         let said = first_line(&reply.text);
         let (text, state) = if said.is_empty() { ("", "gone") } else { (said.as_str(), "ok") };
         run.steps.send(thinking, "think", state, text, "");
+        if let Some(summary) = super::nexus::reasoning_summary(&reply.reasoning, messages[0]["content"].as_str().unwrap_or_default()) {
+            run.steps.add("reason", "ok", &summary, "");
+        }
         messages.push(reply.message());
         if reply.calls.is_empty() {
             messages.push(json!({"role": "user", "content": if reply.finish == "length" {
@@ -534,11 +564,20 @@ impl Run<'_> {
         let (parts, file) = assemble(html, self.project.files.get("src/untl.json").map(String::as_str))
             .map_err(|why| format!("The project compiles, but src/untl.json is not right: {why}"))?;
         let problems = honest::problems(&self.project.files, &parts.steps, &self.bound);
+        // The design lint runs with every passing build (like a linter in the
+        // edit loop), so the model fixes AI-UI tells while it is still writing,
+        // not in an extra round after it calls finish.
+        let design = super::skills::review(&self.project.files);
         self.last = Some(Built { files: self.project.files.clone(), file, parts });
-        if problems.is_empty() {
-            Ok(format!("Build passed. The app is {} KB. Call finish if the request is done.", html.len() / 1000))
+        let lint = if design.is_empty() {
+            String::new()
         } else {
-            Ok(format!("Build passed, but fix these before finish:\n- {}", problems.join("\n- ")))
+            format!("\nDesign lint (fix in this pass, finish checks it again):\n- {}", design.join("\n- "))
+        };
+        if problems.is_empty() {
+            Ok(format!("Build passed. The app is {} KB. Call finish if the request is done.{lint}", html.len() / 1000))
+        } else {
+            Ok(format!("Build passed, but fix these before finish:\n- {}{lint}", problems.join("\n- ")))
         }
     }
 
@@ -630,6 +669,34 @@ impl Run<'_> {
                 if problems.len() == 1 { "1 thing".to_owned() } else { format!("{} things", problems.len()) }),
                 &clip(&problems.join(" "), 600));
             return Ran::Text(text);
+        }
+        // The self-review pass: check the written code against the design and
+        // UX skills, hold the agent once for the fixes, then let it finish. The
+        // second look runs again, so the step never says "passed" for code that
+        // still breaks the rules.
+        let issues = self
+            .last
+            .as_ref()
+            .map(|b| super::skills::review(&b.files))
+            .unwrap_or_default();
+        if !self.reviewed {
+            self.reviewed = true;
+            if !issues.is_empty() {
+                let text = format!(
+                    "Self-review found these design and UX issues. Fix them, build, and call finish again:\n- {}",
+                    issues.join("\n- ")
+                );
+                self.steps.send(id, "finish", "fail", &format!("Review found {} to fix",
+                    if issues.len() == 1 { "1 thing".to_owned() } else { format!("{} things", issues.len()) }),
+                    &clip(&issues.join(" "), 600));
+                return Ran::Text(text);
+            }
+        }
+        if !issues.is_empty() {
+            let left = if issues.len() == 1 { "1 design issue".to_owned() } else { format!("{} design issues", issues.len()) };
+            self.steps.add("review", "fail", &format!("Finished with {left} left"), &clip(&issues.join(" "), 600));
+        } else if super::skills::enabled() {
+            self.steps.add("review", "ok", "Design and UX review passed", "");
         }
         self.steps.send(id, "finish", "ok", "Ready to try", "");
         Ran::Finish(arguments)

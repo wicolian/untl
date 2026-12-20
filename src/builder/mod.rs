@@ -15,6 +15,7 @@ mod plan;
 mod project_files;
 mod prompt;
 mod sandbox;
+mod skills;
 mod starters;
 #[cfg(test)]
 mod tests;
@@ -62,6 +63,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/builds/{id}/cancel", post(cancel))
         .route("/api/builder/plan", post(plan::route))
         .merge(asks::routes())
+        .merge(intent::routes())
         .merge(project_files::routes())
 }
 
@@ -80,6 +82,9 @@ struct Start {
     /// What the person answered in the chat before this build (inline cards).
     #[serde(default)]
     asked: Vec<Value>,
+    /// The intent the intent step understood from the request, when it ran.
+    #[serde(default)]
+    intent: Option<Value>,
     /// The plan the person approved in Plan mode. The builder follows it.
     #[serde(default)]
     plan: Option<Value>,
@@ -107,6 +112,9 @@ pub struct Prepared {
     /// The starter template a fresh build begins from, when one fits.
     #[serde(default)]
     starter: Option<starters::Starter>,
+    /// The structured intent of this request, when the intent step ran.
+    #[serde(default)]
+    intent: Option<intent::Intent>,
     /// The approved plan this build must follow.
     #[serde(default)]
     plan: Option<plan::Plan>,
@@ -307,6 +315,13 @@ fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> 
     }
     notes.push_str(&asks::note(&input.asked));
     notes.push_str(&crate::store::builder_note(conn, user)?);
+    let intent = match input.intent.filter(|v| !v.is_null()) {
+        Some(value) => Some(
+            intent::validate(value)
+                .map_err(|why| Error::bad_text(format!("The intent has a problem: {why}")))?,
+        ),
+        None => None,
+    };
     // An approved plan is checked again here: it is the contract the builder follows.
     let approved = match input.plan.filter(|_| project.is_none()) {
         Some(value) => {
@@ -345,7 +360,7 @@ fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> 
         .filter(|s| **s != "github" && !(**s == "jira" && jira))
         .map(|s| (*s).to_owned())
         .collect();
-    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, plan: approved })
+    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, intent, plan: approved })
 }
 
 /// The schema plus up to 3 sample rows of each selected field, so the builder
@@ -512,6 +527,7 @@ async fn work_at(
         files: prepared.files,
         notes: prepared.notes,
         starter: prepared.starter.clone(),
+        intent: prepared.intent.clone(),
         plan: prepared.plan.clone(),
     };
     let kind = if fresh { "app" } else { "revision" };

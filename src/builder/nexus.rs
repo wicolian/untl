@@ -21,6 +21,9 @@ pub struct Call {
 #[derive(Debug, Default)]
 pub struct Reply {
     pub text: String,
+    /// Reasoning tokens the model returned, if any. Only a short safe summary
+    /// of it ever reaches the page.
+    pub reasoning: String,
     pub calls: Vec<Call>,
     /// `length` means the reply was cut off.
     pub finish: String,
@@ -292,6 +295,11 @@ impl Stream {
         if let Some(text) = choice["delta"]["content"].as_str() {
             self.reply.text.push_str(text);
         }
+        for key in ["reasoning_content", "reasoning"] {
+            if let Some(part) = choice["delta"][key].as_str() {
+                self.reply.reasoning.push_str(part);
+            }
+        }
         for delta in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
             let at = delta["index"].as_u64().unwrap_or(0) as usize;
             if at >= 32 {
@@ -322,10 +330,87 @@ impl Stream {
     }
 }
 
+/// A short summary of the model's reasoning for the chat's Thinking block.
+/// Takes one sentence, clips it, and refuses anything that looks like a
+/// secret or like text from the system prompt.
+pub fn reasoning_summary(reasoning: &str, system: &str) -> Option<String> {
+    let flat = reasoning.replace(['\n', '\r'], " ");
+    let sentences: Vec<&str> = flat
+        .split(". ")
+        .map(str::trim)
+        .filter(|s| s.chars().count() >= 16)
+        .collect();
+    let system = system.to_lowercase();
+    for sentence in sentences.iter().rev() {
+        if leaks(sentence, &system) {
+            continue;
+        }
+        let cleaned = sentence.trim_end_matches(['.', ',', ';', ':']);
+        if cleaned.chars().count() <= 140 {
+            return Some(cleaned.to_owned());
+        }
+        let clipped: String = cleaned.chars().take(140).collect();
+        let trimmed = clipped.rsplit_once(' ').map_or(clipped.as_str(), |(head, _)| head);
+        return Some(trimmed.trim_end_matches(['.', ',', ';', ':']).to_owned());
+    }
+    None
+}
+
+fn leaks(sentence: &str, system: &str) -> bool {
+    let lower = sentence.to_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let norm = |t: &str| -> String {
+        t.chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let system = norm(system);
+    if words.len() >= 5 {
+        for window in words.windows(5) {
+            if system.contains(&norm(&window.join(" "))) {
+                return true;
+            }
+        }
+    }
+    const SECRET: [&str; 9] = [
+        "sk-", "bearer ", "api_key", "api key", "password", "authorization:", "-----begin",
+        "secret key", "system prompt",
+    ];
+    SECRET.iter().any(|p| lower.contains(p))
+        || words.iter().any(|w| w.len() >= 32 && w.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
 /// The `path` value as soon as it is complete, before the rest has arrived.
 fn early_path(arguments: &str) -> Option<String> {
     let rest = arguments.split_once("\"path\"")?.1.trim_start().strip_prefix(':')?;
     let rest = rest.trim_start().strip_prefix('"')?;
     let (path, _) = rest.split_once('"')?;
     Some(path.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reasoning_summary_never_leaks_the_system_prompt_or_a_secret() {
+        let system = "You are the Untl builder. Hidden rule: always call finish with a plan.";
+        // A plain sentence is summarised and clipped.
+        let plain = reasoning_summary("The person wants a poll for lunch. I will make one card with choices.", system);
+        assert_eq!(plain.as_deref(), Some("I will make one card with choices"));
+        // Text copied from the system prompt is refused.
+        let leaked = reasoning_summary(
+            "First I read You are the Untl builder Hidden rule always call finish with a plan and now I build a poll for the team.",
+            system,
+        );
+        assert!(leaked.is_none_or(|s| !s.contains("Hidden rule")));
+        // A secret or token is refused.
+        assert!(reasoning_summary("Use the key sk-live-1234567890abcdef to call the API for the poll.", system).is_none());
+        assert!(reasoning_summary("Send Bearer abcdef123456 as the header for the request to the server.", system).is_none());
+        assert!(reasoning_summary("abcdefghijklmnopqrstuvwxyz0123456789ABCD is the token for the poll screen.", system).is_none());
+        assert!(reasoning_summary("", system).is_none());
+    }
 }

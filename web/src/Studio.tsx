@@ -996,6 +996,8 @@ export function Studio({
   const replays = useRef<Record<string, Replay>>({});
   // The answers the next build carries to the builder as notes.
   const asked = useRef<unknown[]>([]);
+  // The intent read from the request before a new app is built, with its text.
+  const intentRef = useRef<{ prompt: string; value: unknown } | null>(null);
   // A build waiting for a page change (new data in the context, a new model
   // config) before it can start again with fresh state.
   const [resume, setResume] = useState<{
@@ -1513,9 +1515,23 @@ export function Studio({
           }
         }
       }
+      // The intent step runs first, so the plan is written for the right
+      // person and audience. A plan is editable, so its question is not asked
+      // here; the build that follows reuses this intent.
+      if (intentRef.current?.prompt !== clean) {
+        const read = await optional<{ intent: unknown }>("/api/builder/intent", {
+          prompt: clean,
+          selection: chosen,
+        });
+        if (controller.signal.aborted) return;
+        intentRef.current =
+          read.state === "ok" && read.data.intent ? { prompt: clean, value: read.data.intent } : null;
+      }
+      const intent = intentRef.current?.prompt === clean ? intentRef.current.value : undefined;
       const reply = await api<{ plan: unknown }>("/api/builder/plan", {
         prompt: clean,
         selection: chosen,
+        ...(intent ? { intent } : {}),
       });
       if (controller.signal.aborted) return;
       setPlan(parsePlan(reply.plan));
@@ -1591,6 +1607,36 @@ export function Studio({
           pick(attach);
           asked.current = [{ kind: "data", via: "list", name: check.data.matched ?? "" }];
           setResume({ repair, request, datasetId: attach[0].id });
+          return;
+        }
+      }
+    }
+    // The intent step: one fast call reads the request into who, the job,
+    // audience, data and end condition. When something essential is missing
+    // the chat asks one short question in a card.
+    if (!draft && !repair && viaAgent && context.enabled && intentRef.current?.prompt !== text) {
+      work("Reading your request…");
+      const read = await optional<{
+        intent: unknown;
+        question?: string | null;
+      }>("/api/builder/intent", { prompt: text, selection });
+      work("");
+      if (read.state === "ok" && read.data.intent) {
+        intentRef.current = { prompt: text, value: read.data.intent };
+        if (read.data.question) {
+          const info = read.data.intent as { who?: string; job?: string };
+          pushAsk(
+            {
+              tool: "ask_intent",
+              request: text,
+              args: {
+                question: read.data.question,
+                ...(info.who ? { who: info.who } : {}),
+                ...(info.job ? { job: info.job } : {}),
+              },
+            },
+            { repair, request },
+          );
           return;
         }
       }
@@ -1916,8 +1962,11 @@ export function Studio({
       throw Error("Your app could not be saved. Check your connection and try again.");
     const notes = asked.current;
     asked.current = [];
+    const intent =
+      intentRef.current?.prompt === prompt ? intentRef.current.value : undefined;
+    intentRef.current = null;
     const built = await runAgentBuild(
-      { prompt, selection, project, fault, asked: notes, ...(plan ? { plan } : {}) },
+      { prompt, selection, project, fault, asked: notes, intent, ...(plan ? { plan } : {}) },
       controller.signal,
       onSteps,
     );
@@ -2553,6 +2602,11 @@ export function Studio({
         return again();
       case "retry":
         return result.again ? again() : closeIfIdle();
+      case "intent": {
+        if ("skip" in result) return again();
+        asked.current = [...asked.current, { kind: "intent", answer: result.answer }];
+        return again();
+      }
       case "access": {
         if ("cancel" in result) return;
         pendingAccess.current = result;

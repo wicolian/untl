@@ -597,6 +597,7 @@ mod tests {
             &super::super::files::Files::new(),
             "",
             None,
+            None,
             Some(&plan),
         );
         assert!(text.contains("APPROVED PLAN"));
