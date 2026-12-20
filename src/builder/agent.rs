@@ -457,13 +457,7 @@ pub async fn run(
     match run.last.take() {
         Some(built) => {
             let part = built.files != run.project.files;
-            let summary = if compact {
-                "Built a smaller React project. Check the core features before sharing, or ask for another change."
-            } else if part {
-                "The last change did not build, so this is the version just before it."
-            } else {
-                "The app builds. The builder stopped before its final check, so try it before you share it."
-            };
+            let summary = stopped_summary(compact, part, fresh);
             let arguments = json!({"summary": summary, "needs": []});
             calls.append(&mut run.extra_calls);
             Ok(done(Some(built), &arguments, calls, run.builds, run.packages.to_value()))
@@ -475,6 +469,19 @@ pub async fn run(
                 calls,
             })
         }
+    }
+}
+
+/// The result card line when the loop ends without the agent calling finish.
+fn stopped_summary(compact: bool, part: bool, fresh: bool) -> &'static str {
+    if compact {
+        "Built a smaller React project. Check the core features before sharing, or ask for another change."
+    } else if part && !fresh {
+        // Only a revision can fall back to the version before a failed change.
+        // A first build saved the passing version it started with.
+        "The last change did not build, so this is the version just before it."
+    } else {
+        "The app builds. The builder stopped before its final check, so try it before you share it."
     }
 }
 
@@ -1166,5 +1173,24 @@ fn retitle(html: &str, title: &str) -> String {
             format!("{}<title>{safe}{}", &html[..a], &html[b..])
         }
         _ => html.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stopped_summary;
+
+    #[test]
+    fn a_first_build_that_passed_is_not_called_a_failed_change() {
+        // A fresh build can pass, then fail on a later edit, and still save its
+        // first passing version. There is no earlier version to fall back to.
+        assert_eq!(
+            stopped_summary(false, true, true),
+            "The app builds. The builder stopped before its final check, so try it before you share it."
+        );
+        assert_eq!(
+            stopped_summary(false, true, false),
+            "The last change did not build, so this is the version just before it."
+        );
     }
 }
