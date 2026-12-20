@@ -932,6 +932,7 @@ impl ActionMeta {
             items: vec![tables::Function {
                 name: self.name.clone(),
                 code: self.code.clone(),
+                http: None,
                 owner_only: self.owner_only,
                 label: self.label.clone(),
                 writes: self.writes.clone(),

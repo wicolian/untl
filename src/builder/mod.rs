@@ -233,6 +233,9 @@ pub async fn rebuild(source: &str) -> Outcome<String> {
         .build(&source.files, &lock.sandbox_packages())
         .await
         .map_err(|_| Error::bad("The build sandbox is not available. Try again in a moment."))?;
+    if reply.ok && !reply.vendor.is_empty() {
+        crate::vendor::store_all(&reply.vendor).map_err(|_| gone())?;
+    }
     let html = reply.html.filter(|_| reply.ok).ok_or_else(gone)?;
     let settings = source.files.get("src/untl.json").map(String::as_str);
     agent::assemble(&html, settings).map(|(_, file)| file).map_err(|_| gone())

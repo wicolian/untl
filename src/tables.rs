@@ -76,10 +76,19 @@ impl Schema {
     }
 }
 
+/// A server-side call to a connected HTTP API, made through a named action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpAction {
+    pub endpoint: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Function {
     pub name: String,
     pub code: String,
+    /// When set, the action calls the connected HTTP API endpoint on the server
+    /// instead of running QuickJS code.
+    pub http: Option<HttpAction>,
     pub owner_only: bool,
     /// Named-action keys (see `actions.rs`): all optional, so a plain function
     /// keeps today's rule.
@@ -430,22 +439,50 @@ pub fn parse_functions(value: Option<&Value>) -> Outcome<Value> {
         let body = allowed_keys(
             &map[&name],
             &format!("functions.{name}"),
-            "code, ownerOnly, label, writes, who, confirm, reason",
+            "code, http, ownerOnly, label, writes, who, confirm, reason",
         )?;
-        let Some(code) = body.get("code").and_then(Value::as_str) else {
-            return Err(bad(format!("functions.{name}.code is required.")));
-        };
-        if code.trim().is_empty() {
-            return Err(bad(format!("functions.{name}.code cannot be empty.")));
-        }
-        if code.len() > MAX_CODE_BYTES {
-            return Err(bad(format!(
-                "functions.{name}.code is over {} KB.",
-                MAX_CODE_BYTES / 1000
-            )));
+        let has_code = body.contains_key("code");
+        let has_http = body.contains_key("http");
+        if has_code && has_http {
+            return Err(bad(format!("functions.{name} has both code and http; use one.")));
         }
         let mut spec = Map::new();
-        spec.insert("code".into(), json!(code));
+        if has_http {
+            let http = body.get("http").and_then(Value::as_object).ok_or_else(|| {
+                bad(format!("functions.{name}.http must be an object with endpoint."))
+            })?;
+            if http.keys().any(|k| k != "endpoint") {
+                return Err(bad(format!("functions.{name}.http takes endpoint only.")));
+            }
+            let endpoint = http.get("endpoint").and_then(Value::as_str).unwrap_or("");
+            if endpoint.is_empty()
+                || endpoint.len() > 24
+                || !endpoint.as_bytes()[0].is_ascii_lowercase()
+                || !endpoint.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                return Err(bad(format!(
+                    "functions.{name}.http.endpoint must be lowercase letters, digits or _."
+                )));
+            }
+            if body.get("label").and_then(Value::as_str).map(str::trim).unwrap_or("").is_empty() {
+                return Err(bad(format!("functions.{name}.label is required for an HTTP action.")));
+            }
+            spec.insert("http".into(), json!({"endpoint": endpoint}));
+        } else {
+            let Some(code) = body.get("code").and_then(Value::as_str) else {
+                return Err(bad(format!("functions.{name}.code is required.")));
+            };
+            if code.trim().is_empty() {
+                return Err(bad(format!("functions.{name}.code cannot be empty.")));
+            }
+            if code.len() > MAX_CODE_BYTES {
+                return Err(bad(format!(
+                    "functions.{name}.code is over {} KB.",
+                    MAX_CODE_BYTES / 1000
+                )));
+            }
+            spec.insert("code".into(), json!(code));
+        }
         match body.get("ownerOnly") {
             None => {}
             Some(Value::Bool(true)) => {
@@ -481,6 +518,7 @@ pub fn functions_from(value: &Value) -> Outcome<Functions> {
         };
         functions.items.push(Function {
             code: spec["code"].as_str().unwrap_or_default().to_owned(),
+            http: spec.get("http").and_then(|h| h.get("endpoint")).and_then(Value::as_str).map(|endpoint| HttpAction { endpoint: endpoint.to_owned() }),
             owner_only: spec["ownerOnly"].as_bool().unwrap_or(false),
             label: spec.get("label").and_then(Value::as_str).map(str::to_owned),
             writes: texts("writes"),
@@ -1306,7 +1344,10 @@ pub fn preflight(functions: &Functions) -> Outcome<()> {
     if std::env::args().nth(1).as_deref() == Some("--invoke") || crate::cloud::origin().is_some() {
         return Ok(());
     }
-    let codes: Vec<&str> = functions.items.iter().map(|f| f.code.as_str()).collect();
+    let codes: Vec<&str> = functions.items.iter().filter(|f| f.http.is_none()).map(|f| f.code.as_str()).collect();
+    if codes.is_empty() {
+        return Ok(());
+    }
     let (mut child, rx, _stdin) = spawn_node(&json!({"preflight": codes}))?;
     let reply = match rx.recv_timeout(FUNCTION_WAIT) {
         Ok(line) => line,
@@ -1393,6 +1434,11 @@ pub fn call_action(
     let Some(function) = functions.get(name) else {
         return Err(bad(format!("This app has no server function \"{name}\".")));
     };
+    if function.http.is_some() {
+        return Err(bad(format!(
+            "The action \"{name}\" calls an outside API and runs on the Untl server, not in the function sandbox."
+        )));
+    }
     crate::actions::check_caller(function, caller)?;
     let reason = crate::actions::check_extras(function, extras)?;
     check_input(input)?;
@@ -1477,6 +1523,7 @@ pub fn call_action(
 
 struct AppData {
     id: String,
+    owner: i64,
     schema: Schema,
     functions: Functions,
 }
@@ -1491,9 +1538,9 @@ fn load_app(snapshot: &str) -> Outcome<(Schema, Functions)> {
 fn app_data(conn: &Connection, key: &str, now: i64) -> Outcome<AppData> {
     let row = conn
         .query_row(
-            "SELECT id,snapshot FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
+            "SELECT id,snapshot,owner FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
             params![key, now],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
         )
         .optional()?
         .ok_or_else(Error::gone)?;
@@ -1503,6 +1550,7 @@ fn app_data(conn: &Connection, key: &str, now: i64) -> Outcome<AppData> {
     let (schema, functions) = load_app(&row.1)?;
     Ok(AppData {
         id: row.0,
+        owner: row.2,
         schema,
         functions,
     })
@@ -1581,22 +1629,55 @@ async fn guest_fn(
         crate::usage::by_key(&db, &token, crate::usage::Kind::Action, &name).await;
         return Ok(Json(reply));
     }
-    db.transact(move |conn, now| {
-        let data = app_data(conn, &token, now)?;
-        let viewer = crate::embed_token::session_viewer(conn, &data.id, &h, now)?;
-        let (caller, who) = match &viewer {
-            Some(crate::rows::Viewer::Embed { email, .. }) => (crate::actions::Caller::user(email), email.clone()),
-            _ => (crate::actions::Caller::guest(), crate::usage::LINK_VISITOR.to_owned()),
-        };
-        let scope = crate::rows::scope_as(conn, &data.id, viewer.unwrap_or(crate::rows::Viewer::Link))?;
-        let result = audited_call(conn, &scope, &data.schema, &data.functions, &name, &input, &caller, &extras, now);
-        if result.is_ok() {
-            crate::usage::record(conn, &data.id, &who, crate::usage::Kind::Action, &name, now)?;
+    #[allow(clippy::large_enum_variant)]
+    enum Ran {
+        Done(Value),
+        Http(HttpPlan, String),
+        Refused(Error),
+    }
+    let ran = db
+        .transact(move |conn, now| {
+            let data = app_data(conn, &token, now)?;
+            let viewer = crate::embed_token::session_viewer(conn, &data.id, &h, now)?;
+            let (caller, who) = match &viewer {
+                Some(crate::rows::Viewer::Embed { email, .. }) => (crate::actions::Caller::user(email), email.clone()),
+                _ => (crate::actions::Caller::guest(), crate::usage::LINK_VISITOR.to_owned()),
+            };
+            let scope = crate::rows::scope_as(conn, &data.id, viewer.unwrap_or(crate::rows::Viewer::Link))?;
+            if data.functions.get(&name).is_some_and(|f| f.http.is_some()) {
+                return Ok(match prepare_http(conn, &scope, &data.functions, &name, &input, &caller, &extras, data.owner, now) {
+                    Ok(plan) => Ran::Http(plan, who),
+                    Err(e) => Ran::Refused(e),
+                });
+            }
+            let result = audited_call(conn, &scope, &data.schema, &data.functions, &name, &input, &caller, &extras, now);
+            if result.is_ok() {
+                crate::usage::record(conn, &data.id, &who, crate::usage::Kind::Action, &name, now)?;
+            }
+            Ok(match result {
+                Ok(v) => Ran::Done(v),
+                Err(e) => Ran::Refused(e),
+            })
+        })
+        .await?;
+    match ran {
+        Ran::Done(output) => Ok(Json(json!({"output": output}))),
+        Ran::Refused(e) => Err(e),
+        Ran::Http(plan, who) => {
+            let result = perform_http(&plan).await;
+            let app = plan.app.clone();
+            let logged = result.clone();
+            db.transact(move |conn, now| {
+                finish_http(conn, &plan, &logged, now)?;
+                if logged.is_ok() {
+                    crate::usage::record(conn, &app, &who, crate::usage::Kind::Action, &plan.function.name, now)?;
+                }
+                Ok(())
+            })
+            .await?;
+            result.map(|output| Json(json!({"output": output}))).map_err(Error::bad_text)
         }
-        Ok(result)
-    })
-    .await?
-    .map(|output| Json(json!({"output": output})))
+    }
 }
 
 fn rate_calls(conn: &Connection, app: &str, now: i64) -> Outcome<()> {
@@ -1642,6 +1723,131 @@ fn audited_call(
     };
     crate::actions::append(conn, &entry, now)?;
     result.map(|run| run.0)
+}
+
+// ---------------------------------------------------------------- HTTP actions
+
+/// What an HTTP action needs after its checks pass: the endpoint, the resolved
+/// parameters and the decrypted connection (which stays on the server).
+pub struct HttpPlan {
+    app: String,
+    function: Function,
+    caller: crate::actions::Caller,
+    reason: Option<String>,
+    endpoint: String,
+    method: String,
+    args: Vec<Value>,
+    cfg: crate::connectors::HttpConfig,
+}
+
+fn audit_http(
+    conn: &Connection,
+    app: &str,
+    function: &Function,
+    caller: &crate::actions::Caller,
+    reason: Option<&str>,
+    result: &Result<Value, String>,
+    now: i64,
+) -> Outcome<()> {
+    let error = result.as_ref().err().map(|e| e.chars().take(300).collect::<String>());
+    let entry = crate::actions::Entry {
+        app,
+        action: &function.name,
+        function,
+        caller,
+        reason,
+        changes: &[],
+        error: error.as_deref(),
+    };
+    crate::actions::append(conn, &entry, now)?;
+    Ok(())
+}
+
+/// Check an HTTP action (caller, reason, confirm, input, rate, connection)
+/// inside the transaction. A refusal is audited here; the route returns the
+/// transaction as Ok so that the audit entry is kept.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_http(
+    conn: &Connection,
+    scope: &Scope,
+    functions: &Functions,
+    name: &str,
+    input: &Value,
+    caller: &crate::actions::Caller,
+    extras: &crate::actions::Extras,
+    owner: i64,
+    now: i64,
+) -> Outcome<HttpPlan> {
+    let app = scope.app.as_str();
+    let Some(function) = functions.get(name) else {
+        return Err(bad(format!("This app has no server function \"{name}\".")));
+    };
+    let Some(http) = function.http.clone() else {
+        return Err(bad(format!("The action \"{name}\" does not call an outside API.")));
+    };
+    rate_calls(conn, app, now)?;
+    let refused = |why: Error, conn: &Connection| -> Outcome<HttpPlan> {
+        let _ = audit_http(conn, app, function, caller, extras.reason.as_deref(), &Err(why.message().to_owned()), now);
+        Err(why)
+    };
+    if let Err(e) = crate::actions::check_caller(function, caller) {
+        return refused(e, conn);
+    }
+    let reason = match crate::actions::check_extras(function, extras) {
+        Ok(r) => r,
+        Err(e) => return refused(e, conn),
+    };
+    if let Err(e) = check_input(input) {
+        return refused(e, conn);
+    }
+    let conns = crate::connectors::Conns::load(conn, owner)?;
+    let Some(cfg) = conns.http else {
+        return refused(bad("Connect the HTTP API in Connections first."), conn);
+    };
+    let Some(endpoint) = cfg.endpoint(&http.endpoint).cloned() else {
+        return refused(
+            bad(format!("The HTTP API connection has no endpoint named \"{}\".", http.endpoint)),
+            conn,
+        );
+    };
+    let mut args = Vec::new();
+    for param in &endpoint.params {
+        let value = input.get(param).cloned().unwrap_or(Value::Null);
+        if value.is_object() || value.is_array() {
+            return refused(bad("Endpoint parameters must be plain values."), conn);
+        }
+        args.push(value);
+    }
+    Ok(HttpPlan {
+        app: app.to_owned(),
+        function: function.clone(),
+        caller: caller.clone(),
+        reason,
+        endpoint: endpoint.name.clone(),
+        method: endpoint.method.clone(),
+        args,
+        cfg,
+    })
+}
+
+/// Make the outside API call. No database lock is held while it runs.
+pub async fn perform_http(plan: &HttpPlan) -> Result<Value, String> {
+    if plan.method == "GET" {
+        let text = crate::connectors::http_read(&plan.cfg, &plan.endpoint, &plan.args)
+            .await
+            .map_err(|e| e.message())?;
+        Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({"text": text})))
+    } else {
+        let summary = crate::connectors::http_send(&plan.cfg, &plan.endpoint, &plan.args)
+            .await
+            .map_err(|e| e.message())?;
+        Ok(json!({"ok": true, "result": summary}))
+    }
+}
+
+/// Record the outcome of an HTTP action in the app's audit log.
+pub fn finish_http(conn: &Connection, plan: &HttpPlan, result: &Result<Value, String>, now: i64) -> Outcome<()> {
+    audit_http(conn, &plan.app, &plan.function, &plan.caller, plan.reason.as_deref(), result, now)
 }
 
 async fn owner_table(
@@ -1701,14 +1907,36 @@ async fn owner_fn(
         let reply = crate::cloud::owner_call(call).await?;
         return Ok(Json(reply));
     }
-    db.transact(move |conn, now| {
-        let row = owned_app(conn, &id, user, now)?.ok_or_else(Error::gone)?;
-        let (schema, functions) = load_app(&row.1)?;
-        let scope = crate::store::scope(conn, &row.0)?;
-        Ok(audited_call(conn, &scope, &schema, &functions, &name, &input, &caller, &extras, now))
-    })
-    .await?
-    .map(|output| Json(json!({"output": output})))
+    #[allow(clippy::large_enum_variant)]
+    enum Ran {
+        Done(Outcome<Value>),
+        Http(HttpPlan),
+        Refused(Error),
+    }
+    let ran = db
+        .transact(move |conn, now| {
+            let row = owned_app(conn, &id, user, now)?.ok_or_else(Error::gone)?;
+            let (schema, functions) = load_app(&row.1)?;
+            let scope = crate::store::scope(conn, &row.0)?;
+            if functions.get(&name).is_some_and(|f| f.http.is_some()) {
+                return Ok(match prepare_http(conn, &scope, &functions, &name, &input, &caller, &extras, user, now) {
+                    Ok(plan) => Ran::Http(plan),
+                    Err(e) => Ran::Refused(e),
+                });
+            }
+            Ok(Ran::Done(audited_call(conn, &scope, &schema, &functions, &name, &input, &caller, &extras, now)))
+        })
+        .await?;
+    match ran {
+        Ran::Done(result) => result.map(|output| Json(json!({"output": output}))),
+        Ran::Refused(e) => Err(e),
+        Ran::Http(plan) => {
+            let result = perform_http(&plan).await;
+            let logged = result.clone();
+            db.transact(move |conn, now| finish_http(conn, &plan, &logged, now)).await?;
+            result.map(|output| Json(json!({"output": output}))).map_err(Error::bad_text)
+        }
+    }
 }
 
 /// Run one function of a running app from server code (the hosted demo seed),
@@ -1751,6 +1979,33 @@ pub fn person_call(conn: &Connection, app: &str, email: &str, name: &str, body: 
     let caller = crate::actions::Caller::user(email);
     let output = audited_call(conn, &scope, &schema, &functions, name, &input, &caller, &extras, now)?;
     Ok(json!({"output": output}))
+}
+
+/// When `name` is an HTTP action, check it for this signed-in person and
+/// return the plan to run outside the transaction; None for a QuickJS action.
+pub fn person_http(
+    conn: &Connection,
+    app: &str,
+    email: &str,
+    name: &str,
+    body: &Value,
+    now: i64,
+) -> Outcome<Option<Result<HttpPlan, Error>>> {
+    let (input, extras) = crate::actions::action_body(body)?;
+    let (_, functions) = live_app(conn, app, now)?;
+    if !functions.get(name).is_some_and(|f| f.http.is_some()) {
+        return Ok(None);
+    }
+    let owner: i64 = conn
+        .query_row("SELECT owner FROM custom_apps WHERE id=?1", [app], |r| r.get(0))
+        .optional()?
+        .ok_or_else(Error::gone)?;
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    let caller = crate::actions::Caller::user(email);
+    Ok(Some(match prepare_http(conn, &scope, &functions, name, &input, &caller, &extras, owner, now) {
+        Ok(plan) => Ok(plan),
+        Err(e) => Err(e),
+    }))
 }
 
 /// Replace the rows a signed-in outside person brought from one source: the

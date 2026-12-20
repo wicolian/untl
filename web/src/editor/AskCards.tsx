@@ -7,6 +7,7 @@ import {
   Eye,
   KeyRound,
   LoaderCircle,
+  Plug,
   RotateCcw,
   Send,
   Users,
@@ -26,6 +27,8 @@ import {
   whoLine,
   type AccessAnswer,
   type AccessAskArgs,
+  type ApiAnswer,
+  type ApiAskArgs,
   type DataAnswer,
   type DataAskArgs,
   type DataSource,
@@ -352,6 +355,135 @@ function DataCard({ args, result, addResult }: Render<DataAskArgs, DataAnswer>) 
           </span>
         )}
       </div>
+    </Card>
+  );
+}
+
+/* ---------------------------------------------------------------- api */
+
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+function ApiCard({ args, result, addResult }: Render<ApiAskArgs, ApiAnswer>) {
+  const [url, setUrl] = useState(args.url ?? "");
+  const [secret, setSecret] = useState("");
+  const [header, setHeader] = useState("Authorization");
+  const [method, setMethod] = useState(args.method ?? "GET");
+  const [path, setPath] = useState(args.path ?? "/");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!result) first.current?.focus({ preventScroll: true });
+  }, [result]);
+  if (result) {
+    return (
+      <Card
+        icon={null}
+        title=""
+        done={"cancel" in result ? "No API connected. Your request is still here." : `Connected ${result.name}. The key stays on the server.`}
+      />
+    );
+  }
+  const cleanPath = path.trim() || "/";
+  const ready = /^https:\/\/[^\s/]+/i.test(url.trim()) && !!secret.trim() && cleanPath.startsWith("/");
+  async function submit() {
+    setBusy(true);
+    setError("");
+    try {
+      const reply = await api<{ label: string; endpoint: string; method: string; path: string; params: string[] }>(
+        "/api/connections/http/quick",
+        {
+          url: url.trim().replace(/\/+$/, ""),
+          secret: secret.trim(),
+          header: header.trim() || "Authorization",
+          method,
+          path: cleanPath,
+        },
+      );
+      addResult({
+        kind: "api",
+        via: "http",
+        name: reply.label,
+        endpoint: reply.endpoint,
+        method: reply.method,
+        path: reply.path,
+        params: reply.params ?? [],
+      });
+    } catch (e) {
+      setError(messageOf(e, "That did not work. Try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card icon={<Plug size={15} />} title={args.title}>
+      <p className="ask-why">{args.why}</p>
+      <form
+        className="ask-grid"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready && !busy) void submit();
+        }}
+      >
+        <label className="ask-wide">
+          <span className="ask-label">Base URL</span>
+          <Input
+            ref={first}
+            type="url"
+            spellCheck={false}
+            placeholder="https://api.example.com"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+          />
+        </label>
+        <label>
+          <span className="ask-label">Method</span>
+          <select className="ask-select" value={method} onChange={(e) => setMethod(e.target.value)}>
+            {METHODS.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span className="ask-label">Request path</span>
+          <Input
+            spellCheck={false}
+            placeholder="/posts/1"
+            value={path}
+            onChange={(e) => setPath(e.target.value)}
+          />
+        </label>
+        <label>
+          <span className="ask-label">Header name</span>
+          <Input spellCheck={false} placeholder="Authorization" value={header} onChange={(e) => setHeader(e.target.value)} />
+        </label>
+        <label>
+          <span className="ask-label">API key or secret</span>
+          <Input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+          />
+        </label>
+        <Problem text={error} />
+        <p className="ask-small ask-wide">
+          Use {"{name}"} in the path for values the app sends, such as /posts/{"{id}"}. The key is sealed on the server
+          and never reaches the page.
+        </p>
+        <div className="ask-actions ask-wide">
+          <Button type="submit" size="sm" disabled={!ready || busy}>
+            {busy ? <LoaderCircle size={13} className="spin" aria-hidden="true" /> : null}
+            Connect API
+          </Button>
+          <button type="button" className="u-link" onClick={() => addResult({ kind: "api", cancel: true })}>
+            Not now
+          </button>
+        </div>
+      </form>
     </Card>
   );
 }
@@ -787,6 +919,7 @@ const tool =
 
 export const askTools: Record<string, ToolCallMessagePartComponent> = {
   ask_data: tool(DataCard),
+  ask_api: tool(ApiCard),
   ask_key: tool(KeyCard),
   ask_access: tool(AccessCard),
   ask_publish: tool(PublishCard),

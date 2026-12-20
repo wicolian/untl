@@ -2,11 +2,12 @@
 // Each ask is an assistant-ui tool call with no result. The card in the chat
 // adds the result (human in the loop), and Studio carries the build on.
 
-export type AskTool = "ask_data" | "ask_key" | "ask_access" | "ask_publish" | "ask_retry";
+export type AskTool = "ask_data" | "ask_key" | "ask_access" | "ask_publish" | "ask_retry" | "ask_api";
 
 export type DataSource = { id: string; name: string; via: "oauth" | "database" | "csv" };
 export type DataList = { id: string; name: string; fields: string[]; rows: number };
 export type DataAskArgs = {
+  kind?: "data";
   subject: string;
   title: string;
   why: string;
@@ -22,6 +23,26 @@ export type DataAnswer =
       fields?: string[];
     }
   | { kind: "data"; via: "skip" };
+
+export type ApiAskArgs = {
+  kind?: "api";
+  title: string;
+  why: string;
+  url?: string;
+  path?: string;
+  method?: string;
+};
+export type ApiAnswer =
+  | {
+      kind: "api";
+      via: "http";
+      name: string;
+      endpoint: string;
+      method: string;
+      path: string;
+      params: string[];
+    }
+  | { kind: "api"; cancel: true };
 
 export type KeyProvider = { id: string; name: string; example?: string };
 export type KeyAskArgs = {
@@ -72,10 +93,11 @@ export type PublishAnswer = { kind: "publish"; confirmed: boolean };
 export type RetryAskArgs = { reason: string; request: string; repair?: boolean };
 export type RetryAnswer = { kind: "retry"; again: boolean };
 
-export type AskAnswer = DataAnswer | KeyAnswer | AccessAnswer | PublishAnswer | RetryAnswer;
+export type AskAnswer = DataAnswer | ApiAnswer | KeyAnswer | AccessAnswer | PublishAnswer | RetryAnswer;
 
 export type Ask =
   | { id: string; at: number; request?: string; tool: "ask_data"; args: DataAskArgs; result?: DataAnswer }
+  | { id: string; at: number; request?: string; tool: "ask_api"; args: ApiAskArgs; result?: ApiAnswer }
   | { id: string; at: number; request?: string; tool: "ask_key"; args: KeyAskArgs; result?: KeyAnswer }
   | { id: string; at: number; request?: string; tool: "ask_access"; args: AccessAskArgs; result?: AccessAnswer }
   | { id: string; at: number; request?: string; tool: "ask_publish"; args: PublishAskArgs; result?: PublishAnswer }

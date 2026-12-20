@@ -462,3 +462,89 @@ async fn an_approved_plan_is_checked_and_becomes_the_build_contract() {
     assert!(sent.contains("One decision per deal; the team decides once."));
     assert!(sent.contains("Closed Won"));
 }
+
+/// A package approved in one workspace's project is pinned there and linked in
+/// that project's builds only; another workspace's project never gets it.
+#[tokio::test]
+async fn a_package_added_in_one_project_stays_out_of_another_workspace() {
+    let (_fake, gate, cache) = crate::packages::tests::fake_gate_with("tiny-lib", "1.0.0").await;
+    crate::packages::set_test_gate(Some(gate));
+    let f = Fixture::new();
+    let ann = f.signup("ann").await;
+    let bob = f.signup("bob").await;
+    let seen_pkgs: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sp = seen_pkgs.clone();
+    let sb = sandbox::Sandbox::Fake(Arc::new(move |files, packages| {
+        sp.lock().unwrap().push(packages.clone());
+        Ok(sandbox::Reply {
+            ok: true,
+            html: Some(PAGE.replace("BODY", &files["src/App.tsx"].replace(['<', '>'], ""))),
+            ..Default::default()
+        })
+    }));
+    let prepare_for = |cookie: String, prompt: &str, project: Option<String>| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![], plan: None };
+        let db = f.db.clone();
+        async move { db.transact(move |conn, _| prepare(conn, &headers, input)).await.unwrap() }
+    };
+    let app_with_pkg = "import tiny from \"tiny-lib\";\nexport default function App() { return <p>{tiny.version}</p>; }";
+
+    // Ann asks for tiny-lib: the gate approves it, pins it, and the build gets it.
+    let prepared = prepare_for(ann.clone(), "Use tiny-lib for dates", None).await;
+    let ann_id = prepared.owner;
+    let (endpoint, _) = nexus(json!([
+        ["add_package", {"name": "tiny-lib", "reason": "dates"}],
+        ["write_file", {"path": "src/App.tsx", "content": app_with_pkg}],
+        ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Thing\",\"steps\":[]}"}],
+        ["build", {}],
+        ["finish", {"summary": "Built it.", "needs": []}]
+    ]))
+    .await;
+    let steps: Arc<Mutex<Vec<Value>>> = Default::default();
+    let step_sink = steps.clone();
+    let ending = work_at(prepared, Box::new(move |s| step_sink.lock().unwrap().push(s)), Default::default(), &endpoint, "key", &sb).await;
+    assert!(ending.ok, "{}", ending.message);
+    assert_eq!(ending.packages["packages"]["tiny-lib"]["version"], json!("1.0.0"));
+    let saved = store(&f.db, ann_id, None, "Use tiny-lib for dates", ending).await.unwrap();
+    let ann_project = saved["project"].as_str().unwrap().to_owned();
+    let ann_calls = seen_pkgs.lock().unwrap().clone();
+    let ann_pkg = ann_calls.last().unwrap();
+    assert_eq!(ann_pkg[0]["name"], json!("tiny-lib"));
+    assert_eq!(ann_pkg[0]["version"], json!("1.0.0"));
+    let step_text: String = steps.lock().unwrap().iter().filter_map(|s| s["text"].as_str()).collect::<Vec<_>>().join(" | ");
+    assert!(step_text.contains("tiny-lib@1.0.0 (checked: age, downloads, no install scripts, advisories clean, MIT)"), "{step_text}");
+    let source = f.call(&ann, &format!("/api/projects/{ann_project}/versions/1"), Value::Null).await.1["source"].clone();
+    assert_eq!(source["packages"]["packages"]["tiny-lib"]["version"], json!("1.0.0"));
+
+    // Bob's own project builds with no packages.
+    let prepared = prepare_for(bob.clone(), "Make a plain app", None).await;
+    let (endpoint, _) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": APP}],
+        ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Plain\",\"steps\":[]}"}],
+        ["build", {}],
+        ["finish", {"summary": "Built it.", "needs": []}]
+    ]))
+    .await;
+    let ending = work_at(prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &sb).await;
+    assert!(ending.ok, "{}", ending.message);
+    let bob_pkg = seen_pkgs.lock().unwrap().last().unwrap().clone();
+    assert!(bob_pkg.as_array().is_none_or(|a| a.is_empty()), "Bob's project got {bob_pkg}");
+    assert!(ending.packages.is_null());
+
+    // Ann's next turn on the same project still gets her pinned package.
+    let prepared = prepare_for(ann.clone(), "Change the title", Some(ann_project)).await;
+    let (endpoint, _) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": app_with_pkg}],
+        ["build", {}],
+        ["finish", {"summary": "Changed it.", "needs": []}]
+    ]))
+    .await;
+    let ending = work_at(prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &sb).await;
+    assert!(ending.ok, "{}", ending.message);
+    let ann_again = seen_pkgs.lock().unwrap().last().unwrap().clone();
+    assert_eq!(ann_again[0]["name"], json!("tiny-lib"));
+    crate::packages::set_test_gate(None);
+    let _ = std::fs::remove_dir_all(&cache);
+}

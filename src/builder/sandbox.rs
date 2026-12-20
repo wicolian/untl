@@ -36,6 +36,9 @@ pub struct Reply {
     pub html: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+    /// Content-addressed vendor files the build split out (vetted packages and heavy kit libs).
+    #[serde(default)]
+    pub vendor: Vec<crate::vendor::VendorFile>,
 }
 
 #[cfg(test)]

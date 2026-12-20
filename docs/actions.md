@@ -138,3 +138,16 @@ first. Records of an app's own tables are in that app's activity log only.
 Routes that write app rows: only the action routes above. Other writers are
 server code, not generated code: the demo seed (`store::seed_object`), live
 records and assignments (their own reducers, not tables), and connector hands.
+
+
+## HTTP actions (outside APIs)
+
+A function can call a connected HTTP API on the server instead of running QuickJS code. It has the same `label`, `writes`, `who`, `confirm` and `reason` keys and an `http` object instead of `code`:
+
+```json
+"functions": {
+  "fetch_post": { "label": "Fetch post", "who": "anyone", "writes": [], "reason": false, "http": { "endpoint": "call" } }
+}
+```
+
+The endpoint name comes from the HTTP connector saved in Connections (or from the API card in the build chat). The page passes the endpoint's parameters by name with `call("fetch_post", { id: 1 })`. The secret stays sealed on the server; egress resolves and pins the host, refuses private addresses and redirects to other hosts. See [connect.md](connect.md).

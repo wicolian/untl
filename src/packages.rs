@@ -108,7 +108,7 @@ impl GateConfig {
         if let Some(n) = env_num("UNTL_PACKAGE_MIN_DOWNLOADS") {
             config.min_weekly_downloads = n;
         }
-        if let Some(text) = std::env::var("UNTL_PACKAGE_DENY").ok() {
+        if let Ok(text) = std::env::var("UNTL_PACKAGE_DENY") {
             config.deny = text
                 .split(',')
                 .map(|s| s.trim().to_lowercase())
@@ -178,6 +178,7 @@ impl Lockfile {
 
 /// What the gate added. `summary` is the one line the build steps show:
 /// `dayjs@1.11.13 (checked: age, downloads, no install scripts, advisories clean, MIT)`.
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct Added {
     pub name: String,
@@ -348,11 +349,11 @@ pub struct LocalCache {
 
 impl LocalCache {
     pub fn configured() -> Self {
-        Self {
-            root: std::env::var_os("UNTL_PACKAGE_CACHE")
+        Self::new(
+            std::env::var_os("UNTL_PACKAGE_CACHE")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(".untl/packages")),
-        }
+        )
     }
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
@@ -372,6 +373,7 @@ impl PackageCache for LocalCache {
             return Ok(target);
         }
         let tarballs = self.root.join("tarballs");
+        let _ = self.tarball_path(key);
         std::fs::create_dir_all(&tarballs).map_err(|_| "The package cache folder could not be made.".to_string())?;
         std::fs::create_dir_all(self.root.join("packages")).map_err(|_| "The package cache folder could not be made.".to_string())?;
         // Write the tarball first (atomic rename), then the extracted folder.
@@ -432,6 +434,7 @@ pub struct HostedS3Cache {
     pub prefix: String,
 }
 
+#[allow(dead_code)]
 impl HostedS3Cache {
     pub fn configured() -> Option<Self> {
         let bucket = std::env::var("UNTL_PACKAGE_BUCKET").ok().filter(|b| !b.trim().is_empty())?;
@@ -690,6 +693,7 @@ impl Gate {
         // range asked of it. Re-resolve when a later range disagrees.
         let mut ranges: BTreeMap<String, Vec<String>> = roots.iter().map(|(n, v)| (n.clone(), vec![format!("={v}")])).collect();
         let mut chosen: BTreeMap<String, String> = roots.clone();
+        let mut depths: BTreeMap<String, usize> = roots.keys().map(|n| (n.clone(), 0)).collect();
         for _round in 0..40 {
             let mut changed = false;
             let mut queue: Vec<String> = chosen.keys().cloned().collect();
@@ -707,6 +711,15 @@ impl Gate {
                 let Some(deps) = meta["dependencies"].as_object() else { continue };
                 for (dep, range) in deps {
                     let range = range.as_str().unwrap_or("*");
+                    let depth = depths.get(&pkg).copied().unwrap_or(0) + 1;
+                    if depth > self.config.max_depth {
+                        return Err(Refusal(format!(
+                            "{root}'s dependency tree is deeper than {} packages. {}",
+                            self.config.max_depth,
+                            suggest(root)
+                        )));
+                    }
+                    depths.entry(dep.clone()).or_insert(depth);
                     let entry = ranges.entry(dep.clone()).or_default();
                     if !entry.iter().any(|r| r == range) {
                         entry.push(range.to_string());
@@ -1105,7 +1118,9 @@ fn single_satisfies(v: &Version, part: &str) -> bool {
 }
 
 /// Parse a possibly partial version (`1`, `1.2`, `1.x`, `*`) into components.
-fn partial(text: &str) -> Option<(Option<u64>, Option<u64>, Option<u64>, Option<String>)> {
+type Parts = (Option<u64>, Option<u64>, Option<u64>, Option<String>);
+
+fn partial(text: &str) -> Option<Parts> {
     let text = text.trim().trim_start_matches('v');
     if text.is_empty() || text == "*" || text.eq_ignore_ascii_case("x") {
         return Some((None, None, None, None));
@@ -1271,18 +1286,18 @@ pub fn suggest(name: &str) -> String {
 
 /// Check the typosquat rule for a package name, given its weekly downloads.
 fn check_typosquat(pkg: &str, downloads: u64, min_downloads: u64) -> Result<(), Refusal> {
-    if POPULAR.iter().any(|p| *p == pkg) {
+    if POPULAR.contains(&pkg) {
         return Ok(());
     }
     for popular in POPULAR {
         let d = edit_distance(pkg, popular);
-        if d == 1 || (d == 2 && downloads < min_downloads.saturating_mul(5)) {
-            if downloads < min_downloads.saturating_mul(50) {
-                return Err(Refusal(format!(
-                    "{pkg} is one small spelling change away from the popular package {popular} and has only {downloads} weekly downloads, so the gate refuses it as typosquat-like. Did you mean {popular}? {}",
-                    suggest(pkg)
-                )));
-            }
+        if (d == 1 || (d == 2 && downloads < min_downloads.saturating_mul(5)))
+            && downloads < min_downloads.saturating_mul(50)
+        {
+            return Err(Refusal(format!(
+                "{pkg} is one small spelling change away from the popular package {popular} and has only {downloads} weekly downloads, so the gate refuses it as typosquat-like. Did you mean {popular}? {}",
+                suggest(pkg)
+            )));
         }
     }
     Ok(())
@@ -1298,7 +1313,7 @@ pub fn set_test_gate(gate: Option<Gate>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::{Json, Router, extract::Path as AxPath, extract::State, http::StatusCode, routing::{get, post}};
     use flate2::write::GzEncoder;
@@ -1306,7 +1321,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
-    struct Fake {
+    pub(crate) struct Fake {
         base: Arc<Mutex<String>>,
         packuments: Arc<Mutex<BTreeMap<String, Value>>>,
         downloads: Arc<Mutex<BTreeMap<String, u64>>>,
@@ -1331,7 +1346,7 @@ mod tests {
         };
         add(&mut builder, "package/package.json", &package.to_string());
         add(&mut builder, "package/index.js", &format!("module.exports = {{ name: '{name}', version: '{version}' }};"));
-        add(&mut builder, "package/index.d.ts", &format!("export declare const name: string;\nexport declare const version: string;\nexport default {{ name: string, version: string }};\n"));
+        add(&mut builder, "package/index.d.ts", "export declare const name: string;\nexport declare const version: string;\nexport default { name: string, version: string };\n");
         for (path, text) in extra_files {
             add(&mut builder, path, text);
         }
@@ -1339,7 +1354,8 @@ mod tests {
     }
 
     impl Fake {
-        fn add(&self, name: &str, version: &str, published: &str, downloads: u64, deps: Value, scripts: Option<Value>, license: &str, extra: &[(&str, &str)]) {
+        #[allow(clippy::too_many_arguments)]
+        pub(crate) fn add(&self, name: &str, version: &str, published: &str, downloads: u64, deps: Value, scripts: Option<Value>, license: &str, extra: &[(&str, &str)]) {
             let base = self.base.lock().unwrap().clone();
             let bytes = tarball(name, version, extra, scripts.clone());
             let digest = Sha512::digest(&bytes);
@@ -1360,7 +1376,7 @@ mod tests {
         }
     }
 
-    async fn fake_server() -> (Fake, String) {
+    pub(crate) async fn fake_server() -> (Fake, String) {
         let fake = Fake::default();
         let state = fake.clone();
         let app = Router::new()
@@ -1412,18 +1428,29 @@ mod tests {
         (fake, base)
     }
 
-    fn gate_for(base: &str, cache: &Path) -> Gate {
-        let mut config = GateConfig::default();
-        config.registry = base.to_string();
-        config.downloads_api = base.to_string();
-        config.allow_private_registry = true;
-        config.min_weekly_downloads = 1000;
-        config.min_age_days = 30;
-        Gate::new(config, Arc::new(NpmRegistry::new(&GateConfig { registry: base.into(), downloads_api: base.into(), allow_private_registry: true, ..GateConfig::default() })), Arc::new(LocalCache::new(cache)))
+    pub(crate) fn gate_for(base: &str, cache: &Path) -> Gate {
+        let config = GateConfig {
+            registry: base.to_string(),
+            downloads_api: base.to_string(),
+            allow_private_registry: true,
+            min_weekly_downloads: 1000,
+            min_age_days: 30,
+            ..GateConfig::default()
+        };
+        Gate::new(config.clone(), Arc::new(NpmRegistry::new(&config)), Arc::new(LocalCache::new(cache)))
     }
 
-    fn old() -> &'static str {
+    pub(crate) fn old() -> &'static str {
         "2020-01-01T00:00:00.000Z"
+    }
+
+    /// A gate backed by a local fake registry with one approved package.
+    pub(crate) async fn fake_gate_with(name: &str, version: &str) -> (Fake, Gate, PathBuf) {
+        let (fake, base) = fake_server().await;
+        fake.add(name, version, old(), 5_000_000, json!({}), None, "MIT", &[]);
+        let dir = std::env::temp_dir().join(format!("untl-cache-{}", crate::model::token()));
+        let gate = gate_for(&base, &dir);
+        (fake, gate, dir)
     }
 
     #[tokio::test]
@@ -1562,7 +1589,7 @@ mod tests {
     #[test]
     fn semver_ranges_and_typosquat_rules() {
         assert!(satisfies("1.2.3", "^1.0.0"));
-        assert!(satisfies("2.0.0", "^1.0.0") == false);
+        assert!(!satisfies("2.0.0", "^1.0.0"));
         assert!(satisfies("1.2.9", "~1.2.3"));
         assert!(!satisfies("1.3.0", "~1.2.3"));
         assert!(satisfies("1.2.3", ">=1.0.0 <2.0.0"));

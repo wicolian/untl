@@ -167,6 +167,10 @@ async fn build(files: &Files, packages: &serde_json::Value, sandbox: &Sandbox) -
         .build(files, packages)
         .await
         .map_err(|_| Error::bad("The build sandbox is not available. Try again in a moment."))?;
+    if reply.ok && !reply.vendor.is_empty() {
+        crate::vendor::store_all(&reply.vendor)
+            .map_err(|e| Error::bad_text(format!("The app built, but its vendor files could not be stored: {e}")))?;
+    }
     let Some(html) = reply.html.as_deref().filter(|_| reply.ok) else {
         let log: String = reply.log.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
         return Ok(Err(json!({"ok": false, "diagnostics": diagnostics(&reply), "log": log,

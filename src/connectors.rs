@@ -1962,6 +1962,11 @@ async fn http_fetch(cfg: &HttpConfig, endpoint: &str, args: &[Value], write: boo
             return Err(CError::refused("The API sent more than this tool reads."));
         }
     }
+    if (300..400).contains(&status) {
+        return Err(CError::refused(
+            "The API answered with a redirect to another address, which this server refuses. Enter the final address in Connections.",
+        ));
+    }
     if !(200..300).contains(&status) {
         let plain: String = String::from_utf8_lossy(&bytes).chars().filter(|c| !c.is_control()).take(MAX_HTTP_REPLY_TEXT).collect();
         return Err(CError::refused(format!(

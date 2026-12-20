@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: vetted packages and outside API actions (branch feat/package-gate)
+
+**Before:** the build sandbox had a fixed kit and no internet, so the builder could not use any npm package outside it and apps could not call an outside HTTPS API.
+
+**After:** the builder can ask for an npm package with `add_package`; the server gates it (age, downloads, typosquat, no install scripts, permissive licence, advisories, tarball sha512, size caps) and pins it in the project lockfile; the sandbox links approved packages from a content-addressed cache offline. Approved packages and heavy kit libraries such as three.js are served as immutable content-addressed vendor files (`/vendor/<name>@<version>-<sha256>.js`, Subresource Integrity), never inlined into the page; page caps are unchanged. An API card asks for an outside API's base URL and secret, creates a sealed HTTP connector and the builder declares a named HTTP action (`functions` with `http`). Existing kit-only apps build exactly as before; no existing route changes its answer.
+
+**Who sees it:** app builders; existing apps and kit-only builds are unchanged.
+
+**Why:** brief "Untl: let the builder add npm packages and call outside APIs, safely". Tests: `packages.rs`, `vendor.rs`, `builder/tests.rs`, `hands_tests.rs`, `sandbox/test/contract.test.mjs`.
+
 ## 2026-12-20: workspace contact lock, voice sign-in, POC rule fails closed, SSO, write-back, billing (branch y27/secfix-c)
 
 **Before:** the company rule's contact object was locked only in the app whose own rule was the company rule. Another

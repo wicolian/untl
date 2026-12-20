@@ -560,6 +560,9 @@ impl Run<'_> {
     }
 
     fn judge(&mut self, reply: &sandbox::Reply) -> Result<String, String> {
+        if reply.ok && !reply.vendor.is_empty() {
+            crate::vendor::store_all(&reply.vendor)?;
+        }
         let Some(html) = reply.html.as_deref().filter(|_| reply.ok) else {
             let mut text = format!("Build failed.\n{}", self.diagnostics(reply));
             if reply.diagnostics.is_empty() {

@@ -885,6 +885,7 @@ pub fn allowed_path(path: &str) -> bool {
         || path == "/index.html"
         || path.starts_with("/api/site/")
         || path.starts_with("/assets/")
+        || path.starts_with("/vendor/")
         || path.starts_with("/fonts/")
         || (path.len() > 1 && !path[1..].contains('/') && path.contains('.'))
 }
@@ -1111,15 +1112,37 @@ async fn site_fn(
     Path(name): Path<String>,
     Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
-        let site = here(conn, &h)?;
-        let (_, email) = signed_in(conn, &h, &site, now)?;
-        live_access(conn, &site.app, now)?;
-        // A refused or failed action still commits its audit entry.
-        Ok(crate::tables::person_call(conn, &site.app, &email, &name, &body, now))
-    })
-    .await?
-    .map(Json)
+    #[allow(clippy::large_enum_variant)]
+    enum Ran {
+        Done(Outcome<Value>),
+        Http(crate::tables::HttpPlan),
+        Refused(Error),
+    }
+    let ran = db
+        .transact(move |conn, now| {
+            let site = here(conn, &h)?;
+            let (_, email) = signed_in(conn, &h, &site, now)?;
+            live_access(conn, &site.app, now)?;
+            if let Some(planned) = crate::tables::person_http(conn, &site.app, &email, &name, &body, now)? {
+                return Ok(match planned {
+                    Ok(plan) => Ran::Http(plan),
+                    Err(e) => Ran::Refused(e),
+                });
+            }
+            // A refused or failed action still commits its audit entry.
+            Ok(Ran::Done(crate::tables::person_call(conn, &site.app, &email, &name, &body, now)))
+        })
+        .await?;
+    match ran {
+        Ran::Done(result) => result.map(Json),
+        Ran::Refused(e) => Err(e),
+        Ran::Http(plan) => {
+            let result = crate::tables::perform_http(&plan).await;
+            let logged = result.clone();
+            db.transact(move |conn, now| crate::tables::finish_http(conn, &plan, &logged, now)).await?;
+            result.map(|output| Json(json!({"output": output}))).map_err(Error::bad_text)
+        }
+    }
 }
 
 async fn me(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {

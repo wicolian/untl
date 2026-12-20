@@ -84,6 +84,8 @@ pub struct Held {
     pub objects: Vec<String>,
     /// A database the builder can read is connected.
     pub database: bool,
+    /// An HTTP API connection is saved for this workspace.
+    pub http: bool,
 }
 
 /// Lower case words, each without a plural s, so "Deals" matches "deal".
@@ -111,6 +113,9 @@ fn named(prompt: &[String], name: &str) -> bool {
 
 /// The decision for one request. `ask` is null when the build can start now.
 pub fn decide(prompt: &str, selected: bool, project: bool, held: &Held) -> Value {
+    if let Some(ask) = api_ask(prompt, held) {
+        return json!({"ask": ask});
+    }
     if selected || project {
         return json!({"ask": null});
     }
@@ -150,6 +155,59 @@ pub fn decide(prompt: &str, selected: bool, project: bool, held: &Held) -> Value
             "id": id, "name": name, "fields": fields, "rows": rows,
         })).collect::<Vec<_>>(),
     }})
+}
+
+fn first_url(prompt: &str) -> Option<String> {
+    for token in prompt.split_whitespace() {
+        let trimmed = token.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | ',' | ';' | '.'));
+        let lower = trimmed.to_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+fn split_url(url: &str) -> (String, String) {
+    if let Ok(parsed) = reqwest::Url::parse(url) {
+        let mut base = format!("{}://{}", parsed.scheme(), parsed.host_str().unwrap_or(""));
+        if let Some(port) = parsed.port() {
+            base.push_str(&format!(":{port}"));
+        }
+        let path = if parsed.path().is_empty() { "/".to_owned() } else { parsed.path().to_owned() };
+        return (base, path);
+    }
+    (url.trim_end_matches('/').to_owned(), "/".to_owned())
+}
+
+/// An outside HTTPS API named by the request, when no HTTP connection exists yet.
+fn api_ask(prompt: &str, held: &Held) -> Option<Value> {
+    if held.http {
+        return None;
+    }
+    let url = first_url(prompt);
+    let said = words(prompt);
+    let mentions = url.is_some()
+        || said.iter().any(|w| matches!(w.as_str(), "api" | "endpoint" | "rest" | "webhook"));
+    if !mentions {
+        return None;
+    }
+    let lower = prompt.to_lowercase();
+    if url.is_none() && ["github", "slack", "jira"].iter().any(|s| lower.contains(s)) {
+        return None;
+    }
+    let (base, path) = match &url {
+        Some(u) => split_url(u),
+        None => (String::new(), "/".to_owned()),
+    };
+    Some(json!({
+        "kind": "api",
+        "title": "Which API should this use?",
+        "why": "This app can call an outside HTTPS API from Untl's server. Enter its base address and key. The key is sealed on the server and never reaches the page.",
+        "url": base,
+        "path": path,
+        "method": "GET",
+    }))
 }
 
 /// Suggested sources for a subject, most likely first. `via` says how each one
@@ -205,11 +263,14 @@ fn held(conn: &Connection, user: i64) -> Outcome<Held> {
         .iter()
         .filter_map(|o| o["name"].as_str().map(str::to_owned))
         .collect();
-    let database = crate::connectors::status(conn, user)?["postgres"]["status"] == "connected";
+    let status = crate::connectors::status(conn, user)?;
+    let database = status["postgres"]["status"] == "connected";
+    let http = status["http"]["status"] == "connected";
     Ok(Held {
         lists,
         objects,
         database,
+        http,
     })
 }
 
@@ -335,6 +396,7 @@ pub fn note(asked: &[Value]) -> String {
     let mut out = String::new();
     for a in asked.iter().take(4) {
         let line = match a["kind"].as_str() {
+            Some("api") => api_note(a),
             Some("data") => match a["via"].as_str() {
                 Some("sample") => format!(
                     "The person chose made-up sample data ({}). Build on it, and say once on the page, in small text, that the rows are sample data.",
@@ -349,6 +411,7 @@ pub fn note(asked: &[Value]) -> String {
                     "The person connected {} for this request.",
                     a["name"].as_str().unwrap_or("a source")
                 ),
+                Some("http") => api_note(a),
                 _ => continue,
             },
             _ => continue,
@@ -359,6 +422,25 @@ pub fn note(asked: &[Value]) -> String {
         ));
     }
     out
+}
+
+fn api_note(a: &Value) -> String {
+    let name = a["name"].as_str().unwrap_or("the HTTP API");
+    let endpoint = a["endpoint"].as_str().unwrap_or("call");
+    let method = a["method"].as_str().unwrap_or("GET");
+    let path = a["path"].as_str().unwrap_or("/");
+    let params: Vec<&str> = a["params"]
+        .as_array()
+        .map(|p| p.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    let args = if params.is_empty() {
+        "{}".to_owned()
+    } else {
+        format!("{{{}}}", params.iter().map(|p| format!("{p}: ...")).collect::<Vec<_>>().join(", "))
+    };
+    format!(
+        "The person connected the HTTP API {name} for this request (endpoint {endpoint}: {method} {path}). Declare a named action in src/untl.json functions with \"http\": {{\"endpoint\": \"{endpoint}\"}}, a plain label, who, writes [] and reason true when it changes something outside; the page calls it with call(\"<action>\", {args}). Never put the URL or key in the page."
+    )
 }
 
 #[cfg(test)]
@@ -475,5 +557,39 @@ mod tests {
         ]);
         assert!(text.contains("usage_sample"));
         assert_eq!(text.matches("ASKED IN THE CHAT").count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod api_tests {
+    use super::*;
+
+    #[test]
+    fn an_outside_api_request_asks_for_the_address_and_secret_until_connected() {
+        let ask = decide(
+            "Build a dashboard that fetches posts from https://jsonplaceholder.typicode.com/posts/1",
+            false,
+            false,
+            &Held::default(),
+        );
+        assert_eq!(ask["ask"]["kind"], json!("api"));
+        assert_eq!(ask["ask"]["url"], json!("https://jsonplaceholder.typicode.com"));
+        assert_eq!(ask["ask"]["path"], json!("/posts/1"));
+        assert_eq!(ask["ask"]["method"], json!("GET"));
+        // Once an HTTP API is connected, no card is shown.
+        let connected = Held { http: true, ..Held::default() };
+        assert!(decide(
+            "Call https://jsonplaceholder.typicode.com/posts/1",
+            false,
+            false,
+            &connected
+        )["ask"]
+            .is_null());
+        // A plain request does not ask for an API.
+        assert!(decide("A lunch poll for the team", false, false, &Held::default())["ask"].is_null());
+        let note = note(&[json!({"kind": "api", "via": "http", "name": "jsonplaceholder.typicode.com",
+            "endpoint": "call", "method": "GET", "path": "/posts/{id}", "params": ["id"]})]);
+        assert!(note.contains("endpoint call: GET /posts/{id}") && note.contains("\"endpoint\": \"call\""), "{note}");
+        assert!(note.contains("call(\"<action>\", {id: ...})"), "{note}");
     }
 }
