@@ -43,6 +43,8 @@ pub struct Job {
     pub starter: Option<starters::Starter>,
     /// The approved plan this build must follow, when one was approved.
     pub plan: Option<super::plan::Plan>,
+    /// The project's pinned package lockfile.
+    pub packages: serde_json::Value,
 }
 
 #[derive(Clone)]
@@ -63,6 +65,7 @@ pub struct Done {
     pub cannot: Vec<String>,
     pub calls: Vec<Value>,
     pub builds: usize,
+    pub packages: Value,
 }
 
 pub struct Failed {
@@ -110,6 +113,8 @@ struct Run<'a> {
     refusals: usize,
     /// Names of the bound map objects; empty for apps with no attached data.
     bound: Vec<String>,
+    /// Packages approved by the gate for this project.
+    packages: crate::packages::Lockfile,
 }
 
 enum Ran {
@@ -146,6 +151,13 @@ pub async fn run(
     if let Some(starter) = &job.starter {
         steps.add("starter", "ok", &format!("Starting from the {} template", starter.title), "");
     }
+    let packages = crate::packages::Lockfile::from_value(&job.packages);
+    let mut notes = job.notes.clone();
+    if !packages.packages.is_empty() {
+        notes.push_str("\nPACKAGES ADDED TO THIS PROJECT (approved by the package gate and pinned): ");
+        notes.push_str(&packages.names().join(", "));
+        notes.push_str(". Import them by name in the page. Call add_package only for a package not listed here.");
+    }
     let mut messages = vec![
         json!({"role": "system", "content": prompt::system()}),
         json!({"role": "user", "content": prompt::request(
@@ -154,7 +166,7 @@ pub async fn run(
             &job.connections,
             &job.past,
             &job.files,
-            &job.notes,
+            &notes,
             job.starter.as_ref().map(|s| (s.title.as_str(), &s.files)),
             job.plan.as_ref())}),
     ];
@@ -169,6 +181,7 @@ pub async fn run(
         builds: 0,
         refusals: 0,
         bound,
+        packages,
     };
     let mut calls: Vec<Value> = Vec::new();
     let mut stop = String::new();
@@ -240,7 +253,7 @@ pub async fn run(
             let mut text = match run.tool(call, step, cut, &job.missing, &job.prompt).await {
                 Ran::Text(text) => text,
                 Ran::Finish(arguments) => {
-                    return Ok(done(run.last.take(), &arguments, calls, run.builds));
+                    return Ok(done(run.last.take(), &arguments, calls, run.builds, run.packages.to_value()));
                 }
                 Ran::Down(message) => {
                     return Err(Failed { message, calls });
@@ -270,7 +283,7 @@ pub async fn run(
                 "The app builds. The builder stopped before its final check, so try it before you share it."
             };
             let arguments = json!({"summary": summary, "needs": []});
-            Ok(done(Some(built), &arguments, calls, run.builds))
+            Ok(done(Some(built), &arguments, calls, run.builds, run.packages.to_value()))
         }
         None => Err(Failed {
             message: format!("{stop} The project does not build yet. Try again, or ask for a smaller first version."),
@@ -279,7 +292,7 @@ pub async fn run(
     }
 }
 
-fn done(built: Option<Built>, arguments: &Value, calls: Vec<Value>, builds: usize) -> Done {
+fn done(built: Option<Built>, arguments: &Value, calls: Vec<Value>, builds: usize, packages: Value) -> Done {
     let lines = |key: &str, max: usize| -> Vec<String> {
         arguments[key]
             .as_array()
@@ -316,6 +329,7 @@ fn done(built: Option<Built>, arguments: &Value, calls: Vec<Value>, builds: usiz
         built,
         calls,
         builds,
+        packages,
     }
 }
 
@@ -362,6 +376,7 @@ fn kind(name: &str) -> &'static str {
     match name {
         "list_files" | "read_file" | "find_components" | "read_component" => "read",
         "write_file" | "edit_file" | "delete_file" => "write",
+        "add_package" => "package",
         "build" => "build",
         _ => "finish",
     }
@@ -377,6 +392,7 @@ fn label(name: &str, path: Option<&str>, project: &Project) -> Option<String> {
         "write_file" => format!("Writing {path}"),
         "edit_file" => format!("Editing {path}"),
         "delete_file" => format!("Deleting {path}"),
+        "add_package" => "Adding a package".into(),
         "build" => "Building the app".into(),
         "finish" => "Checking the result".into(),
         _ => return None,
@@ -437,6 +453,7 @@ impl Run<'_> {
                 .edit(&path, field("old"), field("new"))
                 .map(|()| format!("Changed {path}.")),
             "delete_file" => self.project.delete(&path).map(|()| format!("Deleted {path}.")),
+            "add_package" => return self.add_package(&arguments, step).await,
             "build" => {
                 return match self.build(step).await {
                     Ok(text) => Ran::Text(text),
@@ -459,6 +476,39 @@ impl Run<'_> {
         }
     }
 
+    /// The builder asks for an npm package; the server gate checks it and pins
+    /// it in the project lockfile. The sandbox still builds offline from the cache.
+    async fn add_package(&mut self, arguments: &Value, step: Option<usize>) -> Ran {
+        let id = step.unwrap_or_else(|| self.steps.add("package", "run", "Adding a package", ""));
+        let name = arguments["name"].as_str().unwrap_or_default().trim().to_owned();
+        let version = arguments["version"].as_str().map(str::trim).filter(|v| !v.is_empty());
+        let reason = arguments["reason"].as_str().unwrap_or_default().trim();
+        if name.is_empty() {
+            self.steps.send(id, "package", "fail", "Adding a package", "No package name was given.");
+            return Ran::Text("Refused: Name the npm package to add, such as {\"name\": \"dayjs\", \"reason\": \"dates\"}.".into());
+        }
+        let gate = crate::packages::Gate::configured();
+        match gate.add(&mut self.packages, &name, version, reason).await {
+            Ok(added) => {
+                let mut text = format!(
+                    "Added {}. Import \"{}\" in the page and call build.",
+                    added.summary, added.name
+                );
+                if added.pinned.len() > 1 {
+                    text.push_str(&format!(" Also pinned: {}.", added.pinned.join(", ")));
+                }
+                let step_text = format!("Added {}", added.summary);
+                self.steps.send(id, "package", "ok", &step_text, "");
+                Ran::Text(text)
+            }
+            Err(refusal) => {
+                let why = refusal.0.clone();
+                self.steps.send(id, "package", "fail", &format!("Did not add {name}"), &why);
+                Ran::Text(format!("Refused: {why}"))
+            }
+        }
+    }
+
     /// `Ok` is what the agent reads, passing or not. `Err` means the sandbox is down.
     async fn build(&mut self, step: Option<usize>) -> Result<String, String> {
         // The typed bindings and actions follow src/untl.json, so the code can import them.
@@ -477,9 +527,10 @@ impl Run<'_> {
         }
         let id = step.unwrap_or_else(|| self.steps.add("build", "run", "Building the app", ""));
         let began = Instant::now();
-        let reply = match self.sandbox.build(&self.project.files).await {
+        let packages = self.packages.sandbox_packages();
+        let reply = match self.sandbox.build(&self.project.files, &packages).await {
             Ok(reply) => reply,
-            Err(message) => match self.sandbox.build(&self.project.files).await {
+            Err(message) => match self.sandbox.build(&self.project.files, &packages).await {
                 Ok(reply) => reply,
                 Err(_) => {
                     self.steps.send(id, "build", "fail", "The build sandbox is not available", &message);

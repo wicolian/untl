@@ -7,7 +7,7 @@
 // nothing needs the network.
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +24,23 @@ export const LIMITS = Object.freeze({
 });
 export const COMMANDS = Object.freeze(["build", "typecheck"]);
 export const EXTENSIONS = Object.freeze([".ts", ".tsx", ".css", ".json", ".svg"]);
+export const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+export const PACKAGE_KEY = /^[0-9a-f]{128}$/;
+export const MAX_PACKAGES = 200;
+
+/** Why one approved package entry is refused, or null. */
+export function packageProblem(pkg) {
+  if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) return "Each package must be an object with name, version and key.";
+  const extra = Object.keys(pkg).filter((k) => !["name", "version", "key"].includes(k));
+  if (extra.length) return `A package takes name, version and key only (got ${extra.join(", ")}).`;
+  if (typeof pkg.name !== "string" || pkg.name.length > 214 || !PACKAGE_NAME.test(pkg.name) || pkg.name.includes(".."))
+    return `Invalid package name ${JSON.stringify(pkg.name)}.`;
+  if (typeof pkg.version !== "string" || !pkg.version || pkg.version.length > 64 || /[\u0000-\u001f\u007f/\\]/.test(pkg.version))
+    return `Invalid version for ${pkg.name}.`;
+  if (typeof pkg.key !== "string" || !PACKAGE_KEY.test(pkg.key))
+    return `Invalid cache key for ${pkg.name}.`;
+  return null;
+}
 // The page and the bridge wrapper are part of the contract with Untl, so the agent cannot
 // change them. Everything outside src/ is refused by the path rule.
 export const LOCKED = Object.freeze([/^src\/components\/ui\//, /^src\/kit\//, /^src\/lib\/untl\.ts$/]);
@@ -86,8 +103,20 @@ export function checkRequest(request) {
   }
   const command = typeof request.command === "string" ? request.command : "";
   if (!COMMANDS.includes(command)) fail("", `command must be one of: ${COMMANDS.join(", ")}.`);
-  const extra = Object.keys(request).filter((k) => k !== "files" && k !== "command");
-  if (extra.length) fail("", `Unknown field: ${extra.join(", ")}. Send only files and command.`);
+  const extra = Object.keys(request).filter((k) => k !== "files" && k !== "command" && k !== "packages");
+  if (extra.length) fail("", `Unknown field: ${extra.join(", ")}. Send only files, command and packages.`);
+  const packages = request.packages ?? [];
+  if (!Array.isArray(packages)) fail("", "packages must be a list of approved packages.");
+  else {
+    if (packages.length > MAX_PACKAGES) fail("", `Send at most ${MAX_PACKAGES} packages; this request has ${packages.length}.`);
+    const seen = new Set();
+    for (const pkg of packages) {
+      const why = packageProblem(pkg);
+      if (why) { fail("package.json", why); continue; }
+      if (seen.has(pkg.name)) fail("package.json", `Package ${pkg.name} is listed twice.`);
+      seen.add(pkg.name);
+    }
+  }
   const files = request.files;
   if (!files || typeof files !== "object" || Array.isArray(files)) {
     fail("", "files must be an object of path to text.");
@@ -117,7 +146,7 @@ export function checkRequest(request) {
     }
   }
   if (total > LIMITS.totalBytes) fail("", `Send at most 2 MB of files in all; this request has ${total} bytes.`);
-  return { command, files, problems };
+  return { command, files, packages: Array.isArray(packages) ? packages : [], problems };
 }
 
 /** Keeps the last `max` bytes of UTF-8 text without splitting a character. */
@@ -254,7 +283,7 @@ export async function runSandbox(request, options = {}) {
   const templateDir = resolve(options.templateDir || process.env.UNTL_SANDBOX_TEMPLATE || join(here, "template"));
   const workRoot = options.workRoot || process.env.UNTL_SANDBOX_WORK || tmpdir();
   const deadline = Date.now() + (options.timeoutMs ?? 60_000);
-  const { command, files, problems } = checkRequest(request);
+  const { command, files, packages, problems } = checkRequest(request);
   const reply = (fields) => ({
     ok: false,
     command,
@@ -270,6 +299,27 @@ export async function runSandbox(request, options = {}) {
     return reply({ exitCode: 2, diagnostics: problems.slice(0, LIMITS.diagnostics), log: problems.map((p) => (p.file ? p.file + ": " : "") + p.message).join("\n"), error });
   }
 
+  const cacheDir = resolve(options.packageCache || process.env.UNTL_PACKAGE_CACHE || join(here, "..", ".untl", "packages"));
+  const packageDirs = [];
+  for (const pkg of packages) {
+    const dir = join(cacheDir, "packages", pkg.key);
+    let manifest;
+    try {
+      manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+    } catch {
+      manifest = null;
+    }
+    if (!manifest || manifest.name !== pkg.name || manifest.version !== pkg.version) {
+      return reply({
+        exitCode: 2,
+        diagnostics: [{ file: "package.json", line: 0, col: 0, message: `The package ${pkg.name}@${pkg.version} is not in the package cache.` }],
+        log: `The package ${pkg.name}@${pkg.version} is not in the package cache.\n`,
+        error: `The package ${pkg.name}@${pkg.version} is not in the package cache.`,
+      });
+    }
+    packageDirs.push([pkg.name, dir]);
+  }
+
   let work;
   let log = "";
   try {
@@ -277,7 +327,30 @@ export async function runSandbox(request, options = {}) {
     await Promise.all(
       TEMPLATE_ENTRIES.map((name) => cp(join(templateDir, name), join(work, name), { recursive: true, errorOnExist: false })),
     );
-    await symlink(join(templateDir, "node_modules"), join(work, "node_modules"), "dir");
+    if (packageDirs.length === 0) {
+      await symlink(join(templateDir, "node_modules"), join(work, "node_modules"), "dir");
+    } else {
+      // The template's own packages plus approved packages from the cache only.
+      // Nothing is installed and nothing touches the network.
+      const modules = join(work, "node_modules");
+      const templateModules = join(templateDir, "node_modules");
+      await mkdir(modules, { recursive: true });
+      for (const entry of await readdir(templateModules, { withFileTypes: true })) {
+        if (entry.name.startsWith("@") && entry.isDirectory()) {
+          await mkdir(join(modules, entry.name), { recursive: true });
+          for (const child of await readdir(join(templateModules, entry.name), { withFileTypes: true })) {
+            await symlink(join(templateModules, entry.name, child.name), join(modules, entry.name, child.name), child.isDirectory() ? "dir" : "file");
+          }
+        } else {
+          await symlink(join(templateModules, entry.name), join(modules, entry.name), entry.isDirectory() ? "dir" : "file");
+        }
+      }
+      for (const [name, dir] of packageDirs) {
+        const target = join(modules, name);
+        if (name.startsWith("@")) await mkdir(dirname(target), { recursive: true });
+        await symlink(dir, target, "dir");
+      }
+    }
     for (const [path, text] of Object.entries(files)) {
       const target = join(work, path);
       if (!target.startsWith(join(work, "src") + sep)) throw new Error("Path left the project.");

@@ -38,6 +38,7 @@ mod identity;
 mod license;
 mod live;
 mod manifest;
+mod packages;
 mod limited;
 mod live_queries;
 mod map;

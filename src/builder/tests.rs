@@ -44,7 +44,7 @@ async fn nexus(calls: Value) -> (String, Arc<Mutex<Vec<Value>>>) {
 
 /// Every build passes and the page carries the text of App.tsx.
 fn passing() -> sandbox::Sandbox {
-    sandbox::Sandbox::Fake(Arc::new(|files| {
+    sandbox::Sandbox::Fake(Arc::new(|files, _packages| {
         Ok(sandbox::Reply {
             ok: true,
             html: Some(PAGE.replace("BODY", &files["src/App.tsx"].replace(['<', '>'], ""))),
@@ -54,7 +54,7 @@ fn passing() -> sandbox::Sandbox {
 }
 
 fn broken() -> sandbox::Sandbox {
-    sandbox::Sandbox::Fake(Arc::new(|_| {
+    sandbox::Sandbox::Fake(Arc::new(|_, _packages| {
         Ok(sandbox::Reply {
             exit_code: 1,
             diagnostics: vec![sandbox::Diagnostic {
@@ -159,6 +159,7 @@ async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
         past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None,
+        packages: Value::Null,
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let steps = agent::Steps::new(Box::new(|_| {}));

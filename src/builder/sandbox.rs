@@ -39,7 +39,7 @@ pub struct Reply {
 }
 
 #[cfg(test)]
-pub type FakeBuild = dyn Fn(&Files) -> Result<Reply, String> + Send + Sync;
+pub type FakeBuild = dyn Fn(&Files, &Value) -> Result<Reply, String> + Send + Sync;
 
 #[derive(Clone)]
 pub enum Sandbox {
@@ -80,11 +80,16 @@ impl Sandbox {
     }
 
     /// `Err` means the sandbox itself failed. A build with errors is `Ok` with `ok: false`.
-    pub async fn build(&self, files: &Files) -> Result<Reply, String> {
-        let request = json!({"files": files, "command": "build"});
+    /// `packages` is the project's pinned lockfile packages (`[{name, version, key}]`);
+    /// the sandbox links them from the package cache only and never installs anything.
+    pub async fn build(&self, files: &Files, packages: &Value) -> Result<Reply, String> {
+        let mut request = json!({"files": files, "command": "build"});
+        if packages.as_array().is_some_and(|list| !list.is_empty()) {
+            request["packages"] = packages.clone();
+        }
         let reply: Value = match self {
             #[cfg(test)]
-            Self::Fake(run) => return run(files),
+            Self::Fake(run) => return run(files, packages),
             Self::Lambda(name) => crate::cloud::call_function(name, request, WAIT)
                 .await
                 .map_err(|e| e.message().to_owned())?,
@@ -142,7 +147,7 @@ async fn local(cli: &PathBuf, request: &Value) -> Result<Value, String> {
         .arg(cli)
         // The build never sees this server's keys.
         .env_clear()
-        .envs(["PATH", "HOME", "TMPDIR"].iter().filter_map(|k| Some((k, std::env::var_os(k)?))))
+        .envs(["PATH", "HOME", "TMPDIR", "UNTL_PACKAGE_CACHE"].iter().filter_map(|k| Some((k, std::env::var_os(k)?))))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -195,11 +200,11 @@ mod tests {
         assert!(sandbox.installed());
         let mut files = Files::new();
         files.insert("src/App.tsx".into(), "export default function App() {}".into());
-        let reply = sandbox.build(&files).await.unwrap();
+        let reply = sandbox.build(&files, &Value::Null).await.unwrap();
         assert!(reply.ok);
         assert_eq!(reply.log, "1 files");
         assert_eq!(reply.html.as_deref(), Some("<!doctype html>"));
         let gone = Sandbox::Http("http://127.0.0.1:9".into());
-        assert_eq!(gone.build(&files).await.unwrap_err(), "The build sandbox is not available.");
+        assert_eq!(gone.build(&files, &Value::Null).await.unwrap_err(), "The build sandbox is not available.");
     }
 }

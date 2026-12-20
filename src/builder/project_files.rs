@@ -162,9 +162,9 @@ fn diagnostics(reply: &Reply) -> Value {
 }
 
 /// Build the files; on a pass, the page with the app's settings, ready to store.
-async fn build(files: &Files, sandbox: &Sandbox) -> Outcome<Result<String, Value>> {
+async fn build(files: &Files, packages: &serde_json::Value, sandbox: &Sandbox) -> Outcome<Result<String, Value>> {
     let reply = sandbox
-        .build(files)
+        .build(files, packages)
         .await
         .map_err(|_| Error::bad("The build sandbox is not available. Try again in a moment."))?;
     let Some(html) = reply.html.as_deref().filter(|_| reply.ok) else {
@@ -180,7 +180,7 @@ async fn build(files: &Files, sandbox: &Sandbox) -> Outcome<Result<String, Value
     }
 }
 
-fn source_json(files: Files, message: &str) -> Outcome<String> {
+fn source_json(files: Files, message: &str, packages: Value) -> Outcome<String> {
     Ok(serde_json::to_string(&Source {
         files,
         page: String::new(),
@@ -190,6 +190,7 @@ fn source_json(files: Files, message: &str) -> Outcome<String> {
         plan: Vec::new(),
         needs: Value::Null,
         cannot: Vec::new(),
+        packages,
     })?)
 }
 
@@ -204,20 +205,34 @@ async fn build_and_store(
     sandbox: &Sandbox,
 ) -> Outcome<Json<Value>> {
     let (h2, project) = (h.clone(), id.to_owned());
-    db.transact(move |conn, _| {
-        let user = owner(conn, &h2)?;
-        crate::projects::project_row(conn, user, &project)?;
-        Ok(())
-    })
-    .await?;
-    let file = match build(&files, sandbox).await? {
+    let packages = db
+        .transact(move |conn, _| {
+            let user = owner(conn, &h2)?;
+            crate::projects::project_row(conn, user, &project)?;
+            // Keep the project's pinned packages when its code is saved by hand.
+            let source: Option<String> = conn
+                .query_row(
+                    "SELECT source FROM project_versions WHERE project=?1 AND source IS NOT NULL ORDER BY n DESC LIMIT 1",
+                    [&project],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok(source
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .map(|v| v["packages"].clone())
+                .filter(|v| !v.is_null())
+                .unwrap_or(Value::Null))
+        })
+        .await?;
+    let lock = crate::packages::Lockfile::from_value(&packages);
+    let file = match build(&files, &lock.sandbox_packages(), sandbox).await? {
         Ok(file) => file,
         Err(failed) => return Ok(Json(failed)),
     };
     if !save {
         return Ok(Json(json!({"ok": true, "file": file, "files": files})));
     }
-    let source = source_json(files.clone(), &message)?;
+    let source = source_json(files.clone(), &message, packages)?;
     let (h2, project, page) = (h.clone(), id.to_owned(), file.clone());
     let version = db
         .transact(move |conn, now| {
