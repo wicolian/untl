@@ -2,7 +2,7 @@
 
 **Your business map is permanent. The apps on it are temporary.**
 
-Build a working app on your real data in about a minute (measured on the hosted demo), against 1 to 2 weeks of engineer time (our assumption). Each person sees only their rows. When the job is done, the app ends and the result is written back to the map.
+Send a prospect a live app on your real product data instead of a mockup. You can still change it after you send it, you see who opened it and what they did, and each person sees only their rows. When the deal ends, the app ends, the result is written back to the map, and the feature goes to engineering as a spec or into your own product as an embed.
 
 First use: a sales team runs proofs of concept on prospect data, live before lunch ends. Also used for event portals, pilot approvals, partner consoles and one-off internal tools.
 
@@ -34,7 +34,7 @@ The same runtime covers partner and event portals, ops consoles with confirmed w
 
 ## Any builder in
 
-**Untl's template-first builder.** Open a proven starter with no model call, then change it in plain words. Nexus Auto edits the template instead of writing from nothing, and every call has a receipt (model, replies, tokens, wall time). Starters include the three POC starters (custom dashboard, approval flow, integration preview), Sales POC, Admin console, Hackathon portal and Buildathon portal; 25 templates in all, and the demo apps open as prebuilt React projects. A build shows its steps grouped by stage with a live preview as soon as a version passes. Before a React build is saved, Untl mounts it in a disposable sandbox with empty data and presses one button; a crash or an empty page goes back to the builder in the same request. Draft preview rows stay in your browser across reloads until you publish or reset them. **Brand import** reads colours, fonts, logo and voice from your website or brand guidelines, and you review everything before it is applied. Hold to talk voice input works in the prompt box, and Recall cites your Fireflies calls and Slack messages in the build chat.
+**Untl's template-first builder.** Open a proven starter with no model call, then change it in plain words. Nexus Auto edits the template instead of writing from nothing, and every call has a receipt (model, replies, tokens, wall time). Starters include the three POC starters (custom dashboard, approval flow, integration preview), Sales POC, Admin console, Hackathon portal and Buildathon portal; 25 templates in all, and the demo apps open as prebuilt React projects. A build shows its steps grouped by stage with a live preview as soon as a version passes. Before a React build is saved, Untl mounts it in a disposable sandbox with empty data and presses one button; a crash or an empty page goes back to the builder in the same request. Then Untl looks at the app: it renders it at desktop (1440 px) and phone (390 px) width in headless Chromium, measures overflow, contrast and tap targets, and sends both screenshots to Nexus Auto, which reads images. What it finds goes back to the builder for one repair round. On the hosted service the screenshots come from a separate render Lambda (`vision/`). Draft preview rows stay in your browser across reloads until you publish or reset them. **Brand import** reads colours, fonts, logo and voice from your website or brand guidelines, and you review everything before it is applied. Hold to talk voice input works in the prompt box, and Recall cites your Fireflies calls and Slack messages in the build chat.
 
 **Import from another AI builder.** Paste a single HTML page or artifact, upload a zip export, or point at a public GitHub repository. Untl reads it, proposes bindings to your map objects and shows them for confirmation. Confirmed, it runs with the same sign-in, rows, actions and end time as any other app. External scripts and requests to outside hosts are left out and listed as warnings; server code is not imported; the only server code an imported app runs is a named Untl action.
 
@@ -124,7 +124,7 @@ To run Untl on your own machine instead, the repository includes a free evaluati
 
 ## Known limits
 
-- **Hosted demo allowance:** 5 Nexus Auto calls per demo workspace, and 300 Nexus Auto calls per UTC day across all hosted workspaces. At a limit, templates, saved templates and Model keys still work.
+- **Hosted allowance:** 50 Nexus Auto generations per demo workspace until 20 Jan 2027 (5 after that). A signed-up account gets 200 Nexus Auto calls per UTC day, and all hosted workspaces share 1,500 per UTC day, while judges use the demo (the defaults are 20 and 300). The spend ceiling still applies. At a limit, templates, saved templates and Model keys still work.
 - **Own subdomain:** after the address goes live, DNS can take up to 15 minutes to answer everywhere.
 - **Email sign-in codes** are sent with AWS SES, so a code can reach any address the app owner allows. Limits: 500 code emails per app per day, 20 wrong codes per email per day.
 - **Deal check on the hosted service:** the stage is checked when someone opens the app after it changes, not at the exact minute.
@@ -174,7 +174,7 @@ MCP: `claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --
 | What | Measured | Source |
 | --- | --- | --- |
 | Time to build a one-page app with Nexus Auto | median 4.5 to 5.1 s | [docs/eval](docs/eval/README.md), round 3 |
-| Time to build a React project app | about 10 to 15 s in typical runs; capped at 150 s and 24 replies | [docs/nexus.md](docs/nexus.md) |
+| Time to build a React project app | about 10 to 15 s in typical local runs; 46 to 65 s on the hosted demo with the screenshot review (live builds, 21 Dec 2026); capped at 150 s and 24 replies | [docs/nexus.md](docs/nexus.md) |
 | Model cost of one generated app | about $0.007 ($0.068 for 10 builds) | [docs/benchmarks.md](docs/benchmarks.md) |
 | Cost to reuse a working app as a saved skill | 0 tokens, $0, no model call | [docs/benchmarks.md](docs/benchmarks.md) |
 | Apps that pass all five browser checks | 127 of 144 (88%) with the corrected checker | [docs/eval](docs/eval/README.md) |

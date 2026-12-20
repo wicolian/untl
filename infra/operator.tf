@@ -175,7 +175,10 @@ resource "aws_lambda_function" "studio" {
       UNTL_RETIREMENTS      = aws_dynamodb_table.retirements.name
       UNTL_GUEST_ORIGIN     = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
       UNTL_NEXUS_ACCOUNTS   = "1"
-      UNTL_SANDBOX_FUNCTION = local.sandbox
+      # Raised caps while judges use the hosted demo (until 20 Jan 2027); the spend ceiling still holds.
+      UNTL_DAILY_NEXUS_CALLS   = "1500"
+      UNTL_ACCOUNT_NEXUS_CALLS = "200"
+      UNTL_SANDBOX_FUNCTION    = local.sandbox
       # Hosted builds render the preview in untl-vision-v1 for the visual review.
       UNTL_VISION_FUNCTION = local.vision
       # The deployed sandbox image carries three.js (sandbox/deploy.sh); the builder offers 3D only when this lists it.
