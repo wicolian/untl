@@ -32,12 +32,12 @@ export default function Home() {
       <main id="top" className="container-1200">
         <section className="intro">
           <h1>
-            Your business map is permanent.
+            Permanent map.
             <br />
-            The apps on it are temporary.
+            Temporary apps.
           </h1>
           <p>
-            <strong>Build a working app on your real data in about a minute.</strong> Each person sees only their rows. When the job is done, the app ends and the result is written back to the map. First use: a sales team runs proofs of concept on prospect data, live before lunch ends.
+            <strong>Build an app on your real data in a minute.</strong> Each person sees only their rows. When the job ends, the app ends. The result stays on your map.
           </p>
           <div className="actions">
             <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary">
