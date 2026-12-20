@@ -443,7 +443,14 @@ impl Run<'_> {
         let field = |name: &str| arguments[name].as_str().unwrap_or_default();
         let path = field("path").trim().trim_start_matches("./").to_owned();
         let label = label(&call.name, Some(&path), &self.project).unwrap_or_default();
-        let result: Result<String, String> = match call.name.as_str() {
+        let result: Result<String, String> = if matches!(
+            call.name.as_str(),
+            "write_file" | "edit_file" | "delete_file"
+        ) && let Some(why) = super::derived::locked_note(&self.project.files, &path)
+        {
+            Err(why)
+        } else {
+            match call.name.as_str() {
             "list_files" => Ok(self.project.list()),
             "find_components" => {
                 let tags: Vec<String> = arguments["tags"]
@@ -475,6 +482,7 @@ impl Run<'_> {
             }
             "finish" => return self.finish(arguments, step, missing, request).await,
             other => Err(format!("There is no tool {other}.")),
+            }
         };
         let id = step.unwrap_or_else(|| self.steps.add(kind(&call.name), "run", &label, ""));
         match result {
@@ -586,6 +594,13 @@ impl Run<'_> {
         }
         if reply.diagnostics.len() > 20 {
             out.push_str(&format!("and {} more\n", reply.diagnostics.len() - 20));
+        }
+        for file in [super::derived::ACTIONS, super::derived::BINDINGS] {
+            if reply.diagnostics.iter().any(|d| d.file == file) {
+                out.push_str(&format!(
+                    "{file} is made by Untl from src/untl.json. Fix src/untl.json or the code that imports it; edits to {file} are replaced on the next build.\n"
+                ));
+            }
         }
         out
     }

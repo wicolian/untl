@@ -1,0 +1,2128 @@
+{
+  "script": "scripts/eval-builder.mjs",
+  "name": "after-r1",
+  "checks": {
+    "mapBound": "The built source reads every bound map object with dataset(\"Name\"), uses at least one of its fields, and does not hard-code sample row values.",
+    "noDeadButtons": "The existing source check finds no button without a working handler (honest.rs dead_buttons, ported here).",
+    "actionsAndTables": "src/untl.json declares at least one app table with columns and at least one action with a non-empty label.",
+    "emptyAndError": "The source renders an empty state (Empty from ui/empty) and an error state (ErrorState or role=alert).",
+    "phoneRenders": "At 390x844 the launched app renders text, has no uncaught error and no horizontal overflow in the app frame.",
+    "fastBuild": "The project builder finished in under 60 s without falling back to the one-page builder."
+  },
+  "method": {
+    "base": "http://127.0.0.1:4451",
+    "promptsFile": "docs/eval/builder-prompts.json",
+    "viewport": "390x844",
+    "session": "untl-eval30-before-r1"
+  },
+  "startedAt": "2026-12-20T04:34:47.406Z",
+  "updatedAt": "2026-12-20T04:53:43.907Z",
+  "prompts": [
+    {
+      "id": "b01",
+      "group": "wedge",
+      "prompt": "Usage dashboard for Acme's admins, ending when the deal closes",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b02",
+      "group": "wedge",
+      "prompt": "Approval flow for discount requests over 20%",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b03",
+      "group": "wedge",
+      "prompt": "Integration preview showing Acme's tickets flowing into Jira",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b04",
+      "group": "neighbour",
+      "prompt": "Partner portal for our Q1 summit",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b05",
+      "group": "wedge",
+      "prompt": "Renewal tracker for my book of accounts",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b06",
+      "group": "neighbour",
+      "prompt": "Support ticket triage board for our customer success team",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b07",
+      "group": "wedge",
+      "prompt": "Deal inspection workspace for a prospect call with every account and its open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b08",
+      "group": "wedge",
+      "prompt": "Expansion planner showing which accounts have room to grow",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b09",
+      "group": "neighbour",
+      "prompt": "Customer onboarding tracker for new accounts and their open tickets",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b10",
+      "group": "wedge",
+      "prompt": "QBR brief page for one account with usage, deals and open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b11",
+      "group": "wedge",
+      "prompt": "At-risk account alerts for the renewal team",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b12",
+      "group": "neighbour",
+      "prompt": "Deal registration portal for channel partners",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b13",
+      "group": "wedge",
+      "prompt": "Show a customer success manager every open ticket per account, sorted by priority, and let them add a note on the account",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b14",
+      "group": "wedge",
+      "prompt": "Deal desk console: list deals by stage, flag any over 20% discount, and approve or reject the discount with a reason",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b15",
+      "group": "ops",
+      "prompt": "Ops console to see weekly active users and api calls per account so we can spot accounts going quiet",
+      "objects": [
+        "Accounts",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b16",
+      "group": "neighbour",
+      "prompt": "Partner summit portal where partners register their attendance and pick sessions",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b17",
+      "group": "customer",
+      "prompt": "Customer status page for each account showing their open tickets and renewal date",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b18",
+      "group": "ops",
+      "prompt": "Internal tool for support leads to reassign tickets between assignees and close resolved ones",
+      "objects": [
+        "Tickets",
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b19",
+      "group": "wedge",
+      "prompt": "simple page for our sales team to submit discount requests under 15% and see whether they were approved",
+      "objects": [
+        "Deals",
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b20",
+      "group": "wedge",
+      "prompt": "renewal risk review - which accounts are red or amber, what usage did last week, and what deals are closing before renewal",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b21",
+      "group": "wedge",
+      "prompt": "we need a little dashboard for the QBR with Globex Retail",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b22",
+      "group": "ops",
+      "prompt": "Ticket escalation queue where agents mark a ticket escalated and pick who owns it",
+      "objects": [
+        "Tickets",
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b23",
+      "group": "customer",
+      "prompt": "Customer onboarding checklist app for new accounts, each account has steps to complete and the CSM ticks them off",
+      "objects": [
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b24",
+      "group": "wedge",
+      "prompt": "Usage alerts: list accounts where active users dropped two weeks in a row and let me log a follow-up",
+      "objects": [
+        "Accounts",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b25",
+      "group": "wedge",
+      "prompt": "Deal review approval workflow: reps submit deals for review, managers approve or send back",
+      "objects": [
+        "Deals",
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b26",
+      "group": "customer",
+      "prompt": "my accounts tickets in one place with filters by priority and status",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b27",
+      "group": "wedge",
+      "prompt": "integration preview: show how tickets from Northwind Labs will sync to Jira",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b28",
+      "group": "neighbour",
+      "prompt": "Event registration portal for our customer summit with attendee list and session capacity",
+      "objects": [
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b29",
+      "group": "ops",
+      "prompt": "Account health console for ops: health, seats, arr, and open high priority tickets per account",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b30",
+      "group": "wedge",
+      "prompt": "can you make an app where I pick a deal and it shows the account, usage history and related tickets, then I can request a discount review",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    }
+  ],
+  "results": [
+    {
+      "id": "b01",
+      "group": "wedge",
+      "prompt": "Usage dashboard for Acme's admins, ending when the deal closes",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:34:47.408Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "Deal usage dashboard",
+      "wallMs": 13808,
+      "onePage": false,
+      "builds": 1,
+      "calls": 3,
+      "tokens": 70475,
+      "costUsd": 0.020515485,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "13.8 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3674 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "3 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b02",
+      "group": "wedge",
+      "prompt": "Approval flow for discount requests over 20%",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:35:09.234Z",
+      "template": "Starting from the Discount approvals template",
+      "title": "Discount approvals",
+      "wallMs": 7956,
+      "onePage": false,
+      "builds": 1,
+      "calls": 2,
+      "tokens": 41811,
+      "costUsd": 0.00825105,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "8.0 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3316 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "2 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/ApprovalQueue.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b03",
+      "group": "wedge",
+      "prompt": "Integration preview showing Acme's tickets flowing into Jira",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:35:26.576Z",
+      "template": "Starting from the Jira integration preview template",
+      "title": "Acme tickets to Jira",
+      "wallMs": 19328,
+      "onePage": false,
+      "builds": 1,
+      "calls": 6,
+      "tokens": 137702,
+      "costUsd": 0.015819315,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "19.3 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 2997 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "6 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/MappingPreview.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b04",
+      "group": "neighbour",
+      "prompt": "Partner portal for our Q1 summit",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:36:00.114Z",
+      "template": "Starting from the Partner portal template",
+      "title": "Partner summit portal",
+      "wallMs": 16190,
+      "onePage": false,
+      "builds": 1,
+      "calls": 6,
+      "tokens": 130962,
+      "costUsd": 0.00945768,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "16.2 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3840 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "6 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/Overview.tsx",
+        "src/components/RegistrationForm.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b05",
+      "group": "wedge",
+      "prompt": "Renewal tracker for my book of accounts",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:36:33.132Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Renewal tracker",
+      "wallMs": 33534,
+      "onePage": false,
+      "builds": 2,
+      "calls": 14,
+      "tokens": 355325,
+      "costUsd": 0.034330125,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "33.5 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 4261 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "14 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b06",
+      "group": "neighbour",
+      "prompt": "Support ticket triage board for our customer success team",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:37:18.891Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Ticket triage board",
+      "wallMs": 45949,
+      "onePage": false,
+      "builds": 2,
+      "calls": 16,
+      "tokens": 503322,
+      "costUsd": 0.066218955,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "3 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "45.9 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3882 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "16 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/Escalate.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/TicketDetail.tsx",
+        "src/components/TicketList.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/lib/triage.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b07",
+      "group": "wedge",
+      "prompt": "Deal inspection workspace for a prospect call with every account and its open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:38:13.143Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "Deal inspection",
+      "wallMs": 19563,
+      "onePage": false,
+      "builds": 1,
+      "calls": 11,
+      "tokens": 288253,
+      "costUsd": 0.018868905000000002,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "4 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "19.6 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 4104 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "11 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AccountWorkspace.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b08",
+      "group": "wedge",
+      "prompt": "Expansion planner showing which accounts have room to grow",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:38:38.900Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "Expansion planner",
+      "wallMs": 15161,
+      "onePage": false,
+      "builds": 1,
+      "calls": 4,
+      "tokens": 100805,
+      "costUsd": 0.021796065,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "15.2 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 4539 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "4 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/ExpansionShortlist.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b09",
+      "group": "neighbour",
+      "prompt": "Customer onboarding tracker for new accounts and their open tickets",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:39:05.641Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Onboarding tracker",
+      "wallMs": 22750,
+      "onePage": false,
+      "builds": 1,
+      "calls": 4,
+      "tokens": 104227,
+      "costUsd": 0.026831189999999998,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "22.8 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3317 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "4 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/components/OnboardingPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b10",
+      "group": "wedge",
+      "prompt": "QBR brief page for one account with usage, deals and open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:39:42.104Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "QBR brief",
+      "wallMs": 20749,
+      "onePage": false,
+      "builds": 1,
+      "calls": 7,
+      "tokens": 190372,
+      "costUsd": 0.02929311,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "4 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "20.7 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 2970 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "7 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AccountBrief.tsx",
+        "src/components/AccountPicker.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b11",
+      "group": "wedge",
+      "prompt": "At-risk account alerts for the renewal team",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:40:23.185Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "Renewal risk board",
+      "wallMs": 27322,
+      "onePage": false,
+      "builds": 2,
+      "calls": 12,
+      "tokens": 312497,
+      "costUsd": 0.043655684999999986,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "27.3 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 5103 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "12 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/components/RiskBoard.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/lib/risk.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b12",
+      "group": "neighbour",
+      "prompt": "Deal registration portal for channel partners",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:40:58.426Z",
+      "template": "Starting from the Partner portal template",
+      "title": "Deal registration portal",
+      "wallMs": 19186,
+      "onePage": false,
+      "builds": 1,
+      "calls": 7,
+      "tokens": 167751,
+      "costUsd": 0.01972488,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "19.2 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 4529 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "7 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/ApprovalList.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/RegistrationForm.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b13",
+      "group": "wedge",
+      "prompt": "Show a customer success manager every open ticket per account, sorted by priority, and let them add a note on the account",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:41:29.333Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Open ticket desk",
+      "wallMs": 48477,
+      "onePage": false,
+      "builds": 1,
+      "calls": 12,
+      "tokens": 346092,
+      "costUsd": 0.080727315,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "48.5 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 1886 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "12 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AccountDetail.tsx",
+        "src/components/AccountList.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/lib/tickets.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b14",
+      "group": "wedge",
+      "prompt": "Deal desk console: list deals by stage, flag any over 20% discount, and approve or reject the discount with a reason",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:42:28.004Z",
+      "template": "Starting from the Discount approvals template",
+      "title": "Deal desk console",
+      "wallMs": 13880,
+      "onePage": false,
+      "builds": 1,
+      "calls": 5,
+      "tokens": 130843,
+      "costUsd": 0.018210749999999998,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "13.9 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 2810 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "5 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/ApprovalQueue.tsx",
+        "src/components/MapTable.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b15",
+      "group": "ops",
+      "prompt": "Ops console to see weekly active users and api calls per account so we can spot accounts going quiet",
+      "objects": [
+        "Accounts",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:42:49.319Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "Account usage console",
+      "wallMs": 15131,
+      "onePage": false,
+      "builds": 1,
+      "calls": 5,
+      "tokens": 120946,
+      "costUsd": 0.01839255,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "15.1 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3249 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "5 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/components/SignalsTable.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b16",
+      "group": "neighbour",
+      "prompt": "Partner summit portal where partners register their attendance and pick sessions",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:43:17.329Z",
+      "template": "Starting from the Partner portal template",
+      "title": "Partner summit portal",
+      "wallMs": 13669,
+      "onePage": false,
+      "builds": 1,
+      "calls": 4,
+      "tokens": 94180,
+      "costUsd": 0.01717662,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "13.7 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 2396 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "4 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/RegistrationForm.tsx",
+        "src/components/SessionBoard.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/lib/sessions.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b17",
+      "group": "customer",
+      "prompt": "Customer status page for each account showing their open tickets and renewal date",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:43:46.892Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Customer status",
+      "wallMs": 26198,
+      "onePage": false,
+      "builds": 1,
+      "calls": 12,
+      "tokens": 356315,
+      "costUsd": 0.05008755,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "26.2 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 1754 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "12 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AccountDetail.tsx",
+        "src/components/AccountList.tsx",
+        "src/components/AccountNotes.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b18",
+      "group": "ops",
+      "prompt": "Internal tool for support leads to reassign tickets between assignees and close resolved ones",
+      "objects": [
+        "Tickets",
+        "Accounts"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:44:23.745Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Ticket desk",
+      "wallMs": 29228,
+      "onePage": false,
+      "builds": 2,
+      "calls": 7,
+      "tokens": 194975,
+      "costUsd": 0.04826914499999999,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "29.2 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 2369 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "7 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/components/TicketActivity.tsx",
+        "src/components/TicketBoard.tsx",
+        "src/components/TicketDialog.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/lib/tickets.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b19",
+      "group": "wedge",
+      "prompt": "simple page for our sales team to submit discount requests under 15% and see whether they were approved",
+      "objects": [
+        "Deals",
+        "Accounts"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:45:01.764Z",
+      "template": "Starting from the Discount approvals template",
+      "title": "Discount requests",
+      "wallMs": 21795,
+      "onePage": false,
+      "builds": 2,
+      "calls": 7,
+      "tokens": 182542,
+      "costUsd": 0.027140775,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "21.8 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3425 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "7 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/DiscountBoard.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/RequestForm.tsx",
+        "src/components/RequestList.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b20",
+      "group": "wedge",
+      "prompt": "renewal risk review - which accounts are red or amber, what usage did last week, and what deals are closing before renewal",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:45:45.342Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "Renewal risk review",
+      "wallMs": 30846,
+      "onePage": false,
+      "builds": 2,
+      "calls": 9,
+      "tokens": 259618,
+      "costUsd": 0.04199734499999999,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "30.8 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3592 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "9 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/components/RiskDetail.tsx",
+        "src/components/RiskList.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b21",
+      "group": "wedge",
+      "prompt": "we need a little dashboard for the QBR with Globex Retail",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:46:27.812Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "QBR dashboard",
+      "wallMs": 15623,
+      "onePage": false,
+      "builds": 1,
+      "calls": 4,
+      "tokens": 109966,
+      "costUsd": 0.0280539,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "4 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "15.6 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 2972 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "4 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AccountOverview.tsx",
+        "src/components/AccountPicker.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b22",
+      "group": "ops",
+      "prompt": "Ticket escalation queue where agents mark a ticket escalated and pick who owns it",
+      "objects": [
+        "Tickets",
+        "Accounts"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:46:53.651Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Escalation queue",
+      "wallMs": 20903,
+      "onePage": false,
+      "builds": 1,
+      "calls": 5,
+      "tokens": 132612,
+      "costUsd": 0.030980249999999997,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "20.9 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 2314 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "5 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/EscalationQueue.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/escalation.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b23",
+      "group": "customer",
+      "prompt": "Customer onboarding checklist app for new accounts, each account has steps to complete and the CSM ticks them off",
+      "objects": [
+        "Accounts"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:47:28.154Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Onboarding checklist",
+      "wallMs": 22926,
+      "onePage": false,
+      "builds": 1,
+      "calls": 4,
+      "tokens": 107639,
+      "costUsd": 0.03342447,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "1 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "22.9 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 2221 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "4 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AccountList.tsx",
+        "src/components/Checklist.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/checklist.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b24",
+      "group": "wedge",
+      "prompt": "Usage alerts: list accounts where active users dropped two weeks in a row and let me log a follow-up",
+      "objects": [
+        "Accounts",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:48:07.685Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "Usage alerts",
+      "wallMs": 14967,
+      "onePage": false,
+      "builds": 1,
+      "calls": 4,
+      "tokens": 98642,
+      "costUsd": 0.018664664999999997,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "15.0 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3279 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "4 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AlertsPanel.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b25",
+      "group": "wedge",
+      "prompt": "Deal review approval workflow: reps submit deals for review, managers approve or send back",
+      "objects": [
+        "Deals",
+        "Accounts"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:48:43.007Z",
+      "template": "Starting from the Discount approvals template",
+      "title": "Deal review approvals",
+      "wallMs": 11770,
+      "onePage": false,
+      "builds": 1,
+      "calls": 4,
+      "tokens": 99498,
+      "costUsd": 0.013655955,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "11.8 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3388 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "4 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/ApprovalQueue.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b26",
+      "group": "customer",
+      "prompt": "my accounts tickets in one place with filters by priority and status",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:49:08.879Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Renewal tracker",
+      "wallMs": 17478,
+      "onePage": false,
+      "builds": 1,
+      "calls": 5,
+      "tokens": 118650,
+      "costUsd": 0.019372005000000005,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "17.5 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3143 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "5 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/components/TicketsPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b27",
+      "group": "wedge",
+      "prompt": "integration preview: show how tickets from Northwind Labs will sync to Jira",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:49:50.083Z",
+      "template": "Starting from the Jira integration preview template",
+      "title": "Jira sync preview",
+      "wallMs": 11499,
+      "onePage": false,
+      "builds": 1,
+      "calls": 3,
+      "tokens": 69711,
+      "costUsd": 0.017451915,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "11.5 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3496 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "3 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/MappingPreview.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b28",
+      "group": "neighbour",
+      "prompt": "Event registration portal for our customer summit with attendee list and session capacity",
+      "objects": [
+        "Accounts"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:50:16.591Z",
+      "template": "Starting from the Partner portal template",
+      "title": "Summit registration",
+      "wallMs": 27085,
+      "onePage": false,
+      "builds": 1,
+      "calls": 7,
+      "tokens": 189594,
+      "costUsd": 0.034876545,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "1 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "27.1 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 1567 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "7 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AccountsPanel.tsx",
+        "src/components/AttendeeList.tsx",
+        "src/components/Capacity.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/RegistrationForm.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/lib/sessions.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b29",
+      "group": "ops",
+      "prompt": "Account health console for ops: health, seats, arr, and open high priority tickets per account",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:51:03.539Z",
+      "template": "Starting from the Usage dashboard template",
+      "title": "Account health console",
+      "wallMs": 27860,
+      "onePage": false,
+      "builds": 2,
+      "calls": 9,
+      "tokens": 214949,
+      "costUsd": 0.023243625,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "27.9 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3219 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "9 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b30",
+      "group": "wedge",
+      "prompt": "can you make an app where I pick a deal and it shows the account, usage history and related tickets, then I can request a discount review",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ],
+      "completed": true,
+      "at": "2026-12-20T04:52:13.981Z",
+      "template": "Starting from the Discount approvals template",
+      "title": "Deal discount reviews",
+      "wallMs": 29092,
+      "onePage": false,
+      "builds": 1,
+      "calls": 6,
+      "tokens": 164505,
+      "costUsd": 0.019778985,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "4 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "29.1 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 4461 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "6 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/ApprovalQueue.tsx",
+        "src/components/DealWorkspace.tsx",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ]
+    }
+  ]
+}

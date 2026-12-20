@@ -7,7 +7,7 @@
 // Usage:
 //   node scripts/eval-builder.mjs --base http://127.0.0.1:4451 \
 //     --out docs/eval/builder-before [--prompts docs/eval/builder-prompts.json]
-//     [--only b01,b02] [--shots DIR] [--session untl-eval-builder] [--force]
+//     [--only b01,b02] [--shots DIR] [--dump DIR] [--session untl-eval-builder] [--force]
 //
 // The server must run with UNTL_FIREWORKS_KEY and UNTL_PLAN_LIMIT=1000. Never
 // pass the key here or write it to a file. Uses agent-browser (named session,
@@ -29,6 +29,7 @@ const out = arg("out");
 const promptsFile = arg("prompts", "docs/eval/builder-prompts.json");
 const only = arg("only").split(",").filter(Boolean);
 const shots = arg("shots");
+const dump = arg("dump");
 const session = arg("session", `untl-eval-builder-${process.pid}`);
 if (!out) throw Error("Give --out FILE (without extension)");
 if (!["127.0.0.1", "localhost"].includes(new URL(base).hostname)) throw Error("Use a local server.");
@@ -409,7 +410,7 @@ function renderMarkdown(doc) {
   const lines = [];
   lines.push(`# Builder evaluation: ${doc.name}`, "");
   lines.push(
-    `Method: ${doc.prompts.length} connected-map prompts through a local Untl server with Nexus Auto, project builder (/api/builds), one fresh workspace account, sample SaaS map (Accounts, Deals, Tickets, Usage) bound per prompt. Each app was launched and opened at 390x844 with agent-browser.`,
+    `Method: ${doc.prompts.length} connected-map prompts through a local Untl server with Nexus Auto, project builder (/api/builds), a fresh workspace account per prompt, sample SaaS map (Accounts, Deals, Tickets, Usage) bound per prompt. Each app was launched and opened at 390x844 with agent-browser.`,
     "",
   );
   lines.push("Checks (fixed before the first run):", "");
@@ -441,9 +442,10 @@ function renderMarkdown(doc) {
   return lines.join("\n");
 }
 
-async function main() {
+// A fresh workspace per prompt: the map datasets and links are created again
+// under a new account so projects never share the 3 MB workspace file limit.
+async function setupWorkspace() {
   const cookie = await signup(base);
-  // Connected map: create the four sample datasets once and link them.
   const ids = {};
   for (const [name, ds] of Object.entries(fixture.map)) {
     const { data } = await api(base, "/api/datasets", {
@@ -466,7 +468,10 @@ async function main() {
       },
     });
   }
+  return { cookie, ids };
+}
 
+async function main() {
   let doc = null;
   if (existsSync(out + ".json")) {
     try {
@@ -516,6 +521,7 @@ async function main() {
       source: null,
     };
     try {
+      const { cookie, ids } = await setupWorkspace();
       const made = await buildPrompt(cookie, prompt, ids);
       const r = made.result;
       row.template =
@@ -540,6 +546,14 @@ async function main() {
       row.costUsd = r.receipt?.costUsd ?? 0;
       const files = made.files || {};
       row.source = Object.keys(files);
+      if (dump && Object.keys(files).length) {
+        mkdirSync(join(dump, prompt.id), { recursive: true });
+        for (const [path, text] of Object.entries(files)) {
+          const target = join(dump, prompt.id, path.replace(/^src\//, ""));
+          mkdirSync(join(target, ".."), { recursive: true });
+          writeFileSync(target, text);
+        }
+      }
       if (row.onePage || !Object.keys(files).length) {
         const miss = { ok: false, detail: "one-page fallback, no project files" };
         for (const key of ["mapBound", "noDeadButtons", "actionsAndTables", "emptyAndError"]) row.checks[key] = miss;

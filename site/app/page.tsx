@@ -17,6 +17,19 @@ const trust = [
   { term: "Open core", line: "Public code, commercial self-host licence.", href: REPO, external: true },
 ];
 
+/* No lock-in. Verified in the repository:
+   src/builder/project_files.rs (zip export with package.json and untl.json, zip and manifest import),
+   sandbox/template/package.json and vite.config.ts (npm ci, npm run build),
+   docs/self-host.md and deploy/ (Docker image, Compose, Helm, Postgres with UNTL_DATABASE_URL),
+   licensing/README.md (source-available, signed licence, evaluation licence until 18 Jan 2027),
+   docs/concepts.md (apps read through the Business map and never copy it). */
+const exitFacts = [
+  { term: "Export", line: "Every app downloads as a zip that builds on its own with npm run build, plus untl.json." },
+  { term: "Self-host", line: "Docker image, Compose, Helm, or several servers on Postgres." },
+  { term: "Open core", line: "Public code, source-available. Self-host needs a signed licence; a free evaluation licence runs until 18 Jan 2027." },
+  { term: "Your data", line: "Stays on your Business map, connected to your own sources. Apps never hold the only copy. Import back with untl.json." },
+];
+
 const plans = [
   { name: "Pilot", price: "Free", per: "for 14 days" },
   { name: "Design partner", price: "$500", per: "a month" },
@@ -267,6 +280,27 @@ export default async function Home() {
                 loading="lazy"
                 decoding="async"
               />
+            </div>
+          </div>
+          {/* No lock-in block. Facts and file citations are in exitFacts above and in docs/leaving-untl.md. */}
+          <div className="exit-block">
+            <div>
+              <h3 className="t-title text-ink">If we disappear, your apps don&apos;t.</h3>
+              <p className="t-body mt-3 max-w-[340px] text-body">
+                No lock-in. Everything here is in the public repository today.
+              </p>
+              <Link href="/docs/leaving-untl/" className="btn-link mt-4">
+                Read the exit guide
+                <ArrowUpRight />
+              </Link>
+            </div>
+            <div className="exit-rows">
+              {exitFacts.map((f) => (
+                <div key={f.term} className="exit-row">
+                  <span className="t-body-m text-ink">{f.term}</span>
+                  <span className="t-body text-body">{f.line}</span>
+                </div>
+              ))}
             </div>
           </div>
         </section>

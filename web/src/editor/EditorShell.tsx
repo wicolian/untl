@@ -8,20 +8,22 @@ import {
 import {
   Activity,
   ArrowLeft,
-  Flag,
   Code2,
   ExternalLink,
   Eye,
+  Flag,
   History,
   MessageSquare,
   Monitor,
   PanelLeftClose,
   PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
+  RefreshCw,
   Rows3,
+  ShieldCheck,
   Smartphone,
 } from "lucide-react";
+import { parseLocalInput } from "../time";
+import { localTime } from "./PublishPanel";
 import "./editor.css";
 import "./contract.css";
 
@@ -45,10 +47,12 @@ const tabNames = {
   activity: "Activity",
   outcome: "Outcome",
 };
+const DAY = 86_400_000;
 
 // The full-window editor used for a new draft and for a running app: one top
-// bar, the conversation on the left, the app on the right. On a phone the
-// conversation and the app are two tabs at the bottom.
+// bar, the conversation on the left, the app on the right. Same layout in
+// every state. On a phone the conversation and the app are two tabs at the
+// bottom.
 export function EditorShell({
   label,
   back,
@@ -67,6 +71,7 @@ export function EditorShell({
   device,
   onDevice,
   openHref,
+  onReload,
   primary,
   more,
   chat,
@@ -74,8 +79,10 @@ export function EditorShell({
   showApp,
   initialPane = "chat",
   contract,
-  until,
-  overview,
+  contractRequest,
+  plan,
+  onSaveEnds,
+  onCloseApp,
   children,
 }: {
   label: string;
@@ -95,6 +102,7 @@ export function EditorShell({
   device: Device;
   onDevice: (device: Device) => void;
   openHref?: string;
+  onReload?: () => void;
   primary: ReactNode;
   more: ReactNode;
   chat: ReactNode;
@@ -104,21 +112,24 @@ export function EditorShell({
   initialPane?: "chat" | "app";
   // The Contract panel on the right: what the app may do, in plain words.
   contract?: ReactNode;
-  // The Until line beside the state, for an app that has an end.
-  until?: ReactNode;
-  // The app's own header for a running app: what it is, who uses it, when it
-  // ends and the main actions. It replaces the top bar, and the views move to
-  // a row of text tabs under it.
-  overview?: ReactNode;
+  // Bump to open the Contract panel from elsewhere (Publish popover Details).
+  contractRequest?: number;
+  // While a plan is on the stage: one label instead of the view tabs.
+  plan?: boolean;
+  // Live apps: the state pill opens the Until popover.
+  onSaveEnds?: (deadline: number) => Promise<void>;
+  onCloseApp?: () => void;
   children: ReactNode;
 }) {
   const [chatOpen, setChatOpen] = useState(true);
-  // With an overview the key facts are already on top, so the Contract opens
-  // only when asked for.
-  const [contractOpen, setContractOpen] = useState(
-    () => !overview && (typeof window === "undefined" || window.innerWidth >= 1180),
-  );
+  // The Contract panel is closed by default in every state; it opens from the
+  // shield button, or from Details in the Publish popover.
+  const [contractOpen, setContractOpen] = useState(false);
   const [pane, setPane] = useState<"chat" | "app">(initialPane);
+  const [untilOpen, setUntilOpen] = useState(false);
+  const [endsValue, setEndsValue] = useState("");
+  const [endsBusy, setEndsBusy] = useState(false);
+  const [endsError, setEndsError] = useState("");
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -128,6 +139,9 @@ export function EditorShell({
     setPane("app");
   }, [showApp]);
   useEffect(() => {
+    if (contractRequest) setContractOpen(true);
+  }, [contractRequest]);
+  useEffect(() => {
     // The editor covers the page; keep the page behind it from scrolling.
     const html = document.documentElement;
     const before = html.style.overflow;
@@ -136,6 +150,23 @@ export function EditorShell({
       html.style.overflow = before;
     };
   }, []);
+  async function saveEnds(next: number) {
+    if (!onSaveEnds || endsBusy) return;
+    if (!Number.isFinite(next) || next <= Date.now()) {
+      setEndsError("Choose an end time in the future.");
+      return;
+    }
+    setEndsError("");
+    setEndsBusy(true);
+    try {
+      await onSaveEnds(next);
+      setUntilOpen(false);
+    } catch (e) {
+      setEndsError((e as Error).message || "Could not save the end time.");
+    } finally {
+      setEndsBusy(false);
+    }
+  }
   // Text tabs. Arrow keys move between them, as in any tab list.
   const tabList = (textOnly: boolean) => (
     <div
@@ -186,142 +217,156 @@ export function EditorShell({
       })}
     </div>
   );
-  const deviceGroup = (
-    tab === "preview" && (
-      <div className="ed-device" role="group" aria-label="Preview width">
+  const canUntil = !!(onSaveEnds || onCloseApp) && tone === "live";
+  const untilPopover = untilOpen && canUntil && (
+    <div className="ed-until-pop" role="dialog" aria-label="Until when">
+      <h2>Until when</h2>
+      {onSaveEnds ? (
+        <>
+          <div className="ed-until-presets">
+            {[
+              { label: "+1 day", ms: DAY },
+              { label: "+1 week", ms: 7 * DAY },
+            ].map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className="ed-until-btn"
+                disabled={endsBusy}
+                onClick={() => void saveEnds(Date.now() + p.ms)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <form
+            className="ed-until-date"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveEnds(parseLocalInput(endsValue));
+            }}
+          >
+            <label>
+              <span>At a date</span>
+              <input
+                type="datetime-local"
+                value={endsValue}
+                min={localTime(Date.now() + 60_000)}
+                onChange={(e) => setEndsValue(e.target.value)}
+              />
+            </label>
+            <button type="submit" className="ed-until-btn" disabled={endsBusy || !endsValue}>
+              Save
+            </button>
+          </form>
+        </>
+      ) : (
+        <p className="ed-until-note">
+          The end of an app for chosen people cannot change here. You can close it early.
+        </p>
+      )}
+      {endsError && (
+        <p className="ed-pub-error" role="alert">
+          {endsError}
+        </p>
+      )}
+      {onCloseApp && (
         <button
           type="button"
-          className="ed-icon"
-          aria-pressed={device === "desktop"}
-          aria-label="Desktop width"
-          title="Desktop width"
-          onClick={() => onDevice("desktop")}
+          className="ed-until-close"
+          onClick={() => {
+            setUntilOpen(false);
+            onCloseApp();
+          }}
         >
-          <Monitor size={16} />
+          End now
         </button>
-        <button
-          type="button"
-          className="ed-icon"
-          aria-pressed={device === "phone"}
-          aria-label="Phone width"
-          title="Phone width"
-          onClick={() => onDevice("phone")}
-        >
-          <Smartphone size={16} />
-        </button>
-      </div>
-    )
+      )}
+    </div>
   );
-  const contractToggle = (labelled: boolean) =>
-    contract && (
-      <button
-        type="button"
-        className={labelled ? "ed-toggle ed-contract-toggle" : "ed-icon ed-contract-toggle"}
-        aria-pressed={contractOpen}
-        aria-label={labelled ? undefined : contractOpen ? "Hide the contract" : "Show the contract"}
-        title={contractOpen ? "Hide the contract" : "Show the contract"}
-        onClick={() => setContractOpen((v) => !v)}
-      >
-        {contractOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
-        {labelled && "Contract"}
-      </button>
-    );
   return (
     <section
       className={
         "ed" +
-        (overview ? " has-overview" : "") +
         (chatOpen ? "" : " is-chat-hidden") +
         (pane === "app" ? " is-pane-app" : " is-pane-chat")
       }
       aria-label={label}
     >
-      {overview ? (
-        <>
-          {overview}
-          <div className="ed-viewbar">
-            <button
-              type="button"
-              className="ed-toggle ed-chat-toggle"
-              aria-pressed={chatOpen}
-              title={chatOpen ? "Hide chat" : "Show chat"}
-              onClick={() => setChatOpen((v) => !v)}
-            >
-              {chatOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-              Chat
-            </button>
-            {tabList(true)}
-            <span className="ed-viewbar-end">
-              {deviceGroup}
-              {contractToggle(true)}
-            </span>
-          </div>
-        </>
-      ) : (
-        <header className="ed-top">
-          <div className="ed-left">
-            <button
-              type="button"
-              className="ed-icon"
-              onClick={back}
-              disabled={backDisabled}
-              aria-label={backLabel}
-              title={backLabel}
-            >
-              <ArrowLeft size={18} />
-            </button>
-            <input
-              ref={titleRef}
-              className="ed-title"
-              aria-label="App name"
-              title={titleReadOnly ? title : "Rename"}
-              maxLength={100}
-              placeholder="App name"
-              value={title}
-              readOnly={titleReadOnly || !onTitle}
-              size={Math.max(6, Math.min(28, title.length + 1))}
-              onChange={(e) => onTitle?.(e.target.value)}
-              onBlur={() => onTitleDone?.()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-              }}
-            />
-            <span className={"ed-state is-" + tone}>{state}</span>
-            {until && <span className="ed-until">{until}</span>}
-          </div>
-          <div className="ed-mid">
-            <button
-              type="button"
-              className="ed-icon ed-chat-toggle"
-              aria-pressed={!chatOpen}
-              aria-label={chatOpen ? "Hide chat" : "Show chat"}
-              title={chatOpen ? "Hide chat" : "Show chat"}
-              onClick={() => setChatOpen((v) => !v)}
-            >
-              {chatOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-            </button>
-            {tabList(false)}
-            {deviceGroup}
-            {openHref && (
-              <a
-                className="ed-icon"
-                href={openHref}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Open in a new tab"
-                title="Open in a new tab"
+      <header className="ed-top">
+        <div className="ed-left">
+          <button
+            type="button"
+            className="ed-icon"
+            onClick={back}
+            disabled={backDisabled}
+            aria-label={backLabel}
+            title={backLabel}
+          >
+            <ArrowLeft size={18} />
+          </button>
+          <input
+            ref={titleRef}
+            className="ed-title"
+            aria-label="App name"
+            title={titleReadOnly ? title : "Rename"}
+            maxLength={100}
+            placeholder="App name"
+            value={title}
+            readOnly={titleReadOnly || !onTitle}
+            size={Math.max(6, Math.min(28, title.length + 1))}
+            onChange={(e) => onTitle?.(e.target.value)}
+            onBlur={() => onTitleDone?.()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            }}
+          />
+          {canUntil ? (
+            <div className="ed-until-wrap">
+              <button
+                type="button"
+                className={"ed-state is-" + tone}
+                aria-expanded={untilOpen}
+                aria-haspopup="dialog"
+                title="Change when the app ends"
+                onClick={() => {
+                  setEndsValue(localTime(Date.now() + 7 * DAY));
+                  setEndsError("");
+                  setUntilOpen((v) => !v);
+                }}
               >
-                <ExternalLink size={16} />
-              </a>
-            )}
-          </div>
-          <div className="ed-right">
-            {contractToggle(false)}
-            {more}
-            {primary}
-          </div>
-        </header>
-      )}
+                {state}
+              </button>
+              {untilPopover}
+            </div>
+          ) : (
+            <span className={"ed-state is-" + tone}>{state}</span>
+          )}
+        </div>
+        <div className="ed-mid">
+          {plan ? (
+            <span className="ed-plan-label">Plan</span>
+          ) : (
+            tabList(false)
+          )}
+        </div>
+        <div className="ed-right">
+          {contract && (
+            <button
+              type="button"
+              className="ed-icon ed-contract-toggle"
+              aria-pressed={contractOpen}
+              aria-label="What this app can do"
+              title="What this app can do"
+              onClick={() => setContractOpen((v) => !v)}
+            >
+              <ShieldCheck size={17} />
+            </button>
+          )}
+          {more}
+          {primary}
+        </div>
+      </header>
       <div
         className={
           "ed-body" +
@@ -330,10 +375,80 @@ export function EditorShell({
         }
       >
         <aside className="ed-chat" aria-label="Chat">
+          <button
+            type="button"
+            className="ed-icon ed-chat-toggle"
+            aria-pressed={!chatOpen}
+            aria-label={chatOpen ? "Hide chat" : "Show chat"}
+            title={chatOpen ? "Hide chat" : "Show chat"}
+            onClick={() => setChatOpen((v) => !v)}
+          >
+            {chatOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+          </button>
           {chat}
         </aside>
         <div className="ed-main">
+          {!chatOpen && (
+            <button
+              type="button"
+              className="ed-icon ed-chat-open"
+              aria-label="Show chat"
+              title="Show chat"
+              onClick={() => setChatOpen(true)}
+            >
+              <PanelLeftOpen size={16} />
+            </button>
+          )}
           {banner}
+          {tab === "preview" && !plan && (onReload || openHref) && (
+            <div className="ed-stage-tools">
+              <div className="ed-device" role="group" aria-label="Preview width">
+                <button
+                  type="button"
+                  className="ed-icon"
+                  aria-pressed={device === "desktop"}
+                  aria-label="Desktop width"
+                  title="Desktop width"
+                  onClick={() => onDevice("desktop")}
+                >
+                  <Monitor size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="ed-icon"
+                  aria-pressed={device === "phone"}
+                  aria-label="Phone width"
+                  title="Phone width"
+                  onClick={() => onDevice("phone")}
+                >
+                  <Smartphone size={15} />
+                </button>
+              </div>
+              {onReload && (
+                <button
+                  type="button"
+                  className="ed-icon"
+                  aria-label="Reload the preview"
+                  title="Reload the preview"
+                  onClick={onReload}
+                >
+                  <RefreshCw size={15} />
+                </button>
+              )}
+              {openHref && (
+                <a
+                  className="ed-icon"
+                  href={openHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Open in a new tab"
+                  title="Open in a new tab"
+                >
+                  <ExternalLink size={15} />
+                </a>
+              )}
+            </div>
+          )}
           <div
             className={
               "ed-stage is-" + tab + (tab === "preview" ? " is-" + device : "")
