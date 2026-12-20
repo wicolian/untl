@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useState, useRef } from "react";
 import { Check, Search, Columns2, ArrowRight, X } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent, CardFooter } from "./card";
@@ -115,10 +116,10 @@ function View({
     opposite: number,
     side: string,
   ) => (
-    <select
+    <Select
       aria-label={side + " record"}
       value={index}
-      onChange={(e) => set(+e.target.value)}
+      onValueChange={(nextValue) => set(+nextValue)}
     >
       {rows.map((row, i) => (
         <option key={i} value={i} disabled={i === opposite}>
@@ -126,7 +127,7 @@ function View({
           {s.key !== s.label ? " · " + show(row[s.key]) : ""}
         </option>
       ))}
-    </select>
+    </Select>
   );
   return (
     <div

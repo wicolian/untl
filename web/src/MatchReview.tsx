@@ -9,13 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select } from "@/ui/Select";
 import { Switch } from "@/components/ui/switch";
 
 /** One source record as the review shows it. */
@@ -434,6 +428,8 @@ function Settings({
                 <li key={field} className="flex items-center justify-between gap-3">
                   <span className="truncate font-mono text-[12.5px] text-[var(--body)]">{field}</span>
                   <Select
+                    aria-label={`Source that wins ${field}`}
+                    className="w-48"
                     value={review.precedence[field] ?? ANY}
                     disabled={busy}
                     onValueChange={(v) =>
@@ -443,17 +439,12 @@ function Settings({
                       )
                     }
                   >
-                    <SelectTrigger aria-label={`Source that wins ${field}`} className="w-48">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={ANY}>Usual order</SelectItem>
-                      {review.sources.map((s) => (
-                        <SelectItem key={s.source} value={s.source}>
-                          {s.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
+                    <option value={ANY}>Usual order</option>
+                    {review.sources.map((s) => (
+                      <option key={s.source} value={s.source}>
+                        {s.label}
+                      </option>
+                    ))}
                   </Select>
                 </li>
               ))}

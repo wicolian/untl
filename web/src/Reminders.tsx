@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useCallback, useEffect, useState } from "react";
 import type { Run } from "./types";
 import { api, ApiError } from "./api";
@@ -152,48 +153,48 @@ export function Reminders({ run }: { run: Run }) {
       <form className="rem-form" onSubmit={savePlan}>
         <label className="rem-field">
           <span>Quiet hours start</span>
-          <select
+          <Select
             value={quietStart}
-            onChange={(e) => setQuietStart(Number(e.target.value))}
+            onValueChange={(nextValue) => setQuietStart(Number(nextValue))}
           >
             {HOURS.map((h) => (
               <option key={h} value={h}>
                 {hourLabel(h)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="rem-field">
           <span>Quiet hours end</span>
-          <select
+          <Select
             value={quietEnd}
-            onChange={(e) => setQuietEnd(Number(e.target.value))}
+            onValueChange={(nextValue) => setQuietEnd(Number(nextValue))}
           >
             {HOURS.map((h) => (
               <option key={h} value={h}>
                 {hourLabel(h)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="rem-field">
           <span>Limit per person</span>
-          <select
+          <Select
             value={maxPer}
-            onChange={(e) => setMaxPer(Number(e.target.value))}
+            onValueChange={(nextValue) => setMaxPer(Number(nextValue))}
           >
             {[1, 2, 3, 4, 5].map((n) => (
               <option key={n} value={n}>
                 {n}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="rem-field">
           <span>Fallback person</span>
-          <select
+          <Select
             value={fallback}
-            onChange={(e) => setFallback(e.target.value)}
+            onValueChange={(nextValue) => setFallback(nextValue)}
           >
             <option value="">None</option>
             {data.guests.map((g) => (
@@ -201,7 +202,7 @@ export function Reminders({ run }: { run: Run }) {
                 {g.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <div className="rem-actions">
           <button

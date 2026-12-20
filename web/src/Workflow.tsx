@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import {
@@ -332,12 +333,12 @@ export default function Workflow({
                   <label className="wf-label" htmlFor="wf-kind">
                     Flow type
                   </label>
-                  <select
+                  <Select
                     id="wf-kind"
                     className="wf-input"
                     value={manifest.kind}
-                    onChange={(e) =>
-                      changeKind(e.target.value as Manifest["kind"])
+                    onValueChange={(nextValue) =>
+                      changeKind(nextValue as Manifest["kind"])
                     }
                   >
                     {KINDS.map((k) => (
@@ -345,7 +346,7 @@ export default function Workflow({
                         {KIND_LABEL[k]}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
                 {manifest.kind !== "awards" && (
                   <div className="wf-field">

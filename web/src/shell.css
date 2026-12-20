@@ -1,0 +1,275 @@
+/* Workspace shelves use the same small illustrations as the prompt gallery. */
+.stage:has(.apps-page) {
+  width: min(1040px, 100% - 72px);
+}
+.apps-page h1 {
+  font-size: clamp(32px, 3.2vw, 44px);
+  font-weight: 550;
+  letter-spacing: -0.05em;
+  line-height: 1.15;
+}
+.apps-page .keep-banner {
+  margin-top: 24px;
+  border-radius: 12px;
+  border-color: var(--until-edge);
+}
+.keep-banner .keep-main,
+.shelf-heading,
+.app-toolbar,
+.app-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.keep-banner .keep-actions {
+  flex: none;
+  margin: 0;
+}
+.shelf-heading {
+  margin: 36px 0 16px;
+}
+.shelf-heading h2 {
+  font-size: var(--text-lg);
+  letter-spacing: -0.025em;
+  font-weight: 560;
+}
+.shelf-heading .u-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+.app-toolbar {
+  margin: 24px 0;
+}
+.app-toolbar .apps-search {
+  margin: 0;
+  min-width: 0;
+}
+.view-switch {
+  display: flex;
+  padding: 3px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.view-switch button {
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
+  min-width: 36px;
+  height: 32px;
+  border-radius: 7px;
+  color: var(--quiet);
+}
+.view-switch button[aria-pressed="true"] {
+  background: var(--panel);
+  box-shadow: 0 1px 3px var(--line-strong);
+  color: var(--ink);
+}
+.app-grid,
+.apps-page .tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.app-card,
+.apps-page .tpl-card {
+  border-radius: 16px;
+  padding: 12px;
+  text-align: left;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.app-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 16px;
+}
+.app-card > :not(.app-art) {
+  width: 100%;
+  padding-inline: 4px;
+}
+.app-caption strong {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  font-weight: 560;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-card small {
+  color: var(--quiet);
+  font-size: var(--text-xs);
+}
+.app-card > :last-child {
+  margin-top: 12px;
+}
+.app-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.app-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.app-status[data-status="Live"] {
+  color: var(--verified);
+}
+.app-art {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 2;
+  border-radius: 10px;
+  background: var(--well);
+  margin-bottom: 10px;
+}
+.app-art .gal-art {
+  width: 62%;
+  height: auto;
+  filter: drop-shadow(0 4px 5px color-mix(in srgb, var(--ink) 8%, transparent));
+}
+.app-art .gal-frame {
+  fill: var(--panel);
+}
+.app-art .gal-box {
+  fill: var(--paper);
+}
+.app-art .gal-line {
+  stroke-width: 1.5;
+}
+.apps-page .tpl-art {
+  width: 100%;
+}
+.studio-stage .home {
+  width: min(740px, 100%);
+  margin: clamp(32px, 18vh, 200px) auto 0;
+}
+.home .compose {
+  border-radius: 20px;
+  background: var(--panel);
+  padding: 20px;
+}
+.home .compose:has(textarea:focus-visible) {
+  border-color: var(--line-strong);
+  box-shadow: 0 4px 24px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.start-options,
+.home .home-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 20px;
+  border: 0;
+}
+.start-options button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--body);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+.start-options button:hover {
+  background: var(--well);
+}
+.home .home-tabs {
+  margin-top: 8px;
+}
+.home-tab[aria-expanded="true"] {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-card:hover,
+  .apps-page .tpl-card:hover {
+    border-color: var(--line-strong);
+  }
+  .app-art .gal-art {
+    transition: transform var(--dur-panel) var(--ease-out);
+  }
+  .app-card:hover .gal-art {
+    transform: translateY(-3px) scale(1.025);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio-stage .home,
+  .set-panel .set-body,
+  .app-card,
+  .ledger-table button.ledger-row,
+  .home-tab-body > * {
+    animation: u-arrive var(--dur-panel) var(--ease-out) backwards;
+  }
+  .ledger-table button:nth-child(3) {
+    animation-delay: 32ms;
+  }
+  .ledger-table button:nth-child(4) {
+    animation-delay: 64ms;
+  }
+  .ledger-table button:nth-child(n + 5) {
+    animation-delay: 96ms;
+  }
+  .u-options,
+  .mention-list,
+  .workspace [data-slot="dropdown-menu-content"] {
+    animation: u-pop var(--dur-fast) var(--ease-out);
+  }
+  .mention-list {
+    transform-origin: top left;
+  }
+  .workspace :is(.u-primary, .u-icon, .view-switch button):active:enabled {
+    transform: scale(0.97);
+  }
+  .github-return {
+    animation: shell-toast var(--dur-panel) var(--ease-out);
+  }
+  @keyframes shell-toast {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+  }
+}
+@media (max-width: 1080px) {
+  .app-grid,
+  .apps-page .tpl-grid {
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .stage:has(.apps-page) {
+    width: calc(100% - 36px);
+  }
+  .app-grid,
+  .apps-page .tpl-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .keep-banner .keep-main {
+    flex-direction: column;
+    align-items: start;
+  }
+  .studio-stage .home {
+    margin-top: 8vh;
+  }
+  .home .compose {
+    padding: 12px;
+  }
+  .view-switch button {
+    height: 40px;
+    min-width: 40px;
+  }
+}

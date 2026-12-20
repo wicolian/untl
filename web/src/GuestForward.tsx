@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useState } from "react";
 import type { Guest } from "./types";
 import { api, ApiError } from "./api";
@@ -171,9 +172,9 @@ export function GuestForward({
           )}
           <label className="fwd-pick">
             <span>Confirm or correct the match</span>
-            <select
+            <Select
               value={chosen}
-              onChange={(e) => setChosen(e.target.value)}
+              onValueChange={(nextValue) => setChosen(nextValue)}
             >
               <option value="">Choose a person</option>
               {candidates.map((c) => (
@@ -182,7 +183,7 @@ export function GuestForward({
                   {c.team ? ` · ${c.team}` : ""}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <button
             type="button"

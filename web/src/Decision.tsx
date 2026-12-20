@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { api } from "./api";
@@ -173,16 +174,16 @@ export default function Decision({ app }: { app: AppRun }) {
               </label>
               <label>
                 Evidence row
-                <select
+                <Select
                   value={pick}
-                  onChange={(event) => setPick(event.target.value)}
+                  onValueChange={(nextValue) => setPick(nextValue)}
                 >
                   {options.map((option, index) => (
                     <option key={index} value={index}>
                       {option.label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               {error && (
                 <p className="error" role="alert">

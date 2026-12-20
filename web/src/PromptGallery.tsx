@@ -10,7 +10,7 @@ import {
 import "./gallery.css";
 
 // A tiny line drawing of the shape the prompt makes. No images to load.
-function TinyPreview({ kind }: { kind: GalleryPrompt["preview"] }) {
+export function TinyPreview({ kind }: { kind: GalleryPrompt["preview"] }) {
   return (
     <svg
       className="gal-art"

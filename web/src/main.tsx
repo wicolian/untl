@@ -23,6 +23,7 @@ import {
   Database,
   FileSpreadsheet,
   Hourglass,
+  House,
   Layers,
   LayoutGrid,
   Menu,
@@ -57,6 +58,7 @@ import { draftManifest, parseManifest } from "./manifest";
 import { importTemplate, exportTemplate } from "./template";
 import { readProposal } from "./planner";
 import "./style.css";
+import "./shell.css";
 import { clearStoredDraft, type DraftReturn } from "./versions";
 import { receiptLine } from "./receipt";
 import ScreenBoundary, {
@@ -373,8 +375,11 @@ function Workspace({
   const [joinOpen, setJoinOpen] = useState(false);
   const role = useRole();
   const place = useWorkspaceLabel();
-  const [page, show] = useState(location.hash.slice(1) || "create");
+  const [page, show] = useState(
+    location.hash.slice(1) || (tryPrompt || (state.sandbox && !isDemo) ? "create" : "home"),
+  );
   const [extra, setExtra] = useState<WorkspaceData>();
+  const [edits, setEdits] = useState(new Map<string, number>());
   const [projects, setProjects] = useState<
     { id: string; title: string; updated: number }[]
   >([]);
@@ -441,17 +446,21 @@ function Workspace({
   }, []);
   useEffect(() => {
     void reloadContext().catch(() => {});
+    let active = true;
     api<{ projects: { id: string; title: string; updated: number; app: string | null; versions?: number }[] }>(
       "/api/projects",
     )
-      .then((r) =>
+      .then((r) => {
+        if (!active) return;
+        setEdits(new Map((r.projects ?? []).flatMap((p) => p.app ? [[p.app, p.updated] as const] : [])));
         setProjects(
           (r.projects ?? [])
             .filter((p) => !p.app && (p.versions ?? 0) > 0)
             .map((p) => ({ id: p.id, title: p.title, updated: p.updated })),
-        ),
-      )
+        );
+      })
       .catch(() => {});
+    return () => { active = false; };
   }, [reloadContext, page]);
   useEffect(() => {
     const onFocus = () => {
@@ -530,7 +539,8 @@ function Workspace({
   const createId = page.startsWith("create/") ? page.slice(7) : "";
   // Work screens (the map, a draft or an app editor) give the canvas the
   // width: the sidebar shows as an icon rail there unless the owner opens it.
-  const work = page === "map" || page.startsWith("map/") || !!custom || !!createId;
+  const work = page === "create" || page === "map" || page.startsWith("map/") || !!custom || !!createId;
+  useEffect(() => setRailOpen(false), [page]);
   const rail = folded || (work && !railOpen);
   const evidenceFor = page.startsWith("evidence/") ? page.slice(9) : "";
   const report = page.startsWith("report/") ? page.slice(7) : "";
@@ -600,7 +610,7 @@ function Workspace({
   useEffect(() => {
     const update = () => {
       if (location.hash.slice(1) !== "new") loadAfterSelection.current = false;
-      show(location.hash.slice(1) || "create");
+      show(location.hash.slice(1) || "home");
       setDialog(null);
       toggle(false);
       fail("");
@@ -864,6 +874,10 @@ function Workspace({
           </button>
         )}
         <nav>
+          <button className={page === "home" ? "active" : ""} onClick={() => go("home")} title="Home">
+            <House />
+            <span className="side-label">Home</span>
+          </button>
           <button
             className={page === "apps" || custom || report || room ? "active" : ""}
             onClick={() => go("apps")}
@@ -1126,11 +1140,6 @@ function Workspace({
                 keyedConfig={keyed}
                 launch={(a) => go("app/" + a.id)}
                 owner={state.user.email}
-                recent={recent}
-                projects={projects}
-                onOpenProject={(id) => openTemplate("project-" + id)}
-                openApp={(id) => go(id)}
-                onAllApps={() => go("apps")}
                 onAllTemplates={() => go("templates")}
                 startTemplate={session.startTemplate}
                 startModal={session.startModal}
@@ -1242,12 +1251,18 @@ function Workspace({
               onOpenDraft={(id) => openTemplate("draft-" + id)}
               refresh={reloadContext}
             />
-          ) : page === "apps" ? (
-            <AppsPage
+          ) : page === "apps" || page === "home" ? (
+            !extra && !fetchError ? <Loading /> : <AppsPage
+              key={page}
+              home={page === "home"}
+              edits={edits}
+              refresh={reloadContext}
+              onTemplate={openTemplate}
+              agentDrafts={extra?.agentDrafts ?? []}
               runs={runs}
               apps={extra?.apps ?? []}
               projects={projects}
-              onOpenDraft={(id) => openTemplate("project-" + id)}
+              onOpenDraft={role === "viewer" ? undefined : (id) => openTemplate("project-" + id)}
               onOpen={(id) => go(id)}
               onNew={() => studio()}
               onStartPrompt={startPrompt}
