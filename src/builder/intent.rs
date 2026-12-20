@@ -1,7 +1,8 @@
 //! Before planning or building: one fast call turns the person's words into a
 //! structured intent (who, the job, the audience, the data it needs, the end
 //! condition, open questions). If something essential is missing the chat asks
-//! one short question; otherwise the build carries on with the intent.
+//! one short question; otherwise the build carries on with the intent. Plan mode
+//! reads the same intent when the person plans first.
 use crate::{
     api::{Error, Outcome, owner},
     context::Selection,
@@ -284,5 +285,15 @@ mod tests {
 
     fn text_of(intent: &Intent) -> String {
         text(intent)
+    }
+
+    #[test]
+    fn an_intent_is_validated_and_read_as_text() {
+        let good = json!({"who": "Sales rep", "job": "Review open deals", "audience": "internal", "data": ["Deals"], "end": "when the deal closes", "questions": []});
+        let intent = validate(good.clone()).unwrap();
+        assert!(text(&intent).contains("End condition: when the deal closes"));
+        let mut bad = good;
+        bad["audience"] = json!("everyone");
+        assert!(validate(bad).is_err());
     }
 }

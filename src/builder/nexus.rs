@@ -123,6 +123,24 @@ impl Nexus {
             "model": "auto", "max_tokens": MAX_TOKENS, "messages": messages, "tools": tools,
             "reasoning_effort": "low", "stream": true, "stream_options": {"include_usage": true},
         });
+        self.ask_body(body, deadline, started).await
+    }
+
+    /// One call with no tools, for a plain JSON or text reply.
+    pub async fn complete(&self, messages: &[Value], deadline: Instant) -> Result<Reply, String> {
+        let body = json!({
+            "model": "auto", "max_tokens": MAX_TOKENS, "messages": messages,
+            "reasoning_effort": "low", "stream": true, "stream_options": {"include_usage": true},
+        });
+        self.ask_body(body, deadline, &mut |_, _, _| {}).await
+    }
+
+    async fn ask_body(
+        &self,
+        body: Value,
+        deadline: Instant,
+        started: &mut (dyn FnMut(usize, &str, Option<&str>) + Send),
+    ) -> Result<Reply, String> {
         let began = Instant::now();
         let route = if self.fallback.is_some() {
             self.breaker.lock().map(|mut b| b.route(Instant::now())).unwrap_or(Route::Nexus)

@@ -44,6 +44,8 @@ pub struct Job {
     pub starter: Option<starters::Starter>,
     /// What the intent step understood from the request, when it ran.
     pub intent: Option<Intent>,
+    /// The approved plan this build must follow, when one was approved.
+    pub plan: Option<super::plan::Plan>,
 }
 
 #[derive(Clone)]
@@ -179,7 +181,8 @@ pub async fn run(
             &job.files,
             &job.notes,
             job.starter.as_ref().map(|s| (s.title.as_str(), &s.files)),
-            job.intent.as_ref())}),
+            job.intent.as_ref(),
+            job.plan.as_ref())}),
     ];
     let mut run = Run {
         start: job.files.clone(),

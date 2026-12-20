@@ -536,6 +536,7 @@ async function main() {
       row.reviewLeft = made.steps.some((s) => s.kind === "review" && s.state === "fail");
       row.skills = made.steps.find((s) => s.kind === "skills")?.text || "";
       row.slop = countSlop(made.files);
+      row.reasonSteps = made.steps.filter((s) => s.kind === "reason").length;
       row.costUsd = r.receipt?.costUsd ?? 0;
       const files = made.files || {};
       row.source = Object.keys(files);
