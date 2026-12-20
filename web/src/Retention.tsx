@@ -1,3 +1,5 @@
+import { deleteAppChat } from "./chatStore";
+import { useWorkspaceId } from "./role";
 import { Select } from "@/ui/Select";
 import { useRef, useState } from "react";
 import { Archive, CalendarClock, Download, Trash2, X } from "lucide-react";
@@ -174,6 +176,7 @@ export function ArchiveControls({
   const [text, type] = useState("");
   const [busy, mark] = useState(false);
   const [error, fail] = useState("");
+  const workspace = useWorkspaceId();
   const at = app.deleteAfter;
   const when = at
     ? new Date(at).toLocaleString(undefined, {
@@ -190,6 +193,7 @@ export function ArchiveControls({
         version: app.version,
         confirm: text,
       });
+      await deleteAppChat(workspace, app.id);
       onDeleted();
     } catch (e) {
       fail((e as Error).message);

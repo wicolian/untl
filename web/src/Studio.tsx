@@ -1,3 +1,4 @@
+import { mergeChat, messageTurn, useChat, type PendingBuild } from "./chatStore";
 import { Select } from "@/ui/Select";
 import { ConnectSignInNote } from "./GuestConnect";
 import {
@@ -32,6 +33,7 @@ import {
   isProject,
   runAgentBuild,
   type AgentStep,
+  type ProjectMessage,
   type VersionSource,
 } from "./agentBuild";
 import {
@@ -685,10 +687,12 @@ export function Studio({
       : [],
   );
   const [viewing, setViewing] = useState<number | null>(null);
-  const [answers, setAnswers] = useState<
-    { id: string; request: string; answer: string; at: number }[]
-  >([]);
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [localChat, setLocalChat] = useState(() => (restoreStored && history.state?.untlChat) || newVersionId());
+  const chatProject = projectId || initialProject;
+  const chat = useChat(chatProject ? "draft:" + chatProject : "new:" + localChat);
+  const { messages: answers, asks, setAsks, last } = chat;
+  const [opened, setOpened] = useState<ProjectVersion[]>([]);
   const projectRef = useRef<string | null>(null);
   // A draft has its own address from the moment it has a project id.
   useEffect(() => {
@@ -714,6 +718,7 @@ export function Studio({
     file: string;
     message: string;
     author: "You" | "Nexus";
+    built?: Sketch;
   } | null>(null);
   const saving = useRef<Promise<void> | null>(null);
   const ownerKey = owner || "local";
@@ -768,27 +773,30 @@ export function Studio({
     file: string,
     message: string,
     author: "You" | "Nexus",
+    built?: Sketch,
   ) => {
     try {
       let id = projectRef.current;
       if (id) {
         try {
-          await api("/api/projects/" + id + "/versions", {
+          const saved = await api<{ version: ProjectVersion }>("/api/projects/" + id + "/versions", {
             file,
             message: message || "Draft saved",
             author,
           });
+          if (built) chat.recordBuild(saved.version.n, built);
         } catch (e) {
           if (!(e instanceof ApiError && e.status === 404)) throw e;
           id = null;
         }
       }
       if (!id) {
-        const created = await api<{ project: { id: string } }>("/api/projects", {
+        const created = await api<{ project: { id: string }; version: ProjectVersion }>("/api/projects", {
           file,
           message: message || "Generated",
           author,
         });
+        if (built) chat.recordBuild(created.version.n, built);
         id = created.project.id;
         projectRef.current = id;
         setProjectId(id);
@@ -802,7 +810,7 @@ export function Studio({
     if (saving.current || !pendingSave.current) return;
     const job = pendingSave.current;
     pendingSave.current = null;
-    saving.current = saveProjectFile(job.file, job.message, job.author).finally(
+    saving.current = saveProjectFile(job.file, job.message, job.author, job.built).finally(
       () => {
         saving.current = null;
         if (pendingSave.current) startPendingSave();
@@ -813,9 +821,10 @@ export function Studio({
     file: string,
     message: string,
     author: "You" | "Nexus" = "You",
+    built?: Sketch,
   ) => {
     if (file === lastProjectFile.current) return;
-    pendingSave.current = { file, message, author };
+    pendingSave.current = { file, message, author, built };
     startPendingSave();
   };
   const flushSaves = async () => {
@@ -1103,7 +1112,6 @@ export function Studio({
   } | null>(null);
   const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
   // Inline asks in the build chat, and what to run once one is answered.
-  const [asks, setAsks] = useState<Ask[]>([]);
   type BuildRequest = { text: string; nexus?: boolean; label?: string; upgrade?: boolean };
   type Replay =
     | { repair: boolean; request?: BuildRequest }
@@ -1144,7 +1152,7 @@ export function Studio({
   }, [buildRun]);
   useEffect(
     () => () => {
-      buildController.current?.abort();
+      buildController.current?.abort("detach");
       const current = autoRef.current;
       if (current.phase === "fixing") current.controller.abort();
     },
@@ -1161,7 +1169,7 @@ export function Studio({
       return;
     }
     const returning = draftReturn.current;
-    if (reuse || seed || followUp || again || (initialProject && !returning) || autoBuild || startTemplate) return;
+    if (reuse || seed || followUp || again || (history.state?.untlChat && !returning) || (initialProject && !returning) || autoBuild || startTemplate) return;
     const saved = returning
       ? returning.saved
       : restoreStored ? claimStoredDraft(ownerKey) : null;
@@ -1448,7 +1456,8 @@ export function Studio({
     setLimit("");
     try {
       const saved = await api<{
-        versions: { n: number }[];
+        versions: ProjectVersion[];
+        messages?: ProjectMessage[];
         plan?: unknown;
         selection?: unknown;
       }>("/api/projects/" + encodeURIComponent(id));
@@ -1487,6 +1496,8 @@ export function Studio({
       const version = await api<{ file: string }>(
         "/api/projects/" + encodeURIComponent(id) + "/versions/" + latest.n,
       );
+      chat.addMessages(saved.messages);
+      setOpened(saved.versions);
       const parsed = parseAppFile(version.file);
       const file = writeAppFile(parsed);
       lastProjectFile.current = file;
@@ -1736,11 +1747,18 @@ export function Studio({
     setApprovedPlan(plan);
     void build(false, { text: planRequest.trim() || plan.purpose, nexus: true }, false, plan);
   }
+  useEffect(() => {
+    if (!chat.resume || busy || buildRun || (initialProject && !draft)) return;
+    chat.setResume(undefined);
+    void build(false, { text: chat.resume.request }, true, undefined, chat.resume);
+  }, [chat.resume, busy, !!buildRun, !!draft]);
+
   async function build(
     repair = false,
     request?: BuildRequest,
     skipAsk = false,
     approved?: Plan,
+    reconnect?: PendingBuild,
   ) {
     // Never send a compiled project to the single-page editor, even if
     // Nexus was disabled after this project was created.
@@ -1749,7 +1767,7 @@ export function Studio({
       fail("Project edits need Nexus Auto. You can still edit the files in Code.");
       return;
     }
-    const viaAgent = context.enabled && (!!approved || !!projectEdit ||
+    const viaAgent = !!reconnect || context.enabled && (!!approved || !!projectEdit ||
       (!draft && config.provider === "nexus" && !(components && selection.length > 0)));
     const viaNexus =
       viaAgent ||
@@ -1759,7 +1777,7 @@ export function Studio({
       request?.text ?? (repair ? fault : draft ? revision : prompt)
     ).trim();
     if (!text || busy) return;
-    if (!repair) {
+    if (!repair && !reconnect) {
       const brandUrl = brandDomainFromPrompt(text);
       if (brandUrl) {
         void startBrandImport({ url: brandUrl }, `Reading ${brandUrl}…`);
@@ -1807,7 +1825,8 @@ export function Studio({
     // The intent step: one fast call reads the request into who, the job,
     // audience, data and end condition. When something essential is missing
     // the chat asks one short question in a card.
-    if (!draft && !repair && viaAgent && context.enabled && intentRef.current?.prompt !== text) {
+    const answeredIntent = skipAsk && asks.some(a => a.tool === "ask_intent" && a.result);
+    if (!reconnect && !answeredIntent && !draft && !repair && viaAgent && context.enabled && intentRef.current?.prompt !== text) {
       work("Reading your request…");
       const read = await optional<{
         intent: unknown;
@@ -1895,15 +1914,15 @@ export function Studio({
           : text,
       provider: providerName,
       step: "sending",
-      startedAt: Date.now(),
+      startedAt: reconnect?.startedAt ?? Date.now(),
       controller,
-      ...(viaAgent ? { work: [] } : {}),
+      ...(viaAgent ? { work: reconnect?.steps ?? [] } : {}),
     });
     work(label + "…");
     fail("");
     setLimit("");
     try {
-      await flushSaves();
+      if (!reconnect) await flushSaves();
       const snap = preview(context, selection);
       if (viaAgent) {
         const built = await buildProject(
@@ -1917,20 +1936,9 @@ export function Studio({
                 : run,
             ),
           planForBuild,
+          reconnect,
         );
-        // A pure question made no version: keep the answer in the chat.
         if (!built.sketch) {
-          if (built.answer) {
-            setAnswers((list) => [
-              ...list,
-              {
-                id: "answer-" + Date.now(),
-                request: text,
-                answer: built.answer!,
-                at: Date.now(),
-              },
-            ]);
-          }
           if (!request) edit("");
           return;
         }
@@ -2050,7 +2058,7 @@ export function Studio({
           typeof response.file === "string" && response.file
             ? response.file
             : draftFileOf(sketch);
-        void recordVersion(file, message || "Generated", "Nexus");
+        void recordVersion(file, message || "Generated", "Nexus", sketch);
       }
       if (!repair && !structured && typeof autoFix === "string" && autoFix) {
         applyAuto({
@@ -2148,13 +2156,14 @@ export function Studio({
     fault: string | undefined,
     onSteps: (steps: AgentStep[]) => void,
     plan?: Plan,
-  ): Promise<{ sketch?: Sketch; answer?: string }> {
+    reconnect?: PendingBuild,
+  ): Promise<{ sketch?: Sketch }> {
     const file = draft ? draftFileOf(draft) : "";
     // flushSaves can cancel the debounce before a new template or a recent
     // edit has reached the server. The builder reads the saved version.
-    if (draft && saving.current)
+    if (!reconnect && draft && saving.current)
       throw Error("Wait for your draft to save, then try again.");
-    if (draft && projectRef.current && file !== lastProjectFile.current) {
+    if (!reconnect && draft && projectRef.current && file !== lastProjectFile.current) {
       recordVersion(file, "Draft saved");
       await flushSaves();
       if (file !== lastProjectFile.current)
@@ -2174,15 +2183,24 @@ export function Studio({
     const intent =
       intentRef.current?.prompt === prompt ? intentRef.current.value : undefined;
     intentRef.current = null;
+    const startedAt = reconnect?.startedAt ?? Date.now();
     const built = await runAgentBuild(
       { prompt, selection, project, fault, asked: notes, intent, ...(plan ? { plan, mobbinTicket: inspiration?.ticket } : {}) },
       controller.signal,
       onSteps,
-    );
+      { resume: reconnect, checkpoint: cursor => chat.setRun({ ...cursor, request: prompt, startedAt }) },
+    ).finally(() => chat.setRun(undefined));
     projectRef.current = built.project;
     setProjectId(built.project);
     const made = built.sketch;
-    if (!made) return { answer: built.answer ?? "" };
+    if (!made) {
+      if (built.message) chat.addMessages([built.message]);
+      else if (built.answer) chat.addMessages([{ id: -Date.now(), question: prompt, answer: built.answer, at: Date.now() }]);
+      return {};
+    }
+    chat.recordBuild(built.version, made);
+    // The project GET may already include the run that finished during reload.
+    if (reconnect && built.version && (opened.at(-1)?.n ?? 0) >= built.version) return {};
     const sketch: Sketch = {
       ...made,
       ...(draft?.agentDraftId ? { agentDraftId: draft.agentDraftId } : {}),
@@ -2486,7 +2504,6 @@ export function Studio({
     stopAuto();
     update(null);
     setDraftVersions([]);
-    setAnswers([]);
     setViewing(null);
     remember(null);
     setDone(null);
@@ -2505,6 +2522,7 @@ export function Studio({
         : "";
     const copied = link ? await copyText(link) : false;
     markPublished(app.id, copied);
+    await chat.publish(app.id);
     clearSavedDraft();
     launch(app);
   }
@@ -2780,7 +2798,11 @@ export function Studio({
   }
   function answerAsk(id: string, result: AskAnswer) {
     setAsks((list) => list.map((a) => (a.id === id ? ({ ...a, result } as Ask) : a)));
-    const replay = replays.current[id];
+    const card = asks.find(a => a.id === id);
+    const prior = asks.slice(0, asks.findIndex(a => a.id === id)).reverse().find(a => a.request);
+    const text = card?.request ?? (card?.tool === "ask_retry" ? card.args.request : prior?.request);
+    const replay = replays.current[id] ?? (text && text !== "Publish"
+      ? { repair: false, request: { text } } : undefined);
     delete replays.current[id];
     const again = () => {
       if (!replay) return;
@@ -2828,6 +2850,7 @@ export function Studio({
         );
         return again();
       case "retry":
+        if (result.again && !replay && text === "Publish") return openPublish();
         return result.again ? again() : closeIfIdle();
       case "intent": {
         if ("skip" in result) return again();
@@ -2925,6 +2948,13 @@ export function Studio({
   }
   function discardDraft() {
     stopAuto();
+    chat.reset();
+    setLocalChat(newVersionId());
+    setOpened([]);
+    projectRef.current = null;
+    setProjectId(null);
+    history.replaceState(null, "", "#create");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
     update(null);
     fail("");
     setDone(null);
@@ -2954,7 +2984,25 @@ export function Studio({
     setCancelled("");
   }
   const turns: Turn[] = useMemo(() => {
+    // Older files are available through History. Only the opened file and
+    // subsequent local edits can be previewed directly from this draft.
+    const savedTurns = opened.map((v): Turn => ({
+      id: "saved-" + v.id,
+      at: v.at,
+      version: v.n,
+      historyOnly: true,
+      request: v.author === "Nexus" ? v.message : undefined,
+      answer: v.said?.summary ?? (v.author === "Nexus" ? "Built the app." : versionAnswer(v.message)),
+      markdown: v.said?.answer,
+      plan: v.said?.plan,
+      needs: v.said?.needs,
+      cannot: v.said?.cannot,
+      meta: v.author,
+      ...(last?.version === v.n ? last : {}),
+    }));
     const versionTurns = draftVersions.map((v, i) => {
+      if (v.label === "Opened" && savedTurns.length)
+        return { ...savedTurns.pop()!, id: v.id, historyOnly: false };
       const prev = draftVersions[i - 1];
       const s = v.sketch;
       const turn: Turn = {
@@ -2965,7 +3013,7 @@ export function Studio({
         work: byBuilder(v.label) ? s.work : undefined,
         workMs: s.receipt?.ms,
         detail: prev ? describeChanges(prev.sketch, s)[0] : undefined,
-        version: i + 1,
+        version: (opened.at(-1)?.n ?? 1) + i,
         at: v.at,
         // Quiet line: model, tokens, seconds. Cost lives in Evidence and charges.
         meta: s.receipt
@@ -2977,24 +3025,10 @@ export function Studio({
         needs: s.needs,
         cannot: s.cannot,
       };
-      return { at: v.at, order: 0, turn };
+      return turn;
     });
-    const answerTurns = answers.map((a) => ({
-      at: a.at,
-      order: 1,
-      turn: {
-        id: a.id,
-        request: a.request,
-        answer: "",
-        markdown: a.answer,
-        at: a.at,
-        meta: "Nexus Auto",
-      } as Turn,
-    }));
-    return [...versionTurns, ...answerTurns]
-      .sort((x, y) => x.at - y.at || x.order - y.order)
-      .map((item) => item.turn);
-  }, [draftVersions, answers]);
+    return mergeChat<Turn>(savedTurns, versionTurns, answers.map(messageTurn));
+  }, [draftVersions, answers, last, opened]);
   const themes = ["forest", "ink", "cobalt"] as const;
   const draftMore: MenuItem[] = draft
     ? [
@@ -4846,6 +4880,7 @@ export function CustomApp({
   if (!guest)
     return (
       <LiveEditor
+        key={app.id}
         app={app}
         setApp={set}
         load={load}

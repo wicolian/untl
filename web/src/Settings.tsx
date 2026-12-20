@@ -252,10 +252,12 @@ export function SettingsPage({
               <dt>Name</dt>
               <dd>{user.name}</dd>
             </div>
-            <div>
-              <dt>Email</dt>
-              <dd>{user.email}</dd>
-            </div>
+            {!demo && (
+              <div>
+                <dt>Email</dt>
+                <dd>{user.email}</dd>
+              </div>
+            )}
           </dl>
           <div className="set-actions">
             {runtime === "aws" && (
