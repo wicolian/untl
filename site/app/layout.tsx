@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://untl.fyi"),
-  title: { default: "Untl | Map your business. Build apps on it.", template: "%s | Untl" },
+  title: { default: "Untl | A working POC on your prospect's data", template: "%s | Untl" },
   description:
     "Build apps on a shared business map. Publish them on your domain, control who can change records and keep the data when the app ends.",
   icons: { icon: "/mark.svg" },
