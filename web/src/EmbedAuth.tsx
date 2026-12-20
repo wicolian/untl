@@ -4,6 +4,7 @@ import { api, ApiError, setEmbedSession } from "./api";
 import { copyText } from "./clipboard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { CodeBox } from "./CodeBox";
 import type { AppRun } from "./v2types";
 import "./embedAuth.css";
 
@@ -33,14 +34,26 @@ const date = (ms: number | null) => when(ms);
 
 function mintSnippets(appId: string, mode: "hs256" | "rs256") {
   const algorithm = mode === "rs256" ? "RS256" : "HS256";
-  const keyName = mode === "rs256" ? "UNTL_EMBED_PRIVATE_KEY" : "UNTL_EMBED_SECRET";
-  const nodeKey = mode === "rs256" ? `process.env.${keyName}?.replace(/\\\\n/g, "\\n")` : `process.env.${keyName}`;
-  const nodeExtra = mode === "rs256" ? `, keyid: process.env.UNTL_EMBED_KEY_ID` : "";
-  const pythonKey = mode === "rs256" ? `os.environ["${keyName}"].replace("\\\\n", "\\n")` : `os.environ["${keyName}"]`;
-  const pythonExtra = mode === "rs256" ? `, headers={"kid": os.environ["UNTL_EMBED_KEY_ID"]}` : "";
-  const goKey = mode === "rs256"
-    ? `jwt.ParseRSAPrivateKeyFromPEM([]byte(os.Getenv("${keyName}")))`
-    : `[]byte(os.Getenv("${keyName}"))`;
+  const keyName =
+    mode === "rs256" ? "UNTL_EMBED_PRIVATE_KEY" : "UNTL_EMBED_SECRET";
+  const nodeKey =
+    mode === "rs256"
+      ? `process.env.${keyName}?.replace(/\\\\n/g, "\\n")`
+      : `process.env.${keyName}`;
+  const nodeExtra =
+    mode === "rs256" ? `, keyid: process.env.UNTL_EMBED_KEY_ID` : "";
+  const pythonKey =
+    mode === "rs256"
+      ? `os.environ["${keyName}"].replace("\\\\n", "\\n")`
+      : `os.environ["${keyName}"]`;
+  const pythonExtra =
+    mode === "rs256"
+      ? `, headers={"kid": os.environ["UNTL_EMBED_KEY_ID"]}`
+      : "";
+  const goKey =
+    mode === "rs256"
+      ? `jwt.ParseRSAPrivateKeyFromPEM([]byte(os.Getenv("${keyName}")))`
+      : `[]byte(os.Getenv("${keyName}"))`;
   return {
     node: `const crypto = require("node:crypto");
 const jwt = require("jsonwebtoken");
@@ -108,7 +121,11 @@ function CopyButton({
       onClick={() => void onCopy(label, text)}
       aria-label={"Copy " + label}
     >
-      {copied === label ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+      {copied === label ? (
+        <Check size={14} aria-hidden="true" />
+      ) : (
+        <Copy size={14} aria-hidden="true" />
+      )}
       {copied === label ? "Copied" : "Copy"}
     </button>
   );
@@ -134,7 +151,8 @@ export function EmbedAuth({ app }: { app: AppRun }) {
         setJwksUrl(s.jwksUrl || "");
       })
       .catch((e) => {
-        if (live) setError((e as Error).message || "Could not load embed sign-in.");
+        if (live)
+          setError((e as Error).message || "Could not load embed sign-in.");
       });
     return () => {
       live = false;
@@ -156,7 +174,10 @@ export function EmbedAuth({ app }: { app: AppRun }) {
     setBusy("secret");
     setError("");
     try {
-      const out = await api<Created>("/api/apps/" + app.id + "/embed-auth/secret", {});
+      const out = await api<Created>(
+        "/api/apps/" + app.id + "/embed-auth/secret",
+        {},
+      );
       setStatus(out);
       setSecret(out.secret);
       setJwksOpen(false);
@@ -172,7 +193,10 @@ export function EmbedAuth({ app }: { app: AppRun }) {
     setBusy("revoke");
     setError("");
     try {
-      const out = await api<Status>("/api/apps/" + app.id + "/embed-auth/revoke", {});
+      const out = await api<Status>(
+        "/api/apps/" + app.id + "/embed-auth/revoke",
+        {},
+      );
       setStatus(out);
       setSecret("");
     } catch (e) {
@@ -188,13 +212,20 @@ export function EmbedAuth({ app }: { app: AppRun }) {
     setError("");
     setJwksNote("");
     try {
-      const out = await api<Status>("/api/apps/" + app.id + "/embed-auth/jwks", {
-        url: jwksUrl.trim() || null,
-      });
+      const out = await api<Status>(
+        "/api/apps/" + app.id + "/embed-auth/jwks",
+        {
+          url: jwksUrl.trim() || null,
+        },
+      );
       setStatus(out);
       setSecret("");
       setJwksOpen(false);
-      setJwksNote(out.configured ? "Saved. Tokens now verify against your key address." : "Saved.");
+      setJwksNote(
+        out.configured
+          ? "Saved. Tokens now verify against your key address."
+          : "Saved.",
+      );
     } catch (e) {
       setError((e as Error).message || "Could not save the key address.");
     } finally {
@@ -210,28 +241,19 @@ export function EmbedAuth({ app }: { app: AppRun }) {
     '/embed.js" data-app="' +
     (app.token || "") +
     '" data-token="<JWT>" async></script>';
-  const origins = app.embed?.origins || [];
+  const snippetLang = tab === "python" ? "py" : tab === "node" ? "js" : "go";
 
   return (
     <section className="ea" aria-label="Embed with your users">
       <p className="ea-lead">
-        Put this app inside your product with each end user already signed in.
-        Your backend mints a short-lived token; Untl checks it and applies this
-        app's row rule.
+        Each end user arrives already signed in: your backend mints a
+        short-lived token, Untl checks it and this app's row rule applies.
       </p>
-      {origins.length > 0 ? (
-        <p className="ea-note">
-          Sites allowed to frame it: {origins.join(", ")}
-        </p>
-      ) : (
-        <p className="ea-note">
-          Add your site's address to <code>embed.origins</code> in the app file
-          so it can be framed.
-        </p>
-      )}
 
       {status === null ? (
-        <p className="ea-note" role="status">Loading…</p>
+        <p className="ea-note" role="status">
+          Loading…
+        </p>
       ) : !status.configured ? (
         <div className="ea-start">
           {status.revoked && (
@@ -320,7 +342,9 @@ export function EmbedAuth({ app }: { app: AppRun }) {
                 className="ea-link"
                 onClick={() => setJwksOpen((v) => !v)}
               >
-                {status.mode === "rs256" ? "Change key address" : "Use my own keys"}
+                {status.mode === "rs256"
+                  ? "Change key address"
+                  : "Use my own keys"}
               </button>
               <Button
                 type="button"
@@ -354,13 +378,21 @@ export function EmbedAuth({ app }: { app: AppRun }) {
                 >
                   {busy === "jwks" ? "Saving…" : "Save key address"}
                 </Button>
-                <button type="button" className="ea-link" onClick={() => setJwksOpen(false)}>
+                <button
+                  type="button"
+                  className="ea-link"
+                  onClick={() => setJwksOpen(false)}
+                >
                   Cancel
                 </button>
               </div>
             </div>
           )}
-          {jwksNote && <p className="ea-note" role="status">{jwksNote}</p>}
+          {jwksNote && (
+            <p className="ea-note" role="status">
+              {jwksNote}
+            </p>
+          )}
           {secret && (
             <div className="ea-secret" role="status">
               <p>
@@ -369,24 +401,28 @@ export function EmbedAuth({ app }: { app: AppRun }) {
               </p>
               <div className="ea-code">
                 <code>{secret}</code>
-                <CopyButton text={secret} label="secret" copied={copied} onCopy={copy} />
+                <CopyButton
+                  text={secret}
+                  label="secret"
+                  copied={copied}
+                  onCopy={copy}
+                />
               </div>
             </div>
           )}
           <div className="ea-block">
-            <div className="ea-block-head">
-              <strong>1. Put the app on your page</strong>
-              <CopyButton text={embedTag} label="embed code" copied={copied} onCopy={copy} />
-            </div>
-            <pre><code>{embedTag}</code></pre>
-            <p className="ea-note">
-              Replace <code>&lt;JWT&gt;</code> with the token from your backend
-              for the signed-in user.
-            </p>
+            <CodeBox
+              code={embedTag}
+              lang="html"
+              label="Signed-in tag"
+              note="Replace <JWT> with the token from your backend for the signed-in user."
+              copied={copied}
+              onCopy={copy}
+            />
           </div>
           <div className="ea-block">
             <div className="ea-block-head">
-              <strong>2. Mint the token in your backend</strong>
+              <strong>Mint the token in your backend</strong>
               <div className="ea-tabs" role="tablist" aria-label="Language">
                 {(["node", "python", "go"] as const).map((name) => (
                   <button
@@ -397,22 +433,32 @@ export function EmbedAuth({ app }: { app: AppRun }) {
                     className={"ea-tab" + (tab === name ? " is-on" : "")}
                     onClick={() => setTab(name)}
                   >
-                    {name === "node" ? "Node" : name === "python" ? "Python" : "Go"}
+                    {name === "node"
+                      ? "Node"
+                      : name === "python"
+                        ? "Python"
+                        : "Go"}
                   </button>
                 ))}
               </div>
             </div>
             {snippets && (
               <>
-                <div className="ea-code ea-snippet">
-                  <pre><code>{snippets[tab]}</code></pre>
-                  <CopyButton text={snippets[tab]} label={tab + " code"} copied={copied} onCopy={copy} />
-                </div>
+                <CodeBox
+                  code={snippets[tab]}
+                  lang={snippetLang}
+                  label={
+                    tab === "node" ? "Node" : tab === "python" ? "Python" : "Go"
+                  }
+                  copied={copied}
+                  onCopy={copy}
+                />
                 <p className="ea-note">
                   Claims: <code>sub</code>, <code>email</code>, optional{" "}
-                  <code>company</code> (or <code>tenant</code>), <code>aud</code>{" "}
-                  = this app's id, <code>jti</code>, and <code>exp</code> at most
-                  one hour after <code>iat</code>. Each token works once.
+                  <code>company</code> (or <code>tenant</code>),{" "}
+                  <code>aud</code> = this app's id, <code>jti</code>, and{" "}
+                  <code>exp</code> at most one hour after <code>iat</code>. Each
+                  token works once.
                   {mode === "hs256"
                     ? " Set UNTL_EMBED_SECRET to the secret above."
                     : " Set UNTL_EMBED_PRIVATE_KEY and UNTL_EMBED_KEY_ID."}
@@ -466,7 +512,9 @@ export function SharedEmbed({
     // Keep the token out of history and out of the address bar.
     history.replaceState(null, "", location.pathname + location.search);
     let live = true;
-    api<{ session: string }>("/api/share/" + id + "/embed/session", { token: jwt })
+    api<{ session: string }>("/api/share/" + id + "/embed/session", {
+      token: jwt,
+    })
       .then((out) => {
         if (!live) return;
         setEmbedSession(out.session);
@@ -477,7 +525,8 @@ export function SharedEmbed({
         setError(
           e instanceof ApiError && e.status === 401
             ? "This sign-in link is not valid or was already used. Reload the page from the product you came from."
-            : (e as Error).message || "Could not sign in. Reload the page from the product you came from.",
+            : (e as Error).message ||
+                "Could not sign in. Reload the page from the product you came from.",
         );
         setState("error");
       });
@@ -486,7 +535,11 @@ export function SharedEmbed({
     };
   }, [id]);
   if (state === "loading")
-    return <main className="zero" role="status">Opening app…</main>;
+    return (
+      <main className="zero" role="status">
+        Opening app…
+      </main>
+    );
   if (state === "error")
     return (
       <main className="embed-gate">

@@ -84,6 +84,15 @@
   --until-edge: color-mix(in oklab, var(--until-line) 45%, var(--line));
   --accent-edge: color-mix(in oklab, var(--accent) 30%, var(--line));
   --verified-edge: color-mix(in oklab, var(--verified) 34%, var(--line));
+  /* Code boxes: syntax colours read from the palette, so they follow the theme. */
+  --code-tag: var(--accent);
+  --code-keyword: var(--accent);
+  --code-attr: var(--until);
+  --code-string: var(--verified);
+  --code-num: var(--until);
+  --code-fn: var(--ink);
+  --code-comment: var(--quiet);
+  --code-punct: var(--graphite);
 
   --background: var(--panel);
   --foreground: var(--ink);

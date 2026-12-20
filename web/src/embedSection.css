@@ -1,0 +1,182 @@
+/* The embed steps inside the Access sheet's Where section. Everything is
+   min-width: 0 so a long origin or code line scrolls inside its own box and
+   never widens the sheet. */
+.el-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.el-step {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.el-step + .el-step {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.el-step-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.el-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  font: 400 11px/1 var(--mono);
+  color: var(--quiet);
+  transform: translateY(-1px);
+}
+.el-opt {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--quiet);
+}
+.el-note {
+  margin: 0;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.el-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+.el-ok {
+  margin: 0;
+  color: var(--verified);
+  font-size: 12px;
+}
+.el-sites {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+.el-sites li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.el-sites code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 12px var(--mono);
+  color: var(--ink);
+}
+.el-remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--quiet);
+  background: transparent;
+}
+.el-remove:hover {
+  background: var(--hover);
+  color: var(--danger);
+}
+.el-add {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.el-add input {
+  flex: 1;
+  min-width: 0;
+}
+.code-box {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.code-box-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.code-box-head strong {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.code-box-head span {
+  flex: 1 1 120px;
+  min-width: 0;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.code-box-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font:
+    500 12px/1.2 Geist,
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+.code-box-copy:hover {
+  border-color: var(--accent);
+}
+.code-box pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 2;
+  font: 12px/1.55 var(--mono);
+  color: var(--ink);
+}
+.tk-tag,
+.tk-keyword {
+  color: var(--code-tag);
+}
+.tk-attr {
+  color: var(--code-attr);
+}
+.tk-string {
+  color: var(--code-string);
+}
+.tk-num {
+  color: var(--code-num);
+}
+.tk-fn {
+  color: var(--code-fn);
+  font-weight: 520;
+}
+.tk-comment {
+  color: var(--code-comment);
+}
+.tk-punct {
+  color: var(--code-punct);
+}
