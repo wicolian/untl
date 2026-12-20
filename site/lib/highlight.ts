@@ -20,8 +20,8 @@ function escapeHtml(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-/** Returns a code block: language tag, highlighted pre, and a copy button slot. */
-export async function highlight(code: string, lang = "text"): Promise<string> {
+/** Returns a code block: file name or language tag, highlighted pre, and a copy button. */
+export async function highlight(code: string, lang = "text", filename?: string): Promise<string> {
   const h = await get();
   const known = h.getLoadedLanguages().includes(lang);
   const pre = h.codeToHtml(code, {
@@ -29,6 +29,7 @@ export async function highlight(code: string, lang = "text"): Promise<string> {
     themes: { light: "github-light", dark: "github-dark" },
     defaultColor: false,
   });
-  const label = lang && lang !== "text" ? escapeHtml(lang) : "";
-  return `<div class="code-block" data-code><div class="code-head"><span class="code-lang">${label}</span><button type="button" class="copy" aria-label="Copy code">Copy</button></div>${pre}</div>`;
+  const label = !filename && lang && lang !== "text" && lang !== "mermaid" ? escapeHtml(lang) : "";
+  const name = filename ? `<span class="code-name">${escapeHtml(filename)}</span>` : "";
+  return `<div class="code-block" data-code><div class="code-head"><span class="code-head-left">${name}<span class="code-lang">${label}</span></span><button type="button" class="copy" aria-label="Copy code">Copy</button></div>${pre}</div>`;
 }

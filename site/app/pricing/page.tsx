@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/site-header";
 import { CtaLink } from "@/components/client";
-import { buttonVariants } from "@/components/ui/button";
+import { Plus } from "@/components/icons";
 import { DEMO, REPO, STUDIO } from "@/lib/links";
 
 export const metadata: Metadata = {
@@ -38,11 +38,7 @@ const plans = [
     per: "a month, or $12,000 a year",
     lead: "10 builders, 50 active apps",
     sub: "2,000 outside users a month",
-    items: [
-      "Everything in Design partner",
-      "$25 per extra active app",
-      "$2 per extra outside user",
-    ],
+    items: ["Everything in Design partner", "$25 per extra active app", "$2 per extra outside user"],
     cta: { label: "Open Studio", href: STUDIO, id: "open_studio" },
     featured: true,
   },
@@ -92,106 +88,91 @@ const faq = [
 export default function Pricing() {
   return (
     <>
-      <SiteHeader />
-      <main className="mx-auto max-w-[1160px] px-5 py-16">
-        <p className="mb-3 font-mono text-xs tracking-wide text-quiet uppercase">Pricing</p>
-        <h1 className="max-w-[24ch] text-4xl font-semibold tracking-tight text-ink">
-          Pay per active app and outside user.
-        </h1>
-        <p className="mt-4 max-w-[64ch] text-[15px] leading-7 text-body">
-          No credits, no seats. A plan covers your builders and a set number of active apps and outside users. An app
-          that ends stops counting the next month.
-        </p>
+      <SiteHeader active="pricing" />
+      <main className="container-1200 pt-20 pb-24 sm:pt-24">
+        <div className="max-w-[720px]">
+          <h1 className="t-display">Pay per active app and outside user.</h1>
+          <p className="t-lead mt-6 text-body">
+            No credits, no seats. A plan covers your builders and a set number of active apps and outside users. An app
+            that ends stops counting the next month.
+          </p>
+        </div>
 
-        <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="pricing-cards mt-14">
           {plans.map((p) => (
-            <div
-              key={p.name}
-              className={`flex flex-col rounded-ui border bg-panel p-5 ${p.featured ? "border-accent" : "border-line"}`}
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-lg font-semibold text-ink">{p.name}</h2>
-                {p.featured ? (
-                  <span className="font-mono text-[11px] tracking-wide text-accent uppercase">Most teams</span>
-                ) : null}
-              </div>
-              <p className="mt-3">
-                <span className="block text-3xl font-semibold tracking-tight text-ink">{p.price}</span>
-                <span className="mt-1 block text-sm text-quiet">{p.per}</span>
+            <div key={p.name} className={`pricing-card${p.featured ? " featured" : ""}`}>
+              <h2 className="t-body-m text-ink">{p.name}</h2>
+              <p className="mt-4">
+                <span className="block text-[36px] leading-10 font-medium tracking-[-0.025em] text-ink">{p.price}</span>
+                <span className="t-mono mt-1 block text-quiet">{p.per}</span>
               </p>
-              <p className="mt-3 text-sm text-ink">{p.lead}</p>
-              <p className="text-sm text-quiet">{p.sub}</p>
-              <ul className="mt-4 flex-1 space-y-1.5 text-sm text-body">
+              <p className="t-body mt-5 text-ink">{p.lead}</p>
+              <p className="t-small text-quiet">{p.sub}</p>
+              <ul className="t-small mt-5 flex-1 space-y-1.5 text-body">
                 {p.items.map((i) => (
                   <li key={i}>{i}</li>
                 ))}
               </ul>
-              <CtaLink
-                cta={p.cta.id}
-                href={p.cta.href}
-                className={buttonVariants({ variant: p.featured ? "default" : "outline", className: "mt-5" })}
-              >
+              <CtaLink cta={p.cta.id} href={p.cta.href} className={`btn ${p.featured ? "btn-primary" : "btn-outline"}`}>
                 {p.cta.label}
               </CtaLink>
             </div>
           ))}
         </div>
 
-        <section className="mt-16">
-          <h2 className="text-2xl font-semibold tracking-tight text-ink">What is metered</h2>
-          <ul className="mt-4 max-w-[76ch] space-y-2 text-[15px] leading-7 text-body">
-            <li>
-              <strong className="font-medium text-ink">Active apps:</strong> published and not ended. Builds and AI
-              generations are never counted or capped.
-            </li>
-            <li>
-              <strong className="font-medium text-ink">Outside users:</strong> distinct signed-in end users in a calendar
-              month, across every published app.
-            </li>
-          </ul>
-        </section>
-
-        <section className="mt-16">
-          <h2 className="text-2xl font-semibold tracking-tight text-ink">What every plan includes</h2>
-          <ul className="mt-5 grid max-w-[84ch] gap-x-8 gap-y-2.5 border-t border-line pt-5 text-[15px] leading-7 text-body sm:grid-cols-2">
+        <section className="mt-20">
+          <h2 className="t-section text-ink">Every plan includes</h2>
+          <ul className="pricing-included mt-6 max-w-[860px]">
             {included.map((item) => (
-              <li key={item} className="flex gap-2.5">
-                <span aria-hidden="true" className="mt-[11px] size-1 shrink-0 rounded-full bg-graphite" />
-                <span>{item}</span>
-              </li>
+              <li key={item}>{item}</li>
             ))}
           </ul>
         </section>
 
-        <section className="mt-16">
-          <h2 className="text-2xl font-semibold tracking-tight text-ink">Questions</h2>
-          <dl className="mt-5 max-w-[84ch] border-t border-line">
-            {faq.map((f) => (
-              <div key={f.q} className="grid gap-1 border-b border-line py-5 sm:grid-cols-[minmax(0,240px)_minmax(0,1fr)] sm:gap-8">
-                <dt className="text-[15px] font-medium text-ink">{f.q}</dt>
-                <dd className="text-[15px] leading-7 text-body">{f.a}</dd>
-              </div>
-            ))}
-          </dl>
+        <section className="mt-20 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+          <div>
+            <h2 className="t-section text-ink">What is metered</h2>
+            <ul className="t-body mt-5 max-w-[460px] space-y-3 text-body">
+              <li>
+                <strong className="font-medium text-ink">Active apps:</strong> published and not ended. Builds and AI
+                generations are never counted or capped.
+              </li>
+              <li>
+                <strong className="font-medium text-ink">Outside users:</strong> distinct signed-in end users in a
+                calendar month, across every published app.
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h2 className="t-section text-ink">Questions</h2>
+            <div className="faq mt-5">
+              {faq.map((f) => (
+                <details key={f.q}>
+                  <summary>
+                    <span>{f.q}</span>
+                    <Plus />
+                  </summary>
+                  <p className="faq-answer">{f.a}</p>
+                </details>
+              ))}
+            </div>
+          </div>
         </section>
 
-        <section className="mt-16 flex flex-wrap items-center gap-3 border-t border-line pt-8">
-          <CtaLink cta="try_demo" href={DEMO} className={buttonVariants()}>
+        <section className="mt-20 flex flex-wrap items-center gap-3 border-t border-line pt-10">
+          <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary">
             Try the demo
           </CtaLink>
-          <CtaLink cta="open_studio" href={STUDIO} className={buttonVariants({ variant: "outline" })}>
+          <CtaLink cta="open_studio" href={STUDIO} className="btn btn-outline">
             Open Studio
           </CtaLink>
-          <CtaLink cta="enterprise" href={ENTERPRISE} className={buttonVariants({ variant: "outline" })}>
+          <CtaLink cta="enterprise" href={ENTERPRISE} className="btn btn-outline">
             Talk to us
           </CtaLink>
-        </section>
-
-        <p className="mt-10 text-sm text-quiet">
-          <Link href="/docs/unit-economics/" className="text-body underline underline-offset-4 hover:text-ink">
+          <Link href="/docs/unit-economics/" className="btn-link ml-auto">
             How we price
           </Link>
-        </p>
+        </section>
       </main>
       <SiteFooter />
     </>

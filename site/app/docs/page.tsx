@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Docs", description: "Run Untl, learn
 
 export default function DocsIndex() {
   return (
-    <DocsShell next={pages[0]}>
+    <DocsShell>
       <div className="prose">
         <h1>Untl docs</h1>
         <p>
@@ -19,8 +19,8 @@ export default function DocsIndex() {
       <ul className="mt-8 grid max-w-[68ch] gap-3 sm:grid-cols-2">
         {pages.map((p) => (
           <li key={p.slug}>
-            <Link href={`/docs/${p.slug}/`} className="block h-full rounded-ui border border-line bg-panel p-4 hover:border-line-strong">
-              <span className="font-mono text-[11px] tracking-wide text-quiet uppercase">{p.group}</span>
+            <Link href={`/docs/${p.slug}/`} className="block h-full rounded-[14px] border border-line bg-panel p-4 transition-colors hover:border-line-strong">
+              <span className="t-mono text-quiet">{p.group}</span>
               <span className="mt-1 block font-medium text-ink">{p.title}</span>
               <span className="mt-1 block text-[14px] leading-6 text-body">{p.summary}</span>
             </Link>
