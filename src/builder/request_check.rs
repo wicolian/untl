@@ -83,7 +83,7 @@ pub(crate) async fn decide(
         eprintln!("Request check refused app {app_id}: {}", verdict.category);
         return Decision::Refused(verdict.refusal());
     }
-    if verdict.different_app && !skip_different_app {
+    if verdict.different_app && app.is_some() && !skip_different_app {
         let title = app.map(|(title, _)| title.to_owned()).unwrap_or_default();
         return Decision::NewApp { prompt: prompt.to_owned(), title };
     }
