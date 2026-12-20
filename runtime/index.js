@@ -143,7 +143,8 @@ function deployment(app, now) {
   // The workspace plan decides the "Made with Untl" footer on end-user pages.
   if (app.madeWith !== undefined) check(typeof app.madeWith === 'boolean', 400, 'Invalid madeWith.');
   const madeWith = app.madeWith;
-  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}) });
+  const shareModeValue = app.shareWith === 'workspace' || app.shareWith === 'owner' ? app.shareWith : null;
+  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}), ...(shareModeValue ? { shareWith: shareModeValue } : {}) });
   if (counting) {
     // Refuse jobs whose completed ledger could not fit, before opening access.
     const full = structuredClone(assigned.state);
@@ -181,6 +182,14 @@ function deployment(app, now) {
   // Sign-in and the row rule come with the deploy, so a link guest is refused
   // and rows are scoped from the first call.
   check(app.requireSignIn === undefined || app.requireSignIn === true, 400, 'Invalid sign-in setting.');
+  // Workspace sharing: the app opens only for a signed-in member (or owner)
+  // session minted by the operator. It is a plain link app, never an assigned,
+  // embedded, AI or sign-in-gated one.
+  const shareWith = shareModeValue;
+  check(app.shareWith === undefined || shareWith, 400, 'Invalid sharing setting.');
+  check(!shareWith || (!assigned && !assistant && !embed && steps.length === 0 &&
+    !app.customDomain && !app.embedOrigin && !app.requireSignIn), 400,
+    'Workspace sharing works for link apps only.');
   let rowRule;
   if (app.rowRule !== undefined && app.rowRule !== null) {
     check(object(app.rowRule), 400, 'Invalid rule.');
@@ -452,18 +461,51 @@ defaultMail.ready = () => (process.env.UNTL_SITE_PRINT === '1' && !process.env.A
 function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup,
   mail = defaultMail, pad = siteLib.START_PAD_MS, pull = studio.pull) {
   const people = siteLib.createSite({ store, clock, mail, pad });
+// The share mode stored with the deploy: null for anyone with the link,
+// "workspace" for members after sign-in, "owner" for workspace owners only.
+function shareMode(app) {
+  try {
+    const value = JSON.parse(app.snapshot).shareWith;
+    return value === 'workspace' || value === 'owner' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 // A share-link call is a plain link viewer unless it carries a valid embed
-// session, which makes it the signed-in end user (docs/embed-auth.md).
+// session (docs/embed-auth.md) or a workspace viewer session minted by the
+// operator for an app shared with the workspace.
 async function shareViewer(app, event, now) {
   const auth = event.headers?.authorization || event.headers?.Authorization;
   if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) return 'link';
   const raw = auth.slice(7).trim();
   const digest = createHash('sha256').update(raw).digest('hex');
   const session = await store.embedSessionGet(app.id, digest, now);
+  if (!session) {
+    check(!shareMode(app), 401, 'Sign in to open this app.');
+    check(false, 401, 'Your embed session has ended. Reload the app.');
+  }
+  if (session.kind === 'workspace') {
+    check(shareMode(app) && typeof session.email === 'string' && typeof session.id === 'string' &&
+      ['owner', 'builder', 'viewer'].includes(session.role), 401, 'Sign in to open this app.');
+    return { email: session.email, name: typeof session.name === 'string' ? session.name : '',
+      id: session.id, role: session.role, workspace: true };
+  }
+  check(!shareMode(app), 401, 'Sign in to open this app.');
   const config = embedToken.parseConfig(app.embedAuth);
   check(session && config && config.epoch === session.epoch, 401,
     'Your embed session has ended. Reload the app.');
   return { email: session.email, company: session.company || undefined };
+}
+
+// Every share-link route of a workspace-shared app goes through this: a
+// missing or wrong session is refused before any data or row is read.
+async function shareAccess(app, event, now) {
+  const viewer = await shareViewer(app, event, now);
+  if (shareMode(app) && !(object(viewer) && viewer.workspace === true)) {
+    throw new Failure(401, 'Sign in to open this app.');
+  }
+  return viewer;
 }
   const verifying = new Map();
   async function siteProof(host) {
@@ -1150,6 +1192,26 @@ async function shareViewer(app, event, now) {
       return { counts: await store.storeCounts(event.store, [...new Set(event.objects)]) };
     }
     if (event.op === 'site') return siteOp(event);
+    if (event.op === 'viewer') {
+      // A workspace viewer session, minted only by the private operator after
+      // it verified the member's session and role for this workspace.
+      check(hex(event.id) && identity(event.member) &&
+        ['owner', 'builder', 'viewer'].includes(event.role), 400, 'Invalid viewer.');
+      const email = typeof event.email === 'string' ? event.email.trim().toLowerCase() : '';
+      check(email.length > 0 && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+        !/[\s\u0000-\u001f\u007f]/.test(email), 400, 'Invalid viewer.');
+      const name = typeof event.name === 'string' ? event.name.trim().slice(0, 200) : '';
+      const app = await store.read(event.id);
+      active(app, app?.grant, clock());
+      check(shareMode(app), 400, 'This app is not shared with the workspace.');
+      const token = randomBytes(32).toString('hex');
+      const digest = createHash('sha256').update(token).digest('hex');
+      const now = clock();
+      const expires = now + 300_000;
+      await store.embedSessionPut(app.id, digest,
+        { kind: 'workspace', email, name, id: event.member, role: event.role }, expires, now);
+      return { token, expires };
+    }
     check(['read', 'close', 'participant', 'access', 'domain', 'purge'].includes(event.op) && hex(event.id));
     if (event.op === 'participant') {
       check(identity(event.member) && ['read', 'status', 'save', 'action', 'embed'].includes(event.method));
@@ -1423,15 +1485,19 @@ async function shareViewer(app, event, now) {
       linkOpen(app);
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
-      const viewer = await shareViewer(app, event, clock());
+      const viewer = await shareAccess(app, event, clock());
       if (kind === 'tables') {
         return json(200, { rows: await store.tableList(app, schema, name, clock(), viewer) });
       }
       const body = actionBody(event);
-      const input = withUser(body.input, null);
+      const who = object(viewer) && viewer.workspace
+        ? { id: viewer.id, email: viewer.email } : null;
+      const input = withUser(body.input, who);
       const functions = tablesLib.parseFunctions(snapshot.functions);
+      const caller = object(viewer) && viewer.workspace
+        ? { role: viewer.role, email: viewer.email } : { role: 'guest', email: null };
       const output = await store.tableFn(app, schema, functions, name, input, false, clock(),
-        { caller: { role: 'guest', email: null }, reason: body.reason, confirmed: body.confirmed, viewer });
+        { caller, reason: body.reason, confirmed: body.confirmed, viewer });
       return json(200, { output });
     }
     const liveMatch = /^\/api\/share\/([0-9a-f]{64})\/records(?:\/([^/]+))?$/.exec(route);
@@ -1444,6 +1510,7 @@ async function shareViewer(app, event, now) {
       const app = id && await store.read(id);
       active(app, grant, clock());
       linkOpen(app);
+      await shareAccess(app, event, clock());
       if (method === 'GET') {
         const known = live.parseKnown(new URLSearchParams(event.rawQueryString || '').get('known') || '');
         const head = await store.liveHead(id) || live.emptyHead();
@@ -1488,6 +1555,9 @@ async function shareViewer(app, event, now) {
     const app = id && await store.read(id);
     active(app, grant, clock());
     linkOpen(app);
+    const viewer = await shareAccess(app, event, clock());
+    const viewerOut = object(viewer) && viewer.workspace
+      ? { id: viewer.id, name: viewer.name, email: viewer.email, role: viewer.role } : null;
     if (page) {
       const snap = JSON.parse(app.snapshot);
       const brand = snap.brand;
@@ -1520,13 +1590,15 @@ async function shareViewer(app, event, now) {
         version: app.version, closedAt: null, serverEnabled: !!server,
         ...(app.release ? { release: app.release } : {}),
         ...(app.assistant ? { assistant: live.assistantPublic(app.assistant) } : {}),
-        ...(app.voice ? { voice: true } : {}) });
+        ...(app.voice ? { voice: true } : {}),
+        ...(viewerOut ? { viewer: viewerOut } : {}) });
     }
 
     check(action || !server, 403, 'Use an action to update this app.');
     const body = requestBody(event, action ? 'input' : 'state');
     check(body.version === app.version, 409, conflict);
-    const { state, output } = await update(id, grant, server, body, current, data, links);
+    const who = viewerOut ? { id: viewerOut.id, email: viewerOut.email } : null;
+    const { state, output } = await update(id, grant, server, body, current, data, links, false, who);
     const text = encodeState(state, app.snapshot);
     const now = clock();
     active(app, grant, now);

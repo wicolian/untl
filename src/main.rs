@@ -187,6 +187,8 @@ mod identity_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]
+mod share_tests;
+#[cfg(test)]
 mod map_tests;
 #[cfg(test)]
 mod team_tests;

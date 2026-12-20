@@ -706,14 +706,19 @@ async fn exchange(
         .ok_or_else(|| Error::bad("Send the sign-in token."))?;
     let (app_id, config) = db
         .transact(move |conn, now| {
-            let app: Option<(String, i64)> = conn
+            let app: Option<(String, i64, String)> = conn
                 .query_row(
-                    "SELECT id,deadline FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
+                    "SELECT id,deadline,snapshot FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
                     params![share, now],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            let (app_id, _) = app.ok_or_else(Error::gone)?;
+            let (app_id, _, snapshot) = app.ok_or_else(Error::gone)?;
+            // Embed sign-in belongs to public link apps; workspace-shared apps
+            // open only through the workspace session.
+            if crate::apps::share_with(&snapshot).is_some() {
+                return Err(Error::gone());
+            }
             let config = load(conn, &app_id)?;
             Ok((app_id, config))
         })

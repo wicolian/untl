@@ -12,4 +12,6 @@ Records and tables: use useRecords for simple lists, polls, sign-ups and one-ent
 
 Keys: keep the bound object's key field in each record that writes about a row (for example {sku, note}), so writes join back to the source object.
 
+Signed-in people: on an app shared with the workspace or its owners, viewer() from src/lib/untl.ts is the signed-in person and people() lists who can open the app. Stamp each write with viewer()?.name || viewer()?.email and never a fixed author such as "team". Build owner pickers from people(). On a public link both are empty: fall back to a name the person types, and never show an email list to a public link.
+
 For a table UI, import TableRow from "@/components/ui/table" and type UntlRow from "@/lib/untl". Keep the same entity and key from list through action and refresh. A map key is not an app table id. Put changes to read-only rows in a keyed companion table. Examples stay read-only and separate from totals. Try the first real action with zero rows: provide a create path, usable initial capacity for bookings and a checkbox for every editable task.

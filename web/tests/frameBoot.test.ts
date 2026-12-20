@@ -11,6 +11,10 @@ function boot(
   check: boolean,
   server = false,
   previewTables?: { tables?: Record<string, unknown>; functions?: Record<string, { code?: string }> },
+  identity?: {
+    user?: { id: string; email: string; name?: string; role?: string };
+    people?: { id: string; name: string; email: string; role: string }[];
+  },
 ) {
   const listeners: Record<string, Listener[]> = {};
   const channels: FakePort[] = [];
@@ -59,7 +63,7 @@ function boot(
   });
   const doc = documentFor(
     "<!doctype html><html><body>Hello</body></html>",
-    { data: {}, links: [], state: {}, server, ...(previewTables ? { previewTables } : {}) },
+    { data: {}, links: [], state: {}, server, ...(previewTables ? { previewTables } : {}), ...(identity ?? {}) },
     check,
   );
   const script = doc.match(/<script>([\s\S]*?)<\/script>/);
@@ -229,6 +233,32 @@ test("a console-only renderer error fails the startup check without sharing its 
   assert.equal(check.ok, false);
   assert.equal(check.problem, "error");
   assert.doesNotMatch(JSON.stringify(check), /private scene data/);
+});
+
+test("a workspace viewer gets their identity and the people who can open the app, and a public link gets neither", () => {
+  const people = [
+    { id: "a".repeat(64), name: "Owner", email: "owner@example.test", role: "owner" },
+    { id: "b".repeat(64), name: "Ana", email: "ana@example.test", role: "builder" },
+  ];
+  const signedIn = boot(false, false, undefined, {
+    user: { id: "b".repeat(64), email: "ana@example.test", name: "Ana", role: "builder" },
+    people,
+  });
+  const untl = signedIn.untl as unknown as {
+    user?: { id: string; email: string; name?: string; role?: string };
+    people?: { id: string; name: string; email: string; role: string }[];
+  };
+  assert.deepEqual(JSON.parse(JSON.stringify(untl.user)), {
+    id: "b".repeat(64),
+    email: "ana@example.test",
+    name: "Ana",
+    role: "builder",
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(untl.people)), people);
+  const guest = boot(false);
+  const open = guest.untl as unknown as { user?: unknown; people?: unknown };
+  assert.equal(open.user, undefined, "a public link viewer has no user");
+  assert.equal(open.people, undefined, "a public link viewer never sees the people list");
 });
 
 test("reloading an emptied preview preserves the deletion and continues the row sequence", async () => {

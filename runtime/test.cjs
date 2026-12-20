@@ -2325,3 +2325,52 @@ test('hosted identity matching: merged read, scoped parts, split restores, actio
   const moved = await run({ op: 'bindings', id: b.appId, bindings: bind(storeX, match) });
   assert.equal(moved.status, 409);
 });
+
+test('workspace sharing opens only with a viewer session minted by the operator, and the server sees who acted', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const shared = { ...app, id: 'e'.repeat(64), token: 'f'.repeat(64), shareWith: 'workspace', deadline: start + 3_600_000,
+    server: 'function handle(input,state){return {state:{who:input._untlUser||null},output:null}}' };
+  assert.equal((await run({ op: 'deploy', app: shared })).ok, true);
+  const path = '/api/share/' + shared.token;
+  const withToken = (token, extra = {}) => ({ ...http(path + (extra.suffix || ''), extra.body), ...(token ? { headers: { authorization: 'Bearer ' + token } } : {}) });
+  // No session: refused before any state is read, and no member list leaks.
+  const anonymous = await run(withToken(''));
+  assert.equal(anonymous.statusCode, 401);
+  assert.deepEqual(Object.keys(JSON.parse(anonymous.body)), ['error']);
+  assert.equal((await run(withToken('', { body: { state: { x: 1 }, version: 0 } }))).statusCode, 401);
+  assert.equal((await run({ ...http(path + '/status'), })).statusCode, 401);
+  // A session cannot be minted for an app that is not shared with the workspace.
+  const open = { ...app, id: 'a'.repeat(63) + 'b', token: 'c'.repeat(63) + 'd' };
+  assert.equal((await run({ op: 'deploy', app: open })).ok, true);
+  const refused = await run({ op: 'viewer', id: open.id, email: 'ana@example.test', name: 'Ana',
+    member: 'a'.repeat(64), role: 'builder' });
+  assert.equal(refused.status, 400);
+  // The operator mints a viewer session for the member.
+  const minted = await run({ op: 'viewer', id: shared.id, email: 'Ana@Example.test', name: 'Ana',
+    member: 'a'.repeat(64), role: 'builder' });
+  assert.equal(minted.ok, true, JSON.stringify(minted));
+  const session = minted.result.token;
+  const view = body(await run(withToken(session)));
+  assert.deepEqual(view.viewer, { id: 'a'.repeat(64), name: 'Ana', email: 'ana@example.test', role: 'builder' });
+  // A server action runs as the signed-in member, with their verified identity.
+  const acted = body(await run(withToken(session, { suffix: '/action', body: { input: { _untlUser: { id: 'forged', email: 'eve@example.test' } }, version: 0 } })));
+  assert.equal(acted.version, 1);
+  assert.equal(acted.state.who.email, 'ana@example.test');
+  // Expired sessions are refused.
+  now = start + 301_000;
+  assert.equal((await run(withToken(session))).statusCode, 401);
+});
+
+test('workspace sharing cannot be deployed with assigned access, embeds or AI steps', async () => {
+  const store = memoryStore();
+  const run = createHandler(store, () => start);
+  for (const extra of [{ assistant: { name: 'Ask', instruction: 'Help' } }, { requireSignIn: true }, { customDomain: true }]) {
+    const bad = { ...app, id: '7'.repeat(64), token: '8'.repeat(64), shareWith: 'workspace', ...extra };
+    const out = await run({ op: 'deploy', app: bad });
+    assert.equal(out.ok, false, JSON.stringify(extra));
+  }
+  const bad = await run({ op: 'deploy', app: { ...app, id: '9'.repeat(64), token: '0'.repeat(64), shareWith: 'everyone' } });
+  assert.equal(bad.status, 400);
+});

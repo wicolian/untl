@@ -276,6 +276,10 @@ pub struct Launch {
     /// this, so a guest cannot open it until the owner publishes it with sign-in.
     #[serde(default, rename = "requireSignIn")]
     pub require_sign_in: bool,
+    /// Who the link opens for: "workspace" (members sign in) or "owner"
+    /// (owners only, a private preview). Absent means anyone with the link.
+    #[serde(default, rename = "shareWith")]
+    pub share_with: Option<String>,
 }
 async fn launch(State(db): State<Database>, h: HeaderMap, Json(input): Json<Launch>) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
@@ -429,6 +433,31 @@ pub async fn publish_with(
     }
     let parsed_assistant = crate::assist::parse_assistant(input.assistant.as_ref())?;
     let parsed_embed = crate::assist::parse_embed(input.embed.as_ref(), remote)?;
+    // Workspace sharing is a plain link app behind a sign-in gate: members of
+    // the workspace (or only its owners) open it, nobody outside does. It does
+    // not combine with assigned access, embeds, custom domains or AI steps.
+    let share_mode: Option<String> = match input.share_with.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(mode @ ("workspace" | "owner")) => Some(mode.to_owned()),
+        Some(_) => return Err(Error::bad("Choose who can open this app.")),
+    };
+    if share_mode.is_some() {
+        if input.access_plan.is_some() {
+            return Err(Error::bad("Choose one way to share this app."));
+        }
+        if !parsed_steps.is_empty()
+            || parsed_assistant.is_some()
+            || parsed_embed.is_some()
+            || input.checks.is_some()
+            || input.custom_domain
+            || input.embed_origin.is_some()
+            || input.require_sign_in
+        {
+            return Err(Error::bad(
+                "Workspace sharing works for link apps without AI steps, embeds, custom domains or assigned access.",
+            ));
+        }
+    }
     if (parsed_assistant.is_some() || parsed_embed.is_some())
         && (input.access_plan.is_some()
             || input.checks.is_some()
@@ -499,6 +528,9 @@ pub async fn publish_with(
         None => crate::appfile::strip_blocks(&input.html),
     };
     launch["html"] = json!(guest_file);
+    if let Some(mode) = &share_mode {
+        launch["shareWith"] = json!(mode);
+    }
     let access_plan = input.access_plan;
     let ident = launch["id"]
         .as_str()
@@ -607,6 +639,7 @@ pub async fn publish_with(
       }
       if let Some(proof)=evidence{snap["verification"]=proof;}
       if input.require_sign_in { snap["requireSignIn"] = json!(true); }
+      if let Some(mode) = &share_mode { snap["shareWith"] = json!(mode); }
       let mut initial=json!({});
       if let Some(plan)=access_plan {
         // No local public grant or unsliced snapshot for assigned deployments.
@@ -734,23 +767,158 @@ pub fn sign_in_required(snapshot: &str) -> bool {
     serde_json::from_str::<Value>(snapshot).is_ok_and(|s| s["requireSignIn"] == true)
 }
 
-/// Refuse a share-link call for an app that chose sign-in before anything else,
-/// the hosted proxy included: the answer is the same as for a closed link.
-pub async fn link_open(db: &Database, key: &str) -> Outcome<()> {
+/// Who a workspace-shared app opens for: anyone with the link, members of the
+/// workspace after signing in, or only the workspace's owners.
+pub fn share_with(snapshot: &str) -> Option<String> {
+    serde_json::from_str::<Value>(snapshot)
+        .ok()
+        .and_then(|s| s["shareWith"].as_str().map(str::to_owned))
+        .filter(|mode| mode == "workspace" || mode == "owner")
+}
+
+/// The signed-in viewer of a workspace-shared app, resolved from the session.
+#[derive(Clone, Debug)]
+pub struct ShareViewer {
+    /// The stable member id of this account.
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    /// The viewer's role in the app's workspace: owner, builder or viewer.
+    pub role: &'static str,
+}
+
+/// What a share-link call may do: the viewer when the app is shared with the
+/// workspace, the people who can open it, and its share mode.
+#[derive(Clone, Debug, Default)]
+pub struct ShareAccess {
+    pub app: String,
+    pub mode: Option<String>,
+    pub viewer: Option<ShareViewer>,
+    pub people: Vec<Value>,
+}
+
+impl ShareAccess {
+    /// The runtime session for the viewer, when there is one and the app is hosted.
+    pub async fn bearer(&self) -> Outcome<Option<String>> {
+        match &self.viewer {
+            Some(viewer) if crate::cloud::origin().is_some() => {
+                Ok(Some(crate::cloud::viewer_session(&self.app, viewer).await?))
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
+fn member_id(conn: &Connection, user: i64) -> Outcome<String> {
+    conn.execute(
+        "INSERT OR IGNORE INTO member_ids(owner,id) VALUES(?1,?2)",
+        params![user, token()],
+    )?;
+    Ok(conn.query_row("SELECT id FROM member_ids WHERE owner=?1", [user], |r| r.get(0))?)
+}
+
+/// The people who can open a workspace-shared app, by name and email. For an
+/// owner-only preview that is the owners; never anyone outside the workspace.
+pub fn workspace_people(conn: &Connection, workspace: i64, owners_only: bool) -> Outcome<Vec<Value>> {
+    let (name, email): (String, String) = conn.query_row(
+        "SELECT name,email FROM owners WHERE id=?1",
+        [workspace],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut people = vec![json!({
+        "id": member_id(conn, workspace)?, "name": name, "email": email, "role": "owner"
+    })];
+    let mut q = conn.prepare(
+        "SELECT o.id,o.name,o.email,m.role FROM members m JOIN owners o ON o.id=m.user
+         WHERE m.workspace=?1 ORDER BY m.added,o.id",
+    )?;
+    let rows = q.query_map([workspace], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    for row in rows {
+        let (id, name, email, role) = row?;
+        if owners_only && role != "owner" {
+            continue;
+        }
+        people.push(json!({
+            "id": member_id(conn, id)?, "name": name, "email": email, "role": role
+        }));
+    }
+    Ok(people)
+}
+
+/// Refuse a share-link call for an app that chose sign-in, and resolve the
+/// signed-in viewer of an app shared with the workspace or its owners. Fail
+/// closed: without a session that is a member of the app's workspace, or
+/// without the owner role for an owner-only app, the call is refused and no
+/// member list leaves the server.
+pub async fn share_open(db: &Database, h: &HeaderMap, key: &str) -> Outcome<ShareAccess> {
     let key = key.to_owned();
+    let h = h.clone();
     db.transact(move |conn, _| {
-        let snapshot: Option<String> = conn
-            .query_row("SELECT snapshot FROM custom_apps WHERE access=?1", [key], |r| {
-                r.get(0)
-            })
+        let row: Option<(String, i64, String)> = conn
+            .query_row(
+                "SELECT id,owner,snapshot FROM custom_apps WHERE access=?1",
+                [&key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .optional()?;
-        if snapshot.is_some_and(|s| sign_in_required(&s)) {
+        let Some((app, workspace, snapshot)) = row else {
+            return Ok(ShareAccess::default());
+        };
+        if sign_in_required(&snapshot) {
             return Err(Error::gone());
         }
-        Ok(())
+        let Some(mode) = share_with(&snapshot) else {
+            return Ok(ShareAccess { app, ..Default::default() });
+        };
+        let signed_out = || {
+            Error::new(
+                axum::http::StatusCode::UNAUTHORIZED,
+                "Sign in to open this app.",
+                None,
+            )
+        };
+        let access = crate::members::access(conn, &h).map_err(|_| signed_out())?;
+        let role = crate::members::role_of(conn, workspace, access.user)?.ok_or_else(|| {
+            Error::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "This app is shared with another workspace.",
+                None,
+            )
+        })?;
+        if mode == "owner" && role != crate::members::Role::Owner {
+            return Err(Error::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "Only owners of this workspace can open this app.",
+                None,
+            ));
+        }
+        let (name, email): (String, String) = conn
+            .query_row(
+                "SELECT name,email FROM owners WHERE id=?1",
+                [access.user],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(signed_out)?;
+        let viewer = ShareViewer {
+            id: member_id(conn, access.user)?,
+            name,
+            email,
+            role: role.name(),
+        };
+        let people = workspace_people(conn, workspace, mode == "owner")?;
+        Ok(ShareAccess { app, mode: Some(mode), viewer: Some(viewer), people })
     })
     .await
 }
+
 
 pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
     let predicate = if user.is_some() {
@@ -840,8 +1008,16 @@ pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
             value["lastSave"] = json!(last);
         }
         value["destinations"] = crate::products::destinations(conn, key)?;
+        // Workspace-shared apps open on the Studio origin, where the session
+        // cookie is checked, never on the public guest origin.
+        let shared_with = share_with(&r.get::<_, String>(7)?);
+        if let Some(mode) = &shared_with {
+            value["shareWith"] = json!(mode);
+        }
         if let Some((host, server, _)) = crate::cloud::deployment(conn, key)? {
-            value["guestOrigin"] = json!(host);
+            if shared_with.is_none() {
+                value["guestOrigin"] = json!(host);
+            }
             value["serverEnabled"] = json!(!server.is_empty());
             value["server"] = json!(server);
         }
@@ -1158,26 +1334,48 @@ fn local_outcome(conn: &Connection, owner: i64, id: &str, snapshot: &Value) -> O
     Ok(json!({"tables": tables, "tablesKept": tables.len(), "records": records}))
 }
 
-async fn open(State(db): State<Database>, Path(key): Path<String>) -> Reply {
-    link_open(&db, &key).await?;
-    if let Some(reply) = crate::cloud::proxy(&db, &key, "", None).await? {
+async fn open(State(db): State<Database>, h: HeaderMap, Path(key): Path<String>) -> Reply {
+    let access = share_open(&db, &h, &key).await?;
+    let bearer = access.bearer().await?;
+    let mut reply = if let Some(reply) =
+        crate::cloud::proxy_as(&db, &key, "", None, bearer.as_deref()).await?
+    {
         crate::slack_front::on_guest_open(&db, &key).await;
         crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
-        return Ok(Json(reply));
+        reply
+    } else {
+        let lookup = key.clone();
+        let reply = db.transact(move |conn, _| read(conn, None, &lookup)).await?.0;
+        crate::slack_front::on_guest_open(&db, &key).await;
+        crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
+        reply
+    };
+    // The signed-in viewer and the people who can open a workspace-shared app
+    // travel only in this answer, after the membership check above.
+    if let Some(mode) = &access.mode {
+        reply["shareWith"] = json!(mode);
+        if let Some(viewer) = &access.viewer {
+            reply["viewer"] = json!({
+                "id": viewer.id, "name": viewer.name, "email": viewer.email, "role": viewer.role
+            });
+        }
+        reply["people"] = json!(access.people);
+        if let Some(object) = reply.as_object_mut() {
+            object.remove("rowsScoped");
+            object.remove("signInAt");
+        }
     }
-    let lookup = key.clone();
-    let reply = db.transact(move |conn, _| read(conn, None, &lookup)).await?;
-    crate::slack_front::on_guest_open(&db, &key).await;
-    crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
-    Ok(reply)
+    Ok(Json(reply))
 }
 async fn action(
     State(db): State<Database>,
+    h: HeaderMap,
     Path(key): Path<String>,
     Json(body): Json<Value>,
 ) -> Reply {
-    link_open(&db, &key).await?;
-    crate::cloud::proxy(&db, &key, "/action", Some(body))
+    let access = share_open(&db, &h, &key).await?;
+    let bearer = access.bearer().await?;
+    crate::cloud::proxy_as(&db, &key, "/action", Some(body), bearer.as_deref())
         .await?
         .map(Json)
         .ok_or_else(Error::gone)
@@ -1190,15 +1388,18 @@ struct Write {
 }
 async fn save(
     State(db): State<Database>,
+    h: HeaderMap,
     Path(key): Path<String>,
     Json(body): Json<Write>,
 ) -> Reply {
-    link_open(&db, &key).await?;
-    if let Some(reply) = crate::cloud::proxy(
+    let access = share_open(&db, &h, &key).await?;
+    let bearer = access.bearer().await?;
+    if let Some(reply) = crate::cloud::proxy_as(
         &db,
         &key,
         "",
         Some(json!({"state":body.state,"version":body.version})),
+        bearer.as_deref(),
     )
     .await?
     {
@@ -1259,9 +1460,12 @@ async fn owner_status(State(db): State<Database>, h: HeaderMap, Path(id): Path<S
     })
     .await
 }
-async fn guest_status(State(db): State<Database>, Path(key): Path<String>) -> Reply {
-    link_open(&db, &key).await?;
-    if let Some(reply) = crate::cloud::proxy(&db, &key, "/status?deadline=1", None).await? {
+async fn guest_status(State(db): State<Database>, h: HeaderMap, Path(key): Path<String>) -> Reply {
+    let access = share_open(&db, &h, &key).await?;
+    let bearer = access.bearer().await?;
+    if let Some(reply) =
+        crate::cloud::proxy_as(&db, &key, "/status?deadline=1", None, bearer.as_deref()).await?
+    {
         return Ok(Json(reply));
     }
     db.transact(move |conn, _| {

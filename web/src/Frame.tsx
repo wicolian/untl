@@ -73,6 +73,7 @@ function DocumentFrame({
   onPreviewSave,
   onHeight,
   user,
+  people,
   height,
   rowsScoped,
   signInAt,
@@ -107,8 +108,12 @@ function DocumentFrame({
   assist?: boolean;
   // The sandbox reports its content height so an embedded host can follow it.
   onHeight?: (height: number) => void;
-  // The signed-in person on the app's own subdomain, shown as untl.user.
-  user?: { id: string; email: string } | null;
+  // The signed-in person: on the app's own subdomain, or the workspace member
+  // opening a workspace-shared app. Shown as untl.user.
+  user?: { id: string; email: string; name?: string; role?: string } | null;
+  // The people who can open this app (workspace or owner sharing only). Shown
+  // as untl.people. Absent for public links, so a guest never sees a list.
+  people?: { id: string; name: string; email: string; role: string }[] | null;
   height?: number;
   // Plain share link: a row rule hides rows from this signed-out visitor, and
   // the app's own address where they can sign in, when it has one.
@@ -159,6 +164,7 @@ function DocumentFrame({
         listen: !!listenCfg.current,
         grow: !!onHeightRef.current,
         user: user || null,
+        people: people || null,
         rowsScoped: rowsScoped === true,
         ...(signInAt ? { signInAt } : {}),
       },
