@@ -119,11 +119,23 @@ impl Nexus {
         deadline: Instant,
         started: &mut (dyn FnMut(usize, &str, Option<&str>) + Send),
     ) -> Result<Reply, String> {
+        // Some long prompts consume all 16k tokens before the first
+        // write. Spend the project turn on source, as the page editor does.
+        let effort = if tools.as_array().is_some_and(|list| !list.is_empty()) { "none" } else { "low" };
         let body = json!({
             "model": "auto", "max_tokens": MAX_TOKENS, "messages": messages, "tools": tools,
-            "reasoning_effort": "low", "stream": true, "stream_options": {"include_usage": true},
+            "reasoning_effort": effort, "stream": true, "stream_options": {"include_usage": true},
         });
         self.ask_body(body, deadline, started).await
+    }
+
+    /// Keep the single-component retry small enough for a compiler repair.
+    pub async fn component(&self, messages: &[Value], deadline: Instant) -> Result<Reply, String> {
+        let body = json!({
+            "model": "auto", "max_tokens": 6000, "messages": messages,
+            "reasoning_effort": "none", "stream": true, "stream_options": {"include_usage": true},
+        });
+        self.ask_body(body, deadline, &mut |_, _, _| {}).await
     }
 
     /// One call with no tools, for a plain JSON or text reply.
@@ -281,7 +293,10 @@ impl Nexus {
             }
         }
         stream.line(String::from_utf8_lossy(&pending).trim(), started);
-        if stream.reply.calls.is_empty() && stream.reply.text.trim().is_empty() {
+        // A length stop can consume the entire reply before a tool call.
+        // Return its receipt so the builder can reduce scope instead of
+        // retrying the same oversized request as a transient network error.
+        if stream.reply.finish != "length" && stream.reply.calls.is_empty() && stream.reply.text.trim().is_empty() {
             return Err(Fault { message: "Nexus sent an empty reply.".into(), again: true, cause: "Nexus empty reply".into() });
         }
         Ok(stream.reply)
@@ -338,7 +353,7 @@ impl Stream {
             }
             if !self.announced[at] {
                 let path = early_path(&call.arguments);
-                if path.is_some() || matches!(call.name.as_str(), "build" | "finish" | "list_files") {
+                if path.is_some() || matches!(call.name.as_str(), "write_project" | "build" | "finish" | "list_files") {
                     self.announced[at] = true;
                     started(at, &call.name, path.as_deref());
                 }
