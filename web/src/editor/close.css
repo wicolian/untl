@@ -105,6 +105,41 @@
 .close-step-note.is-error {
   color: var(--danger);
 }
+.close-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 8px);
+  background: var(--panel);
+}
+.close-note figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--graphite);
+}
+.close-note-demo {
+  text-transform: none;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--quiet);
+}
+.close-note-text {
+  margin: 0;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  color: var(--body);
+}
+.close-step-link {
+  font-size: 12px;
+}
 .close-deal {
   display: flex;
   flex-wrap: wrap;

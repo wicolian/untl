@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { api, demoEnd } from "./api";
 import { isDemo } from "./Account";
 import { optional } from "./optional";
+import { untilView } from "./until";
 import "./keepRunning.css";
 
 // At the moment an app is close to its end, the owner is offered one plain
@@ -215,12 +216,17 @@ export function KeepRunningPrompt({
   const near = endsSoon(app.deadline, now);
   const late = !!deal && !deal.endedAt && isLateStage(deal.stage);
   if (!near && !late) return null;
+  // Same label the app card shows (UntilLine), so the banner and the card
+  // never disagree about the day the app ends.
+  const view = near
+    ? untilView({ createdAt: app.createdAt ?? now, deadline: app.deadline, now })
+    : null;
+  const endLabel =
+    view && view.tone === "soon" && view.relative === "tomorrow"
+      ? "Ends tomorrow"
+      : view?.label ?? "";
   const sentence = near
-    ? daysLeft(app.deadline, now) === 0
-      ? `${app.title} ends today. Keep it running?`
-      : `${app.title} ends in ${daysLeft(app.deadline, now)} ${
-          daysLeft(app.deadline, now) === 1 ? "day" : "days"
-        }. Keep it running?`
+    ? `${app.title} ${endLabel.charAt(0).toLowerCase()}${endLabel.slice(1)}. Keep it running?`
     : `${app.title} is at ${stageLabel(deal!.stage)}. Keep it running?`;
 
   async function extend() {
