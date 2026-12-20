@@ -17,6 +17,7 @@ mod prompt;
 pub(crate) mod sandbox;
 mod skills;
 mod starters;
+mod vision;
 #[cfg(test)]
 mod tests;
 
@@ -514,6 +515,19 @@ pub(crate) async fn work_at(
     key: &str,
     sandbox: &sandbox::Sandbox,
 ) -> Ending {
+    work_at_with(prepared, sink, cancel, endpoint, key, sandbox, &vision::Renderer::default()).await
+}
+
+/// `work_at` with the visual review's renderer chosen by the caller (tests).
+async fn work_at_with(
+    prepared: Prepared,
+    sink: Sink,
+    cancel: Arc<AtomicBool>,
+    endpoint: &str,
+    key: &str,
+    sandbox: &sandbox::Sandbox,
+    renderer: &vision::Renderer,
+) -> Ending {
     let started = Instant::now();
     let fresh = prepared.files.is_empty();
     // The fallback needs the same list of steps after the loop has ended.
@@ -559,6 +573,7 @@ pub(crate) async fn work_at(
         starter: prepared.starter.clone(),
         intent: prepared.intent.clone(),
         plan: prepared.plan.clone(),
+        vision: renderer.clone(),
     };
     let kind = if fresh { "app" } else { "revision" };
     let nexus = match nexus::Nexus::new(endpoint, key) {

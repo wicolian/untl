@@ -46,6 +46,8 @@ pub struct Job {
     pub intent: Option<Intent>,
     /// The approved plan this build must follow, when one was approved.
     pub plan: Option<super::plan::Plan>,
+    /// How the visual review renders the built preview.
+    pub vision: super::vision::Renderer,
 }
 
 #[derive(Clone)]
@@ -53,6 +55,8 @@ pub struct Built {
     pub files: Files,
     pub file: String,
     pub parts: appfile::Parts,
+    /// The page as the sandbox built it, rendered for the visual review.
+    pub html: String,
 }
 
 pub struct Done {
@@ -85,16 +89,27 @@ impl Steps {
         Self { sink, started: Instant::now(), next: 0 }
     }
     fn send(&mut self, id: usize, kind: &str, state: &str, text: &str, detail: &str) {
+        self.send_shots(id, kind, state, text, detail, &[]);
+    }
+    fn send_shots(&mut self, id: usize, kind: &str, state: &str, text: &str, detail: &str, images: &[String]) {
         let mut step = json!({"id": id, "kind": kind, "state": state, "text": text,
             "ms": self.started.elapsed().as_millis() as u64});
         if !detail.is_empty() {
             step["detail"] = json!(detail);
+        }
+        if !images.is_empty() {
+            step["images"] = json!(images);
         }
         (self.sink)(step);
     }
     pub fn add(&mut self, kind: &str, state: &str, text: &str, detail: &str) -> usize {
         self.next += 1;
         self.send(self.next, kind, state, text, detail);
+        self.next
+    }
+    fn add_shots(&mut self, kind: &str, state: &str, text: &str, detail: &str, images: &[String]) -> usize {
+        self.next += 1;
+        self.send_shots(self.next, kind, state, text, detail, images);
         self.next
     }
 }
@@ -115,6 +130,21 @@ struct Run<'a> {
     bound: Vec<String>,
     /// The design and UX self-review ran once, so it never loops.
     reviewed: bool,
+    /// Where the visual review calls the vision model, and how it renders.
+    nexus: &'a Nexus,
+    deadline: Instant,
+    vision: super::vision::Renderer,
+    /// Replies left in the loop, so a held finish always has a reply to fix it.
+    calls_left: usize,
+    /// Visual review rounds run, the step line it updates, and what it saw.
+    vision_rounds: usize,
+    vision_step: Option<usize>,
+    vision_files: Option<Files>,
+    vision_first: Option<Vec<super::vision::Finding>>,
+    vision_issues: Vec<super::vision::Finding>,
+    vision_thumbs: Vec<String>,
+    /// Receipts of calls made outside the loop (the visual review).
+    extra_calls: Vec<Value>,
 }
 
 enum Ran {
@@ -191,6 +221,7 @@ pub async fn run(
             job.intent.as_ref(),
             job.plan.as_ref())}),
     ];
+    let vision = job.vision.clone();
     let mut run = Run {
         start: job.files.clone(),
         project: Project::new(seeded),
@@ -203,18 +234,31 @@ pub async fn run(
         refusals: 0,
         bound,
         reviewed: false,
+        nexus,
+        deadline,
+        vision,
+        calls_left: 0,
+        vision_rounds: 0,
+        vision_step: None,
+        vision_first: None,
+        vision_files: None,
+        vision_issues: Vec::new(),
+        vision_thumbs: Vec::new(),
+        extra_calls: Vec::new(),
     };
     let mut calls: Vec<Value> = Vec::new();
     let mut stop = String::new();
     let mut told_fallback = false;
     for number in 1..=max_calls {
         if cancel.load(Ordering::Relaxed) {
+            calls.extend(run.extra_calls.drain(..));
             return Err(Failed { message: "Stopped.".into(), calls });
         }
         if Instant::now() + RESERVE >= deadline {
             stop = "The build ran out of time.".into();
             break;
         }
+        run.calls_left = max_calls - number;
         let thinking = run.steps.add("think", "run", if number == 1 { "Planning the app" } else { "Thinking" }, "");
         let mut shown: Vec<Option<usize>> = Vec::new();
         let reply = {
@@ -241,6 +285,7 @@ pub async fn run(
                     stop = message;
                     break;
                 }
+                calls.extend(run.extra_calls.drain(..));
                 return Err(Failed { message, calls });
             }
         };
@@ -270,16 +315,19 @@ pub async fn run(
         let total = reply.calls.len();
         for (at, call) in reply.calls.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
-                return Err(Failed { message: "Stopped.".into(), calls });
+                calls.extend(run.extra_calls.drain(..));
+            return Err(Failed { message: "Stopped.".into(), calls });
             }
             let step = shown.get(at).copied().flatten();
             let cut = reply.finish == "length" && at + 1 == total;
             let mut text = match run.tool(call, step, cut, &job.missing, &job.prompt).await {
                 Ran::Text(text) => text,
                 Ran::Finish(arguments) => {
+                    calls.extend(run.extra_calls.drain(..));
                     return Ok(done(run.last.take(), &arguments, calls, run.builds));
                 }
                 Ran::Down(message) => {
+                    calls.extend(run.extra_calls.drain(..));
                     return Err(Failed { message, calls });
                 }
             };
@@ -307,12 +355,16 @@ pub async fn run(
                 "The app builds. The builder stopped before its final check, so try it before you share it."
             };
             let arguments = json!({"summary": summary, "needs": []});
+            calls.extend(run.extra_calls.drain(..));
             Ok(done(Some(built), &arguments, calls, run.builds))
         }
-        None => Err(Failed {
-            message: format!("{stop} The project does not build yet. Try again, or ask for a smaller first version."),
-            calls,
-        }),
+        None => {
+            calls.extend(run.extra_calls.drain(..));
+            Err(Failed {
+                message: format!("{stop} The project does not build yet. Try again, or ask for a smaller first version."),
+                calls,
+            })
+        }
     }
 }
 
@@ -575,7 +627,7 @@ impl Run<'_> {
         // edit loop), so the model fixes AI-UI tells while it is still writing,
         // not in an extra round after it calls finish.
         let design = super::skills::review(&self.project.files);
-        self.last = Some(Built { files: self.project.files.clone(), file, parts });
+        self.last = Some(Built { files: self.project.files.clone(), file, parts, html: html.to_owned() });
         let lint = if design.is_empty() {
             String::new()
         } else {
@@ -705,9 +757,94 @@ impl Run<'_> {
         } else if super::skills::enabled() {
             self.steps.add("review", "ok", "Design and UX review passed", "");
         }
+        if super::vision::enabled() && self.vision_rounds < super::vision::MAX_ROUNDS && self.calls_left > 0
+            && let Some(built) = self.last.clone()
+        {
+            let same = self.vision_files.as_ref() == Some(&built.files);
+            let outcome = if same {
+                super::vision::Outcome {
+                    ran: true,
+                    issues: self.vision_issues.clone(),
+                    thumbs: self.vision_thumbs.clone(),
+                    receipt: None,
+                }
+            } else {
+                let outcome =
+                    super::vision::review(&built.html, self.nexus, self.deadline, &self.vision).await;
+                if let Some(receipt) = &outcome.receipt {
+                    self.extra_calls.push(receipt.clone());
+                }
+                outcome
+            };
+            if outcome.ran {
+                self.vision_rounds += 1;
+                if !same {
+                    self.vision_files = Some(built.files.clone());
+                    self.vision_issues = outcome.issues.clone();
+                    self.vision_thumbs = outcome.thumbs.clone();
+                }
+                if self.vision_first.is_none() {
+                    self.vision_first = Some(outcome.issues.clone());
+                }
+                let first = self.vision_first.clone().unwrap_or_default();
+                let found = first.len();
+                let seen = outcome.issues.len();
+                let text = if found == 0 {
+                    "Looked at the app: no visual issues".to_owned()
+                } else if seen == 0 {
+                    format!("Looked at the app: {}, fixed", issues_phrase(&first))
+                } else if same || self.vision_rounds >= super::vision::MAX_ROUNDS {
+                    format!("Looked at the app: {}, {seen} left ({})", issues_phrase(&first), categories(&outcome.issues))
+                } else {
+                    format!("Looked at the app: {}", issues_phrase(&outcome.issues))
+                };
+                let detail = clip(
+                    &outcome
+                        .issues
+                        .iter()
+                        .map(|f| format!("{}: {}", f.category, f.issue))
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                    600,
+                );
+                let state = if seen == 0 { "ok" } else { "fail" };
+                match self.vision_step {
+                    Some(step) => self.steps.send_shots(step, "vision", state, &text, &detail, &outcome.thumbs),
+                    None => self.vision_step = Some(self.steps.add_shots("vision", state, &text, &detail, &outcome.thumbs)),
+                }
+                if seen > 0 && self.vision_rounds < super::vision::MAX_ROUNDS && !same {
+                    let lines: Vec<String> =
+                        outcome.issues.iter().map(|f| format!("[{}] {}", f.category, f.issue)).collect();
+                    return Ran::Text(format!(
+                        "A visual review of the rendered app (screenshots at 1440 and 390) found these issues. Fix them, build, and call finish again:\n- {}",
+                        lines.join("\n- ")
+                    ));
+                }
+            }
+        }
         self.steps.send(id, "finish", "ok", "Ready to try", "");
         Ran::Finish(arguments)
     }
+}
+
+/// "3 issues (spacing, contrast, empty)" for the Thinking block line.
+fn issues_phrase(issues: &[super::vision::Finding]) -> String {
+    let n = issues.len();
+    let word = if n == 1 { "issue" } else { "issues" };
+    format!("{n} {word} ({})", categories(issues))
+}
+
+/// Up to three distinct categories, in the order they were found.
+fn categories(issues: &[super::vision::Finding]) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for finding in issues {
+        let name = finding.category.as_str();
+        if !seen.contains(&name) {
+            seen.push(name);
+        }
+    }
+    seen.truncate(3);
+    seen.join(", ")
 }
 
 /// A service named as a word of its own in the request.

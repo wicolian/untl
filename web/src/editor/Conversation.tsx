@@ -188,7 +188,12 @@ export function Conversation({
             type: "tool-call" as const,
             toolCallId: `${turn.id}:${step.id}`,
             toolName: "build_step",
-            args: { kind: step.kind, text: step.text, detail: step.detail ?? "" },
+            args: {
+              kind: step.kind,
+              text: step.text,
+              detail: step.detail ?? "",
+              images: step.images ?? [],
+            },
             result: { state: step.state, ms: step.ms },
           })),
           ...(turn.meta
@@ -222,7 +227,12 @@ export function Conversation({
             type: "tool-call" as const,
             toolCallId: `progress:${step.id}`,
             toolName: "build_step",
-            args: { kind: step.kind, text: step.text, detail: step.detail ?? "" },
+            args: {
+              kind: step.kind,
+              text: step.text,
+              detail: step.detail ?? "",
+              images: step.images ?? [],
+            },
             result: { state: step.state, ms: step.ms },
           })),
         ],

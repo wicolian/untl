@@ -158,7 +158,7 @@ async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
     .await;
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
-        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None, plan: None,
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None, plan: None, vision: Default::default(),
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let steps = agent::Steps::new(Box::new(|_| {}));
@@ -181,7 +181,7 @@ async fn the_design_lint_reaches_the_model_and_the_review_never_claims_a_pass_it
     .await;
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
-        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None, plan: None,
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None, plan: None, vision: Default::default(),
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let log: Arc<Mutex<Vec<Value>>> = Default::default();
@@ -476,7 +476,7 @@ async fn the_agent_cannot_edit_generated_actions_and_bad_action_names_are_escape
     .await;
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
-        past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None, intent: None,
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None, intent: None, vision: Default::default(),
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let events: Arc<Mutex<Vec<Value>>> = Default::default();
@@ -563,4 +563,324 @@ async fn an_approved_plan_is_checked_and_becomes_the_build_contract() {
     assert!(sent.contains("Record decision") && sent.contains("who: team"));
     assert!(sent.contains("One decision per deal; the team decides once."));
     assert!(sent.contains("Closed Won"));
+}
+
+// ---------- visual review: the builder looks at its own rendered app ----------
+
+/// One address for both kinds of call: streamed builder replies (scripted per
+/// request, the last one repeats) and plain JSON vision answers.
+async fn sighted(
+    script: Vec<Value>,
+    vision: Value,
+) -> (String, Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>) {
+    let builder: Arc<Mutex<Vec<Value>>> = Default::default();
+    let looks: Arc<Mutex<Vec<Value>>> = Default::default();
+    let (b_log, v_log) = (builder.clone(), looks.clone());
+    let stream = |calls: &Value| -> String {
+        let delta: Vec<Value> = calls
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| json!({"index": i, "id": format!("c{i}"), "function": {"name": c[0], "arguments": c[1].to_string()}}))
+            .collect();
+        format!(
+            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"model": "test-model", "choices": [{"delta": {"content": "", "tool_calls": delta}, "finish_reason": "tool_calls"}]}),
+            json!({"model": "test-model", "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "cost": 0.001}}),
+        )
+    };
+    let vision_reply = json!({
+        "model": "vision-model",
+        "choices": [{"message": {"role": "assistant", "content": vision.to_string()}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30, "cost": 0.002,
+            "prompt_tokens_details": {"cached_tokens": 0}},
+    });
+    let app = Router::new().route(
+        "/",
+        post(move |Json(body): Json<Value>| {
+            let (stream, vision_reply) = (stream.clone(), vision_reply.clone());
+            let (b_log, v_log, script) = (b_log.clone(), v_log.clone(), script.clone());
+            async move {
+                if body["stream"] == json!(true) {
+                    let at = {
+                        let mut log = b_log.lock().unwrap();
+                        log.push(body);
+                        log.len() - 1
+                    };
+                    let calls = script.get(at).or_else(|| script.last()).cloned().unwrap_or(json!([]));
+                    ([(header::CONTENT_TYPE, "text/event-stream")], stream(&calls)).into_response()
+                } else {
+                    v_log.lock().unwrap().push(body);
+                    if vision_reply.is_null() {
+                        (axum::http::StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"busy\"}").into_response()
+                    } else {
+                        ([(header::CONTENT_TYPE, "application/json")], vision_reply.to_string()).into_response()
+                    }
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (address, builder, looks)
+}
+
+/// A renderer that hands back two fixed screenshots with the given page facts.
+fn sighted_shots(metrics: Value, bytes: &'static [u8]) -> vision::Renderer {
+    let pixels = json!({"w": 1440, "h": 900, "colors": 60, "dominant": 0.4, "sd": 40.0, "thumb": "data:image/jpeg;base64,VEhVTUI="});
+    vision::Renderer::Fake(Arc::new(move |_html| {
+        Ok(vec![
+            vision::Shot {
+                label: "desktop",
+                width: 1440,
+                jpeg: bytes.to_vec(),
+                metrics: metrics.clone(),
+                pixels: pixels.clone(),
+                thumb: "data:image/jpeg;base64,VEhVTUI=".into(),
+            },
+            vision::Shot {
+                label: "phone",
+                width: 390,
+                jpeg: bytes.to_vec(),
+                metrics: json!({"vw": 390, "vh": 844, "sw": 390, "textLen": 100, "focusRules": true,
+                    "coverage": 0.6, "contrast": [], "overflowEls": [], "tinyTargets": [], "nativeControls": [], "canvases": []}),
+                pixels: pixels.clone(),
+                thumb: "data:image/jpeg;base64,VEhUT08=".into(),
+            },
+        ])
+    }))
+}
+
+fn clean_page() -> Value {
+    json!({"vw": 1440, "vh": 900, "sw": 1440, "sh": 900, "textLen": 120, "focusRules": true,
+        "coverage": 0.6, "contrast": [], "overflowEls": [], "tinyTargets": [], "nativeControls": [], "canvases": []})
+}
+
+async fn prepared_for(f: &Fixture, cookie: &str, prompt: &str) -> Prepared {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
+    let input = Start { prompt: prompt.into(), selection: vec![], project: None, fault: String::new(), asked: vec![], intent: None, plan: None };
+    f.db.transact(move |conn, _| prepare(conn, &headers, input)).await.unwrap()
+}
+
+const CLEAN_APP: &str = "export default function App() { return <main><h1>Deals</h1></main>; }";
+
+#[tokio::test]
+async fn a_broken_screenshot_step_never_fails_a_good_build() {
+    let f = Fixture::new();
+    let cookie = f.signup("ann").await;
+    let prepared = prepared_for(&f, &cookie, "A deals list").await;
+    let user = prepared.owner;
+    let (endpoint, builder, looks) = sighted(
+        vec![json!([
+            ["write_file", {"path": "src/App.tsx", "content": CLEAN_APP}],
+            ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Deals\",\"steps\":[]}"}],
+            ["build", {}],
+            ["finish", {"summary": "Done", "needs": []}]
+        ])],
+        json!([]),
+    )
+    .await;
+    let broken = vision::Renderer::Fake(Arc::new(|_| Err("no browser on this server".into())));
+    let log: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = log.clone();
+    let ending = work_at_with(
+        prepared,
+        Box::new(move |s| sink.lock().unwrap().push(s)),
+        Default::default(),
+        &endpoint,
+        "key",
+        &passing(),
+        &broken,
+    )
+    .await;
+    assert!(ending.ok, "a broken screenshot step failed a good build: {}", ending.message);
+    assert!(looks.lock().unwrap().is_empty(), "no vision call when the screenshot step failed");
+    assert!(log.lock().unwrap().iter().all(|s| s["kind"] != "vision"), "no vision step when it never ran");
+    let saved = store(&f.db, user, None, "A deals list", ending).await.unwrap();
+    assert!(saved["version"].is_object());
+}
+
+#[tokio::test]
+async fn the_visual_review_sends_only_the_owners_preview() {
+    let f = Fixture::new();
+    let cookie = f.signup("ann").await;
+    let mut prepared = prepared_for(&f, &cookie, "Build a deals list for PROJECT-REQUEST-SECRET").await;
+    prepared.metadata = json!({"datasets": [{"name": "GuestList", "fields": ["guest_email"]}]});
+    let (endpoint, _builder, looks) = sighted(
+        vec![json!([
+            ["write_file", {"path": "src/App.tsx", "content": "export default function App() { return <main>CODE-SOURCE-SECRET</main>; }"}],
+            ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Deals\",\"steps\":[]}"}],
+            ["build", {}],
+            ["finish", {"summary": "Done", "needs": []}]
+        ])],
+        json!([]),
+    )
+    .await;
+    let renderer = sighted_shots(clean_page(), b"PREVIEW-ONLY-IMAGE-BYTES");
+    let ending = work_at_with(
+        prepared,
+        Box::new(|_| {}),
+        Default::default(),
+        &endpoint,
+        "key",
+        &passing(),
+        &renderer,
+    )
+    .await;
+    assert!(ending.ok, "{}", ending.message);
+    let looks = looks.lock().unwrap();
+    assert_eq!(looks.len(), 1, "one look at the rendered preview");
+    let body = looks[0].to_string();
+    assert!(body.contains(&vision::b64(b"PREVIEW-ONLY-IMAGE-BYTES")), "the preview screenshot was not sent");
+    assert!(body.contains("VISUAL REVIEW NOTES"), "the design and anti-slop notes were not sent");
+    assert_eq!(body.matches("data:image/jpeg;base64,").count(), 2, "desktop and phone screenshots only");
+    assert!(!body.contains("PROJECT-REQUEST-SECRET"), "the person's request reached the vision model");
+    assert!(!body.contains("CODE-SOURCE-SECRET"), "project source text reached the vision model");
+    assert!(!body.contains("GuestList") && !body.contains("guest_email"), "dataset names reached the vision model");
+}
+
+#[tokio::test]
+async fn the_visual_review_gives_one_repair_round_and_stops_after_two_looks() {
+    let f = Fixture::new();
+    let cookie = f.signup("ann").await;
+    let prepared = prepared_for(&f, &cookie, "A deals list").await;
+    let (endpoint, builder, looks) = sighted(
+        vec![
+            json!([
+                ["write_file", {"path": "src/App.tsx", "content": CLEAN_APP}],
+                ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Deals\",\"steps\":[]}"}],
+                ["build", {}],
+                ["finish", {"summary": "Done", "needs": []}]
+            ]),
+            json!([
+                ["edit_file", {"path": "src/App.tsx", "old": "<h1>Deals</h1>", "new": "<h1>Deals list</h1>"}],
+                ["build", {}],
+                ["finish", {"summary": "Done", "needs": []}]
+            ]),
+        ],
+        json!([
+            {"category": "spacing", "issue": "Header overlaps the first card"},
+            {"category": "contrast", "issue": "Muted labels are too faint"}
+        ]),
+    )
+    .await;
+    let renderer = sighted_shots(clean_page(), b"SHOT");
+    let log: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = log.clone();
+    let ending = work_at_with(
+        prepared,
+        Box::new(move |s| sink.lock().unwrap().push(s)),
+        Default::default(),
+        &endpoint,
+        "key",
+        &passing(),
+        &renderer,
+    )
+    .await;
+    assert!(ending.ok, "{}", ending.message);
+    assert_eq!(looks.lock().unwrap().len(), 2, "the review runs at most twice");
+    let asks = builder.lock().unwrap();
+    assert_eq!(asks.len(), 2, "one repair round after the first look");
+    let second = asks[1]["messages"].to_string();
+    assert_eq!(second.matches("A visual review of the rendered app").count(), 1, "the issues were handed back once");
+    assert!(second.contains("[spacing] Header overlaps the first card"));
+    assert!(second.contains("[contrast] Muted labels are too faint"));
+    // The loop counted the vision call in its receipts.
+    assert!(ending.calls.iter().any(|c| c["model"] == "vision-model"), "vision receipt missing");
+    let log = log.lock().unwrap();
+    let looks_steps: Vec<&Value> = log.iter().filter(|s| s["kind"] == "vision").collect();
+    let last = looks_steps.last().expect("no vision step");
+    assert_eq!(last["state"], "fail");
+    let text = last["text"].as_str().unwrap();
+    assert!(text.starts_with("Looked at the app: 2 issues (spacing, contrast)"), "{text}");
+    assert!(text.contains("2 left"), "{text}");
+    assert_eq!(last["images"].as_array().map(Vec::len), Some(2), "screenshots as thumbnails");
+}
+
+#[tokio::test]
+async fn a_clean_visual_review_finishes_without_a_repair_round() {
+    let f = Fixture::new();
+    let cookie = f.signup("ann").await;
+    let prepared = prepared_for(&f, &cookie, "A deals list").await;
+    let (endpoint, builder, looks) = sighted(
+        vec![json!([
+            ["write_file", {"path": "src/App.tsx", "content": CLEAN_APP}],
+            ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Deals\",\"steps\":[]}"}],
+            ["build", {}],
+            ["finish", {"summary": "Done", "needs": []}]
+        ])],
+        json!([]),
+    )
+    .await;
+    let renderer = sighted_shots(clean_page(), b"SHOT");
+    let log: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = log.clone();
+    let ending = work_at_with(
+        prepared,
+        Box::new(move |s| sink.lock().unwrap().push(s)),
+        Default::default(),
+        &endpoint,
+        "key",
+        &passing(),
+        &renderer,
+    )
+    .await;
+    assert!(ending.ok, "{}", ending.message);
+    assert_eq!(looks.lock().unwrap().len(), 1);
+    assert_eq!(builder.lock().unwrap().len(), 1, "a clean look does not hold finish");
+    let log = log.lock().unwrap();
+    let step = log.iter().rev().find(|s| s["kind"] == "vision").expect("no vision step");
+    assert_eq!(step["state"], "ok");
+    assert_eq!(step["text"], "Looked at the app: no visual issues");
+}
+
+#[tokio::test]
+async fn measured_issues_reach_the_builder_even_when_the_vision_call_fails() {
+    let f = Fixture::new();
+    let cookie = f.signup("ann").await;
+    let prepared = prepared_for(&f, &cookie, "A deals list").await;
+    let (endpoint, builder, looks) = sighted(
+        vec![
+            json!([
+                ["write_file", {"path": "src/App.tsx", "content": CLEAN_APP}],
+                ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Deals\",\"steps\":[]}"}],
+                ["build", {}],
+                ["finish", {"summary": "Done", "needs": []}]
+            ]),
+            json!([["finish", {"summary": "Done", "needs": []}]]),
+        ],
+        Value::Null,
+    )
+    .await;
+    // A page that scrolls sideways with faint text; the vision endpoint answers 503.
+    let mut metrics = clean_page();
+    metrics["sw"] = json!(470);
+    metrics["contrast"] = json!([{"text": "Open", "ratio": 1.8}]);
+    let renderer = sighted_shots(metrics, b"SHOT");
+    let log: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = log.clone();
+    let ending = work_at_with(
+        prepared,
+        Box::new(move |s| sink.lock().unwrap().push(s)),
+        Default::default(),
+        &endpoint,
+        "key",
+        &passing(),
+        &renderer,
+    )
+    .await;
+    assert!(ending.ok, "{}", ending.message);
+    assert_eq!(looks.lock().unwrap().len(), 1, "the failed vision call was tried once, then the same files were not looked at again");
+    let asks = builder.lock().unwrap();
+    assert_eq!(asks.len(), 2, "measured issues still held finish for one repair round");
+    let second = asks[1]["messages"].to_string();
+    assert!(second.contains("Low contrast text") && second.contains("1.8:1"), "{second}");
+    assert!(second.contains("Page scrolls sideways at 1440 px"), "{second}");
+    let log = log.lock().unwrap();
+    let step = log.iter().rev().find(|s| s["kind"] == "vision").expect("no vision step");
+    assert_eq!(step["state"], "fail");
+    assert!(step["text"].as_str().unwrap().contains("2 issues (contrast, overflow)"), "{step}");
 }

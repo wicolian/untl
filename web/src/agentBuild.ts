@@ -13,6 +13,8 @@ export type AgentStep = {
   text: string;
   ms: number;
   detail?: string;
+  // Small screenshots of the built preview, for the visual review step.
+  images?: string[];
 };
 
 // A question and its answer saved in the project's chat with no version.
