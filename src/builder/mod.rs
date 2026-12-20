@@ -7,6 +7,7 @@ mod asks;
 mod derived;
 mod files;
 mod honest;
+mod intent;
 pub mod kit;
 pub mod hosted;
 mod nexus;

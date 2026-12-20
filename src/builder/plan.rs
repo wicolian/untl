@@ -1,5 +1,6 @@
 //! Plan mode: one Nexus call turns a request into a structured plan the person
 //! can edit and approve. The approved plan is the contract the builder follows.
+use super::intent::{self, Intent};
 use super::nexus::Nexus;
 use super::starters;
 use crate::{
@@ -98,6 +99,8 @@ pub struct PlanInput {
     pub connections: String,
     /// The starter that fits the request by keyword, so the plan can name it.
     pub starter: Option<String>,
+    /// What the intent step understood, when it ran.
+    pub intent: Option<Intent>,
 }
 
 #[derive(Deserialize)]
@@ -106,6 +109,9 @@ pub struct PlanRequest {
     pub prompt: String,
     #[serde(default)]
     pub selection: Vec<Selection>,
+    /// The intent the intent step understood, when it ran.
+    #[serde(default)]
+    pub intent: Option<Value>,
 }
 
 /// A map object and its fields, as the plan may name them.
@@ -307,6 +313,10 @@ fn request(input: &PlanInput) -> String {
         out.push('\n');
     }
     out.push_str(&format!("CONNECTIONS\n{}\n\n", input.connections));
+    if let Some(intent) = &input.intent {
+        out.push_str(&intent::text(intent));
+        out.push('\n');
+    }
     if let Some(starter) = &input.starter {
         out.push_str(&format!("A starter that fits by keyword: {starter}.\n\n"));
     }
@@ -400,7 +410,14 @@ fn prepare_input(conn: &rusqlite::Connection, h: &HeaderMap, input: PlanRequest)
     let metadata = super::with_samples(conn, user, &selection, crate::context::describe(conn, user, &selection)?);
     let connections = super::connections_for(conn, user)?;
     let starter = starters::pick(&prompt, &metadata).map(|s| s.id);
-    Ok(PlanInput { owner: user, prompt, metadata, connections, starter })
+    let intent = match input.intent.filter(|v| !v.is_null()) {
+        Some(value) => Some(
+            intent::validate(value)
+                .map_err(|why| Error::bad_text(format!("The intent has a problem: {why}")))?,
+        ),
+        None => None,
+    };
+    Ok(PlanInput { owner: user, prompt, metadata, connections, starter, intent })
 }
 
 /// The starter a plan named, rebuilt for this workspace's map objects.
@@ -513,6 +530,7 @@ mod tests {
             metadata: meta(),
             connections: "No repository is chosen in Connections yet.".into(),
             starter: Some("approval".into()),
+            intent: None,
         }
     }
 
@@ -543,6 +561,22 @@ mod tests {
         let (endpoint, _) = text_nexus(vec!["not json".into(), "still not json".into()]).await;
         let nexus = Nexus::new(&endpoint, "key").unwrap();
         assert!(plan_at(&input(), &nexus).await.is_err());
+    }
+
+    #[test]
+    fn the_plan_prompt_carries_the_intent_when_there_is_one() {
+        let mut with = input();
+        with.intent = Some(intent::validate(json!({
+            "who": "Sales rep", "job": "Approve discounts over 20 percent",
+            "audience": "internal", "data": ["Deals"], "end": "when the deal closes", "questions": []
+        })).unwrap());
+        let text = request(&with);
+        assert!(text.contains("INTENT (understood from the request"));
+        assert!(text.contains("- End condition: when the deal closes"));
+        assert!(!request(&input()).contains("INTENT (understood"));
+        // A malformed intent is refused before any model call.
+        let bad = json!({"who": "", "job": "x", "audience": "internal", "data": [], "end": "", "questions": []});
+        assert!(intent::validate(bad).is_err());
     }
 
     #[test]
