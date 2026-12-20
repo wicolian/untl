@@ -405,3 +405,53 @@ async fn a_healthy_probe_closes_the_breaker() {
     assert!(to_backup.lock().unwrap().is_empty());
     assert!(!breaker.lock().unwrap().is_open());
 }
+
+#[test]
+fn the_router_picks_a_template_for_ops_and_ticket_prompts() {
+    let meta = json!({"datasets": [
+        {"name": "Accounts", "fields": ["account_id", "name", "arr"], "key": "account_id",
+         "sample": [{"account_id": "a1", "name": "One", "arr": 10}]},
+        {"name": "Tickets", "fields": ["ticket_id", "account_id", "subject", "priority", "status"], "key": "ticket_id",
+         "sample": [{"ticket_id": "t1", "account_id": "a1", "subject": "Issue", "priority": "high", "status": "open"}]}
+    ]});
+    let chosen = |prompt: &str| starters::pick(prompt, &meta).map(|s| s.id);
+    assert_eq!(chosen("Ops console to see weekly active users and api calls per account").as_deref(), Some("dashboard"));
+    assert_eq!(chosen("Account health console for ops: health, seats, arr, and open high priority tickets").as_deref(), Some("dashboard"));
+    assert_eq!(chosen("Show a customer success manager every open ticket per account").as_deref(), Some("tracker"));
+    assert_eq!(chosen("Internal tool for support leads to reassign tickets between assignees").as_deref(), Some("tracker"));
+    assert_eq!(chosen("Ticket escalation queue where agents mark a ticket escalated").as_deref(), Some("tracker"));
+    assert_eq!(chosen("my accounts tickets in one place with filters by priority and status").as_deref(), Some("tracker"));
+    assert_eq!(chosen("Event registration portal for our customer summit").as_deref(), Some("portal"));
+}
+
+#[tokio::test]
+async fn the_agent_cannot_edit_generated_actions_and_bad_action_names_are_escaped() {
+    let (endpoint, seen) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": APP}],
+        ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"T\",\"steps\":[],\"functions\":{\"call\":{\"label\":\"Call\",\"writes\":[\"a\"],\"code\":\"function(){}\"}}}"}],
+        ["build", {}],
+        ["edit_file", {"path": "src/actions.ts", "old": "export", "new": "export const hacked = 1;\nexport"}],
+        ["build", {}],
+        ["finish", {"summary": "Done", "needs": []}]
+    ]))
+    .await;
+    let job = agent::Job {
+        prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
+        past: vec![], files: Files::new(), notes: String::new(), starter: None,
+    };
+    let client = nexus::Nexus::new(&endpoint, "key").unwrap();
+    let events: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = events.clone();
+    let steps = agent::Steps::new(Box::new(move |v| sink.lock().unwrap().push(v)));
+    let ended = agent::run(job, &client, &passing(), steps, Default::default(), 6).await;
+    let Ok(done) = ended else { panic!("the build should finish") };
+    assert!(!seen.lock().unwrap().is_empty());
+    let refused = events.lock().unwrap().iter().any(|e| {
+        e.to_string().contains("src/actions.ts is made by Untl from src/untl.json")
+    });
+    assert!(refused, "the agent was not told the file is generated: {:?}", events.lock().unwrap());
+    let files = done.built.expect("a built version").files;
+    let actions = &files["src/actions.ts"];
+    assert!(!actions.contains("hacked"), "the agent edit reached the build: {actions}");
+    assert!(actions.contains("export function call_<"), "{actions}");
+}
