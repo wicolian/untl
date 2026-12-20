@@ -73,6 +73,7 @@ export function EditorShell({
   onDevice,
   openHref,
   onReload,
+  previewData,
   primary,
   more,
   chat,
@@ -106,6 +107,7 @@ export function EditorShell({
   onDevice: (device: Device) => void;
   openHref?: string;
   onReload?: () => void;
+  previewData?: { saved: boolean; reset: () => Promise<void> };
   primary: ReactNode;
   more: ReactNode;
   chat: ReactNode;
@@ -127,6 +129,7 @@ export function EditorShell({
   onCloseApp?: () => void;
   children: ReactNode;
 }) {
+  const resetDialog = useRef<HTMLDialogElement>(null);
   const [chatChoice, setChatChoice] = useState<boolean>();
   const chatOpen = chatChoice ?? chatEnabled;
   // The Contract panel is closed by default in every state; it opens from the
@@ -415,7 +418,14 @@ export function EditorShell({
         <div className="ed-main">
           {banner}
           {tab === "preview" && !plan && (onReload || openHref) && (
-            <div className="ed-stage-tools">
+            <div className={"ed-stage-tools" + (previewData ? " ed-preview-tools" : "")}>
+              {previewData && (
+                <span className="ed-preview-note" role="status">
+                  {previewData.saved
+                    ? "Preview rows are saved in this browser only. Publish to share them."
+                    : "Preview rows are temporary. Reloading clears them."}
+                </span>
+              )}
               <div className="ed-device" role="group" aria-label="Preview width">
                 <button
                   type="button"
@@ -448,6 +458,24 @@ export function EditorShell({
                 >
                   <RefreshCw size={15} />
                 </button>
+              )}
+              {previewData && (
+                <>
+                  <button type="button" className="ed-preview-reset"
+                    onClick={() => resetDialog.current?.showModal()}>
+                    Reset preview data
+                  </button>
+                  <dialog ref={resetDialog} className="ed-reset-dialog"
+                    aria-labelledby="ed-reset-title" aria-describedby="ed-reset-detail">
+                    <h2 id="ed-reset-title">Reset preview data?</h2>
+                    <p id="ed-reset-detail">This clears your changes to the preview rows for this version in this browser. Published records stay unchanged.</p>
+                    <form method="dialog">
+                      <button type="submit">Cancel</button>
+                      <button type="submit" className="ed-reset-confirm"
+                        onClick={() => void previewData.reset()}>Reset preview data</button>
+                    </form>
+                  </dialog>
+                </>
               )}
               {openHref && (
                 <a

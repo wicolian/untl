@@ -39,6 +39,7 @@ type Props = {
   spec: Spec;
   scope: Snapshot;
   initial?: SharedState;
+  onPreviewState?: (state: SharedState) => Promise<void>;
   onRun?: (
     input: Record<string, unknown>,
   ) => Promise<{ state: SharedState; output: unknown }>;
@@ -60,9 +61,10 @@ function View({
   spec: s,
   rows,
   initial = {},
+  onPreviewState,
   onRun,
 }: Props & { rows: DataRow[] }) {
-  const [draft, simulate] = useState<SharedState>({});
+  const [draft, simulate] = useState<SharedState>(onPreviewState ? initial : {});
   const [query, search] = useState("");
   const [left, pickLeft] = useState(0),
     [right, pickRight] = useState(1);
@@ -96,13 +98,16 @@ function View({
           throw Error(
             "The record could not be reviewed. Reload to check the latest results.",
           );
-      } else
-        simulate({
+      } else {
+        const state = {
           decisions: [
             ...Array.from(done, ([id, decision]) => ({ id, decision })),
             input,
           ],
-        });
+        };
+        await onPreviewState?.(state);
+        simulate(state);
+      }
     } catch (e) {
       fail((e as Error).message);
     } finally {

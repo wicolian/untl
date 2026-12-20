@@ -2,6 +2,7 @@ import { plural } from "./plural";
 import type { Selection, Sketch } from "./v2types";
 
 export type DraftVersion = {
+  projectVersion?: number;
   id: string;
   sketch: Sketch;
   label: string;
