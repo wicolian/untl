@@ -24,6 +24,7 @@ This contract is fixed. Lane B (the agent loop) depends on it. Change it only wi
 | locked | `src/components/ui/**`, `src/kit/**` and `src/lib/untl.ts` are refused. Everything outside `src/` is refused too, which covers `package.json`, `vite.config.ts`, `tsconfig*.json` and `index.html`. New files elsewhere under `src/components/` are fine. |
 | size | At most 200 files and 2 MB (2,097,152 bytes) of UTF-8 in all. |
 | `command` | `"typecheck"` runs `tsc --noEmit`. `"build"` runs the type check and then, only if it passes, `vite build`. Nothing else. |
+| `packages` | Optional list of approved packages pinned in the project lockfile: `[{ "name": "dayjs", "version": "1.11.13", "key": "<sha512 hex>" }]`. Each one must already be in the package cache at `$UNTL_PACKAGE_CACHE/packages/<key>/` (default `.untl/packages`). The sandbox links them into `node_modules` from the cache only; it never installs anything and never uses the network. A missing or mismatched package is refused with `exitCode: 2`. |
 
 ### Response
 
@@ -51,6 +52,7 @@ This contract is fixed. Lane B (the agent loop) depends on it. Change it only wi
 | `html` | Only on a passing `build`: the whole app as one HTML document, scripts and styles inline, no external URL. |
 | `bytes` | Only with `html`: its size in UTF-8 bytes. |
 | `error` | Only when `exitCode` is 2 or 3: one plain sentence saying what was wrong with the request or the sandbox. |
+| `vendor` | Only on a passing `build` that imports a vetted package or a heavy kit library (three.js): `[{ "name", "version", "file", "sha256", "integrity", "url", "code" }]`. The server stores each file content-addressed and serves it at `/vendor/<file>` with `cache-control: immutable`; the page loads it with Subresource Integrity and holds only the app's own code. |
 
 A refused request still answers with this shape (never an exception), so the agent can read the reason and fix it.
 
@@ -70,7 +72,7 @@ The local runner needs `npm ci` once in `sandbox/template` (Node 22.12 or newer)
 
 ## Template
 
-`sandbox/template` is Vite 8, React 19, TypeScript 7 (native `tsc`), Tailwind CSS 4 and shadcn/ui (new-york) with lucide-react, plus the packages shadcn components need (cmdk, vaul, react-day-picker, date-fns, input-otp). Nothing else is installed, so an import of any other package fails the type check with `TS2307`.
+`sandbox/template` is Vite 8, React 19, TypeScript 7 (native `tsc`), Tailwind CSS 4 and shadcn/ui (new-york) with lucide-react, plus the packages shadcn components need (cmdk, vaul, react-day-picker, date-fns, input-otp), and three.js (0.187, MIT, with `@types/three`) for 3D scenes. Any other package fails the type check with `TS2307` until the builder asks for it with `add_package` and the package gate approves it (see [Packages](packages.md)).
 
 ```
 index.html               locked
@@ -84,7 +86,7 @@ src/app.json             optional: {"title": "..."} becomes the page <title>
 src/lib/utils.ts         cn()
 src/lib/untl.ts          locked: typed access to window.untl
 src/components/ui/*.tsx  locked: the shadcn/ui set (45 components, new-york, neutral)
-src/kit/**               locked: the Untl design kit (layout, states, SVG charts, stat card) and Hairline UI blocks
+src/kit/**               locked: the Untl design kit (layout, states, SVG charts, stat card, Scene3D on three.js) and Hairline UI blocks
 src/components/*.tsx     the agent's own components
 ```
 
@@ -107,14 +109,17 @@ Types: `Row`, `Link`, `UntlRecord<F>`, `AiResult`, `StepReport`, `AiAllowance`, 
 
 ## The page it returns
 
-The frame that shows an app allows inline code only (no `src=`, no network, no `eval`, no `blob:`). A Vite build of even the small template is about 350 KB, more than Untl launches for one app. So the sandbox packs the build: the script and the styles travel gzipped and base64-encoded in two `<script type="application/gzip;base64">` data blocks, and a short inline loader unpacks them with the browser's `DecompressionStream` and adds them back as an inline `<style>` and module `<script>`. It stays readable where Untl reads the page: the `<title>`, the theme variables, and an `<!-- uses untl.records -->` comment when the app uses live records (`src/cloud.rs` looks for those words).
+The frame that shows an app allows inline code and same-origin vendor scripts only (no other `src=` origins, no network, no `eval`, no `blob:`). Vendor scripts are immutable content-addressed files from the app's own origin, checked with Subresource Integrity; the frame's CSP names that origin explicitly. A Vite build of even the small template is about 350 KB, more than Untl launches for one app. So the sandbox packs the build: the script and the styles travel gzipped and base64-encoded in two `<script type="application/gzip;base64">` data blocks, and a short inline loader unpacks them with the browser's `DecompressionStream` and adds them back as an inline `<style>` and module `<script>`. It stays readable where Untl reads the page: the `<title>`, the theme variables, and an `<!-- uses untl.records -->` comment when the app uses live records (`src/cloud.rs` looks for those words).
 
 | Page | Vite single file | Packed (`bytes`) |
 | --- | --- | --- |
 | Template counter | 354,197 | 135,905 |
 | Six-file app (dialog, select, tabs, table, dropdown, checkbox, switch, tooltip, progress, sonner) | 501,570 | 193,628 |
+| 3D scene (`Scene3D`, two meshes; three.js as a separate vendor file) | 414,770 (app code only) | 147,199 |
 
 Untl launches a page up to 300 KB (`generator::MAX_PAGE_BYTES`; 160 KB before this sandbox), and the page, its action and its data share the 345 KB launch budget. A runtime page item holds the page plus its data snapshot, under 350 KB, so no DynamoDB item comes near 400 KB and page code stays in DynamoDB.
+
+Three.js is big, so it is never inlined into the page: when an app imports `three` (directly or through `Scene3D`), the sandbox builds `three` once into a separate vendor file (`/vendor/three@0.187.0-<sha256>.js`, about 764 KB) and the app page keeps only its own code. A minimal 3D scene packs to about 147 KB, under the 300 KB page cap, with `MAX_PAGE_BYTES` unchanged. The same applies to every approved package. React Three Fiber and drei are not installed.
 
 ## Speed (live Lambda, 3008 MB, arm64)
 
@@ -129,6 +134,22 @@ The type check and the bundler run side by side; the bundle is kept only when th
 | First call after a new image | 2.0 to 7.5 s | 3.3 to 9.3 s |
 
 3008 MB is the most this account allows a Lambda function; more memory would add CPU and shorten both steps.
+
+## Vendor files and the package cache
+
+Vetted packages and heavy kit libraries are built into separate content-addressed scripts, never inlined into the app page:
+
+- The file name is `/vendor/<name>@<version>-<sha256>.js` (a scoped name uses `@scope__name`). The server verifies the sha256 and sha384 integrity from the sandbox reply before storing it, and serves it from the same origin as the app frame with `cache-control: public, max-age=31536000, immutable` and `access-control-allow-origin: *` so an opaque-origin sandboxed frame can verify Subresource Integrity.
+- The page loads each file with `<script src="/vendor/..." integrity="sha384-..." crossorigin="anonymous"></script>` and the frame CSP allows `script-src 'unsafe-inline' <app origin>/vendor/` only: no other path on the app's origin and no other origin.
+- The server stores a returned vendor file only when it names a package pinned in that project's lockfile (at its pinned version) or a heavy kit library, matches `<name>@<version>-<sha256>.js`, and is under 6 MB.
+- Splitting is on only when the caller serves `/vendor/`: `runSandbox(request, { vendor: false })` keeps everything inline. The Lambda entry (`lambda.mjs`) always passes `vendor: false` (the hosted guest runtime has no vendor files yet); the container (`server.mjs`) splits only with `UNTL_SANDBOX_VENDOR=1`; a local server sets `UNTL_SANDBOX_VENDOR=0` for its CLI sandbox when apps are published to a guest runtime. Inline, a minimal three.js scene still fits under the 345 KB hosted app limit.
+- Local servers store vendor files in `UNTL_VENDOR_DIR` (default `.untl/vendor`).
+- Hosted adapter (documented, not wired on this server yet): `s3://<bucket>/vendor/<file>` written when a build returns a file; the runtime image downloads or mounts them at `/opt/untl/vendor` (`UNTL_VENDOR_DIR`) and the runtime answers `GET /vendor/<file>` the same way. `src/vendor.rs` holds the name and hash checks.
+
+The package cache is content-addressed and local (`src/packages.rs`):
+
+- `$UNTL_PACKAGE_CACHE/tarballs/<sha512 hex>.tgz` and `$UNTL_PACKAGE_CACHE/packages/<sha512 hex>/` (the unpacked package, `package.json` at its root).
+- Hosted layout (interface `PackageCache`; `HostedS3Cache` documents it and fails closed until wired): `s3://<bucket>/packages/sha512/<key>.tgz` and `s3://<bucket>/packages/sha512/<key>/...`, mounted read-only into the sandbox at `/opt/untl/packages/sha512` with `UNTL_PACKAGE_CACHE=/opt/untl/packages/sha512`.
 
 ## Safety
 

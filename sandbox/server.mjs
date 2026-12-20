@@ -97,7 +97,8 @@ export function createSandboxServer(options = {}) {
     const started = Date.now();
     let reply;
     try {
-      reply = await run(request, { timeoutMs });
+      // The calling server serves /vendor/ files only when it says so here.
+      reply = await run(request, { timeoutMs, vendor: process.env.UNTL_SANDBOX_VENDOR === "1" });
     } catch {
       reply = failure(command, "The sandbox failed before it could finish. Try again.");
     } finally {

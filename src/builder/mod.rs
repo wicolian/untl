@@ -118,6 +118,9 @@ pub struct Prepared {
     /// The approved plan this build must follow.
     #[serde(default)]
     pub(crate) plan: Option<plan::Plan>,
+    /// The project's pinned package lockfile (packages approved by the gate).
+    #[serde(default)]
+    packages: Value,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -149,6 +152,9 @@ pub struct Ending {
     calls: Vec<Value>,
     builds: usize,
     ms: u64,
+    /// The project's pinned package lockfile after this turn.
+    #[serde(default)]
+    packages: Value,
 }
 
 impl Ending {
@@ -175,6 +181,8 @@ struct Source {
     needs: Value,
     #[serde(default)]
     cannot: Vec<String>,
+    #[serde(default)]
+    packages: Value,
 }
 
 pub fn count(n: usize, word: &str) -> String {
@@ -234,10 +242,15 @@ pub fn with_new_settings(source: &str, parts: &appfile::Parts) -> Option<String>
 pub async fn rebuild(source: &str) -> Outcome<String> {
     let gone = || Error::bad("This version could not be built again. Choose another version.");
     let source: Source = serde_json::from_str(source).map_err(|_| gone())?;
-    let reply = sandbox::Sandbox::configured()
-        .build(&source.files)
+    let lock = crate::packages::Lockfile::from_value(&source.packages);
+    let sandbox = sandbox::Sandbox::configured();
+    let reply = sandbox
+        .build(&source.files, &lock.sandbox_packages())
         .await
         .map_err(|_| Error::bad("The build sandbox is not available. Try again in a moment."))?;
+    if reply.ok {
+        crate::vendor::store_all(&reply.vendor, &lock, sandbox.vendor_ok()).map_err(|_| gone())?;
+    }
     let html = reply.html.filter(|_| reply.ok).ok_or_else(gone)?;
     let settings = source.files.get("src/untl.json").map(String::as_str);
     agent::assemble(&html, settings).map(|(_, file)| file).map_err(|_| gone())
@@ -253,6 +266,7 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
     let metadata = with_samples(conn, user, &selection, crate::context::describe(conn, user, &selection)?);
     let project = input.project.filter(|p| !p.is_empty());
     let (mut files, mut past, mut notes) = (Files::new(), Vec::new(), String::new());
+    let mut packages = Value::Null;
     if let Some(id) = &project {
         crate::projects::project_row(conn, user, id)?;
         let sources: Vec<String> = conn
@@ -271,6 +285,7 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
             let Ok(source) = serde_json::from_str::<Source>(source) else { continue };
             if i == 0 {
                 files = source.files;
+                packages = source.packages;
             }
             if !source.prompt.is_empty() {
                 let at: i64 = conn
@@ -366,7 +381,7 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         .filter(|s| **s != "github" && !(**s == "jira" && jira))
         .map(|s| (*s).to_owned())
         .collect();
-    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, intent, plan: approved })
+    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, intent, plan: approved, packages })
 }
 
 /// The schema plus up to 3 sample rows of each selected field, so the builder
@@ -559,6 +574,7 @@ pub(crate) async fn work_at(
         starter: prepared.starter.clone(),
         intent: prepared.intent.clone(),
         plan: prepared.plan.clone(),
+        packages: prepared.packages.clone(),
     };
     let kind = if fresh { "app" } else { "revision" };
     let nexus = match nexus::Nexus::new(endpoint, key) {
@@ -593,6 +609,7 @@ pub(crate) async fn work_at(
                 calls: done.calls,
                 builds: done.builds,
                 ms: ms(started),
+                packages: done.packages,
                 ..Ending::default()
             };
         }
@@ -702,6 +719,7 @@ pub(crate) async fn store(
                 plan: ending.plan.clone(),
                 needs: ending.needs.clone(),
                 cannot: ending.cannot.clone(),
+                packages: ending.packages.clone(),
             })
         })
         .transpose()?;

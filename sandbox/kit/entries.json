@@ -905,5 +905,28 @@
     ],
     "source": "@hairline/dot-meter",
     "license": "MIT"
+  },
+  "Scene3D": {
+    "file": "src/kit/scene.tsx",
+    "exports": [
+      "Scene3D"
+    ],
+    "use": "A 3D scene on three.js (installed): orbit or first-person walk controls, lights and shadows, animated meshes built with three. Use for maps, buildings, models and spatial views; charts stay SVG.",
+    "props": "build(scene, camera), onFrame?(delta, elapsed, camera), controls? \"orbit\"|\"walk\", camera?, target?, fov?, background?, lights?, className?",
+    "example": [
+      "import { Scene3D } from \"@/kit/scene\";",
+      "import { Mesh, BoxGeometry, MeshStandardMaterial, PlaneGeometry } from \"three\";",
+      "<div className=\"h-[70svh] overflow-hidden rounded-xl border\"><Scene3D build={(scene) => {",
+      "  const ground = new Mesh(new PlaneGeometry(40, 40), new MeshStandardMaterial({ color: \"#9fb98a\" }));",
+      "  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);",
+      "  const block = new Mesh(new BoxGeometry(3, 2, 3), new MeshStandardMaterial({ color: \"#d8cbb8\" }));",
+      "  block.position.y = 1; block.castShadow = true; scene.add(block);",
+      "}} /></div>"
+    ],
+    "tags": [
+      "motion",
+      "chart"
+    ],
+    "source": "untl"
   }
 }

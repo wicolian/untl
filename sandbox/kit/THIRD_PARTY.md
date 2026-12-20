@@ -10,9 +10,10 @@ Add more with `node sandbox/scripts/add-component.mjs`, which appends a line her
 
 npm packages the template installs (licences ship in `node_modules`): radix-ui (MIT), cmdk (MIT), vaul (MIT),
 react-day-picker (MIT), date-fns (MIT), input-otp (MIT), sonner (MIT), lucide-react (ISC), class-variance-authority
-(Apache-2.0), clsx (MIT), tailwind-merge (MIT).
+(Apache-2.0), clsx (MIT), tailwind-merge (MIT), three (MIT, with @types/three for types).
 
 Looked at and left out:
 - React Bits: MIT plus Commons Clause, which forbids redistributing the components in a bundle. Not plain MIT.
 - Watermelon UI: needs the `motion` package (adds size to every page) and the registry items carry no licence.
 - recharts (shadcn chart): adds about 133 KB to a packed page; the kit's own SVG charts (`blocks/charts.tsx`) cost a few KB.
+- @react-three/fiber and @react-three/drei: a small scene with them packs to about 470 KB, well over the 300 KB page limit; plain three.js with the kit's Scene3D packs to about 325 to 330 KB.

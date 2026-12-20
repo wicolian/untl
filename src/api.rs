@@ -190,6 +190,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .route("/api/runs/{id}/extend", post(extend))
         .route("/api/runs/{id}/replace", post(replace))
         .route("/api/guest/{token}", get(guest).post(submit))
+        .route("/vendor/{file}", get(crate::vendor::serve))
         .fallback(get(move |uri: Uri| spa(uri, dist)))
         .with_state(database.clone())
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
@@ -339,7 +340,7 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
             Err(_) => Error::internal().into_response(),
         };
     }
-    let cache = if !api && response.status().is_success() && path.starts_with("/assets/") {
+    let cache = if !api && response.status().is_success() && (path.starts_with("/assets/") || path.starts_with("/vendor/")) {
         "public, max-age=31536000, immutable"
     } else if !api && response.status().is_success() && path.starts_with("/fonts/") {
         "public, max-age=86400"

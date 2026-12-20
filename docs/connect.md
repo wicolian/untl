@@ -94,3 +94,35 @@ The dot lives in `web/src/SourceHealth.tsx` (`HealthDot`, `useSourceHealth`) so 
 ## Roles
 
 Connecting sources, picking the job and loading the sample are builder work: a builder or the owner may do them, a viewer may read health and statuses only. The route policy is in `src/members.rs` (`BUILDER_WRITES`).
+
+
+## Outside APIs in apps: the API card and named HTTP actions
+
+When a build needs an outside HTTPS API (a bank, a Google API, any REST service), the builder never puts keys or the URL in the page. The chat asks for it inline (the API card, same pattern as the data card):
+
+1. `POST /api/builds/ask` returns an `api` ask when the request names an API or a URL and no HTTP connection is saved yet. The card asks for the base URL, the secret (and its header name), the method and the request path; `{name}` in the path becomes an input the page passes.
+2. The card answers `POST /api/connections/http/quick` with `{ url, secret, header?, method?, path? }`. The server builds a one-endpoint HTTP connector (endpoint `call`), seals the secret with AES-256-GCM (`UNTL_CONNECTORS_KEY`) and stores only the host label and endpoint list in the clear. No live call is made and the secret is never returned in any response, page, record, model prompt or hosted runtime copy.
+3. The builder declares a named action in `src/untl.json` `functions` with the usual action keys plus `http`:
+
+```json
+"functions": {
+  "fetch_post": {
+    "label": "Fetch post",
+    "who": "anyone",
+    "writes": [],
+    "reason": false,
+    "http": { "endpoint": "call" }
+  }
+}
+```
+
+`label`, `who` (`anyone`, or `owner`, `builder`, `viewer`, `user`, `guest`), `writes`, `reason` and `confirm` work as for any named action (docs/actions.md). An HTTP action has `http` instead of `code`. The page calls it with `await call("fetch_post", { id: 1 })` (or the generated typed wrapper in `src/actions.ts`). A GET action returns the API's JSON to the page; POST, PUT, PATCH and DELETE return `{ ok: true, result }` and should use `who: ["owner"]` and `reason: true` when they change something outside.
+
+Server side, the action runs at the named action routes (`/api/apps/{id}/fn/{name}`, `/api/share/{token}/fn/{name}`, `/api/site/fn/{name}`):
+
+- The caller is resolved on the server (Studio session role or link guest / signed-in person) and checked against `who`; a guest cannot call an owner-only API action (`403 Only the app's owner can do this.`). Reason and confirm are checked and every call is audited with its caller and reason.
+- The HTTP connector uses the saved base URL and secret. Egress is https only (no plain http), no user or password in the address, resolve-then-block-then-pin (private, link-local, shared and cloud metadata addresses refused), no redirects to any other host (`3xx` answers are refused), 10 s timeout and 1 MB answer cap. Parameters are percent-encoded, so a value can never change the host or climb out of the declared path. No secret reaches the model prompt, the page or the audit log.
+
+Hosted note: the hosted runtime accepts the `http` action shape in validation but does not yet forward these calls to the server's connector; until it does, calling an HTTP action on a hosted deployment returns a clear error. Local servers run it fully.
+
+Tests: `src/hands_tests.rs` (`a_named_http_action_calls_the_api_and_keeps_the_secret_off_every_response`) proves the secret never appears in any page or API response, a guest cannot call an owner-only API action, the reason is required, and a redirect to another host is refused; `src/builder/asks.rs` proves the API ask card appears until a connection exists.

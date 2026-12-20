@@ -1786,7 +1786,7 @@ pub fn ip_blocked(ip: &IpAddr, internal: bool) -> Option<&'static str> {
             if o[0] == 169 && o[1] == 254 {
                 return Some("link-local");
             }
-            if o[0] == 10 || (o[0] == 172 && (16..128).contains(&o[1])) || (o[0] == 192 && o[1] == 168) {
+            if o[0] == 10 || (o[0] == 172 && (16..32).contains(&o[1])) || (o[0] == 192 && o[1] == 168) {
                 return Some("private");
             }
             if o[0] == 100 && (64..128).contains(&o[1]) {
@@ -1961,6 +1961,11 @@ async fn http_fetch(cfg: &HttpConfig, endpoint: &str, args: &[Value], write: boo
         if bytes.len() > MAX_HTTP_BYTES {
             return Err(CError::refused("The API sent more than this tool reads."));
         }
+    }
+    if (300..400).contains(&status) {
+        return Err(CError::refused(
+            "The API answered with a redirect to another address, which this server refuses. Enter the final address in Connections.",
+        ));
     }
     if !(200..300).contains(&status) {
         let plain: String = String::from_utf8_lossy(&bytes).chars().filter(|c| !c.is_control()).take(MAX_HTTP_REPLY_TEXT).collect();
@@ -2587,6 +2592,17 @@ mod tests {
         }
         let (label, _, _) = http_request(&cfg, "orders", &[json!("a.b/../c")]).unwrap();
         assert!(label.ends_with("/v1/orders/a%2Eb%2F%2E%2E%2Fc"), "{label}");
+    }
+
+    #[test]
+    fn only_172_16_to_31_is_private_so_public_172_hosts_are_reachable() {
+        let at = |s: &str| s.parse::<IpAddr>().unwrap();
+        for ip in ["172.16.0.1", "172.31.255.254", "172.20.1.1"] {
+            assert_eq!(ip_blocked(&at(ip), false), Some("private"), "{ip}");
+        }
+        for ip in ["172.15.255.255", "172.32.0.1", "172.67.167.151", "172.104.1.1"] {
+            assert!(ip_blocked(&at(ip), false).is_none(), "{ip} was refused");
+        }
     }
 
     #[test]

@@ -1766,6 +1766,68 @@ async fn put_http(State(db): State<Database>, h: HeaderMap, Json(body): Json<Val
     Ok(Json(json!({"ok": true, "label": label})))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuickHttp {
+    url: String,
+    secret: String,
+    #[serde(default)]
+    header: Option<String>,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+/// The API card in the build chat: one base address and one sealed secret make
+/// a one-endpoint HTTP connector. The secret is sealed at once and never returned.
+async fn put_http_quick(State(db): State<Database>, h: HeaderMap, Json(input): Json<QuickHttp>) -> Outcome<Json<Value>> {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    if !crate::tables::http_actions_available() {
+        return Err(Error::bad(crate::tables::HTTP_ACTIONS_OFF));
+    }
+    let method = input.method.as_deref().unwrap_or("GET").trim().to_ascii_uppercase();
+    let path = input.path.as_deref().unwrap_or("/").trim().to_owned();
+    let path = if path.is_empty() { "/".to_owned() } else { path };
+    let mut params: Vec<String> = Vec::new();
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' && let Some(end) = path[i..].find('}') {
+            let name = &path[i + 1..i + end];
+            if !name.is_empty() && !params.iter().any(|p| p == name) {
+                params.push(name.to_string());
+            }
+            i += end + 1;
+            continue;
+        }
+        i += 1;
+    }
+    let body = json!({
+        "url": input.url,
+        "header": input.header.filter(|h| !h.trim().is_empty()).unwrap_or_else(|| "Authorization".into()),
+        "secret": input.secret,
+        "internal": false,
+        "endpoints": [{"name": "call", "method": method, "path": path, "params": params}],
+    });
+    let config = connectors::parse_http(&body)?;
+    connectors::ready()?;
+    let (body_value, mut meta) = (connectors::http_body(&config), connectors::http_meta(&config));
+    if let Some(label) = input.label.map(|l| l.trim().to_string()).filter(|l| !l.is_empty()) {
+        let short: String = label.chars().take(60).collect();
+        meta["label"] = json!(short);
+    }
+    let label = meta["label"].clone();
+    let params_value = meta["endpoints"][0]["params"].clone();
+    db.transact(move |conn, now| connectors::save(conn, user, "http", &body_value, &meta, now)).await?;
+    Ok(Json(json!({
+        "ok": true, "label": label, "endpoint": "call",
+        "method": config.endpoints[0].method, "path": config.endpoints[0].path, "params": params_value,
+    })))
+}
+
 async fn put_jira(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>) -> Outcome<Json<Value>> {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     if is_remove(&body) {
@@ -1788,6 +1850,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/connections", get(connections).put(put_binding).post(put_binding))
         .route("/api/connections/postgres", post(put_postgres))
         .route("/api/connections/http", post(put_http))
+        .route("/api/connections/http/quick", post(put_http_quick))
         .route("/api/connections/http/endpoints", get(http_endpoints))
         .route("/api/connections/jira", post(put_jira))
         .route("/api/connections/notes", get(get_notes).put(put_notes).post(put_notes))

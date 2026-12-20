@@ -6,8 +6,9 @@
 // runs one fixed command with no shell, and removes the folder. Nothing is installed and
 // nothing needs the network.
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,6 +25,103 @@ export const LIMITS = Object.freeze({
 });
 export const COMMANDS = Object.freeze(["build", "typecheck"]);
 export const EXTENSIONS = Object.freeze([".ts", ".tsx", ".css", ".json", ".svg"]);
+export const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+export const PACKAGE_KEY = /^[0-9a-f]{128}$/;
+export const MAX_PACKAGES = 200;
+// Heavy kit libraries that are served as vendor files when an app imports them.
+export const HEAVY_KIT = Object.freeze(["three"]);
+
+const rootPackage = (spec) => (spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]);
+
+/** The external packages (and specifiers) an app actually imports, walking from its entry. */
+async function usedExternals(work, externals) {
+  const found = new Map();
+  const seen = new Set();
+  const queue = ["src/App.tsx", "src/main.tsx"];
+  const resolveLocal = (from, spec) => {
+    const base = spec.startsWith("@/") ? join("src", spec.slice(2)) : join(dirname(from), spec);
+    const target = base.replaceAll("\\", "/");
+    for (const candidate of [target, `${target}.ts`, `${target}.tsx`, `${target}.js`, `${target}.jsx`, `${target}/index.ts`, `${target}/index.tsx`]) {
+      if (existsSync(join(work, candidate))) return candidate;
+    }
+    return null;
+  };
+  while (queue.length) {
+    const rel = queue.pop();
+    if (!rel || seen.has(rel)) continue;
+    seen.add(rel);
+    let text;
+    try {
+      text = await readFile(join(work, rel), "utf8");
+    } catch {
+      continue;
+    }
+    if (!/\.(?:[cm]?[jt]sx?)$/.test(rel)) continue;
+    const re = /(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const spec = m[1];
+      if (spec.startsWith(".") || spec.startsWith("@/")) {
+        const local = resolveLocal(rel, spec);
+        if (local) queue.push(local);
+      } else if (!/^[a-z]+:/i.test(spec)) {
+        const root = rootPackage(spec);
+        if (externals.has(root)) {
+          if (!found.has(root)) found.set(root, new Set());
+          found.get(root).add(spec);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/** Build one vendor IIFE file from the cached packages and return its code. */
+async function buildVendor(work, pkg, specs, env, timeoutMs) {
+  const safe = pkg.replaceAll("/", "__").replace(/[^a-zA-Z0-9._@-]/g, "_");
+  const entry = join(work, `.untl-vendor-${safe}.mjs`);
+  const lines = specs.map((s, i) => `import * as m${i} from ${JSON.stringify(s)};`);
+  lines.push("window.__untlVendor = window.__untlVendor || {};");
+  specs.forEach((s, i) => lines.push(`window.__untlVendor[${JSON.stringify(s)}] = m${i};`));
+  await writeFile(entry, lines.join("\n") + "\n", "utf8");
+  const outDir = join(work, `.untl-vendor-out-${safe}`);
+  const runner = join(work, ".untl-vendor-build.mjs");
+  await writeFile(
+    runner,
+    `import { build } from "vite";
+const [entry, outDir, root] = process.argv.slice(2);
+await build({ configFile: false, root, logLevel: "silent", build: {
+  outDir, emptyOutDir: true, write: true, minify: true, cssCodeSplit: false,
+  lib: { entry, formats: ["iife"], name: "__untlPkg", fileName: () => "vendor.js" },
+  rollupOptions: { output: { inlineDynamicImports: true } },
+} });
+`,
+    "utf8",
+  );
+  const built = await start(process.execPath, [runner, entry, outDir, work], { cwd: work, env, timeoutMs }).done;
+  if (built.code !== 0) throw new Error(`The vendor build for ${pkg} failed. ${built.output.slice(-4000)}`);
+  let code = await readFile(join(outDir, "vendor.js"), "utf8");
+  const cssPath = join(outDir, "style.css");
+  if (existsSync(cssPath)) {
+    const css = await readFile(cssPath, "utf8");
+    code = `(function(){var s=document.createElement("style");s.textContent=${JSON.stringify(css)};document.head.appendChild(s)})();\n${code}`;
+  }
+  return { safe, code };
+}
+
+/** Why one approved package entry is refused, or null. */
+export function packageProblem(pkg) {
+  if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) return "Each package must be an object with name, version and key.";
+  const extra = Object.keys(pkg).filter((k) => !["name", "version", "key"].includes(k));
+  if (extra.length) return `A package takes name, version and key only (got ${extra.join(", ")}).`;
+  if (typeof pkg.name !== "string" || pkg.name.length > 214 || !PACKAGE_NAME.test(pkg.name) || pkg.name.includes(".."))
+    return `Invalid package name ${JSON.stringify(pkg.name)}.`;
+  if (typeof pkg.version !== "string" || !pkg.version || pkg.version.length > 64 || /[\u0000-\u001f\u007f/\\]/.test(pkg.version))
+    return `Invalid version for ${pkg.name}.`;
+  if (typeof pkg.key !== "string" || !PACKAGE_KEY.test(pkg.key))
+    return `Invalid cache key for ${pkg.name}.`;
+  return null;
+}
 // The page and the bridge wrapper are part of the contract with Untl, so the agent cannot
 // change them. Everything outside src/ is refused by the path rule.
 export const LOCKED = Object.freeze([/^src\/components\/ui\//, /^src\/kit\//, /^src\/lib\/untl\.ts$/]);
@@ -86,8 +184,20 @@ export function checkRequest(request) {
   }
   const command = typeof request.command === "string" ? request.command : "";
   if (!COMMANDS.includes(command)) fail("", `command must be one of: ${COMMANDS.join(", ")}.`);
-  const extra = Object.keys(request).filter((k) => k !== "files" && k !== "command");
-  if (extra.length) fail("", `Unknown field: ${extra.join(", ")}. Send only files and command.`);
+  const extra = Object.keys(request).filter((k) => k !== "files" && k !== "command" && k !== "packages");
+  if (extra.length) fail("", `Unknown field: ${extra.join(", ")}. Send only files, command and packages.`);
+  const packages = request.packages ?? [];
+  if (!Array.isArray(packages)) fail("", "packages must be a list of approved packages.");
+  else {
+    if (packages.length > MAX_PACKAGES) fail("", `Send at most ${MAX_PACKAGES} packages; this request has ${packages.length}.`);
+    const seen = new Set();
+    for (const pkg of packages) {
+      const why = packageProblem(pkg);
+      if (why) { fail("package.json", why); continue; }
+      if (seen.has(pkg.name)) fail("package.json", `Package ${pkg.name} is listed twice.`);
+      seen.add(pkg.name);
+    }
+  }
   const files = request.files;
   if (!files || typeof files !== "object" || Array.isArray(files)) {
     fail("", "files must be an object of path to text.");
@@ -117,7 +227,7 @@ export function checkRequest(request) {
     }
   }
   if (total > LIMITS.totalBytes) fail("", `Send at most 2 MB of files in all; this request has ${total} bytes.`);
-  return { command, files, problems };
+  return { command, files, packages: Array.isArray(packages) ? packages : [], problems };
 }
 
 /** Keeps the last `max` bytes of UTF-8 text without splitting a character. */
@@ -247,14 +357,17 @@ function titleOf(files) {
 /**
  * Runs one sandbox request. Never throws: every outcome is a response object.
  * @param {unknown} request `{ files, command }`, see docs/sandbox.md
- * @param {{ templateDir?: string, workRoot?: string, timeoutMs?: number }} [options]
+ * @param {{ templateDir?: string, workRoot?: string, timeoutMs?: number, vendor?: boolean }} [options]
+ *   `vendor: false` keeps heavy kit libraries and packages inline in the page: the caller
+ *   cannot serve `/vendor/` files where the page is published (the hosted guest runtime).
+ *   Default: on, unless UNTL_SANDBOX_VENDOR=0.
  */
 export async function runSandbox(request, options = {}) {
   const started = performance.now();
   const templateDir = resolve(options.templateDir || process.env.UNTL_SANDBOX_TEMPLATE || join(here, "template"));
   const workRoot = options.workRoot || process.env.UNTL_SANDBOX_WORK || tmpdir();
   const deadline = Date.now() + (options.timeoutMs ?? 60_000);
-  const { command, files, problems } = checkRequest(request);
+  const { command, files, packages, problems } = checkRequest(request);
   const reply = (fields) => ({
     ok: false,
     command,
@@ -270,6 +383,27 @@ export async function runSandbox(request, options = {}) {
     return reply({ exitCode: 2, diagnostics: problems.slice(0, LIMITS.diagnostics), log: problems.map((p) => (p.file ? p.file + ": " : "") + p.message).join("\n"), error });
   }
 
+  const cacheDir = resolve(options.packageCache || process.env.UNTL_PACKAGE_CACHE || join(here, "..", ".untl", "packages"));
+  const packageDirs = [];
+  for (const pkg of packages) {
+    const dir = join(cacheDir, "packages", pkg.key);
+    let manifest;
+    try {
+      manifest = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+    } catch {
+      manifest = null;
+    }
+    if (!manifest || manifest.name !== pkg.name || manifest.version !== pkg.version) {
+      return reply({
+        exitCode: 2,
+        diagnostics: [{ file: "package.json", line: 0, col: 0, message: `The package ${pkg.name}@${pkg.version} is not in the package cache.` }],
+        log: `The package ${pkg.name}@${pkg.version} is not in the package cache.\n`,
+        error: `The package ${pkg.name}@${pkg.version} is not in the package cache.`,
+      });
+    }
+    packageDirs.push([pkg.name, dir]);
+  }
+
   let work;
   let log = "";
   try {
@@ -277,7 +411,30 @@ export async function runSandbox(request, options = {}) {
     await Promise.all(
       TEMPLATE_ENTRIES.map((name) => cp(join(templateDir, name), join(work, name), { recursive: true, errorOnExist: false })),
     );
-    await symlink(join(templateDir, "node_modules"), join(work, "node_modules"), "dir");
+    if (packageDirs.length === 0) {
+      await symlink(join(templateDir, "node_modules"), join(work, "node_modules"), "dir");
+    } else {
+      // The template's own packages plus approved packages from the cache only.
+      // Nothing is installed and nothing touches the network.
+      const modules = join(work, "node_modules");
+      const templateModules = join(templateDir, "node_modules");
+      await mkdir(modules, { recursive: true });
+      for (const entry of await readdir(templateModules, { withFileTypes: true })) {
+        if (entry.name.startsWith("@") && entry.isDirectory()) {
+          await mkdir(join(modules, entry.name), { recursive: true });
+          for (const child of await readdir(join(templateModules, entry.name), { withFileTypes: true })) {
+            await symlink(join(templateModules, entry.name, child.name), join(modules, entry.name, child.name), child.isDirectory() ? "dir" : "file");
+          }
+        } else {
+          await symlink(join(templateModules, entry.name), join(modules, entry.name), entry.isDirectory() ? "dir" : "file");
+        }
+      }
+      for (const [name, dir] of packageDirs) {
+        const target = join(modules, name);
+        if (name.startsWith("@")) await mkdir(dirname(target), { recursive: true });
+        await symlink(dir, target, "dir");
+      }
+    }
     for (const [path, text] of Object.entries(files)) {
       const target = join(work, path);
       if (!target.startsWith(join(work, "src") + sep)) throw new Error("Path left the project.");
@@ -295,8 +452,37 @@ export async function runSandbox(request, options = {}) {
       NO_COLOR: "1",
       FORCE_COLOR: "0",
       CI: "1",
+      UNTL_SANDBOX_ALLOWED: JSON.stringify([join(templateDir, "node_modules"), join(cacheDir, "packages")]),
     };
     const remaining = () => deadline - Date.now();
+
+    // Approved packages and heavy kit libraries are built once into separate
+    // content-addressed vendor files. The app page keeps only its own code.
+    const templatePkg = JSON.parse(await readFile(join(templateDir, "package.json"), "utf8"));
+    const externals = new Set(packages.map((p) => p.name));
+    for (const heavy of HEAVY_KIT) if (templatePkg.dependencies?.[heavy]) externals.add(heavy);
+    const vendorFiles = [];
+    const vendorScripts = [];
+    const splitVendor = options.vendor ?? process.env.UNTL_SANDBOX_VENDOR !== "0";
+    if (command === "build" && externals.size && splitVendor) {
+      const used = await usedExternals(work, externals);
+      const names = [...used.keys()].sort();
+      if (names.length) {
+        env.UNTL_SANDBOX_EXTERNALS = JSON.stringify(names);
+        for (const pkg of names) {
+          const specs = [...used.get(pkg)].sort();
+          const pinned = packages.find((p) => p.name === pkg);
+          const version = pinned?.version || templatePkg.dependencies?.[pkg] || "0.0.0";
+          const { safe, code } = await buildVendor(work, pkg, specs, env, remaining());
+          const sha256 = createHash("sha256").update(code).digest("hex");
+          const integrity = `sha384-${createHash("sha384").update(code).digest("base64")}`;
+          const file = `${safe}@${version}-${sha256}.js`;
+          const url = `/vendor/${file}`;
+          vendorScripts.push({ url, integrity });
+          vendorFiles.push({ name: pkg, version, file, sha256, integrity, url, code });
+        }
+      }
+    }
 
     // A build runs the type check and the bundler side by side and keeps the bundle only when
     // the type check passes, so its answer is the same as running them one after the other.
@@ -329,11 +515,23 @@ export async function runSandbox(request, options = {}) {
     if (built.timedOut) return reply({ exitCode: 3, log: tail(log), error: "The build ran out of time." });
     if (built.code !== 0) return reply({ diagnostics: parseVite(viteOut), log: tail(log) });
 
-    const raw = await readFile(join(work, "dist", "index.html"), "utf8");
-    const html = pack(raw, { title: titleOf(files) });
+    let raw;
+    if (vendorFiles.length) {
+      // The app build wrote separate assets; keep only the app entry and styles in the page.
+      const manifest = JSON.parse(await readFile(join(work, "dist", ".vite", "manifest.json"), "utf8"));
+      const entry = manifest["index.html"] || Object.values(manifest).find((e) => e.isEntry);
+      if (!entry) throw new Error("The build produced no entry file.");
+      const js = await readFile(join(work, "dist", entry.file), "utf8");
+      const css = (await Promise.all((entry.css || []).map((f) => readFile(join(work, "dist", f), "utf8")))).join("\n");
+      raw = `<!doctype html>\n<html lang="en">\n<head>\n<title></title>\n<style>${css}</style>\n</head>\n<body>\n<div id="root"></div>\n<script type="module">${js}</script>\n</body>\n</html>\n`;
+    } else {
+      raw = await readFile(join(work, "dist", "index.html"), "utf8");
+    }
+    const html = pack(raw, { title: titleOf(files), vendor: vendorScripts });
     const bytes = Buffer.byteLength(html, "utf8");
     log += `\nPacked ${Buffer.byteLength(raw, "utf8")} bytes into ${bytes} bytes.\n`;
-    return reply({ ok: true, exitCode: 0, log: tail(log), html, bytes });
+    if (vendorFiles.length) log += `Vendor files: ${vendorFiles.map((v) => `${v.name}@${v.version} (${Buffer.byteLength(v.code, "utf8")} bytes)`).join(", ")}.\n`;
+    return reply({ ok: true, exitCode: 0, log: tail(log), html, bytes, ...(vendorFiles.length ? { vendor: vendorFiles } : {}) });
   } catch (error) {
     log += `\n${error?.stack || error}\n`;
     return reply({ exitCode: 3, log: tail(work ? relativeTo(work, log, templateDir) : log), error: "The sandbox failed before it could finish. Try again." });

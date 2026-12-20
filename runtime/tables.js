@@ -431,7 +431,7 @@ function scopedRows(schema, tableName, rows, filter) {
 // reason. A function with none of these keeps today's rule (ownerOnly means
 // Studio callers; otherwise anyone who can open the app) and may change any table.
 const ROLES = ['owner', 'builder', 'viewer', 'user', 'guest'];
-const ACTION_KEYS = ['code', 'ownerOnly', 'label', 'writes', 'who', 'confirm', 'reason'];
+const ACTION_KEYS = ['code', 'http', 'ownerOnly', 'label', 'writes', 'who', 'confirm', 'reason'];
 
 function parseActionKeys(name, spec, out) {
   if (spec.label !== undefined) {
@@ -484,16 +484,29 @@ function parseFunctions(value) {
         throw fail(400, `Unknown key "functions.${name}.${key}". Allowed keys: ${ACTION_KEYS.join(', ')}.`);
       }
     }
-    if (typeof spec.code !== 'string' || !spec.code.trim()) {
-      throw fail(400, `functions.${name}.code is required.`);
+    const hasHttp = spec.http !== undefined;
+    if (hasHttp && spec.code !== undefined) throw fail(400, `functions.${name} has both code and http; use one.`);
+    if (hasHttp) {
+      if (!isObject(spec.http) || Object.keys(spec.http).some(k => k !== 'endpoint') ||
+          typeof spec.http.endpoint !== 'string' || !/^[a-z][a-z0-9_]{0,23}$/.test(spec.http.endpoint)) {
+        throw fail(400, `functions.${name}.http must be an object with endpoint (lowercase letters, digits or _).`);
+      }
+      if (typeof spec.label !== 'string' || !spec.label.trim()) {
+        throw fail(400, `functions.${name}.label is required for an HTTP action.`);
+      }
+      functions[name] = { http: { endpoint: spec.http.endpoint }, ownerOnly: spec.ownerOnly === true };
+    } else {
+      if (typeof spec.code !== 'string' || !spec.code.trim()) {
+        throw fail(400, `functions.${name}.code is required.`);
+      }
+      if (Buffer.byteLength(spec.code) > LIMITS.codeBytes) {
+        throw fail(400, `functions.${name}.code is over ${LIMITS.codeBytes / 1000} KB.`);
+      }
+      if (spec.ownerOnly !== undefined && typeof spec.ownerOnly !== 'boolean') {
+        throw fail(400, `functions.${name}.ownerOnly must be true or false.`);
+      }
+      functions[name] = { code: spec.code, ownerOnly: spec.ownerOnly === true };
     }
-    if (Buffer.byteLength(spec.code) > LIMITS.codeBytes) {
-      throw fail(400, `functions.${name}.code is over ${LIMITS.codeBytes / 1000} KB.`);
-    }
-    if (spec.ownerOnly !== undefined && typeof spec.ownerOnly !== 'boolean') {
-      throw fail(400, `functions.${name}.ownerOnly must be true or false.`);
-    }
-    functions[name] = { code: spec.code, ownerOnly: spec.ownerOnly === true };
     parseActionKeys(name, spec, functions[name]);
   }
   return functions;
@@ -1146,6 +1159,7 @@ async function callFunction({ schema, functions, name, input, rows, seq, owner, 
   }
   const extras = actionExtras(fn, { reason, confirmed });
   validateInput(input);
+  if (fn.http) throw fail(501, 'This action calls an outside API on the Untl server and is not available on the hosted runtime yet.');
   const ctx = { user: who, app: { id: typeof app === 'string' ? app : null }, action: name, reason: extras.reason };
   const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0, bound: bound || null,
     writes: fn.writes || null, ctx, scope: scope || null });
@@ -1170,7 +1184,7 @@ async function callFunction({ schema, functions, name, input, rows, seq, owner, 
 }
 
 async function preflightFunctions(functions) {
-  const codes = Object.values(functions).map(fn => fn.code);
+  const codes = Object.values(functions).filter(fn => typeof fn.code === 'string').map(fn => fn.code);
   if (!codes.length) return;
   const result = await runWorker({ preflight: codes });
   if (!result || result.ok !== true) {

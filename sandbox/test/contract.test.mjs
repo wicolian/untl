@@ -3,12 +3,15 @@
 // against a deployed Lambda through client.mjs instead.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { sandbox } from "../client.mjs";
 import { pack } from "../pack.mjs";
+import { runSandbox } from "../run.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const UNTL_APP_LIMIT = 345_000; // src/appfile.rs MAX_FILE_BYTES
@@ -180,4 +183,116 @@ test("pack keeps the script and styles byte for byte", () => {
   assert.equal(block("untl-js"), js);
   assert.equal(block("untl-css"), css);
   assert.match(out, /<style>:root\{--primary:var\(--untl-accent,#123456\)\}<\/style>/);
+});
+
+
+const LOCAL_ONLY = { skip: !!process.env.UNTL_SANDBOX_FUNCTION };
+
+async function tinyCache() {
+  const root = await mkdtemp(join(tmpdir(), "untl-pkg-test-"));
+  const key = "c".repeat(128);
+  const dir = join(root, "packages", key);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "package.json"), JSON.stringify({ name: "tiny-date", version: "1.0.0", main: "index.js", types: "index.d.ts" }));
+  await writeFile(join(dir, "index.js"), "export default { label: (d) => String(d) };\n");
+  await writeFile(join(dir, "index.d.ts"), "declare const tiny: { label: (d: string) => string };\nexport default tiny;\n");
+  return { root, key };
+}
+
+test("an approved package builds offline from the cache and is served as a vendor file", LOCAL_ONLY, async () => {
+  const { root, key } = await tinyCache();
+  try {
+    const r = await runSandbox(
+      {
+        files: {
+          "src/App.tsx":
+            'import tinyDate from "tiny-date";\nexport default function App() { return <p>{tinyDate.label("today")}</p>; }\n',
+        },
+        command: "build",
+        packages: [{ name: "tiny-date", version: "1.0.0", key }],
+      },
+      { packageCache: root },
+    );
+    shape(r);
+    assert.equal(r.ok, true, r.log);
+    assert.equal(r.vendor?.length, 1);
+    assert.equal(r.vendor[0].name, "tiny-date");
+    assert.equal(r.vendor[0].version, "1.0.0");
+    assert.match(r.vendor[0].file, /^tiny-date@1\.0\.0-[0-9a-f]{64}\.js$/);
+    assert.match(r.vendor[0].integrity, /^sha384-/);
+    assert.ok(r.vendor[0].code.includes("__untlVendor"));
+    assert.ok(r.html.includes(`<script src="/vendor/${r.vendor[0].file}" integrity="${r.vendor[0].integrity}" crossorigin="anonymous"></script>`), "the page loads the vendor file with SRI");
+    assert.ok(!r.vendor[0].code.includes("import tinyDate"), "app code does not inline the package");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a package missing from the cache is refused and another project does not get it", LOCAL_ONLY, async () => {
+  const { root, key } = await tinyCache();
+  try {
+    const files = {
+      "src/App.tsx": 'import tinyDate from "tiny-date";\nexport default function App() { return <p>{tinyDate.label("x")}</p>; }\n',
+    };
+    const missing = await runSandbox(
+      { files, command: "build", packages: [{ name: "tiny-date", version: "1.0.0", key: "d".repeat(128) }] },
+      { packageCache: root },
+    );
+    shape(missing);
+    assert.equal(missing.exitCode, 2);
+    assert.match(missing.error, /not in the package cache/);
+    // Without the package in its own lockfile, the same files do not build.
+    const other = await runSandbox({ files, command: "build" }, { packageCache: root });
+    shape(other);
+    assert.equal(other.ok, false);
+    assert.match(other.log, /TS2307|Cannot find module/);
+    // A bad key in the request is refused before anything runs.
+    const bad = await runSandbox({ files, command: "build", packages: [{ name: "tiny-date", version: "1.0.0", key: "../x" }] }, { packageCache: root });
+    assert.equal(bad.exitCode, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a three.js scene builds under the page cap with three served as a vendor file", LOCAL_ONLY, async () => {
+  const files = {
+    "src/App.tsx": `import { Scene3D } from "@/kit/scene";
+import { Mesh, BoxGeometry, MeshStandardMaterial, PlaneGeometry } from "three";
+export default function App() {
+  return <div className="h-[70svh]"><Scene3D build={(scene) => {
+    const ground = new Mesh(new PlaneGeometry(40, 40), new MeshStandardMaterial({ color: "#9fb98a" }));
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+    const block = new Mesh(new BoxGeometry(3, 2, 3), new MeshStandardMaterial({ color: "#d8cbb8" }));
+    block.position.y = 1; block.castShadow = true; scene.add(block);
+  }} /></div>;
+}`,
+  };
+  const r = await runSandbox({ files, command: "build" });
+  shape(r);
+  assert.equal(r.ok, true, r.log);
+  assert.ok(r.bytes < 300_000, `${r.bytes} bytes is over the 300 KB page cap`);
+  const three = r.vendor?.find((v) => v.name === "three");
+  assert.ok(three, "three must be a separate vendor file");
+  assert.equal(three.version, "0.187.0");
+  assert.match(three.file, /^three@0\.187\.0-[0-9a-f]{64}\.js$/);
+  assert.ok(r.html.includes(`<script src="/vendor/${three.file}" integrity="${three.integrity}" crossorigin="anonymous"></script>`));
+  assert.ok(!r.html.includes("WebGLRenderer"), "three.js must not be inlined into the page");
+});
+
+test("with vendor files off (hosted runtime) three.js stays inline and the page names no /vendor/ file", LOCAL_ONLY, async () => {
+  const files = {
+    "src/App.tsx": `import { Scene3D } from "@/kit/scene";
+import { Mesh, BoxGeometry, MeshStandardMaterial } from "three";
+export default function App() {
+  return <div className="h-[70svh]"><Scene3D build={(scene) => {
+    scene.add(new Mesh(new BoxGeometry(3, 2, 3), new MeshStandardMaterial({ color: "#d8cbb8" })));
+  }} /></div>;
+}`,
+  };
+  const r = await runSandbox({ files, command: "build" }, { vendor: false });
+  shape(r);
+  assert.equal(r.ok, true, r.log);
+  assert.equal(r.vendor, undefined, "no vendor file: the hosted runtime could not serve it");
+  assert.ok(!r.html.includes("/vendor/"), "the page must not point at a /vendor/ file");
+  assert.ok(r.bytes < UNTL_APP_LIMIT, `${r.bytes} bytes is over the ${UNTL_APP_LIMIT} byte hosted app limit`);
 });

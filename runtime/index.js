@@ -322,6 +322,28 @@ const types = {
   '.png': 'image/png', '.webp': 'image/webp',
 };
 const asset = /^\/(?:mark\.svg|assets\/[\w.-]+\.(?:js|css|svg|png|webp)|fonts\/(?:[\w-]+\.woff2?|OFL\.txt))$/;
+const VENDOR_FILE = /^[a-zA-Z0-9._@-]+@[0-9A-Za-z.+_-]+-[0-9a-f]{64}\.js$/;
+async function serveVendor(route, method, root) {
+  if (!route.startsWith('/vendor/')) return null;
+  check(method === 'GET', 405, 'Method not allowed.');
+  const file = route.slice('/vendor/'.length);
+  check(VENDOR_FILE.test(file), 404, 'File not found.');
+  const vendorDir = process.env.UNTL_VENDOR_DIR || path.join(root, 'vendor');
+  let bytes;
+  try {
+    bytes = await readFile(path.join(vendorDir, file));
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Failure(404, 'File not found.');
+    throw error;
+  }
+  return {
+    statusCode: 200,
+    headers: { ...headers, 'cache-control': 'public, max-age=31536000, immutable',
+      'content-type': types['.js'], 'access-control-allow-origin': '*' },
+    isBase64Encoded: true,
+    body: bytes.toString('base64'),
+  };
+}
 const compressible = new Set(['.js', '.css', '.svg', '.html', '.txt']);
 function acceptedEncoding(header) {
   let br = 0, gzip = 0;
@@ -698,6 +720,8 @@ async function shareViewer(app, event, now) {
       check(method === 'GET', 405, 'Method not allowed.');
       return serve(root, route, accept);
     }
+    const siteVendor = await serveVendor(route, method, root);
+    if (siteVendor) return siteVendor;
     const tableMatch = /^\/api\/site\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
     const connectMatch = /^\/api\/site\/connect\/([0-9a-f]{32})\/(refresh|disconnect)$/.exec(route);
     const known = ['/api/site/me', '/api/site/signin/start', '/api/site/signin/check', '/api/site/signout',
@@ -1268,6 +1292,8 @@ async function shareViewer(app, event, now) {
       return serve(root, route, accept);
     }
     // A missing or malformed asset is always a 404, never the app shell.
+    const vendor = await serveVendor(route, method, root);
+    if (vendor) return vendor;
     if (route.startsWith('/assets/') || route.startsWith('/fonts/')) {
       check(method === 'GET', 405, 'Method not allowed.');
       throw new Failure(404, 'File not found.');
