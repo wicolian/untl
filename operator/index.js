@@ -47,6 +47,16 @@ const NEXUS_PARAMETER = "/untl/nexus-key";
 const DEMO_GENERATIONS = 5;
 const DAILY_NEXUS_CALLS = 300;
 const ACCOUNT_NEXUS_CALLS = 20;
+// Operator staff workspaces (UNTL_NEXUS_STAFF: comma-separated account scopes)
+// get a larger daily allowance. They still count toward the shared daily ceiling.
+const STAFF_NEXUS_CALLS = 100;
+function accountNexusLimit(scope, env = process.env) {
+  const staff = String(env.UNTL_NEXUS_STAFF || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return staff.includes(scope) ? STAFF_NEXUS_CALLS : ACCOUNT_NEXUS_CALLS;
+}
 let nexusKey;
 function readNexusKey() {
   if (!nexusKey)
@@ -206,7 +216,7 @@ async function reserveNexus(scope, demo, expires, reservation) {
           "attribute_not_exists(attempts) OR attempts < :limit",
         ExpressionAttributeValues: {
           ":one": { N: "1" },
-          ":limit": { N: String(ACCOUNT_NEXUS_CALLS) },
+          ":limit": { N: String(accountNexusLimit(scope)) },
           ":ttl": { N: String(Math.floor(midnight / 1000) + 2 * 86400) },
         },
       },

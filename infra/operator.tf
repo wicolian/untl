@@ -1,3 +1,10 @@
+variable "nexus_staff_scopes" {
+  description = "Comma-separated account scopes that get the staff daily AI allowance."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "operator_archive" {
   type        = string
   description = "Path to the packaged hosted operator. This bundle has no license or private signing material."
@@ -179,6 +186,8 @@ resource "aws_lambda_function" "studio" {
       UNTL_SHARED_OBJECTS = "on"
       # Member invites leave from the same verified sender as sign-in codes.
       UNTL_SITE_FROM = var.site_from
+      # Operator staff workspaces with a larger daily AI allowance. Set locally, never committed.
+      UNTL_NEXUS_STAFF = var.nexus_staff_scopes
     }
   }
   depends_on = [aws_iam_role_policy.studio]
