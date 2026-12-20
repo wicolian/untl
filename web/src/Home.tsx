@@ -9,7 +9,6 @@ import {
   ArrowUp,
   CalendarCheck,
   CircleCheck,
-  ClipboardCheck,
   Database,
   FileCode2,
   Hourglass,
@@ -36,6 +35,7 @@ import type { Run } from "./types";
 import { AppLedger, type DraftProject } from "./AppLedger";
 import { useRole } from "./role";
 import { PromptGallery } from "./PromptGallery";
+import { isDemo } from "./Account";
 import { KeepRunningBanner } from "./keepRunning";
 import { jobChips, useWorkspaceJob, type JobKey } from "./jobs";
 
@@ -46,25 +46,25 @@ export const starterPrompts: {
   icon: typeof Sparkles;
 }[] = [
   {
-    label: "Field incident board",
-    detail: "AI rates severity and spots repeats",
+    label: "Usage dashboard for a prospect",
+    detail: "Key totals, a chart and their rows",
     prompt:
-      "Collect field incident reports, let AI rate severity and spot repeats, and show a live board.",
-    icon: Sparkles,
+      "Build a usage dashboard for one prospect's records: key totals at the top, one chart and a table of their rows, so they see only their own usage.",
+    icon: LayoutGrid,
   },
   {
-    label: "Team lunch poll",
-    detail: "Everyone votes, the winner shows",
+    label: "Approval flow for a pilot",
+    detail: "The prospect asks, your team decides",
     prompt:
-      "Build a team lunch poll with five places to pick from: Thai Garden, Pizza Corner, Dosa House, Noodle Bar and Salad Stop. Each person enters a name and picks one place, and can change the pick later. Show live counts and the current winner.",
-    icon: Vote,
+      "Build an approval flow for a pilot. The prospect submits a request, your team approves or rejects it with a reason, and everyone sees the current status.",
+    icon: CircleCheck,
   },
   {
-    label: "Event check-in list",
-    detail: "Guests check in, the team sees who arrived",
+    label: "Integration preview for a prospect",
+    detail: "Their records run through your integration",
     prompt:
-      "Build an event check-in page. Each guest enters a name and team to check in. Everyone sees how many have arrived, and a list of guests with team and time.",
-    icon: ClipboardCheck,
+      "Build an integration preview for one prospect: run a sample of their records through your integration, show the result and a log of each step.",
+    icon: RefreshCw,
   },
 ];
 
@@ -910,6 +910,11 @@ export function AppsPage({
     return (
       <section className="library apps-page">
         <h1>Home</h1>
+        {isDemo && (
+          <p className="studio-note">
+            Juniper Data, sales week: 2 live proofs of concept, 1 closed won.
+          </p>
+        )}
         {!viewer && <KeepRunningBanner apps={apps} onChanged={refresh} onOpen={(id) => onOpen("app/" + id)} />}
         {total > 0 ? (
           <>
