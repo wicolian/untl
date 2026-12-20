@@ -1,3 +1,5 @@
+@import "./hairline/motion.css";
+
 /*
  * Untl kit colours and dark mode. Locked: the builder cannot change this file, so the kit keeps
  * working when an app rewrites src/index.css. Everything is derived from the shadcn tokens in

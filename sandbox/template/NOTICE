@@ -1,0 +1,125 @@
+Third-party code in src/kit, registry additions
+
+All rows below are MIT. Retrieved with shadcn 4.24.1. Paths are relative to
+src/kit. Local changes include theme tokens, imports, responsive sizing,
+static SVG paths for outline icons and shared motion styles. Existing kit
+credits are in sandbox/kit/THIRD_PARTY.md.
+
+Hairline UI and Hairline Icons, https://hairlineui.com/license section 6
+Crucible free components, https://crucibleui.com/license
+shadcn/ui, https://github.com/shadcn-ui/ui/blob/main/LICENSE.md
+Chart examples adapted to the existing SVG renderer without Recharts.
+Only the public MIT items are included. No templates or premium blocks.
+
+MIT  https://hairlineui.com/r/activity-heatmap.json  hairline/activity-heatmap.tsx
+MIT  https://hairlineui.com/r/activity-rings.json  hairline/activity-rings.tsx
+MIT  https://hairlineui.com/r/announcement-pill.json  hairline/announcement-pill.tsx
+MIT  https://hairlineui.com/r/area-chart.json  hairline/area-chart.tsx
+MIT  https://hairlineui.com/r/balance-meter.json  hairline/balance-meter.tsx, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/changelog-timeline.json  hairline/changelog-timeline.tsx
+MIT  https://hairlineui.com/r/combo-chart.json  hairline/combo-chart.tsx
+MIT  https://hairlineui.com/r/comparison-table.json  hairline/comparison-table.tsx, motion.css
+MIT  https://hairlineui.com/r/feature-tabs.json  hairline/feature-tabs.tsx, motion.css
+MIT  https://hairlineui.com/r/icon-activity.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-award.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-bell.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-box.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-calendar.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-coins.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-compass.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-crosshair.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-crown.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-flag.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-flame.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-gamepad.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-gauge.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-gift.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-globe.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-heart.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-layers.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-lightbulb.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-map-pin.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-medal.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-mountain.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-orbit.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-package.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-rocket.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-route.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-shield.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-sparkles.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-star.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-swords.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-target.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-ticket.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-timer.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-trending-up.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-trophy.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-users.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-wand.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/icon-zap.json  hairline/icons.tsx
+MIT  https://hairlineui.com/r/inline-edit.json  hairline/inline-edit.tsx
+MIT  https://hairlineui.com/r/lens-bars.json  hairline/lens-bars.tsx, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/live-activity.json  hairline/live-activity.tsx
+MIT  https://hairlineui.com/r/newsletter-footer.json  hairline/newsletter-footer.tsx, motion.css
+MIT  https://hairlineui.com/r/onboarding-checklist.json  hairline/onboarding-checklist.tsx, motion.css
+MIT  https://hairlineui.com/r/pricing-toggle.json  hairline/pricing-toggle.tsx, motion.css
+MIT  https://hairlineui.com/r/range-brush.json  hairline/range-brush.tsx, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/range-ruler.json  hairline/range-ruler.tsx, use-range-ruler.ts, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/rating-input.json  hairline/rating-input.tsx, field.tsx, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/segmented-control.json  hairline/segmented-control.tsx, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/sortable-list.json  hairline/sortable-list.tsx, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/split-pane.json  hairline/split-pane.tsx, use-split-pane.ts, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/stage-bars.json  hairline/stage-bars.tsx
+MIT  https://hairlineui.com/r/stats-band.json  hairline/stats-band.tsx
+MIT  https://hairlineui.com/r/status-button.json  hairline/status-button.tsx
+MIT  https://hairlineui.com/r/stepper-input.json  hairline/stepper-input.tsx
+MIT  https://hairlineui.com/r/testimonials.json  hairline/testimonials.tsx, motion.css
+MIT  https://hairlineui.com/r/threshold-line.json  hairline/threshold-line.tsx, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/tick-tape.json  hairline/tick-tape.tsx
+MIT  https://hairlineui.com/r/time-overlap.json  hairline/time-overlap.tsx, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/usage-meter.json  hairline/usage-meter.tsx
+MIT  https://hairlineui.com/r/waffle-chart.json  hairline/waffle-chart.tsx, waffle-chart-layout.ts, ui-interaction-motion.ts
+MIT  https://hairlineui.com/r/waitlist-field.json  hairline/waitlist-field.tsx, motion.css
+MIT  https://crucibleui.com/r/armature.json  crucible/armature.tsx
+MIT  https://crucibleui.com/r/cipher.json  crucible/cipher.tsx
+MIT  https://crucibleui.com/r/confetti.json  crucible/confetti.tsx
+MIT  https://crucibleui.com/r/filament.json  crucible/filament.tsx
+MIT  https://crucibleui.com/r/gild.json  crucible/gild.tsx
+MIT  https://crucibleui.com/r/haze.json  crucible/haze.tsx
+MIT  https://crucibleui.com/r/ingot-grid.json  crucible/ingot-grid.tsx
+MIT  https://crucibleui.com/r/latticework.json  crucible/latticework.tsx
+MIT  https://crucibleui.com/r/sonar.json  crucible/sonar.tsx
+MIT  https://crucibleui.com/r/sparks.json  crucible/sparks.tsx
+MIT  https://crucibleui.com/r/swell.json  crucible/swell.tsx
+MIT  https://crucibleui.com/r/use-reduced-motion.json  crucible/use-reduced-motion.ts
+MIT  https://crucibleui.com/r/use-visibility-pause.json  crucible/use-visibility-pause.ts
+
+MIT  https://ui.shadcn.com/r/styles/new-york-v4/chart-radial-text.json  charts.tsx
+MIT  https://ui.shadcn.com/r/styles/new-york-v4/chart-radar-grid-circle.json  charts.tsx
+MIT  https://ui.shadcn.com/r/styles/new-york-v4/chart-pie-label.json  charts.tsx
+MIT  https://ui.shadcn.com/r/styles/new-york-v4/chart-tooltip-default.json  charts.tsx
+MIT  https://ui.shadcn.com/r/styles/new-york-v4/chart.json  charts.tsx
+
+MIT License
+
+Copyright (c) 2023 shadcn
+Copyright (c) 2026 Hairline UI
+Copyright (c) 2026 Crucible (crucibleui.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -9,7 +9,15 @@
 // Kept readable on purpose: the <title>, the theme variables (Studio reads
 // var(--untl-accent, ...) from the page) and the words untl.records when the app uses live
 // records (the host looks for them to know the app keeps records).
+import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
+
+// CSS minifiers may retain only the first licence. Preserve the full MIT
+// notice in the page even when the app also imports the offline fonts.
+const notice = readFileSync(new URL("./template/NOTICE", import.meta.url), "utf8");
+const licenseStart = notice.indexOf("MIT License\n");
+if (licenseStart < 0) throw new Error("Missing MIT terms in template/NOTICE");
+const kitLicense = notice.slice(licenseStart).trim();
 
 const MODULE_SCRIPT = /<script\b[^>]*\btype="module"[^>]*>([\s\S]*?)<\/script>/g;
 const STYLE = /<style\b[^>]*>([\s\S]*?)<\/style>/g;
@@ -47,6 +55,7 @@ export function pack(html, options = {}) {
     `<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="UTF-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1.0">\n` +
     `<meta name="generator" content="untl-sandbox-v1">\n<title>${title}</title>\n` +
+    `<!-- ${kitLicense} -->\n` +
     (theme ? `<style>${theme}</style>\n` : "") +
     marks +
     `</head>\n<body>\n<div id="root"></div>\n` +
