@@ -22,6 +22,9 @@ const STOP: &[&str] = &[
 
 /// Words people use for a need, pointed at the words the catalog uses.
 const ALSO: &[(&str, &str)] = &[
+    ("map", "relationshipgraph"), ("graph", "relationshipgraph"), ("relationship", "relationshipgraph"),
+    ("lineage", "relationshipgraph"), ("org", "relationshipgraph"), ("network", "relationshipgraph"),
+    ("pipeline", "kanbanboard"),
     ("hero", "heroband featurehero"), ("landing", "heroband featurehero"), ("portal", "portalhome"), ("hackathon", "portalhome"),
     ("background", "swell latticework"), ("wave", "swell"), ("bento", "ingotgrid"),
     ("game", "gamehud scene3d"), ("hud", "gamehud"), ("icon", "kiticon"),
@@ -180,6 +183,15 @@ mod tests {
         let answer = find_except("zzzz", &[], &["Scene3D"]);
         assert!(!answer.contains("Scene3D"));
         assert!(answer.len() <= 160, "{answer}");
+    }
+
+    #[test]
+    fn relationship_requests_get_a_graph_example_on_the_first_turn() {
+        for query in ["create a data map would ya? and make it beautiful", "graph", "relationships",
+                      "lineage", "org chart", "network"] {
+            let result = find(query, &[]);
+            assert!(result.contains("<RelationshipGraph "), "{query}: {result}");
+        }
     }
 
     #[test]

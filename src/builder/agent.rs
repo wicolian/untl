@@ -141,6 +141,8 @@ struct Run<'a> {
     vision: super::vision::Renderer,
     /// Replies left in the loop, so a held finish always has a reply to fix it.
     calls_left: usize,
+    /// Two short lines from the approved plan or first build call.
+    focus: String,
     /// Visual review rounds run, the step line it updates, and what it saw.
     vision_rounds: usize,
     vision_step: Option<usize>,
@@ -266,6 +268,11 @@ pub async fn run(
     } else {
         None
     };
+    let first_tools = if fresh && job.plan.is_none() {
+        Some(prompt::require_focus(first_tools.unwrap_or_else(|| tools.clone())))
+    } else {
+        first_tools
+    };
     let vision = job.vision.clone();
     let mut run = Run {
         start: job.files.clone(),
@@ -284,6 +291,7 @@ pub async fn run(
         deadline,
         vision,
         calls_left: 0,
+        focus: job.plan.as_ref().map(prompt::plan_focus).unwrap_or_default(),
         vision_rounds: 0,
         vision_step: None,
         vision_first: None,
@@ -431,7 +439,7 @@ pub async fn run(
         && let Some(built) = run.last.clone()
         && built.files == run.project.files
     {
-        let outcome = super::vision::review(&built.html, run.nexus, run.deadline, &run.vision).await;
+        let outcome = super::vision::review(&built.html, run.nexus, run.deadline, &run.vision, &run.focus).await;
         if let Some(receipt) = &outcome.receipt {
             run.extra_calls.push(receipt.clone());
         }
@@ -622,6 +630,14 @@ impl Run<'_> {
             }
         };
         let field = |name: &str| arguments[name].as_str().unwrap_or_default();
+        if self.focus.is_empty() && let Some(focus) = arguments.get("focus") {
+            let line = |key: &str| clip(focus[key].as_str().unwrap_or_default().trim(), 120);
+            let (show, action) = (line("show"), line("action"));
+            if !show.is_empty() && !action.is_empty() {
+                self.focus = format!("Show: {show}\nAction: {action}");
+                self.steps.add("intent", "ok", &show, &action);
+            }
+        }
         let path = field("path").trim().trim_start_matches("./").to_owned();
         let label = label(&call.name, Some(&path), &self.project).unwrap_or_default();
         let result: Result<String, String> = if matches!(
@@ -755,6 +771,8 @@ impl Run<'_> {
         );
         if let Some(plan) = &job.plan {
             brief.push_str(&prompt::plan_text(plan));
+        } else if !self.focus.is_empty() {
+            brief.push_str(&format!("\n{}", self.focus));
         }
         if self.sandbox.kit_has("three") {
             brief.push_str("\nFor 3D import * as THREE from 'three'.");
@@ -1036,7 +1054,7 @@ impl Run<'_> {
                 }
             } else {
                 let outcome =
-                    super::vision::review(&built.html, self.nexus, self.deadline, &self.vision).await;
+                    super::vision::review(&built.html, self.nexus, self.deadline, &self.vision, &self.focus).await;
                 if let Some(receipt) = &outcome.receipt {
                     self.extra_calls.push(receipt.clone());
                 }
@@ -1085,7 +1103,7 @@ impl Run<'_> {
                     let lines: Vec<String> =
                         outcome.issues.iter().map(|f| format!("[{}] {}", f.category, f.issue)).collect();
                     return Ran::Text(format!(
-                        "A visual review of the rendered app (screenshots at 1440 and 390) found these issues. Fix them, build, and call finish again:\n- {}",
+                        "A visual review of the rendered app (screenshots at 1440 and 390) found these issues. Make one focused repair, build, then call finish again:\n- {}",
                         lines.join("\n- ")
                     ));
                 }
