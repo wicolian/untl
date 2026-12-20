@@ -60,7 +60,6 @@ import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
 import { Contract } from "./Contract";
-import { AppFacts } from "./AppOverview";
 import { SharePanel } from "./SharePanel";
 import { Button } from "@/components/ui/button";
 
@@ -737,6 +736,10 @@ export function LiveEditor({
   // Share is a small popover: the link, who can open it, Access settings.
   // It sits inside the top bar next to its button, like the draft editor's
   // Publish popover, so the editor's stacking context keeps it above the stage.
+  const openAccess = () => {
+    setShare(false);
+    setAccessSheet(true);
+  };
   const sharePanel = finished ? null : (
     <SharePanel
       onClose={() => setShare(false)}
@@ -747,10 +750,7 @@ export function LiveEditor({
       linkNote={linkNote + linkFacts}
       ends={ends}
       ownerLine="Owner: you"
-      onOpenAccess={() => {
-        setShare(false);
-        setAccessSheet(true);
-      }}
+      onOpenAccess={openAccess}
       access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
     />
   );
@@ -915,12 +915,12 @@ export function LiveEditor({
   else if (tab === "activity")
     stage = (
       <div className="ed-activity">
-        <AppFacts
+        <ActivityFeed
           app={app}
+          versions={versions}
           records={records}
           version={liveVersion?.n ?? (app.release || undefined)}
         />
-        <ActivityFeed app={app} versions={versions} />
       </div>
     );
   else if (tab === "records")
@@ -1078,7 +1078,7 @@ export function LiveEditor({
             app={app}
             version={liveVersion?.n}
             versions={versions.length}
-            onAccess={finished ? undefined : () => setShare(true)}
+            onAccess={finished ? undefined : openAccess}
             onHistory={() => {
               if (leaveCode()) setTab("history");
             }}

@@ -725,6 +725,7 @@ function Workspace({
         />
       ) : (
         <>
+          <MatchReview onChanged={onChanged} />
           <MapGraph
             data={data}
             onInspect={onInspect}
@@ -740,7 +741,6 @@ function Workspace({
             dark={dark}
           />
           {onOpenDraft && <Suggested data={data} onOpenDraft={onOpenDraft} />}
-          <MatchReview onChanged={onChanged} />
         </>
       )}
     </section>
