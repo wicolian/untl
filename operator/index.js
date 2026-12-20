@@ -1522,11 +1522,13 @@ async function route(event) {
   }
   const aguiRunRoute = aguiRuns.RUN_ROUTE.exec(route);
   if (aguiRunRoute && !guest && !agent && !product) {
-    if (method !== (aguiRunRoute[2] ? "POST" : "GET")) return error(404, "Unknown route.");
+    const stopping = aguiRunRoute[2] === "/cancel";
+    if (aguiRunRoute[2] !== (stopping ? "/cancel" : "/events")) return error(404, "Unknown route.");
+    if (method !== (stopping ? "POST" : "GET")) return error(404, "Unknown route.");
     if (sessionRecord?.role === "viewer")
       return error(403, "Your role in this workspace cannot do this. Ask a workspace owner.", "ROLE_FORBIDDEN");
     const reply = await aguiRuns.show(
-      aguiRunRoute[1], scope, session, !!aguiRunRoute[2], event.rawQueryString || "",
+      aguiRunRoute[1], scope, session, stopping, event.rawQueryString || "",
     );
     if (!reply) return error(404, "This run was not found.");
     return { statusCode: 200, headers, body: JSON.stringify(reply) };

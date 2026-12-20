@@ -10,7 +10,7 @@ const {
   UpdateItemCommand,
 } = require("@aws-sdk/client-dynamodb");
 
-const RUN_ROUTE = /^\/api\/agui\/runs\/([0-9a-f]{64})(\/cancel)?$/;
+const RUN_ROUTE = /^\/api\/agui\/runs\/([0-9a-f]{64})(\/cancel|\/events)?$/;
 const KEEP_SECONDS = 3600;
 const PROTOCOL = "1.0";
 
@@ -176,7 +176,7 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash, releaseBuildSl
         content: JSON.stringify(content),
       };
     };
-    for (const step of steps) {
+    for (const step of (track.closed ? [] : steps)) {
       if (!step || step.state === "gone" && step.kind !== "think") continue;
       const idKey = String(step.id);
       const kind = step.kind || "";

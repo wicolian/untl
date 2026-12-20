@@ -48,7 +48,9 @@ const agent = new HttpAgent({
   headers: { Cookie: cookie },
 });
 agent.threadId = process.env.UNTL_PROJECT || "new";
-agent.state = { selection: process.env.UNTL_SELECTION ? JSON.parse(process.env.UNTL_SELECTION) : {} };
+agent.state = {
+  selection: process.env.UNTL_SELECTION ? JSON.parse(process.env.UNTL_SELECTION) : [],
+};
 agent.messages = [{ id: randomUUID(), role: "user", content: prompt }];
 
 const rl = createInterface({ input: process.stdin, output: process.stdout });

@@ -10,6 +10,7 @@ with ZipFile(out/'operator.zip','w',compression=ZIP_DEFLATED) as bundle:
     bundle.write(root/'domains.js','domains.js')
     bundle.write(root/'billing.js','billing.js')
     bundle.write(root/'builds.js','builds.js')
+    bundle.write(root/'agui.js','agui.js')
     bundle.write(root/'voice.js','voice.js')
     bundle.write(root/'github.js','github.js')
     bundle.write(root/'guestpull.js','guestpull.js')

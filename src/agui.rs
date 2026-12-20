@@ -443,10 +443,8 @@ async fn run(
                     asked.push(json!({"kind": "intent", "answer": answer}));
                 }
             }
-            "key" => {
-                if !resolved || payload["cancel"].as_bool() == Some(true) {
-                    key_cancelled = true;
-                }
+            "key" if !resolved || payload["cancel"].as_bool() == Some(true) => {
+                key_cancelled = true;
             }
             _ => {}
         }
@@ -501,35 +499,33 @@ async fn run(
         && prepared.plan.is_none()
         && intent_in.is_none()
         && !has_intent_answer
+        && let Some((intent, _model)) = builder::intent_for(&prepared).await
+        && let Some(question) = builder::intent::question(&intent)
     {
-        if let Some((intent, _model)) = builder::intent_for(&prepared).await {
-            if let Some(question) = builder::intent::question(&intent) {
-                let args = json!({
-                    "question": question,
-                    "who": intent.who,
-                    "job": intent.job,
-                });
-                intent_interrupt = Some(json!({
-                    "id": "intent",
-                    "reason": "ask_intent",
-                    "message": question,
-                    "responseSchema": {
-                        "type": "object",
-                        "properties": {
-                            "kind": {"const": "intent"},
-                            "answer": {"type": "string"},
-                            "skip": {"type": "boolean"},
-                        },
-                        "required": ["kind"],
-                    },
-                    "metadata": {
-                        "tool": "ask_intent",
-                        "args": args,
-                        "intent": intent,
-                    },
-                }));
-            }
-        }
+        let args = json!({
+            "question": question,
+            "who": intent.who,
+            "job": intent.job,
+        });
+        intent_interrupt = Some(json!({
+            "id": "intent",
+            "reason": "ask_intent",
+            "message": question,
+            "responseSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {"const": "intent"},
+                    "answer": {"type": "string"},
+                    "skip": {"type": "boolean"},
+                },
+                "required": ["kind"],
+            },
+            "metadata": {
+                "tool": "ask_intent",
+                "args": args,
+                "intent": intent,
+            },
+        }));
     }
 
     // No model is available on this server: ask for a key or to switch to
@@ -633,14 +629,16 @@ async fn run(
     if let Some(interrupt) = interrupt {
         // The intent read with the question rides state, so the resumed run
         // can carry it back without asking the model again.
-        if let Some(intent) = interrupt.pointer("/metadata/intent").cloned() {
-            if !intent.is_null() {
-                entry.emit(vec![state_delta(vec![json!({
-                    "op": "add",
-                    "path": "/intent",
-                    "value": intent,
-                })])]);
-            }
+        if let Some(intent) = interrupt
+            .pointer("/metadata/intent")
+            .cloned()
+            .filter(|v| !v.is_null())
+        {
+            entry.emit(vec![state_delta(vec![json!({
+                "op": "add",
+                "path": "/intent",
+                "value": intent,
+            })])]);
         }
         entry.interrupt(interrupt);
         return Ok(reply(entry, &h));
@@ -686,6 +684,7 @@ async fn run(
 
 /// Open a run in the store: `RUN_STARTED` first, then the state snapshot with
 /// the selected map objects, the intent and the plan.
+#[allow(clippy::too_many_arguments)]
 fn begin_run(
     owner: i64,
     thread_id: &str,
@@ -1010,7 +1009,13 @@ impl Mapper {
 
     fn on_think(&mut self, id: u64, state: &str, text: &str, out: &mut Vec<Value>) {
         if state == "run" {
-            if !self.thinks.contains_key(&id) {
+            if let Some(open) = self.thinks.get_mut(&id) {
+                let delta = delta_text(&open.text, text);
+                if !delta.is_empty() {
+                    out.push(json!({"type": "REASONING_MESSAGE_CONTENT", "timestamp": now_ms(), "messageId": open.message, "delta": delta}));
+                }
+                open.text = text.to_owned();
+            } else {
                 let span = format!("think-{id}");
                 let message = format!("think-msg-{id}");
                 out.push(json!({"type": "REASONING_START", "timestamp": now_ms(), "messageId": span}));
@@ -1019,12 +1024,6 @@ impl Mapper {
                     out.push(json!({"type": "REASONING_MESSAGE_CONTENT", "timestamp": now_ms(), "messageId": message, "delta": text}));
                 }
                 self.thinks.insert(id, ThinkState { span, message, text: text.to_owned() });
-            } else if let Some(open) = self.thinks.get_mut(&id) {
-                let delta = delta_text(&open.text, text);
-                if !delta.is_empty() {
-                    out.push(json!({"type": "REASONING_MESSAGE_CONTENT", "timestamp": now_ms(), "messageId": open.message, "delta": delta}));
-                }
-                open.text = text.to_owned();
             }
             return;
         }
@@ -1058,6 +1057,7 @@ impl Mapper {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn on_call(
         &mut self,
         id: u64,
@@ -1241,15 +1241,15 @@ mod tests {
                 return Err(format!("{path}: expected {kind}, got {value}"));
             }
         }
-        if let Some(expected) = schema.get("const") {
-            if value != expected {
-                return Err(format!("{path}: expected {expected}, got {value}"));
-            }
+        if let Some(expected) = schema.get("const")
+            && value != expected
+        {
+            return Err(format!("{path}: expected {expected}, got {value}"));
         }
-        if let Some(choices) = schema.get("enum").and_then(Value::as_array) {
-            if !choices.contains(value) {
-                return Err(format!("{path}: {value} is not in {choices:?}"));
-            }
+        if let Some(choices) = schema.get("enum").and_then(Value::as_array)
+            && !choices.contains(value)
+        {
+            return Err(format!("{path}: {value} is not in {choices:?}"));
         }
         if let Some(obj) = value.as_object() {
             if let Some(required) = schema.get("required").and_then(Value::as_array) {
@@ -1277,11 +1277,11 @@ mod tests {
                 }
             }
         }
-        if let Some(items) = schema.get("items") {
-            if let Some(arr) = value.as_array() {
-                for (i, item) in arr.iter().enumerate() {
-                    validate(root, items, item, &format!("{path}/{i}"))?;
-                }
+        if let Some(items) = schema.get("items")
+            && let Some(arr) = value.as_array()
+        {
+            for (i, item) in arr.iter().enumerate() {
+                validate(root, items, item, &format!("{path}/{i}"))?;
             }
         }
         Ok(())
@@ -1506,7 +1506,7 @@ mod tests {
         let cookie = f.signup("ann").await;
         let request = json!({
             "threadId": "new",
-            "runId": "8a4b2c1d-3e4f-4a5b-8c6d-7e8f9a0b1c2d",
+            "runId": "short",
             "protocolVersion": "1.0",
             "messages": [{"id": "m1", "role": "user", "content": "Build a dashboard of our deals"}],
             "state": {"selection": []},
@@ -1515,6 +1515,9 @@ mod tests {
         assert_eq!(code, 200, "{started}");
         assert_eq!(started["state"], "interrupted");
         let run_id = started["runId"].as_str().unwrap().to_owned();
+        // A short client run id is replaced with an unguessable token.
+        assert_eq!(run_id.len(), 64);
+        assert!(run_id.bytes().all(|b| b.is_ascii_hexdigit()));
         let (_, page, _, _) = f
             .call(&cookie, "GET", &format!("/api/agui/runs/{run_id}/events?after=0"), None, None)
             .await;
