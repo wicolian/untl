@@ -18,7 +18,6 @@ import {
   Position,
   ReactFlow,
   getBezierPath,
-  getSmoothStepPath,
   type ConnectionLineComponentProps,
   type Edge,
   type EdgeProps,
@@ -35,6 +34,9 @@ import {
   ArrowRight,
   Boxes,
   KeyRound,
+  LayoutGrid,
+  Eye,
+  EyeOff,
   Link2,
   List,
   Maximize2,
@@ -46,6 +48,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { MapFields } from "./MapFields";
 import { api } from "./api";
 import { addLink, isLinked, matchLine, removeLink } from "./links";
 import type { ContextData, Edge as LinkEdge } from "./v2types";
@@ -196,7 +199,9 @@ const BAND_GAP = 56;
 const LANE_Y = 26;
 const ZONE_Y = -92;
 const BAND = -30;
-const LIST_ROWS = 6;
+const LIST_ROWS = 3;
+const motion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 240;
+type VisibleFields = Record<string, string[]>;
 const ADD_H = 76;
 const MIN_ZOOM = 0.2;
 
@@ -434,7 +439,7 @@ const nodeTypes = {
 };
 
 type Kind = "reads" | "links" | "used" | "writes";
-/** A field link, for the edge card and the side panel. */
+/** A field link shared by the line and link picker. */
 type Pair = {
   from: string;
   field: string;
@@ -455,7 +460,7 @@ export const linkKey = (l: MapLinkRow) => l.id ?? `ref:${l.from}:${l.field}:${l.
 function layout(
   data: BusinessMapData,
   saved: Record<string, { x: number; y: number }>,
-  opts: { showClosed: boolean; addCard: boolean },
+  opts: { showClosed: boolean; addCard: boolean; fields: VisibleFields },
 ) {
   const visibleApps = data.apps.filter((a) => opts.showClosed || a.status !== "closed");
   const appOf = new Map(visibleApps.map((a) => [a.id, a]));
@@ -508,7 +513,9 @@ function layout(
       key: f.unique,
     }));
     const sorted = [...all].sort((a, b) => rank(a) - rank(b));
-    const rows: Row[] = [{ name: "id", key: true }, ...sorted.slice(0, 4)];
+    const visible = opts.fields[t.id];
+    const shown = visible ? sorted.filter((f) => visible.includes(f.name)) : sorted.slice(0, 3);
+    const rows: Row[] = [{ name: "id", key: true }, ...shown];
     objectData.set(t.id, {
       name: t.name,
       members: [t],
@@ -522,7 +529,7 @@ function layout(
             }
           : undefined,
       rows,
-      more: Math.max(0, sorted.length - 4),
+      more: sorted.length - shown.length,
       total: all.length + 1,
     });
   }
@@ -560,30 +567,39 @@ function layout(
 
   // Columns: sources, one to three object columns, apps. Rows: one band per
   // app, so each app's tables sit beside the app card that uses them.
-  const appCol = objCols + 1;
+  const sourceCols = lists.length > 3 ? 2 : 1;
+  const appCol = objCols + sourceCols;
   const colX: number[] = [0];
   const colW: number[] = [SOURCE_W];
+  if (sourceCols > 1) { colX.push(SOURCE_W + 88); colW.push(SOURCE_W); }
   for (let i = 0; i < objCols; i++) {
-    colX.push(SOURCE_W + ZONE_GAP + i * (OBJECT_W + OBJ_GAP));
+    colX.push(colX[sourceCols - 1] + SOURCE_W + ZONE_GAP + i * (OBJECT_W + OBJ_GAP));
     colW.push(OBJECT_W);
   }
-  colX.push(colX[objCols] + OBJECT_W + ZONE_GAP);
+  colX.push(colX[appCol - 1] + OBJECT_W + ZONE_GAP);
   colW.push(APP_W);
 
   type Card = { id: string; type: string; h: number; y: number; data: Record<string, unknown>; name: string };
   const columns: Card[][] = colX.map(() => []);
 
   // Sources column: connected lists first, then connections, then the "+".
-  let sy = 0;
-  const pushSource = (c: Omit<Card, "y">) => {
-    columns[0].push({ ...c, y: sy });
-    sy += c.h + GAP;
+  const sy = Array<number>(sourceCols).fill(0);
+  const pushSource = (c: Omit<Card, "y">, col = sy.indexOf(Math.min(...sy))) => {
+    columns[col].push({ ...c, y: sy[col] });
+    sy[col] += c.h + GAP;
   };
-  for (const l of [...lists].sort((a, b) => a.name.localeCompare(b.name))) {
+  // Put referring lists before their targets so links run left to right.
+  // Keep column membership stable as the owner reveals more fields.
+  const outgoing = new Set(data.links.map((l) => l.from));
+  const orderedLists = [...lists].sort((a, b) =>
+    Number(outgoing.has(b.id)) - Number(outgoing.has(a.id)) || a.name.localeCompare(b.name));
+  const perColumn = Math.ceil(lists.length / sourceCols);
+  for (const [index, l] of orderedLists.entries()) {
     const fields = l.fields
       .map((f) => ({ name: f.name, key: f.unique }))
       .sort((a, b) => Number(b.key) - Number(a.key));
-    const shown = fields.slice(0, LIST_ROWS);
+    const visible = opts.fields[l.id];
+    const shown = visible ? fields.filter((f) => visible.includes(f.name)) : fields.slice(0, LIST_ROWS);
     const d: SourceData = {
       name: l.name,
       sub: `${PROVIDERS[l.provider ?? ""] ?? "List"}, ${plural(l.records ?? 0, "record")}`,
@@ -592,7 +608,7 @@ function layout(
       rows: shown,
       more: Math.max(0, fields.length - shown.length),
     };
-    pushSource({ id: l.id, type: "source", h: sourceHeight(d), data: d, name: l.name });
+    pushSource({ id: l.id, type: "source", h: sourceHeight(d), data: d, name: l.name }, Math.floor(index / perColumn));
   }
   for (const s of sources)
     pushSource({
@@ -648,7 +664,7 @@ function layout(
     const bandH = Math.max(appH, ...colH.map((h) => h - GAP), 0);
     if (bandH <= 0) continue;
     for (const p of placed)
-      columns[1 + p.col].push({
+      columns[sourceCols + p.col].push({
         id: "obj:" + p.t.id,
         type: "object",
         h: p.h,
@@ -711,7 +727,7 @@ function layout(
           source: "obj:" + t.id,
           target: "obj:" + f.target,
           label: "by " + f.name,
-          sh: "f:" + f.name,
+          sh: objectData.get(t.id)!.rows.some((r) => r.name === f.name) ? "f:" + f.name : "out",
           th: "t:id",
           link: `ref:${t.id}:${f.name}:${f.target}`,
           pair: {
@@ -738,9 +754,10 @@ function layout(
       const from = listOf.get(l.from)!;
       const to = listOf.get(l.to)!;
       const rowsOf = (id: string) =>
-        ((columns[0].find((c) => c.id === id)?.data as SourceData | undefined)?.rows ?? []).map((r) => r.name);
+        ((columns.slice(0, sourceCols).flat().find((c) => c.id === id)?.data as SourceData | undefined)?.rows ?? []).map((r) => r.name);
       const sh = rowsOf(l.from).includes(l.field) ? "f:" + l.field : "out";
-      const th = l.toField && rowsOf(l.to).includes(l.toField) ? "r:" + l.toField : "back";
+      const fromLeft = columns[0].some((c) => c.id === l.from) && !columns[0].some((c) => c.id === l.to);
+      const th = l.toField && rowsOf(l.to).includes(l.toField) ? (fromLeft ? "t:" : "r:") + l.toField : "back";
       add({
         kind: "links",
         source: l.from,
@@ -785,6 +802,7 @@ function layout(
         type: n.type,
         position: { x: colX[i], y: n.y },
         data: n.data,
+        ariaLabel: n.name,
         ...(n.type === "add" ? { draggable: false, ariaLabel: "Add a source" } : {}),
       });
     }
@@ -792,7 +810,7 @@ function layout(
   const zones: [number, ZoneData][] = [
     [0, { step: "1", title: "Sources", sub: "Shared by every app" }],
     [
-      1,
+      sourceCols,
       {
         step: "2",
         title: "Business objects",
@@ -807,8 +825,8 @@ function layout(
     nodes.push({
       id: "lane:" + i,
       type: "lane",
-      position: { x: colX[1], y: l.y },
-      style: { width: colX[appCol] + APP_W - colX[1] },
+      position: { x: colX[sourceCols], y: l.y },
+      style: { width: colX[appCol] + APP_W - colX[sourceCols] },
       data: l.data,
       draggable: false,
       selectable: false,
@@ -865,7 +883,7 @@ function layout(
     if (m) {
       const rows = (n.data as { rows?: Row[] }).rows ?? [];
       const i = rows.findIndex((r) => r.name === m[2]);
-      const top = n.type === "source" ? 1 + SOURCE_H : 1 + HEAD;
+      const top = n.type === "source" ? 11 + SOURCE_H : 1 + HEAD;
       if (i >= 0) return b.y + top + i * ROW + ROW / 2;
     }
     if (handle.startsWith("w:")) {
@@ -992,7 +1010,7 @@ type RouteData = {
 type MapEdge = Edge<RouteData, "route">;
 
 /** An orthogonal line with round corners through the planned lanes. */
-function routePath(pts: [number, number][], r = 8) {
+function routePath(pts: [number, number][], r = 24) {
   const p = pts.filter(
     (q, i) => i === 0 || Math.abs(q[0] - pts[i - 1][0]) + Math.abs(q[1] - pts[i - 1][1]) > 0.5,
   );
@@ -1044,14 +1062,14 @@ function RouteEdge({
   let d: string;
   let mid: [number, number];
   if (data?.free) {
-    const [path, lx, ly] = getSmoothStepPath({
+    const [path, lx, ly] = getBezierPath({
       sourceX,
       sourceY,
       sourcePosition,
       targetX,
       targetY,
       targetPosition,
-      borderRadius: 8,
+      curvature: 0.4,
     });
     d = path;
     mid = [lx, ly];
@@ -1144,7 +1162,7 @@ type PreviewReq = { fromId: string; fromField: string; toId: string; toField: st
 
 /** The live match count from the server, the same count the edges API links. */
 function useLinkPreview(req: PreviewReq | null) {
-  const key = req ? `${req.fromId}|${req.fromField}|${req.toId}|${req.toField}` : "";
+  const key = req ? JSON.stringify(req) : "";
   const [state, setState] = useState<{ key: string; line?: string; error?: string } | null>(null);
   const cache = useRef(new Map<string, string>());
   useEffect(() => {
@@ -1185,6 +1203,7 @@ type Pending = {
   req: PreviewReq;
   from: string;
   to: string;
+  label: string;
   fromNode: string;
   toNode: string;
   at: { x: number; y: number };
@@ -1196,7 +1215,9 @@ const bare = (id: string) => id.replace(/^list\//, "");
 
 export default function MapGraph({
   data,
-  onPick,
+  onInspect,
+  onLink,
+  onCreated,
   onOpenApp,
   onOpenDraft,
   onAdd,
@@ -1207,7 +1228,9 @@ export default function MapGraph({
   dark,
 }: {
   data: BusinessMapData;
-  onPick: (id: string) => void;
+  onInspect: (id: string, records: boolean) => void;
+  onLink: (id: string) => void;
+  onCreated: (id: string) => void;
   onOpenApp: (appId: string) => void;
   /** A draft has no launched app yet: open its project in Studio. */
   onOpenDraft?: (projectId: string) => void;
@@ -1230,8 +1253,8 @@ export default function MapGraph({
   useEffect(() => {
     let alive = true;
     api<{ role?: string }>("/api/members")
-      .then((r) => alive && setRole(r.role ?? "owner"))
-      .catch(() => alive && setRole("owner"));
+      .then((r) => alive && setRole(r.role ?? "viewer"))
+      .catch(() => alive && setRole("viewer"));
     return () => {
       alive = false;
     };
@@ -1256,6 +1279,10 @@ export default function MapGraph({
       return false;
     }
   });
+  const [ready, setReady] = useState(false);
+  const [visibleFields, setVisibleFields] = useState<VisibleFields>({});
+  const [copying, setCopying] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
   const [selected, setSelected] = useState("");
   const [notice, setNotice] = useState("");
   const [hovered, setHovered] = useState("");
@@ -1273,7 +1300,7 @@ export default function MapGraph({
   const [change, setChange] = useState({ field: "", label: "" });
   const cardOpener = useRef<HTMLElement | null>(null);
   const [made, setMade] = useState("");
-  const [arrived, setArrived] = useState("");
+
   const [vp, setVp] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [form, setForm] = useState({ fromId: "", fromField: "", toId: "", label: "" });
 
@@ -1311,8 +1338,8 @@ export default function MapGraph({
 
   const addCard = editable && !!onAdd && listObjects.length < 2;
   const base = useMemo(
-    () => layout(data, saved, { showClosed, addCard }),
-    [data, saved, showClosed, addCard],
+    () => layout(data, saved, { showClosed, addCard, fields: visibleFields }),
+    [data, saved, showClosed, addCard, visibleFields],
   );
   const edgeByLink = useMemo(() => {
     const m = new Map<string, MapEdge>();
@@ -1348,10 +1375,10 @@ export default function MapGraph({
         // With a link waiting for a yes, only its two sources stay bright.
         const dim = pending
           ? !isZone && n.id !== pending.fromNode && n.id !== pending.toNode
-          : !drag && !card && hovered && !near.has(n.id) && !isZone;
+          : !drag && !card && !selected && hovered && !near.has(n.id) && !isZone;
         let cls = dim ? "dim" : "";
         if (selected === n.id) cls += " mg-selected";
-        if (arrived === n.id) cls += " mg-arrived";
+
         if (r === "invalid") cls += " mg-not-target";
         if (r === "valid" && dropTarget === n.id) cls += " mg-drop";
         let dataWith = n.data;
@@ -1361,11 +1388,11 @@ export default function MapGraph({
         return {
           ...n,
           data: dataWith,
-          draggable: !isZone && n.type !== "add" && editable,
+          draggable: !isZone && n.type !== "add" && editable && busy !== "layout",
           className: cls.trim(),
         };
       }),
-    [base, hovered, near, selected, dropTarget, drag, editable, roleOf, arrived, onAdd, pending, card],
+    [base, hovered, near, selected, dropTarget, drag, editable, roleOf, onAdd, pending, card, busy],
   );
   const [flowNodes, setFlowNodes] = useState<Node[]>(displayNodes);
   const movingRef = useRef(false);
@@ -1391,7 +1418,7 @@ export default function MapGraph({
 
   /** Open the map showing every card: fit width and height, down to minZoom. */
   const fitTop = useCallback(
-    (inst: ReactFlowInstance | null, duration = 0) => {
+    (inst: ReactFlowInstance | null, duration = 0, overview = false) => {
       const el = canvasRef.current;
       if (!inst || !el) return;
       const W = el.clientWidth;
@@ -1399,13 +1426,13 @@ export default function MapGraph({
       const { minX, maxX, minY, maxY } = base.bounds;
       const w = Math.max(1, maxX - minX);
       const h = Math.max(1, maxY - minY);
-      const pad = 20;
+      const pad = 24;
       const zoom = Math.max(
-        MIN_ZOOM,
+        overview ? MIN_ZOOM : 0.84,
         Math.min(1, (W - pad * 2) / w, (H - pad * 2) / h),
       );
-      const x = (W - w * zoom) / 2 - minX * zoom;
-      const y = (H - h * zoom) / 2 - minY * zoom;
+      const x = Math.max(pad, (W - w * zoom) / 2) - minX * zoom;
+      const y = Math.max(pad, (H - h * zoom) / 2) - minY * zoom;
       void inst.setViewport({ x, y, zoom }, duration ? { duration } : undefined);
       setVp({ x, y, zoom });
     },
@@ -1416,33 +1443,37 @@ export default function MapGraph({
     const k = `${showClosed}`;
     if (!rf.current || fittedFor.current === k) return;
     fittedFor.current = k;
-    fitTop(rf.current, 300);
+    fitTop(rf.current, motion());
   }, [showClosed, fitTop]);
 
-  // A source just added: select it, bring it into view and mark it.
+  function dismiss() {
+    setSelected("");
+    setRenameDraft(null);
+    setCopying(false);
+    setLinksOpen(false);
+    setPending(null);
+    closeCard();
+  }
+  function inspect(id: string) {
+    dismiss();
+    setNotice("");
+    setSelected(id);
+  }
+
+  // Bookmarks, list selections and newly saved sources all land here.
   useEffect(() => {
-    if (!focus) return;
-    const n = base.nodes.find((x) => x.id === focus);
-    if (!n || !rf.current) return;
-    setSelected(focus);
-    setArrived(focus);
-    const zoom = Math.max(vp.zoom, 0.9);
-    void rf.current.setCenter(n.position.x + SOURCE_W / 2, n.position.y + 80, { zoom, duration: 400 });
-    const t = window.setTimeout(() => {
-      const el = wrapRef.current?.querySelector(
-        `.react-flow__node[data-id="${CSS.escape(focus)}"]`,
-      ) as HTMLElement | null;
-      el?.focus({ preventScroll: true });
-    }, 420);
-    const t2 = window.setTimeout(() => setArrived(""), 3200);
+    if (!focus || !ready || !rf.current) return;
+    const id = focus.startsWith("list/") ? focus : "obj:" + focus;
+    const n = base.nodes.find((x) => x.id === id);
+    if (!n) {
+      if (objectsById.has(focus)) setShowClosed(true);
+      return;
+    }
+    inspect(id);
+    const offset = (canvasRef.current?.clientWidth ?? 0) > 640 ? 160 : 0;
+    void rf.current.setCenter(n.position.x + SOURCE_W / 2 + offset, n.position.y + 90, { zoom: 1, duration: motion() });
     onFocused?.();
-    return () => {
-      window.clearTimeout(t);
-      window.clearTimeout(t2);
-    };
-    // vp is read once, at the moment the node arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus, base.nodes, onFocused]);
+  }, [ready, focus, base.nodes, objectsById, onFocused]);
 
   // While a link is being drawn, follow the pointer to the card under it.
   useEffect(() => {
@@ -1490,35 +1521,36 @@ export default function MapGraph({
 
   function openNode(id: string) {
     if (id === "add:source") onAdd?.();
-    else if (id.startsWith("obj:")) {
-      const o = objectsById.get(id.slice(4));
-      if (o) onPick(o.id);
-    } else if (id.startsWith("list/")) onPick(id);
-    else if (id.startsWith("app:")) {
-      const app = data.apps.find((a) => a.id === id.slice(4));
-      if (app?.appId) onOpenApp(app.appId);
-      else if (app?.status === "draft") onOpenDraft?.(app.id);
-    }
+    else inspect(id);
   }
 
   function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
     if (e.key === "Escape") {
-      if (pending) {
-        e.preventDefault();
-        setPending(null);
-        return;
+      if (dragRef.current) {
+        dragRef.current = null;
+        setDrag(null);
+        setDropTarget("");
       }
-      if (card) {
+      if (card || selected || pending || linksOpen) {
         e.preventDefault();
-        closeCard();
-        return;
+        const target = selected && wrapRef.current?.querySelector<HTMLElement>(
+          `.react-flow__node[data-id="${CSS.escape(selected)}"]`);
+        dismiss();
+        if (target) target.focus({ preventScroll: true });
+        else canvasRef.current?.focus({ preventScroll: true });
       }
+      return;
+    }
+    if (e.key === "Delete" && editable && cardPair?.id && cardMode === "view" && !busy) {
+      e.preventDefault();
+      setCardMode("remove");
+      return;
     }
     const active = document.activeElement as HTMLElement | null;
     const nodeEl = active?.closest?.(".react-flow__node") as HTMLElement | null;
     const id = nodeEl?.dataset.id ?? "";
     if (!id || active !== nodeEl) return;
-    if (e.key === "Enter") {
+    if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       openNode(id);
       return;
@@ -1551,28 +1583,28 @@ export default function MapGraph({
       const el = wrapRef.current?.querySelector(
         `.react-flow__node[data-id="${CSS.escape(best.id)}"]`,
       ) as HTMLElement | null;
-      el?.focus();
-      setSelected(best.id);
+      el?.focus({ preventScroll: true });
+      const target = nodesNow.find((n) => n.id === best.id);
+      const bounds = canvasRef.current?.getBoundingClientRect();
+      const rect = el?.getBoundingClientRect();
+      if (target && bounds && rect && (rect.left < bounds.left || rect.right > bounds.right || rect.top < bounds.top || rect.bottom > bounds.bottom)) {
+        const p = center(target);
+        void rf.current?.setCenter(p.x, p.y, {zoom: vp.zoom});
+      }
+      dismiss();
     }
   }
-
-  /** A point on the screen as a point inside the canvas box. */
-  const local = (x: number, y: number) => {
-    const r = canvasRef.current?.getBoundingClientRect();
-    return r ? { x: x - r.left, y: y - r.top } : { x, y };
-  };
 
   function startConnect(_: MouseEvent | TouchEvent, params: OnConnectStartParams) {
     if (!editable || !params.nodeId || !params.handleId?.startsWith("f:")) return;
     const o = objectsById.get(params.nodeId);
     if (!o || o.kind !== "list") return;
+    dismiss();
     const d = { nodeId: params.nodeId, handleId: params.handleId };
     dragRef.current = d;
     dropRef.current = "";
     setDropTarget("");
     setPointer(null);
-    setPending(null);
-    closeCard();
     setDrag(d);
   }
 
@@ -1587,7 +1619,7 @@ export default function MapGraph({
     const pt = "changedTouches" in event ? event.changedTouches[0] : event;
     const x = pt && "clientX" in pt ? pt.clientX : 0;
     const y = pt && "clientY" in pt ? pt.clientY : 0;
-    const targetId = state.toNode?.id ?? nodeAt(x, y);
+    const targetId = nodeAt(x, y) || state.toNode?.id;
     if (!targetId || targetId === d.nodeId) return;
     const to = objectsById.get(targetId);
     if (!to || to.kind !== "list") {
@@ -1604,16 +1636,10 @@ export default function MapGraph({
       req,
       from: objectsById.get(d.nodeId)!.name,
       to: to.name,
+      label: "belongs to",
       fromNode: d.nodeId,
       toNode: targetId,
-      at: (() => {
-        // Open beside the card it was dropped on, so both cards stay in view.
-        const el = wrapRef.current?.querySelector(
-          `.react-flow__node[data-id="${CSS.escape(targetId)}"]`,
-        ) as HTMLElement | null;
-        const r = el?.getBoundingClientRect();
-        return r ? local(r.right + 4, r.top - 14) : local(x, y);
-      })(),
+      at: rf.current!.screenToFlowPosition({ x, y }),
     });
   };
 
@@ -1625,10 +1651,10 @@ export default function MapGraph({
     }
     setBusy("link");
     try {
-      const out = await addLink({ ...pending.req, label: "belongs to" });
+      const out = await addLink({ ...pending.req, label: pending.label.trim() || "belongs to" });
       setPending(null);
       setMade(out.id);
-      onChanged?.(`Linked. ${linkSentence(pending.from, pending.to)}.`);
+      onChanged?.(`Linked. ${linkSentence(pending.from, pending.to, pending.label)}.`);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Could not add the link.");
     } finally {
@@ -1642,6 +1668,34 @@ export default function MapGraph({
     return () => window.clearTimeout(t);
   }, [made]);
 
+  const [resetting, setResetting] = useState(false);
+  // Layout writes replace all positions. Serialize them so a late drag
+  // cannot put the old positions back after Auto-layout.
+  const layoutQueue = useRef(Promise.resolve());
+  function savePositions(positions: typeof saved) {
+    const request = layoutQueue.current.then(() => api("/api/map/layout", { positions }));
+    layoutQueue.current = request.then(() => {}, () => {});
+    return request;
+  }
+  useEffect(() => {
+    if (resetting && !Object.keys(saved).length) {
+      fitTop(rf.current, motion(), true);
+      setResetting(false);
+    }
+  }, [resetting, saved, fitTop]);
+  async function arrange() {
+    dismiss();
+    setBusy("layout");
+    try {
+      await savePositions({});
+      setSaved({});
+      setResetting(true);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Could not save the layout.");
+    } finally {
+      setBusy("");
+    }
+  }
   const onNodeDragStop = (_: unknown, node: Node) => {
     movingRef.current = false;
     if (!editable || node.type === "zone") return;
@@ -1649,13 +1703,14 @@ export default function MapGraph({
     const next: Record<string, { x: number; y: number }> = { ...saved };
     for (const n of current) {
       if (n.type === "zone" || n.type === "add" || n.type === "lane") continue;
+      if (n.id !== node.id && !n.selected) continue;
       const def = base.defaults[n.id];
       if (def && Math.abs(n.position.x - def.x) < 0.5 && Math.abs(n.position.y - def.y) < 0.5)
         delete next[n.id];
       else next[n.id] = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
     }
     setSaved(next);
-    api("/api/map/layout", { positions: next }).catch((e: Error) =>
+    savePositions(next).catch((e: Error) =>
       setNotice(e.message || "Could not save the layout."),
     );
   };
@@ -1672,6 +1727,7 @@ export default function MapGraph({
     setNotice("");
     try {
       const out = await addLink({ ...formReq, label });
+      setLinksOpen(false);
       setForm({ fromId: "", fromField: "", toId: "", label: "" });
       setMade(out.id);
       onChanged?.(`Linked. ${linkSentence(formFrom.name, formTo.name, label)}.`);
@@ -1687,7 +1743,7 @@ export default function MapGraph({
   function closeCard(restore = false) {
     setCard(null);
     setCardMode("view");
-    if (restore) cardOpener.current?.focus();
+    if (restore) (cardOpener.current ?? canvasRef.current)?.focus({ preventScroll: true });
   }
   /** Open the card on a line, at its middle, and bring it into view. */
   function openCardFor(edgeId: string) {
@@ -1699,7 +1755,8 @@ export default function MapGraph({
       const p = path.getPointAtLength(path.getTotalLength() / 2);
       at = { x: p.x, y: p.y };
     }
-    cardOpener.current = document.activeElement as HTMLElement | null;
+    dismiss();
+    cardOpener.current = wrapRef.current?.querySelector(".mg-tools button") ?? null;
     setCard({ edge: edgeId, at });
     setCardMode("view");
     if (rf.current && path) {
@@ -1707,7 +1764,7 @@ export default function MapGraph({
       const sx = at.x * vp.zoom + vp.x;
       const sy = at.y * vp.zoom + vp.y;
       if (sx < 40 || sy < 40 || sx > el.clientWidth - 340 || sy > el.clientHeight - 220)
-        void rf.current.setCenter(at.x + 120, at.y + 60, { zoom: vp.zoom, duration: 300 });
+        void rf.current.setCenter(at.x + 120, at.y + 60, { zoom: vp.zoom, duration: motion() });
     }
   }
   const cardEdge = card ? base.edges.find((e) => e.id === card.edge) : undefined;
@@ -1749,12 +1806,22 @@ export default function MapGraph({
         try {
           out = await addLink({ ...req, label });
         } catch (err) {
-          await addLink({ ...req, label: link.label || "belongs to" }).catch(() => null);
+          await addLink({ ...req, label: link.label || "belongs to" }).then(
+            () => onChanged?.("The original link was restored."),
+            () => { onChanged?.("The link could not be restored."); throw new Error("The original link could not be restored. Reconnect the fields."); },
+          );
+          closeCard();
           throw err;
         }
       } else {
-        out = isLinked(edgeList, req) ? null : await addLink({ ...req, label });
-        await removeLink(link.id!);
+        if (isLinked(edgeList, req)) throw new Error("These fields are already linked.");
+        out = await addLink({ ...req, label });
+        try {
+          await removeLink(link.id!);
+        } catch (err) {
+          await removeLink(out.id).catch(() => onChanged?.("Check both links before trying again."));
+          throw err;
+        }
       }
       if (out) setMade(out.id);
       closeCard();
@@ -1785,7 +1852,8 @@ export default function MapGraph({
       animated: kind === "writes",
       // A label only for the line under the pointer or a link just made, so
       // labels never pile up.
-      label: (e.id === hoverEdge || isMade) && !isCard ? e.data!.label : undefined,
+      label: (e.id === hoverEdge || isMade) && !isCard ? (e.data!.pair?.label || e.data!.label) : undefined,
+      ariaLabel: e.data!.pair ? pairName(e.data!.pair.from, e.data!.pair.to) : e.data!.label,
       labelBgPadding: [6, 3] as [number, number],
       labelBgBorderRadius: 6,
       markerEnd:
@@ -1811,7 +1879,7 @@ export default function MapGraph({
       : o.kind === "list"
         ? `Source, ${PROVIDERS[o.provider ?? ""] ?? "connected list"}`
         : `Table in ${labels.get(o.app ?? "") ?? "an app"}`;
-  // The side list shows only links whose line is on the map now.
+  // The link picker shows only links whose line is on the map now.
   const shownLinks = data.links.filter((l) => edgeByLink.has(linkKey(l)));
   const hiddenLinks = data.links.length - shownLinks.length;
 
@@ -1821,28 +1889,34 @@ export default function MapGraph({
     const el = canvasRef.current;
     const W = el?.clientWidth ?? 800;
     const H = el?.clientHeight ?? 600;
+    const top = Math.max(12, Math.min(p.y + 14, H - h - 12));
     return {
       left: Math.max(12, Math.min(p.x + 14, W - w - 12)),
-      top: Math.max(12, Math.min(p.y + 14, H - h - 12)),
+      top,
+      maxHeight: H - top - 12,
     };
+  };
+  const node = base.nodes.find((n) => n.id === selected);
+  const connection = data.sources.find((s) => "src:" + s.kind === selected);
+  const dataset = selObj?.kind === "list" ? dsById.get(bare(selObj.id)) : undefined;
+  const shownFields = ((node?.data.rows as Row[] | undefined) ?? [])
+    .slice(selObj?.kind === "list" ? 0 : 1).map((f) => f.name);
+  const point = toScreen(node?.position ?? {x: 0, y: 0});
+  const leftSide = point.x + SOURCE_W * vp.zoom + 356 > (canvasRef.current?.clientWidth ?? 0) && point.x > 356;
+  const anchor = {
+    ...place({ x: point.x + (leftSide ? -368 : SOURCE_W * vp.zoom), y: point.y - 16 }, 340, 430),
+    transformOrigin: leftSide ? "right top" : "left top",
   };
   const fromList = cardPair?.id ? listLinks.find((l) => l.id === cardPair.id) : undefined;
   const fromDs = fromList ? dsById.get(bare(fromList.from)) : undefined;
   const toDs = fromList ? dsById.get(bare(fromList.to)) : undefined;
 
   return (
-    <div
-      className="mg-editor"
-      ref={wrapRef}
-      onKeyDown={onKeyDown}
-      onFocusCapture={(e) => {
-        const el = (e.target as HTMLElement).closest?.(".react-flow__node") as HTMLElement | null;
-        if (el?.dataset.id && !el.dataset.id.startsWith("add:")) setSelected(el.dataset.id);
-      }}
-    >
+    <div className="mg-editor" ref={wrapRef} onKeyDown={onKeyDown}>
       <div
         className={"mg" + (editable ? " is-editing" : "") + (drag ? " is-linking" : "")}
         ref={canvasRef}
+        tabIndex={-1}
       >
         <ReactFlow
           nodes={flowNodes}
@@ -1854,11 +1928,16 @@ export default function MapGraph({
             rf.current = inst as unknown as ReactFlowInstance;
             fittedFor.current = `${showClosed}`;
             fitTop(rf.current);
+            setReady(true);
           }}
           onMove={(_, v) => setVp(v)}
           forceColorMode={dark ? "dark" : "light"}
           minZoom={MIN_ZOOM}
           maxZoom={1.6}
+          snapToGrid
+          snapGrid={[16, 16]}
+          disableKeyboardA11y
+          deleteKeyCode={null}
           panOnScroll
           nodesDraggable={editable}
           nodesConnectable={editable}
@@ -1880,19 +1959,17 @@ export default function MapGraph({
           onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)}
           onEdgeMouseLeave={() => setHoverEdge("")}
           onNodeDragStart={() => {
+            dismiss();
             movingRef.current = true;
           }}
           onNodeDragStop={onNodeDragStop}
           onConnectStart={startConnect}
           onConnectEnd={endConnect}
-          onPaneClick={() => {
-            setPending(null);
-            closeCard();
-            setSelected("");
-          }}
+          onPaneClick={dismiss}
           onEdgeClick={(ev, e) => {
             const pair = (e.data as RouteData | undefined)?.pair;
             if (!pair || !rf.current) return;
+            dismiss();
             cardOpener.current = null;
             setCard({ edge: e.id, at: rf.current.screenToFlowPosition({ x: ev.clientX, y: ev.clientY }) });
             setCardMode("view");
@@ -1900,15 +1977,7 @@ export default function MapGraph({
           }}
           onNodeClick={(_, n) => {
             if (n.type === "zone" || n.type === "lane") return;
-            if (n.type === "add") return onAdd?.();
-            setSelected(n.id);
-            setRenameDraft(null);
-            setNotice("");
-            closeCard();
-            if (!editable) openNode(n.id);
-          }}
-          onNodeDoubleClick={(_, n) => {
-            if (n.type !== "zone" && n.type !== "lane") openNode(n.id);
+            openNode(n.id);
           }}
         >
           <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
@@ -1918,12 +1987,18 @@ export default function MapGraph({
               className="react-flow__controls-button"
               aria-label="Fit view"
               title="Fit view"
-              onClick={() => fitTop(rf.current, 300)}
+              onClick={() => { dismiss(); fitTop(rf.current, motion(), true); }}
             >
               <Maximize2 size={12} aria-hidden="true" />
             </button>
           </Controls>
-          <Panel position="top-right" className="mg-tools">
+          <Panel position="bottom-right" className="mg-tools">
+            <button type="button" className="mg-btn" aria-expanded={linksOpen} onClick={() => { dismiss(); setLinksOpen(!linksOpen); }}>
+              <Link2 size={14} /> Links ({shownLinks.length})
+            </button>
+            {editable && <button type="button" className="mg-btn" title="Reset saved positions for this workspace" disabled={!!busy} onClick={arrange}>
+              <LayoutGrid size={14} /> Auto-layout
+            </button>}
             {base.closed > 0 && (
               <button
                 type="button"
@@ -1932,7 +2007,7 @@ export default function MapGraph({
                 onClick={() => {
                   const next = !showClosed;
                   setShowClosed(next);
-                  closeCard();
+                  dismiss();
                   try {
                     localStorage.setItem("untl-map-closed", next ? "show" : "hide");
                   } catch {
@@ -1943,14 +2018,8 @@ export default function MapGraph({
                 {showClosed ? "Hide closed apps" : `Show ${plural(base.closed, "closed app")}`}
               </button>
             )}
-            {editable && onAdd && (
-              <button type="button" className="mg-btn primary" onClick={onAdd}>
-                <Plus size={14} aria-hidden="true" />
-                Add a source
-              </button>
-            )}
           </Panel>
-          {editable && !drag && !pending && listLinks.length === 0 && listObjects.length >= 2 && (
+          {editable && !drag && !pending && !selected && listLinks.length === 0 && listObjects.length >= 2 && (
             <Panel position="bottom-center" className="mg-hint" role="note">
               <svg width="58" height="22" viewBox="0 0 58 22" aria-hidden="true">
                 <rect x="1" y="4" width="16" height="14" rx="3" className="mg-hint-card" />
@@ -1962,7 +2031,7 @@ export default function MapGraph({
               Drag from a field to another field to link them.
             </Panel>
           )}
-          {editable && !drag && listObjects.length < 2 && !!onAdd && (
+          {editable && !drag && !selected && listObjects.length < 2 && !!onAdd && (
             <Panel position="bottom-center" className="mg-hint" role="note">
               {listObjects.length === 0
                 ? "No sources yet. Add one, such as a CSV of customers, to see its fields here."
@@ -1989,7 +2058,7 @@ export default function MapGraph({
             className="mg-pop"
             role="dialog"
             aria-label="Confirm the link"
-            style={place(pending.at, 320, 190)}
+            style={place(toScreen(pending.at), 320, 350)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.stopPropagation();
@@ -1997,25 +2066,28 @@ export default function MapGraph({
               }
             }}
           >
-            <p className="mg-pop-title">{linkSentence(pending.from, pending.to)}</p>
-            <p className="mg-pop-pair">
-              <code>
-                {pending.from}.{pending.req.fromField}
-              </code>
-              <span>
-                <ArrowRight size={12} aria-label="points to" />
-                <code>
-                  {pending.to}.{pending.req.toField}
-                </code>
-              </span>
-            </p>
+            <p className="mg-pop-title">{linkSentence(pending.from, pending.to, pending.label)}</p>
+            <label className="mg-field">
+              <span>{pending.from} field pointing to {pending.to}.{pending.req.toField}</span>
+              <select value={pending.req.fromField} disabled={!!busy}
+                onChange={(e) => setPending({ ...pending, req: { ...pending.req, fromField: e.target.value } })}>
+                {objectsById.get(pending.fromNode)?.fields.map((f) =>
+                  <option key={f.name} value={f.name}>{f.name} ({f.unique ? "one to one" : "many to one"})</option>
+                )}
+              </select>
+            </label>
+            <label className="mg-field">
+              <span>Relationship</span>
+              <select autoFocus disabled={!!busy} value={pending.label} onChange={(e) => setPending({...pending, label: e.target.value})}>
+                {["belongs to", "references", "is managed by", "is assigned to"].map((l) => <option key={l}>{l}</option>)}
+              </select>
+            </label>
             <p className="mg-quiet" aria-live="polite">
               {isLinked(edgeList, pending.req)
                 ? "These two fields are linked already."
-                : pendingPreview
-                  ? pendingPreview.error ??
-                    `${pendingPreview.line}. Records without a match stay unlinked.`
-                  : "Checking matches…"}
+                : pendingPreview?.error ?? (pendingPreview?.line
+                  ? `${pendingPreview.line}. Records without a match stay unlinked.`
+                  : "Checking matches…")}
             </p>
             <div className="mg-pop-btns">
               <button type="button" className="mg-btn" onClick={() => setPending(null)} disabled={busy === "link"}>
@@ -2025,9 +2097,8 @@ export default function MapGraph({
                 <button
                   type="button"
                   className="mg-btn primary"
-                  autoFocus
                   onClick={() => void confirmPending()}
-                  disabled={busy === "link"}
+                  disabled={busy === "link" || !!pendingPreview?.error || !pendingPreview?.line}
                 >
                   {busy === "link" ? "Linking…" : "Link"}
                 </button>
@@ -2041,7 +2112,7 @@ export default function MapGraph({
             className="mg-pop mg-edgecard"
             role="dialog"
             aria-label={pairName(cardPair.from, cardPair.to)}
-            style={place(toScreen(card.at), 320, cardMode === "change" ? 280 : 200)}
+            style={place(toScreen(card.at), 320, cardMode === "change" ? 356 : 260)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.stopPropagation();
@@ -2052,6 +2123,7 @@ export default function MapGraph({
             <button
               type="button"
               className="mg-icon mg-pop-close"
+              autoFocus={cardMode === "view"}
               aria-label="Close"
               onClick={() => closeCard(true)}
             >
@@ -2081,7 +2153,6 @@ export default function MapGraph({
                     <button
                       type="button"
                       className="mg-btn"
-                      autoFocus
                       onClick={() => {
                         setChange({ field: fromList?.field ?? "", label: cardPair.label ?? "" });
                         setCardMode("change");
@@ -2131,7 +2202,7 @@ export default function MapGraph({
                       </span>
                       <input
                         value={change.label}
-                        maxLength={60}
+                        maxLength={256}
                         placeholder="belongs to"
                         onChange={(e) => setChange((c) => ({ ...c, label: e.target.value }))}
                       />
@@ -2154,117 +2225,105 @@ export default function MapGraph({
             )}
           </div>
         )}
-      </div>
-
-      <aside className="mg-side" aria-label="Map details">
         {notice && (
-          <p className="mg-notice" role="status">
+          <div className="mg-notice" role="status">
             {notice}
-          </p>
-        )}
-        {role !== null && !editable && (
-          <p className="mg-quiet mg-role-note">
-            You can view the map. Ask a workspace owner to change it.
-          </p>
+            <button className="mg-icon" aria-label="Dismiss message" onClick={() => setNotice("")}><X size={14} /></button>
+          </div>
         )}
 
-        {selObj ? (
-          <section className="mg-panel-sec" aria-labelledby="mg-selected-title">
-            <h3 id="mg-selected-title">Selected</h3>
-            <strong className="mg-sel-name">{selObj.name}</strong>
-            <span className="mg-sel-kind">{kindWord(selObj)}</span>
-            <span className="mg-quiet">
-              {plural(selObj.fields.length, "field")}
-              {typeof selObj.records === "number" ? `, ${plural(selObj.records, "record")}` : ""}
-            </span>
-            {selObj.kind === "list" && editable && (
-              <p className="mg-quiet">
-                To link it, drag the dot at the end of a field onto the key of another source.
-              </p>
-            )}
-            <button type="button" className="mg-btn" onClick={() => openNode(selected)}>
-              Open {selObj.name}
-              <ArrowRight size={13} aria-hidden="true" />
-            </button>
-            {editable && (
-              <div className="mg-rename">
-                {selObj.kind === "list" ? (
-                  renameDraft === null ? (
-                    <button
-                      type="button"
-                      className="mg-btn"
-                      onClick={() => setRenameDraft(selObj.name)}
-                    >
-                      <Pencil size={13} aria-hidden="true" />
-                      Rename
-                    </button>
-                  ) : (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (renameDraft.trim()) void saveRename(selObj.id, renameDraft);
-                      }}
-                    >
-                      <label className="mg-field" htmlFor="mg-rename-input">
-                        <span>Name</span>
-                        <input
-                          id="mg-rename-input"
-                          value={renameDraft}
-                          maxLength={80}
-                          autoFocus
-                          onChange={(e) => setRenameDraft(e.target.value)}
-                        />
-                      </label>
-                      <div className="mg-row-btns">
-                        <button
-                          type="button"
-                          className="mg-btn"
-                          onClick={() => setRenameDraft(null)}
-                          disabled={!!busy}
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          className="mg-btn primary"
-                          disabled={!renameDraft.trim() || !!busy}
-                        >
-                          {busy === "rename" ? "Saving…" : "Save name"}
-                        </button>
-                      </div>
-                    </form>
-                  )
+        {node && (
+          <section key={selected} role="dialog" className="mg-pop mg-inspector" style={anchor}
+            aria-label={selObj?.name ?? selApp?.title ?? connection?.name}>
+            <button type="button" className="mg-icon mg-pop-close" autoFocus aria-label="Close card" onClick={dismiss}><X size={16} /></button>
+            {selObj ? copying && dataset ? (
+              <MapFields source={dataset} onCancel={() => setCopying(false)}
+                onCreated={(id) => {
+                  dismiss();
+                  onCreated(id);
+                  onChanged?.("New list saved. The original is unchanged.");
+                }} />
+            ) : (
+              <>
+                <span className="mg-eyebrow">{kindWord(selObj)}</span>
+                {renameDraft === null ? (
+                  <div className="mg-inline">
+                    <h3>{selObj.name}</h3>
+                    {editable && selObj.kind === "list" &&
+                      <button className="mg-icon" aria-label="Rename" onClick={() => setRenameDraft(selObj.name)}><Pencil size={14}/></button>}
+                  </div>
                 ) : (
-                  <p className="mg-quiet">
-                    This name comes from the app that declares it. Rename it in the app file.
-                  </p>
+                  <form className="mg-inline" onSubmit={(e) => {
+                    e.preventDefault();
+                    if (renameDraft.trim() && !busy) void saveRename(selObj.id, renameDraft.trim());
+                  }}>
+                    <input aria-label="Name" autoFocus required maxLength={80} value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)} />
+                    <button type="button" className="mg-icon" aria-label="Cancel rename" disabled={!!busy} onClick={() => setRenameDraft(null)}><X size={14}/></button>
+                    <button className="mg-btn primary" disabled={!renameDraft.trim() || !!busy}>{busy === "rename" ? "Saving…" : "Save name"}</button>
+                  </form>
                 )}
-              </div>
+                <div className="mg-inline">
+                  <button className="mg-btn primary" onClick={() => onInspect(selObj.id, true)}>
+                    {typeof selObj.records === "number" ? plural(selObj.records, "record") : "View records"} <ArrowRight size={14}/>
+                  </button>
+                  <button className="mg-btn" onClick={() => onInspect(selObj.id, false)}>Apps &amp; access</button>
+                </div>
+                <div className="mg-field-head">
+                  <strong>{plural(selObj.fields.length, "field")}</strong>
+                  <small>Show on card</small>
+                </div>
+                <ul className="mg-properties">
+                  {selObj.fields.map((f) => {
+                    const visible = shownFields.includes(f.name);
+                    return (
+                      <li key={f.name}>
+                        <code>{f.name}</code>
+                        <small>{f.unique ? "Key" : f.type === "field" ? "" : f.type}</small>
+                        <button className="mg-icon" aria-pressed={visible}
+                          disabled={visible && (f.unique || (selObj.kind === "list" && shownFields.length === 1))}
+                          aria-label={(visible ? "Hide " : "Show ") + f.name + " on card"}
+                          onClick={() => setVisibleFields({ ...visibleFields, [selObj.id]: visible ?
+                            shownFields.filter((name) => name !== f.name) : [...shownFields, f.name] })}>
+                          {visible ? <Eye size={15}/> : <EyeOff size={15}/>}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {editable && selObj.kind === "list" ? (
+                  <div className="mg-inline">
+                    <button type="button" className="mg-btn" onClick={() => onLink(selObj.id)}><Link2 size={14}/> Link source</button>
+                    {dataset && ["csv", "json"].includes(dataset.provider) &&
+                      <button type="button" className="mg-btn" onClick={() => setCopying(true)}>Edit fields in copy</button>}
+                  </div>
+                ) : <p className="mg-quiet">{editable ? "The app file defines the name and fields." : "Only owners and builders can edit this map."}</p>}
+              </>
+            ) : selApp ? (
+              <>
+                <span className="mg-eyebrow">{statusText(selApp)}</span>
+                <h3>{labels.get(selApp.id)}</h3>
+                <p className="mg-quiet">{plural(selApp.objects.length, "table")}, {plural(selApp.reads.length, "source")}</p>
+                {(selApp.appId || selApp.status === "draft") && (
+                  <button type="button" className="mg-btn primary" onClick={() => selApp.appId ? onOpenApp(selApp.appId) : onOpenDraft?.(selApp.id)}>
+                    {selApp.appId ? "Open app" : "Open draft"} <ArrowRight size={13} />
+                  </button>
+                )}
+              </>
+            ) : connection && (
+              <>
+                <span className="mg-eyebrow">Connection</span>
+                <h3>{connection.name}</h3>
+                <p>{connection.label || connection.status}</p>
+                <p className="mg-quiet">Used by {plural(connection.usedBy.length, "app")}</p>
+              </>
             )}
-          </section>
-        ) : selApp ? (
-          <section className="mg-panel-sec" aria-labelledby="mg-selected-title">
-            <h3 id="mg-selected-title">Selected</h3>
-            <strong className="mg-sel-name">{labels.get(selApp.id) ?? selApp.title}</strong>
-            <span className="mg-sel-kind">App, {statusText(selApp).toLowerCase()}</span>
-            {(selApp.appId || selApp.status === "draft") && (
-              <button type="button" className="mg-btn" onClick={() => openNode(selected)}>
-                Open the app
-                <ArrowRight size={13} aria-hidden="true" />
-              </button>
-            )}
-          </section>
-        ) : (
-          <section className="mg-panel-sec" aria-labelledby="mg-selected-title">
-            <h3 id="mg-selected-title">Selected</h3>
-            <p className="mg-empty-line">Nothing selected.</p>
-            <p className="mg-quiet">
-              Choose a card or a line on the map to see it here. With the keyboard, Tab to a card,
-              move with the arrow keys and press Enter to open it.
-            </p>
           </section>
         )}
 
+        {linksOpen && (
+          <div className="mg-pop mg-link-picker" role="dialog" aria-label="Map links">
+            <button className="mg-icon mg-pop-close" autoFocus aria-label="Close links" onClick={dismiss}><X size={16}/></button>
         <section className="mg-panel-sec" aria-labelledby="mg-links-title">
           <h3 id="mg-links-title">
             Links <span className="mg-count">{shownLinks.length}</span>
@@ -2314,7 +2373,7 @@ export default function MapGraph({
 
         {editable && listObjects.length >= 2 && (
           <details className="mg-panel-sec mg-keylink">
-            <summary>Link with the keyboard</summary>
+            <summary>Add a link</summary>
             <form className="mg-mapform" onSubmit={addMapping}>
               <label className="mg-field">
                 <span>Records in</span>
@@ -2362,6 +2421,10 @@ export default function MapGraph({
                     })}
                 </select>
               </label>
+              <label className="mg-field">
+                <span>Relationship</span>
+                <input value={form.label} placeholder="belongs to" maxLength={256} onChange={(e) => setForm({...form, label:e.target.value})} />
+              </label>
               <p className="mg-preview" aria-live="polite">
                 {formReq && formFrom && formTo
                   ? `${linkSentence(formFrom.name, formTo.name, form.label)}. ${
@@ -2382,7 +2445,9 @@ export default function MapGraph({
             </form>
           </details>
         )}
-      </aside>
+          </div>
+        )}
+      </div>
     </div>
   );
 

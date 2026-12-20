@@ -9,7 +9,6 @@ import {
 } from "react";
 import {
   AppWindow,
-  ArrowLeft,
   ArrowRight,
   Boxes,
   Calendar,
@@ -33,6 +32,7 @@ import { api } from "./api";
 import MapGraph, { MapLegend } from "./MapGraph";
 import MatchReview from "./MatchReview";
 import MapLink from "./MapLink";
+import { MapSheet, MapRecords } from "./MapSheet";
 import MapConnect from "./MapConnect";
 import "./map.css";
 import { track } from "./analytics";
@@ -459,6 +459,18 @@ export default function BusinessMap({
   // The add-a-source sheet, and the source to focus once it is on the map.
   const [adding, setAdding] = useState(false);
   const [focus, setFocus] = useState("");
+  const [sheet, setSheet] = useState<{ id: string; records: boolean } | null>(null);
+  // Consume old #map/<object> bookmarks once. Replace the entry so Back
+  // returns to the caller instead of reopening the same inspector.
+  useEffect(() => {
+    if (!object || !data) return;
+    const target = data.objects.find((o) => o.id === object || encodeURI(o.id) === object);
+    setSheet(null);
+    if (target) setFocus(target.id);
+    else say("That object is no longer on the map.");
+    window.history.replaceState(window.history.state, "", "#map");
+    onPick("");
+  }, [object, data, onPick]);
   const connect = adding && (
     <MapConnect
       onClose={() => setAdding(false)}
@@ -536,8 +548,7 @@ export default function BusinessMap({
           </span>
           <h1>Business map</h1>
           <p>
-            Nothing is on your map yet. Add a source, such as a CSV of
-            customers, and every app you build can use its records.
+            Add a customer list to see its fields and records here. Then add orders and drag a customer field to the matching key.
           </p>
           <button className="u-primary" onClick={() => setAdding(true)}>
             <Plus size={15} />
@@ -559,46 +570,21 @@ export default function BusinessMap({
         {live}
       </section>
     );
-  const picked = data.objects.find((o) => o.id === object);
+  const picked = data.objects.find((o) => o.id === sheet?.id);
   const changed = (message: string) => {
     load();
     say(message);
   };
-  if (picked?.kind === "object")
-    return (
-      <>
-        <SharedObjectPage
-          key={picked.id}
-          object={picked}
-          data={data}
-          onPick={onPick}
-          onOpenApp={onOpenApp}
-          onChanged={changed}
-        />
-        {live}
-      </>
-    );
-  if (picked)
-    return (
-      <>
-        <ObjectPage
-          key={picked.id}
-          object={picked}
-          data={data}
-          onPick={onPick}
-          onOpenApp={onOpenApp}
-          onLink={openLink}
-          fresh={fresh}
-        />
-        {linkDialog}
-        {live}
-      </>
-    );
+  const jump = (id: string) => {
+    setSheet(null);
+    setFocus(id);
+  };
   return (
     <>
       <Workspace
         data={data}
-        onPick={onPick}
+        onPick={jump}
+        onInspect={(id, records) => setSheet({id, records})}
         onOpenApp={onOpenApp}
         onOpenDraft={onOpenDraft}
         onLink={openLink}
@@ -608,26 +594,19 @@ export default function BusinessMap({
         focus={focus}
         onFocused={() => setFocus("")}
       />
+      {picked && sheet && (
+        <MapSheet key={picked.id} title={picked.name + (sheet.records ? " records" : " details")} onClose={() => setSheet(null)}>
+          {sheet.records ? <MapRecords object={picked} apps={data.apps} /> :
+            picked.kind === "object" ?
+              <SharedDetails object={picked} data={data} onPick={jump} onOpenApp={onOpenApp} onChanged={changed} /> :
+              <ObjectDetails object={picked} data={data} onPick={jump} onOpenApp={onOpenApp} onLink={openLink} fresh={fresh} />}
+        </MapSheet>
+      )}
       {linkDialog}
       {connect}
       {live}
     </>
   );
-}
-
-function useNarrow() {
-  const query = "(max-width: 720px)";
-  const read = () =>
-    typeof window !== "undefined" && !!window.matchMedia?.(query).matches;
-  const [narrow, setNarrow] = useState(read);
-  useEffect(() => {
-    const m = window.matchMedia?.(query);
-    if (!m) return;
-    const on = () => setNarrow(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return narrow;
 }
 
 function useDark() {
@@ -645,6 +624,8 @@ function useDark() {
 }
 
 function Workspace({
+  onInspect,
+  onLink,
   data,
   onPick,
   onOpenApp,
@@ -659,6 +640,7 @@ function Workspace({
   onPick: (id: string) => void;
   onOpenApp: (appId: string) => void;
   onOpenDraft?: (projectId: string) => void;
+  onInspect: (id: string, records: boolean) => void;
   onLink: (listId: string, edge?: string) => void;
   onChanged: (message: string) => void;
   fresh: string;
@@ -667,14 +649,14 @@ function Workspace({
   onFocused: () => void;
 }) {
   const dark = useDark();
-  const narrow = useNarrow();
+
   const shared = data.objects.filter((o) => o.kind === "object").length;
-  // The map opens as a list; the node graph is one click away and remembered.
+
   const [view, setView] = useState<"list" | "graph">(() => {
     try {
-      return localStorage.getItem("untl-map-view") === "graph" ? "graph" : "list";
+      return localStorage.getItem("untl-map-view") === "list" ? "list" : "graph";
     } catch {
-      return "list";
+      return "graph";
     }
   });
   const pickView = (v: string) => {
@@ -686,34 +668,34 @@ function Workspace({
       // The choice lasts for this visit only.
     }
   };
-  // Under 720px the graph has no room: the map reads as a list.
-  const shown = narrow ? "list" : view;
+  useEffect(() => {
+    if (focus) setView("graph");
+  }, [focus]);
+  const shown = focus ? "graph" : view;
   return (
     <section className="bm">
       <header className={"bm-head" + (shown === "list" ? " is-list" : "")}>
         <div>
           <h1>Business map</h1>
-          <p>
-            Sources are shared by every app. Each app keeps its own tables.
-            Apps close; the sources and results stay.
+          <p className="bm-intro">
+            {data.sample && <span className="bm-chip keep">Sample company</span>}
+            {shown === "graph" ? "Select a card to explore it. Drag a field to another source to link records." : "Select an object to find it on the map."}
           </p>
-          {data.sample && (
-            <p className="bm-sample">
-              <span className="bm-chip keep">Sample company</span>
-              Juniper Data is a made-up vendor: its customers, accounts, deals,
-              tickets and product usage, linked here. Apps that name a map
-              object share its records. You control each app&apos;s access on
-              the map.
-            </p>
-          )}
+        </div>
+        <div className="bm-view">
+          <details className="bm-options">
+            <summary>Map guide</summary>
+            <div>
+              <MapLegend />
+              <p>Use arrows to move between cards and Enter to inspect one. Delete asks before removing a link. Esc closes a card.</p>
+              {data.sample && <p>Juniper Data is a sample company with fictional records.</p>}
           <StoreSwitch
             on={!!data.store?.on}
             shared={shared}
             onChanged={onChanged}
           />
-        </div>
-        <div className="bm-view">
-          {!narrow && (
+            </div>
+          </details>
           <ToggleGroup
             type="single"
             variant="outline"
@@ -729,14 +711,9 @@ function Workspace({
               <Network size={15} /> Graph
             </ToggleGroupItem>
           </ToggleGroup>
-          )}
-          {shown === "list" && (
-            <button type="button" className="bm-add" onClick={onAdd}>
-              <Plus size={15} aria-hidden="true" />
-              Add a source
-            </button>
-          )}
-          {shown === "graph" && <MapLegend />}
+          <button type="button" className="bm-add" onClick={onAdd}>
+            <Plus size={15} aria-hidden="true" /> Add a source
+          </button>
         </div>
       </header>
       {shown === "list" ? (
@@ -750,7 +727,9 @@ function Workspace({
         <>
           <MapGraph
             data={data}
-            onPick={onPick}
+            onInspect={onInspect}
+            onLink={onLink}
+            onCreated={onPick}
             onOpenApp={onOpenApp}
             onOpenDraft={onOpenDraft}
             onAdd={onAdd}
@@ -852,7 +831,7 @@ const SECTIONS = [
   "Sources",
 ] as const;
 
-function ObjectPage({
+function ObjectDetails({
   object,
   data,
   onPick,
@@ -892,10 +871,7 @@ function ObjectPage({
         .map((r) => ({ r, a: appOf.get(r.app) }))
         .filter((x): x is { r: { app: string; fields: string[] }; a: MapApp } => !!x.a)
     : [];
-  // Only apps that really use this object: a table belongs to its own app,
-  // a list to the apps launched with it. A same-name table elsewhere is a
-  // separate copy, so its app is not listed here.
-  const usedBy = isList ? readers.map((x) => x.a) : app ? [app] : [];
+
   const rules = access(object, app, data.apps);
   const name = (id: string) => byId.get(id)?.name ?? "an object";
   const where = (id: string) => {
@@ -930,24 +906,7 @@ function ObjectPage({
 
   return (
     <section className="bm bm-object">
-      <aside className="bm-rail">
-        <button className="bm-back" onClick={() => onPick("")}>
-          <ArrowLeft size={14} />
-          Business map
-        </button>
-        <div className="bm-rail-id">
-          <span className={"bm-tile " + (isList ? "src" : "obj")}>
-            {isList ? <List size={18} /> : <Table2 size={18} />}
-          </span>
-          <div>
-            <strong>{object.name}</strong>
-            <small>
-              {isList
-                ? `List, ${plural(object.records ?? 0, "record")}`
-                : `Table in ${app?.title ?? "an app"}`}
-            </small>
-          </div>
-        </div>
+      <div className="bm-tabs">
         <nav aria-label="Object sections">
           {SECTIONS.map((s) => (
             <button
@@ -960,26 +919,7 @@ function ObjectPage({
             </button>
           ))}
         </nav>
-        {usedBy.length > 0 && (
-          <div className="bm-rail-apps">
-            <small>Used by</small>
-            {usedBy.map((a) =>
-              a.appId ? (
-                <button key={a.id} onClick={() => onOpenApp(a.appId!)}>
-                  <AppWindow size={13} />
-                  <span>{a.title}</span>
-                </button>
-              ) : (
-                <span key={a.id} className="bm-rail-app">
-                  <AppWindow size={13} />
-                  <span>{a.title}</span>
-                </span>
-              ),
-            )}
-          </div>
-        )}
-      </aside>
-
+      </div>
       <div className="bm-main">
         <div className="bm-title" id="bm-overview">
           <span className={"bm-tile " + (isList ? "src" : "obj")}>
@@ -1097,7 +1037,7 @@ function ObjectPage({
                     <li key={a.id}>
                       <AppWindow size={14} />
                       <span>
-                        <strong>{a.title}</strong>
+                        {a.appId ? <button className="u-link" onClick={() => onOpenApp(a.appId!)}>{a.title}</button> : <strong>{a.title}</strong>}
                         <small>Reads {words(r.fields)}</small>
                       </span>
                     </li>
@@ -1207,7 +1147,7 @@ function ObjectPage({
               <li>
                 <AppWindow size={14} />
                 <span>
-                  <strong>People using {app?.title}</strong>
+                  <strong>People using {app?.appId ? <button className="u-link" onClick={() => onOpenApp(app.appId!)}>{app.title}</button> : app?.title}</strong>
                   <small>
                     {(() => {
                       const writers =
@@ -1367,7 +1307,7 @@ const SHARED_SECTIONS = [
 ] as const;
 
 /** A map object: one set of records owned by the workspace, used by apps. */
-function SharedObjectPage({
+function SharedDetails({
   object,
   data,
   onPick,
@@ -1451,20 +1391,7 @@ function SharedObjectPage({
 
   return (
     <section className="bm bm-object">
-      <aside className="bm-rail">
-        <button className="bm-back" onClick={() => onPick("")}>
-          <ArrowLeft size={14} />
-          Business map
-        </button>
-        <div className="bm-rail-id">
-          <span className="bm-tile obj shared">
-            <Boxes size={18} />
-          </span>
-          <div>
-            <strong>{object.name}</strong>
-            <small>Shared object, {plural(records, "record")}</small>
-          </div>
-        </div>
+      <div className="bm-tabs">
         <nav aria-label="Object sections">
           {SHARED_SECTIONS.map((s) => (
             <button
@@ -1477,7 +1404,7 @@ function SharedObjectPage({
             </button>
           ))}
         </nav>
-      </aside>
+      </div>
 
       <div className="bm-main">
         <div className="bm-title" id="bm-overview">
