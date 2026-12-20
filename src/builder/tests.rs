@@ -468,7 +468,7 @@ async fn the_agent_cannot_edit_generated_actions_and_bad_action_names_are_escape
     .await;
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
-        past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None,
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, plan: None, intent: None,
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let events: Arc<Mutex<Vec<Value>>> = Default::default();
