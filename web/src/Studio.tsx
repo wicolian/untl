@@ -3146,7 +3146,7 @@ export function Studio({
         <AskPageContext.Provider value={{ onMorePublish: openPublish }}>
         <Conversation
           turns={draft ? turns : []}
-          asks={draft ? asks : []}
+          asks={draft || waitingAsk ? asks : []}
           onAnswer={answerAsk}
           onConnect={onConnect}
           viewing={viewing !== null ? (draftVersions[viewing]?.id ?? null) : null}

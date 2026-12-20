@@ -666,6 +666,11 @@ async fn a_named_http_action_calls_the_api_and_keeps_the_secret_off_every_respon
     for text in [app_state.to_string(), share.to_string()] {
         assert!(!text.contains("SECRET-API-KEY") && !text.contains("SECRET-QUICK-KEY"), "{text}");
     }
+    // The launched app's page poll carries the connection status (labels only).
+    let (code, poll) = call(&f.app, "", &format!("/api/share/{token}/records"), Value::Null).await;
+    assert_eq!(code, 200, "{poll}");
+    assert_eq!(poll["connections"]["http"], json!({"status": "connected", "label": ""}), "{poll}");
+    assert!(!poll.to_string().contains("SECRET-API-KEY"), "{poll}");
     // The builder sees the endpoint and never the secret.
     let brief = f
         .db
