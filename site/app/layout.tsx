@@ -3,9 +3,9 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://untl.fyi"),
-  title: { default: "Untl | A working POC on your prospect's data", template: "%s | Untl" },
+  title: { default: "Untl | Permanent business map, temporary apps", template: "%s | Untl" },
   description:
-    "Build apps on a shared business map. Publish them on your domain, control who can change records and keep the data when the app ends.",
+    "Your business map is permanent. The apps on it are temporary. Build a working app on your real data in about a minute. Each person sees only their rows. When the job is done, the app ends and the result is written back to the map.",
   icons: { icon: "/mark.svg" },
   openGraph: { images: ["/shots/preview.png"], siteName: "Untl", type: "website" },
 };

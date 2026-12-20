@@ -1,8 +1,10 @@
 # Untl
 
-**Anyone can generate an app. Untl decides what it may touch, who may use it, and when it ends.**
+**Your business map is permanent. The apps on it are temporary.**
 
-A working proof of concept on your prospect's data, live before lunch ends: about 1 minute to build a new app (measured on the hosted demo), against 1 to 2 weeks of engineer time (our assumption).
+Build a working app on your real data in about a minute (measured on the hosted demo), against 1 to 2 weeks of engineer time (our assumption). Each person sees only their rows. When the job is done, the app ends and the result is written back to the map.
+
+First use: a sales team runs proofs of concept on prospect data, live before lunch ends. Also used for event portals, pilot approvals, partner consoles and one-off internal tools.
 
 Untl is the governed runtime for disposable software on company data. Sales engineers ship a working POC of a missing feature by the next call, on the prospect's own subdomain, seeing only their rows, open until the deal closes. Any app, from Untl's template-first builder or imported from another AI builder, gets the same three layers: the Business map, scoped actions, and a runtime with end-user sign-in, per-user rows and an end condition.
 
@@ -106,13 +108,15 @@ You need no licence, no account, no CRM and no model key. It runs on the hosted 
 
 A demo workspace opens in the middle of a sales week for Juniper Data, a made-up vendor: two live proofs of concept (POCs) for prospects and one that already closed.
 
-1. Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. It lands on **Home**: **Northwind: usage dashboard** and **Globex: approval flow** are live, **Brightline: sync preview** has ended. The banner says Globex ends in 1 day; choose **Extend up to 1 day**.
-2. Choose **Business map**. It opens on the graph: sources, shared business objects and the apps that use them. The bar at the top says **1 possible match in customer**; choose **Review matches** to see Northwind and NORTHWIND Inc waiting for **Same company** or **Different**.
-3. Open **Northwind: usage dashboard** (Apps, or Recent in the side bar). As the owner you see all 10 usage rows and a chart. The shield icon at the top right opens the **Contract**: what the app reads, what it may do, who signs in and when it ends.
-4. In the Contract choose **Change access**. The rule reads "Each person sees rows where domain matches their email domain." In **Email to view as**, `ana@northwind.example` shows only Northwind's 6 rows; `ben@globex.example` shows only Globex's 4. Scroll to **Until**: **Deal stage** is selected, and the app ends when the Northwind pilot, now in Proposal, closes.
-5. Close the drawer and open the **Activity** tab: opens, people and actions, with each View as recorded by name.
-6. Go back to all apps and open **Brightline: sync preview**. The outcome page shows how long it ran and **The deal**: Brightline sync pilot, **Closed won**, with the result written on the deal. **Next** offers **Run it again**, **Save as a template**, **Promote to a spec** and **Reuse as a new app**.
-7. Choose **Templates** and filter by **Sales POCs**, **Partner and events**, **Ops consoles**, **Customer apps**, **Internal tools** or **Other**. **Partner and events** includes the Hackathon portal and the Buildathon portal (register, submit with proof, run demos and challenges, judge and publish). Any template opens as a draft with no model call. To build your own app with Nexus Auto, choose **New app** and describe it; the receipt names the model, tokens and wall time.
+1. **A workspace in the middle of a real week.** Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. It lands on **Home**: **Northwind: usage dashboard** and **Globex: approval flow** are live, **Brightline: sync preview** has ended. The banner says Globex ends in 1 day; choose **Extend up to 1 day**.
+2. **The map is the permanent part.** Choose **Business map**. It opens on the graph: sources, shared business objects and the apps that use them. The bar at the top says **1 possible match in customer**; choose **Review matches** to see Northwind and NORTHWIND Inc waiting for **Same company** or **Different**.
+3. **An app is a temporary view on the map.** Open **Northwind: usage dashboard** (Apps, or Recent in the side bar). It reads the shared **Usage** object; as the owner you see all 10 usage rows and a chart. The shield icon at the top right opens the **Contract**: what the app reads, what it may do, who signs in and when it ends.
+4. **Each person sees only their rows.** In the Contract choose **Change access**. The rule reads "Each person sees rows where domain matches their email domain." In **Email to view as**, `ana@northwind.example` shows only Northwind's 6 rows; `ben@globex.example` shows only Globex's 4.
+5. **The app ends by itself.** Scroll to **Until**: **Deal stage** is selected, and the app ends when the Northwind pilot, now in Proposal, closes.
+6. **Every open and action is on record.** Close the drawer and open the **Activity** tab: opens, people and actions, with each View as recorded by name.
+7. **The same rules hold for the next app.** Go back to all apps and open **Globex: approval flow**, then **Change access**, and view as `ben@globex.example`: he sees only the four requests from Globex, not the one from Northwind.
+8. **When an app ends, the result goes back on the map.** Open **Brightline: sync preview**. The outcome page shows how long it ran and **The deal**: Brightline sync pilot, **Closed won**, with **Note on the deal** written on the deal. Under **Next**, **Promote to a spec** adds **Download the spec**; **Run it again**, **Save as a template** and **Reuse as a new app** are the other moves.
+9. **A new app starts from a template, with no model call.** Choose **Templates** and filter by **Sales POCs**, **Partner and events**, **Ops consoles**, **Customer apps**, **Internal tools** or **Other**. **Partner and events** includes the Hackathon portal and the Buildathon portal (register, submit with proof, run demos and challenges, judge and publish). Any template opens as a draft with no model call. To build your own app with Nexus Auto, choose **New app** and describe it; the receipt names the model, tokens and wall time.
 
 The workspace and its data expire after 24 hours. The CRM in the story is staged: no HubSpot or Salesforce account is connected.
 
