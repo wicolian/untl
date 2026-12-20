@@ -170,6 +170,9 @@ pub async fn run(
     let mut tools = prompt::tools();
     let packages_ok = sandbox.packages_ok();
     let three_ok = sandbox.kit_has("three");
+    let game = job.prompt.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        matches!(word.to_ascii_lowercase().as_str(), "3d" | "game" | "voxel" | "webgl" | "wasd")
+    });
     let http_ok = crate::tables::http_actions_available();
     if !packages_ok && let Some(list) = tools.as_array_mut() {
         list.retain(|t| t["function"]["name"] != "add_package");
@@ -227,6 +230,9 @@ pub async fn run(
     // (it is cached), so a missing ability is said here, per request.
     if !packages_ok {
         notes.push_str("\nTHIS SERVER CANNOT ADD PACKAGES: add_package is not available here. Use only the kit and the template's packages.");
+    }
+    if game && three_ok {
+        notes.push_str("\nBuild a small playable project first. Write src/App.tsx and call build before adding polish. For 3D import directly from \"three\", already installed. No CDN, external assets, global THREE or package lookup. Render immediately.");
     }
     if !three_ok {
         notes.push_str("\nTHIS SERVER HAS NO 3D KIT: three.js and Scene3D (@/kit/scene) are not available here. Never import \"three\" or \"@/kit/scene\"; draw a 2D view with SVG instead.");
@@ -311,7 +317,10 @@ pub async fn run(
             Err(message) => {
                 run.steps.send(thinking, "think", "fail", &message, "");
                 // A finished build is worth more than an error after it.
-                if run.last.is_some() {
+                // A model refusal after writing the game must not discard
+                // a project that can already compile. Use the reserved build.
+                if run.last.is_some() || (game && run.project.files.contains_key("src/App.tsx")
+                    && run.project.files != run.start) {
                     stop = message;
                     break;
                 }

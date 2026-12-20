@@ -130,6 +130,61 @@ pub fn provider_fault(status: u16) -> bool {
 /// provider key to check, so the own-key wording of `status_message` would mislead.
 pub const REFUSED: &str = "Nexus Auto refused this request. Nothing was changed. Try again in a moment.";
 
+pub const TOO_LARGE: &str = "This request is too large. Try one change at a time.";
+
+/// The provider may echo prompts, credentials or generated code. Log only
+/// fixed categories from a bounded prefix, never upstream text or headers.
+pub async fn refusal(mut response: reqwest::Response) -> bool {
+    let status = response.status().as_u16();
+    let mut bytes = Vec::new();
+    while bytes.len() < 4096 {
+        let Ok(Some(chunk)) = response.chunk().await else { break };
+        bytes.extend_from_slice(&chunk[..chunk.len().min(4096 - bytes.len())]);
+    }
+    let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+    let reason = if has(&["policy", "moderation", "safety"]) {
+        "policy"
+    } else if status == 413 || has(&[
+        "context_length", "context length", "context window", "too many tokens",
+        "input too long", "request too large", "payload too large", "prompt is too long",
+    ]) {
+        "context"
+    } else if has(&["quota", "credit", "budget"]) {
+        "quota"
+    } else if matches!(status, 401 | 403) {
+        "access"
+    } else {
+        "other"
+    };
+    eprintln!("Nexus HTTP {status} {reason}");
+    reason == "context"
+}
+
+/// Keep system rules, the original request and complete tool-call pairs.
+/// Discard older tool rounds and reduce the requested output allowance.
+pub fn compact(body: &Value) -> Value {
+    let mut smaller = body.clone();
+    if let Some(max) = body["max_tokens"].as_u64() {
+        smaller["max_tokens"] = json!((max / 2).max(1));
+    }
+    if let Some(messages) = smaller["messages"].as_array_mut() {
+        if let Some(last) = messages.iter().rposition(|m| m["role"] == "assistant")
+            && let Some(user) = messages[..last].iter().rposition(|m| m["role"] == "user")
+        {
+            messages.drain(user + 1..last);
+        }
+        for message in messages {
+            if message["role"] == "tool" && let Some(content) = message["content"].as_str()
+                && content.len() > 4096
+            {
+                message["content"] = json!(format!("{} [truncated]", &content[..content.floor_char_boundary(4096)]));
+            }
+        }
+    }
+    smaller
+}
+
 /// A plain word for why the fallback ran, for receipts and the build chat.
 pub fn cause_of_status(status: u16) -> String {
     match status {

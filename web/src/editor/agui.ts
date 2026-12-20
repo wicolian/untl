@@ -70,12 +70,12 @@ const abortError = () => new DOMException("Aborted", "AbortError");
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal.aborted) return reject(abortError());
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       signal.removeEventListener("abort", stop);
       resolve();
     }, ms);
     const stop = () => {
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       reject(abortError());
     };
     signal.addEventListener("abort", stop, { once: true });
@@ -184,27 +184,33 @@ export async function runAgui(
   if (!started?.runId) throw new ApiError("The build could not start. Please try again.", 400);
   onRunId?.(started.runId);
   let after = started.cursor ?? 0;
+  let delay = 350;
   for (;;) {
     if (signal.aborted) throw abortError();
-    let poll: Response;
+    let page: { events: AguiEvent[]; next: number; done: boolean };
     try {
-      poll = await fetch(`/api/agui/runs/${started.runId}/events?after=${after}`, {
+      const poll = await fetch(`/api/agui/runs/${started.runId}/events?after=${after}`, {
         cache: "no-store",
         credentials: "same-origin",
         mode: "same-origin",
         redirect: "error",
         signal,
       });
+      if (!poll.ok) throw await readError(poll);
+      page = await poll.json();
+      if (!Array.isArray(page?.events) || page.next < after)
+        throw new Error("Incomplete progress response");
     } catch (e) {
       if (signal.aborted || (e as Error)?.name === "AbortError") throw abortError();
-      throw new ApiError("Connection lost. Check your network and try again.", 0);
+      if (e instanceof ApiError && e.status > 0 && e.status < 500 &&
+          ![408, 429].includes(e.status)) throw e;
+      // A failed read says nothing about the job. Only retry the GET, never
+      // the POST, and keep the cursor until a complete page arrives.
+      await sleep(delay, signal);
+      delay = Math.min(delay * 2, 5000);
+      continue;
     }
-    if (!poll.ok) throw await readError(poll);
-    const page = (await poll.json()) as {
-      events?: AguiEvent[];
-      next?: number;
-      done?: boolean;
-    };
+    delay = 350;
     for (const event of page.events ?? []) onEvent(event);
     after = page.next ?? after + (page.events?.length ?? 0);
     if (page.done) return;
@@ -264,7 +270,8 @@ export class AguiTracker {
       }
       case "REASONING_START": {
         const id = String(event.messageId ?? "");
-        const message = String(event.messageId ?? "");
+        if (this.reasoning.has(id)) return false;
+        const message = id;
         const step: AgentStep = {
           id: ++this.seq,
           kind: message.startsWith("reason") ? "reason" : "think",
@@ -279,7 +286,7 @@ export class AguiTracker {
       case "REASONING_MESSAGE_CONTENT": {
         const span = String(event.messageId ?? "").replace(/^reason-msg-/, "reason-").replace(/^think-msg-/, "think-");
         const step = this.reasoning.get(span) ?? this.reasoning.get(String(event.messageId ?? ""));
-        if (!step) return false;
+        if (!step || step.state !== "run") return false;
         step.text += String(event.delta ?? "");
         return true;
       }

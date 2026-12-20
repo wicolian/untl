@@ -224,6 +224,13 @@ impl Nexus {
             let retry_denial = body["model"] == "auto" && attempt + 1 < tries;
             match self.once(endpoint, body, left, wait, retry_denial, started).await {
                 Ok(reply) => return Ok(reply),
+                Err(fault) if fault.message == chain::TOO_LARGE => {
+                    let left = deadline.saturating_duration_since(Instant::now()).min(CALL_LIMIT);
+                    if left < Duration::from_secs(1) {
+                        return Err(fault);
+                    }
+                    return self.once(endpoint, &chain::compact(body), left, wait, false, started).await;
+                }
                 Err(fault) if fault.again => last = fault,
                 Err(fault) => return Err(fault),
             }
@@ -250,6 +257,9 @@ impl Nexus {
         let mut response = tokio::time::timeout(wait.min(limit), request).await.map_err(|_| slow())?.map_err(busy)?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
+            if !chain::provider_fault(status) && chain::refusal(response).await {
+                return Err(Fault { message: chain::TOO_LARGE.into(), again: false, cause: String::new() });
+            }
             let message = if status == 403 {
                 chain::REFUSED.to_owned()
             } else {

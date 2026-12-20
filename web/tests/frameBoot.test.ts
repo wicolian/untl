@@ -200,3 +200,23 @@ test("the frame may load scripts only from its own /vendor/ path, never the whol
     g.location = before;
   }
 });
+
+test("a fallback scene loads only the pinned engine before its module and classic scripts", () => {
+  const page = documentFor(`<script src="https://cdn.jsdelivr.net/npm/three@0.150.0/build/three.min.js"></script>
+<script type="module">import * as T from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import {OrbitControls as Orbit} from 'three/addons/controls/OrbitControls.js';
+window.scene = new T.Scene();</script>
+<script>window.camera = new THREE.PerspectiveCamera()</script>
+<script src="https://unpkg.com/unrelated"></script>`, {data:{},links:[],state:{},server:false}, true);
+  assert.doesNotMatch(page, /unpkg\.com\/three|cdn\.jsdelivr/);
+  assert.match(page, /unpkg\.com\/unrelated/);
+  assert.match(page, /src="\/vendor\/three@[^"]+" integrity="sha384-[^"]+" crossorigin="anonymous"/);
+  const scripts = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].slice(1);
+  const context = vm.createContext({ __untlVendor: {
+    three: { Scene: class {}, PerspectiveCamera: class {} },
+    "three/addons/controls/OrbitControls.js": { OrbitControls: class {} },
+  }});
+  context.window = context;
+  for (const [, source] of scripts) vm.runInContext(source, context);
+  assert.ok(context.scene && context.camera);
+});

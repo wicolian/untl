@@ -70,6 +70,8 @@ async function runBuild(scope, result) {
   const db = {
     async send(command) {
       sent.push(command);
+      if (result === "lostProgress" && command.input.ExpressionAttributeValues?.[":state"]?.S === "failed")
+        throw Error("Lost progress write");
       return { Attributes: {} };
     },
   };
@@ -114,4 +116,9 @@ test("a saved build keeps its generation and a signed-up workspace is never refu
   assert.equal((await runBuild(demo, "ok")).refund.length, 0);
   const account = "account:" + "e".repeat(64);
   assert.equal((await runBuild(account, "failed")).refund.length, 0);
+});
+
+test("a refusal gives back only its own credit even when the failure write is lost", async () => {
+  const { refund } = await runBuild("demo:" + "f".repeat(64), "lostProgress");
+  assert.equal(refund.length, 1);
 });

@@ -8,6 +8,7 @@ SANDBOX CONTRACT (the page runs in a sandboxed iframe with a provided bridge). D
 - `untl.data` — frozen object keyed by dataset NAME. Each value is an array of plain record objects containing only selected columns. Rows are read-only. The metadata below has dataset names, fields, descriptions, link structure and up to 3 sample rows that show the shape of values. Read real rows at runtime from `untl.data` and never hard-code or copy the sample rows. Never fabricate rows. Use every attached dataset and its listed fields. Datasets may be missing or empty — handle zero rows gracefully with an empty state, and show an error state when a save fails.
 - `untl.links` — array of `{from, fromField, to, toField, label}` where `from` and `to` are dataset names. Use them for relationships.
 - `untl.state` — a JSON object shared across all viewers of this app, initially `{}`. Read it synchronously at load. It is read-only: never assign to `untl.state`, `window.untl.state`, `window.untl` or `untl.data`. An app WITHOUT a server action saves with `await untl.save(next)` where `next` is the whole next state object (it resolves with the saved object or rejects on failure; catch errors and surface a small non-blocking notice). An app WITH a server action changes state only through `await window.untl.run(input)`, which updates `untl.state` from the action result, and never calls `untl.save`.
+- For 3D scenes and games, the frame provides window.THREE from the pinned local /vendor/three build before inline scripts. Use THREE directly, with no script src, remote imports or CDN. Render the first frame immediately, before any click. Make a small playable scene first.
 - Nothing else exists: no fetch, no network, no storage APIs you can rely on, no files, no permissions, no sign-in, no clipboard guarantee, no external navigation. Explicitly forbid external calls, remote scripts/fonts/images, `<iframe>`, navigation/`location` changes, and app-level authentication. Everything must work offline from the single file.
 - Do not use browser storage.  `untl.state` is the source of truth. Preserve unrelated keys when updating state; keep your own keys namespaced.
 
@@ -715,6 +716,7 @@ fn chat_body(
 pub(crate) fn status_message(status: u16) -> &'static str {
     match status {
         401 | 403 => "The provider denied access. Check the key and model permissions.",
+        413 => crate::chain::TOO_LARGE,
         402 => "The provider needs billing credit. Check its balance or switch models.",
         404 => "The provider could not find this model. Copy the model ID from its catalog.",
         429 => "The provider's limit was reached. Wait or use a saved skill.",

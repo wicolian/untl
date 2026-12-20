@@ -26,7 +26,7 @@ const TOOL_KIND = {
   fallback: "fallback",
 };
 
-module.exports = ({ db, TableName, key, get, builds, nonce, hash, releaseBuildSlot }) => {
+module.exports = ({ db, TableName, key, get, builds, nonce, hash }) => {
   const now = () => Date.now();
   const runKey = (id) => "agui:" + id;
 
@@ -86,7 +86,6 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash, releaseBuildSl
           outcome: { type: "interrupt", interrupts: [interrupt] },
         });
         await saveRun(id, scope, session, "interrupted", events, true, expires);
-        await releaseBuildSlot(slot);
         return descriptor(id, threadId, "interrupted");
       }
       events.push(stateDelta([{ op: "replace", path: "/phase", value: "cancelled" }]));
@@ -98,23 +97,11 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash, releaseBuildSl
         outcome: { type: "cancelled" },
       });
       await saveRun(id, scope, session, "cancelled", events, true, expires);
-      await releaseBuildSlot(slot);
       return descriptor(id, threadId, "cancelled");
     }
-    const started = await builds.start({ scope, session, prepared, slot, expires });
-    // Remember the thread id and snapshot for the first events of the build run.
-    await db.send(
-      new UpdateItemCommand({
-        TableName,
-        Key: key("build:" + started.id),
-        UpdateExpression: "SET #t = :t, #s = :s",
-        ExpressionAttributeNames: { "#t": "aguiThreadId", "#s": "aguiSnapshot" },
-        ExpressionAttributeValues: {
-          ":t": { S: String(threadId || "new") },
-          ":s": { S: JSON.stringify(snapshot || null) },
-        },
-      }),
-    );
+    // Store the snapshot before dispatch. Once the worker owns the job
+    // there must be no second write that can fail the POST and refund it.
+    const started = await builds.start({ scope, session, prepared, slot, expires, threadId, snapshot });
     return descriptor(started.id, threadId, "running");
   }
 
@@ -185,6 +172,8 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash, releaseBuildSl
       const detail = step.detail || "";
       const ms = Number(step.ms) || 0;
       if (kind === "think") {
+        if (track.reasoned["think-" + idKey]) continue;
+        if (state !== "run") track.reasoned["think-" + idKey] = true;
         const span = "think-" + idKey;
         const message = "think-msg-" + idKey;
         const open = track.thinks[idKey];
@@ -374,7 +363,7 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash, releaseBuildSl
       const reply = await builds.show(id, scope, session, true);
       return reply || { id, cancelled: true };
     }
-    const { events, state, terminal, threadId } = await syncBuildEvents(id, row);
+    const { events, state, terminal, threadId } = await syncBuildEvents(id, await builds.expire(id, row));
     const after = Math.max(0, Math.min(events.length, Number(new URLSearchParams(rawQuery || "").get("after") || 0) || 0));
     return {
       runId: id,

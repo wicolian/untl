@@ -35,8 +35,18 @@ const ideas: { text: string; missing: RegExp; needs?: RegExp }[] = [
   },
 ];
 
-export function suggestFor(html: string | undefined, limit = 3): string[] {
+export const gameIntent = (text: string) =>
+  /\b(?:games?|3d|voxel|webgl|three\.js|wasd|platformer|first.person)\b/i.test(text);
+
+export function suggestFor(html: string | undefined, limit = 3, request = ""): string[] {
   if (!html) return [];
+  if (gameIntent(request) || /\bTHREE\.|\/vendor\/three@|requestPointerLock|WebGLRenderer|gameOver/i.test(html))
+    return [
+      "Tune the controls for keyboard and touch",
+      "Add another level",
+      "Fix the starting view",
+      "Make the game run faster",
+    ].slice(0, limit);
   const out: string[] = [];
   for (const idea of ideas) {
     if (out.length >= limit) break;

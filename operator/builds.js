@@ -49,15 +49,17 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
   // A build that produced nothing (failed, stopped or cancelled before saving a
   // version) gives that generation back. Signed-up workspaces use a daily call
   // counter instead and are not changed here.
-  async function refundDemo(scope) {
+  async function refundDemo(scope, reservation) {
     if (typeof scope !== "string" || !scope.startsWith("demo:")) return;
     try {
       await db.send(
         new UpdateItemCommand({
           TableName,
           Key: key("nexus:workspace:" + scope),
-          UpdateExpression: "ADD attempts :minus",
-          ConditionExpression: "attribute_exists(attempts) AND attempts > :zero",
+          // Jobs queued before this change have no reservation marker.
+          UpdateExpression: (reservation ? "REMOVE #reservation " : "") + "ADD attempts :minus",
+          ConditionExpression: (reservation ? "attribute_exists(#reservation) AND " : "") + "attempts > :zero",
+          ...(reservation ? { ExpressionAttributeNames: { "#reservation": "run_" + reservation } } : {}),
           ExpressionAttributeValues: { ":minus": { N: "-1" }, ":zero": { N: "0" } },
         }),
       );
@@ -74,7 +76,7 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
 
   // Store the checked request and start it. The build slot goes with the job,
   // which gives it back when it ends.
-  async function start({ scope, session, prepared, slot, expires }) {
+  async function start({ scope, session, prepared, slot, expires, threadId, snapshot }) {
     const build = nonce();
     const purgeAt = { N: String(expires || Math.floor(Date.now() / 1000) + KEEP_SECONDS) };
     const row = { scope: { S: scope }, purgeAt };
@@ -97,6 +99,11 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
           ...key(id(build)),
           ...row,
           session: { S: hash(session) },
+          ...(slot?.owner ? { reservation: { S: slot.owner } } : {}),
+          ...(threadId ? {
+            aguiThreadId: { S: threadId },
+            aguiSnapshot: { S: JSON.stringify(snapshot || null) },
+          } : {}),
           state: { S: "queued" },
           started: { N: String(Date.now()) },
           steps: { S: "[]" },
@@ -106,28 +113,43 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
     try {
       await invokeSelf({ task: TASK, id: build });
     } catch (e) {
-      await refundDemo(scope);
-      await finish(build, "failed", { message: STOPPED }).catch(() => {});
+      // A lost acknowledgement can race a worker that already claimed it.
+      try {
+        await change(build, { state: { S: "failed" }, message: { S: STOPPED } }, "queued");
+      } catch (failure) {
+        if (failure.name === "ConditionalCheckFailedException") return { id: build, state: "running" };
+        throw failure;
+      }
       throw e;
     }
     return { id: build, state: "running" };
   }
 
+  // The host may terminate a worker before its finally block runs.
+  async function expire(build, row) {
+    if (!["queued", "running"].includes(row.state.S) || Date.now() - Number(row.started.N) <= DEAD_MS) return row;
+    try {
+      const failed = await change(build, { state: { S: "failed" }, message: { S: STOPPED } }, row.state.S);
+      await refundDemo(row.scope.S, row.reservation?.S);
+      return failed.Attributes;
+    } catch (e) {
+      if (e.name === "ConditionalCheckFailedException") return get(id(build));
+      throw e;
+    }
+  }
+
   // Reads only the progress row, so polling never loads the workspace.
   async function show(build, scope, session, stop) {
-    const row = await get(id(build));
+    let row = await get(id(build));
     if (!row || row.scope.S !== scope || row.session.S !== hash(session)) return null;
     if (stop) {
       await change(build, { cancel: { BOOL: true } });
       return { id: build, cancelled: true };
     }
+    row = await expire(build, row);
     const started = Number(row.started.N);
-    let state = row.state.S === "queued" ? "running" : row.state.S;
-    let message = row.message?.S || "";
-    if (state === "running" && Date.now() - started > DEAD_MS) {
-      state = "failed";
-      message = STOPPED;
-    }
+    const state = row.state.S === "queued" ? "running" : row.state.S;
+    const message = row.message?.S || "";
     return {
       id: build,
       state,
@@ -148,7 +170,11 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
           Math.floor(Math.max(30000, Math.min(LONGEST_MS, remaining() - SPARE_MS)) / 1000),
         ),
       };
-      const child = spawn(bin, ["--build"], { env, stdio: ["pipe", "pipe", "ignore"] });
+      const child = spawn(bin, ["--build"], { env, stdio: ["pipe", "pipe", "pipe"] });
+      const lines = require("node:readline").createInterface({ input: child.stderr });
+      lines.on("line", (line) => {
+        if (/^Nexus HTTP [0-9]{3} (context|quota|access|policy|other)$/.test(line)) console.warn(line);
+      });
       let rest = "";
       let steps = "";
       let sent = "";
@@ -260,33 +286,37 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
   async function work(build, context) {
     if (typeof build !== "string" || !/^[0-9a-f]{64}$/.test(build)) return;
     const remaining = () => context?.getRemainingTimeInMillis?.() ?? 240000;
+    let progress;
     try {
       // Lambda may deliver the same event twice. Only one gets the job.
-      await change(build, { state: { S: "running" } }, "queued");
+      progress = (await change(build, { state: { S: "running" } }, "queued")).Attributes;
     } catch (e) {
       if (e.name === "ConditionalCheckFailedException") return;
       throw e;
     }
-    const row = await get(id(build) + ":job");
+    let row;
+    let saved = false;
     try {
+      row = await get(id(build) + ":job");
       const prepared = gunzipSync(row.payload.B);
       const ending = await run(build, prepared, await readNexusKey(), remaining);
       const reply = await store(row.scope.S, JSON.parse(prepared), ending, Number(row.expires.N));
-      if (reply.result) await finish(build, "done", { result: JSON.stringify(reply.result) });
-      else {
-        await refundDemo(row.scope.S);
+      if (reply.result) {
+        saved = true;
+        await finish(build, "done", { result: JSON.stringify(reply.result) });
+      } else {
         await finish(build, ending.cancelled ? "cancelled" : "failed", {
           message: reply.error || STOPPED,
         });
       }
     } catch (e) {
       console.error("Build failed", e.name);
-      if (row?.scope?.S) await refundDemo(row.scope.S);
       await finish(build, "failed", { message: STOPPED }).catch(() => {});
     } finally {
+      if (!saved) await refundDemo(progress?.scope?.S || row?.scope?.S, progress?.reservation?.S);
       await releaseBuildSlot(row ? JSON.parse(row.slot.S) : null);
     }
   }
 
-  return { TASK, ROUTE, start, show, work };
+  return { TASK, ROUTE, start, show, work, expire, refundDemo };
 };
