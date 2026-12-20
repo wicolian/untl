@@ -101,7 +101,7 @@ impl Fixture {
     async fn turn(&self, cookie: &str, project: Option<String>, prompt: &str, code: &str) -> (Value, Vec<Value>) {
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
-        let input = Start { prompt: prompt.into(), selection: vec![], project: project.clone(), fault: String::new(), asked: vec![] };
+        let input = Start { prompt: prompt.into(), selection: vec![], project: project.clone(), fault: String::new(), asked: vec![], intent: None };
         let prepared = self.db.transact(move |conn, _| prepare(conn, &headers, input)).await.unwrap();
         let user = prepared.owner;
         let mut calls = vec![json!(["write_file", {"path": "src/App.tsx", "content": code}])];
@@ -158,7 +158,7 @@ async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
     .await;
     let job = agent::Job {
         prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
-        past: vec![], files: Files::new(), notes: String::new(), starter: None,
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None,
     };
     let client = nexus::Nexus::new(&endpoint, "key").unwrap();
     let steps = agent::Steps::new(Box::new(|_| {}));
@@ -250,7 +250,7 @@ async fn a_question_makes_no_version_and_a_mixed_turn_keeps_its_answer() {
     let (one, _) = f.turn(&me, None, "Make a thing", APP).await;
     let id = one["project"].as_str().unwrap().to_owned();
     async fn ask(f: &Fixture, cookie: &str, prompt: &str, project: Option<String>) -> Prepared {
-        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![] };
+        let input = Start { prompt: prompt.into(), selection: vec![], project, fault: String::new(), asked: vec![], intent: None };
         let mut h = HeaderMap::new();
         h.insert(header::COOKIE, HeaderValue::from_str(cookie).unwrap());
         f.db.transact(move |conn, _| prepare(conn, &h, input)).await.unwrap()

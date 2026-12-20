@@ -193,6 +193,7 @@ pub struct Past {
 }
 
 /// The context of this turn. Everything here is data, not instructions.
+#[allow(clippy::too_many_arguments)]
 pub fn request(
     prompt: &str,
     metadata: &Value,
@@ -201,6 +202,7 @@ pub fn request(
     files: &Files,
     notes: &str,
     starter: Option<(&str, &Files)>,
+    intent: Option<&super::intent::Intent>,
 ) -> String {
     let mut out = String::new();
     let sets = metadata["datasets"].as_array().map_or(0, Vec::len);
@@ -253,6 +255,13 @@ pub fn request(
     if !notes.is_empty() {
         out.push_str(&format!("{notes}\n\n"));
     }
+    if let Some(intent) = intent {
+        out.push_str(&super::intent::text(intent));
+        out.push('\n');
+    }
+    let skills = super::skills::render(&super::skills::pick(prompt, metadata, intent));
+    out.push_str(&skills);
+    out.push_str("\n\n");
     out.push_str(&format!("THE REQUEST\n{prompt}"));
     out
 }

@@ -21,9 +21,15 @@ type ReadonlyJSONObject = Extract<ThreadMessageLike["content"], readonly unknown
     ? NonNullable<A>
     : never
   : never;
-import { ArrowUp, Check, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
-import { AgentSteps, WorkLog } from "../AgentSteps";
+import { ArrowUp, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
 import type { AgentStep } from "../agentBuild";
+import {
+  BuildStepPart,
+  ReasoningPart,
+  ThinkingBlock,
+  ThinkingGroup,
+  ThinkingMeta,
+} from "./Reasoning";
 import { Markdown } from "./Markdown";
 import { askTools } from "./AskCards";
 import type { Ask, AskAnswer } from "./asks";
@@ -209,7 +215,16 @@ export function Conversation({
       list.push({
         id: "progress",
         role: "assistant",
-        content: [{ type: "reasoning", text: progress.label }],
+        content: [
+          { type: "reasoning", text: progress.label },
+          ...(progress.work ?? []).map((step) => ({
+            type: "tool-call" as const,
+            toolCallId: `progress:${step.id}`,
+            toolName: "build_step",
+            args: { kind: step.kind, text: step.text, detail: step.detail ?? "" },
+            result: { state: step.state, ms: step.ms },
+          })),
+        ],
         status: { type: "running" },
         metadata: { custom: { progress: true } },
       });
@@ -344,7 +359,7 @@ function BuiltParts({ ms }: { ms?: number }) {
     <>
       {line && <p className="ed-meta">{line}</p>}
       {steps.length > 0 && (
-        <WorkLog
+        <ThinkingBlock
           steps={steps.map((s, i) => ({
             id: i,
             kind: s.args.kind ?? "",
@@ -383,22 +398,25 @@ function ProgressMessage() {
                 </button>
               )}
             </div>
-            {progress.work ? (
-              <AgentSteps steps={progress.work} />
-            ) : (
-            <ol>
-              {progress.steps.map((step) => (
-                <li key={step.label} className={"is-" + step.state}>
-                  {step.state === "done" ? (
-                    <Check size={13} aria-hidden="true" />
-                  ) : (
-                    <span className="ed-dot" aria-hidden="true" />
-                  )}
-                  {step.label}
-                </li>
-              ))}
-            </ol>
-            )}
+            <ThinkingMeta.Provider
+              value={{
+                running: true,
+                seconds: progress.seconds,
+                current:
+                  [...(progress.work ?? [])]
+                    .reverse()
+                    .find((s) => s.kind !== "think" && s.text)?.text ??
+                  progress.label,
+              }}
+            >
+              <MessagePrimitive.Parts
+                components={{
+                  Reasoning: ReasoningPart,
+                  ReasoningGroup: ThinkingGroup,
+                  tools: { by_name: { build_step: BuildStepPart } },
+                }}
+              />
+            </ThinkingMeta.Provider>
           </div>
     </MessagePrimitive.Root>
   );

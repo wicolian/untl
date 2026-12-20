@@ -7,6 +7,7 @@ import {
   Eye,
   KeyRound,
   LoaderCircle,
+  MessageCircleQuestion,
   RotateCcw,
   Send,
   Users,
@@ -29,6 +30,8 @@ import {
   type DataAnswer,
   type DataAskArgs,
   type DataSource,
+  type IntentAnswer,
+  type IntentAskArgs,
   type KeyAnswer,
   type KeyAskArgs,
   type Match,
@@ -776,6 +779,66 @@ function RetryCard({ args, result, addResult }: Render<RetryAskArgs, RetryAnswer
   );
 }
 
+/* ---------------------------------------------------------------- intent */
+
+// One short question from the intent step, when something essential is
+// missing. The answer goes back into the build as a note; the build carries
+// on when the person answers or chooses to build anyway.
+function IntentCard({ args, result, addResult }: Render<IntentAskArgs, IntentAnswer>) {
+  const [answer, setAnswer] = useState("");
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!result) box.current?.focus({ preventScroll: true });
+  }, [result]);
+  if (result) {
+    const done =
+      "skip" in result
+        ? "Building with what you gave."
+        : `Building for: ${result.answer}`;
+    return <Card icon={null} title="" done={done} />;
+  }
+  const ready = answer.trim().length > 0;
+  return (
+    <Card icon={<MessageCircleQuestion size={15} />} title={args.question}>
+      {args.who && args.job && (
+        <p className="ask-why">
+          Understood: {args.job} for {args.who}.
+        </p>
+      )}
+      <form
+        className="ask-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) addResult({ kind: "intent", answer: answer.trim() });
+        }}
+      >
+        <label className="sr-only" htmlFor="ask-intent-answer">
+          Your answer
+        </label>
+        <Input
+          id="ask-intent-answer"
+          ref={box}
+          value={answer}
+          placeholder="Type your answer"
+          onChange={(e) => setAnswer(e.target.value)}
+        />
+        <Button type="submit" size="sm" disabled={!ready}>
+          Continue
+        </Button>
+      </form>
+      <div className="ask-actions">
+        <button
+          type="button"
+          className="u-link"
+          onClick={() => addResult({ kind: "intent", skip: true })}
+        >
+          Build it anyway
+        </button>
+      </div>
+    </Card>
+  );
+}
+
 /* ---------------------------------------------------------------- tools */
 
 // The five ask cards as assistant-ui tool UIs, for MessagePrimitive.Parts
@@ -791,4 +854,5 @@ export const askTools: Record<string, ToolCallMessagePartComponent> = {
   ask_access: tool(AccessCard),
   ask_publish: tool(PublishCard),
   ask_retry: tool(RetryCard),
+  ask_intent: tool(IntentCard),
 };

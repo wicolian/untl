@@ -64,6 +64,8 @@ export async function runAgentBuild(
     fault?: string;
     // Answers from inline asks, passed to the builder as notes.
     asked?: unknown[];
+    // The structured intent from the intent step, when it ran.
+    intent?: unknown;
   },
   signal: AbortSignal,
   onSteps: (steps: AgentStep[]) => void,
@@ -76,6 +78,7 @@ export async function runAgentBuild(
     ...(input.project ? { project: input.project } : {}),
     ...(input.fault ? { fault: input.fault } : {}),
     ...(input.asked?.length ? { asked: input.asked } : {}),
+    ...(input.intent ? { intent: input.intent } : {}),
   });
   const stop = () => void api(`/api/builds/${id}/cancel`, {}).catch(() => {});
   if (signal.aborted) {

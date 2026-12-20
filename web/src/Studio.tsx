@@ -926,6 +926,8 @@ export function Studio({
   const replays = useRef<Record<string, Replay>>({});
   // The answers the next build carries to the builder as notes.
   const asked = useRef<unknown[]>([]);
+  // The intent read from the request before a new app is built, with its text.
+  const intentRef = useRef<{ prompt: string; value: unknown } | null>(null);
   // A build waiting for a page change (new data in the context, a new model
   // config) before it can start again with fresh state.
   const [resume, setResume] = useState<{
@@ -1446,6 +1448,36 @@ export function Studio({
         }
       }
     }
+    // The intent step: one fast call reads the request into who, the job,
+    // audience, data and end condition. When something essential is missing
+    // the chat asks one short question in a card.
+    if (!draft && !repair && viaAgent && context.enabled && intentRef.current?.prompt !== text) {
+      work("Reading your request…");
+      const read = await optional<{
+        intent: unknown;
+        question?: string | null;
+      }>("/api/builder/intent", { prompt: text, selection });
+      work("");
+      if (read.state === "ok" && read.data.intent) {
+        intentRef.current = { prompt: text, value: read.data.intent };
+        if (read.data.question) {
+          const info = read.data.intent as { who?: string; job?: string };
+          pushAsk(
+            {
+              tool: "ask_intent",
+              request: text,
+              args: {
+                question: read.data.question,
+                ...(info.who ? { who: info.who } : {}),
+                ...(info.job ? { job: info.job } : {}),
+              },
+            },
+            { repair, request },
+          );
+          return;
+        }
+      }
+    }
     if (!viaNexus && needsKey) {
       pushAsk(
         {
@@ -1761,8 +1793,11 @@ export function Studio({
       throw Error("Your app could not be saved. Check your connection and try again.");
     const notes = asked.current;
     asked.current = [];
+    const intent =
+      intentRef.current?.prompt === prompt ? intentRef.current.value : undefined;
+    intentRef.current = null;
     const built = await runAgentBuild(
-      { prompt, selection, project, fault, asked: notes },
+      { prompt, selection, project, fault, asked: notes, intent },
       controller.signal,
       onSteps,
     );
@@ -2439,6 +2474,11 @@ export function Studio({
         return again();
       case "retry":
         return result.again ? again() : closeIfIdle();
+      case "intent": {
+        if ("skip" in result) return again();
+        asked.current = [...asked.current, { kind: "intent", answer: result.answer }];
+        return again();
+      }
       case "access": {
         if ("cancel" in result) return;
         pendingAccess.current = result;
