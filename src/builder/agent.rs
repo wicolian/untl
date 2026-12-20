@@ -41,6 +41,8 @@ pub struct Job {
     pub notes: String,
     /// A starter template seeded into a fresh project, when one fits.
     pub starter: Option<starters::Starter>,
+    /// The approved plan this build must follow, when one was approved.
+    pub plan: Option<super::plan::Plan>,
 }
 
 #[derive(Clone)]
@@ -153,7 +155,8 @@ pub async fn run(
             &job.past,
             &job.files,
             &job.notes,
-            job.starter.as_ref().map(|s| (s.title.as_str(), &s.files)))}),
+            job.starter.as_ref().map(|s| (s.title.as_str(), &s.files)),
+            job.plan.as_ref())}),
     ];
     let mut run = Run {
         start: job.files.clone(),
