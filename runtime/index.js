@@ -977,6 +977,16 @@ async function shareAccess(app, event, now) {
       check(await store.setEmbedAuth(app, text, clock()), 409, 'This app was updated already. Reload.');
       return { ok: true };
     }
+    if (event.op === 'embed-origins') {
+      // The owner changed which sites may frame the app (embed.origins).
+      check(hex(event.id) && (event.origins === null || Array.isArray(event.origins)), 400, 'Invalid embed sites.');
+      const embed = event.origins && event.origins.length
+        ? live.validateEmbed({ origins: event.origins }, true) : null;
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      check(await store.setEmbedOrigins(app, embed, clock()), 409, 'This app was updated already. Reload.');
+      return { ok: true };
+    }
     if (event.op === 'rows') {
       // The owner set or cleared the app's row rule (docs/row-scoping.md).
       check(hex(event.id) && (event.rule === null || object(event.rule)), 400, 'Invalid rule.');

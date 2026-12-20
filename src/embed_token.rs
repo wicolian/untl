@@ -625,6 +625,134 @@ fn jwks_url(raw: &str) -> Outcome<String> {
     Ok(value.to_owned())
 }
 
+/// Change which sites may frame the app (embed.origins). The full list is sent
+/// each time; an empty list stops framing. Same rules as launch: exact https
+/// origins (http localhost only on a local server), up to five, unique.
+async fn set_origins(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Outcome<Json<Value>> {
+    let origins = body
+        .as_object()
+        .filter(|m| m.len() == 1)
+        .and_then(|m| m.get("origins"))
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| Error::bad("Send an object with one key: origins."))?;
+    let target = id.clone();
+    let (out, hosted) = db
+        .transact(move |conn, now| {
+            let (_user, hosted) = owner_app(conn, &h, &id)?;
+            let row: Option<(Option<i64>, i64, String)> = conn
+                .query_row(
+                    "SELECT closed, deadline, snapshot FROM custom_apps WHERE id=?1",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let Some((closed, deadline, snapshot)) = row else {
+                return Err(Error::missing());
+            };
+            if closed.is_some() || deadline <= now {
+                return Err(Error::gone());
+            }
+            let snap: Value = serde_json::from_str(&snapshot).unwrap_or(Value::Null);
+            if snap["accessPlan"].is_object()
+                || snap["shareWith"].is_string()
+                || snap["customDomain"] == true
+                || snap["embedOrigin"].is_string()
+            {
+                return Err(Error::bad(
+                    "Embed sites are only for link apps. Close this app and launch a new link app to embed it.",
+                ));
+            }
+            let parsed = crate::assist::parse_embed(Some(&json!({"origins": origins})), hosted)?;
+            let stored = parsed.filter(|list| !list.is_empty());
+            let (assistant, _) = crate::assist::load(conn, &id)?;
+            crate::assist::save(conn, &id, &assistant, &stored)?;
+            // Keep the project file in step so the next release or chat change
+            // does not drop the sites.
+            if let Some(project) = project_of(conn, &id)? {
+                keep_in_project(conn, &project, &stored, now)?;
+            }
+            let list = stored.unwrap_or_default();
+            Ok((json!({"origins": list}), hosted))
+        })
+        .await?;
+    if hosted {
+        push_origins(&target, out["origins"].clone()).await?;
+    }
+    Ok(Json(out))
+}
+
+fn project_of(conn: &Connection, app: &str) -> Outcome<Option<String>> {
+    let linked: Option<String> = conn
+        .query_row("SELECT project FROM custom_apps WHERE id=?1", [app], |r| r.get(0))
+        .optional()?
+        .flatten();
+    if linked.is_some() {
+        return Ok(linked);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT id FROM projects WHERE app=?1 ORDER BY updated DESC LIMIT 1",
+            [app],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn keep_in_project(
+    conn: &Connection,
+    project: &str,
+    origins: &Option<Vec<String>>,
+    now: i64,
+) -> Outcome<()> {
+    let latest: Option<String> = conn
+        .query_row(
+            "SELECT file FROM project_versions WHERE project=?1 AND file<>'' ORDER BY n DESC LIMIT 1",
+            [project],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(file) = latest else {
+        return Ok(());
+    };
+    let mut parts = crate::appfile::parse(&file)?;
+    if parts.embed.as_deref() == origins.as_deref() {
+        return Ok(());
+    }
+    parts.embed = origins.clone();
+    let normalized = crate::appfile::write(&parts);
+    if normalized == file {
+        return Ok(());
+    }
+    let message = match origins {
+        Some(list) if !list.is_empty() => format!("Allow {} to embed", list.join(", ")),
+        _ => "Stop allowing embeds".to_owned(),
+    };
+    let message: String = message.chars().take(120).collect();
+    crate::projects::insert_version(conn, project, &normalized, &message, "You", now)?;
+    Ok(())
+}
+
+/// Send an app's embed sites to the hosted runtime at once.
+async fn push_origins(id: &str, origins: Value) -> Outcome<()> {
+    if crate::cloud::origin().is_none() {
+        return Ok(());
+    }
+    crate::cloud::owner_call(json!({"op": "embed-origins", "id": id, "origins": origins}))
+        .await
+        .map_err(|_| {
+            Error::bad(
+                "The change is saved, but the hosted app did not get it yet. Try again in a moment.",
+            )
+        })?;
+    Ok(())
+}
+
 async fn revoke(
     State(db): State<Database>,
     h: HeaderMap,
@@ -832,6 +960,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/apps/{id}/embed-auth/secret", post(rotate_secret))
         .route("/api/apps/{id}/embed-auth/jwks", post(set_jwks))
         .route("/api/apps/{id}/embed-auth/revoke", post(revoke))
+        .route("/api/apps/{id}/embed-origins", post(set_origins))
         .route("/api/share/{token}/embed/session", post(exchange))
 }
 
@@ -1321,5 +1450,123 @@ mod tests {
             jwks_url(" https://keys.example.test/.well-known/jwks.json ").unwrap(),
             "https://keys.example.test/.well-known/jwks.json"
         );
+    }
+
+    #[tokio::test]
+    async fn embed_origins_save_for_the_owner_keep_the_project_and_refuse_others() {
+        let f = fixture().await;
+        let app = f.app_id.clone();
+        let project = "p".repeat(32);
+        let file = "<!doctype html><html><head></head><body><p>hi</p></body></html>";
+        f.db.transact(move |conn, now| {
+            conn.execute(
+                "INSERT INTO projects(id,owner,title,created,updated,bytes,app,release)
+                 VALUES(?1,(SELECT MIN(id) FROM owners),'Deals',?2,?2,0,?3,0)",
+                params![project, now, app],
+            )?;
+            conn.execute(
+                "INSERT INTO project_versions(project,n,id,parent,message,author,at,size,file)
+                 VALUES(?1,1,'v1','','From running app','You',?2,100,?3)",
+                params![project, now, file],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let path = format!("/api/apps/{}/embed-origins", f.app_id);
+        let (code, out) = call_owner(
+            &f,
+            "POST",
+            &path,
+            Some(json!({"origins": ["https://app.example.com"]})),
+        )
+        .await;
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(out["origins"], json!(["https://app.example.com"]));
+        let token = f.share.clone();
+        assert_eq!(
+            crate::assist::frame_origins(&f.db, token).await.unwrap(),
+            vec!["https://app.example.com".to_owned()]
+        );
+        // The next release reads the project file, so the site is kept there.
+        let project = "p".repeat(32);
+        let latest: String = f
+            .db
+            .transact(move |conn, _| {
+                Ok(conn.query_row(
+                    "SELECT file FROM project_versions WHERE project=?1 ORDER BY n DESC LIMIT 1",
+                    [project],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::appfile::parse(&latest).unwrap().embed,
+            Some(vec!["https://app.example.com".to_owned()])
+        );
+        // Paths and wildcards are refused.
+        for bad in ["https://app.example.com/path", "https://*.example.com", "ftp://example.com"] {
+            let (code, _) =
+                call_owner(&f, "POST", &path, Some(json!({"origins": [bad]}))).await;
+            assert_eq!(code, 400, "{bad}");
+        }
+        // A builder in the same workspace, and an account outside it, are refused.
+        let signup = json!({"name":"member","email":"member@example.test","password":"test-password"});
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/signup")
+            .header("host", "studio.local.test")
+            .header("origin", "http://studio.local.test")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(signup.to_string()))
+            .unwrap();
+        let response = f.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        let member = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .unwrap()
+            .to_owned();
+        let (code, _) = call(
+            &f,
+            "POST",
+            &path,
+            &member,
+            "",
+            Some(json!({"origins": ["https://other.example.com"]})),
+        )
+        .await;
+        assert_eq!(code, 404);
+        f.db.transact(|conn, now| {
+            conn.execute(
+                "INSERT INTO members(workspace,user,role,added)
+                 VALUES((SELECT MIN(id) FROM owners),(SELECT MAX(id) FROM owners),'builder',?1)",
+                [now],
+            )?;
+            conn.execute(
+                "UPDATE sessions SET workspace=(SELECT MIN(id) FROM owners)
+                 WHERE owner=(SELECT MAX(id) FROM owners)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let (code, _) = call(
+            &f,
+            "POST",
+            &path,
+            &member,
+            "",
+            Some(json!({"origins": ["https://other.example.com"]})),
+        )
+        .await;
+        assert_eq!(code, 403);
+        let id = f.app_id.clone();
+        let kept = crate::assist::frame_origins(&f.db, f.share.clone()).await.unwrap();
+        assert_eq!(kept, vec!["https://app.example.com".to_owned()], "{id}");
     }
 }
