@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: Smaller Recall search index
+
+**Before:** Recall stored each message or call passage ID twice for every distinct word. Long IDs could fill a hosted workspace and block every save.
+
+**After:** Each word points to a short number. On first open, Untl rebuilds the old index from saved lists and reclaims the unused space. Search results and source links stay the same.
+
+**Who sees it:** People with saved message or call lists, especially those near the hosted workspace limit.
+
+**Why:** The hosted service stores the entire compressed database, including its search index.
+
 ## 2026-12-20: Labelled writes in builder projects
 
 **Before:** An app could save a score or a registration while its project's actions list showed no writes.
