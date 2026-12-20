@@ -32,12 +32,12 @@ export default function Home() {
       <main id="top" className="container-1200">
         <section className="intro">
           <h1>
-            Map your business.
+            A working POC on your prospect&apos;s data.
             <br />
-            Build apps on it.
+            Live before lunch ends.
           </h1>
           <p>
-            <strong>Your map stays.</strong> When an app closes, the records it updated stay with your team.
+            <strong>Your map stays.</strong> Each prospect sees only their rows. When the deal closes, the app ends and the result stays with your team.
           </p>
           <div className="actions">
             <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary">
