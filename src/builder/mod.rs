@@ -5,6 +5,7 @@
 mod agent;
 pub(crate) use agent::MARK;
 pub(crate) mod asks;
+mod declarations;
 mod derived;
 pub(crate) mod files;
 mod honest;
@@ -239,6 +240,7 @@ pub fn with_new_settings(source: &str, parts: &appfile::Parts) -> Option<String>
     if parts.functions.is_object() {
         settings["functions"] = parts.functions.clone();
     }
+    declarations::sync(&source.files, &mut settings);
     source
         .files
         .insert("src/untl.json".into(), serde_json::to_string_pretty(&settings).ok()?);

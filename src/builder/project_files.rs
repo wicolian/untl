@@ -120,7 +120,7 @@ pub(crate) fn export_entries(
 /// version shows the same tree a new one stores.
 fn own_files(source: &Source) -> Files {
     let mut files = Project::new(source.files.clone()).files;
-    derived::add(&mut files);
+    derived::restore(&mut files);
     files
 }
 

@@ -162,3 +162,48 @@ async fn another_workspace_cannot_read_a_projects_files() {
         assert!(!String::from_utf8_lossy(&bytes_out).contains("Desk"), "{path} leaked: {}", bytes.len());
     }
 }
+
+#[test]
+fn project_writes_have_labels_without_becoming_connector_calls() {
+    let app = r#"import { useRecords } from "@/lib/untl";
+        type Vote = { vote: number };
+        export default function App() {
+            const { add } = useRecords<Vote>();
+            return <button onClick={() => add({ vote: 1 })}>Vote</button>;
+        }"#;
+    let settings = json!({
+        "title": "Judging",
+        "tables": {"scores": {"columns": {"score": {"type": "number"}}}},
+        "functions": {
+            "save_score": {"writes": ["scores"], "who": ["owner"], "code": "function(input, db) { return db.insert('scores', input); }"},
+            "reset_score": {"label": "Clear my score", "writes": ["scores"], "code": "function(input, db) { db.delete('scores', input.id); }"},
+            "list_scores": {"writes": [], "code": "function(input, db) { return db.list('scores'); }"}
+        },
+        "actions": [{"name": "post_review", "label": "Post review", "tool": "github.comment",
+            "with": {"number": "number", "body": "body"}, "mode": "ask"}]
+    });
+    let files = checked(Files::from([
+        ("src/App.tsx".into(), app.into()),
+        ("src/untl.json".into(), settings.to_string()),
+    ])).unwrap();
+    let mut saved: Value = serde_json::from_str(&files["src/untl.json"]).unwrap();
+    let labels: Vec<_> = saved["actions"].as_array().unwrap().iter()
+        .map(|a| (a["name"].as_str().unwrap(), a["label"].as_str().unwrap())).collect();
+    assert_eq!(labels, [("post_review", "Post review"), ("reset_score", "Clear my score"),
+        ("save_score", "Save score"), ("add_record", "Add a record")]);
+    let html = "<!doctype html><html><head><title>Judging</title></head><body>Judging</body></html>";
+    let (parts, _) = agent::assemble(html, Some(&files["src/untl.json"])).unwrap();
+    assert_eq!(parts.actions.as_array().unwrap().len(), 1);
+    assert_eq!(parts.actions[0]["tool"], "github.comment");
+    assert_eq!(parts.functions["save_score"]["who"], json!(["owner"]));
+    assert_eq!(parts.functions["save_score"]["label"], "Save score");
+    assert!(!files["src/actions.ts"].contains("return act(\"add_record\""));
+    assert_eq!(checked(files.clone()).unwrap(), files);
+
+    saved["functions"] = json!({"list_scores": settings["functions"]["list_scores"]});
+    let mut edited = files;
+    edited.insert("src/untl.json".into(), saved.to_string());
+    edited.insert("src/App.tsx".into(), "export default function App() { return null; }".into());
+    let read: Value = serde_json::from_str(&checked(edited).unwrap()["src/untl.json"]).unwrap();
+    assert_eq!(read["actions"], settings["actions"]);
+}
