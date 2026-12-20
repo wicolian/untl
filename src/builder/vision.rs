@@ -350,12 +350,16 @@ style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data:; medi
 worker-src blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 fn locked_page(html: &str) -> String {
-    let meta = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{LOCKED_CSP}\">");
-    let lower = html.to_ascii_lowercase();
-    match lower.find("<head").and_then(|at| lower[at..].find('>').map(|end| at + end + 1)) {
-        Some(at) => format!("{}{meta}{}", &html[..at], &html[at..]),
-        None => format!("{meta}{html}"),
-    }
+    // The policy goes first, before any of the app's markup: after a doctype the
+    // parser puts this meta in the implied <head>, and a later <html> or <head>
+    // in the app's page only merges into it.
+    let trimmed = html.trim_start();
+    let rest = if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("<!doctype") {
+        trimmed.find('>').map_or("", |end| &trimmed[end + 1..])
+    } else {
+        trimmed
+    };
+    format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{LOCKED_CSP}\">{rest}")
 }
 
 async fn render_browser(html: &str) -> Result<Vec<Shot>, String> {
@@ -621,7 +625,8 @@ mod tests {
             assert!(page.contains(rule), "missing {rule}");
         }
         assert!(!super::LOCKED_CSP.contains("'self'") && !super::LOCKED_CSP.contains("file:") && !super::LOCKED_CSP.contains("http"));
-        assert!(super::locked_page("<div>no head</div>").starts_with("<meta http-equiv=\"Content-Security-Policy\""));
+        let early = super::locked_page("<img src=\"file:///etc/passwd\"><!-- <head> --><html><head></head></html>");
+        assert!(early.starts_with("<!doctype html><meta http-equiv=\"Content-Security-Policy\""), "the policy must precede app markup that comes before <head>");
     }
 
     use super::*;
