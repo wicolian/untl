@@ -131,6 +131,44 @@ An intermediate try is not in the table: feeding sample rows and the new prompt 
 
 What this does not cover: one run per prompt, one model (Nexus Auto), synthetic sample rows, a phone check at page load (not full interaction), and connector actions are checked as declarations in the source, not executed against a live Jira or database.
 
+## Builder intelligence layer: on and off (20 Dec 2026)
+
+The layer is the skills block in the builder prompt, a design lint on every passing build, a once-only design review at finish, and the intent step (one fast call that reads who, job, audience, data and end condition before a new build). `UNTL_BUILDER_SKILLS=off` turns all four off, so one binary runs both arms. Reasoning summaries are not switched.
+
+Method: two local servers from the same commit with Nexus Auto and `UNTL_PLAN_LIMIT=1000`. `scripts/eval-builder.mjs --intent` calls `POST /api/builder/intent` first and passes the intent to `POST /api/builds`, as Studio does (a question is skipped). Nine prompts in [builder-prompts-skills.json](builder-prompts-skills.json): five template-shaped prompts from the connected-map set and four open ones (event check-in, lunch poll, room booking, standup notes). Three rounds per arm, 27 builds each. Raw results are in [builder-skills/](builder-skills/). "AI-UI tells" counts the review's own tell list in the final source (with its overlay and kit exceptions) plus raw `<table>` and `<button>`, so it shows whether the rule held, not general design quality.
+
+| | layer on | layer off |
+|---|---|---|
+| Builds run | 27 | 27 |
+| Passed all 6 checks | 16 | 14 |
+| One-page fallbacks | 0 | 0 |
+| Median wall time, s (incl. intent) | 30.4 | 18.3 |
+| Median intent step, s | 1.2 | 0.0 |
+| Tokens per build (avg) | 319270.0 | 265994.2 |
+| Model-loop builds per app (avg) | 2.0 | 1.7 |
+| Failed builds per app (avg) | 0.3 | 0.2 |
+| Finish holds per app (avg, repair rounds) | 0.0 | 0.0 |
+| AI-UI tells in final source (total) | 0 | 3 |
+| Apps with any tell | 0 | 3 |
+| Apps that finished with review issues left | 0 | 0 |
+| Reasoning summary steps shown (total) | 201 | 194 |
+| check mapBound | 25/27 | 25/27 |
+| check noDeadButtons | 27/27 | 27/27 |
+| check actionsAndTables | 18/27 | 17/27 |
+| check emptyAndError | 26/27 | 27/27 |
+| check fastBuild | 27/27 | 25/27 |
+| check phoneRenders | 26/27 | 27/27 |
+
+What it shows, honestly:
+
+- Pass rate 16 of 27 with the layer, 14 of 27 without. The whole gap is the event check-in prompt (3 of 3 with, 1 of 3 without: two runs went over 60 s). Every other prompt scored the same in both arms. A small gain, not a proven one.
+- No app with the layer shipped an AI-UI tell; 3 apps without it used a raw HTML table or button instead of the kit components.
+- The layer costs time and tokens: median build 30.4 s against 18.3 s, and 20 % more tokens per build. The intent step is about 1.2 s of that (Nexus Auto served every intent call with a fast model). Most of the rest is the skills block riding on every model call and more rewriting of the starter on template-shaped prompts. Trimming the block for template-shaped prompts is the next lever.
+- The finish review held the agent 0 times in 54 builds: the tells were fixed or never written before finish. It stays as a safety net.
+- The lunch poll, room booking and standup prompts fail `actionsAndTables` in both arms. They save entries with `useRecords`, which the data skill recommends for simple lists, while the check asks for declared tables and actions. The check and the skill need to agree; the layer does not change this.
+
+What this does not cover: three rounds per arm (b01 without the layer ranged from 13 s to 35 s), one model router, synthetic rows, a phone check at page load only, and a tell count that uses the layer's own rule.
+
 ## Builder evaluation: 33 prompts, 3 repeats (20 Dec 2026)
 
 Follow-up to the 12-prompt run above. 18 more B2B prompts were added (b13 to b30: sales POCs on other objects, partner and event portals, ops consoles, approval flows, customer pages, internal tools, awkward user wording, single-object and all-four-object binds) and 3 non-template prompts (b31 to b33: check-in desk, field visit log, warehouse return form, which match no starter template). All 33 prompts and the sample rows are in [builder-prompts.json](builder-prompts.json). The six checks are unchanged from the 12-prompt run.

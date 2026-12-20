@@ -203,7 +203,7 @@ fn app_owner(conn: &Connection, app: &str) -> Outcome<Option<i64>> {
         .optional()?)
 }
 
-fn link_of(conn: &Connection, owner: i64) -> Outcome<Option<(i64, String, String)>> {
+pub(crate) fn link_of(conn: &Connection, owner: i64) -> Outcome<Option<(i64, String, String)>> {
     Ok(conn
         .query_row(
             "SELECT installation,login,account FROM hand_links WHERE owner=?1",

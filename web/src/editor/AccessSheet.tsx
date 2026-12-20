@@ -211,7 +211,7 @@ export function AccessSheet({
             )}
             <section className="as-sec">
               <h3>Who</h3>
-              {assigned ?? <WhoPicker app={app} reload={reload} />}
+              {assigned ?? <WhoPicker app={app} reload={reload} canConnect={!!domain} />}
             </section>
             <section className="as-sec">
               <h3>Rows</h3>
@@ -260,7 +260,7 @@ export function AccessSheet({
   );
 }
 
-function WhoPicker({ app, reload }: { app: AppRun; reload: () => Promise<void> }) {
+function WhoPicker({ app, reload, canConnect }: { app: AppRun; reload: () => Promise<void>; canConnect: boolean }) {
   const site = app.site;
   const [who, setWho] = useState<Who>(() => whoFrom(app));
   const [domain, setDomain] = useState(site?.plan.mode === "domain" ? site.plan.domain : "");
@@ -305,7 +305,8 @@ function WhoPicker({ app, reload }: { app: AppRun; reload: () => Promise<void> }
     setContacts(list);
     setPicked(new Set(list.map((c) => c.email.toLowerCase())));
   }
-  const needsSite = who !== "link" && !site;
+  const unavailable = (option: Who) =>
+    (!site && option !== "link") || (option === "deal" && crm === "missing");
   const plan: SitePlan | null =
     who === "link"
       ? { mode: "open" }
@@ -361,14 +362,14 @@ function WhoPicker({ app, reload }: { app: AppRun; reload: () => Promise<void> }
         {options.map((o) => (
           <label
             key={o.id}
-            className={"as-option" + (who === o.id ? " is-on" : "") + (o.id === "deal" && crm === "missing" ? " is-off" : "")}
+            className={"as-option" + (who === o.id ? " is-on" : "") + (unavailable(o.id) ? " is-off" : "")}
           >
             <input
               type="radio"
               name="as-who"
               value={o.id}
               checked={who === o.id}
-              disabled={o.id === "deal" && crm === "missing"}
+              disabled={unavailable(o.id)}
               onChange={() => {
                 setWho(o.id);
                 setSaved("");
@@ -459,10 +460,11 @@ function WhoPicker({ app, reload }: { app: AppRun; reload: () => Promise<void> }
           )}
         </div>
       )}
-      {needsSite ? (
+      {!site ? (
         <p className="as-note as-hold">
-          Sign-in by email needs the app on your own address. Add one under Where, then choose
-          people here.
+          {canConnect
+            ? "To require email sign-in, open Where and connect your own address first."
+            : "Email sign-in requires a hosted app with its own address."}
         </p>
       ) : (
         site && (
@@ -612,18 +614,14 @@ function RowRule({
             {reply.sentence || ruleSentence(reply.rule)}
           </p>
           {reply.rule?.kind === "match" && whoFrom(app) === "link" && (
-            <p className="as-note as-hold as-warn">
-              People opening the plain link see no rows; ask them to sign in.
+            <p className="as-note as-hold as-warn" role="note">
+              People opening the plain link see no rows. {app.site
+                ? "Send them the sign-in link for your own address."
+                : "Connect your own address so people can sign in."}
             </p>
           )}
           {reply.check?.blocked && reply.check.message && (
             <p className="as-note as-hold">{reply.check.message}</p>
-          )}
-          {reply.rule?.kind === "match" && whoFrom(app) === "link" && (
-            <p className="as-note as-hold" role="note">
-              People on the link do not sign in, so they have no email to match and see no rows.
-              Choose who signs in above, or clear the rule.
-            </p>
           )}
           <span className="as-actions">
             <button type="button" className="u-link" onClick={() => setEditing(true)}>

@@ -622,6 +622,7 @@ pub fn hosted_plan(
         }
         out.insert(tbl, binding);
     }
+    check_matches(&out)?;
     Ok(Some(json!({"on": enabled(conn, owner)?, "tables": out})))
 }
 
@@ -664,7 +665,21 @@ pub fn bindings_of(conn: &Connection, app: &str) -> Outcome<Option<Value>> {
         }
         out.insert(tbl, binding);
     }
+    check_matches(&out)?;
     Ok(Some(json!({"on": enabled(conn, owner)?, "tables": out})))
+}
+
+// Keep headroom for the rest of the hosted app item. Count UTF-8 bytes
+// across all bindings, including repeated bindings of the same object.
+fn check_matches(tables: &Map<String, Value>) -> Outcome<()> {
+    let mut bytes = 0;
+    for value in tables.values().filter_map(|t| t.get("match")) {
+        bytes += serde_json::to_vec(value)?.len();
+        if bytes > 256 * 1024 || value["groups"].as_array().is_some_and(|g| g.len() > 5000) {
+            return Err(Error::bad("Too many match groups for this hosted app. Split groups on the Business map or bind fewer tables (256 KiB total, 5,000 groups per table)."));
+        }
+    }
+    Ok(())
 }
 
 /// Open hosted apps of a workspace that have bindings: the ones a switch or a

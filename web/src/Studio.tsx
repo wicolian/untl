@@ -151,7 +151,8 @@ import { describeChanges } from "./versions";
 import { copyText, hasServer, markPublished } from "./editor/files";
 import { parseLocalInput } from "./time";
 import { track } from "./analytics";
-import { useRole, VIEWER_NOTE } from "./role";
+import { restorePlan, savePlan } from "./editor/planDraft";
+import { useRole, useWorkspaceId, VIEWER_NOTE } from "./role";
 import { optional } from "./optional";
 import { AskPageContext } from "./editor/AskCards";
 import {
@@ -646,8 +647,15 @@ export function Studio({
       /* private mode: the choice lasts for this page only */
     }
   };
-  const [plan, setPlan] = useState<Plan | null>(null);
-  const [planRequest, setPlanRequest] = useState("");
+  const workspaceId = useWorkspaceId();
+  const planOwner = JSON.stringify([owner, workspaceId]);
+  const [restoredPlan] = useState(() =>
+    restoreStored && !reuse && !again && !seed && !startTemplate && !autoBuild && !startModal
+      ? restorePlan(planOwner, initialProject)
+      : null,
+  );
+  const [plan, setPlan] = useState<Plan | null>(restoredPlan?.plan ?? null);
+  const [planRequest, setPlanRequest] = useState(restoredPlan?.plan.purpose ?? "");
   const [planRun, setPlanRun] = useState<{
     controller: AbortController;
     startedAt: number;
@@ -696,7 +704,7 @@ export function Studio({
   }, [projectId, initialProject]);
   const initialOpened = useRef(false);
   useEffect(() => {
-    if (initialProject && !initialOpened.current && !projectId && !draft) {
+    if (initialProject && !restoredPlan && !initialOpened.current && !projectId && !draft) {
       initialOpened.current = true;
       void openTemplateKey("project-" + initialProject);
     }
@@ -883,11 +891,23 @@ export function Studio({
     );
   }
   const [selection, select] = useState<Selection[]>(() => {
+    if (restoredPlan) return restoredPlan.selection.filter((s) =>
+      context.datasets.some((d) => d.id === s.id),
+    );
     if (seed) return [{ id: seed, fields: [] }];
     if (again) return reuseSelection(again, context.datasets);
     return [];
   });
   const [pending, pick] = useState(selection);
+  const planProject = useRef(initialProject);
+  const hadPlan = useRef(false);
+  useEffect(() => {
+    if (!plan && !hadPlan.current) return;
+    hadPlan.current = !!plan;
+    if (!savePlan(planOwner, planProject.current, plan ? { plan, selection } : null)) {
+      setPlanError("This browser could not save your plan. Keep this tab open until you build.");
+    }
+  }, [plan, selection, planOwner]);
   // Why this draft cannot be published here, shown inside the Publish panel.
   const [publishBlock, setPublishBlock] = useState("");
   const [contractRequest, setContractRequest] = useState(0);
@@ -976,6 +996,8 @@ export function Studio({
   const replays = useRef<Record<string, Replay>>({});
   // The answers the next build carries to the builder as notes.
   const asked = useRef<unknown[]>([]);
+  // The intent read from the request before a new app is built, with its text.
+  const intentRef = useRef<{ prompt: string; value: unknown } | null>(null);
   // A build waiting for a page change (new data in the context, a new model
   // config) before it can start again with fresh state.
   const [resume, setResume] = useState<{
@@ -1024,6 +1046,11 @@ export function Studio({
   const revisionRef = useRef<HTMLTextAreaElement>(null);
   const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (restoredPlan) {
+      setModeState("plan");
+      write(restoredPlan.plan.purpose);
+      return;
+    }
     const returning = draftReturn.current;
     if (reuse || seed || followUp || again) return;
     const saved = returning
@@ -1488,9 +1515,23 @@ export function Studio({
           }
         }
       }
+      // The intent step runs first, so the plan is written for the right
+      // person and audience. A plan is editable, so its question is not asked
+      // here; the build that follows reuses this intent.
+      if (intentRef.current?.prompt !== clean) {
+        const read = await optional<{ intent: unknown }>("/api/builder/intent", {
+          prompt: clean,
+          selection: chosen,
+        });
+        if (controller.signal.aborted) return;
+        intentRef.current =
+          read.state === "ok" && read.data.intent ? { prompt: clean, value: read.data.intent } : null;
+      }
+      const intent = intentRef.current?.prompt === clean ? intentRef.current.value : undefined;
       const reply = await api<{ plan: unknown }>("/api/builder/plan", {
         prompt: clean,
         selection: chosen,
+        ...(intent ? { intent } : {}),
       });
       if (controller.signal.aborted) return;
       setPlan(parsePlan(reply.plan));
@@ -1520,7 +1561,7 @@ export function Studio({
     if (planProblems(plan, planObjects).length) return;
     setPlanError("");
     setApprovedPlan(plan);
-    void build(false, undefined, false, plan);
+    void build(false, { text: planRequest.trim() || plan.purpose, nexus: true }, false, plan);
   }
   async function build(
     repair = false,
@@ -1531,9 +1572,9 @@ export function Studio({
     // New apps on Nexus, and every change to one, go to the project builder.
     const viaAgent =
       context.enabled &&
-      (draft
+      (!!approved || (draft
         ? isProject(draft.html)
-        : config.provider === "nexus" && !(components && selection.length > 0));
+        : config.provider === "nexus" && !(components && selection.length > 0)));
     const viaNexus =
       viaAgent ||
       (repair && context.enabled) ||
@@ -1566,6 +1607,36 @@ export function Studio({
           pick(attach);
           asked.current = [{ kind: "data", via: "list", name: check.data.matched ?? "" }];
           setResume({ repair, request, datasetId: attach[0].id });
+          return;
+        }
+      }
+    }
+    // The intent step: one fast call reads the request into who, the job,
+    // audience, data and end condition. When something essential is missing
+    // the chat asks one short question in a card.
+    if (!draft && !repair && viaAgent && context.enabled && intentRef.current?.prompt !== text) {
+      work("Reading your request…");
+      const read = await optional<{
+        intent: unknown;
+        question?: string | null;
+      }>("/api/builder/intent", { prompt: text, selection });
+      work("");
+      if (read.state === "ok" && read.data.intent) {
+        intentRef.current = { prompt: text, value: read.data.intent };
+        if (read.data.question) {
+          const info = read.data.intent as { who?: string; job?: string };
+          pushAsk(
+            {
+              tool: "ask_intent",
+              request: text,
+              args: {
+                question: read.data.question,
+                ...(info.who ? { who: info.who } : {}),
+                ...(info.job ? { job: info.job } : {}),
+              },
+            },
+            { repair, request },
+          );
           return;
         }
       }
@@ -1891,8 +1962,11 @@ export function Studio({
       throw Error("Your app could not be saved. Check your connection and try again.");
     const notes = asked.current;
     asked.current = [];
+    const intent =
+      intentRef.current?.prompt === prompt ? intentRef.current.value : undefined;
+    intentRef.current = null;
     const built = await runAgentBuild(
-      { prompt, selection, project, fault, asked: notes, ...(plan ? { plan } : {}) },
+      { prompt, selection, project, fault, asked: notes, intent, ...(plan ? { plan } : {}) },
       controller.signal,
       onSteps,
     );
@@ -2528,6 +2602,11 @@ export function Studio({
         return again();
       case "retry":
         return result.again ? again() : closeIfIdle();
+      case "intent": {
+        if ("skip" in result) return again();
+        asked.current = [...asked.current, { kind: "intent", answer: result.answer }];
+        return again();
+      }
       case "access": {
         if ("cancel" in result) return;
         pendingAccess.current = result;

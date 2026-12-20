@@ -10,6 +10,7 @@ On the app, set the row rule first: **Each person sees rows where `<field>` matc
 prospect data for one table of the app and pick which sources are allowed:
 
 - CSV upload
+- JSON link (a public HTTPS URL returning an array of flat records, without redirects or extra headers)
 - Google Sheet link (shared with anyone who has the link)
 - Read-only Postgres connection string
 - Read-only MySQL connection string (`mysql://user:password@host:3306/database`; TLS is always required)
@@ -24,7 +25,9 @@ the table the rows go to and the sources people may use, then save.
 
 API: `GET /api/apps/{id}/guest-data` reads the setting; `POST /api/apps/{id}/guest-data` with
 `{"enabled": true, "table": "accounts", "sources": ["csv", "hubspot"]}` saves it. `{"enabled": false}` turns
-it off.
+it off. To allow JSON, include `json` in `sources`. A signed-in person connects with
+`{"source":"json","url":"https://example.org/accounts.json"}`. A response such as
+`[{"name":"Acme","seats":12}]` supplies the fields. The signed-in email overrides any value in the rule field.
 
 ## What a signed-in end user sees
 
@@ -41,13 +44,13 @@ API on the connected host: `GET /api/site/connect`, `POST /api/site/connect`,
 
 ## Credentials and limits
 
-- A credential (connection string, HubSpot token, Sheet link) is encrypted at rest with the connection key
+- A credential (connection string, HubSpot token, Sheet or JSON link) is encrypted at rest with the connection key
   (`UNTL_CONNECTORS_KEY`), used only for that person's refresh, and never returned to a page or the app.
 - It is deleted when the person disconnects or the app ends (deadline reached or closed).
 - Outside people's connections may reach only public addresses: loopback, private, link-local and cloud
   metadata addresses are refused, even on a self-hosted server where owner connections may allow internal
-  addresses. Redirects are refused and HTTP is HTTPS only for Sheet and HubSpot calls.
-- Limits: up to 2,000 rows per connection, 40 CSV columns, 1 MB per CSV upload or Sheet download, 8 KB per
+  addresses. Sheet, JSON and HubSpot calls require HTTPS and refuse redirects. JSON links use port 443.
+- Limits: up to 2,000 rows per connection, 40 CSV or JSON fields, 1 MB per CSV upload, Sheet or JSON download, 8 KB per
   row, the app's existing 2,000 row and 3 MB caps, read-only transactions with a 5 second statement timeout
   and a 1 MB answer cap for Postgres and MySQL, and at most 8 connections per person.
 - MySQL uses the official `mysql_async` driver with rustls. The session is set read only before any read
@@ -76,8 +79,8 @@ Apps on the hosted runtime (own domain with sign-in) get the same block and rout
 - On a plain share link there is no verified person to own the rows, so nobody can connect there. While the
   setting is on, the row rule is by email and the app's own address is live, the share link shows a short note
   with that address so the person can sign in there. Otherwise nothing is shown. This holds on this server too.
-- The runtime learns the address when the setting is saved. After moving the app to another address, save the
-  setting again.
+- Verifying a new address updates the sign-in link automatically. Moving the deadline updates the expiry
+  on existing connections. The app still checks the current address and row rule on every connection.
 
 Infra the hosted path needs (not applied by this change): the runtime role needs `lambda:InvokeFunction` on the
 Studio function, and the runtime needs `UNTL_STUDIO_FUNCTION` set to that function's name.
@@ -86,5 +89,3 @@ Studio function, and the runtime needs `UNTL_STUDIO_FUNCTION` set to that functi
 
 - When the owner turns the setting off, existing connections stay until the person disconnects or the app
   ends.
-- A connection keeps the expiry the app had when it was made. If the app's end time is moved later, close and
-  reconnect is needed to keep the credential past the first end time.

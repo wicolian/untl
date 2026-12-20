@@ -5,7 +5,7 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import "./guest-connect.css";
 
-type SourceId = "csv" | "sheets" | "postgres" | "mysql" | "hubspot";
+type SourceId = "csv" | "json" | "sheets" | "postgres" | "mysql" | "hubspot";
 
 type Connection = {
   id: string;
@@ -30,6 +30,11 @@ const SOURCES: Record<
     name: "CSV file",
     hint: "First row names the columns. Up to 1 MB and 2,000 rows.",
     action: "Upload CSV",
+  },
+  json: {
+    name: "JSON link",
+    hint: "Use a public HTTPS link to an array of records. Up to 1 MB and 2,000 rows.",
+    action: "Connect JSON",
   },
   sheets: {
     name: "Google Sheet",
@@ -76,6 +81,7 @@ export default function GuestConnect() {
   const [csv, setCsv] = useState("");
   const [csvName, setCsvName] = useState("");
   const [sheetUrl, setSheetUrl] = useState("");
+  const [jsonUrl, setJsonUrl] = useState("");
   const [dbUrl, setDbUrl] = useState("");
   const [dbTable, setDbTable] = useState("");
   const [token, setToken] = useState("");
@@ -109,6 +115,8 @@ export default function GuestConnect() {
   const ready =
     source === "csv"
       ? csv.trim().length > 0
+      : source === "json"
+        ? jsonUrl.trim().length > 0
       : source === "sheets"
         ? sheetUrl.trim().length > 0
         : source === "postgres" || source === "mysql"
@@ -135,6 +143,8 @@ export default function GuestConnect() {
     if (source === "csv") {
       body.csv = csv;
       if (csvName.trim()) body.name = csvName.trim();
+    } else if (source === "json") {
+      body.url = jsonUrl.trim();
     } else if (source === "sheets") {
       body.url = sheetUrl.trim();
     } else if (source === "postgres" || source === "mysql") {
@@ -152,6 +162,8 @@ export default function GuestConnect() {
       if (source === "csv") {
         setCsv("");
         setCsvName("");
+      } else if (source === "json") {
+        setJsonUrl("");
       } else if (source === "sheets") {
         setSheetUrl("");
       } else if (source === "postgres" || source === "mysql") {
@@ -345,6 +357,22 @@ export default function GuestConnect() {
               />
             </div>
           </>
+        )}
+        {source === "json" && (
+          <div className="gc-field">
+            <Label htmlFor="gc-json">JSON address</Label>
+            <Input
+              id="gc-json"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="https://example.org/accounts.json"
+              value={jsonUrl}
+              disabled={busy !== null}
+              onChange={(e) => setJsonUrl(e.target.value)}
+            />
+          </div>
         )}
         {source === "sheets" && (
           <div className="gc-field">

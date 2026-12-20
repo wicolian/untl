@@ -1220,6 +1220,25 @@ function siteHarness() {
   return { run, store, on, connect, signIn, sent, proofs, advance: time => { now = time; } };
 }
 
+test('an active site retries an empty TXT answer but never reuses a completed proof', async () => {
+  const { run, connect, proofs, on } = siteHarness();
+  const host = 'portal.example.org';
+  await run({ op: 'deploy', app });
+  await connect(id, host, { mode: 'open' });
+  const proof = proofs.get(host);
+  let calls = 0;
+  proofs.get = () => ++calls === 2 ? proof : null;
+  body(await on(host, '/api/site/me'));
+  body(await on(host, '/api/site/me'), 404);
+});
+
+test('View as distinguishes a simulation from activity by a real guest', async () => {
+  const { run } = await setup();
+  assert.equal((await run({ op: 'view-as', id, email: 'ana@northwind.example' })).ok, true);
+  const log = (await run({ op: 'activity', id })).result.entries;
+  assert.equal(log[0]?.caller, 'View as ana@northwind.example');
+});
+
 test('a connected host serves only after its TXT proof, and never an unknown host or other routes', async () => {
   const { run, on, connect, proofs } = siteHarness();
   await run({ op: 'deploy', app });
@@ -1962,6 +1981,22 @@ function guestHarness(answer) {
 const prospectTables = { accounts: { columns: { name: { type: 'text' }, arr: { type: 'number' }, owner_email: { type: 'text' } } } };
 const prospectSetting = { table: 'accounts', field: 'owner_email', sources: ['csv', 'hubspot'] };
 
+test('a prospect JSON connection sends its URL only to the reader and stamps the signed-in email', async () => {
+  const { run, on, connect, signIn, pulls } = guestHarness(() => ({
+    ok: true, sealed: 'v1:abcd', label: 'JSON endpoint', rows: [{ name: 'Ada', owner_email: 'other@example.org' }],
+  }));
+  const host = 'try.example.org', url = 'https://example.org/accounts.json';
+  await run({ op: 'deploy', app: { ...app, tables: prospectTables } });
+  await connect(id, host, { mode: 'open' });
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, sources: ['json'] } });
+  const ana = await signIn(host, 'ana@acme.test');
+  const reply = body(await on(host, '/api/site/connect', { source: 'json', url }, ana));
+  assert.equal(pulls[0].body.url, url);
+  assert.ok(!JSON.stringify(reply).includes(url));
+  assert.equal(body(await on(host, '/api/site/tables/accounts', undefined, ana)).rows[0].owner_email, 'ana@acme.test');
+});
+
 test('hosted prospect data: each person sees only their rows, credentials never leave and end with the app', async () => {
   const secret = 'pat-na1-0000-secret-token';
   const sealedFor = email => 'v1:' + Buffer.from(email).toString('hex');
@@ -2059,6 +2094,9 @@ test('hosted prospect data: the plain share link names the sign-in address only 
   assert.equal(await signInAt(), undefined);
   await connect(id, host, { mode: 'open' });
   assert.equal(await signInAt(), 'https://' + host);
+  await run({ op: 'site', method: 'detach', id, host });
+  await connect(id, 'new.example.org', { mode: 'open' });
+  assert.equal(await signInAt(), 'https://new.example.org');
   // A host the app does not own is never named, even when the setting says so.
   await run({ op: 'guest-data', id, config: { ...prospectSetting, host: 'other.example.org' } });
   assert.equal(await signInAt(), undefined);
@@ -2115,6 +2153,7 @@ test('a contact object any app of the workspace reads under the company rule is 
     // Eve may not add herself to Acme through app B, nor change her contact row.
     assert.throws(() => engine.insert('people', { email: 'eve@evil.test', company: 'Acme' }), e => e.status === 403);
     if (viewer !== 'link') assert.throws(() => engine.update('people', 'r1', { company: 'Acme' }), e => e.status === 403);
+    if (viewer !== 'link') assert.throws(() => engine.delete('people', 'r1'), e => e.status === 403);
   }
   // ... and with the deploy, for an app with no rule at all.
   const other = 'e'.repeat(64);
@@ -2178,6 +2217,11 @@ test('hosted identity matching: merged read, scoped parts, split restores, actio
     parts: [{ source: 'list:hub', data: { name: 'Acme Inc', domain: 'acme.com', plan: 'enterprise', email: 'ann@acme.com' } }],
   }] };
   await setMatch(a, match);
+  const large = structuredClone(match);
+  large.groups[0].parts = Array.from({ length: 80 }, () => ({ source: 'list:hub', data: { name: 'é'.repeat(2000) } }));
+  const refused = await run({ op: 'bindings', id: a.appId, bindings: bind(storeX, large) });
+  assert.equal(refused.status, 400);
+  assert.match(refused.error, /match groups/i);
   let list = await rows(a);
   assert.equal(list.length, 3);
   assert.deepEqual([list[0].id, list[0].name, list[0].plan], ['r1', 'Acme Inc', 'enterprise']);

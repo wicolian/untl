@@ -223,8 +223,9 @@ pub fn plan_text(plan: &super::plan::Plan) -> String {
     out.push_str("Actions (in src/untl.json functions, with these labels and who; who \"anyone\" is \"anyone\", \"team\" is [\"owner\",\"builder\"], \"owner\" is [\"owner\"]):\n");
     for action in &plan.actions {
         out.push_str(&format!(
-            "- {} (who: {}, writes: {}): {}\n",
+            "- {} on {} (who: {}, writes: {}): {}\n",
             action.label,
+            plan.screens.get(action.screen).map_or("the first screen", |s| s.name.as_str()),
             action.who,
             action.writes.join(", "),
             action.does
@@ -252,6 +253,7 @@ pub fn request(
     files: &Files,
     notes: &str,
     starter: Option<(&str, &Files)>,
+    intent: Option<&super::intent::Intent>,
     plan: Option<&super::plan::Plan>,
 ) -> String {
     let mut out = String::new();
@@ -308,6 +310,15 @@ pub fn request(
     }
     if !notes.is_empty() {
         out.push_str(&format!("{notes}\n\n"));
+    }
+    if let Some(intent) = intent {
+        out.push_str(&super::intent::text(intent));
+        out.push('\n');
+    }
+    let skills = super::skills::render(&super::skills::pick(prompt, metadata, intent));
+    if !skills.is_empty() {
+        out.push_str(&skills);
+        out.push_str("\n\n");
     }
     out.push_str(&format!("THE REQUEST\n{prompt}"));
     out
