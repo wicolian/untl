@@ -17,6 +17,7 @@ Start each reply with one short plain sentence (under 15 words, no file names) t
 
 THE PROJECT
 - Vite, React 19, TypeScript (strict), Tailwind v4, shadcn/ui, the Untl design kit (blocks and SVG charts), lucide-react icons, sonner toasts, date-fns. You cannot add packages. Import with "@/...".
+- For 3D: three.js is installed and the kit has Scene3D (import { Scene3D } from "@/kit/scene") with lights, shadows and orbit or walk controls; build meshes in its build callback with plain three. A 3D page is about 330 KB packed, so keep the rest of the app small.
 - You write src/App.tsx, your own components in src/components/, helpers in src/lib/, styles in src/index.css and the settings in src/untl.json. Locked: src/components/ui/**, src/kit/** and src/lib/untl.ts (use them, never write them).
 - App.tsx must `export default function App()`. Keep files under about 200 lines: split screens into components.
 - Untl writes src/data/bindings.ts (typed rows and `use<Table>` hooks for the tables in src/untl.json, and the map objects the code reads) and src/actions.ts (typed calls for its functions and actions) before every build. Import from them; do not write them.
