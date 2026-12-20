@@ -1,9 +1,11 @@
 import {
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { ModeSwitch } from "./PromptTools";
 import {
   ArrowRight,
   ArrowUp,
@@ -310,6 +312,8 @@ export type HomeProps = {
   onMode?: (mode: "plan" | "build") => void;
   // A gallery card picked: open Plan mode with its prompt filled.
   onPlanPrompt?: (text: string) => void;
+  // Bumped by the @ tool button to focus the box and open the @ menu.
+  focusMention?: number;
 };
 
 export function Home({
@@ -329,6 +333,7 @@ export function Home({
   planMode = true,
   onMode,
   onPlanPrompt,
+  focusMention = 0,
 }: HomeProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [tab, setTab] = useState<"prompts" | "templates" | null>(null);
@@ -347,6 +352,15 @@ export function Home({
       setActive(0);
     } else setMention(null);
   }
+  useEffect(() => {
+    if (!focusMention) return;
+    const el = input.current;
+    if (!el) return;
+    el.focus();
+    const end = el.value.length;
+    el.setSelectionRange(end, end);
+    readMention(el);
+  }, [focusMention]);
   function pickMention(item: { id: string; name: string }) {
     if (!mention) return;
     const el = input.current;
@@ -476,26 +490,16 @@ export function Home({
           </ul>
         )}
         <div className="tools">
-          {onMode && (
-            <div className="mode-switch" role="group" aria-label="Build mode">
-              <button
-                type="button"
-                aria-pressed={planMode}
-                title="Get a plan to check before anything is built."
-                onClick={() => onMode("plan")}
-              >
-                Plan
-              </button>
-              <button
-                type="button"
-                aria-pressed={!planMode}
-                onClick={() => onMode("build")}
-              >
-                Build
-              </button>
-            </div>
-          )}
-          {tools}
+          <div className="composer-tools">
+            {onMode && (
+              <ModeSwitch
+                mode={planMode ? "plan" : "build"}
+                onPlan={() => onMode("plan")}
+                onBuild={() => onMode("build")}
+              />
+            )}
+            {tools}
+          </div>
           <button
             disabled={!canBuild || !!busy}
             className="u-primary send"
