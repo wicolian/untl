@@ -633,6 +633,26 @@ pub async fn publish_with(
             ..
         })
     );
+    // A seeded story app carries the story marker with the deploy, so the
+    // hosted runtime can offer the sample people on its public link (the
+    // runtime still requires the demo workspace scope and the story title).
+    let story_app = match input.project.as_deref().filter(|p| !p.is_empty()) {
+        Some(project) => {
+            let project = project.to_owned();
+            db.transact(move |conn, _| {
+                Ok(conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM project_versions WHERE project=?1 AND author=?2)",
+                    params![project, crate::demo::STORY],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            })
+            .await?
+        }
+        None => false,
+    };
+    if story_app {
+        launch["demoStory"] = json!(true);
+    }
     let guest = if remote {
         Some(crate::cloud::deploy(launch.clone(), &input.server).await?)
     } else {
@@ -657,6 +677,7 @@ pub async fn publish_with(
       if let Some(proof)=evidence{snap["verification"]=proof;}
       if input.require_sign_in { snap["requireSignIn"] = json!(true); }
       if let Some(mode) = &share_mode { snap["shareWith"] = json!(mode); }
+      if story_app { snap["demoStory"] = json!(true); }
       let mut initial=json!({});
       if let Some(plan)=access_plan {
         // No local public grant or unsliced snapshot for assigned deployments.
@@ -1367,6 +1388,33 @@ async fn open(State(db): State<Database>, h: HeaderMap, Path(key): Path<String>)
         crate::usage::by_key(&db, &key, crate::usage::Kind::Open, "").await;
         reply
     };
+    // A seeded story app's public link in a demo workspace names the sample
+    // people, and a live demo session marks who is signed in. Decided here
+    // from the server's own records.
+    let demo_app = reply["id"].as_str().unwrap_or(&key).to_owned();
+    let demo_bearer = h
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned);
+    let (demo_people, demo_signed_in) = db
+        .transact(move |conn, now| {
+            let people = crate::demo::identity_people(conn, &demo_app, now)?;
+            let signed_in = match (demo_bearer.as_deref(), people.is_some()) {
+                (Some(raw), true) => crate::demo::session_email(conn, &demo_app, raw, now)?,
+                _ => None,
+            };
+            Ok((people, signed_in))
+        })
+        .await?;
+    if let Some(people) = &demo_people {
+        reply["demoIdentity"] = json!({"people": people});
+        if let Some(email) = &demo_signed_in {
+            reply["demoSignedIn"] = json!(email);
+        }
+    }
     // The signed-in viewer and the people who can open a workspace-shared app
     // travel only in this answer, after the membership check above.
     if let Some(mode) = &access.mode {
@@ -1380,6 +1428,8 @@ async fn open(State(db): State<Database>, h: HeaderMap, Path(key): Path<String>)
         if let Some(object) = reply.as_object_mut() {
             object.remove("rowsScoped");
             object.remove("signInAt");
+            object.remove("demoIdentity");
+            object.remove("demoSignedIn");
         }
     }
     Ok(Json(reply))

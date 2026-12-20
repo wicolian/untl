@@ -406,6 +406,9 @@ pub enum Viewer {
     Person(String),
     /// A signed-in end user whose vendor minted an embed token (docs/embed-auth.md).
     Embed { email: String, company: Option<String> },
+    /// A sample person chosen on a demo story app's public link (demo
+    /// workspaces only); the same row rule applies as for a real sign-in.
+    Demo(String),
 }
 
 impl Viewer {
@@ -414,6 +417,7 @@ impl Viewer {
         match self {
             Viewer::Person(email) => Some(email),
             Viewer::Embed { email, .. } => Some(email),
+            Viewer::Demo(email) => Some(email),
             _ => None,
         }
     }
@@ -528,9 +532,9 @@ pub fn filter_for(view: &View, table: &Table) -> Filter {
         (_, Some(Rule::Everyone)) => Filter::All,
         (Viewer::Link, None) => Filter::All,
         (Viewer::Link, Some(_)) => Filter::Nothing,
-        (Viewer::Person(_) | Viewer::Embed { .. }, None) => Filter::Nothing,
+        (Viewer::Person(_) | Viewer::Embed { .. } | Viewer::Demo(_), None) => Filter::Nothing,
         (
-            Viewer::Person(email) | Viewer::Embed { email, .. },
+            Viewer::Person(email) | Viewer::Embed { email, .. } | Viewer::Demo(email),
             Some(Rule::Match {
                 field, by, assign, ..
             }),

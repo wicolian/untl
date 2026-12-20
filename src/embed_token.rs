@@ -814,6 +814,11 @@ pub fn session_viewer(
         )
         .optional()?;
     let Some((email, company, epoch, expires)) = row else {
+        // A demo identity session is minted only for a seeded story app in a
+        // demo workspace, is short-lived and is marked as demo.
+        if let Some(email) = crate::demo::session_email(conn, app, raw, now)? {
+            return Ok(Some(Viewer::Demo(email)));
+        }
         return Err(Error::new(StatusCode::UNAUTHORIZED, ENDED, None));
     };
     let config = load(conn, app)?;

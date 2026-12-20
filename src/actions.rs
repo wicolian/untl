@@ -50,28 +50,36 @@ pub fn init(conn: &Connection) -> Outcome<()> {
 pub struct Caller {
     pub role: &'static str,
     pub email: Option<String>,
+    /// True for a sample person chosen on a demo story app's public link.
+    pub demo: bool,
 }
 
 impl Caller {
     pub fn guest() -> Self {
-        Self { role: "guest", email: None }
+        Self { role: "guest", email: None, demo: false }
     }
 
     /// A person signed in on the app's own domain; the email is the session's.
     pub fn user(email: &str) -> Self {
-        Self { role: "user", email: Some(email.to_lowercase()) }
+        Self { role: "user", email: Some(email.to_lowercase()), demo: false }
+    }
+
+    /// A sample person on a demo story app's public link: the same row rule
+    /// and permissions as a signed-in person, marked as demo in the audit log.
+    pub fn demo(email: &str) -> Self {
+        Self { role: "user", email: Some(email.to_lowercase()), demo: true }
     }
 
     /// A signed-in member of the workspace that owns a workspace-shared app.
     /// The role is their role there: owner, builder or viewer.
     pub fn member(role: &'static str, email: &str) -> Self {
-        Self { role, email: Some(email.to_lowercase()) }
+        Self { role, email: Some(email.to_lowercase()), demo: false }
     }
 
     /// Today's two callers: the Studio session (`owner`) or a link guest.
     pub fn legacy(owner: bool) -> Self {
         if owner {
-            Self { role: "owner", email: None }
+            Self { role: "owner", email: None, demo: false }
         } else {
             Self::guest()
         }
@@ -86,12 +94,14 @@ impl Caller {
         Ok(Self {
             role: access.role.name(),
             email,
+            demo: false,
         })
     }
 
     /// The name the audit log shows.
     pub fn shown(&self) -> String {
         match (&self.email, self.role) {
+            (Some(email), _) if self.demo => format!("Demo: {email}"),
             (Some(email), _) => email.clone(),
             (None, "guest") => "link guest".into(),
             (None, role) => role.into(),

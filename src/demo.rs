@@ -15,12 +15,13 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, header},
     routing::post,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 /// The author of the seeded app versions. The map reads it to label the
 /// workspace as sample data.
@@ -464,6 +465,177 @@ const USAGE_FIELDS: &[(&str, &str)] = &[
 const NORTHWIND_DEAL: (&str, &str, &str) = ("hubspot:4021", "Northwind usage pilot", "Proposal");
 const BRIGHTLINE_DEAL: (&str, &str, &str) = ("hubspot:4007", "Brightline sync pilot", "Closed won");
 
+/// The live story apps whose public link offers the sample people.
+pub const IDENTITY_TITLES: [&str; 2] = ["Northwind: usage dashboard", "Globex: approval flow"];
+/// The only people a demo link can sign in as: the story's two prospects.
+pub const IDENTITY_PEOPLE: [&str; 2] = [ANA, BEN];
+
+/// The sample people this app's public link may sign in as, or None when the
+/// app is not a live seeded story app of a demo workspace. Decided from the
+/// server's own records: the demo scope, the demo guest owner, the story seed
+/// and the story title. Real workspaces, ended apps and every other app never
+/// qualify.
+pub fn identity_people(conn: &Connection, app: &str, now: i64) -> Outcome<Option<Vec<&'static str>>> {
+    let scope = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
+    identity_people_in(scope.as_deref(), conn, app, now)
+}
+
+/// The check above with the workspace scope passed in, so tests can prove a
+/// real account's scope and an unscoped server never qualify.
+pub fn identity_people_in(
+    scope: Option<&str>,
+    conn: &Connection,
+    app: &str,
+    now: i64,
+) -> Outcome<Option<Vec<&'static str>>> {
+    if !scope.is_some_and(|s| s.starts_with("demo:")) {
+        return Ok(None);
+    }
+    let row = conn
+        .query_row(
+            "SELECT a.title, a.closed, a.deadline, a.snapshot, o.email
+               FROM custom_apps a JOIN owners o ON o.id=a.owner WHERE a.id=?1",
+            [app],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((title, closed, deadline, snapshot, email)) = row else {
+        return Ok(None);
+    };
+    if closed.is_some() || deadline <= now || !email.ends_with("@demo.invalid") {
+        return Ok(None);
+    }
+    if !IDENTITY_TITLES.contains(&title.as_str()) {
+        return Ok(None);
+    }
+    if crate::apps::share_with(&snapshot).is_some() || crate::apps::sign_in_required(&snapshot) {
+        return Ok(None);
+    }
+    let seeded: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM custom_apps a
+           JOIN project_versions v ON v.project=a.project
+          WHERE a.id=?1 AND v.author=?2)",
+        params![app, STORY],
+        |r| r.get(0),
+    )?;
+    if !seeded {
+        return Ok(None);
+    }
+    Ok(Some(IDENTITY_PEOPLE.to_vec()))
+}
+
+/// The email of a live demo session for this app, if the bearer is one. The
+/// session is short-lived, belongs to this one app and is marked as demo.
+pub fn session_email(conn: &Connection, app: &str, raw: &str, now: i64) -> Outcome<Option<String>> {
+    let digest = Sha256::digest(raw.as_bytes()).to_vec();
+    let row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT email, expires FROM demo_sessions WHERE digest=?1 AND app=?2 AND demo=1",
+            params![digest, app],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((email, expires)) = row else {
+        return Ok(None);
+    };
+    if expires <= now {
+        return Ok(None);
+    }
+    let Some(people) = identity_people(conn, app, now)? else {
+        return Ok(None);
+    };
+    if !people.contains(&email.as_str()) {
+        return Ok(None);
+    }
+    Ok(Some(email))
+}
+
+/// Record a demo person's open: the usage feed marks the person as demo and
+/// the audit log gets an open line, the same way any open is recorded.
+fn record_identity_open(conn: &Connection, app: &str, email: &str, now: i64) -> Outcome<()> {
+    let who = format!("Demo: {email}");
+    crate::usage::record(conn, app, &who, crate::usage::Kind::Open, "", now)?;
+    let entry = json!({
+        "at": now, "app": app, "action": "demo_identity", "kind": "open",
+        "caller": who, "role": "demo", "text": "Opened the app", "changes": [], "ok": true,
+    });
+    conn.execute(
+        "INSERT INTO app_activity(app,at,entry) VALUES(?1,?2,?3)",
+        params![app, now, entry.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Sign in as one fixed sample person on the public link of a live story app
+/// in a demo workspace. The server picks the identity from its own records;
+/// the request names only one of the two story emails.
+async fn demo_identity(
+    State(db): State<Database>,
+    Path(token): Path<String>,
+    Json(body): Json<Value>,
+) -> Outcome<Json<Value>> {
+    if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::gone());
+    }
+    let email = body
+        .as_object()
+        .filter(|m| m.len() == 1)
+        .and_then(|m| m.get("email"))
+        .and_then(Value::as_str)
+        .filter(|e| IDENTITY_PEOPLE.contains(e))
+        .ok_or_else(|| Error::bad("Choose one of the sample people."))?
+        .to_owned();
+    let (app_id, deadline) = db
+        .transact(move |conn, now| {
+            let row = conn
+                .query_row(
+                    "SELECT id,deadline,snapshot FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
+                    params![token, now],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)),
+                )
+                .optional()?
+                .ok_or_else(Error::gone)?;
+            if crate::apps::share_with(&row.2).is_some() || crate::apps::sign_in_required(&row.2) {
+                return Err(Error::gone());
+            }
+            if identity_people(conn, &row.0, now)?.is_none() {
+                return Err(Error::missing());
+            }
+            Ok((row.0, row.1))
+        })
+        .await?;
+    if crate::cloud::origin().is_some() {
+        let issued = crate::cloud::demo_session(&app_id, &email).await?;
+        let session = issued["token"].as_str().ok_or_else(Error::internal)?.to_owned();
+        let expires = issued["expires"].as_i64().unwrap_or(deadline);
+        let (app, who) = (app_id.clone(), email.clone());
+        db.transact(move |conn, now| record_identity_open(conn, &app, &who, now)).await?;
+        return Ok(Json(json!({"session": session, "email": email, "demo": true, "expires": expires})));
+    }
+    let issued = db
+        .transact(move |conn, now| {
+            conn.execute("DELETE FROM demo_sessions WHERE expires<?1", [now])?;
+            let session = crate::model::token();
+            let expires = (now + 3_600_000).min(deadline);
+            conn.execute(
+                "INSERT INTO demo_sessions(digest,app,email,demo,expires) VALUES(?1,?2,?3,1,?4)",
+                params![Sha256::digest(session.as_bytes()).to_vec(), app_id, email, expires],
+            )?;
+            record_identity_open(conn, &app_id, &email, now)?;
+            Ok(json!({"session": session, "email": email, "demo": true, "expires": expires}))
+        })
+        .await?;
+    Ok(Json(issued))
+}
+
 /// The usage rows of the two prospects: (account, domain, feature, events, active users, week).
 const USAGE_ROWS: &[(&str, &str, &str, i64, i64, &str)] = &[
     ("Northwind", "northwind.example", "Pipelines", 420, 38, "2026-12-07"),
@@ -482,6 +654,7 @@ pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/demo/story", post(story))
         .route("/api/try", post(try_start))
+        .route("/api/share/{token}/demo-identity", post(demo_identity))
 }
 
 /// Tables for the anonymous sandbox a visitor builds in before signing up.
@@ -491,7 +664,10 @@ pub fn init(conn: &Connection) -> Outcome<()> {
             owner INTEGER PRIMARY KEY REFERENCES owners(id), created INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS try_rate(
             bucket TEXT NOT NULL, window INTEGER NOT NULL, n INTEGER NOT NULL,
-            PRIMARY KEY(bucket, window));",
+            PRIMARY KEY(bucket, window));
+         CREATE TABLE IF NOT EXISTS demo_sessions(
+            digest BLOB PRIMARY KEY, app TEXT NOT NULL, email TEXT NOT NULL,
+            demo INTEGER NOT NULL DEFAULT 1, expires INTEGER NOT NULL);",
     )?;
     Ok(())
 }
@@ -1444,6 +1620,269 @@ mod story_tests {
         let real = signup(&f.app, "test.ts.net", "owner@example.test").await;
         let (code, _, _) = call(&f.app, "test.ts.net", &real, "/api/demo/story", json!({})).await;
         assert_eq!(code, 404);
+    }
+
+    async fn call_auth(
+        app: &Router,
+        host: &str,
+        cookie: &str,
+        path: &str,
+        auth: &str,
+        body: Value,
+    ) -> (u16, Value) {
+        let mut req = if body.is_null() { Request::get(path) } else { Request::post(path) }
+            .header("host", host)
+            .header("origin", format!("https://{host}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if !cookie.is_empty() {
+            req = req.header(header::COOKIE, cookie);
+        }
+        if !auth.is_empty() {
+            req = req.header(header::AUTHORIZATION, auth);
+        }
+        let res = app.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let code = res.status().as_u16();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    /// A demo story app's public link offers the two sample people; each
+    /// session sees exactly what the row rule gives them, and Activity records
+    /// the open as a demo person.
+    #[tokio::test]
+    async fn a_demo_story_link_signs_in_as_a_sample_person_and_ana_sees_only_northwind_rows() {
+        let old = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
+        // Tests share one process environment; demo:test still gives the demo
+        // host what it needs and never qualifies a real account.
+        unsafe {
+            std::env::set_var("UNTL_WORKSPACE_SCOPE", "demo:test");
+        }
+        let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let demo = "demo.untl.fyi";
+        let guest = signup(&f.app, demo, "d3m0i9@demo.invalid").await;
+        let (code, out, _) = call(&f.app, demo, &guest, "/api/demo/story", json!({})).await;
+        assert_eq!(code, 200, "{out}");
+        let apps = out["apps"].as_array().unwrap();
+        let id = |title: &str| {
+            apps.iter().find(|a| a["title"] == title).unwrap_or_else(|| panic!("{title} in {out}"))["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let dashboard = id("Northwind: usage dashboard");
+        let (code, info, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}"), Value::Null).await;
+        assert_eq!(code, 200, "{info}");
+        let share = info["token"].as_str().expect("share token").to_owned();
+
+        // The public link names the sample people.
+        let (code, page, _) = call(&f.app, demo, "", &format!("/api/share/{share}"), Value::Null).await;
+        assert_eq!(code, 200, "{page}");
+        let people: Vec<&str> = page["demoIdentity"]["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(people, vec![super::ANA, super::BEN], "{page}");
+
+        // Ana gets a demo session and sees only the 6 Northwind rows.
+        let mint = format!("/api/share/{share}/demo-identity");
+        let (code, ana, _) = call(&f.app, demo, "", &mint, json!({"email": super::ANA})).await;
+        assert_eq!(code, 200, "{ana}");
+        assert_eq!(ana["demo"], true, "{ana}");
+        let ana_session = ana["session"].as_str().expect("session").to_owned();
+        let auth = format!("Bearer {ana_session}");
+        let (code, rows) = call_auth(
+            &f.app,
+            demo,
+            "",
+            &format!("/api/share/{share}/tables/records"),
+            &auth,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(code, 200, "{rows}");
+        let list = rows["rows"].as_array().unwrap();
+        assert_eq!(list.len(), 6, "{rows}");
+        assert!(list.iter().all(|r| r["account"] == "Northwind"), "{rows}");
+
+        // Ben gets his own session and sees only the 4 Globex rows.
+        let (code, ben, _) = call(&f.app, demo, "", &mint, json!({"email": super::BEN})).await;
+        assert_eq!(code, 200, "{ben}");
+        let ben_auth = format!("Bearer {}", ben["session"].as_str().expect("session"));
+        let (code, rows) = call_auth(
+            &f.app,
+            demo,
+            "",
+            &format!("/api/share/{share}/tables/records"),
+            &ben_auth,
+            Value::Null,
+        )
+        .await;
+        assert_eq!(code, 200, "{rows}");
+        let list = rows["rows"].as_array().unwrap();
+        assert_eq!(list.len(), 4, "{rows}");
+        assert!(list.iter().all(|r| r["account"] == "Globex"), "{rows}");
+
+        // Activity records the demo open.
+        let (_, activity, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}/activity"), Value::Null).await;
+        assert!(
+            activity["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["caller"] == "Demo: ana@northwind.example" && e["kind"] == "open"),
+            "{activity}"
+        );
+        let (_, usage, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}/usage"), Value::Null).await;
+        assert!(
+            usage["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["who"] == "Demo: ana@northwind.example"),
+            "{usage}"
+        );
+
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var("UNTL_WORKSPACE_SCOPE", value),
+                None => std::env::remove_var("UNTL_WORKSPACE_SCOPE"),
+            }
+        }
+    }
+
+    /// The scope check itself: only a `demo:` workspace scope can qualify.
+    #[tokio::test]
+    async fn only_a_demo_workspace_scope_can_offer_the_sample_people() {
+        let old = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
+        unsafe {
+            std::env::set_var("UNTL_WORKSPACE_SCOPE", "demo:test");
+        }
+        let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let f = Fixture { app: router(db.clone(), path.with_extension("dist")), path };
+        let demo = "demo.untl.fyi";
+        let guest = signup(&f.app, demo, "s9c0p3@demo.invalid").await;
+        let (code, out, _) = call(&f.app, demo, &guest, "/api/demo/story", json!({})).await;
+        assert_eq!(code, 200, "{out}");
+        let dashboard = out["apps"].as_array().unwrap().iter()
+            .find(|a| a["title"] == "Northwind: usage dashboard").unwrap()["id"]
+            .as_str().unwrap().to_owned();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let conn_db = db.clone();
+        let app = dashboard.clone();
+        let (demo_scope, account_scope, none) = conn_db
+            .transact(move |conn, _| {
+                Ok((
+                    super::identity_people_in(Some("demo:local"), conn, &app, now)?.is_some(),
+                    super::identity_people_in(Some("account:abc"), conn, &app, now)?.is_some(),
+                    super::identity_people_in(None, conn, &app, now)?.is_some(),
+                ))
+            })
+            .await
+            .unwrap();
+        unsafe {
+            match old {
+                Some(value) => std::env::set_var("UNTL_WORKSPACE_SCOPE", value),
+                None => std::env::remove_var("UNTL_WORKSPACE_SCOPE"),
+            }
+        }
+        assert!(demo_scope, "a demo scope qualifies");
+        assert!(!account_scope, "a real workspace scope never qualifies");
+        assert!(!none, "an unscoped server never qualifies");
+    }
+
+    /// A demo-identity request for a real workspace, a non-story app (even
+    /// with a story title) or a non-story email is refused.
+    #[tokio::test]
+    async fn a_demo_identity_request_is_refused_outside_a_story_app() {
+        let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let demo = "demo.untl.fyi";
+        let guest = signup(&f.app, demo, "r3f0s3@demo.invalid").await;
+        let (code, out, _) = call(&f.app, demo, &guest, "/api/demo/story", json!({})).await;
+        assert_eq!(code, 200, "{out}");
+        let apps = out["apps"].as_array().unwrap();
+        let dashboard = apps
+            .iter()
+            .find(|a| a["title"] == "Northwind: usage dashboard")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let (_, info, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}"), Value::Null).await;
+        let share = info["token"].as_str().unwrap().to_owned();
+        let mint = format!("/api/share/{share}/demo-identity");
+
+        // A non-story email, a Brightline person and free text are refused.
+        for bad in [
+            json!({"email": "eve@example.com"}),
+            json!({"email": "kai@brightline.example"}),
+            json!({"email": "ana@northwind.example", "extra": true}),
+            json!({"email": "ana@northwind.example "}),
+        ] {
+            let (code, out, _) = call(&f.app, demo, "", &mint, bad.clone()).await;
+            assert_eq!(code, 400, "{bad}: {out}");
+        }
+
+        // A non-story app in the demo workspace, even with a story title.
+        let deadline = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+            + 86_400_000;
+        let (code, plain, _) = call(
+            &f.app,
+            demo,
+            &guest,
+            "/api/apps",
+            json!({"title": "Northwind: usage dashboard", "html": "<!doctype html><html><body><p>hi</p></body></html>", "selection": [], "deadline": deadline}),
+        )
+        .await;
+        assert_eq!(code, 200, "{plain}");
+        let plain_id = plain["id"].as_str().unwrap().to_owned();
+        let (_, plain_info, _) = call(&f.app, demo, &guest, &format!("/api/apps/{plain_id}"), Value::Null).await;
+        let plain_share = plain_info["token"].as_str().expect("share token").to_owned();
+        let (code, page, _) = call(&f.app, demo, "", &format!("/api/share/{plain_share}"), Value::Null).await;
+        assert_eq!(code, 200, "{page}");
+        assert!(page.get("demoIdentity").is_none(), "{page}");
+        let (code, out, _) = call(
+            &f.app,
+            demo,
+            "",
+            &format!("/api/share/{plain_share}/demo-identity"),
+            json!({"email": super::ANA}),
+        )
+        .await;
+        assert_eq!(code, 404, "{out}");
+
+        // A real account's app: no option, and the request is refused.
+        let real = signup(&f.app, "test.ts.net", "owner@example.test").await;
+        let (code, app, _) = call(
+            &f.app,
+            "test.ts.net",
+            &real,
+            "/api/apps",
+            json!({"title": "Northwind: usage dashboard", "html": "<!doctype html><html><body><p>hi</p></body></html>", "selection": [], "deadline": deadline}),
+        )
+        .await;
+        assert_eq!(code, 200, "{app}");
+        let real_id = app["id"].as_str().unwrap().to_owned();
+        let (_, real_info, _) = call(&f.app, "test.ts.net", &real, &format!("/api/apps/{real_id}"), Value::Null).await;
+        let real_share = real_info["token"].as_str().expect("share token").to_owned();
+        let (code, page, _) = call(&f.app, "test.ts.net", "", &format!("/api/share/{real_share}"), Value::Null).await;
+        assert_eq!(code, 200, "{page}");
+        assert!(page.get("demoIdentity").is_none(), "{page}");
+        let (code, out, _) = call(
+            &f.app,
+            "test.ts.net",
+            "",
+            &format!("/api/share/{real_share}/demo-identity"),
+            json!({"email": super::ANA}),
+        )
+        .await;
+        assert_eq!(code, 404, "{out}");
     }
 
     #[tokio::test]

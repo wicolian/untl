@@ -2374,3 +2374,63 @@ test('workspace sharing cannot be deployed with assigned access, embeds or AI st
   const bad = await run({ op: 'deploy', app: { ...app, id: '9'.repeat(64), token: '0'.repeat(64), shareWith: 'everyone' } });
   assert.equal(bad.status, 400);
 });
+
+test('demo story apps offer the sample people on the public link and the row rule scopes their rows', async () => {
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const story = {
+    ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Northwind: usage dashboard',
+    workspace: 'c'.repeat(64), demo: true, demoStory: true, deadline: start + 7_200_000,
+    rowRule: { kind: 'match', field: 'domain', by: 'domain' },
+    tables: { records: { columns: { domain: { type: 'text' } } } },
+    functions: { add_record: { label: 'Add a record', who: 'anyone', writes: ['records'],
+      code: "function (input, db) { return db.insert('records', { domain: input.domain }); }" } },
+  };
+  assert.equal((await run({ op: 'deploy', app: story })).ok, true);
+  for (const domain of ['northwind.example', 'northwind.example', 'globex.example']) {
+    assert.equal((await run({ op: 'fn', id: story.id, name: 'add_record', input: { domain } })).ok, true);
+  }
+  const share = '/api/share/' + story.token;
+  const page = body(await run(http(share)));
+  assert.deepEqual(page.demoIdentity.people, ['ana@northwind.example', 'ben@globex.example']);
+  assert.equal(page.demoSignedIn, undefined);
+
+  // Wrong email is refused; a non-story app with the same title and a real
+  // workspace app are refused, and never name the sample people.
+  assert.equal((await run(http(share + '/demo-identity', { email: 'eve@example.com' }))).statusCode, 400);
+  const plain = { ...story, id: '7'.repeat(64), token: '8'.repeat(64), demoStory: undefined };
+  assert.equal((await run({ op: 'deploy', app: plain })).ok, true);
+  assert.equal(body(await run(http('/api/share/' + plain.token))).demoIdentity, undefined);
+  assert.equal((await run(http('/api/share/' + plain.token + '/demo-identity', { email: 'ana@northwind.example' }))).statusCode, 404);
+  const real = { ...story, id: '9'.repeat(64), token: 'a'.repeat(64), demo: false };
+  assert.equal((await run({ op: 'deploy', app: real })).ok, true);
+  assert.equal(body(await run(http('/api/share/' + real.token))).demoIdentity, undefined);
+  assert.equal((await run(http('/api/share/' + real.token + '/demo-identity', { email: 'ana@northwind.example' }))).statusCode, 404);
+  assert.equal((await run({ op: 'demo-identity', id: plain.id, email: 'ana@northwind.example' })).ok, false);
+  assert.equal((await run({ op: 'demo-identity', id: real.id, email: 'ana@northwind.example' })).ok, false);
+
+  // Ana's session sees only the Northwind rows; Ben's only the Globex row.
+  const ana = body(await run(http(share + '/demo-identity', { email: 'ana@northwind.example' })));
+  assert.equal(ana.demo, true);
+  assert.equal(ana.email, 'ana@northwind.example');
+  const get = (path, session) => { const e = http(path); e.headers = { authorization: 'Bearer ' + session }; return run(e); };
+  const anaRows = body(await get(share + '/tables/records', ana.session)).rows;
+  assert.equal(anaRows.length, 2);
+  assert.ok(anaRows.every(r => r.domain === 'northwind.example'));
+  const signed = body(await get(share, ana.session));
+  assert.equal(signed.demoSignedIn, 'ana@northwind.example');
+  const ben = body(await run(http(share + '/demo-identity', { email: 'ben@globex.example' })));
+  const benRows = body(await get(share + '/tables/records', ben.session)).rows;
+  assert.equal(benRows.length, 1);
+  assert.equal(benRows[0].domain, 'globex.example');
+
+  // Activity records the demo open.
+  const entries = (await run({ op: 'activity', id: story.id })).result.entries;
+  assert.ok(entries.some(e => e.caller === 'Demo: ana@northwind.example' && e.kind === 'open'));
+
+  // A demo session never opens another app or outlives its short lifetime.
+  assert.equal((await get('/api/share/' + plain.token + '/tables/records', ana.session)).statusCode, 401);
+  now = start + 3601_000;
+  assert.equal((await get(share + '/tables/records', ana.session)).statusCode, 401);
+});

@@ -1669,6 +1669,9 @@ async fn guest_fn(
                 (None, Some(crate::rows::Viewer::Embed { email, .. })) => {
                     (crate::actions::Caller::user(email), email.clone())
                 }
+                (None, Some(crate::rows::Viewer::Demo(email))) => {
+                    (crate::actions::Caller::demo(email), format!("Demo: {email}"))
+                }
                 _ => (crate::actions::Caller::guest(), crate::usage::LINK_VISITOR.to_owned()),
             };
             let scope = crate::rows::scope_as(conn, &data.id, viewer.unwrap_or(crate::rows::Viewer::Link))?;

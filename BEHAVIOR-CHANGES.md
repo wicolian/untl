@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-21: Demo story apps let a judge sign in as a sample person on the public link
+
+**Before:** On a demo workspace, the public link of the seeded story apps (Northwind: usage dashboard, Globex: approval flow) showed no rows to a judge, because the row rule needs a signed-in person. The judge could only see each person's rows through the owner's View as tool.
+
+**After:** In a demo workspace only, the public link of those two live seeded story apps shows a small block: "Demo: sign in as a sample person" with "Continue as ana@northwind.example" and "Continue as ben@globex.example". Choosing one gives a short-lived session as that fixed story person, scoped to that one app and marked as demo in the session and in Activity; the normal row rule then decides the rows (Ana sees 6 Northwind usage rows, Ben sees 4 Globex rows on the dashboard). The page shows "Signed in as ..." with Switch and Sign out. Real workspaces, ended apps and every non-story app do not offer the option and the server refuses a demo-identity request for them. No new environment variable.
+
+**Who sees it:** judges and anyone opening the public link of a live seeded story app in a demo workspace (demo.untl.fyi or a local run with `UNTL_WORKSPACE_SCOPE=demo:local`).
+
+**Why:** a judge should experience being the prospect on the public link, not only through View as. Tests: `src/demo.rs` (Ana gets only Northwind rows through a demo session; a demo-identity request for a real workspace, a non-story app or a non-story email is refused).
+
 ## 2026-12-21: Hosted builds look at the rendered app
 
 **Before:** On the hosted site the builder's visual review silently did nothing, because the operator Lambda had no browser to take screenshots. Hosted builds skipped the 1440 and 390 checks and needed more revisions to get a good screen.
