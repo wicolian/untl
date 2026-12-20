@@ -31,6 +31,7 @@ export function LiveRecords({
   ownerRecords,
   tables,
   tableNames,
+  loadingOutcome,
   newer,
   nexusEnabled,
   onUseTable,
@@ -48,6 +49,7 @@ export function LiveRecords({
   ownerRecords: OwnerRecordsData | null;
   tables: { name: string; rows: Record<string, unknown>[] }[];
   tableNames: string[];
+  loadingOutcome?: boolean;
   newer: boolean;
   nexusEnabled: boolean;
   onUseTable: (index: number) => void;
@@ -128,7 +130,8 @@ export function LiveRecords({
   const showReport = newer || tables.length > 0 || oversizedTables(app.state) > 0;
   const empty =
     !ownerRecords &&
-    tables.length === 0 &&
+    !loadingOutcome &&
+    (finished ? count === 0 : tables.length === 0) &&
     !app.summary &&
     !app.questions?.length &&
     !(app.accessPlan && Array.isArray(app.state.inventory));
@@ -138,11 +141,13 @@ export function LiveRecords({
         <div>
           <h2>{finished ? "Saved results" : "Records"}</h2>
           <p>
-            {count || ownerRecords
-              ? plural(count, "record")
-              : finished
-                ? "Nobody saved anything before it closed."
-                : "Answers people save appear here."}
+            {loadingOutcome
+              ? "Loading records…"
+              : count || ownerRecords
+                ? plural(count, "record")
+                : finished
+                  ? "Nobody saved anything before it closed."
+                  : "Answers people save appear here."}
           </p>
         </div>
         <div className="ed-records-tools">
@@ -225,6 +230,12 @@ export function LiveRecords({
         <div className="ed-empty">
           <strong>No records yet</strong>
           <p>Share the link. What people save shows up here, newest first.</p>
+        </div>
+      )}
+      {empty && finished && (
+        <div className="ed-empty">
+          <strong>No records saved</strong>
+          <p>Nobody saved anything before this app closed.</p>
         </div>
       )}
       {(tables.length > 0 || app.summary || !!app.questions?.length) && (
