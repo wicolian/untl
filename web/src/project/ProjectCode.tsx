@@ -88,6 +88,7 @@ function same(a: Files, b: Files) {
 
 type Props = {
   projectId: string | null;
+  archivedVersion?: number;
   // Changes when chat or a restore makes a new version, so the view reloads.
   refresh?: unknown;
   // Shown for a one-page app, which has no project files.
@@ -99,7 +100,7 @@ type Props = {
   onDirty?: (dirty: boolean) => void;
 };
 
-export default function ProjectCode({ projectId, refresh, fallback, preview, onSaved, onDirty, split, onPreview }: Props) {
+export default function ProjectCode({ projectId, archivedVersion, refresh, fallback, preview, onSaved, onDirty, split, onPreview }: Props) {
   const [wrap, setWrap] = useState(true);
   const [tree, setTree] = useState<Tree | null>(null);
   const [files, setFiles] = useState<Files>({});
@@ -123,8 +124,11 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
     setLoadError("");
     if (!projectId) return;
     try {
-      const { versions } = await api<{ versions: { n: number }[] }>(`/api/projects/${projectId}`);
-      const latest = versions[versions.length - 1]?.n;
+      let latest = archivedVersion;
+      if (!latest) {
+        const { versions } = await api<{ versions: { n: number }[] }>(`/api/projects/${projectId}`);
+        latest = versions.at(-1)?.n;
+      }
       if (!latest) {
         setTree({ kind: "page", n: 0, title: "", files: {}, made: [], template: [], canEdit: false });
         return;
@@ -148,7 +152,7 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
     } catch (e) {
       setLoadError((e as Error).message);
     }
-  }, [projectId]);
+  }, [projectId, archivedVersion]);
 
   useEffect(() => {
     void load();
@@ -165,7 +169,7 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
   }, [files, template]);
   const nodes = useMemo(() => buildTree(paths), [paths]);
 
-  const editable = !!tree?.canEdit;
+  const editable = !archivedVersion && !!tree?.canEdit;
   const lockedPath = (p: string) =>
     p === MANIFEST || made.includes(p) || (!(p in files) && !!template.get(p)?.locked);
   const textOf = (p: string) => (p in files ? files[p] : extra[p]);
@@ -459,17 +463,21 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
       </div>
       {!editable && (
         <p className="pc-note" role="status">
-          You can read this code. Ask an owner or builder to change it.
+          {archivedVersion
+            ? "This app has ended. You can read or download the published code. Split view uses temporary data."
+            : "You can read this code. Ask an owner or builder to change it."}
         </p>
       )}
-      <GitHubSync
-        projectId={projectId}
-        refresh={tree.n}
-        onPulled={(file, n) => {
-          void load();
-          if (file) onSaved(file, "Pulled from GitHub", n);
-        }}
-      />
+      {!archivedVersion && (
+        <GitHubSync
+          projectId={projectId}
+          refresh={tree.n}
+          onPulled={(file, n) => {
+            void load();
+            if (file) onSaved(file, "Pulled from GitHub", n);
+          }}
+        />
+      )}
       {status && (
         <p className={"pc-status is-" + status.tone} role={status.tone === "bad" ? "alert" : "status"}>
           {status.text}
