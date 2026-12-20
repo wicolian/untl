@@ -352,6 +352,10 @@ pub fn enabled() -> bool {
     std::env::var("UNTL_FIREWORKS_KEY").is_ok_and(|k| !k.trim().is_empty())
         || std::env::var("UNTL_NEXUS_HOSTED").is_ok_and(|v| v == "1")
 }
+/// The Nexus key without claiming a planning slot, for the short request check.
+pub fn key() -> Option<String> {
+    std::env::var("UNTL_FIREWORKS_KEY").ok().filter(|k| !k.trim().is_empty())
+}
 pub fn reserve() -> Outcome<String> {
     if !enabled() {
         return Err(Error::bad("AI generation is disabled on this server."));

@@ -123,6 +123,13 @@ impl Generate {
     pub(crate) fn auto_fix_token(&self) -> &str {
         &self.auto_fix
     }
+    pub(crate) fn prompt_text(&self) -> &str {
+        &self.prompt
+    }
+    /// A repair or auto-fix turn follows an earlier build and is not a new request.
+    pub(crate) fn is_repair(&self) -> bool {
+        self.repair || self.repair_action
+    }
     /// The exact app source an automatic repair may target.
     pub(crate) fn auto_fix_target(&self) -> Option<(&str, &str)> {
         (self.repair && !self.repair_action && !self.components)

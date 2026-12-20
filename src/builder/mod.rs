@@ -14,6 +14,7 @@ pub mod kit;
 pub mod hosted;
 pub(crate) mod nexus;
 mod plan;
+pub(crate) mod request_check;
 pub(crate) mod project_files;
 mod prompt;
 pub(crate) mod sandbox;
@@ -117,7 +118,7 @@ pub struct Prepared {
     starter: Option<starters::Starter>,
     /// This build starts a new app (no project yet, or a plan-only project with no version).
     #[serde(default)]
-    fresh: bool,
+    pub(crate) fresh: bool,
     /// The structured intent of this request, when the intent step ran.
     #[serde(default)]
     pub(crate) intent: Option<intent::Intent>,
@@ -129,6 +130,18 @@ pub struct Prepared {
     /// The project's pinned package lockfile (packages approved by the gate).
     #[serde(default)]
     packages: Value,
+    /// The current app's title, for the request check on a revision.
+    #[serde(default)]
+    pub(crate) title: String,
+    /// The first lines of the current app's last summary, for the request check.
+    #[serde(default)]
+    pub(crate) summary: String,
+    /// The person chose "Change this app anyway": skip only the different-app part.
+    #[serde(default)]
+    pub(crate) skip_different_app: bool,
+    /// The request check already ran for this build.
+    #[serde(default)]
+    pub(crate) check_done: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -163,6 +176,19 @@ pub struct Ending {
     /// The project's pinned package lockfile after this turn.
     #[serde(default)]
     packages: Value,
+    /// `request_refused` when the request check refused the request.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    code: String,
+    /// Set when the request check says the change asks for a different app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_app: Option<NewApp>,
+}
+
+/// A change request that looks like a new app. No build ran.
+#[derive(Serialize, Deserialize)]
+pub struct NewApp {
+    pub prompt: String,
+    pub title: String,
 }
 
 impl Ending {
@@ -290,8 +316,10 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
     // A project row created for a plan has no version yet: it is still a fresh
     // build, so the approved plan and starter apply and the version lands here.
     let mut empty_project = false;
+    let mut title = String::new();
     if let Some(id) = &project {
-        crate::projects::project_row(conn, user, id)?;
+        let row = crate::projects::project_row(conn, user, id)?;
+        title = row["title"].as_str().unwrap_or_default().to_owned();
         let has_versions: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM project_versions WHERE project=?1)",
             [id],
@@ -440,7 +468,8 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         .filter(|s| **s != "github" && !(**s == "jira" && jira))
         .map(|s| (*s).to_owned())
         .collect();
-    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, fresh: fresh_project, intent, plan: approved, packages, references: Default::default() })
+    let summary = past.last().map(|t| t.summary.clone()).unwrap_or_default();
+    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, fresh: fresh_project, intent, plan: approved, packages, title, summary, skip_different_app: false, check_done: false, references: Default::default() })
 }
 
 /// The schema plus up to 3 sample rows of each selected field, so the builder
@@ -572,12 +601,43 @@ pub(crate) async fn intent_for(prepared: &Prepared) -> Option<(intent::Intent, S
 type Sink = Box<dyn FnMut(Value) + Send>;
 
 /// Run one build from start to end. Never fails: the ending says what happened.
-pub(crate) async fn work(prepared: Prepared, sink: Sink, cancel: Arc<AtomicBool>) -> Ending {
+pub(crate) async fn work(mut prepared: Prepared, sink: Sink, cancel: Arc<AtomicBool>) -> Ending {
+    if !prepared.check_done {
+        let app = (!prepared.fresh).then_some((prepared.title.as_str(), prepared.summary.as_str()));
+        let app_id = prepared.project.clone().unwrap_or_else(|| "new".to_owned());
+        let check_key = crate::engine::key().unwrap_or_default();
+        match request_check::decide(
+            crate::engine::NEXUS_ENDPOINT,
+            &check_key,
+            &prepared.prompt,
+            app,
+            prepared.skip_different_app,
+            &app_id,
+        )
+        .await
+        {
+            request_check::Decision::Build => prepared.check_done = true,
+            request_check::Decision::Refused(message) => {
+                return Ending { message, code: "request_refused".into(), ..Ending::default() };
+            }
+            request_check::Decision::NewApp { prompt, title } => {
+                return Ending { new_app: Some(NewApp { prompt, title }), ..Ending::default() };
+            }
+        }
+    }
     let key = match crate::engine::reserve() {
         Ok(key) => key,
         Err(error) => return Ending { message: error.message().to_owned(), ..Ending::default() },
     };
-    work_at(prepared, sink, cancel, crate::engine::NEXUS_ENDPOINT, &key, &sandbox::Sandbox::configured()).await
+    work_at(
+        prepared,
+        sink,
+        cancel,
+        crate::engine::NEXUS_ENDPOINT,
+        &key,
+        &sandbox::Sandbox::configured(),
+    )
+    .await
 }
 
 pub(crate) async fn work_at(
@@ -591,6 +651,30 @@ pub(crate) async fn work_at(
     work_at_with(prepared, sink, cancel, endpoint, key, sandbox, &vision::Renderer::default()).await
 }
 
+/// `work_at` with the request check before the agent loop. Used by AG-UI and
+/// the hosted build job.
+pub(crate) async fn work_checked_at(
+    prepared: Prepared,
+    sink: Sink,
+    cancel: Arc<AtomicBool>,
+    endpoint: &str,
+    key: &str,
+    sandbox: &sandbox::Sandbox,
+    skip_different_app: bool,
+) -> Ending {
+    work_inner(
+        prepared,
+        sink,
+        cancel,
+        endpoint,
+        key,
+        sandbox,
+        &vision::Renderer::default(),
+        Some(skip_different_app),
+    )
+    .await
+}
+
 /// `work_at` with the visual review's renderer chosen by the caller (tests).
 async fn work_at_with(
     prepared: Prepared,
@@ -600,6 +684,22 @@ async fn work_at_with(
     key: &str,
     sandbox: &sandbox::Sandbox,
     renderer: &vision::Renderer,
+) -> Ending {
+    work_inner(prepared, sink, cancel, endpoint, key, sandbox, renderer, None).await
+}
+
+/// `check` is Some when this build runs the request check first; its value is
+/// the "Change this app anyway" flag.
+#[allow(clippy::too_many_arguments)]
+async fn work_inner(
+    prepared: Prepared,
+    sink: Sink,
+    cancel: Arc<AtomicBool>,
+    endpoint: &str,
+    key: &str,
+    sandbox: &sandbox::Sandbox,
+    renderer: &vision::Renderer,
+    check: Option<bool>,
 ) -> Ending {
     let started = Instant::now();
     let fresh = prepared.files.is_empty();
@@ -633,6 +733,23 @@ async fn work_at_with(
         };
         let link = cite["link"].as_str().unwrap_or("");
         steps.add("cite", "ok", &text, link);
+    }
+    if let Some(skip) = check && !prepared.check_done {
+        let app = (!prepared.fresh).then_some((prepared.title.as_str(), prepared.summary.as_str()));
+        let app_id = prepared.project.clone().unwrap_or_else(|| "new".to_owned());
+        let checked = Instant::now();
+        match request_check::decide(endpoint, key, &prepared.prompt, app, skip, &app_id).await {
+            request_check::Decision::Build => {
+                let ms = checked.elapsed().as_millis();
+                steps.add("check", "ok", "Checking the request", &format!("{ms} ms"));
+            }
+            request_check::Decision::Refused(message) => {
+                return Ending { message, code: "request_refused".into(), ..Ending::default() };
+            }
+            request_check::Decision::NewApp { prompt, title } => {
+                return Ending { new_app: Some(NewApp { prompt, title }), ..Ending::default() };
+            }
+        }
     }
     let job = agent::Job {
         prompt: prepared.prompt.clone(),
@@ -754,8 +871,15 @@ pub(crate) async fn store(
     ending: Ending,
 ) -> Outcome<Value> {
     crate::receipts::record_json(db, user, Some(&ending.receipt).filter(|r| !r.is_null())).await?;
+    if let Some(new) = ending.new_app {
+        return Ok(json!({"check": "new_app", "suggestedPrompt": new.prompt, "title": new.title}));
+    }
     if !ending.ok {
-        return Err(Error::bad_text(ending.message));
+        return Err(if ending.code == "request_refused" {
+            Error::refused(ending.message)
+        } else {
+            Error::bad_text(ending.message)
+        });
     }
     // A pure question makes no version: keep it as a chat message on the project.
     if ending.file.is_empty() {
@@ -896,6 +1020,25 @@ async fn start(
     }
     if !crate::engine::enabled() {
         return Err(Error::bad("AI generation is disabled on this server."));
+    }
+    let app = (!prepared.fresh).then_some((prepared.title.as_str(), prepared.summary.as_str()));
+    let app_id = prepared.project.clone().unwrap_or_else(|| "new".to_owned());
+    let key = crate::engine::key().unwrap_or_default();
+    match request_check::decide(
+        crate::engine::NEXUS_ENDPOINT,
+        &key,
+        &prepared.prompt,
+        app,
+        false,
+        &app_id,
+    )
+    .await
+    {
+        request_check::Decision::Build => prepared.check_done = true,
+        request_check::Decision::Refused(message) => return Err(Error::refused(message)),
+        request_check::Decision::NewApp { prompt, title } => {
+            return Ok(Json(json!({"check": "new_app", "suggestedPrompt": prompt, "title": title})));
+        }
     }
     let id = crate::model::token();
     let cancel = Arc::new(AtomicBool::new(false));

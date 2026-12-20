@@ -165,6 +165,7 @@ import { restorePlan, savePlan } from "./editor/planDraft";
 import { useRole, useWorkspaceId, VIEWER_NOTE } from "./role";
 import { optional } from "./optional";
 import { AskPageContext } from "./editor/AskCards";
+import { RequestCheck } from "./editor/RequestCheck";
 import {
   addAsk,
   askId,
@@ -1129,7 +1130,7 @@ export function Studio({
   const bundle = useBuildPreview(buildRun);
   const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
   // Inline asks in the build chat, and what to run once one is answered.
-  type BuildRequest = { text: string; nexus?: boolean; label?: string; upgrade?: boolean };
+  type BuildRequest = { text: string; nexus?: boolean; label?: string; upgrade?: boolean; skipDifferentApp?: boolean };
   type Replay =
     | { repair: boolean; request?: BuildRequest }
     | { publish: { deadline: number; access: Extract<AccessAnswer, { who: string }> } };
@@ -1155,6 +1156,11 @@ export function Studio({
     return id;
   };
   const [cancelled, setCancelled] = useState("");
+  // A change request the server thinks is a new app: show the choice card.
+  const [newAppCheck, setNewAppCheck] = useState<{
+    title: string;
+    prompt: string;
+  } | null>(null);
   const [tab, setTab] = useState<ViewTab>("preview");
   const [device, setDevice] = useState<Device>("desktop");
   const [showApp, bumpApp] = useState(0);
@@ -1951,6 +1957,7 @@ export function Studio({
     work(label + "…");
     fail("");
     setLimit("");
+    setNewAppCheck(null);
     try {
       if (!reconnect) await flushSaves();
       const snap = preview(context, selection);
@@ -1967,7 +1974,15 @@ export function Studio({
             ),
           planForBuild,
           reconnect,
+          request?.skipDifferentApp,
         );
+        if (built.check) {
+          setNewAppCheck({
+            title: draft?.title.trim() || built.check.title.trim() || "this app",
+            prompt: built.check.suggestedPrompt,
+          });
+          return;
+        }
         if (!built.sketch) {
           if (!request) edit("");
           return;
@@ -2146,7 +2161,9 @@ export function Studio({
         );
       } else {
         const blocked = nexusLimit(e);
+        const refused = e instanceof ApiError && e.code === "request_refused";
         if (blocked) setLimit(blocked.message);
+        else if (refused) fail((e as Error).message);
         else
           // The failed step is a card in the chat: the reason in plain words
           // and one button to run the same step again.
@@ -2188,7 +2205,12 @@ export function Studio({
     onSteps: (steps: AgentStep[]) => void,
     plan?: Plan,
     reconnect?: PendingBuild,
-  ): Promise<{ sketch?: Sketch; version?: number }> {
+    skipDifferentApp = false,
+  ): Promise<{
+    sketch?: Sketch;
+    version?: number;
+    check?: { kind: "new_app"; suggestedPrompt: string; title: string };
+  }> {
     const file = draft ? draftFileOf(draft) : "";
     // flushSaves can cancel the debounce before a new template or a recent
     // edit has reached the server. The builder reads the saved version.
@@ -2216,11 +2238,21 @@ export function Studio({
     intentRef.current = null;
     const startedAt = reconnect?.startedAt ?? Date.now();
     const built = await runAgentBuild(
-      { prompt, selection, project, fault, asked: notes, intent, ...(plan ? { plan, mobbinTicket: inspiration?.ticket } : {}) },
+      {
+        prompt,
+        selection,
+        project,
+        fault,
+        asked: notes,
+        intent,
+        ...(plan ? { plan, mobbinTicket: inspiration?.ticket } : {}),
+        ...(skipDifferentApp ? { skipDifferentApp: true } : {}),
+      },
       controller.signal,
       onSteps,
       { resume: reconnect, checkpoint: cursor => chat.setRun({ ...cursor, request: prompt, startedAt }) },
     ).finally(() => chat.setRun(undefined));
+    if (built.check) return { check: built.check };
     projectRef.current = built.project;
     setProjectId(built.project);
     const made = built.sketch;
@@ -3618,6 +3650,28 @@ export function Studio({
           }
           notes={
             <>
+              {newAppCheck && (
+                <RequestCheck
+                  title={newAppCheck.title}
+                  busy={!!busy}
+                  onStartNew={() => {
+                    const text = newAppCheck.prompt;
+                    setNewAppCheck(null);
+                    discardDraft();
+                    write(text);
+                    requestAnimationFrame(() =>
+                      document
+                        .querySelector<HTMLTextAreaElement>(".studio-request")
+                        ?.focus(),
+                    );
+                  }}
+                  onChangeAnyway={() => {
+                    const text = newAppCheck.prompt;
+                    setNewAppCheck(null);
+                    void build(false, { text, skipDifferentApp: true });
+                  }}
+                />
+              )}
               {!draft && plan && !buildRun && (
                 <p className="ed-note is-done" role="status">
                   <Check size={13} aria-hidden="true" />

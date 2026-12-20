@@ -56,11 +56,21 @@ export async function runAgentBuild(
     // The plan the person approved in Plan mode; the builder follows it.
     plan?: Plan;
     mobbinTicket?: string;
+    // "Change this app anyway": skip only the different-app part of the check.
+    skipDifferentApp?: boolean;
   },
   signal: AbortSignal,
   onSteps: (steps: AgentStep[]) => void,
   follow?: FollowRun,
-): Promise<{ sketch?: Sketch; project: string; answer?: string; message?: ProjectMessage; version?: number }> {
+): Promise<{
+  sketch?: Sketch;
+  project: string;
+  answer?: string;
+  message?: ProjectMessage;
+  version?: number;
+  // A change request the server thinks is a new app. No build ran.
+  check?: { kind: "new_app"; suggestedPrompt: string; title: string };
+}> {
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   const state: Record<string, unknown> = {
     selection: input.selection,
@@ -73,6 +83,7 @@ export async function runAgentBuild(
   if (input.intent) state.intent = input.intent;
   if (input.plan) state.plan = input.plan;
   if (input.mobbinTicket) state.mobbinTicket = input.mobbinTicket;
+  if (input.skipDifferentApp) state.skipDifferentApp = true;
   const { result, steps } = await runAguiToEnd(
     {
       threadId: input.project ?? "new",
@@ -104,7 +115,21 @@ export async function runAgentBuild(
     receipt: Receipt | null;
     message?: ProjectMessage;
     steps?: AgentStep[];
+    check?: string;
+    suggestedPrompt?: string;
+    title?: string;
   };
+  // The server thinks this change is a new app: no build ran.
+  if (r.check === "new_app") {
+    return {
+      project: input.project ?? "",
+      check: {
+        kind: "new_app",
+        suggestedPrompt: r.suggestedPrompt ?? input.prompt,
+        title: r.title ?? "",
+      },
+    };
+  }
   // A pure question made no version: the answer is saved on the project.
   if (!r.version) {
     return {
