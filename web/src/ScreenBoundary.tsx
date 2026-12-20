@@ -67,20 +67,51 @@ export function recoverPreloadFailure() {
   window.dispatchEvent(new CustomEvent("untl:update", { detail: "ready" }));
 }
 
+// A quiet notice over the page, not a replacement for it. A deploy that lands
+// while someone is working never blanks what they have on screen.
+function ReloadToast({
+  message,
+  onDismiss,
+}: {
+  message: string;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="untl-toast" role="status" aria-live="polite">
+      <span>{message}</span>
+      <button
+        type="button"
+        className="u-primary"
+        onClick={() => window.location.reload()}
+      >
+        Reload
+      </button>
+      <button
+        type="button"
+        className="u-icon"
+        aria-label="Dismiss"
+        onClick={onDismiss}
+      >
+        Close
+      </button>
+    </div>
+  );
+}
+
 export default class ScreenBoundary extends Component<
   { children: ReactNode },
-  { failed: boolean; message: string }
+  { failed: boolean; message: string; notice: string }
 > {
-  state = { failed: false, message: "" };
+  state = { failed: false, message: "", notice: "" };
 
   private onUpdate = (event: Event) => {
     const kind = (event as CustomEvent).detail;
+    // Keep the page mounted. Only say that a reload is available.
     this.setState({
-      failed: true,
-      message:
+      notice:
         kind === "offline"
-          ? "You are offline. Try again."
-          : "A new version of Untl is ready. Reload to continue.",
+          ? "You are offline. Reload when you are back."
+          : "New version, reload when ready",
     });
   };
 
@@ -96,22 +127,41 @@ export default class ScreenBoundary extends Component<
     return { failed: true };
   }
 
-  componentDidCatch() {
+  componentDidCatch(error: unknown) {
+    const chunk =
+      error instanceof Error &&
+      /dynamically imported module|Importing a module script failed|Loading chunk|Failed to fetch/i.test(
+        error.message,
+      );
     if (!this.state.message)
       this.setState({
         message: isOffline()
-          ? "You are offline. Try again."
-          : "A new version of Untl is ready. Reload to continue.",
+          ? "You are offline. Reload when you are back."
+          : chunk
+            ? "New version, reload when ready"
+            : "This page hit an error. Reload to continue.",
       });
   }
 
   render() {
-    if (!this.state.failed) return this.props.children;
+    if (!this.state.failed) {
+      return (
+        <>
+          {this.props.children}
+          {this.state.notice && (
+            <ReloadToast
+              message={this.state.notice}
+              onDismiss={() => this.setState({ notice: "" })}
+            />
+          )}
+        </>
+      );
+    }
     const message =
       this.state.message ||
       (isOffline()
-        ? "You are offline. Try again."
-        : "A new version of Untl is ready. Reload to continue.");
+        ? "You are offline. Reload when you are back."
+        : "This page hit an error. Reload to continue.");
     return (
       <main className="zero">
         <p role="alert">{message}</p>
