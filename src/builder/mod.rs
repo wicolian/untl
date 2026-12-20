@@ -654,7 +654,7 @@ pub async fn store(
         })
         .await?;
     if let Some(project) = saved["project"].as_str() {
-        crate::github_push::after_version(&db, project);
+        crate::github_push::after_version(db, project);
     }
     let mut result = saved;
     result["summary"] = json!(ending.summary);
