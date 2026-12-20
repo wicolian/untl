@@ -36,39 +36,26 @@ const STEPS: Record<Step, { label: string; path: string; done: string; missing: 
   },
 };
 
-type AppOutcome = NonNullable<AppRun["outcome"]>;
+export type AppOutcome = NonNullable<AppRun["outcome"]>;
 
 export function ClosePage({
   app,
   tables,
+  outcome,
   again,
   reuse,
   onRecords,
 }: {
   app: AppRun;
   tables: { name: string; rows: Record<string, unknown>[] }[];
+  // The rows the app saved in its own tables, loaded once by the editor and
+  // shared with the Records tab. The app read carries them when it closed on
+  // this server; the outcome route has them for any closed app.
+  outcome: AppOutcome | null;
   again?: (app: AppRun) => void;
   reuse?: (app: AppRun) => void;
   onRecords: () => void;
 }) {
-  // The rows the app saved in its own tables. The app read carries them when
-  // it closed on this server; the outcome route has them for any closed app.
-  const [outcome, setOutcome] = useState<AppOutcome | null>(app.outcome ?? null);
-  useEffect(() => {
-    if (app.outcome) {
-      setOutcome(app.outcome);
-      return;
-    }
-    let live = true;
-    void optional<AppOutcome>(
-      `/api/apps/${encodeURIComponent(app.id)}/outcome`,
-    ).then((r) => {
-      if (live && r.state === "ok") setOutcome(r.data);
-    });
-    return () => {
-      live = false;
-    };
-  }, [app.id, app.outcome]);
   const [steps, setSteps] = useState<Record<Step, StepState>>({
     crm: { state: "idle" },
     template: { state: "idle" },
@@ -164,7 +151,7 @@ export function ClosePage({
           <p className="close-quiet">No records were saved.</p>
         )}
         <p className="close-quiet">
-          {tables.length ? (
+          {kept.length ? (
             <>
               The link no longer opens. The records stay here and on the map
               {app.retentionDays
@@ -176,7 +163,7 @@ export function ClosePage({
             "The link no longer opens."
           )}
         </p>
-        {tables.length > 0 && (
+        {kept.length > 0 && (
           <button className="u-link" onClick={onRecords}>
             See the records <ArrowRight size={13} />
           </button>
