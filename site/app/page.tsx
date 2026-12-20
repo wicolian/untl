@@ -32,12 +32,12 @@ export default function Home() {
       <main id="top" className="container-1200">
         <section className="intro">
           <h1>
-            A working POC on your prospect&apos;s data.
+            Your business map is permanent.
             <br />
-            Live before lunch ends.
+            The apps on it are temporary.
           </h1>
           <p>
-            <strong>Your map stays.</strong> Each prospect sees only their rows. When the deal closes, the app ends and the result stays with your team.
+            <strong>Build a working app on your real data in about a minute.</strong> Each person sees only their rows. When the job is done, the app ends and the result is written back to the map. First use: a sales team runs proofs of concept on prospect data, live before lunch ends.
           </p>
           <div className="actions">
             <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary">

@@ -2,7 +2,7 @@
 
 ## Short description
 
-A working proof of concept on your prospect's data, live before lunch ends. Each prospect signs in and sees only their rows, the app ends when the deal closes, and the result goes on the deal. About 1 minute to build a new app (measured on the hosted demo), against 1 to 2 weeks of engineer time (our assumption).
+Your business map is permanent. The apps on it are temporary. Build a working app on your real data in about a minute (measured on the hosted demo), against 1 to 2 weeks of engineer time (our assumption). Each person sees only their rows. When the job is done, the app ends and the result is written back to the map. First use: a sales team runs proofs of concept on prospect data, live before lunch ends.
 
 ## Project overview
 

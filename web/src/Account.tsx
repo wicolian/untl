@@ -203,9 +203,10 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
             <>
               <h1>Try Untl for 24 hours</h1>
               <p>
-                Ship a working proof of concept on your prospect's data before
-                lunch ends. Each prospect sees only their rows. The app ends
-                when the deal closes.
+                Your business map is permanent. The apps on it are temporary.
+                This demo shows a sales team: three proofs of concept on
+                prospect data. Each prospect sees only their rows, and each app
+                ends when its deal closes.
               </p>
               <p>Fireworks Nexus Auto builds the app, with no key needed.</p>
               <div className="demo-note">
