@@ -203,8 +203,9 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
             <>
               <h1>Try Untl for 24 hours</h1>
               <p>
-                Untl turns a description into a temporary app with a link, a
-                deadline and saved answers.
+                Ship a working proof of concept on your prospect's data before
+                lunch ends. Each prospect sees only their rows. The app ends
+                when the deal closes.
               </p>
               <p>Fireworks Nexus Auto builds the app, with no key needed.</p>
               <div className="demo-note">
@@ -369,7 +370,7 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
           <h2>
             {isDemo ? "One day." : "Temporary apps."}
             <br />
-            {isDemo ? "Your own app." : "Lasting results."}
+            {isDemo ? "One live POC." : "Lasting results."}
           </h2>
           <p>
             {isDemo
