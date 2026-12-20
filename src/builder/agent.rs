@@ -346,6 +346,36 @@ pub async fn run(
     {
         let _ = run.build(None).await;
     }
+    // A passing build the agent never finished still gets one look. The loop is
+    // over, so there is no repair round to offer; the step records what it saw.
+    if super::vision::enabled()
+        && run.vision_rounds == 0
+        && let Some(built) = run.last.clone()
+        && built.files == run.project.files
+    {
+        let outcome = super::vision::review(&built.html, run.nexus, run.deadline, &run.vision).await;
+        if let Some(receipt) = &outcome.receipt {
+            run.extra_calls.push(receipt.clone());
+        }
+        if outcome.ran {
+            let text = if outcome.issues.is_empty() {
+                "Looked at the app: no visual issues".to_owned()
+            } else {
+                format!("Looked at the app: {}", issues_phrase(&outcome.issues))
+            };
+            let detail = clip(
+                &outcome
+                    .issues
+                    .iter()
+                    .map(|f| format!("{}: {}", f.category, f.issue))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                600,
+            );
+            let state = if outcome.issues.is_empty() { "ok" } else { "fail" };
+            run.steps.add_shots("vision", state, &text, &detail, &outcome.thumbs);
+        }
+    }
     match run.last.take() {
         Some(built) => {
             let part = built.files != run.project.files;

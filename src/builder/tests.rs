@@ -885,3 +885,37 @@ async fn measured_issues_reach_the_builder_even_when_the_vision_call_fails() {
     assert_eq!(step["state"], "fail");
     assert!(step["text"].as_str().unwrap().contains("2 issues (contrast, overflow)"), "{step}");
 }
+
+#[tokio::test]
+async fn a_passing_build_that_stops_at_the_cap_still_gets_one_look() {
+    // The model writes and builds, then runs out of replies without finish.
+    let (endpoint, builder, looks) = sighted(
+        vec![json!([
+            ["write_file", {"path": "src/App.tsx", "content": CLEAN_APP}],
+            ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Deals\",\"steps\":[]}"}],
+            ["build", {}]
+        ])],
+        json!([{"category": "spacing", "issue": "Cards touch the screen edge"}]),
+    )
+    .await;
+    let job = agent::Job {
+        prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None, plan: None,
+        vision: sighted_shots(clean_page(), b"SHOT"),
+    };
+    let client = nexus::Nexus::new(&endpoint, "key").unwrap();
+    let log: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = log.clone();
+    let steps = agent::Steps::new(Box::new(move |s| sink.lock().unwrap().push(s)));
+    let ended = agent::run(job, &client, &passing(), steps, Default::default(), 2).await;
+    let Ok(done) = ended else { panic!("the passing build is kept") };
+    assert!(done.built.is_some());
+    assert_eq!(builder.lock().unwrap().len(), 2);
+    assert_eq!(looks.lock().unwrap().len(), 1, "one look after the loop ended");
+    assert!(done.calls.iter().any(|c| c["model"] == "vision-model"), "vision receipt counted");
+    let log = log.lock().unwrap();
+    let step = log.iter().find(|s| s["kind"] == "vision").expect("no vision step");
+    assert_eq!(step["state"], "fail");
+    assert!(step["text"].as_str().unwrap().contains("1 issue (spacing)"), "{step}");
+    assert_eq!(step["images"].as_array().map(Vec::len), Some(2));
+}

@@ -353,7 +353,7 @@ function BuiltParts({ ms, version }: { ms?: number; version?: number }) {
       ? [
           {
             id: p.toolCallId,
-            args: p.args as { kind?: string; text?: string; detail?: string },
+            args: p.args as { kind?: string; text?: string; detail?: string; images?: string[] },
             result: (p.result ?? {}) as { state?: AgentStep["state"]; ms?: number },
           },
         ]
@@ -397,6 +397,7 @@ function BuiltParts({ ms, version }: { ms?: number; version?: number }) {
                 state: s.result.state ?? "ok",
                 text: s.args.text ?? "",
                 detail: s.args.detail,
+                images: s.args.images,
                 ms: s.result.ms ?? 0,
               }))}
               ms={ms ?? (total || undefined)}
