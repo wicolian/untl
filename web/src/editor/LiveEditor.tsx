@@ -732,23 +732,27 @@ export function LiveEditor({
       ? "Ends when the deal closes."
       : `Until ${endsLine(app.deadline)}.`;
   // Share is a small popover: the link, who can open it, Access settings.
+  // It sits inside the top bar next to its button, like the draft editor's
+  // Publish popover, so the editor's stacking context keeps it above the stage.
+  const sharePanel = finished ? null : (
+    <SharePanel
+      onClose={() => setShare(false)}
+      title={title}
+      url={assigned ? undefined : url}
+      justPublished={!!published}
+      autoCopied={published?.copied}
+      linkNote={linkNote + linkFacts}
+      ends={ends}
+      ownerLine="Owner: you"
+      onOpenAccess={() => {
+        setShare(false);
+        setAccessSheet(true);
+      }}
+      access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+    />
+  );
   const shareSheet = finished ? null : (
     <>
-      <SharePanel
-        onClose={() => setShare(false)}
-        title={title}
-        url={assigned ? undefined : url}
-        justPublished={!!published}
-        autoCopied={published?.copied}
-        linkNote={linkNote + linkFacts}
-        ends={ends}
-        ownerLine="Owner: you"
-        onOpenAccess={() => {
-          setShare(false);
-          setAccessSheet(true);
-        }}
-        access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
-      />
       <AccessSheet
         app={app}
         open={accessSheet}
@@ -1081,15 +1085,19 @@ export function LiveEditor({
             ) : null
           ) : pendingN !== null ? (
             <>
-              <Button
-                type="button"
-                variant="outline"
-                className="ed-primary"
-                aria-expanded={share}
-                onClick={() => setShare(true)}
-              >
-                Share
-              </Button>
+              <div className="ed-publish">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="ed-primary"
+                  aria-expanded={share}
+                  aria-haspopup="dialog"
+                  onClick={() => setShare((v) => !v)}
+                >
+                  Share
+                </Button>
+                {share && sharePanel}
+              </div>
               <Button
                 type="button"
                 className="ed-primary"
@@ -1100,15 +1108,18 @@ export function LiveEditor({
               </Button>
             </>
           ) : (
-            <Button
-              type="button"
-              className="ed-primary"
-              aria-expanded={share}
-              aria-haspopup="dialog"
-              onClick={() => setShare(true)}
-            >
-              Share
-            </Button>
+            <div className="ed-publish">
+              <Button
+                type="button"
+                className="ed-primary"
+                aria-expanded={share}
+                aria-haspopup="dialog"
+                onClick={() => setShare((v) => !v)}
+              >
+                Share
+              </Button>
+              {share && sharePanel}
+            </div>
           )
         }
         more={<MoreMenu items={moreItems} />}

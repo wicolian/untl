@@ -1057,7 +1057,7 @@ button.ed-state:hover {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 6;
+  z-index: 10;
   width: 400px;
   max-height: calc(100dvh - 72px);
   overflow: auto;
@@ -1565,6 +1565,17 @@ button.ed-state:hover {
     left: 8px;
     width: auto;
     max-height: calc(100dvh - 120px);
+  }
+  /* The state pill sits at the right edge on a phone; anchor the panel to the
+     window so it does not run off the side. */
+  .ed-until-pop {
+    position: fixed;
+    top: 56px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: calc(100dvh - 120px);
+    overflow: auto;
   }
   .ed-stage.is-phone {
     padding: 0;
