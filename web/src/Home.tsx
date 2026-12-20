@@ -13,6 +13,7 @@ import {
   CircleCheck,
   Database,
   FileCode2,
+  Gamepad2,
   Hourglass,
   Layers3,
   LayoutGrid,
@@ -159,6 +160,14 @@ const starterMeta: TemplateMeta[] = [
     detail: "Change customer records with before and after, and an audit log",
     category: "ops",
     icon: Database,
+    kind: "starter",
+  },
+  {
+    key: "starter-auroral-basin",
+    title: "Auroral Basin: voxel world",
+    detail: "Explore the valley, mine blocks and light the way with lamps",
+    category: "other",
+    icon: Gamepad2,
     kind: "starter",
   },
 ];

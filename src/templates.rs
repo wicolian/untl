@@ -18,7 +18,7 @@ const BAD: &str = "Use an Untl layout template with only its format, blocks, the
 
 mod starters;
 pub use starters::action_label;
-pub(crate) use starters::{StarterDraft, configure_poc, poc_file};
+pub(crate) use starters::{StarterDraft, auroral_basin, configure_poc, poc_file};
 
 pub fn routes() -> Router<Database> {
     Router::new()

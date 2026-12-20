@@ -1,0 +1,39 @@
+{
+  "title": "Auroral Basin",
+  "steps": [],
+  "tables": {
+    "block_edits": {
+      "columns": {
+        "x": { "type": "number", "required": true },
+        "y": { "type": "number", "required": true },
+        "z": { "type": "number", "required": true },
+        "block": { "type": "text", "required": true },
+        "change": { "type": "text", "required": true },
+        "saved_at": { "type": "text", "required": true }
+      },
+      "indexes": ["x", "z"]
+    }
+  },
+  "functions": {
+    "break_block": {
+      "label": "Break block on Auroral Basin",
+      "who": "anyone",
+      "writes": ["block_edits"],
+      "code": "function (input, db) { const x = Number(input.x), y = Number(input.y), z = Number(input.z); if (!isFinite(x) || !isFinite(y) || !isFinite(z)) throw new Error('Block position is not valid.'); return db.insert('block_edits', { x: x, y: y, z: z, block: String(input.block || 'air'), change: 'break', saved_at: String(input.saved_at || '') }); }"
+    },
+    "place_block": {
+      "label": "Place block on Auroral Basin",
+      "who": "anyone",
+      "writes": ["block_edits"],
+      "code": "function (input, db) { const x = Number(input.x), y = Number(input.y), z = Number(input.z); if (!isFinite(x) || !isFinite(y) || !isFinite(z)) throw new Error('Block position is not valid.'); const b = String(input.block || 'grass'); if (!b) throw new Error('Pick a block to place.'); return db.insert('block_edits', { x: x, y: y, z: z, block: b, change: 'place', saved_at: String(input.saved_at || '') }); }"
+    }
+  },
+  "theme": {
+    "accent": "#1f6f8b",
+    "background": "#0e1520",
+    "surface": "#16202c",
+    "text": "#eaf2f8",
+    "radius": 12,
+    "font": "system"
+  }
+}
