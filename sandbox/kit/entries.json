@@ -269,12 +269,12 @@
       "AppHeader",
       "PageBody"
     ],
-    "use": "Top bar of every app with the app name, one line of context and the main action; PageBody is the centred page under it.",
+    "use": "Top bar of every app with the app name, one line of context and the main action; PageBody is the centred page under it. Add className=\"kit-ops\" on the app's root div for dense tools (ops console, admin, CRM, queue): 13 to 14px text, an 18 to 20px page title, compact rows and 1px borders. Leave it off for landing, game, portfolio and portal pages. Sizes the brief names always win.",
     "props": "AppHeader: title, description?, icon?, actions?. PageBody: children, className?",
     "example": [
-      "<div className=\"min-h-svh bg-background\">",
-      "  <AppHeader title=\"Lunch poll\" description=\"Vote closes at 12:00\" icon={<Utensils />} actions={<Button size=\"sm\">New poll</Button>} />",
-      "  <PageBody>{/* sections */}</PageBody>",
+      "<div className=\"kit-ops min-h-svh bg-background\">",
+      "  <AppHeader title=\"Requests\" description=\"12 open, oldest first\" actions={<Button size=\"sm\">New request</Button>} />",
+      "  <PageBody>{/* compact table or list-detail */}</PageBody>",
       "</div>"
     ],
     "tags": [
@@ -306,10 +306,10 @@
     "exports": [
       "ListDetail"
     ],
-    "use": "Review screens: a list on the left and the chosen item on the right; on a phone one at a time with Back.",
-    "props": "list, detail, selected (boolean), onBack, empty?",
+    "use": "Review screens: a list on the left and the chosen item on the right; on a phone one at a time with Back. Open the first relevant row on load (for example the first at-risk or oldest item), never an empty panel.",
+    "props": "list, detail, selected? (default true), onBack, empty?",
     "example": [
-      "const [id, setId] = useState<string | null>(null);",
+      "const [id, setId] = useState<string | null>(rows[0]?.id ?? null);",
       "<ListDetail selected={!!id} onBack={() => setId(null)}",
       "  list={<PrList items={prs} selectedId={id} onSelect={setId} />}",
       "  detail={id ? <PrReview pr={prs.find((p) => p.id === id)!} /> : null} />"
@@ -605,10 +605,10 @@
   },
   "Badge": {
     "file": "src/components/ui/badge.tsx",
-    "use": "A short label or count: a status, a priority (P0), a tag.",
-    "props": "variant: default | secondary | outline | destructive",
+    "use": "A short label or count: a status, a priority (P0), a tag. Use variant=\"warning\" for any value the brief asks to flag (an outdated version, an at-risk account, an overdue item); never show a flagged value as a plain neutral chip.",
+    "props": "variant: default | secondary | outline | destructive | warning",
     "example": [
-      "<Badge variant={p === \"P0\" ? \"destructive\" : \"secondary\"}>{p}</Badge>"
+      "<Badge variant={outdated ? \"warning\" : \"secondary\"}>{version}</Badge>"
     ],
     "tags": [
       "data",

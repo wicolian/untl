@@ -26,7 +26,7 @@ import "./overview.css";
 
 const DAY = 86_400_000;
 
-type Usage = {
+export type Usage = {
   summary?: { opens?: number; saves?: number; people?: number; lastAt?: number | null };
 };
 type RowRule = { sentence?: string; rule?: unknown; everyoneWithLink?: boolean };
@@ -520,31 +520,23 @@ function EndControl({
 // Activity tab: who uses it, which rows they see, when it ends, how it is used.
 export function AppFacts({
   app,
+  usage,
+  lastAction,
   records,
   version,
 }: {
   app: AppRun;
+  usage: Usage["summary"] | null;
+  lastAction: number;
   records: number | null;
   version?: number;
 }) {
   const finished = !!app.closedAt;
   const assigned = !!app.accessPlan;
-  const [usage, setUsage] = useState<Usage["summary"] | null | undefined>(undefined);
   const [rule, setRule] = useState<RowRule | null>(null);
-  const [lastAction, setLastAction] = useState(0);
   useEffect(() => {
     let alive = true;
     const id = encodeURIComponent(app.id);
-    void optional<Usage>(`/api/apps/${id}/usage`).then(
-      (r) => alive && setUsage(r.state === "ok" ? (r.data.summary ?? null) : null),
-    );
-    void optional<{ entries?: Record<string, unknown>[] } | Record<string, unknown>[]>(
-      `/api/apps/${id}/activity`,
-    ).then((r) => {
-      if (!alive || r.state !== "ok") return;
-      const list = Array.isArray(r.data) ? r.data : (r.data.entries ?? []);
-      setLastAction(list.reduce((m, e) => Math.max(m, ms(e.at ?? e.time ?? e.createdAt)), 0));
-    });
     void optional<RowRule>(`/api/apps/${id}/rows`).then(
       (r) => alive && setRule(r.state === "ok" ? r.data : null),
     );
@@ -563,10 +555,10 @@ export function AppFacts({
       : (rule?.sentence ?? "Each person sees only the rows assigned to them.");
   const last = Math.max(ms(usage?.lastAt), lastAction, ms(app.lastSave));
   const tallies = [
-    usage ? count(usage.opens ?? 0, "open", "opens") : "",
-    usage ? count(usage.saves ?? 0, "save", "saves") : "",
+    usage?.opens != null ? count(usage.opens, "open", "opens") : "",
+    usage?.saves != null ? count(usage.saves, "save", "saves") : "",
     records !== null ? count(records, "record", "records") : "",
-    usage ? count(usage.people ?? 0, "person", "people") : "",
+    usage?.people != null ? count(usage.people, "person", "people") : "",
   ].filter(Boolean);
   return (
     <dl className="ed-facts" aria-label="About this app">

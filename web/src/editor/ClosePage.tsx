@@ -179,15 +179,21 @@ export function ClosePage({
           )}
           {(Object.keys(STEPS) as Step[]).map((k) => {
             const st = steps[k];
+            if (st.state === "done")
+              return (
+                <span className="close-step close-step-note is-done" key={k} role="status">
+                  <Check size={14} aria-hidden="true" />
+                  {st.text}
+                </span>
+              );
             return (
               <div className="close-step" key={k}>
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={st.state === "busy" || st.state === "done" || st.state === "missing"}
+                  disabled={st.state === "busy" || st.state === "missing"}
                   onClick={() => void run(k)}
                 >
-                  {st.state === "done" && <Check size={14} />}
                   {st.state === "busy" ? "Working…" : STEPS[k].label}
                 </Button>
                 {st.text && (

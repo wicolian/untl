@@ -612,6 +612,50 @@ async fn an_approved_plan_is_checked_and_becomes_the_build_contract() {
     assert!(sent.contains("Closed Won"));
 }
 
+/// A project row created when the plan was made has no version yet. The build
+/// that follows the approved plan still counts as a fresh build, keeps the
+/// plan as its contract, and saves version 1 on the same project.
+#[tokio::test]
+async fn a_plan_only_draft_builds_as_a_fresh_project_and_keeps_the_plan() {
+    let f = Fixture::new();
+    let me = f.signup("ann").await;
+    let plan = json!({
+        "purpose": "Track deals through approval.",
+        "who": "Sales reps and their managers.",
+        "starter": null,
+        "screens": [{"name": "Deals", "shows": "Open deals waiting for a decision", "reads": []}],
+        "tables": [],
+        "actions": [],
+        "rowRule": "One row per deal.",
+        "end": {"kind": "stage", "value": "Closed Won"}
+    });
+    let (code, created, _) = f
+        .call(&me, "/api/projects/draft", json!({"plan": plan, "selection": []}))
+        .await;
+    assert_eq!(code, 200, "{created}");
+    let id = created["project"]["id"].as_str().unwrap().to_string();
+    let mut h = HeaderMap::new();
+    h.insert(header::COOKIE, HeaderValue::from_str(&me).unwrap());
+    let input = Start { prompt: "Approve deals".into(), selection: vec![], project: Some(id.clone()), fault: String::new(), asked: vec![], intent: None, plan: Some(plan) };
+    let prepared = f.db.transact(move |conn, _| prepare(conn, &h, input)).await.unwrap();
+    assert!(prepared.fresh, "a project with no version is a fresh build");
+    assert!(prepared.plan.is_some(), "the approved plan applies to a plan-only draft");
+    let user = prepared.owner;
+    let (endpoint, seen) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": APP}],
+        ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Thing\",\"steps\":[]}"}],
+        ["build", {}],
+        ["finish", {"summary": "Built it.", "needs": []}]
+    ]))
+    .await;
+    let ending = work_at(prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &passing()).await;
+    assert!(ending.ok, "{}", ending.message);
+    assert!(seen.lock().unwrap()[0].to_string().contains("APPROVED PLAN"));
+    let saved = store(&f.db, user, Some(id.clone()), "Approve deals", ending).await.unwrap_or_else(|e| panic!("{}", e.message()));
+    assert_eq!(saved["project"], json!(id), "the version lands on the plan draft");
+    assert_eq!(saved["version"]["n"], json!(1));
+}
+
 /// A package approved in one workspace's project is pinned there and linked in
 /// that project's builds only; another workspace's project never gets it.
 #[tokio::test]

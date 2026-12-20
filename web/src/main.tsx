@@ -454,10 +454,36 @@ function Workspace({
       throw e;
     }
   }, [state.workspace?.id]);
+  type ProjectSummary = {
+    id: string;
+    title: string;
+    updated: number;
+    app: string | null;
+    versions?: number;
+    hasPlan?: boolean;
+  };
+  const refreshProjects = useCallback(async () => {
+    try {
+      const r = await api<{ projects: ProjectSummary[] }>("/api/projects");
+      setEdits(new Map((r.projects ?? []).flatMap((p) => p.app ? [[p.app, p.updated] as const] : [])));
+      setProjects(
+        (r.projects ?? [])
+          .filter((p) => !p.app && ((p.versions ?? 0) > 0 || p.hasPlan))
+          .map((p) => ({ id: p.id, title: p.title, updated: p.updated })),
+      );
+    } catch {
+      // Keep the last list; the next focus or visit refreshes it.
+    }
+  }, []);
+  useEffect(() => {
+    const onProjects = () => { void refreshProjects(); };
+    window.addEventListener("untl:projects", onProjects);
+    return () => window.removeEventListener("untl:projects", onProjects);
+  }, [refreshProjects]);
   useEffect(() => {
     void reloadContext().catch(() => {});
     let active = true;
-    api<{ projects: { id: string; title: string; updated: number; app: string | null; versions?: number }[] }>(
+    api<{ projects: ProjectSummary[] }>(
       "/api/projects",
     )
       .then((r) => {
@@ -470,7 +496,7 @@ function Workspace({
         setEdits(new Map((r.projects ?? []).flatMap((p) => p.app ? [[p.app, p.updated] as const] : [])));
         setProjects(
           (r.projects ?? [])
-            .filter((p) => !p.app && (p.versions ?? 0) > 0)
+            .filter((p) => !p.app && ((p.versions ?? 0) > 0 || p.hasPlan))
             .map((p) => ({ id: p.id, title: p.title, updated: p.updated })),
         );
       })
@@ -572,6 +598,13 @@ function Workspace({
       title: a.title,
       live: !a.closedAt,
       at: a.createdAt,
+    })),
+    // Drafts (a plan or a saved version not yet published) show under Recent.
+    ...projects.map((p) => ({
+      id: "create/" + p.id,
+      title: p.title,
+      live: false,
+      at: p.updated,
     })),
   ].sort((a, b) => b.at - a.at);
   const countLive = recent.filter((a) => a.live).length;
@@ -937,7 +970,7 @@ function Workspace({
             title="Import an app"
           >
             <Upload />
-            <span className="side-label">Import</span>
+            <span className="side-label">Import app</span>
           </button>
           <button
             className={page === "settings/data" ? "active" : ""}
@@ -1149,6 +1182,7 @@ function Workspace({
                   go("settings/workspace");
                 }}
                 initialPrompt={storedPrompt}
+                onPromptSent={() => preserve("")}
                 connect={(text) => {
                   preserve(text);
                   go("settings/data");
@@ -1917,7 +1951,11 @@ const invite = location.pathname.match(/^\/invite\/([a-f0-9]{64})\/?$/)?.[1];
 // The server marks the page when this host is an app's own subdomain.
 const siteHost = !!document.querySelector('meta[name="untl-site"]');
 trackTypedText();
-window.addEventListener("vite:preloadError", () => recoverPreloadFailure());
+window.addEventListener("vite:preloadError", (event) => {
+  // Keep the open page; the boundary shows a quiet reload toast instead.
+  event.preventDefault();
+  recoverPreloadFailure();
+});
 trackPages();
 createRoot(document.getElementById("root")!).render(
   <ScreenBoundary>

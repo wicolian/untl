@@ -520,6 +520,8 @@ type Props = {
   onConnect?: (name: string) => void;
   // The provider with a saved key, kept while Nexus Auto is picked.
   keyedConfig?: ProviderConfig | null;
+  // The request was sent from the composer; clear any saved copy too.
+  onPromptSent?: () => void;
 };
 const translateLanguages = ["Tamil", "Hindi", "Spanish", "French"];
 type AutoCheck =
@@ -602,6 +604,7 @@ export function Studio({
   onConnect,
   keyedConfig,
   initialProject,
+  onPromptSent,
 }: Props) {
   const reusedDraft: Sketch | null =
     (reuse ?? again)
@@ -922,6 +925,43 @@ export function Studio({
     if (!savePlan(planOwner, planProject.current, plan ? { plan, selection } : null)) {
       setPlanError("This browser could not save your plan. Keep this tab open until you build.");
     }
+  }, [plan, selection, planOwner]);
+  // The plan and attached sources are also kept on the server with the draft,
+  // so reopening the app or reloading in another tab restores both.
+  const persistPromise = useRef<Promise<void> | null>(null);
+  async function saveDraftToServer(nextPlan: Plan | null, nextSelection: Selection[]) {
+    const existing = projectRef.current ?? planProject.current;
+    if (!nextPlan && !existing) return;
+    const body = {
+      plan: nextPlan,
+      selection: nextSelection,
+      ...(nextPlan ? { title: nextPlan.purpose.slice(0, 48) } : {}),
+    };
+    try {
+      if (existing) {
+        await api("/api/projects/" + encodeURIComponent(existing) + "/draft", body);
+        planProject.current = existing;
+      } else {
+        const created = await api<{ project: { id: string } }>("/api/projects/draft", body);
+        projectRef.current = created.project.id;
+        planProject.current = created.project.id;
+        setProjectId(created.project.id);
+        window.dispatchEvent(new Event("untl:projects"));
+      }
+    } catch {
+      // The browser copy above still holds the plan until the build saves it.
+    }
+  }
+  useEffect(() => {
+    if (!plan && !hadPlan.current && !projectRef.current) return;
+    const timer = window.setTimeout(() => {
+      const job = saveDraftToServer(plan, selection).finally(() => {
+        if (persistPromise.current === job) persistPromise.current = null;
+      });
+      persistPromise.current = job;
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan, selection, planOwner]);
   // Why this draft cannot be published here, shown inside the Publish panel.
   const [publishBlock, setPublishBlock] = useState("");
@@ -1427,11 +1467,44 @@ export function Studio({
     fail("");
     setLimit("");
     try {
-      const saved = await api<{ versions: ProjectVersion[]; messages?: ProjectMessage[] }>(
-        "/api/projects/" + encodeURIComponent(id),
-      );
+      const saved = await api<{
+        versions: ProjectVersion[];
+        messages?: ProjectMessage[];
+        plan?: unknown;
+        selection?: unknown;
+      }>("/api/projects/" + encodeURIComponent(id));
+      const savedSelection = Array.isArray(saved.selection)
+        ? (saved.selection as Selection[]).filter((s) => {
+            if (!s || typeof s.id !== "string" || !Array.isArray(s.fields)) return false;
+            const source = context.datasets.find((x) => x.id === s.id);
+            return (
+              !!source &&
+              s.fields.length > 0 &&
+              s.fields.every((f) => typeof f === "string" && source.fields.includes(f))
+            );
+          })
+        : [];
+      projectRef.current = id;
+      planProject.current = id;
+      setProjectId(id);
       const latest = saved.versions[saved.versions.length - 1];
-      if (!latest) throw Error("This app has no saved version yet.");
+      if (!latest) {
+        // A draft started from a plan has no version yet: restore the plan.
+        let restored: Plan | null = null;
+        try {
+          if (saved.plan) restored = parsePlan(saved.plan);
+        } catch {
+          restored = null;
+        }
+        if (!restored) throw Error("This app has no saved version yet.");
+        setPlan(restored);
+        setPlanRequest(restored.purpose);
+        if (savedSelection.length) {
+          select(savedSelection);
+          pick(savedSelection);
+        }
+        return;
+      }
       const version = await api<{ file: string }>(
         "/api/projects/" + encodeURIComponent(id) + "/versions/" + latest.n,
       );
@@ -1439,9 +1512,11 @@ export function Studio({
       setOpened(saved.versions);
       const parsed = parseAppFile(version.file);
       const file = writeAppFile(parsed);
-      projectRef.current = id;
-      setProjectId(id);
       lastProjectFile.current = file;
+      if (savedSelection.length) {
+        select(savedSelection);
+        pick(savedSelection);
+      }
       start(
         {
           title: parsed.title,
@@ -2109,9 +2184,13 @@ export function Studio({
       if (file !== lastProjectFile.current)
         throw Error("Wait for your draft to save, then try again.");
     }
+    if (!draft) {
+      if (persistPromise.current) await persistPromise.current;
+      if (plan && !projectRef.current) await saveDraftToServer(plan, selection);
+    }
     const project = draft
       ? (projectRef.current ?? (await ensureProject(file)))
-      : null;
+      : (projectRef.current ?? null);
     if (draft && !project)
       throw Error("Your app could not be saved. Check your connection and try again.");
     const notes = asked.current;
@@ -3087,12 +3166,12 @@ export function Studio({
       state={
         draft
           ? "Draft"
-          : planRun
-            ? "Planning"
-            : plan
-              ? "Plan ready"
-              : buildRun
-                ? "Building"
+          : buildRun
+            ? "Building"
+            : planRun
+              ? "Planning"
+              : plan
+                ? "Plan ready"
                 : "Waiting for you"
       }
       tone={draft ? "draft" : plan || planRun || buildRun ? "busy" : "draft"}
@@ -3917,6 +3996,9 @@ export function Studio({
             name: d.name,
             detail: plural(d.rows.length, "row") + ", " + plural(d.fields.length, "field"),
           }))}
+          attached={selection
+            .map((s) => context.datasets.find((d) => d.id === s.id)?.name)
+            .filter((name): name is string => !!name)}
           onMention={(id) => {
             if (selection.some((s) => s.id === id)) return;
             const source = context.datasets.find((d) => d.id === id);
@@ -3951,12 +4033,18 @@ export function Studio({
             );
           }}
           build={() => {
+            const text = prompt;
+            if (!text.trim()) return;
             const wantsPlan =
               mode === "plan" ||
               selection.some((s) => s.fields.length > 0) ||
-              /(^|\s)@[^\s@]+/.test(prompt);
-            if (wantsPlan) void requestPlan(prompt);
-            else void build();
+              /(^|\s)@[^\s@]+/.test(text);
+            // The composer clears once the request is sent; the request is
+            // kept in the plan, the build and any retry card.
+            write("");
+            onPromptSent?.();
+            if (wantsPlan) void requestPlan(text);
+            else void build(false, { text });
           }}
           onPromptChange={() => {
             advise(null);
@@ -4161,6 +4249,9 @@ export function Studio({
             value={pending}
             onChange={pick}
             onConnect={() => connect(prompt)}
+            onRelink={async () => {
+              await refresh();
+            }}
           />
           {alert}
           <div className="studio-footer">

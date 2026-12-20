@@ -48,6 +48,10 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     add_column(conn, "projects", "live", "INTEGER NOT NULL DEFAULT 0")?;
     // The React project behind a built page. Missing for one-page apps.
     add_column(conn, "project_versions", "source", "TEXT")?;
+    // Draft state that must survive a reload or reopen: the plan the person
+    // is editing and the map sources they attached.
+    add_column(conn, "projects", "plan", "TEXT")?;
+    add_column(conn, "projects", "selection", "TEXT")?;
     Ok(())
 }
 
@@ -65,6 +69,8 @@ fn add_column(conn: &Connection, table: &str, name: &str, kind: &str) -> Outcome
 pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/projects", get(list).post(create))
+        .route("/api/projects/draft", post(open_draft))
+        .route("/api/projects/{id}/draft", post(save_draft))
         .route("/api/projects/{id}", get(show))
         .route("/api/projects/{id}/versions", post(add))
         .route("/api/projects/{id}/versions/{n}", get(version_file))
@@ -95,7 +101,7 @@ pub fn adopt_between(
     to: i64,
 ) -> Outcome<usize> {
     let mut q = src.prepare(
-        "SELECT id,title,created,updated,bytes,app,release,live FROM projects WHERE owner=?1",
+        "SELECT id,title,created,updated,bytes,app,release,live,plan,selection FROM projects WHERE owner=?1",
     )?;
     let rows = q
         .query_map([from], |r| {
@@ -108,11 +114,13 @@ pub fn adopt_between(
                 r.get::<_, Option<String>>(5)?,
                 r.get::<_, i64>(6)?,
                 r.get::<_, i64>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, Option<String>>(9)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut copied = 0;
-    for (id, title, created, updated, bytes, app, release, live) in rows {
+    for (id, title, created, updated, bytes, app, release, live, plan, selection) in rows {
         let exists: bool = dst.query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
             [&id],
@@ -136,9 +144,9 @@ pub fn adopt_between(
         // stay with the workspace that owns the app.
         let _ = (app, release, live);
         dst.execute(
-            "INSERT INTO projects(id,owner,title,created,updated,bytes,app,release,live)
-             VALUES(?1,?2,?3,?4,?5,?6,NULL,0,0)",
-            params![id, to, title, created, updated, bytes],
+            "INSERT INTO projects(id,owner,title,created,updated,bytes,app,release,live,plan,selection)
+             VALUES(?1,?2,?3,?4,?5,?6,NULL,0,0,?7,?8)",
+            params![id, to, title, created, updated, bytes, plan, selection],
         )?;
         let mut versions = src.prepare(
             "SELECT n,id,parent,message,author,at,size,released,file,source
@@ -232,9 +240,11 @@ fn hash_version(parent: &str, file: &str) -> String {
 
 pub(crate) fn project_row(conn: &Connection, owner_id: i64, id: &str) -> Outcome<Value> {
     conn.query_row(
-        "SELECT id,title,created,updated,bytes,app,release FROM projects WHERE id=?1 AND owner=?2",
+        "SELECT id,title,created,updated,bytes,app,release,plan,selection FROM projects WHERE id=?1 AND owner=?2",
         params![id, owner_id],
         |r| {
+            let plan: Option<String> = r.get(7)?;
+            let selection: Option<String> = r.get(8)?;
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
                 "title": r.get::<_, String>(1)?,
@@ -243,6 +253,8 @@ pub(crate) fn project_row(conn: &Connection, owner_id: i64, id: &str) -> Outcome
                 "bytes": r.get::<_, i64>(4)?,
                 "app": r.get::<_, Option<String>>(5)?,
                 "release": r.get::<_, i64>(6)?,
+                "plan": plan.and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null),
+                "selection": selection.and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null),
             }))
         },
     )
@@ -592,7 +604,8 @@ async fn list(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> 
                 (SELECT n FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1),
                 (SELECT message FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1),
                 (SELECT author FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1),
-                (SELECT at FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1)
+                (SELECT at FROM project_versions v WHERE v.project=p.id ORDER BY n DESC LIMIT 1),
+                p.plan IS NOT NULL
              FROM projects p WHERE p.owner=?1 ORDER BY p.updated DESC",
         )?;
         let projects = stmt
@@ -612,12 +625,41 @@ async fn list(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> 
                         "author": r.get::<_, Option<String>>(10)?,
                         "at": r.get::<_, Option<i64>>(11)?,
                     },
+                    "hasPlan": r.get::<_, bool>(12)?,
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(Json(json!({"projects": projects})))
     })
     .await
+}
+
+/// Keep at most 10 projects that never became an app; drop the oldest.
+fn prune_drafts(conn: &Connection, user: i64) -> Outcome<()> {
+    while conn.query_row(
+        "SELECT COUNT(*) FROM projects WHERE owner=?1 AND app IS NULL",
+        [user],
+        |r| r.get::<_, i64>(0),
+    )? >= MAX_DRAFT_PROJECTS
+    {
+        let oldest: Option<String> = conn
+            .query_row(
+                "SELECT id FROM projects WHERE owner=?1 AND app IS NULL ORDER BY updated ASC, created ASC, id ASC LIMIT 1",
+                [user],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(oldest) = oldest else { break };
+        conn.execute("DELETE FROM project_versions WHERE project=?1", [&oldest])?;
+        conn.execute("DELETE FROM project_messages WHERE project=?1", [&oldest])?;
+        // A draft's map object grant goes with it.
+        conn.execute("DELETE FROM map_caps WHERE app=?1 AND owner=?2", params![oldest, user])?;
+        conn.execute(
+            "DELETE FROM projects WHERE id=?1 AND owner=?2",
+            params![oldest, user],
+        )?;
+    }
+    Ok(())
 }
 
 pub(crate) fn new_project(
@@ -645,30 +687,7 @@ pub(crate) fn new_built(
 ) -> Outcome<(String, Value)> {
     // Validate before creating the row so a bad file never leaves an empty project.
     appfile::parse(file)?;
-    // Keep at most 10 projects that never became an app; drop the oldest.
-    while conn.query_row(
-        "SELECT COUNT(*) FROM projects WHERE owner=?1 AND app IS NULL",
-        [user],
-        |r| r.get::<_, i64>(0),
-    )? >= MAX_DRAFT_PROJECTS
-    {
-        let oldest: Option<String> = conn
-            .query_row(
-                "SELECT id FROM projects WHERE owner=?1 AND app IS NULL ORDER BY updated ASC, created ASC, id ASC LIMIT 1",
-                [user],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let Some(oldest) = oldest else { break };
-        conn.execute("DELETE FROM project_versions WHERE project=?1", [&oldest])?;
-        conn.execute("DELETE FROM project_messages WHERE project=?1", [&oldest])?;
-        // A draft's map object grant goes with it.
-        conn.execute("DELETE FROM map_caps WHERE app=?1 AND owner=?2", params![oldest, user])?;
-        conn.execute(
-            "DELETE FROM projects WHERE id=?1 AND owner=?2",
-            params![oldest, user],
-        )?;
-    }
+    prune_drafts(conn, user)?;
     let id = crate::model::token();
     conn.execute(
         "INSERT INTO projects(id,owner,title,created,updated) VALUES(?1,?2,?3,?4,?4)",
@@ -707,6 +726,136 @@ async fn create(
     .await
 }
 
+/// The largest plan and attached-source list kept with a draft.
+const MAX_DRAFT_JSON: usize = 64_000;
+
+fn checked_plan(value: &Value) -> Outcome<String> {
+    if !value.is_object() {
+        return Err(Error::bad("The plan must be a JSON object."));
+    }
+    let text = serde_json::to_string(value).map_err(|_| Error::bad("The plan could not be saved."))?;
+    if text.len() > MAX_DRAFT_JSON {
+        return Err(Error::bad("The plan is too large to keep with the draft."));
+    }
+    Ok(text)
+}
+
+fn checked_selection(value: &Value) -> Outcome<String> {
+    let list = value
+        .as_array()
+        .ok_or_else(|| Error::bad("Attached sources must be a list."))?;
+    if list.len() > 50 {
+        return Err(Error::bad("Too many sources are attached to this draft."));
+    }
+    for item in list {
+        let id = item["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 200);
+        let fields = item["fields"].as_array().filter(|f| {
+            f.len() <= 500 && f.iter().all(|name| name.as_str().is_some_and(|n| n.len() <= 200))
+        });
+        if id.is_none() || fields.is_none() {
+            return Err(Error::bad("Attached sources have the wrong shape."));
+        }
+    }
+    let text = serde_json::to_string(list).map_err(|_| Error::bad("The attached sources could not be saved."))?;
+    if text.len() > MAX_DRAFT_JSON {
+        return Err(Error::bad("The attached sources are too large to keep with the draft."));
+    }
+    Ok(text)
+}
+
+fn draft_title(given: Option<&str>, plan: &Value) -> String {
+    let raw = given
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .or_else(|| plan["purpose"].as_str().map(str::trim).filter(|t| !t.is_empty()))
+        .unwrap_or("Untitled app");
+    let short: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    short.chars().take(appfile::MAX_TITLE).collect()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenDraft {
+    plan: Value,
+    #[serde(default)]
+    selection: Value,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+/// Start a draft from a plan, before any build: the plan and attached sources
+/// are saved with a project row so a reload or reopen keeps them.
+async fn open_draft(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(input): Json<OpenDraft>,
+) -> Outcome<Json<Value>> {
+    let plan = checked_plan(&input.plan)?;
+    let selection = if input.selection.is_null() {
+        "[]".to_owned()
+    } else {
+        checked_selection(&input.selection)?
+    };
+    let title = draft_title(input.title.as_deref(), &input.plan);
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        prune_drafts(conn, user)?;
+        let id = crate::model::token();
+        conn.execute(
+            "INSERT INTO projects(id,owner,title,created,updated,bytes,app,release,plan,selection)
+             VALUES(?1,?2,?3,?4,?4,0,NULL,0,?5,?6)",
+            params![id, user, title, now, plan, selection],
+        )?;
+        Ok(Json(json!({"project": project_row(conn, user, &id)?})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaveDraft {
+    #[serde(default)]
+    plan: Option<Value>,
+    #[serde(default)]
+    selection: Option<Value>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+/// Save the plan and attached sources on an existing draft.
+async fn save_draft(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<SaveDraft>,
+) -> Outcome<Json<Value>> {
+    let plan = match &input.plan {
+        Some(Value::Null) | None => None,
+        Some(value) => Some(checked_plan(value)?),
+    };
+    let selection = match &input.selection {
+        Some(Value::Null) | None => None,
+        Some(value) => Some(checked_selection(value)?),
+    };
+    let title = input
+        .title
+        .as_deref()
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| !t.is_empty())
+        .map(|t| t.chars().take(appfile::MAX_TITLE).collect::<String>());
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        project_row(conn, user, &id)?;
+        conn.execute(
+            "UPDATE projects SET plan=COALESCE(?1, plan), selection=COALESCE(?2, selection),
+                title=COALESCE(?3, title), updated=?4 WHERE id=?5 AND owner=?6",
+            params![plan, selection, title, now, id, user],
+        )?;
+        Ok(Json(json!({"project": project_row(conn, user, &id)?})))
+    })
+    .await
+}
+
 async fn show(
     State(db): State<Database>,
     h: HeaderMap,
@@ -717,7 +866,12 @@ async fn show(
         let project = project_row(conn, user, &id)?;
         let versions = version_rows(conn, &id)?;
         let messages = message_rows(conn, &id)?;
-        Ok(Json(json!({"project": project, "versions": versions, "messages": messages})))
+        let plan = project["plan"].clone();
+        let selection = project["selection"].clone();
+        Ok(Json(json!({
+            "project": project, "versions": versions, "messages": messages,
+            "plan": plan, "selection": selection,
+        })))
     })
     .await
 }

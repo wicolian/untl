@@ -8,6 +8,7 @@ import { copyText } from "../clipboard";
 import { optional } from "../optional";
 import { UntilLine } from "../UntilLine";
 import { KeepRunningPrompt } from "../keepRunning";
+import { humanizeName } from "../readable";
 import { parseLocalInput } from "../time";
 import { track } from "../analytics";
 import type { SitePlan } from "../CustomDomain";
@@ -752,13 +753,15 @@ function ViewAs({ app }: { app: AppRun }) {
           void run();
         }}
       >
-        <Input
-          type="email"
-          aria-label="Email to view as"
-          placeholder="dana@acme.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
+        <label className="as-field">
+          <span>Email to view as</span>
+          <Input
+            type="email"
+            placeholder="dana@acme.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
         <Button type="submit" variant="outline" disabled={state === "busy"}>
           {state === "busy" ? "Checking…" : "View as"}
         </Button>
@@ -784,7 +787,7 @@ function ViewAs({ app }: { app: AppRun }) {
               <thead>
                 <tr>
                   {cols.map((c) => (
-                    <th key={c}>{c}</th>
+                    <th key={c}>{humanizeName(c)}</th>
                   ))}
                 </tr>
               </thead>

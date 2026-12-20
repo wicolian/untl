@@ -172,6 +172,20 @@ async fn fake(
             let q = parsed["query"].as_str().unwrap_or("");
             if q.contains("viewer") {
                 json(json!({"data": {"viewer": {"id": "u1", "name": "Ana", "email": "ana@acme.test"}}}))
+            } else if q.contains("teams(") {
+                json(json!({"data": {"teams": {"nodes": [
+                    {"id": "team-1", "name": "Engineering", "key": "ENG"},
+                    {"id": "team-2", "name": "Go to market", "key": "GTM"}
+                ]}}}))
+            } else if parsed["variables"]["team"].is_string() {
+                json(json!({"data": {"issues": {"nodes": [{
+                    "id": "iss2", "identifier": "ENG-2", "title": "Filtered issue", "priority": 1,
+                    "priorityLabel": "Urgent", "description": "Only ENG issues", "estimate": 2,
+                    "url": "https://linear.app/acme/issue/ENG-2", "createdAt": "2026-12-01T00:00:00Z",
+                    "updatedAt": "2026-12-02T00:00:00Z", "completedAt": null,
+                    "state": {"name": "Todo"}, "team": {"name": "Engineering"}, "assignee": {"name": "Ana"},
+                    "project": {"name": "Launch"}, "labels": {"nodes": [{"name": "bug"}, {"name": "customer"}]}
+                }], "pageInfo": {"hasNextPage": false, "endCursor": null}}}}))
             } else {
                 json(json!({"data": {"issues": {
                     "nodes": [{
@@ -211,6 +225,14 @@ async fn fake(
             "rows": [{"f": [{"v": "1"}, {"v": "Acme"}, {"v": "1200"}]}]
         })),
         ("GET", "/api/users/@me/") => json(json!({"email": "ana@acme.test", "first_name": "Ana"})),
+        ("GET", "/api/projects/") => json(json!({"results": [
+            {"id": 42, "name": "Databrain Prod"},
+            {"id": 7, "name": "Staging"}
+        ]})),
+        ("POST", p) if p.starts_with("/api/projects/") && p.ends_with("/query/") && parsed["query"]["query"].as_str().unwrap_or("").contains("$group_0") => json(json!({
+            "columns": ["company", "events", "people", "first_seen", "last_seen"],
+            "results": [["acme", 30, 4, "2026-12-01T00:00:00Z", "2026-12-10T00:00:00Z"]]
+        })),
         ("POST", p) if p.starts_with("/api/projects/") && p.ends_with("/query/") => json(json!({
             "columns": ["event", "events", "people", "first_seen", "last_seen"],
             "results": [["signup", 12, 5, "2026-12-01T00:00:00Z", "2026-12-10T00:00:00Z"]]
@@ -775,4 +797,93 @@ async fn mysql_reads_one_table_read_only_and_keeps_its_password_sealed() {
     assert!(queries.iter().any(|q| q.contains("START TRANSACTION READ ONLY")), "{queries:?}");
     assert!(queries.iter().any(|q| q.starts_with("SELECT * FROM `deals` LIMIT 200")), "{queries:?}");
     assert!(!queries.iter().any(|q| q.contains("DROP") || q.contains("SECRET")), "{queries:?}");
+}
+
+#[tokio::test]
+async fn linear_lists_teams_filters_by_team_and_reads_labels_priority_and_description() {
+    let _one = SERIAL.lock().await;
+    let provider = fake_provider().await;
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    let (code, out) = call(&f.app, &owner, "/api/connected/linear", json!({"token": LINEAR_KEY})).await;
+    assert_eq!(code, 200, "{out}");
+    let (code, out) = call(&f.app, &owner, "/api/connected/linear/teams", Value::Null).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["teams"][0], json!({"id": "team-1", "name": "Engineering", "key": "ENG"}));
+    assert_eq!(out["teams"].as_array().unwrap().len(), 2);
+
+    // Every team: priority is a word, and the issue carries labels, project and description.
+    let (code, out) = call(&f.app, &owner, "/api/connected/linear/pull", json!({})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["rows"][0]["priority"], json!("High"), "priority 2 is High");
+    assert!(out["fields"].as_array().unwrap().iter().any(|f| f == "labels"));
+    assert!(out["fields"].as_array().unwrap().iter().any(|f| f == "project"));
+    assert!(out["fields"].as_array().unwrap().iter().any(|f| f == "description"));
+    assert_eq!(out["origin"], json!("linear"));
+
+    // One team: only its issues, and the saved origin keeps the filter.
+    let (code, out) = call(&f.app, &owner, "/api/connected/linear/pull", json!({"team": "team-1"})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["origin"], json!("linear:team-1"));
+    let row = &out["rows"][0];
+    assert_eq!(row["identifier"], json!("ENG-2"));
+    assert_eq!(row["priority"], json!("Urgent"));
+    assert_eq!(row["labels"], json!("bug, customer"));
+    assert_eq!(row["project"], json!("Launch"));
+    assert_eq!(row["description"], json!("Only ENG issues"));
+
+    let (code, out) = call(&f.app, &owner, "/api/connected/linear/pull", json!({"team": "../evil"})).await;
+    assert_eq!(code, 400, "{out}");
+    let (code, out) = call(&f.app, &owner, "/api/connected/linear/pull", json!({"team": "team-1", "sql": "x"})).await;
+    assert_eq!(code, 400, "{out}");
+    *provider.mode.lock().unwrap() = "ok";
+}
+
+#[tokio::test]
+async fn posthog_lists_projects_from_the_key_and_summarizes_per_company_or_group() {
+    let _one = SERIAL.lock().await;
+    let provider = fake_provider().await;
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    let (code, out) = call(&f.app, &owner, "/api/connected/posthog", json!({"token": POSTHOG_KEY, "region": "us"})).await;
+    assert_eq!(code, 200, "{out}");
+    let (code, out) = call(&f.app, &owner, "/api/connected/posthog/projects", Value::Null).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["projects"], json!([{"id": "42", "name": "Databrain Prod"}, {"id": "7", "name": "Staging"}]));
+    assert!(!out.to_string().contains(POSTHOG_KEY));
+
+    // Per event still works and keeps its origin.
+    let (code, out) = call(&f.app, &owner, "/api/connected/posthog/pull", json!({"project_id": "42"})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["origin"], json!("posthog:42"));
+    assert_eq!(out["rows"][0]["event"], json!("signup"));
+
+    // Per company or group (group analytics), with a saved origin that refreshes the same way.
+    let (code, out) = call(&f.app, &owner, "/api/connected/posthog/pull", json!({"project_id": "42", "breakdown": "group", "group_index": "0"})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["origin"], json!("posthog:42:group:0"));
+    assert_eq!(out["rows"][0]["company"], json!("acme"));
+    assert_eq!(out["rows"][0]["events"], json!(30));
+    assert!(out["fields"].as_array().unwrap().iter().any(|f| f == "company"));
+    let (code, saved) = call(&f.app, &owner, "/api/datasets", json!({
+        "name": "posthog_companies", "provider": "posthog", "fields": out["fields"], "rows": out["rows"],
+        "key": out["key"], "origin": out["origin"], "description": out["description"],
+    }))
+    .await;
+    assert_eq!(code, 200, "{saved}");
+    let (code, again) = call(&f.app, &owner, &format!("/api/datasets/{}/refresh", saved["id"].as_str().unwrap()), json!({})).await;
+    assert_eq!(code, 200, "{again}");
+    assert_eq!(again["rows"][0]["company"], json!("acme"));
+
+    // Bad breakdown inputs are refused without calling the provider.
+    for body in [
+        json!({"project_id": "42", "breakdown": "user"}),
+        json!({"project_id": "42", "breakdown": "group", "group_index": "9"}),
+        json!({"project_id": "42", "breakdown": "group", "group_index": "0; DROP"}),
+        json!({"project_id": "42", "breakdown": "group", "group_index": "0", "query": "SELECT 1"}),
+    ] {
+        let (code, out) = call(&f.app, &owner, "/api/connected/posthog/pull", body.clone()).await;
+        assert_eq!(code, 400, "{body}: {out}");
+    }
+    *provider.mode.lock().unwrap() = "ok";
 }

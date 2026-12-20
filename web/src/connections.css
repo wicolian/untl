@@ -115,6 +115,22 @@
   width: 24px;
   height: 24px;
 }
+.cx-saved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--green) 30%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--green) 8%, var(--panel));
+  color: var(--ink);
+  font-size: 13px;
+}
+.cx-saved .u-icon {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+}
 .cx-hint {
   color: var(--quiet);
   font-size: 12px;
@@ -579,6 +595,13 @@
   padding: 14px 24px;
   border-top: 1px solid var(--line);
   background: var(--panel);
+}
+.cx-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .cx-sources {

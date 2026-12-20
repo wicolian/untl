@@ -52,7 +52,7 @@ const sections: {
   },
   {
     id: "data",
-    label: "Data",
+    label: "Connections",
     lede: "Where apps read from, and the keys that let other tools in.",
     icon: Database,
   },
@@ -252,10 +252,12 @@ export function SettingsPage({
               <dt>Name</dt>
               <dd>{user.name}</dd>
             </div>
-            <div>
-              <dt>Email</dt>
-              <dd>{user.email}</dd>
-            </div>
+            {!demo && (
+              <div>
+                <dt>Email</dt>
+                <dd>{user.email}</dd>
+              </div>
+            )}
           </dl>
           <div className="set-actions">
             {runtime === "aws" && (
@@ -304,7 +306,7 @@ export function SettingsPage({
       <>
         <Group
           id="set-connections"
-          title="Connections"
+          title="Sources"
           lede="Your product, a database or a list. Apps read from these and they stay when apps close."
         >
           {connections}

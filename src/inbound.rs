@@ -248,6 +248,26 @@ fn valid_channel(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
+/// Slack lists every scope a method could need, including direct message
+/// scopes Untl never asks for. Keep only the channel and name scopes Untl
+/// really uses.
+fn needed_scopes(raw: &Value) -> String {
+    const ALLOWED: [&str; 5] = ["channels:read", "channels:history", "groups:read", "groups:history", "users:read"];
+    let text = raw.as_str().unwrap_or("");
+    let mut kept: Vec<&str> = Vec::new();
+    for part in text.split(',') {
+        let scope = part.trim();
+        if ALLOWED.contains(&scope) && !kept.contains(&scope) {
+            kept.push(scope);
+        }
+    }
+    if kept.is_empty() {
+        "channels:read, channels:history and users:read (and groups:read and groups:history for private channels)".to_string()
+    } else {
+        kept.join(", ")
+    }
+}
+
 async fn slack(token: &str, method: &str, query: &[(&str, &str)]) -> Result<Value, CError> {
     let (base, internal) = endpoint(SLACK_URL, method);
     let mut url = reqwest::Url::parse(&base).map_err(|_| CError::Unreachable)?;
@@ -261,7 +281,7 @@ async fn slack(token: &str, method: &str, query: &[(&str, &str)]) -> Result<Valu
             "invalid_auth" | "not_authed" | "account_inactive" | "token_revoked" | "token_expired" => key_refused(SLACK),
             "missing_scope" => format!(
                 "The Slack app is missing a permission: add {} under Bot Token Scopes, reinstall the app, and save the new token.",
-                if code_of(&reply["needed"]).is_empty() { "the scopes listed below".to_string() } else { code_of(&reply["needed"]) }
+                needed_scopes(&reply["needed"])
             ),
             "not_in_channel" => "The bot is not in that channel. In Slack, type /invite @your-app in the channel, then try again.".into(),
             "channel_not_found" => "Slack could not find that channel. Pick it again from the list.".into(),
@@ -330,6 +350,7 @@ async fn pull_slack(token: &str, team_url: &str, channels: &[String]) -> Result<
     let per = (MAX_MESSAGES / channels.len()).min(200).to_string();
     let mut rows = Vec::new();
     let mut authors: HashMap<String, String> = HashMap::new();
+    let mut missing_names = false;
     let mut seen = std::collections::HashSet::new();
     for channel in channels {
         let Some(channel_name) = names.get(channel) else {
@@ -350,19 +371,24 @@ async fn pull_slack(token: &str, team_url: &str, channels: &[String]) -> Result<
             let user = m["user"].as_str().unwrap_or("").to_string();
             if !user.is_empty() && !authors.contains_key(&user) {
                 let name = if authors.len() < MAX_NAMES {
-                    slack(token, "users.info", &[("user", user.as_str())])
-                        .await
-                        .ok()
-                        .and_then(|r| {
+                    match slack(token, "users.info", &[("user", user.as_str())]).await {
+                        Ok(r) => {
                             let p = &r["user"]["profile"];
                             [&p["display_name"], &p["real_name"], &r["user"]["name"]]
                                 .iter()
                                 .find_map(|v| v.as_str().filter(|s| !s.trim().is_empty()).map(|s| clip(s, 80)))
-                        })
+                                .unwrap_or_else(|| "Former member".to_string())
+                        }
+                        Err(CError::Refused(message)) if message.contains("missing a permission") => {
+                            missing_names = true;
+                            "Former member".to_string()
+                        }
+                        Err(_) => "Former member".to_string(),
+                    }
                 } else {
-                    None
+                    "Team member".to_string()
                 };
-                authors.insert(user.clone(), name.unwrap_or_else(|| user.clone()));
+                authors.insert(user.clone(), name);
             }
             let author = if user.is_empty() {
                 clip(m["username"].as_str().or(m["bot_profile"]["name"].as_str()).unwrap_or("bot"), 80)
@@ -381,6 +407,11 @@ async fn pull_slack(token: &str, team_url: &str, channels: &[String]) -> Result<
             row.insert("channel_id".into(), json!(channel));
             rows.push(row);
         }
+    }
+    if missing_names {
+        return Err(CError::Refused(
+            "Slack did not return names for message authors. Add users:read under Bot Token Scopes, reinstall the app, and save the new token.".into(),
+        ));
     }
     Ok(rows)
 }
@@ -476,6 +507,16 @@ async fn connect(State(db): State<Database>, h: HeaderMap, Path(source): Path<St
     Ok(Json(json!({"ok": true, "label": label})))
 }
 
+async fn linear_teams(State(db): State<Database>, h: HeaderMap) -> Reply {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    crate::inbound_extra::linear_teams(&db, user).await
+}
+
+async fn posthog_projects(State(db): State<Database>, h: HeaderMap) -> Reply {
+    let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    crate::inbound_extra::posthog_projects(&db, user).await
+}
+
 async fn channels(State(db): State<Database>, h: HeaderMap) -> Reply {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
     let (token, _) = credential(&db, user, SLACK).await?;
@@ -561,6 +602,8 @@ pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/connected", get(status))
         .route("/api/connected/slack/channels", get(channels))
+        .route("/api/connected/linear/teams", get(linear_teams))
+        .route("/api/connected/posthog/projects", get(posthog_projects))
         .route("/api/connected/{source}", post(connect))
         .route("/api/connected/{source}/pull", post(pull))
         .route("/api/connected/{source}/schema", post(schema))
