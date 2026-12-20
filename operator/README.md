@@ -35,7 +35,7 @@ The hosted operator reads the host Nexus key once per cold start from the SSM Se
 
 The 24-hour demo workspace may use the host key with a durable allowance stored in the workspace table:
 
-- at most 5 Nexus Auto generations per demo workspace;
+- at most 5 Nexus Auto generations per demo workspace (50 until 20 Jan 2027 UTC, the buildathon judging window; `UNTL_DEMO_GENERATIONS` overrides);
 - at most 300 Nexus Auto calls per UTC day across all hosted workspaces.
 
 The intent and plan steps reserve a generation and return it when the request completes. They still count toward the shared daily ceiling. A judge can plan and build five times if no other action consumes a generation. After the fifth generation, planning also stops.

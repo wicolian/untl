@@ -346,7 +346,7 @@ export function SettingsPage({
   else if (current.id === "brand") body = <BrandSettings />;
   else if (current.id === "billing")
     body = demo ? (
-      <Group title="Your 24-hour demo is free" lede="You can build five apps with Nexus Auto. Planning an app does not use a build.">
+      <Group title="Your 24-hour demo is free" lede="You can build apps with Nexus Auto at no cost. Planning an app does not use a build.">
         <p className="set-quiet">In a paid workspace, this page shows your plan and monthly usage.</p>
         <a className="u-link" href="#settings/workspace">View model usage</a>
       </Group>
