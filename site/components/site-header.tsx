@@ -1,12 +1,11 @@
 import Link from "next/link";
 import { CtaLink, ThemeToggle } from "./client";
-import { HeaderMenu } from "./header-menu";
+import { HeaderMenu, Products } from "./header-menu";
 import { Github, Mark } from "./icons";
 import { DEMO, REPO, STUDIO } from "@/lib/links";
 
 export const NAV = [
   { label: "Use cases", href: "/#use-cases" },
-  { label: "How it works", href: "/#how" },
   { label: "Docs", href: "/docs/" },
   { label: "Pricing", href: "/pricing/" },
 ];
@@ -16,10 +15,11 @@ export function SiteHeader({ wide = false, active }: { wide?: boolean; active?: 
     <header className="site-header">
       <div className={`site-header-inner${wide ? " wide" : ""}`}>
         <Link href="/" className="flex items-center gap-2 text-ink" aria-label="Untl home">
-          <Mark className="size-[18px] text-mark" />
-          <span className="text-[17px] leading-6 font-medium tracking-tight">Untl</span>
+          <Mark className="size-6 text-mark" />
+          <span className="text-[22px] leading-6 font-medium tracking-tight">Untl</span>
         </Link>
         <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
+          <Products />
           {NAV.map((l) => (
             <Link
               key={l.href}
@@ -39,11 +39,11 @@ export function SiteHeader({ wide = false, active }: { wide?: boolean; active?: 
           </span>
           <ThemeToggle />
           <span className="hidden md:inline-flex">
-            <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary btn-sm">
-              Try the demo
+            <CtaLink cta="open_studio" href={STUDIO} className="btn btn-outline btn-sm">
+              Open Studio
             </CtaLink>
           </span>
-          <HeaderMenu items={NAV} demo={DEMO} />
+          <HeaderMenu items={NAV} />
         </div>
       </div>
     </header>
@@ -99,7 +99,7 @@ export function SiteFooter() {
             <Mark className="size-4 text-mark" />
             <span className="text-[15px] leading-6 font-medium">Untl</span>
           </Link>
-          <p className="t-small mt-3 max-w-[240px] text-quiet">Permanent intelligence, temporary software.</p>
+          <p className="t-small mt-3 max-w-[240px] text-quiet">Your apps can end. Your map stays.</p>
           <div className="mt-5 flex flex-wrap gap-2">
             <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary btn-sm">
               Try the demo

@@ -84,6 +84,6 @@ UNTL_LICENSE_FILE="$PWD/licensing/evaluation.license" node scripts/check-recover
 
 - Learn the three layers in [Concepts](/docs/concepts/).
 - Run the sales engineering POC loop with [The deal loop](/docs/deal-loop/).
-- Bring an app from Claude, Lovable, v0 or Codex with [Import and the manifest](/docs/import/).
+- Bring an app from another tool with [Import and the manifest](/docs/import/).
 - Run Untl for a team on your own servers with [Self-host](/docs/self-host/).
 - Call the server from your own code with the [API reference](/docs/api-reference/).
