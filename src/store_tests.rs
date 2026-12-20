@@ -1110,6 +1110,34 @@ async fn the_close_page_routes_save_a_template_count_rows_and_promote_a_spec() {
 }
 
 #[tokio::test]
+async fn a_publish_request_cannot_strip_the_projects_stored_rule() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "seller").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    // A starter binds only an existing map object, never an arbitrary label.
+    ok(&f.app, &owner, "/api/datasets", json!({
+        "name": "Product usage", "provider": "csv", "description": "Events per account.",
+        "fields": ["id", "account_domain", "events"], "key": "id",
+        "rows": [{"id": "U-1", "account_domain": "northwind.example", "events": 42}]
+    })).await;
+    let opened = ok(&f.app, &owner, "/api/templates/starter", json!({
+        "id": "poc-dashboard", "object": {"name": "Product usage", "fields": [
+            {"name": "account_domain", "type": "text"}, {"name": "events", "type": "number"}
+        ]}
+    })).await;
+    let project = opened["project"].as_str().unwrap();
+    let version = ok(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    let file = version["file"].as_str().unwrap().replace("defaultRule", "discardedRule");
+    let launched = ok(&f.app, &owner, "/api/apps", json!({
+        "title": "Usage", "project": project, "html": "<p>Usage</p>", "file": file,
+        "selection": [], "deadline": now() + 600_000
+    })).await;
+    let id = launched["id"].as_str().unwrap();
+    let out = ok(&f.app, &owner, &format!("/api/apps/{id}/rows"), Value::Null).await;
+    assert_eq!(out["rule"]["field"], "account_domain");
+}
+
+#[tokio::test]
 async fn a_link_viewer_of_a_bound_poc_dashboard_cannot_read_another_prospects_rows() {
     let f = Fixture::new();
     let owner = signup(&f.app, "seller").await;

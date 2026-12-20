@@ -1087,6 +1087,8 @@ mod story_tests {
         assert!(usage.to_string().contains(super::ANA), "{usage}");
         let (_, activity, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}/activity"), Value::Null).await;
         assert!(!activity["entries"].as_array().unwrap().is_empty(), "{activity}");
+        assert!(activity["entries"].as_array().unwrap().iter()
+            .any(|e| e["caller"] == "View as ana@northwind.example"), "{activity}");
         let (_, results, _) = call(&f.app, demo, &guest, "/api/crm/results", Value::Null).await;
         let result = &results["results"][0];
         assert_eq!((result["app"].as_str(), result["outcome"].as_str(), result["pushed"].as_bool()), (Some(closed.as_str()), Some("won"), Some(true)), "{results}");

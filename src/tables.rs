@@ -1103,6 +1103,7 @@ pub fn db_delete(
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, true)?;
     let app = place.key.as_str();
+    crate::rows::check_write(&scope.view, table)?;
     let Some(data) = visible_row(conn, scope, table, &place, id)? else {
         return Err(no_row(scope, table, id));
     };
@@ -2098,6 +2099,11 @@ mod tests {
             assert_eq!(crate::rows::scope_filter(&in_c, deals.tables.iter().find(|t| t.name == "deals").unwrap()), crate::rows::Filter::Nothing);
             // The workspace itself still adds contacts through app B.
             let owner = crate::store::scope(conn, "app-b")?;
+            let row = db_insert(conn, &owner, &people, "people", &json!({"email": "eve@evil.test", "company": "Acme"}), now)?;
+            let id = row["id"].as_str().unwrap();
+            let outside = crate::rows::scope_as(conn, "app-b", eve)?;
+            assert_eq!(db_delete(conn, &outside, &people, "people", id).unwrap_err().message(), crate::rows::CONTACTS_LOCKED);
+            assert!(db_delete(conn, &owner, &people, "people", id)?);
             assert!(db_insert(conn, &owner, &people, "people", &json!({"email": "ann@acme.test", "company": "Acme"}), now).is_ok());
             Ok(())
         })

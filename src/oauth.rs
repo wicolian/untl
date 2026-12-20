@@ -692,6 +692,15 @@ async fn check_route(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<V
     .await
 }
 
+// Sheets is a builder source. CRM credentials belong to the workspace owner.
+fn connection_owner(conn: &Connection, headers: &HeaderMap, provider: Provider) -> Outcome<i64> {
+    let access = crate::members::access(conn, headers)?;
+    if !matches!(provider, Provider::Google) {
+        crate::members::require_owner(&access)?;
+    }
+    Ok(access.workspace)
+}
+
 async fn start(
     State(db): State<Database>,
     h: HeaderMap,
@@ -712,7 +721,7 @@ async fn start(
     let redirect_store = redirect.clone();
     let headers = h.clone();
     db.transact(move |conn, now| {
-        let workspace = owner(conn, &headers)?;
+        let workspace = connection_owner(conn, &headers, provider)?;
         conn.execute("DELETE FROM oauth_states WHERE expires<=?1", [now])?;
         conn.execute(
             "INSERT INTO oauth_states(state_hash,provider,owner,session,verifier,redirect_uri,expires)
@@ -792,7 +801,7 @@ async fn callback_inner(
     let hash = state_hash(&state);
     let provider_id = provider.id();
     let headers = h.clone();
-    let workspace = match db.transact(move |conn, _| owner(conn, &headers)).await {
+    let workspace = match db.transact(move |conn, _| connection_owner(conn, &headers, provider)).await {
         Ok(workspace) => workspace,
         Err(_) => return "signin",
     };
@@ -865,8 +874,13 @@ async fn callback_inner(
     let scope = cfg.scope;
     let label_store = label;
     let instance_store = reply.instance;
+    let headers = h.clone();
     let stored = db
         .transact(move |conn, now| {
+            // The exchange ran outside the transaction. Recheck on commit.
+            if connection_owner(conn, &headers, provider)? != row.owner {
+                return Err(Error::missing());
+            }
             conn.execute(
                 "INSERT INTO oauth_connections(owner,provider,body,expires,status,label,scope,instance,notified,at)
                  VALUES(?1,?2,?3,?4,'connected',?5,?6,?7,0,?8)
@@ -893,7 +907,7 @@ async fn disconnect(
     let provider_id = provider.id();
     let tokens = db
         .transact(move |conn, _| {
-            let workspace = owner(conn, &h)?;
+            let workspace = connection_owner(conn, &h, provider)?;
             let row = load_row(conn, workspace, provider)?;
             conn.execute(
                 "DELETE FROM oauth_connections WHERE owner=?1 AND provider=?2",
@@ -1737,6 +1751,12 @@ mod tests {
         assert_eq!(code, 200, "{out}");
         let (code, out) = call(&f.app, &viewer, "/api/oauth/hubspot/disconnect", json!({})).await;
         assert_eq!(code, 403, "{out}");
+        // Exercise the handler without the router's role policy.
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, viewer.parse().unwrap());
+        headers.insert(header::HOST, "test.ts.net".parse().unwrap());
+        let result = start(State(f.db.clone()), headers, Path("hubspot".into())).await;
+        assert_eq!(result.unwrap_err().message(), "Your role in this workspace cannot do this. Ask a workspace owner.");
 
         // A provider without env config is shown as not set up, never a broken button.
         set_test_base(&base);

@@ -61,7 +61,10 @@ async function lookup(host, ResolverClass = Resolver) {
     } catch (error) {
       const code = error && typeof error === 'object' ? error.code : undefined;
       if (nullish.has(code)) return null;
-      if (transient.has(code) && attempt + 1 < DNS_TRIES) continue;
+      if (transient.has(code) && attempt + 1 < DNS_TRIES) {
+        await new Promise(resolve => setTimeout(resolve, 100 * 2 ** attempt));
+        continue;
+      }
       throw new DnsUnavailable();
     } finally {
       resolver.cancel();

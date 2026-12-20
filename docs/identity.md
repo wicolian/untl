@@ -150,6 +150,11 @@ writes an action's change only to the store row it named. A split pushes binding
 with the group gone, so each record reads as stored again. A rejected pair is never
 proposed again, and matching never crosses workspaces.
 
+A hosted app accepts up to 5,000 groups per table and 256 KiB of UTF-8 match data
+across all its bindings. Binding the same object twice counts twice. If a change
+is too large, split groups on the Business map or bind fewer tables before
+publishing again. The runtime never applies a truncated set.
+
 ## Not in step 1
 
 - Matching objects other than accounts (contacts, deals), and field mapping beyond the
