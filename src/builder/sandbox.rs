@@ -129,12 +129,33 @@ impl Sandbox {
         if packages.as_array().is_some_and(|list| !list.is_empty()) {
             request["packages"] = packages.clone();
         }
+        // The hosted guest runtime ships the pinned three.js build at /vendor/; a
+        // hosted build loads it from there instead of inlining it, once the kit has three.
+        if matches!(self, Self::Lambda(_)) && self.kit_has("three") {
+            request["pinnedVendor"] = json!(true);
+        }
         let reply: Value = match self {
             #[cfg(test)]
             Self::Fake(run) => return run(files, packages),
-            Self::Lambda(name) => crate::cloud::call_function(name, request, WAIT)
-                .await
-                .map_err(|e| e.message().to_owned())?,
+            Self::Lambda(name) => {
+                let pinned = request.get("pinnedVendor").is_some();
+                let reply = crate::cloud::call_function(name, request.clone(), WAIT)
+                    .await
+                    .map_err(|e| e.message().to_owned())?;
+                // An image deployed before pinned vendor support refuses the field;
+                // build inline with the same image until it is redeployed.
+                if pinned && old_image_refused_pinned(&reply) {
+                    let mut plain = request.clone();
+                    if let Some(map) = plain.as_object_mut() {
+                        map.remove("pinnedVendor");
+                    }
+                    crate::cloud::call_function(name, plain, WAIT)
+                        .await
+                        .map_err(|e| e.message().to_owned())?
+                } else {
+                    reply
+                }
+            }
             Self::Http(url) => remote(url, &request).await?,
             Self::Local(cli) => local(cli, &request, self.vendor_ok()).await?,
         };
@@ -147,6 +168,14 @@ impl Sandbox {
         }
         Ok(reply)
     }
+}
+
+/// True when a sandbox image from before pinned vendor support refused the request.
+fn old_image_refused_pinned(reply: &Value) -> bool {
+    reply["exitCode"] == 2
+        && reply["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("Unknown field") && e.contains("pinnedVendor"))
 }
 
 /// The sandbox container answers every request with the contract reply, a

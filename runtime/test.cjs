@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync, readdirSync } = require('node:fs');
+const { createHash } = require('node:crypto');
 const { brotliDecompressSync, gunzipSync } = require('node:zlib');
 const { memoryStore } = require('./local');
 const { createHandler, handler } = require(process.env.RUNTIME_TEST_ROOT + '/index.js');
@@ -110,6 +111,20 @@ test('the zip serves the actual guest shell and its assets only', async () => {
     body(await handler(http(path)), 404);
   }
   body(await handler(http('/mark.svg', {})), 405);
+});
+
+test('the pinned three.js vendor build is served from the package with immutable caching', async () => {
+  const manifest = JSON.parse(readFileSync('../sandbox/hosted-vendor.json', 'utf8')).three;
+  const expected = readFileSync('../runtime/vendor/' + manifest.file);
+  const response = await handler(http('/vendor/' + manifest.file));
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['cache-control'], 'public, max-age=31536000, immutable');
+  assert.equal(response.headers['content-type'], 'text/javascript; charset=utf-8');
+  assert.equal(response.headers['access-control-allow-origin'], '*');
+  const bytes = Buffer.from(response.body, 'base64');
+  assert.ok(bytes.equals(expected), 'served bytes match the pinned file');
+  assert.equal('sha384-' + createHash('sha384').update(bytes).digest('base64'), manifest.integrity);
+  body(await handler(http('/vendor/three@0.187.0-' + 'a'.repeat(64) + '.js')), 404);
 });
 
 test('legacy saves accept binary HTTP payloads and the default engine counts every snapshot row', async () => {

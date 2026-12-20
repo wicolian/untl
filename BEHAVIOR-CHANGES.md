@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: hosted three.js vendor, Nexus 403 retry, demo refund, pointer lock (branch fix/hosted-3d-harness)
+
+**Before:** on the hosted service a three.js app was built with three.js inlined into the page (about 290 to 325 KB), over or at the 300 KB page cap before any real UI, so the builder spent its calls trimming and dropped styles and providers. A Nexus Auto 403 was retried once, then failed with "The provider denied access. Check the key and model permissions." even though a hosted user has no provider key, and a failed build still used one of a demo workspace's five generations. The preview iframe was sandboxed without `allow-pointer-lock`, so first-person apps were stuck on their start screen or could not turn the mouse.
+
+**After:** the hosted guest runtime ships one pinned three.js 0.187.0 build in its own package and serves it from the app's own origin at `/vendor/three@0.187.0-<sha256>.js` with immutable caching. A hosted build loads it there with Subresource Integrity when `UNTL_SANDBOX_KIT` contains `three` and the app imports only the pinned specifiers; the page is about 147 KB instead of about 325 KB, under the 300 KB cap. Self-hosted servers keep the existing vendor-file path. Nexus Auto retries a 403 with the same short backoff on every attempt the try bound allows (three without a backup, two with one), and a persistent 403 shows one plain line ("Nexus Auto refused this request. Nothing was changed. Try again in a moment."). A background build that saves no version (failed, stopped or cancelled) gives its demo generation back; a saved build keeps it and signed-up workspaces are unchanged. The preview iframe and the published embed frame allow pointer lock (never same-origin or top navigation in the preview frame).
+
+**Who sees it:** hosted builders of 3D apps (pages under the cap, three.js from `/vendor/`); anyone hitting a Nexus Auto 403; demo workspaces whose builds failed; visitors using first-person apps in the preview or embed.
+
+**Why:** three bugs from the hosted 3D academy test on 20 Dec 2026. Boundary tests: `sandbox/test/contract.test.mjs` (hosted-shaped build under 300 KB loads the pinned runtime file with SRI), `runtime/test.cjs` (pinned file served immutable with matching hash), `src/builder/tests.rs` (403 retry bound and plain message), `web/tests/framePolicy.test.ts` (preview and embed frames allow pointer lock), `operator/verify-builds.cjs` (demo generation refunded when a build produced nothing).
+
 ## 2026-12-20: growth follow-ups: self-host footer by licence, trusted proxy for /api/try (branch fix/growth-followups)
 
 **Before:** on a self-hosted server the "Made with Untl" footer always showed, including on a commercial license. On the hosted service a workspace that upgraded to a paid plan kept the footer on apps it had already published until it republished them. On a local or self-hosted server `POST /api/try` took the visitor's address from the `x-forwarded-for` or `x-real-ip` header, so any visitor could change the rate-limit key with a header.

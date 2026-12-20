@@ -21,8 +21,9 @@
       frame.referrerPolicy = "no-referrer";
       frame.setAttribute(
         "sandbox",
-        "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+        "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-pointer-lock",
       );
+      frame.setAttribute("allow", "pointer-lock");
       frame.style.cssText =
         "display:block;width:100%;height:var(--untl-height,clamp(440px,72dvh,820px));border:0";
       this.style.display = "block";

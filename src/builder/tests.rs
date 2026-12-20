@@ -391,6 +391,25 @@ async fn a_nexus_403_gets_one_retry_before_returning_the_denial() {
 }
 
 #[tokio::test]
+async fn a_nexus_403_without_a_backup_retries_three_times_and_shows_a_plain_message() {
+    let (url, _, calls, _) = chain_server(403).await;
+    let client = nexus::Nexus::with_chain(&url, "key", None, Arc::default()).unwrap();
+    let error = ask_once(&client).await.unwrap_err();
+    assert_eq!(calls.lock().unwrap().len(), 3, "one initial try and two retries");
+    assert_eq!(error, crate::chain::REFUSED);
+    assert!(!error.contains("Check the key"), "the person has no provider key to check");
+}
+
+#[tokio::test]
+async fn a_nexus_403_with_a_backup_shows_the_plain_refusal_after_one_retry() {
+    let (url, backup, calls, sent) = chain_server(403).await;
+    let error = ask_once(&chained(&url, &backup, Arc::default())).await.unwrap_err();
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    assert!(sent.lock().unwrap().is_empty());
+    assert_eq!(error, crate::chain::REFUSED);
+}
+
+#[tokio::test]
 async fn a_nexus_outage_or_hang_falls_back_and_the_reply_says_who_answered() {
     for (status, cause) in [(503, "503"), (0, "timeout")] {
         let (nexus_url, backup_url, to_nexus, to_backup) = chain_server(status).await;

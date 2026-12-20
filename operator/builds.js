@@ -45,6 +45,27 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
         ReturnValues: "ALL_NEW",
       }),
     );
+  // A demo workspace reserves one of its five generations before a build starts.
+  // A build that produced nothing (failed, stopped or cancelled before saving a
+  // version) gives that generation back. Signed-up workspaces use a daily call
+  // counter instead and are not changed here.
+  async function refundDemo(scope) {
+    if (typeof scope !== "string" || !scope.startsWith("demo:")) return;
+    try {
+      await db.send(
+        new UpdateItemCommand({
+          TableName,
+          Key: key("nexus:workspace:" + scope),
+          UpdateExpression: "ADD attempts :minus",
+          ConditionExpression: "attribute_exists(attempts) AND attempts > :zero",
+          ExpressionAttributeValues: { ":minus": { N: "-1" }, ":zero": { N: "0" } },
+        }),
+      );
+    } catch (e) {
+      if (e.name !== "ConditionalCheckFailedException")
+        console.warn("Demo generation not refunded", e.name);
+    }
+  }
   const finish = (build, state, more = {}) =>
     change(build, {
       state: { S: state },
@@ -85,6 +106,7 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
     try {
       await invokeSelf({ task: TASK, id: build });
     } catch (e) {
+      await refundDemo(scope);
       await finish(build, "failed", { message: STOPPED }).catch(() => {});
       throw e;
     }
@@ -251,12 +273,15 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
       const ending = await run(build, prepared, await readNexusKey(), remaining);
       const reply = await store(row.scope.S, JSON.parse(prepared), ending, Number(row.expires.N));
       if (reply.result) await finish(build, "done", { result: JSON.stringify(reply.result) });
-      else
+      else {
+        await refundDemo(row.scope.S);
         await finish(build, ending.cancelled ? "cancelled" : "failed", {
           message: reply.error || STOPPED,
         });
+      }
     } catch (e) {
       console.error("Build failed", e.name);
+      if (row?.scope?.S) await refundDemo(row.scope.S);
       await finish(build, "failed", { message: STOPPED }).catch(() => {});
     } finally {
       await releaseBuildSlot(row ? JSON.parse(row.slot.S) : null);
