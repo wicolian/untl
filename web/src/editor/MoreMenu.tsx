@@ -14,10 +14,8 @@ export type MenuItem =
       onSelect: () => void;
       disabled?: boolean;
       danger?: boolean;
-      // Shown only at phone width, where the top bar hides the view tabs.
-      phoneOnly?: boolean;
     }
-  | { heading: string; phoneOnly?: boolean };
+  | { heading: string };
 
 // One "More" button for everything rare. Arrow keys move, Escape closes and
 // returns focus to the button.
@@ -81,7 +79,9 @@ export function MoreMenu({
     list[next]?.focus();
   };
   return (
-    <div className="ed-more" ref={box}>
+    <div className="ed-more" ref={box} onBlur={(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}>
       <button
         ref={button}
         type="button"
@@ -115,7 +115,7 @@ export function MoreMenu({
             "heading" in item ? (
               <div
                 key={"h" + i}
-                className={"ed-menu-head" + (item.phoneOnly ? " ed-phone-only" : "")}
+                className="ed-menu-head"
                 role="presentation"
               >
                 {item.heading}
@@ -126,12 +126,10 @@ export function MoreMenu({
                 type="button"
                 role="menuitem"
                 disabled={item.disabled}
-                className={
-                  (item.danger ? "is-danger" : "") +
-                  (item.phoneOnly ? " ed-phone-only" : "")
-                }
+                className={item.danger ? "is-danger" : undefined}
                 onClick={() => {
                   setOpen(false);
+                  button.current?.focus();
                   item.onSelect();
                 }}
               >

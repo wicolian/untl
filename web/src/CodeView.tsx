@@ -2,12 +2,15 @@ import type { VersionSource } from "./agentBuild";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  Database,
   Download,
+  ExternalLink,
+  Eye,
   FileCode2,
   GitBranch,
   History,
-  MoreHorizontal,
-  Palette,
+  Save,
+  RefreshCw,
   Upload,
   X,
 } from "lucide-react";
@@ -21,7 +24,8 @@ import {
   type AppFile,
   type Theme,
 } from "./appFile";
-import { CodeTools } from "./project/CodeTools";
+import { MoreMenu } from "./editor/MoreMenu";
+import { CodeStatus, CodeTools } from "./project/CodeTools";
 import "./project/project-code.css";
 import "./code.css";
 
@@ -48,6 +52,9 @@ type Props = {
   appId?: string;
   appRelease?: number;
   preview: (parsed: AppFile) => ReactNode;
+  liveHref?: string;
+  // A matching update action is already in the editor header.
+  pendingVersion?: number | null;
   onProject: (id: string) => void;
   onApply?: (parsed: AppFile, message: string) => void;
   onReleased?: () => void | Promise<void>;
@@ -55,6 +62,7 @@ type Props = {
   // Inside the editor: its tabs and top bar already hold the title, history
   // and a way out, so the code view drops its own.
   bare?: boolean;
+  split?: boolean;
   onDirty?: (dirty: boolean) => void;
 };
 
@@ -126,12 +134,15 @@ export default function CodeView({
   initialFile,
   appId,
   appRelease,
+  pendingVersion,
+  liveHref,
   preview,
   onProject,
   onApply,
   onReleased,
   onClose,
   bare,
+  split = true,
   onDirty,
 }: Props) {
   const [text, setText] = useState(initialFile);
@@ -142,8 +153,14 @@ export default function CodeView({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [panel, setPanel] = useState<"history" | "theme" | null>(null);
-  const [more, setMore] = useState(false);
+  const [showFile, setShowFile] = useState(false);
+  const [previewKey, setPreviewKey] = useState(0);
   const [diff, setDiff] = useState<{
     title: string;
     lines: DiffLine[];
@@ -453,7 +470,12 @@ export default function CodeView({
   const lines = text.split("\n").length;
   const title = previewValue?.title || "App";
   const dirty = text !== saved;
-  const previewNode = previewValue ? preview(previewValue) : null;
+  const filename = slug(title) + ".untl.html";
+  // Only published starters with the built-in missing-tables fallback need
+  // this hint. Never put the live link in the user-editable frame.
+  const tableLink = mode === "app" && previewValue?.tables &&
+    previewValue.html.includes("This app keeps its rows in tables, which open when it is published.")
+    ? liveHref : undefined;
   useEffect(() => {
     onDirty?.(dirty);
   }, [dirty, onDirty]);
@@ -462,200 +484,42 @@ export default function CodeView({
 
   return (
     <section className={"code-view" + (bare ? " is-bare" : "")} aria-label="App code">
-      <div className="code-head">
-        {!bare && <div className="code-title">
-          <FileCode2 size={16} />
-          <strong>{title}</strong>
-          <span className="code-file code-wide">{slug(title)}.untl.html</span>
-          {project && (
-            <span className="code-file">
-              {versions.length} {versions.length === 1 ? "version" : "versions"}
-              {appRelease !== undefined && mode === "app"
-                ? " · release " + appRelease
-                : ""}
-            </span>
-          )}
-        </div>}
-        <div className="code-tools">
-          <CodeTools text={text} wrap={wrap} onWrap={setWrap} />
-          <button
-            className="studio-tool"
-            onClick={() => setPanel(panel === "theme" ? null : "theme")}
-          >
-            <Palette size={15} /> Theme
-          </button>
-          {!bare && (
-            <button
-              className="studio-tool"
-              onClick={() => setPanel(panel === "history" ? null : "history")}
-            >
-              <History size={15} /> History
-            </button>
-          )}
-          <button
-            className="studio-tool code-wide"
-            onClick={() => fileInput.current?.click()}
-          >
-            <Upload size={15} /> Open a file
-          </button>
-          <button
-            className="studio-tool code-wide"
-            onClick={() =>
-              download(slug(title) + ".untl.html", text, "text/html")
-            }
-          >
-            <Download size={15} /> Download file
-          </button>
-          <button
-            className="studio-tool code-wide"
-            onClick={() => void downloadBundle()}
-          >
-            <GitBranch size={15} /> Download git repository
-          </button>
-          <div className="code-more">
-            <button
-              className="studio-tool"
-              aria-haspopup="menu"
-              aria-expanded={more}
-              onClick={() => setMore(!more)}
-            >
-              <MoreHorizontal size={15} /> More
-            </button>
-            {more && (
-              <div className="code-more-menu" role="menu">
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMore(false);
-                    fileInput.current?.click();
-                  }}
-                >
-                  <Upload size={14} /> Open a file
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMore(false);
-                    download(slug(title) + ".untl.html", text, "text/html");
-                  }}
-                >
-                  <Download size={14} /> Download file
-                </button>
-                <button
-                  role="menuitem"
-                  onClick={() => {
-                    setMore(false);
-                    void downloadBundle();
-                  }}
-                >
-                  <GitBranch size={14} /> Download git repository
-                </button>
-              </div>
+      {!bare && (
+        <div className="code-head">
+          <div className="code-title">
+            <FileCode2 size={16} />
+            <strong>{title}</strong>
+            {project && (
+              <span className="code-file">
+                {versions.length} {versions.length === 1 ? "version" : "versions"}
+                {appRelease !== undefined && mode === "app" ? ", release " + appRelease : ""}
+              </span>
             )}
           </div>
-          {!bare && (
-            <button
-              className="studio-tool"
-              onClick={close}
-              aria-label="Close code view"
-            >
-              <X size={15} /> Close
-            </button>
-          )}
+          <button className="studio-tool" onClick={() => setPanel(panel === "history" ? null : "history")}>
+            <History size={15} /> History
+          </button>
+          <button className="studio-tool" onClick={close} aria-label="Close code view">
+            <X size={15} /> Close
+          </button>
         </div>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".html,.htm,.txt,text/html"
-          hidden
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = "";
-            if (file) void openFile(file);
-          }}
-        />
-      </div>
+      )}
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".html,.htm,.txt,text/html"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void openFile(file);
+        }}
+      />
 
       {error && (
         <p className="error code-error" role="alert">
           {error}
         </p>
-      )}
-      {notice && (
-        <p className="studio-note" role="status">
-          {notice}
-        </p>
-      )}
-
-      {panel === "theme" && (
-        <div className="code-panel code-theme">
-          {parsed.ok && !pageTheme(parsed.value.html).used && (
-            <p className="studio-note">
-              This page sets its own colours. Ask for a change such as “Use the
-              app theme” and these controls will work.
-            </p>
-          )}
-          <div className="code-theme-grid">
-            {(
-              [
-                ["accent", "Accent"],
-                ["background", "Background"],
-                ["surface", "Surface"],
-                ["text", "Text"],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="code-theme-field">
-                <span>{label}</span>
-                <div className="code-theme-control">
-                  <input
-                    type="color"
-                    value={theme[key]}
-                    onChange={(e) =>
-                      editTheme({ ...theme, [key]: e.target.value })
-                    }
-                  />
-                  <code>{theme[key]}</code>
-                </div>
-              </label>
-            ))}
-            <label className="code-theme-field">
-              <span>Corner radius</span>
-              <div className="code-theme-control">
-                <input
-                  type="range"
-                  min={0}
-                  max={24}
-                  value={theme.radius}
-                  onChange={(e) =>
-                    editTheme({ ...theme, radius: Number(e.target.value) })
-                  }
-                />
-                <code>{theme.radius}px</code>
-              </div>
-            </label>
-            <label className="code-theme-field">
-              <span>Font</span>
-              <select
-                value={theme.font}
-                onChange={(e) =>
-                  editTheme({ ...theme, font: e.target.value as Theme["font"] })
-                }
-              >
-                <option value="system">System</option>
-                <option value="serif">Serif</option>
-                <option value="mono">Mono</option>
-                <option value="rounded">Rounded</option>
-              </select>
-            </label>
-            <button
-              className="u-primary"
-              disabled={!!busy || !parsed.ok}
-              onClick={() => void saveVersion(text, "Theme edit")}
-            >
-              Save theme
-            </button>
-          </div>
-        </div>
       )}
 
       {panel === "history" && (
@@ -733,7 +597,7 @@ export default function CodeView({
         </div>
       )}
 
-      {mode === "app" && project && appId && latest && !latest.live && (
+      {mode === "app" && project && appId && latest && !latest.live && latest.n !== pendingVersion && (
         <div className="code-banner" role="status">
           <span>Version {latest.n} is not live yet.</span>
           <button
@@ -746,33 +610,95 @@ export default function CodeView({
         </div>
       )}
 
-      <div className="code-split">
+      <div className={split ? "code-split" : "code-split code-only"}>
         <div className="code-editor">
           <div className="code-editor-head">
-            <span>
-              {lines} {lines === 1 ? "line" : "lines"}
-              {dirty ? " · unsaved changes" : ""}
-            </span>
-            <form
-              className="code-save"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void saveVersion(text, message || "Code edit");
-              }}
-            >
-              <input
-                value={message}
-                maxLength={MAX_MESSAGE}
-                placeholder="What changed (optional)"
-                aria-label="Version message"
-                onKeyDown={saveKey}
-                onChange={(event) => setMessage(event.target.value)}
-              />
-              <button className="u-primary" type="submit" disabled={!!busy}>
-                {busy || "Save version"}
-              </button>
-            </form>
+            <strong className="code-file" title={filename}>{filename}</strong>
+            <span className="code-lines">{lines} {lines === 1 ? "line" : "lines"}</span>
+            <CodeTools
+              text={text}
+              wrap={wrap}
+              onWrap={setWrap}
+              themeOpen={panel === "theme"}
+              onTheme={() => setPanel(panel === "theme" ? null : "theme")}
+            />
+            <MoreMenu label="File" labelled items={[
+              { label: "Open a file", icon: Upload, onSelect: () => fileInput.current?.click() },
+              { label: "Download file", icon: Download, onSelect: () => download(filename, text, "text/html") },
+              { label: "Download git repository", icon: GitBranch, onSelect: () => void downloadBundle() },
+            ]} />
           </div>
+          {panel === "theme" && (
+            <div className="code-panel code-theme">
+              {parsed.ok && !pageTheme(parsed.value.html).used && (
+                <p className="studio-note">
+                  This page sets its own colours. Ask for a change such as “Use the
+                  app theme” and these controls will work.
+                </p>
+              )}
+              <div className="code-theme-grid">
+                {(
+                  [
+                    ["accent", "Accent"],
+                    ["background", "Background"],
+                    ["surface", "Surface"],
+                    ["text", "Text"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="code-theme-field">
+                    <span>{label}</span>
+                    <div className="code-theme-control">
+                      <input
+                        type="color"
+                        value={theme[key]}
+                        onChange={(e) =>
+                          editTheme({ ...theme, [key]: e.target.value })
+                        }
+                      />
+                      <code>{theme[key]}</code>
+                    </div>
+                  </label>
+                ))}
+                <label className="code-theme-field">
+                  <span>Corner radius</span>
+                  <div className="code-theme-control">
+                    <input
+                      type="range"
+                      min={0}
+                      max={24}
+                      value={theme.radius}
+                      onChange={(e) =>
+                        editTheme({ ...theme, radius: Number(e.target.value) })
+                      }
+                    />
+                    <code>{theme.radius}px</code>
+                  </div>
+                </label>
+                <label className="code-theme-field">
+                  <span>Font</span>
+                  <select
+                    value={theme.font}
+                    onChange={(e) =>
+                      editTheme({ ...theme, font: e.target.value as Theme["font"] })
+                    }
+                  >
+                    <option value="system">System</option>
+                    <option value="serif">Serif</option>
+                    <option value="mono">Mono</option>
+                    <option value="rounded">Rounded</option>
+                  </select>
+                </label>
+                <button
+                  className="u-primary"
+                  disabled={!!busy || !parsed.ok}
+                  onClick={() => void saveVersion(text, "Theme edit")}
+                >
+                  Save theme
+                </button>
+              </div>
+            </div>
+          )}
+
           {!parsed.ok && (
             <p className="code-parse-error" role="alert">
               {parsed.error}
@@ -793,17 +719,79 @@ export default function CodeView({
               />
             </Suspense>
           </div>
+          <CodeStatus language="HTML" dirty={dirty} notice={notice}>
+            <form
+              className="code-save"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!busy) void saveVersion(text, message || "Code edit");
+              }}
+            >
+              {dirty && (
+                <input
+                  value={message}
+                  maxLength={MAX_MESSAGE}
+                  placeholder="What changed (optional)"
+                  aria-label="Version message"
+                  onKeyDown={saveKey}
+                  onChange={(event) => setMessage(event.target.value)}
+                />
+              )}
+              <button type="submit" disabled={!!busy} title="Save version" aria-label={busy || "Save version"}>
+                <Save size={15} aria-hidden="true" />
+                {(dirty || busy) && (busy || "Save version")}
+              </button>
+            </form>
+          </CodeStatus>
         </div>
-        <div className="code-preview">
-          <div className="code-editor-head">
-            <span>
-              {mode === "app"
-                ? "Preview. Guests do not see this yet."
-                : "Live preview"}
-            </span>
+        {split && (
+          <div className="code-preview">
+            <div className="code-editor-head">
+              <strong>Preview</strong>
+              {mode === "app" && <span className="code-visibility">Only you see changes</span>}
+              {tableLink ? (
+                <button
+                  className="ed-icon"
+                  aria-label="Show file preview"
+                  aria-pressed={showFile}
+                  title={showFile ? "Show table details" : "Show file preview"}
+                  onClick={() => setShowFile(!showFile)}
+                >
+                  {showFile ? <Database size={16} /> : <Eye size={16} />}
+                </button>
+              ) : (
+                <button className="ed-icon" aria-label="Reload preview" title="Reload preview"
+                  onClick={() => setPreviewKey((key) => key + 1)}>
+                  <RefreshCw size={15} />
+                </button>
+              )}
+            </div>
+            <div className="code-preview-body" key={previewKey}>
+              {tableLink && !showFile ? (
+                <div className="code-empty">
+                  <h2>{title}</h2>
+                  <div>
+                    <Database size={22} aria-hidden="true" />
+                    <h3>Tables are in the live app</h3>
+                    <p>Live records stay out of this preview.</p>
+                    <a href={tableLink} target="_blank" rel="noreferrer">
+                      Open live app <ExternalLink size={14} aria-hidden="true" />
+                    </a>
+                  </div>
+                </div>
+              ) : previewValue ? preview(previewValue) : (
+                <div className="code-empty">
+                  <div>
+                    <FileCode2 size={22} aria-hidden="true" />
+                    <h3>Preview unavailable</h3>
+                    <p>Open a valid Untl file to see the app here.</p>
+                    <button onClick={() => fileInput.current?.click()}>Open a file</button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
-          {previewNode}
-        </div>
+        )}
       </div>
     </section>
   );

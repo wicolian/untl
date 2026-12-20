@@ -37,9 +37,10 @@
   align-items: center;
   gap: 6px;
 }
-.pc-message {
+.code-save input {
   height: 32px;
-  width: 220px;
+  width: min(220px, 100%);
+  min-width: 0;
   padding: 0 10px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
@@ -48,7 +49,7 @@
   font: inherit;
   font-size: 13px;
 }
-.pc-message:focus-visible {
+.code-save input:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
@@ -165,17 +166,25 @@
   font-variant-numeric: tabular-nums;
 }
 .pc-main {
+  container: project-file / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   border-right: 1px solid var(--line);
 }
+.pc-file-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding-right: 6px;
+}
 .pc-tabs {
+  flex: 1;
   display: flex;
   align-items: stretch;
-  min-height: 34px;
-  border-bottom: 1px solid var(--line);
+  min-height: 42px;
   overflow-x: auto;
   background: var(--paper);
 }
@@ -259,7 +268,7 @@
 .pc-cm .cm-gutters {
   background: var(--panel);
   border-right: 1px solid var(--line);
-  color: var(--graphite);
+  color: var(--quiet);
 }
 .pc-cm .cm-activeLine {
   background: color-mix(in srgb, var(--hover) 55%, transparent);
@@ -325,10 +334,19 @@
   font-weight: 520;
 }
 .pc-cm .tok-tag {
-  color: var(--accent);
+  color: var(--syntax-tag);
+  font-weight: 550;
 }
 .pc-cm .tok-prop {
-  color: var(--body);
+  color: var(--syntax-attribute);
+}
+.pc-cm {
+  --syntax-tag: #215eb1;
+  --syntax-attribute: #9a451c;
+}
+:root[data-mode="dark"] .pc-cm {
+  --syntax-tag: #8bbcfe;
+  --syntax-attribute: #f3ae7d;
 }
 .pc-problems {
   max-height: 180px;
@@ -416,9 +434,18 @@
   color: var(--body);
   font-size: 13px;
 }
-@media (max-width: 1100px) {
+.pc-body.pc-code-only {
+  grid-template-columns: 210px minmax(0, 1fr);
+}
+@container stage (max-width: 1000px) {
   .pc-body {
+    min-height: 800px;
+    grid-template-rows: minmax(360px, 1fr) minmax(420px, 1fr);
     grid-template-columns: 200px minmax(0, 1fr);
+  }
+  .pc-body.pc-code-only {
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 420px;
   }
   .pc-preview {
     grid-column: 1 / -1;
@@ -426,8 +453,10 @@
     min-height: 420px;
   }
 }
-@media (max-width: 720px) {
-  .pc-body {
+@container stage (max-width: 720px) {
+  .pc-body, .pc-body.pc-code-only {
+    min-height: fit-content;
+    grid-template-rows: auto 420px auto;
     grid-template-columns: minmax(0, 1fr);
   }
   .pc-tree {
@@ -439,22 +468,21 @@
     min-height: 420px;
     border-right: 0;
   }
-  .pc-message {
-    width: 100%;
-  }
 }
 
 .code-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  position: relative;
+  flex: none;
+  gap: 2px;
 }
 .code-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-width: 80px;
+  width: 32px;
   height: 32px;
   padding: 0 8px;
   border-radius: 8px;
@@ -473,4 +501,86 @@
 }
 .code-actions button:focus-visible {
   outline: 2px solid var(--focus);
+}
+.code-copy-result {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 3;
+  width: max-content;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: var(--btn);
+  color: var(--on);
+  border-radius: 6px;
+}
+.code-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--quiet);
+  min-height: 38px;
+  background: var(--panel);
+}
+.code-status .is-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--verified);
+  max-width: min(50%, 320px);
+}
+.code-status .is-saved span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-status .is-dirty {
+  color: var(--until);
+  font-weight: 500;
+}
+.code-save {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  gap: 6px;
+}
+.code-save button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 7px;
+}
+.code-save button:hover {
+  background: var(--well);
+}
+.code-save input + button {
+  padding: 7px 10px;
+  background: var(--btn);
+  color: var(--on);
+  font-weight: 500;
+}
+.code-save input + button:hover {
+  opacity: .9;
+}
+@container stage (max-width: 1040px) {
+  .code-status .is-dirty + .code-save {
+    flex-basis: 100%;
+  }
+  .code-save input {
+    flex: 1;
+  }
+}
+@container project-file (max-width: 520px) {
+  .code-status .code-save {
+    flex-basis: 100%;
+  }
 }

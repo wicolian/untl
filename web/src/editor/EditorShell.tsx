@@ -9,14 +9,12 @@ import {
   Activity,
   ArrowLeft,
   Code2,
-  ExternalLink,
+  Columns2,  ExternalLink,
   Eye,
   Flag,
   History,
   MessageSquare,
   Monitor,
-  PanelLeftClose,
-  PanelLeftOpen,
   RefreshCw,
   Rows3,
   ShieldCheck,
@@ -27,12 +25,14 @@ import { localTime } from "./PublishPanel";
 import "./editor.css";
 import "./contract.css";
 
-export type ViewTab = "preview" | "records" | "code" | "history" | "activity" | "outcome";
+export type ViewTab = "preview" | "split" | "records" | "code" | "history" | "activity" | "outcome";
+export const isCodeTab = (tab: ViewTab) => tab === "code" || tab === "split";
 export type Device = "desktop" | "phone";
 export type StateTone = "draft" | "live" | "closed" | "busy";
 
 const tabIcons = {
   preview: Eye,
+  split: Columns2,
   records: Rows3,
   code: Code2,
   history: History,
@@ -41,6 +41,7 @@ const tabIcons = {
 };
 const tabNames = {
   preview: "Preview",
+  split: "Split",
   records: "Records",
   code: "Code",
   history: "History",
@@ -51,8 +52,7 @@ const DAY = 86_400_000;
 
 // The full-window editor used for a new draft and for a running app: one top
 // bar, the conversation on the left, the app on the right. Same layout in
-// every state. On a phone the conversation and the app are two tabs at the
-// bottom.
+// every state. On a phone the view switch sits beside Chat at the bottom.
 export function EditorShell({
   label,
   back,
@@ -75,6 +75,7 @@ export function EditorShell({
   primary,
   more,
   chat,
+  chatEnabled = true,
   banner,
   showApp,
   initialPane = "chat",
@@ -107,6 +108,7 @@ export function EditorShell({
   primary: ReactNode;
   more: ReactNode;
   chat: ReactNode;
+  chatEnabled?: boolean;
   banner?: ReactNode;
   // Changes each time the app should come to the front on a phone.
   showApp?: number;
@@ -124,7 +126,8 @@ export function EditorShell({
   onCloseApp?: () => void;
   children: ReactNode;
 }) {
-  const [chatOpen, setChatOpen] = useState(true);
+  const [chatChoice, setChatChoice] = useState<boolean>();
+  const chatOpen = chatChoice ?? chatEnabled;
   // The Contract panel is closed by default in every state; it opens from the
   // shield button, or from Details in the Publish popover.
   const [contractOpen, setContractOpen] = useState(false);
@@ -170,8 +173,36 @@ export function EditorShell({
       setEndsBusy(false);
     }
   }
-  // Text tabs. Arrow keys move between them, as in any tab list.
-  const tabList = (textOnly: boolean) => (
+  // Split and Code share a mounted editor. Arrow keys move across both groups.
+  const viewTab = (t: (typeof tabs)[number], quiet: boolean, phone: boolean) => {
+    const Icon = tabIcons[t.id];
+    const selected = tab === t.id;
+    return (
+      <button
+        key={t.id}
+        type="button"
+        role="tab"
+        aria-selected={selected && (!phone || pane === "app")}
+        tabIndex={selected ? 0 : -1}
+        className={"ed-tab" + (quiet ? " is-quiet" : "")}
+        aria-label={t.count === undefined ? tabNames[t.id] : tabNames[t.id] + " " + t.count.toLocaleString()}
+        title={tabNames[t.id]}
+        onClick={() => {
+          if (phone) setPane("app");
+          if (!selected || t.id === "preview") onTab(t.id);
+        }}
+      >
+        <Icon size={15} aria-hidden="true" />
+        <span className="ed-tab-name">{tabNames[t.id]}</span>
+        {t.count !== undefined && (
+          <span className="ed-count">{t.count.toLocaleString()}</span>
+        )}
+      </button>
+    );
+  };
+  const primaryView = (t: (typeof tabs)[number]) =>
+    t.id === "preview" || isCodeTab(t.id) || t.id === "outcome";
+  const tabList = (phone: boolean) => (
     <div
       className="ed-tabs"
       role="tablist"
@@ -194,30 +225,10 @@ export function EditorShell({
         list[next]?.click();
       }}
     >
-      {tabs.map((t) => {
-        const Icon = tabIcons[t.id];
-        // In the top bar, Code and History are the quiet ones: icons only when narrow.
-        const quiet = !textOnly && (t.id === "code" || t.id === "history");
-        return (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            tabIndex={tab === t.id ? 0 : -1}
-            className={"ed-tab" + (quiet ? " is-quiet" : "")}
-            aria-label={quiet ? tabNames[t.id] : undefined}
-            title={quiet ? tabNames[t.id] : undefined}
-            onClick={() => onTab(t.id)}
-          >
-            {!textOnly && <Icon size={15} aria-hidden="true" />}
-            <span className="ed-tab-name">{tabNames[t.id]}</span>
-            {t.count !== undefined && (
-              <span className="ed-count">{t.count.toLocaleString()}</span>
-            )}
-          </button>
-        );
-      })}
+      <div className="ed-views" role="presentation">
+        {tabs.filter(primaryView).map((t) => viewTab(t, false, phone))}
+      </div>
+      {tabs.filter((t) => !primaryView(t)).map((t) => viewTab(t, true, phone))}
     </div>
   );
   const canUntil = !!(onSaveEnds || onCloseApp) && tone === "live";
@@ -351,10 +362,20 @@ export function EditorShell({
           {plan ? (
             <span className="ed-plan-label">Plan</span>
           ) : (
-            tabList(false)
+            tabs.length > 0 && tabList(false)
           )}
         </div>
         <div className="ed-right">
+          <button
+            type="button"
+            className="ed-icon ed-chat-toggle"
+            aria-expanded={chatOpen}
+            aria-label={chatOpen ? "Hide chat" : "Show chat"}
+            title={chatOpen ? "Hide chat" : "Show chat"}
+            onClick={() => setChatChoice(!chatOpen)}
+          >
+            <MessageSquare size={17} aria-hidden="true" />
+          </button>
           {contract && (
             <button
               type="button"
@@ -379,30 +400,9 @@ export function EditorShell({
         }
       >
         <aside className="ed-chat" aria-label="Chat">
-          <button
-            type="button"
-            className="ed-icon ed-chat-toggle"
-            aria-pressed={!chatOpen}
-            aria-label={chatOpen ? "Hide chat" : "Show chat"}
-            title={chatOpen ? "Hide chat" : "Show chat"}
-            onClick={() => setChatOpen((v) => !v)}
-          >
-            {chatOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-          </button>
           {chat}
         </aside>
         <div className="ed-main">
-          {!chatOpen && (
-            <button
-              type="button"
-              className="ed-icon ed-chat-open"
-              aria-label="Show chat"
-              title="Show chat"
-              onClick={() => setChatOpen(true)}
-            >
-              <PanelLeftOpen size={16} />
-            </button>
-          )}
           {banner}
           {tab === "preview" && !plan && (onReload || openHref) && (
             <div className="ed-stage-tools">
@@ -476,14 +476,16 @@ export function EditorShell({
           <MessageSquare size={16} aria-hidden="true" />
           Chat
         </button>
-        <button
-          type="button"
-          aria-pressed={pane === "app"}
-          onClick={() => setPane("app")}
-        >
-          <Eye size={16} aria-hidden="true" />
-          App
-        </button>
+        {tabs.length > 0 && !plan ? tabList(true) : (
+          <button
+            type="button"
+            aria-pressed={pane === "app"}
+            onClick={() => setPane("app")}
+          >
+            <Eye size={16} aria-hidden="true" />
+            App
+          </button>
+        )}
       </nav>
     </section>
   );

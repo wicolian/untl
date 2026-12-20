@@ -19,7 +19,8 @@ import {
 import { api, ApiError } from "../api";
 import GitHubSync from "../editor/GitHubSync";
 import { Button } from "@/components/ui/button";
-import { CodeTools } from "./CodeTools";
+import { MoreMenu } from "../editor/MoreMenu";
+import { CodeStatus, CodeTools } from "./CodeTools";
 import type { Problem } from "./CodeEditor";
 import "./project-code.css";
 
@@ -91,12 +92,14 @@ type Props = {
   refresh?: unknown;
   // Shown for a one-page app, which has no project files.
   fallback: ReactNode;
+  split: boolean;
+  onPreview: () => void;
   preview: (file: string) => ReactNode;
   onSaved: (file: string, message: string) => void;
   onDirty?: (dirty: boolean) => void;
 };
 
-export default function ProjectCode({ projectId, refresh, fallback, preview, onSaved, onDirty }: Props) {
+export default function ProjectCode({ projectId, refresh, fallback, preview, onSaved, onDirty, split, onPreview }: Props) {
   const [wrap, setWrap] = useState(true);
   const [tree, setTree] = useState<Tree | null>(null);
   const [files, setFiles] = useState<Files>({});
@@ -298,6 +301,7 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
       setStatus({ tone: "ok", text: `Saved as version ${reply.version.n}.` });
       onSaved(reply.file, msg);
     } else {
+      onPreview();
       setStatus({ tone: "ok", text: "Built. The preview shows your changes. Save to keep them." });
     }
   }
@@ -431,37 +435,14 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
           </span>
         </div>
         <div className="pc-actions">
-          {active && activeText !== undefined && (
-            <CodeTools key={active} text={activeText} wrap={wrap} onWrap={setWrap} />
-          )}
-          <Button variant="ghost" size="sm" onClick={() => download(`/api/projects/${projectId}/files/${tree.n}/zip`)}>
-            <Download data-icon="inline-start" /> Download zip
-          </Button>
+          <MoreMenu label="File" labelled items={[
+            { label: "Download zip", icon: Download, onSelect: () => download(`/api/projects/${projectId}/files/${tree.n}/zip`) },
+            ...(editable ? [{ label: "Import zip", icon: Upload, disabled: !!busy, onSelect: () => zipInput.current?.click() }] : []),
+          ]} />
           {editable && (
-            <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => zipInput.current?.click()}>
-              <Upload data-icon="inline-start" /> Import zip
+            <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void run(false)}>
+              <Hammer data-icon="inline-start" /> {busy === "Building" ? "Building…" : "Build and preview"}
             </Button>
-          )}
-          {editable && (
-            <>
-              <input
-                className="pc-message"
-                value={message}
-                maxLength={120}
-                placeholder="What changed (optional)"
-                aria-label="Version message"
-                onChange={(e) => setMessage(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void run(true);
-                }}
-              />
-              <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void run(false)}>
-                <Hammer data-icon="inline-start" /> {busy === "Building" ? "Building…" : "Build and preview"}
-              </Button>
-              <Button size="sm" disabled={!!busy || !dirty} onClick={() => void run(true)}>
-                {busy === "Saving" ? "Saving…" : "Save version"}
-              </Button>
-            </>
           )}
         </div>
         <input
@@ -494,7 +475,7 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
           {status.text}
         </p>
       )}
-      <div className="pc-body">
+      <div className={split ? "pc-body" : "pc-body pc-code-only"}>
         <nav className="pc-tree" aria-label="Files">
           <div className="pc-tree-head">
             <span>Files</span>
@@ -507,29 +488,37 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
           <ul>{renderNodes(nodes, 0)}</ul>
         </nav>
         <div className="pc-main">
-          <div className="pc-tabs" role="tablist" aria-label="Open files">
-            {open.map((p) => (
-              <div key={p} className={"pc-tab" + (p === active ? " is-active" : "")}>
-                <button role="tab" aria-selected={p === active} onClick={() => setActive(p)} title={p}>
-                  {p.split("/").pop()}
-                  {files[p] !== saved[p] && !made.includes(p) && <span className="pc-dot" aria-label="changed" />}
-                </button>
-                <button className="pc-tab-close" aria-label={`Close ${p}`} onClick={() => closeTab(p)}>
-                  <X size={12} />
-                </button>
-              </div>
-            ))}
-            {active && editable && active in files && !made.includes(active) && active !== "src/App.tsx" && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className="pc-tab-delete"
-                aria-label={`Delete ${active}`}
-                title="Delete this file"
-                onClick={() => removeFile(active)}
-              >
-                <Trash2 />
-              </Button>
+          <div className="pc-file-head">
+            <div className="pc-tabs" role="tablist" aria-label="Open files">
+              {open.map((p) => (
+                <div key={p} className={"pc-tab" + (p === active ? " is-active" : "")}>
+                  <button role="tab" aria-selected={p === active} onClick={() => setActive(p)} title={p}>
+                    {p.split("/").pop()}
+                    {files[p] !== saved[p] && !made.includes(p) && <span className="pc-dot" aria-label="changed" />}
+                  </button>
+                  <button className="pc-tab-close" aria-label={`Close ${p}`} onClick={() => closeTab(p)}>
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+              {active && editable && active in files && !made.includes(active) && active !== "src/App.tsx" && (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="pc-tab-delete"
+                  aria-label={`Delete ${active}`}
+                  title="Delete this file"
+                  onClick={() => removeFile(active)}
+                >
+                  <Trash2 />
+                </Button>
+              )}
+            </div>
+            {active && activeText !== undefined && (
+              <>
+                <span className="code-lines">{activeText.split("\n").length} lines</span>
+                <CodeTools key={active} text={activeText} wrap={wrap} onWrap={setWrap} />
+              </>
             )}
           </div>
           {note && <p className="pc-file-note">{note}</p>}
@@ -582,13 +571,34 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
               {log && problems.length === 0 && <pre className="pc-log">{log}</pre>}
             </div>
           )}
+          <CodeStatus language={active.split(".").pop()?.toUpperCase() ?? ""} dirty={dirty}>
+            {editable && dirty && (
+              <form className="code-save" onSubmit={(event) => {
+                event.preventDefault();
+                void run(true);
+              }}>
+                <input
+                  value={message}
+                  maxLength={120}
+                  placeholder="What changed (optional)"
+                  aria-label="Version message"
+                  onChange={(e) => setMessage(e.target.value)}
+                />
+                <button type="submit" disabled={!!busy}>
+                  {busy === "Saving" ? "Saving…" : "Save version"}
+                </button>
+              </form>
+            )}
+          </CodeStatus>
         </div>
-        <div className="pc-preview">
-          <div className="pc-preview-head">
-            <span>{dirty ? "Preview of your last build" : "Preview"}</span>
+        {split && (
+          <div className="pc-preview">
+            <div className="pc-preview-head">
+              <span>{dirty ? "Preview of your last build" : "Preview"}</span>
+            </div>
+            <div className="pc-preview-frame">{page ? preview(page) : null}</div>
           </div>
-          <div className="pc-preview-frame">{page ? preview(page) : null}</div>
-        </div>
+        )}
       </div>
     </section>
   );
