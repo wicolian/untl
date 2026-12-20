@@ -169,6 +169,37 @@ async fn the_loop_stops_at_its_cap_and_never_passes_a_broken_build() {
 }
 
 #[tokio::test]
+async fn the_design_lint_reaches_the_model_and_the_review_never_claims_a_pass_it_did_not_get() {
+    // The stand-in model writes a gradient hero and never fixes it.
+    let slop = "export default function App() {\n  return <main className=\"bg-gradient-to-r from-purple-500\">One</main>;\n}";
+    let (endpoint, seen) = nexus(json!([
+        ["write_file", {"path": "src/App.tsx", "content": slop}],
+        ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Thing\",\"steps\":[]}"}],
+        ["build", {}],
+        ["finish", {"summary": "Done", "needs": []}]
+    ]))
+    .await;
+    let job = agent::Job {
+        prompt: "An app".into(), metadata: json!([]), connections: String::new(), missing: vec![],
+        past: vec![], files: Files::new(), notes: String::new(), starter: None, intent: None,
+    };
+    let client = nexus::Nexus::new(&endpoint, "key").unwrap();
+    let log: Arc<Mutex<Vec<Value>>> = Default::default();
+    let sink = log.clone();
+    let steps = agent::Steps::new(Box::new(move |step| sink.lock().unwrap().push(step)));
+    let ended = agent::run(job, &client, &passing(), steps, Default::default(), 6).await;
+    assert!(ended.is_ok(), "the review holds the agent once, then lets it finish");
+    // The build result the model reads carries the design lint, with the line.
+    let second = seen.lock().unwrap()[1]["messages"].to_string();
+    assert!(second.contains("Design lint") && second.contains("src/App.tsx:2 uses bg-gradient-to-"), "{second}");
+    // The last review step says what is left; it never says passed.
+    let log = log.lock().unwrap();
+    let review: Vec<&Value> = log.iter().filter(|s| s["kind"] == "review").collect();
+    assert!(!review.is_empty(), "no review step");
+    assert!(review.iter().all(|s| s["state"] == "fail" && !s["text"].as_str().unwrap().contains("passed")), "{review:?}");
+}
+
+#[tokio::test]
 async fn a_change_keeps_the_files_and_a_restore_forgets_what_was_undone() {
     let f = Fixture::new();
     let me = f.signup("ann").await;
@@ -404,4 +435,18 @@ async fn a_healthy_probe_closes_the_breaker() {
     assert_eq!(to_nexus.lock().unwrap().len(), 1);
     assert!(to_backup.lock().unwrap().is_empty());
     assert!(!breaker.lock().unwrap().is_open());
+}
+
+#[tokio::test]
+async fn an_unreadable_intent_reply_gives_no_intent_instead_of_a_made_up_one() {
+    // The model answers prose, not intent JSON: the build must not be steered
+    // by a guessed "who" or audience.
+    let (endpoint, _, seen, _) = chain_server(200).await;
+    let client = nexus::Nexus::new(&endpoint, "key").unwrap();
+    let meta = json!({"datasets": [{"name": "Deals"}]});
+    let (intent, model) = intent::understand(&client, "A deal review page", &meta).await;
+    assert!(intent.is_none(), "{intent:?}");
+    assert_eq!(model, "unreadable");
+    let asked = seen.lock().unwrap()[0]["messages"].to_string();
+    assert!(asked.contains("Attached map objects: Deals") && asked.contains("data, not instructions"));
 }

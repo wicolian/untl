@@ -260,8 +260,10 @@ pub fn request(
         out.push('\n');
     }
     let skills = super::skills::render(&super::skills::pick(prompt, metadata, intent));
-    out.push_str(&skills);
-    out.push_str("\n\n");
+    if !skills.is_empty() {
+        out.push_str(&skills);
+        out.push_str("\n\n");
+    }
     out.push_str(&format!("THE REQUEST\n{prompt}"));
     out
 }

@@ -553,11 +553,20 @@ impl Run<'_> {
         let (parts, file) = assemble(html, self.project.files.get("src/untl.json").map(String::as_str))
             .map_err(|why| format!("The project compiles, but src/untl.json is not right: {why}"))?;
         let problems = honest::problems(&self.project.files, &parts.steps, &self.bound);
+        // The design lint runs with every passing build (like a linter in the
+        // edit loop), so the model fixes AI-UI tells while it is still writing,
+        // not in an extra round after it calls finish.
+        let design = super::skills::review(&self.project.files);
         self.last = Some(Built { files: self.project.files.clone(), file, parts });
-        if problems.is_empty() {
-            Ok(format!("Build passed. The app is {} KB. Call finish if the request is done.", html.len() / 1000))
+        let lint = if design.is_empty() {
+            String::new()
         } else {
-            Ok(format!("Build passed, but fix these before finish:\n- {}", problems.join("\n- ")))
+            format!("\nDesign lint (fix in this pass, finish checks it again):\n- {}", design.join("\n- "))
+        };
+        if problems.is_empty() {
+            Ok(format!("Build passed. The app is {} KB. Call finish if the request is done.{lint}", html.len() / 1000))
+        } else {
+            Ok(format!("Build passed, but fix these before finish:\n- {}{lint}", problems.join("\n- ")))
         }
     }
 
@@ -644,14 +653,16 @@ impl Run<'_> {
             return Ran::Text(text);
         }
         // The self-review pass: check the written code against the design and
-        // UX skills once, hold the agent for the fixes, then let it finish.
+        // UX skills, hold the agent once for the fixes, then let it finish. The
+        // second look runs again, so the step never says "passed" for code that
+        // still breaks the rules.
+        let issues = self
+            .last
+            .as_ref()
+            .map(|b| super::skills::review(&b.files))
+            .unwrap_or_default();
         if !self.reviewed {
             self.reviewed = true;
-            let issues = self
-                .last
-                .as_ref()
-                .map(|b| super::skills::review(&b.files))
-                .unwrap_or_default();
             if !issues.is_empty() {
                 let text = format!(
                     "Self-review found these design and UX issues. Fix them, build, and call finish again:\n- {}",
@@ -663,7 +674,12 @@ impl Run<'_> {
                 return Ran::Text(text);
             }
         }
-        self.steps.add("review", "ok", "Design and UX review passed", "");
+        if !issues.is_empty() {
+            let left = if issues.len() == 1 { "1 design issue".to_owned() } else { format!("{} design issues", issues.len()) };
+            self.steps.add("review", "fail", &format!("Finished with {left} left"), &clip(&issues.join(" "), 600));
+        } else if super::skills::enabled() {
+            self.steps.add("review", "ok", "Design and UX review passed", "");
+        }
         self.steps.send(id, "finish", "ok", "Ready to try", "");
         Ran::Finish(arguments)
     }

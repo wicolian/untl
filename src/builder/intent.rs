@@ -16,7 +16,9 @@ const MAX_WHO: usize = 120;
 const MAX_JOB: usize = 240;
 const MAX_END: usize = 160;
 const MAX_QUESTION: usize = 200;
-const INTENT_SECONDS: u64 = 15;
+/// The intent call runs before every new build, so it gets a short deadline:
+/// a slow reply costs the person at most this long, then the build starts.
+const INTENT_SECONDS: u64 = 8;
 
 /// Who the app is for. Anything else from the model is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,24 +96,32 @@ async fn route(
             crate::context::describe(conn, user, &input.selection)
         })
         .await?;
+    if !super::skills::enabled() {
+        return Ok(Json(json!({"intent": null, "question": null, "model": "off"})));
+    }
     if !crate::engine::enabled() {
         return Err(Error::bad("AI generation is disabled on this server."));
     }
     let key = crate::engine::reserve()?;
     let nexus = crate::builder::nexus::Nexus::new(crate::engine::NEXUS_ENDPOINT, &key)
         .map_err(Error::bad_text)?;
+    let began = Instant::now();
     let (intent, model) = understand(&nexus, &prompt, &metadata).await;
-    Ok(Json(json!({"intent": intent, "question": question(&intent).map(str::to_owned), "model": model})))
+    let ms = began.elapsed().as_millis() as u64;
+    let question = intent.as_ref().and_then(question).map(str::to_owned);
+    Ok(Json(json!({"intent": intent, "question": question, "model": model, "ms": ms})))
 }
 
-/// One fast call. Never fails the build: when the model is busy or answers
-/// something that is not valid intent JSON, a plain intent from the request
-/// is used and no question is asked.
+/// One fast call. Never fails the build: when the model is busy, slow, or
+/// answers something that is not valid intent JSON, there is no intent (the
+/// build carries on from the request alone) and no question is asked. An
+/// intent is never made up from the request: a guessed "who" or audience
+/// would steer the build with words nobody said.
 pub async fn understand(
     nexus: &super::nexus::Nexus,
     prompt: &str,
     metadata: &Value,
-) -> (Intent, String) {
+) -> (Option<Intent>, String) {
     let names: Vec<String> = metadata["datasets"]
         .as_array()
         .into_iter()
@@ -132,11 +142,16 @@ pub async fn understand(
         Ok(reply) => match parse(&reply.text) {
             Ok(intent) => {
                 let model = reply.receipt["model"].as_str().unwrap_or("auto").to_owned();
-                (intent, model)
+                (Some(intent), model)
             }
-            Err(_) => (fallback(prompt, &names), "fallback".into()),
+            Err(_) => (None, "unreadable".into()),
         },
-        Err(_) => (fallback(prompt, &names), "fallback".into()),
+        Err(_) => {
+            // No reply (timeout, connection, 429): give the planning slot back,
+            // as every other Nexus caller does.
+            crate::engine::refund();
+            (None, "no reply".into())
+        }
     }
 }
 
@@ -185,19 +200,6 @@ pub fn validate(value: Value) -> Result<Intent, String> {
         .take(3)
         .collect();
     Ok(intent)
-}
-
-/// The intent used when the model cannot answer: the request itself, with no
-/// question, so the build always carries on.
-pub fn fallback(prompt: &str, names: &[String]) -> Intent {
-    Intent {
-        who: "the team".into(),
-        job: tidy(prompt, MAX_JOB),
-        audience: Audience::Internal,
-        data: names.iter().take(8).cloned().collect(),
-        end: String::new(),
-        questions: Vec::new(),
-    }
 }
 
 fn tidy(text: &str, max: usize) -> String {
@@ -278,9 +280,6 @@ mod tests {
     fn a_bad_reply_falls_back_without_a_question() {
         assert!(parse("I think this is a dashboard").is_err());
         assert!(parse("{\"who\":\"\",\"job\":\"x\",\"audience\":\"internal\",\"data\":[],\"end\":\"\",\"questions\":[]}").is_err());
-        let intent = fallback("A lunch poll", &["Deals".into()]);
-        assert_eq!(intent.data, vec!["Deals".to_string()]);
-        assert!(question(&intent).is_none());
     }
 
     fn text_of(intent: &Intent) -> String {

@@ -327,11 +327,32 @@ async function checkPhone(appToken, url, id) {
 async function buildPrompt(cookie, prompt, ids) {
   const selection = prompt.objects.map((name) => ({ id: ids[name], fields: fixture.map[name].fields }));
   const started = Date.now();
+  // --intent runs the intent step the way Studio does before a new app (the
+  // person skips any question), so its time counts in the wall time.
+  let intent = null;
+  let intentMs = 0;
+  let intentModel = "";
+  if (flag("intent")) {
+    const t = Date.now();
+    try {
+      const { data } = await api(base, "/api/builder/intent", {
+        method: "POST",
+        cookie,
+        timeout: 30000,
+        body: { prompt: prompt.prompt, selection },
+      });
+      intent = data.intent || null;
+      intentModel = data.model || "";
+    } catch (e) {
+      intentModel = `error: ${e.message}`.slice(0, 80);
+    }
+    intentMs = Date.now() - t;
+  }
   const { data: startedBuild } = await api(base, "/api/builds", {
     method: "POST",
     cookie,
     timeout: 180000,
-    body: { prompt: prompt.prompt, selection },
+    body: { prompt: prompt.prompt, selection, ...(intent ? { intent } : {}) },
   });
   let now;
   for (;;) {
@@ -347,7 +368,41 @@ async function buildPrompt(cookie, prompt, ids) {
   if (now.state !== "done") throw Error(now.error || `build ${now.state}`);
   const r = now.result;
   const saved = (await api(base, `/api/projects/${r.project}/versions/${r.version.n}`, { cookie })).data;
-  return { wallMs, result: r, steps: now.steps || [], file: saved.file, files: saved.source?.files || null };
+  return { wallMs, intentMs, intentModel, intent, result: r, steps: now.steps || [], file: saved.file, files: saved.source?.files || null };
+}
+
+// The AI-UI tells the builder's self-review knows (src/builder/skills/mod.rs),
+// counted in the final source with the same overlay and kit exceptions, so the
+// on and off runs are scored by one rule. Locked kit files are skipped.
+const TELLS = [
+  "bg-gradient-to-", "bg-clip-text", "border-l-4", "shadow-xl", "shadow-2xl", "backdrop-blur",
+  "rounded-3xl", "hover:scale-", "animate-bounce", "bg-white", "bg-black", "text-gray-",
+  "text-5xl", "text-6xl", "text-7xl", "text-8xl",
+];
+const OVERLAYS = ["Dialog", "Sheet", "Popover", "DropdownMenu", "Tooltip", "Overlay", "Drawer", "fixed inset-0"];
+export function countSlop(files) {
+  const found = [];
+  for (const [path, text] of Object.entries(files || {})) {
+    if (!/\.(ts|tsx)$/.test(path)) continue;
+    if (path === "src/lib/untl.ts" || path.startsWith("src/components/ui/") || path.startsWith("src/kit/")) continue;
+    const lines = text.split("\n");
+    for (const tell of TELLS) {
+      const hit = lines.some((row) => {
+        let at = row.indexOf(tell);
+        while (at >= 0) {
+          const ok =
+            (["shadow-xl", "shadow-2xl", "backdrop-blur"].includes(tell) && OVERLAYS.some((o) => row.includes(o))) ||
+            (tell === "bg-black" && row[at + tell.length] === "/");
+          if (!ok) return true;
+          at = row.indexOf(tell, at + 1);
+        }
+        return false;
+      });
+      if (hit) found.push(`${path}: ${tell}`);
+    }
+    if (path.endsWith(".tsx") && /<(table|button)[\s>/]/.test(text)) found.push(`${path}: raw table/button`);
+  }
+  return found;
 }
 
 function renderMarkdown(doc) {
@@ -471,6 +526,16 @@ async function main() {
       row.builds = r.builds ?? 0;
       row.calls = r.calls?.length ?? 0;
       row.tokens = r.receipt?.tokens ?? 0;
+      row.intentMs = made.intentMs;
+      row.intentModel = made.intentModel;
+      row.intent = made.intent;
+      // Repair rounds: each time finish held the agent back (honest checks or
+      // the self-review), plus each failed build.
+      row.finishHolds = made.steps.filter((s) => s.kind === "finish" && s.state === "fail").length;
+      row.failedBuilds = made.steps.filter((s) => s.kind === "build" && s.state === "fail").length;
+      row.reviewLeft = made.steps.some((s) => s.kind === "review" && s.state === "fail");
+      row.skills = made.steps.find((s) => s.kind === "skills")?.text || "";
+      row.slop = countSlop(made.files);
       row.costUsd = r.receipt?.costUsd ?? 0;
       const files = made.files || {};
       row.source = Object.keys(files);

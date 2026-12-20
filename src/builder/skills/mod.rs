@@ -17,6 +17,13 @@ const ANTI_SLOP: Skill = Skill { id: "anti-slop", title: "AI-UI tells to avoid",
 const DATA_APPS: Skill = Skill { id: "data-apps", title: "Data apps on Untl", body: include_str!("data-apps.md") };
 const SECURITY: Skill = Skill { id: "security", title: "Security rules for apps", body: include_str!("security.md") };
 
+/// The intelligence layer (skills block, design lint, self-review, intent
+/// step) is on unless `UNTL_BUILDER_SKILLS=off`. The switch exists so the eval
+/// can measure the layer on and off with the same binary.
+pub fn enabled() -> bool {
+    std::env::var("UNTL_BUILDER_SKILLS").map_or(true, |v| v.trim() != "off")
+}
+
 /// The most the skills block may take in the builder prompt, in tokens.
 pub const BUDGET_TOKENS: usize = 2200;
 
@@ -26,18 +33,32 @@ pub fn tokens(text: &str) -> usize {
     text.chars().count().div_ceil(4)
 }
 
-/// Words that mean the app reads or writes business data.
-const DATA_WORDS: [&str; 28] = [
+/// Words that mean the app reads or writes business data, or saves what
+/// people enter (a check-in, a sign-up, a request), which needs tables and
+/// actions as much as a dashboard does.
+const DATA_WORDS: [&str; 46] = [
     "table", "tables", "record", "records", "action", "actions", "row", "rows", "rule", "rules",
     "stock", "inventory", "booking", "bookings", "crm", "pipeline", "approve", "approval", "order",
     "orders", "ticket", "tickets", "dashboard", "dashboards", "chart", "charts", "report", "reports",
+    "check", "checkin", "signup", "register", "registration", "rsvp", "attendee", "attendees",
+    "request", "requests", "tracker", "track", "log", "queue", "triage", "book", "submit", "form",
 ];
 
 /// Skills for one request, most important first. Design, UX and anti-slop
-/// apply to every screen; data-apps joins when the app touches business data;
-/// security is always last so the budget can drop it before a craft rule.
+/// apply to every screen; data-apps joins when the app touches business data.
+/// Security is last for internal tools, so the budget drops it before a craft
+/// rule; for an app outside people open (prospect, partner, public) it moves
+/// up to right after design, so it is the last thing the budget would drop.
 pub fn pick(prompt: &str, metadata: &Value, intent: Option<&Intent>) -> Vec<&'static Skill> {
-    let mut out = vec![&DESIGN, &UX, &ANTI_SLOP];
+    if !enabled() {
+        return Vec::new();
+    }
+    let outside = intent.is_some_and(|i| i.audience != super::intent::Audience::Internal);
+    let mut out = vec![&DESIGN];
+    if outside {
+        out.push(&SECURITY);
+    }
+    out.extend([&UX, &ANTI_SLOP]);
     let bound = metadata["datasets"].as_array().is_some_and(|sets| !sets.is_empty());
     let intent_data = intent.is_some_and(|i| !i.data.is_empty());
     let lower = prompt.to_lowercase();
@@ -49,13 +70,18 @@ pub fn pick(prompt: &str, metadata: &Value, intent: Option<&Intent>) -> Vec<&'st
     if bound || intent_data || mentions {
         out.push(&DATA_APPS);
     }
-    out.push(&SECURITY);
+    if !outside {
+        out.push(&SECURITY);
+    }
     out
 }
 
 /// The skills block for the builder prompt. Skills that would push the block
 /// over `BUDGET_TOKENS` are left out; the block never exceeds the budget.
 pub fn render(picked: &[&'static Skill]) -> String {
+    if picked.is_empty() {
+        return String::new();
+    }
     let head = "SKILLS FOR THIS REQUEST (follow all of them)\n";
     let mut out = head.to_owned();
     for skill in picked {
@@ -96,20 +122,27 @@ const TELLS: [(&str, &str); 12] = [
 /// anti-slop skills. Only clear violations, so real work is never blocked.
 pub fn review(files: &Files) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    if !enabled() {
+        return out;
+    }
     for (path, text) in files {
-        if !(path.ends_with(".tsx") || path.ends_with(".ts")) {
+        // The kit files (shadcn ui, src/kit, the runtime helper) are locked and
+        // not the model's code: their dialog scrims and overlay shadows are right.
+        if !(path.ends_with(".tsx") || path.ends_with(".ts")) || super::files::locked(path) {
             continue;
         }
         let mut seen: Vec<&str> = Vec::new();
         for (tell, why) in TELLS {
-            if seen.contains(&tell) || !text.contains(tell) {
+            if seen.contains(&tell) {
                 continue;
             }
             if tell == "bg-clip-text" && text.contains("bg-gradient-to-") {
                 continue;
             }
+            let Some(at) = text.match_indices(tell).map(|(i, _)| i).find(|&i| !allowed(tell, text, i)) else {
+                continue;
+            };
             seen.push(tell);
-            let at = text.find(tell).unwrap_or(0);
             out.push(format!("{path}:{} uses {tell}. {why}", line(text, at)));
         }
         if let Some(at) = ["text-5xl", "text-6xl", "text-7xl", "text-8xl"].iter().find_map(|c| text.find(c)) {
@@ -129,6 +162,22 @@ pub fn review(files: &Files) -> Vec<String> {
     }
     out.truncate(8);
     out
+}
+
+/// The uses the skills themselves allow: shadows and blur on overlays
+/// (Dialog, Sheet, Popover, menus, tooltips: the design skill says shadows
+/// belong there), and a translucent black scrim behind a dialog (bg-black/50).
+fn allowed(tell: &str, text: &str, at: usize) -> bool {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let row = &text[start..end];
+    const OVERLAYS: [&str; 8] =
+        ["Dialog", "Sheet", "Popover", "DropdownMenu", "Tooltip", "Overlay", "Drawer", "fixed inset-0"];
+    match tell {
+        "shadow-xl" | "shadow-2xl" | "backdrop-blur" => OVERLAYS.iter().any(|o| row.contains(o)),
+        "bg-black" => text[at + tell.len()..].starts_with('/'),
+        _ => false,
+    }
 }
 
 fn line(text: &str, at: usize) -> usize {
@@ -196,5 +245,47 @@ mod tests {
         assert!(found.iter().any(|m| m.contains("Hero.tsx:2") && m.contains("bg-gradient-to-")));
         assert!(found.iter().any(|m| m.contains("hero-size")));
         assert!(!found.iter().any(|m| m.contains("bg-clip-text")), "one gradient message is enough");
+    }
+
+    #[test]
+    fn review_leaves_overlays_kit_files_and_chart_gradients_alone() {
+        // Real code the skills allow: a dialog scrim and an overlay shadow, an
+        // SVG gradient in a chart, and the locked shadcn files themselves.
+        let good = Files::from([
+            (
+                "src/App.tsx".into(),
+                "export default function App() {\n  return <Dialog><DialogContent className=\"shadow-xl\" /></Dialog>;\n}\nconst scrim = <div className=\"fixed inset-0 bg-black/50 backdrop-blur-sm\" />;\nconst chart = <AreaChart><defs><linearGradient id=\"fill\" /></defs></AreaChart>;".into(),
+            ),
+            (
+                "src/components/ui/dialog.tsx".into(),
+                "<DialogPrimitive.Overlay className=\"bg-black/80\" />\n<div className=\"shadow-2xl rounded-3xl bg-white\"><button /></div>".into(),
+            ),
+        ]);
+        assert!(review(&good).is_empty(), "{:?}", review(&good));
+        // The same classes on a plain card are still found.
+        let card = Files::from([(
+            "src/App.tsx".into(),
+            "export default function App() {\n  return <Card className=\"shadow-xl bg-black\" />;\n}".into(),
+        )]);
+        let found = review(&card);
+        assert!(found.iter().any(|m| m.contains("App.tsx:2 uses shadow-xl")), "{found:?}");
+        assert!(found.iter().any(|m| m.contains("uses bg-black")), "{found:?}");
+    }
+
+    #[test]
+    fn an_app_that_saves_entries_gets_the_data_skill_and_outside_apps_keep_security_first() {
+        let checkin = pick("An event check-in app for our customer summit", &json!({}), None);
+        assert!(checkin.iter().any(|s| s.id == "data-apps"));
+        let public = Intent {
+            who: "Summit guests".into(),
+            job: "Register for the summit".into(),
+            audience: super::super::intent::Audience::Public,
+            data: vec!["Attendees".into()],
+            end: String::new(),
+            questions: vec![],
+        };
+        let picked = pick("Registration page", &json!({}), Some(&public));
+        let at = |id: &str| picked.iter().position(|s| s.id == id).unwrap();
+        assert!(at("security") < at("ux"), "an outside app ranks security above the craft notes");
     }
 }
