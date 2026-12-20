@@ -23,6 +23,12 @@ const STOP: &[&str] = &[
 /// Words people use for a need, pointed at the words the catalog uses.
 const ALSO: &[(&str, &str)] = &[
     ("hero", "heroband featurehero"), ("landing", "heroband featurehero"), ("portal", "portalhome"), ("hackathon", "portalhome"),
+    ("background", "swell latticework"), ("wave", "swell"), ("bento", "ingotgrid"),
+    ("game", "gamehud scene3d"), ("hud", "gamehud"), ("icon", "kiticon"),
+    ("quote", "testimonials"), ("onboarding", "onboardingchecklist"), ("footer", "newsletterfooter"),
+    ("heatmap", "activityheatmap"), ("funnel", "stagebars"), ("timezone", "timeoverlap"),
+    ("radar", "radarchart"), ("spider", "radarchart"), ("radial", "radialchart"), ("gauge", "radialchart"),
+    ("pie", "piechart"), ("area", "areachart"), ("tooltip", "charttooltip"),
     ("featured", "featurecards"), ("media", "featurecards"),
     ("standings", "leaderboard"), ("schedule", "timeline"), ("avatar", "avatarstack"), ("sample", "sampledata"),
     ("wizard", "multistepform"), ("multistep", "multistepform"), ("kanban", "kanbanboard"),
@@ -119,18 +125,29 @@ pub fn find(query: &str, tags: &[String]) -> String {
 /// the sandbox image has no three.js).
 pub fn find_except(query: &str, tags: &[String], hidden: &[&str]) -> String {
     let q = words(query);
+    let exact = query.trim().to_lowercase();
     let tags: Vec<String> = tags.iter().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).collect();
     let mut ranked: Vec<(usize, &Value)> = CATALOG
         .iter()
         .filter(|e| !e["name"].as_str().is_some_and(|n| hidden.contains(&n)))
         .filter(|e| tags.is_empty() || tags.iter().any(|t| has_tag(e, t)))
-        .map(|e| (score(e, &q, &tags), e))
+        // Exact lookups win even for names ending in s. Keep low-level hooks
+        // out of broad searches so a model gets ready-to-use blocks first.
+        .filter_map(|e| {
+            let name = e["name"].as_str()?;
+            if name.to_lowercase() == exact {
+                Some((usize::MAX, e))
+            } else if name.starts_with(char::is_lowercase) {
+                None
+            } else {
+                Some((score(e, &q, &tags), e))
+            }
+        })
         .filter(|(s, _)| *s > 0)
         .collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1["name"].as_str().cmp(&b.1["name"].as_str())));
     if ranked.is_empty() {
-        let names: Vec<&str> = CATALOG.iter().filter_map(|e| e["name"].as_str()).collect();
-        return format!("Nothing matched \"{query}\". Everything in the kit: {}", names.join(", "));
+        return "Nothing matched. Try a shorter need such as hero, form, chart, background or game.".into();
     }
     let shown: Vec<String> = ranked.iter().take(TOP).enumerate().map(|(i, (_, e))| line(e, i < WITH_EXAMPLE)).collect();
     format!("{}\nread_component(name) gives the full entry.", shown.join("\n"))
@@ -157,6 +174,13 @@ pub fn read(name: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_miss_is_short_and_does_not_advertise_unavailable_components() {
+        let answer = find_except("zzzz", &[], &["Scene3D"]);
+        assert!(!answer.contains("Scene3D"));
+        assert!(answer.len() <= 160, "{answer}");
+    }
 
     #[test]
     fn the_kit_answers_a_need_with_real_imports() {
