@@ -27,14 +27,32 @@ pub fn locked_note(files: &Files, path: &str) -> Option<String> {
     None
 }
 
-/// Write both files over the project, unless the app made its own.
-pub fn add(files: &mut Files) {
-    let settings: Value = files
+fn settings(files: &Files) -> Value {
+    files
         .get("src/untl.json")
         .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or(Value::Null);
-    let bindings = bindings(files, &settings);
-    let actions = actions(&settings);
+        .unwrap_or(Value::Null)
+}
+
+/// Restore generated TypeScript on read without changing a saved manifest.
+pub fn restore(files: &mut Files) {
+    generate(files, &settings(files));
+}
+
+/// Update the source declarations before the sandbox and version save.
+pub fn add(files: &mut Files) {
+    let mut settings = settings(files);
+    let original = settings.clone();
+    super::declarations::sync(files, &mut settings);
+    if settings != original {
+        files.insert("src/untl.json".into(), serde_json::to_string_pretty(&settings).unwrap());
+    }
+    generate(files, &settings);
+}
+
+fn generate(files: &mut Files, settings: &Value) {
+    let bindings = bindings(files, settings);
+    let actions = actions(settings);
     for (path, text) in [(BINDINGS, bindings), (ACTIONS, actions)] {
         if generated(files, path) {
             files.insert(path.to_owned(), text);
@@ -169,9 +187,11 @@ fn bindings(files: &Files, settings: &Value) -> String {
 
 fn actions(settings: &Value) -> String {
     let functions = settings["functions"].as_object().filter(|f| !f.is_empty());
-    let posts = settings["actions"].as_array().filter(|a| !a.is_empty());
+    let posts = settings["actions"].as_array().into_iter().flatten()
+        .filter(|a| !super::declarations::local(a));
     let mut out = format!("{HEADER}\n");
-    if functions.is_none() && posts.is_none() {
+    let has_posts = posts.clone().next().is_some();
+    if functions.is_none() && !has_posts {
         out.push_str("// This app has no named actions yet.\nexport {};\n");
         return out;
     }
@@ -179,7 +199,7 @@ fn actions(settings: &Value) -> String {
     if functions.is_some() {
         imports.extend(["call", "type ActionOptions"]);
     }
-    if posts.is_some() {
+    if has_posts {
         imports.push("act");
     }
     out.push_str(&format!("import {{ {} }} from \"@/lib/untl\";\n", imports.join(", ")));
@@ -208,7 +228,7 @@ fn actions(settings: &Value) -> String {
             quote(name)
         ));
     }
-    for item in posts.into_iter().flatten() {
+    for item in posts {
         let Some(name) = item["name"].as_str() else { continue };
         let ident = camel(name, false);
         if !used.insert(ident.clone()) {

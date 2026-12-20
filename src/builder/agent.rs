@@ -1138,6 +1138,11 @@ pub fn assemble(html: &str, settings: Option<&str>) -> Result<(appfile::Parts, S
         Some(text) => serde_json::from_str(text).map_err(|e| format!("it is not a JSON object ({e})."))?,
     };
     let mut block = settings;
+    // Only connector actions belong in the runtime settings. Server functions
+    // already carry their own labels and access rules.
+    if let Some(posts) = block.get_mut("actions").and_then(Value::as_array_mut) {
+        posts.retain(|a| !super::declarations::local(a));
+    }
     block.insert("untl".into(), json!(1));
     if block.contains_key("embed") {
         return Err("embed is set by the owner. Remove it.".into());

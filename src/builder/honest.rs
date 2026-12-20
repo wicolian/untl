@@ -96,7 +96,7 @@ pub fn problems(files: &Files, steps: &Value, bound: &[String]) -> Vec<String> {
                 })
         });
         if !actions_ok {
-            out.push("src/untl.json declares no write action with a label. Add at least one labelled action in actions.".into());
+            out.push("src/untl.json declares no write action with a label. For a requested write, implement the server function with a label and writes. Never add an unrelated connector.".into());
         }
     }
     out.truncate(12);
