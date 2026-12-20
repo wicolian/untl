@@ -37,6 +37,7 @@ import { AppLedger, type DraftProject } from "./AppLedger";
 import { useRole } from "./role";
 import { PromptGallery } from "./PromptGallery";
 import { KeepRunningBanner } from "./keepRunning";
+import { jobChips, useWorkspaceJob, type JobKey } from "./jobs";
 
 export const starterPrompts: {
   label: string;
@@ -301,6 +302,8 @@ export type HomeProps = {
   onOpenTemplate: (key: string) => void;
   // Map objects the prompt can @-mention; picking one attaches it as data.
   mentions?: { id: string; name: string; detail: string }[];
+  // Map objects already attached to this draft, by name.
+  attached?: string[];
   onMention?: (id: string) => void;
   // Plan mode: a new app gets a plan to approve before it builds.
   planMode?: boolean;
@@ -320,6 +323,7 @@ export function Home({
   below,
   onOpenTemplate,
   mentions = [],
+  attached = [],
   onMention,
 
   planMode = true,
@@ -361,6 +365,42 @@ export function Home({
   const cards = homeTemplateKeys
     .map(templateByKey)
     .filter((t): t is TemplateMeta => !!t);
+  // Prompt chips follow the job the workspace chose and the data attached, so
+  // they read as real next steps instead of the same three generic demos.
+  const job = useWorkspaceJob();
+  const chips = useMemo(() => {
+    const names = [...new Set(attached.filter(Boolean))];
+    if (names.length) {
+      const list = names.length > 1 ? `${names[0]} and ${names[1]}` : names[0];
+      const shape: Record<Exclude<JobKey, "other"> | "other", { label: string; prompt: string }[]> = {
+        "ops-console": [
+          { label: `${names[0]} queue`, prompt: `Build a dense review queue for ${list}: a compact table with the key fields and filters, and a detail panel that opens the first item.` },
+          { label: `Search ${names[0]}`, prompt: `Build a searchable list of ${list} with a search box that matches on title or description, and a detail panel that opens the first result.` },
+          { label: `Summary for ${names[0]}`, prompt: `Build a dashboard for ${list}: key totals at the top, one chart and a table of the records, read from the attached data.` },
+        ],
+        "sales-poc": [
+          { label: `Usage dashboard for ${names[0]}`, prompt: `Build a dashboard for ${list} to show a prospect: key totals, one chart and a table of their records, read from the attached data.` },
+          { label: `Summary for ${names[0]}`, prompt: `Build a one-page summary of ${list} with the most important fields and a short highlights list, read from the attached data.` },
+          { label: `Search ${names[0]}`, prompt: `Build a searchable list of ${list} that matches on title or description, with a detail panel that opens the first result.` },
+        ],
+        "partner-portal": [
+          { label: `Partner list for ${names[0]}`, prompt: `Build a partner view of ${list}: a compact table of records with status and owner, read from the attached data.` },
+          { label: `Search ${names[0]}`, prompt: `Build a searchable list of ${list} that matches on title or description, with a detail panel that opens the first result.` },
+          { label: `Dashboard for ${names[0]}`, prompt: `Build a dashboard for ${list} with key totals, one chart and a table, read from the attached data.` },
+        ],
+        other: [
+          { label: `Dashboard for ${names[0]}`, prompt: `Build a dashboard for ${list}: key totals at the top, one chart and a table of the records, read from the attached data.` },
+          { label: `${names[0]} queue`, prompt: `Build a dense review queue for ${list}: a compact table with the key fields and filters, and a detail panel that opens the first item.` },
+          { label: `Search ${names[0]}`, prompt: `Build a searchable list of ${list} that matches on title or description, with a detail panel that opens the first result.` },
+        ],
+      };
+      return shape[job ?? "other"].map((c) => ({ ...c, icon: Sparkles as typeof Sparkles }));
+    }
+    if (job && job !== "other") {
+      return jobChips[job].slice(0, 3).map((c) => ({ ...c, icon: Sparkles as typeof Sparkles }));
+    }
+    return starterPrompts.map((c) => ({ label: c.label, prompt: c.prompt, icon: c.icon }));
+  }, [attached, job]);
   return (
     <section className="home">
       <div className="hero">
@@ -472,7 +512,7 @@ export function Home({
       </div>
       {below}
       <div className="start-options">
-        {starterPrompts.map(({ label, icon: Icon, prompt }) => (
+        {chips.map(({ label, icon: Icon, prompt }) => (
           <button key={label} disabled={!!busy} onClick={() => onPlanPrompt?.(prompt)}>
             <Icon size={15} />{label}
           </button>

@@ -1196,3 +1196,76 @@ async fn released_versions_are_thinned_before_the_project_cap_refuses_a_build() 
     assert!(released_thinned > 0, "released versions were never thinned");
     assert!(total <= crate::projects::MAX_PROJECT_BYTES, "project bytes {total}");
 }
+
+#[tokio::test]
+async fn a_plan_draft_keeps_its_plan_and_attached_sources_across_reopen() {
+    let f = Fixture::new();
+    let alice = signup(&f.app, "alice").await;
+    let bob = signup(&f.app, "bob").await;
+    let plan = json!({
+        "purpose": "Customer 360 for support",
+        "who": "Customer success team",
+        "starter": null,
+        "screens": [{"name": "Customers", "shows": "Accounts and their issues", "reads": []}],
+        "tables": [],
+        "actions": [],
+        "rowRule": "One row per customer.",
+        "end": {"kind": "stage", "value": "Renewed"}
+    });
+    let selection = json!([{"id": "ds1", "fields": ["name", "plan"]}]);
+    let created = ok(
+        &f.app,
+        &alice,
+        "/api/projects/draft",
+        json!({"plan": plan, "selection": selection}),
+    )
+    .await;
+    let id = created["project"]["id"].as_str().unwrap_or_else(|| panic!("{created}")).to_string();
+    assert_eq!(created["project"]["title"], "Customer 360 for support");
+    assert_eq!(created["project"]["plan"]["purpose"], "Customer 360 for support");
+
+    // Reopening returns the plan and the attached sources, with no version yet.
+    let shown = ok(&f.app, &alice, &format!("/api/projects/{id}"), Value::Null).await;
+    assert_eq!(shown["versions"].as_array().unwrap().len(), 0);
+    assert_eq!(shown["plan"]["purpose"], "Customer 360 for support");
+    assert_eq!(shown["selection"][0]["id"], "ds1");
+    assert_eq!(shown["selection"][0]["fields"][1], "plan");
+    let list = ok(&f.app, &alice, "/api/projects", Value::Null).await;
+    assert_eq!(list["projects"][0]["hasPlan"], true);
+
+    // Saving an edited plan and a changed attachment updates the same draft.
+    let mut next = plan.clone();
+    next["purpose"] = json!("Customer 360 for success");
+    let saved = ok(
+        &f.app,
+        &alice,
+        &format!("/api/projects/{id}/draft"),
+        json!({"plan": next, "selection": [{"id": "ds2", "fields": ["email"]}]}),
+    )
+    .await;
+    assert_eq!(saved["project"]["plan"]["purpose"], "Customer 360 for success");
+    let shown = ok(&f.app, &alice, &format!("/api/projects/{id}"), Value::Null).await;
+    assert_eq!(shown["selection"][0]["id"], "ds2");
+
+    // Another owner cannot read or change the draft, and bad shapes are refused.
+    let (code, _, _) = call(&f.app, &bob, &format!("/api/projects/{id}"), Value::Null).await;
+    assert_eq!(code, 404);
+    let (code, _, _) = call(
+        &f.app,
+        &bob,
+        &format!("/api/projects/{id}/draft"),
+        json!({"plan": next}),
+    )
+    .await;
+    assert_eq!(code, 404);
+    let (code, _, _) = call(
+        &f.app,
+        &alice,
+        &format!("/api/projects/{id}/draft"),
+        json!({"selection": "not a list"}),
+    )
+    .await;
+    assert_eq!(code, 400);
+    let (code, _, _) = call(&f.app, &alice, "/api/projects/draft", json!({"plan": 7})).await;
+    assert_eq!(code, 400);
+}

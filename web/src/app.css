@@ -73,3 +73,30 @@
     scrollbar-color: var(--line-strong) transparent;
   }
 }
+
+/* A quiet deploy notice: sits over the page, never replaces it. */
+.untl-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--border, #d8d5cf);
+  border-radius: 10px;
+  background: var(--card, #fffefa);
+  color: var(--foreground, #201f1c);
+  font-size: 13px;
+  box-shadow: 0 10px 28px -12px rgb(0 0 0 / 0.22);
+}
+.untl-toast .u-primary {
+  height: 28px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+.untl-toast .u-icon {
+  font-size: 12px;
+  padding-inline: 6px;
+}
