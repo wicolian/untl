@@ -928,7 +928,7 @@ async fn the_first_build_gives_vision_the_task_without_forwarding_free_text() {
     let (endpoint, _, looks) = sighted(
         vec![json!([
             ["write_project", {
-                "focus": {"show": "Connected nodes from PRIVATE-SCHEMA", "action": "Inspect PRIVATE-ROW"},
+                "focus": {"show": "The relationship graph of PRIVATE-SCHEMA with live row counts", "action": "Inspect PRIVATE-ROW"},
                 "settings": "{\"title\":\"Schema\",\"steps\":[]}", "app": CLEAN_APP
             }],
             ["finish", {"summary": "Done", "needs": []}]

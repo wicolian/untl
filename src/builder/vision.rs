@@ -263,7 +263,9 @@ fn review_goal(focus: &str) -> String {
     let has = |line: &str, choices: &[&str]| {
         line.split(|c: char| !c.is_alphanumeric()).any(|word| choices.contains(&word))
     };
-    let view = if has(show, &["nodes", "lineage", "relationships", "network", "edges"]) || show.contains("data map") {
+    let view = if has(show, &["nodes", "lineage", "relationships", "network", "edges"])
+        || show.contains("data map") || show.contains("relationship graph") || show.contains("org chart")
+    {
         "nodes with labelled links"
     } else if has(show, &["queue", "requests", "inbox"]) {
         "actionable rows"
