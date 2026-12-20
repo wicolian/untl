@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://untl.fyi"),
   title: { default: "Untl | Permanent business map, temporary apps", template: "%s | Untl" },
   description:
-    "Your business map is permanent. The apps on it are temporary. Build a working app on your real data in about a minute. Each person sees only their rows. When the job is done, the app ends and the result is written back to the map.",
+    "Permanent map. Temporary apps. Build an app on your real data in a minute. Each person sees only their rows. When the job ends, the app ends. The result stays on your map.",
   icons: { icon: "/mark.svg" },
   openGraph: { images: ["/shots/preview.png"], siteName: "Untl", type: "website" },
 };
