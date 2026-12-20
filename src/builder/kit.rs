@@ -22,14 +22,16 @@ const STOP: &[&str] = &[
 
 /// Words people use for a need, pointed at the words the catalog uses.
 const ALSO: &[(&str, &str)] = &[
-    ("graph", "chart"), ("plot", "chart"), ("kpi", "stat number"), ("metric", "stat number"), ("dashboard", "stat chart"),
+    ("hero", "featurehero"), ("landing", "featurehero"), ("portal", "portalhome"), ("hackathon", "portalhome"),
+    ("inventory", "dashboardpanel"), ("crm", "dashboardpanel"), ("signup", "formflow"),
+    ("graph", "chart"), ("plot", "chart"), ("kpi", "stat number"), ("metric", "stat number"), ("dashboard", "stat chart dashboardpanel"),
     ("date", "calendar day"), ("picker", "calendar pick"), ("modal", "dialog"), ("popup", "dialog popover"),
     ("nav", "sidebar navigation"), ("menu", "sidebar dropdown"), ("loading", "skeleton spinner"),
-    ("toast", "toaster"), ("notification", "toaster alert"), ("vote", "votes share"), ("poll", "votes share radio"),
+    ("toast", "toaster"), ("notification", "toaster alert"), ("vote", "votes share"), ("poll", "votes share radio formflow"),
     ("list", "item list"), ("row", "item table"), ("grid", "table"), ("search", "command input"), ("filter", "popover toggle"),
     ("status", "statusdot badge"), ("empty", "empty nothing"), ("error", "errorstate alert"), ("counter", "numberroll"),
     ("ticker", "numberroll"), ("animation", "motion"), ("animate", "motion"), ("detail", "listdetail sheet"),
-    ("review", "listdetail section"), ("inbox", "listdetail section"), ("form", "field"), ("booking", "calendar togglegroup"),
+    ("review", "listdetail section"), ("inbox", "listdetail section"), ("form", "field formflow"), ("booking", "calendar togglegroup"),
     ("seats", "dotmeter progress"), ("goal", "pace dotmeter"), ("chips", "togglegroup"), ("mobile", "drawer"),
 ];
 

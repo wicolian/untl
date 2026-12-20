@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import WorkerJournal from "./WorkerJournal";
 import StandinSignals from "./StandinSignals";
 import StandinCompare from "./StandinCompare";
@@ -415,19 +416,19 @@ function Editor({
             </label>
             <label>
               Compared with the usual tool
-              <select name="matched">
+              <Select name="matched">
                 <option value="">Not compared</option>
                 <option value="yes">Matched</option>
                 <option value="no">Different</option>
-              </select>
+              </Select>
             </label>
             <label>
               Corrected by a person
-              <select name="corrected">
+              <Select name="corrected">
                 <option value="">Not marked</option>
                 <option value="yes">Corrected</option>
                 <option value="no">No correction needed</option>
-              </select>
+              </Select>
             </label>
             <div className="si-fields">
               <label>

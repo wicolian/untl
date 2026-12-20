@@ -1,7 +1,8 @@
+import { Select } from "@/ui/Select";
 import { plural } from "./plural";
 import { clipUnits } from "./text";
 import { useId, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, DragEvent, FormEvent } from "react";
+import type { DragEvent, FormEvent } from "react";
 import Papa from "papaparse";
 import {
   AlertTriangle,
@@ -347,8 +348,8 @@ export default function ImportSource({
     }
   };
 
-  const setField = (f: Field) => (e: ChangeEvent<HTMLSelectElement>) => {
-    const i = Number(e.target.value);
+  const setField = (f: Field) => (value: string) => {
+    const i = Number(value);
     setMap((m) => {
       const next = { ...m, [f]: i };
       // One column feeds one field: clear it elsewhere.
@@ -537,11 +538,11 @@ export default function ImportSource({
                     </span>
                   </label>
                   <div className="imp-select-wrap">
-                    <select
+                    <Select
                       id={`${uid}-${f.key}`}
                       className="imp-select"
                       value={map[f.key]}
-                      onChange={setField(f.key)}
+                      onValueChange={setField(f.key)}
                       aria-describedby={`${uid}-${f.key}-hint`}
                       aria-invalid={f.key === "title" && map.title < 0}
                     >
@@ -557,7 +558,7 @@ export default function ImportSource({
                           {h}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
               ))}

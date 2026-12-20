@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
@@ -291,12 +292,12 @@ export function SheetDelivery({
             <>
               <label>
                 Result table
-                <select
+                <Select
                   value={index}
                   disabled={busy}
-                  onChange={(e) => {
+                  onValueChange={(nextValue) => {
                     reset();
-                    choose(+e.target.value);
+                    choose(+nextValue);
                     identify("");
                     pick([]);
                   }}
@@ -306,24 +307,24 @@ export function SheetDelivery({
                       {t.path.join(" → ") || "Results"} · {t.count} rows
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <label>
                 Unique row key
-                <select
+                <Select
                   value={key}
                   disabled={busy}
-                  onChange={(e) => {
+                  onValueChange={(nextValue) => {
                     reset();
-                    identify(e.target.value);
-                    pick(fields.filter((c) => c !== e.target.value));
+                    identify(nextValue);
+                    pick(fields.filter((c) => c !== nextValue));
                   }}
                 >
                   <option value="">Choose an identifier</option>
                   {table.columns.map((c) => (
                     <option key={c}>{c}</option>
                   ))}
-                </select>
+                </Select>
               </label>
               <fieldset>
                 <legend>Include in Google Sheets</legend>

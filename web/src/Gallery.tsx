@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
@@ -127,9 +128,9 @@ function AskPanel({
       {missing.map((name) => (
         <label key={name}>
           {name}
-          <select
+          <Select
             value={picks[name] ?? ""}
-            onChange={(e) => setPicks((prev) => ({ ...prev, [name]: e.target.value }))}
+            onValueChange={(nextValue) => setPicks((prev) => ({ ...prev, [name]: nextValue }))}
           >
             <option value="">Choose an object</option>
             {objects
@@ -139,7 +140,7 @@ function AskPanel({
                   {o}
                 </option>
               ))}
-          </select>
+          </Select>
         </label>
       ))}
       <div className="gal-row">
@@ -408,11 +409,11 @@ function SaveForm({ apps, projects, onSaved }: { apps: AppSummary[]; projects: P
       </p>
       <label>
         App or draft
-        <select
+        <Select
           value={source}
-          onChange={(e) => {
-            setSource(e.target.value);
-            const found = options.find((o) => o.value === e.target.value);
+          onValueChange={(nextValue) => {
+            setSource(nextValue);
+            const found = options.find((o) => o.value === nextValue);
             if (found && !title.trim()) setTitle(found.label.replace(" (app)", "").replace(" (draft)", ""));
           }}
         >
@@ -422,7 +423,7 @@ function SaveForm({ apps, projects, onSaved }: { apps: AppSummary[]; projects: P
               {o.label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <label>
         Title

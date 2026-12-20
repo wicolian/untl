@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useRef, useState } from "react";
 import {
   ArrowRight,
@@ -276,11 +277,11 @@ export function LayoutBinder({
           </label>
           <label>
             Dataset
-            <select
+            <Select
               value={id}
-              onChange={(e) => {
-                const next = datasets.find((d) => d.id === e.target.value);
-                choose(e.target.value);
+              onValueChange={(nextValue) => {
+                const next = datasets.find((d) => d.id === nextValue);
+                choose(nextValue);
                 fail("");
                 assign(
                   layout.roles.map((role) =>
@@ -298,7 +299,7 @@ export function LayoutBinder({
                       (d.rows.length === 1 ? " record" : " records")}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {source && (
             <div className="lt-fields">
@@ -321,13 +322,13 @@ export function LayoutBinder({
                       <Icon size={15} />
                       {description}
                     </span>
-                    <select
+                    <Select
                       value={fields[i] ?? ""}
                       disabled={review && role.startsWith("key")}
-                      onChange={(e) => {
+                      onValueChange={(nextValue) => {
                         fail("");
                         assign(
-                          fields.map((f, j) => (i === j ? e.target.value : f)),
+                          fields.map((f, j) => (i === j ? nextValue : f)),
                         );
                       }}
                     >
@@ -341,7 +342,7 @@ export function LayoutBinder({
                           {f}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 );
               })}

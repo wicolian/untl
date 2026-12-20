@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useId, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { AlertTriangle, Check, Hash, KeyRound, Lock } from "lucide-react";
@@ -459,12 +460,12 @@ function SpecField({
   disabled?: boolean;
 }) {
   const control = spec.options ? (
-    <select
+    <Select
       id={id}
       className="cx-input"
       value={value}
       disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
+      onValueChange={(nextValue) => onChange(nextValue)}
     >
       {spec.defaultValue === "" && <option value="">Pick one</option>}
       {spec.options.map((o) => (
@@ -472,7 +473,7 @@ function SpecField({
           {o.label}
         </option>
       ))}
-    </select>
+    </Select>
   ) : spec.multiline ? (
     <textarea
       id={id}

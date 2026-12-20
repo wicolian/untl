@@ -89,55 +89,6 @@
   color: var(--accent);
 }
 
-/* object page: rail and main */
-.bm-object {
-  display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
-  align-items: start;
-  gap: 24px;
-}
-.bm-rail {
-  position: sticky;
-  top: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
-.bm-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  color: var(--quiet);
-  font-size: 13px;
-}
-.bm-back:hover {
-  color: var(--ink);
-}
-.bm-rail-id {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.bm-rail-id div {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.bm-rail-id strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bm-rail-id small {
-  color: var(--quiet);
-  font-size: 12px;
-}
 .bm-tile {
   display: grid;
   place-items: center;
@@ -154,57 +105,6 @@
   background: var(--bm-src-tint);
   color: var(--bm-src);
 }
-.bm-rail nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.bm-rail nav button,
-.bm-rail-apps button,
-.bm-rail-app {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 4px 8px;
-  border-radius: 8px;
-  color: var(--body);
-  font-size: 13px;
-  text-align: left;
-}
-.bm-rail nav button small {
-  margin-left: auto;
-  color: var(--quiet);
-  font-size: 12px;
-}
-.bm-rail nav button:hover,
-.bm-rail-apps button:hover {
-  background: var(--well);
-  color: var(--ink);
-}
-.bm-rail nav button.active {
-  background: var(--tint);
-  color: var(--ink);
-  font-weight: 520;
-}
-.bm-rail-apps {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.bm-rail-apps > small {
-  padding: 0 8px 4px;
-  color: var(--quiet);
-  font-size: 12px;
-}
-.bm-rail-apps span span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .bm-main {
   display: flex;
   flex-direction: column;
@@ -540,9 +440,7 @@ button.bm-chipnode:hover {
   .bm-pair {
     grid-template-columns: minmax(0, 1fr);
   }
-  .bm-rail {
-    position: static;
-  }
+
   .bm-meta {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -579,7 +477,7 @@ button.bm-chipnode:hover {
 /* workspace canvas (React Flow) */
 .mg {
   position: relative;
-  height: max(320px, calc(100dvh - 220px));
+  height: max(420px, calc(100dvh - 184px));
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
@@ -1463,16 +1361,6 @@ button.bm-suggest-open:disabled {
   opacity: 0.6;
 }
 
-/* graph editor: canvas + side panel, drag to move, drag field to field */
-.mg-editor {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 12px;
-  align-items: start;
-}
-.mg-editor .mg {
-  height: max(320px, calc(100dvh - 220px));
-}
 /* Field dots on a source: faint at rest, clear on the row under the pointer
    or the card in focus, so a first-time owner sees where a link starts. */
 .mg.is-editing .mg-source li .mg-drag-dot {
@@ -1562,16 +1450,6 @@ button.bm-suggest-open:disabled {
   pointer-events: none;
   white-space: nowrap;
 }
-.mg-side {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  max-height: max(320px, calc(100dvh - 220px));
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--panel);
-}
 .mg-panel-sec {
   display: flex;
   flex-direction: column;
@@ -1610,21 +1488,6 @@ button.bm-suggest-open:disabled {
   border-bottom: 1px solid var(--line);
   background: var(--well);
   color: var(--ink);
-  font-size: 13px;
-}
-.mg-role-note {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
-}
-.mg-sel-name {
-  font-size: 14px;
-  font-weight: 570;
-  letter-spacing: -0.01em;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.mg-sel-kind {
-  color: var(--body);
   font-size: 13px;
 }
 .mg-btn {
@@ -1689,15 +1552,6 @@ button.bm-suggest-open:disabled {
 .mg-icon:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
-}
-.mg-rename {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.mg-row-btns {
-  display: flex;
-  gap: 6px;
 }
 .mg-field {
   display: flex;
@@ -1826,23 +1680,6 @@ button.bm-suggest-open:disabled {
   font-size: 13px;
   font-weight: 520;
 }
-@media (max-width: 1100px) {
-  .mg-editor {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .mg-side {
-    max-height: none;
-  }
-}
-
-/* ---------- wiring the map ---------- */
-.mg-editor .mg {
-  height: max(320px, calc(100dvh - 220px));
-}
-.mg-side {
-  max-height: max(320px, calc(100dvh - 220px));
-}
-
 /* one band per app: its title over its tables */
 .mg-lane {
   display: flex;
@@ -2094,23 +1931,6 @@ button.bm-suggest-open:disabled {
     stroke-opacity: 1;
   }
 }
-.mg .react-flow__node.mg-arrived .mg-node {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--tint);
-  animation: mg-arrive 0.6s ease-out 1;
-}
-@keyframes mg-arrive {
-  from {
-    transform: scale(0.96);
-    opacity: 0.4;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-
-/* side panel */
 .mg-empty-line {
   color: var(--ink);
   font-size: 13px;
@@ -2210,9 +2030,173 @@ button.bm-suggest-open:disabled {
 }
 @media (prefers-reduced-motion: reduce) {
   .mg-edge.made .react-flow__edge-path,
-  .mg .react-flow__node.mg-arrived .mg-node,
+
   .cx-dialog.mc-sheet[open] {
     animation: none;
   }
+}
+}
+
+@layer legacy {
+.bm-head { align-items: center; gap: 12px; }
+.bm-head h1 { font-size: 32px; letter-spacing: -.05em; }
+.bm-head .bm-view { flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bm-intro { color: var(--quiet); font-size: 13px; }
+.bm-intro .bm-chip { margin-right: 8px; }
+.bm-options { position: relative; font-size: 13px; color: var(--quiet); }
+.bm-options summary { padding: 8px; cursor: pointer; }
+.bm-options > div {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: min(372px, 85vw);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 16px;
+  border-radius: 16px;
+  box-shadow: var(--lift);
+  z-index: 30;
+}
+.bm-options .mg-legend { padding: 0 0 8px; border: none; }
+.mg { border-radius: 20px; isolation: isolate; }
+.mg .react-flow {
+  --xy-background-color: color-mix(in srgb, var(--well) 45%, var(--paper));
+  --xy-background-pattern-dots-color: var(--line-strong);
+}
+.mg-node {
+  border-radius: 16px;
+  box-shadow: 0 2px 3px color-mix(in srgb, var(--ink) 4%, transparent), 0 8px 20px color-mix(in srgb, var(--ink) 4%, transparent);
+  transition: border-color 120ms, box-shadow 160ms;
+}
+.mg-node .mg-text strong { font-size: 16px; letter-spacing: -.025em; }
+.mg-node .mg-glyph { width: 32px; height: 32px; border-radius: 10px; }
+.mg-node li code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg .react-flow__node.dim { opacity: .55; }
+.mg .react-flow__controls { border-radius: 12px; }
+.mg .react-flow__controls-button { width: 36px; height: 36px; }
+.mg .mg-tools { flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 24px); }
+.mg .mg-tools .mg-btn { box-shadow: var(--soft); border: 1px solid var(--line); }
+.mg.is-editing .mg-source li .mg-drag-dot { width: 12px; height: 12px; border-color: var(--accent); opacity: .4; }
+.mg.is-editing .mg-source:hover li .mg-drag-dot { opacity: 1; }
+.mg.is-editing .mg-source li .mg-drag-dot::after { content: ""; position: absolute; inset: -6px; }
+.mg-btn, .mg-icon, .bm-add { transition: transform 120ms ease-out, background 120ms; }
+.mg-btn:active, .mg-icon:active, .bm-add:active { transform: scale(.97); }
+.mg-btn { border-radius: 10px; min-height: 34px; }
+.mg-pop {
+  width: min(320px, 100% - 24px);
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  padding: 16px;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--lift);
+  font-size: 14px;
+  transform-origin: top left;
+  animation: map-open 180ms cubic-bezier(.2,0,0,1);
+}
+.mg-inspector { width: min(340px, 100% - 24px); }
+.mg-pop h3 { font-size: 22px; font-weight: 580; letter-spacing: -.04em; line-height: 1.2; margin: 0; }
+.mg-pop .mg-pop-close { top: 8px; right: 8px; }
+.mg-icon { width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0; }
+.mg-icon:disabled { opacity: .45; cursor: default; }
+.mg-eyebrow { font-size: 11px; font-weight: 560; text-transform: uppercase; letter-spacing: .08em; color: var(--quiet); padding-right: 24px; }
+.mg-inline, .mg-field-head, .mg-properties li, .bm-sheet-inner > header, .mg-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mg-inline { flex-wrap: wrap; }
+.mg-inline input {
+  min-width: 0;
+  flex: 1;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 6px 8px;
+  min-height: 36px;
+}
+.mg-field-head { justify-content: space-between; margin-top: 4px; }
+.mg-field-head small, .mg-properties small { color: var(--quiet); }
+.mg-properties { margin: -4px 0 0; padding: 0; overflow: auto; max-height: 184px; flex: none; }
+.mg-properties li { min-height: 36px; border-top: 1px solid var(--line); }
+.mg-properties code { margin-right: auto; }
+.mg-properties [aria-pressed="false"] { color: var(--quiet); }
+.mg-link-picker { right: 12px; bottom: 60px; padding: 4px; max-height: calc(100% - 72px); transform-origin: bottom right; }
+.mg-notice {
+  position: absolute;
+  z-index: 15;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border-radius: 12px;
+  box-shadow: var(--lift);
+  width: max-content;
+  max-width: calc(100% - 24px);
+}
+.bm-sheet {
+  width: min(820px, 100%);
+  height: 100dvh;
+  max-height: 100dvh;
+  max-width: 100%;
+  margin: 0 0 0 auto;
+  padding: 0;
+  background: var(--paper);
+  color: var(--ink);
+  border: 0;
+  border-left: 1px solid var(--line);
+  box-shadow: var(--lift);
+  overscroll-behavior: contain;
+}
+.bm-sheet[open] { animation: map-slide 230ms cubic-bezier(.2,0,0,1); }
+.bm-sheet::backdrop { background: rgb(0 0 0 / .24); }
+.bm-sheet-inner { padding: 24px; min-height: 100%; min-width: 0; }
+.bm-sheet-inner > header { justify-content: space-between; margin-bottom: 20px; overflow-wrap: anywhere; }
+.bm-sheet h2 { font-size: 24px; letter-spacing: -.04em; }
+.bm-tabs { position: sticky; top: 0; z-index: 2; background: var(--paper); }
+.bm-tabs nav { display: flex; overflow-x: auto; padding: 8px 0; }
+.bm-tabs button { padding: 8px 10px; border-radius: 8px; white-space: nowrap; font-size: 13px; }
+.bm-tabs button:hover, .bm-tabs button.active { background: var(--well); }
+.bm-tabs small { margin-left: 4px; color: var(--quiet); }
+.bm-sheet .bm-pair { grid-template-columns: minmax(0,1fr); }
+.bm-sheet .bm-main [id] { scroll-margin-top: 64px; }
+.bm-records { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
+.bm-grid { overflow: auto; max-height: calc(100dvh - 260px); border-radius: 12px; border: 1px solid var(--line); background: var(--panel); }
+.bm-grid table { width: 100%; text-align: left; font-size: 13px; border-collapse: collapse; }
+.bm-grid th, .bm-grid td { padding: 12px 16px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.bm-grid th { position: sticky; top: 0; background: var(--well); font-weight: 560; }
+.bm-grid tr:hover { background: var(--tint); }
+.bm-sheet[open][data-closing="true"] { animation: map-close 140ms ease-in forwards; }
+@keyframes map-close { to { opacity: 0; transform: translateX(24px); } }
+@keyframes map-open { from { opacity: 0; transform: scale(.97) translateY(4px); } }
+@keyframes map-slide { from { opacity: 0; transform: translateX(32px); } }
+@media(max-width: 1000px) {
+  .bm-head { align-items: flex-start; }
+  .bm-head .bm-view { margin-left: 0; }
+  .bm-options > div { left: 0; right: auto; }
+  .mg { height: max(420px, calc(100dvh - 240px)); }
+}
+@media(max-width: 720px) {
+  .stage.map-stage { width: calc(100% - 24px); }
+  .bm-head h1 { font-size: 26px; }
+  .bm-head .bm-view { gap: 4px; }
+  .bm-options summary { padding: 6px 2px; font-size: 12px; }
+  .bm-head .bm-view .bm-add { padding: 4px 8px; font-size: 12px; }
+  .mg .mg-tools { gap: 4px; margin: 8px; }
+  .mg .mg-tools .mg-btn { font-size: 12px; padding: 4px 8px; }
+  .mg-pop .mg-icon, .bm-sheet .mg-icon { width: 36px; height: 36px; }
+  .mg-hint { max-width: 68%; bottom: 80px; }
+  .mg .react-flow__controls { bottom: 44px; }
+  .mg .mg-tools { max-width: 100%; }
+  .mg-properties { max-height: 160px; }
+  .bm-sheet-inner { padding: 16px; }
+  .mg-inspector { left: 12px !important; width: calc(100% - 24px); }
+}
+@media(prefers-reduced-motion: reduce) {
+  .mg-pop, .bm-sheet[open] { animation: none; }
+  .mg *, .bm-add { transition: none !important; }
 }
 }

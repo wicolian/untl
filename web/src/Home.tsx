@@ -14,6 +14,8 @@ import {
   FileCode2,
   Hourglass,
   Layers3,
+  LayoutGrid,
+  List,
   Mail,
   MessageSquareText,
   PackageCheck,
@@ -25,12 +27,13 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { AppGrid } from "./AppGrid";
 import CustomList from "./CustomList";
 import { aiApps } from "./skills/aiApps";
 import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
 import type { Run } from "./types";
-import { AppLedger, EmptyLedger, type DraftProject } from "./AppLedger";
+import { AppLedger, type DraftProject } from "./AppLedger";
 import { useRole } from "./role";
 import { PromptGallery } from "./PromptGallery";
 import { KeepRunningBanner } from "./keepRunning";
@@ -286,12 +289,6 @@ function TemplateCard({
   );
 }
 
-const shortDate = (ms: number) =>
-  new Date(ms).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-
 export type HomeProps = {
   prompt: string;
   write: (v: string | ((current: string) => string)) => void;
@@ -301,24 +298,10 @@ export type HomeProps = {
   onPromptChange: () => void;
   tools: ReactNode;
   below: ReactNode;
-  drafts: AgentDraftSummary[];
-  onOpenDraft: (id: string) => void;
-  onRefresh: () => Promise<void>;
-  recent: { id: string; title: string; live: boolean; at: number }[];
-  onOpen: (id: string) => void;
-  onAllApps: () => void;
-  onAllTemplates: () => void;
   onOpenTemplate: (key: string) => void;
-  onExample: (prompt: string) => void;
-  // The ledger: every app with its Until line. Without it Home shows the
-  // short recent list.
-  apps?: AppSummary[];
   // Map objects the prompt can @-mention; picking one attaches it as data.
   mentions?: { id: string; name: string; detail: string }[];
   onMention?: (id: string) => void;
-  // Studio drafts (projects never published), listed with the apps.
-  projects?: DraftProject[];
-  onOpenProject?: (projectId: string) => void;
   // Plan mode: a new app gets a plan to approve before it builds.
   planMode?: boolean;
   onMode?: (mode: "plan" | "build") => void;
@@ -335,26 +318,16 @@ export function Home({
   onPromptChange,
   tools,
   below,
-  drafts,
-  onOpenDraft,
-  onRefresh,
-  recent,
-  onOpen,
-  onAllApps,
   onOpenTemplate,
-  apps,
   mentions = [],
   onMention,
-  projects = [],
-  onOpenProject,
+
   planMode = true,
   onMode,
   onPlanPrompt,
 }: HomeProps) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const [tab, setTab] = useState<"apps" | "prompts" | "templates">(() =>
-    apps && (apps.length || projects.length) ? "apps" : "prompts",
-  );
+  const [tab, setTab] = useState<"prompts" | "templates" | null>(null);
   const [mention, setMention] = useState<{ query: string; at: number } | null>(null);
   const [active, setActive] = useState(0);
   const matches = mention
@@ -498,75 +471,22 @@ export function Home({
         </div>
       </div>
       {below}
-      {apps && (
-        <KeepRunningBanner
-          apps={apps}
-          onChanged={() => void onRefresh()}
-          onOpen={(id) => onOpen("app/" + id)}
-        />
-      )}
-      <div className="home-tabs" role="tablist" aria-label="Start">
-        {(
-          [
-            ["apps", "Your apps"],
-            ["prompts", "Prompts"],
-            ["templates", "Templates"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className="home-tab"
-            onClick={() => setTab(id)}
-          >
-            {label}
+      <div className="start-options">
+        {starterPrompts.map(({ label, icon: Icon, prompt }) => (
+          <button key={label} disabled={!!busy} onClick={() => onPlanPrompt?.(prompt)}>
+            <Icon size={15} />{label}
           </button>
         ))}
       </div>
-      <div className="home-tab-body" role="tabpanel">
-        {tab === "apps" &&
-          (apps && (apps.length || (onOpenProject && projects.length)) ? (
-            <>
-              <AgentDrafts
-                drafts={drafts}
-                onOpen={onOpenDraft}
-                onRefresh={onRefresh}
-              />
-              <AppLedger
-                apps={apps}
-                drafts={onOpenProject ? projects : []}
-                onOpen={onOpen}
-                onOpenDraft={onOpenProject}
-                onAll={onAllApps}
-                limit={6}
-                onChanged={() => void onRefresh()}
-              />
-            </>
-          ) : !apps && recent.length > 0 ? (
-            <div className="run-list">
-              {recent.slice(0, 6).map((r) => (
-                <button key={r.id} onClick={() => onOpen(r.id)}>
-                  <span className="u-tile">
-                    {r.live ? <Hourglass /> : <CircleCheck />}
-                  </span>
-                  <span className="run-name">
-                    {r.title}
-                    <small>
-                      {r.live ? "Live" : "Closed"} · {shortDate(r.at)}
-                    </small>
-                  </span>
-                  <span className={"tag " + (r.live ? "live" : "closed")}>
-                    {r.live ? "Live" : "Closed"}
-                  </span>
-                  <ArrowRight size={15} />
-                </button>
-              ))}
-            </div>
-          ) : (
-            <EmptyLedger first={recent.length === 0} />
-          ))}
+      <div className="home-tabs">
+        {(["prompts", "templates"] as const).map((id) => (
+          <button key={id} className="home-tab" aria-expanded={tab === id}
+            onClick={() => setTab(tab === id ? null : id)}>
+            {id === "prompts" ? "More prompts" : "Templates"}
+          </button>
+        ))}
+      </div>
+      <div className="home-tab-body">
         {tab === "prompts" && onPlanPrompt && (
           <PromptGallery onPick={onPlanPrompt} disabled={!!busy} />
         )}
@@ -906,6 +826,7 @@ export function TemplatesPage({
 }
 
 export function AppsPage({
+  home, edits, refresh, onTemplate, agentDrafts,
   runs,
   apps,
   projects = [],
@@ -915,6 +836,11 @@ export function AppsPage({
   onStartPrompt,
   tools,
 }: {
+  home: boolean;
+  edits: ReadonlyMap<string, number>;
+  refresh: () => Promise<void>;
+  onTemplate: (key: string) => void;
+  agentDrafts: AgentDraftSummary[];
   runs: Run[];
   apps: AppSummary[];
   projects?: DraftProject[];
@@ -928,7 +854,54 @@ export function AppsPage({
   const [prompt, setPrompt] = useState("");
   const viewer = useRole() === "viewer";
   const drafts = onOpenDraft ? projects : [];
+  const [grid, setGrid] = useState(() => {
+    try {
+      return localStorage.getItem("untl-app-view") !== "list";
+    } catch {
+      return true;
+    }
+  });
+  const matches = (title: string) => title.toLowerCase().includes(query.trim().toLowerCase());
+  const filteredApps = apps.filter((a) => matches(a.title));
+  const filteredDrafts = drafts.filter((d) => matches(d.title));
+  const filteredRuns = runs.filter((r) => matches(r.manifest.title));
   const total = runs.length + apps.length + drafts.length;
+  if (home) {
+    return (
+      <section className="library apps-page">
+        <h1>Home</h1>
+        {!viewer && <KeepRunningBanner apps={apps} onChanged={refresh} onOpen={(id) => onOpen("app/" + id)} />}
+        {total > 0 ? (
+          <>
+            <div className="shelf-heading">
+              <h2>Recent apps</h2>
+              <button className="u-link" onClick={() => onOpen("apps")}>All apps <ArrowRight size={15} /></button>
+            </div>
+            <AppGrid {...{ apps, runs, drafts, edits, onOpen, onOpenDraft }} limit={3} />
+          </>
+        ) : (
+          <div className="apps-empty">
+            <p>{viewer ? "Apps shared with you will appear here." : "Start with a description or pick a template below."}</p>
+            {!viewer && <button className="u-primary" onClick={onNew}>Create your first app</button>}
+          </div>
+        )}
+        {!viewer && (
+          <>
+            <AgentDrafts drafts={agentDrafts} onOpen={(id) => onTemplate("draft-" + id)} onRefresh={refresh} />
+            <div className="shelf-heading">
+              <h2>Start from a template</h2>
+              <button className="u-link" onClick={() => onOpen("templates")}>All templates <ArrowRight size={15} /></button>
+            </div>
+            <div className="tpl-grid">
+              {homeTemplateKeys.slice(0, 3).map(templateByKey).map((item) =>
+                item && <TemplateCard key={item.key} item={item} onOpen={onTemplate} />
+              )}
+            </div>
+          </>
+        )}
+      </section>
+    );
+  }
   if (!total && viewer)
     return (
       <section className="library apps-page">
@@ -997,32 +970,45 @@ export function AppsPage({
           </button>
         )}
       </div>
-      {total > 6 && (
+      <div className="app-toolbar">
         <label className="tpl-search apps-search">
           <Search size={15} />
-          <input
-            type="search"
-            aria-label="Search apps"
-            placeholder="Search apps"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <input type="search" aria-label="Search apps" placeholder="Search apps"
+            value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
-      )}
-      {(apps.length > 0 || drafts.length > 0) && (
-        <AppLedger
-          apps={apps.filter((a) =>
-            a.title.toLowerCase().includes(query.trim().toLowerCase()),
+        <div role="group" aria-label="App layout" className="view-switch">
+          {(["grid", "list"] as const).map((view) => (
+            <button key={view} aria-label={view === "grid" ? "Grid view" : "List view"}
+              aria-pressed={grid === (view === "grid")}
+              onClick={() => {
+                setGrid(view === "grid");
+                try {
+                  localStorage.setItem("untl-app-view", view);
+                } catch {
+                  // Private browsing can still switch layouts for this visit.
+                }
+              }}>
+              {view === "grid" ? <LayoutGrid size={16} /> : <List size={16} />}
+            </button>
+          ))}
+        </div>
+      </div>
+      {!(filteredApps.length || filteredDrafts.length || filteredRuns.length) ? (
+        <div className="zero">
+          <p>No apps match this search.</p>
+          <button className="u-link" onClick={() => setQuery("")}>Clear search</button>
+        </div>
+      ) : grid ? (
+        <AppGrid apps={filteredApps} drafts={filteredDrafts} runs={filteredRuns}
+          {...{ edits, onOpen, onOpenDraft }} />
+      ) : (
+        <>
+          {(filteredApps.length > 0 || filteredDrafts.length > 0) && (
+            <AppLedger apps={filteredApps} drafts={filteredDrafts}
+              onOpen={onOpen} onOpenDraft={onOpenDraft} onChanged={refresh} />
           )}
-          drafts={drafts.filter((d) =>
-            d.title.toLowerCase().includes(query.trim().toLowerCase()),
-          )}
-          onOpen={onOpen}
-          onOpenDraft={onOpenDraft}
-        />
-      )}
-      {runs.length > 0 && (
-        <CustomList runs={runs} apps={[]} query={query} open={onOpen} />
+          <CustomList runs={filteredRuns} apps={[]} open={onOpen} />
+        </>
       )}
       {tools && (
         <details className="apps-more">

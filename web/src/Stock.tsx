@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { api } from "./api";
 import { clipUnits } from "./text";
 import { useState, type KeyboardEvent } from "react";
@@ -166,10 +167,10 @@ export function StockSetup({
       </p>
       <label>
         Inventory dataset
-        <select
+        <Select
           value={source.id}
-          onChange={(e) => {
-            pick(e.target.value);
+          onValueChange={(nextValue) => {
+            pick(nextValue);
             assign({});
             fail("");
           }}
@@ -179,7 +180,7 @@ export function StockSetup({
               {d.name} · {d.rows.length} {d.rows.length === 1 ? "row" : "rows"}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       <div className="stock-map">
         {(["key", "site", "item", "expected"] as const).map((role) => (
@@ -192,11 +193,11 @@ export function StockSetup({
                 expected: "Expected quantity",
               }[role]
             }
-            <select
+            <Select
               value={map[role]}
               disabled={role === "key"}
-              onChange={(e) => {
-                assign({ ...values, [role]: e.target.value });
+              onValueChange={(nextValue) => {
+                assign({ ...values, [role]: nextValue });
                 fail("");
               }}
             >
@@ -210,7 +211,7 @@ export function StockSetup({
                   {f}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         ))}
       </div>

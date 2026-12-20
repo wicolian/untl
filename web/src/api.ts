@@ -4,7 +4,13 @@ export class ApiError extends Error {
     public status: number,
     public code = "",
   ) {
-    super(message);
+    super(
+      /UNTL_CONNECTORS_KEY|operator has not set the encryption key/i.test(message)
+        ? "Connections are unavailable right now. Import a file or try again later."
+        : /AI (generation|building) is (disabled|turned off) on this server/i.test(message)
+          ? "AI building is unavailable right now. Start with a template or try again later."
+          : message,
+    );
   }
 }
 // The short session an embed token exchanges for (docs/embed-auth.md). It is

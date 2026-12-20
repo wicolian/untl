@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import {
@@ -77,13 +78,13 @@ type Source = "html" | "zip" | "github" | "manifest";
 const SOURCES: { id: Source; label: string; icon: typeof Upload; hint: string }[] = [
   {
     id: "html",
-    label: "HTML or Claude artifact",
+    label: "HTML page",
     icon: FileCode2,
     hint: "One HTML file, pasted or uploaded.",
   },
   {
     id: "zip",
-    label: "Lovable or v0 zip",
+    label: "Project zip",
     icon: FolderArchive,
     hint: "A static build, or source with a built dist folder.",
   },
@@ -406,8 +407,8 @@ export default function ImportPage({
           </button>
           <h1>Review before import</h1>
           <p>
-            Confirm the name, what this app may read, who may sign in, its row
-            rule and when it ends. Nothing runs until you import it.
+            Check what the app can read and who can see each row.
+            Nothing runs until you import it.
           </p>
         </div>
         {error && (
@@ -448,16 +449,16 @@ export default function ImportPage({
                       <div className="import-binding-head">
                         <strong>{b.object}</strong>
                         <div className="import-binding-tools">
-                          <select
+                          <Select
                             aria-label={`Access for ${b.object}`}
                             value={b.access}
-                            onChange={(e) =>
+                            onValueChange={(nextValue) =>
                               setBindings((list) =>
                                 list.map((item) =>
                                   item.object === b.object
                                     ? {
                                         ...item,
-                                        access: e.target.value as "read" | "write",
+                                        access: nextValue as "read" | "write",
                                       }
                                     : item,
                                 ),
@@ -466,7 +467,7 @@ export default function ImportPage({
                           >
                             <option value="read">Read</option>
                             <option value="write">Read and write</option>
-                          </select>
+                          </Select>
                           <button
                             className="u-icon"
                             aria-label={`Remove ${b.object}`}
@@ -502,10 +503,10 @@ export default function ImportPage({
             )}
             {unboundObjects.length > 0 && (
               <div className="import-add">
-                <select
+                <Select
                   aria-label="Map object to add"
                   value={addObject}
-                  onChange={(e) => setAddObject(e.target.value)}
+                  onValueChange={(nextValue) => setAddObject(nextValue)}
                 >
                   <option value="">Add a map object…</option>
                   {unboundObjects.map((o) => (
@@ -513,7 +514,7 @@ export default function ImportPage({
                       {o.name}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <button
                   className="import-quiet"
                   disabled={!addObject}
@@ -548,16 +549,16 @@ export default function ImportPage({
           <div className="import-grid">
             <label className="import-field">
               <span>Who may sign in</span>
-              <select
+              <Select
                 value={signInMode}
-                onChange={(e) =>
-                  setSignInMode(e.target.value as SignIn["mode"])
+                onValueChange={(nextValue) =>
+                  setSignInMode(nextValue as SignIn["mode"])
                 }
               >
                 <option value="open">Anyone with the email code</option>
                 <option value="domain">One email domain</option>
                 <option value="emails">Listed emails</option>
-              </select>
+              </Select>
             </label>
             {signInMode === "domain" && (
               <label className="import-field">
@@ -582,21 +583,21 @@ export default function ImportPage({
             )}
             <label className="import-field">
               <span>Rows</span>
-              <select
+              <Select
                 value={rowMode}
-                onChange={(e) => setRowMode(e.target.value as RowRule["mode"])}
+                onValueChange={(nextValue) => setRowMode(nextValue as RowRule["mode"])}
               >
                 <option value="all">Every signed-in person sees all rows</option>
                 <option value="assigned">Rows assigned per person</option>
                 <option value="match">Match a field to the signed-in email</option>
-              </select>
+              </Select>
             </label>
             {rowMode === "match" && (
               <label className="import-field">
                 <span>Row field</span>
-                <select
+                <Select
                   value={rowField}
-                  onChange={(e) => setRowField(e.target.value)}
+                  onValueChange={(nextValue) => setRowField(nextValue)}
                 >
                   <option value="">Choose a field…</option>
                   {allBoundFields.map((f) => (
@@ -604,7 +605,7 @@ export default function ImportPage({
                       {f}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
             <label className="import-field">
@@ -661,9 +662,8 @@ export default function ImportPage({
       <div className="import-head">
         <h1>Import an app</h1>
         <p>
-          Bring an app built in Claude, Lovable, v0 or Codex. Untl binds it to
-          your map objects, keeps its actions scoped and gives it sign-in, rows
-          and an end time.
+          Bring an existing app into your workspace. Review what it can read,
+          who can sign in and when it closes before you import.
         </p>
       </div>
       {error && (

@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { ConnectSignInNote } from "./GuestConnect";
 import {
   StockSetup,
@@ -383,10 +384,10 @@ export function Providers({
       </p>
       <label>
         Provider
-        <select
+        <Select
           value={config.provider}
-          onChange={(event) => {
-            const provider = event.target.value as ProviderConfig["provider"];
+          onValueChange={(nextValue) => {
+            const provider = nextValue as ProviderConfig["provider"];
             update({ provider, model: "", key: "" });
           }}
         >
@@ -397,7 +398,7 @@ export function Providers({
               </option>
             ),
           )}
-        </select>
+        </Select>
       </label>
       {details ? (
         <div key={config.provider}>
@@ -502,12 +503,6 @@ type Props = {
   again?: AppRun;
   launch: (app: AppRun) => void;
   owner?: string;
-  recent: { id: string; title: string; live: boolean; at: number }[];
-  openApp: (id: string) => void;
-  // Studio drafts (projects never published), shown in the Home ledger.
-  projects?: { id: string; title: string; updated: number }[];
-  onOpenProject?: (projectId: string) => void;
-  onAllApps: () => void;
   onAllTemplates: () => void;
   startTemplate?: string;
   startModal?: "layout" | "source";
@@ -593,11 +588,6 @@ export function Studio({
   again,
   launch,
   owner,
-  recent,
-  openApp,
-  projects,
-  onOpenProject,
-  onAllApps,
   onAllTemplates,
   startTemplate,
   startModal,
@@ -3133,7 +3123,7 @@ export function Studio({
                         ) : (
                           <p className="studio-note">
                             {site
-                              ? "After publishing, verify a DNS record and have the operator set up HTTPS. Assigned people sign in to Untl."
+                              ? "After publishing, verify a DNS record and ask your administrator to set up HTTPS. Assigned people sign in to Untl."
                               : "Allow this site to show the app after the person signs in and approves. Leave blank for link sharing only."}
                           </p>
                         )}
@@ -3664,9 +3654,6 @@ export function Studio({
       )}
       {!editorOpen ? (
         <Home
-          apps={context.apps}
-          projects={projects}
-          onOpenProject={onOpenProject}
           mentions={context.datasets.map((d) => ({
             id: d.id,
             name: d.name,
@@ -3763,7 +3750,7 @@ export function Studio({
                   <p>
                     Shares this request and selected view and field names with
                     all three providers. No rows or source code are added. Uses
-                    the private operator’s model budget.
+                    your workspace’s AI budget.
                   </p>
                   {advice ? (
                     <>
@@ -3840,22 +3827,7 @@ export function Studio({
               ) : null}
             </>
           }
-          drafts={context.agentDrafts ?? []}
-          onOpenDraft={(id) => void openAgentDraft({ id })}
-          onRefresh={refresh}
-          recent={recent}
-          onOpen={openApp}
-          onAllApps={onAllApps}
-          onAllTemplates={onAllTemplates}
           onOpenTemplate={(key) => void openTemplateKey(key)}
-            onExample={(text) => {
-              write(text);
-              advise(null);
-              setGuideLimit("");
-              setCancelled("");
-              if (context.enabled)
-                applyConfig({ provider: "nexus", model: "", key: "" });
-            }}
         />
       ) : (
         draftEditor
@@ -4403,13 +4375,6 @@ export function CustomApp({
           ) : (
             <img src="/mark.svg" width="28" height="28" alt="Untl" />
           )}
-          <span className="until until-wide is-ended" aria-hidden="true">
-            <span className="until-track">
-              <span className="until-start" />
-              <span className="until-done" style={{ width: "100%" }} />
-              <span className="until-end" />
-            </span>
-          </span>
           <h1>{participant ? "Your access has ended" : "This app has ended"}</h1>
           <p>
             {participant

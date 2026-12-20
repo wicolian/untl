@@ -1,17 +1,9 @@
-# Visual craft for business apps
+# Choose the composition with find_components
 
-Type: one display size (text-2xl, never larger in an app screen), section titles text-sm font-semibold, body text-sm, meta text-xs text-muted-foreground. Numbers use tabular-nums and align right in tables.
+- PortalHome: a full event page. Pass the actual tracks with live counts, open registration for the chosen track, put team and judging tabs below. Use FeatureHero for other landing pages with a real result or next step beside the title.
+- FormFlow: a poll, booking or sign-up. Pass named fields, an async save and live results. Make the whole option row a target.
+- DashboardPanel: compact totals above a wide table or chart. Include period and units. Keep edits by the affected row.
 
-Spacing on a 4px grid: gap-2 inside a row, gap-3 between cards, gap-6 between sections, p-4 in a card (p-3 on phones).
+Use the kit display face once. Portals can use a large rounded feature surface with kit-feature and a short kit-label. Tools use text-xl sections, text-sm rows and right-aligned tabular-nums. Use text-base for choices. Use theme colours. Space groups by 32px, cards by 16px, rows by 8px. On phones stack groups with 16px gutters and wrap names.
 
-Colour: one accent, for the primary action and active state only. Neutral surfaces do the rest: bg-background page, bg-card panels, bg-muted quiet fills, border edges. 1px borders separate; shadows only on overlays (Dialog, Sheet, Popover), never on cards. No hard-coded colours, so light and dark both work.
-
-Every control has default, hover, focus-visible and disabled states. Every data view has loading (skeleton matching the layout), empty (says why, offers the one action), error (plain sentence next to the action, Try again) and ready.
-
-Tables: header text-xs text-muted-foreground, text left, numbers right, rows 40 to 44px, hover highlight, clickable rows with a focus ring. On phones wrap in overflow-x-auto; never scroll the page sideways.
-
-Forms: one column, label above input, helper text only when it adds a rule, error under the field in text-destructive with aria-invalid. Mark optional fields, not required ones. Disable submit only while saving: show the message instead.
-
-Phones at 390px: single column, 16px side padding, primary action at least 40px high, text never clipped, dialogs become sheets.
-
-Dark mode: use theme tokens; check borders stay visible and muted text keeps contrast. Never patch a hard-coded colour with dark: variants.
+Match skeletons to rows. Keep input after a failed save. Show how to retry and update the affected row on success.

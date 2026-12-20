@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { CustomDomain } from "./CustomDomain";
 import { EmbedSnippet } from "./Embed";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
@@ -532,10 +533,10 @@ export function AccessEditor({
           {choices.length > 0 && (
             <label>
               Primary dataset
-              <select
+              <Select
                 value={sourceId}
-                onChange={(event) => {
-                  choose(event.target.value);
+                onValueChange={(nextValue) => {
+                  choose(nextValue);
                   setPeople(
                     people.map((person) => ({
                       ...person,
@@ -552,7 +553,7 @@ export function AccessEditor({
                     {dataset.name} ({dataset.key})
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           {!root ? (

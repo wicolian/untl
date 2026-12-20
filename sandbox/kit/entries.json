@@ -1,4 +1,82 @@
 {
+  "FeatureHero": {
+    "file": "src/kit/screens.tsx",
+    "exports": [
+      "FeatureHero"
+    ],
+    "use": "Landing page hero with a display title and live feature panel. Place inside PageBody above sections.",
+    "props": "title, description, eyebrow?, actions?, children?",
+    "example": [
+      "<FeatureHero eyebrow=\"Applications\" title=\"Join the cohort\" description={deadline} actions={<Button onClick={apply}>Apply</Button>}>",
+      "  <Section title=\"Places left\" count={remaining}>{schedule}</Section>",
+      "</FeatureHero>"
+    ],
+    "tags": [
+      "layout",
+      "navigation"
+    ],
+    "source": "untl"
+  },
+  "PortalHome": {
+    "file": "src/kit/screens.tsx",
+    "exports": [
+      "PortalHome"
+    ],
+    "use": "Complete hackathon portal home with hero and responsive registration cards for event tracks.",
+    "props": "title, description, eyebrow?, tracks: {name, description, count}[], onRegister(trackName), children? below cards",
+    "example": [
+      "<PortalHome title=\"Field Day\" eyebrow=\"Hackathon\" description=\"Choose a track to enter your team.\"",
+      "  tracks={tracks.map(t => ({...t, count: teams.filter(team => team.track === t.name).length}))}",
+      "  onRegister={openRegistration}>",
+      "  {teamAndJudgingTabs}",
+      "</PortalHome>"
+    ],
+    "tags": [
+      "layout",
+      "navigation",
+      "form"
+    ],
+    "source": "untl"
+  },
+  "DashboardPanel": {
+    "file": "src/kit/screens.tsx",
+    "exports": [
+      "DashboardPanel"
+    ],
+    "use": "Full dashboard for reports, CRM or inventory with period, metrics and scrollable workspace.",
+    "props": "title, description, actions?, metrics: {label, value}[], children",
+    "example": [
+      "<DashboardPanel title=\"Stock\" description=\"Current inventory\" actions={<Button onClick={open}>Add item</Button>}",
+      "  metrics={[{label:\"Items\",value:rows.length},{label:\"Low stock\",value:low.length}]}>",
+      "  {inventoryTable}",
+      "</DashboardPanel>"
+    ],
+    "tags": [
+      "layout",
+      "data"
+    ],
+    "source": "untl"
+  },
+  "FormFlow": {
+    "file": "src/kit/screens.tsx",
+    "exports": [
+      "FormFlow"
+    ],
+    "use": "Full poll, booking or signup form screen beside live results, with pending and retry states.",
+    "props": "title, description, submit: string, onSave(FormData): Promise<void>, result: ReactNode, children: named fields",
+    "example": [
+      "<FormFlow title=\"Friday lunch\" description=\"Choose one place.\" submit=\"Vote\" result={results}",
+      "  onSave={async data => { await records.add({choice:String(data.get(\"choice\"))}); }}>",
+      "  <RadioGroup name=\"choice\" required>{choices}</RadioGroup>",
+      "</FormFlow>"
+    ],
+    "tags": [
+      "form",
+      "layout",
+      "feedback"
+    ],
+    "source": "untl"
+  },
   "AppHeader": {
     "file": "src/kit/layout.tsx",
     "exports": [

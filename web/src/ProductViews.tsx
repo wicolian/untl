@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useRef, useState } from "react";
 import { clipUnits } from "./text";
 import type { FormEvent, ReactNode } from "react";
@@ -835,14 +836,14 @@ function CreateView({
           </div>
           <label className="cx-field">
             <span className="cx-label">Unique key (optional)</span>
-            <select name="key" className="cx-input">
+            <Select name="key" className="cx-input">
               <option value="">No key</option>
               {fields.map((f) => (
                 <option key={f} value={f}>
                   {f}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
         <label className="cx-field">
