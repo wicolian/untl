@@ -17,6 +17,7 @@ const github = require("./github.js");
 const domains = require("./domains.js");
 const guestPull = require("./guestpull.js")({ readConnectorsKey: (...a) => readConnectorsKey(...a) });
 const members = require("./members.js");
+const sandbox = require("./sandbox.js");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
 const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
@@ -172,6 +173,7 @@ function usesHostNexus(method, route, body) {
   if (route === "/api/search/ask") return true;
   if (route === "/api/agent/apps") return true;
   if (route === "/api/builds") return true;
+  if (route === "/api/agui/run") return true;
   if (route === "/api/generate")
     return body.provider === "nexus" && !String(body.key || "").trim();
   return false;
@@ -716,6 +718,10 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     else delete env.UNTL_GITHUB_APP;
     if (nexus.connectors) env.UNTL_CONNECTORS_KEY = nexus.connectors;
     else delete env.UNTL_CONNECTORS_KEY;
+    if (nexus.plan) env.UNTL_PLAN = nexus.plan;
+    else delete env.UNTL_PLAN;
+    if (nexus.sandbox) env.UNTL_SANDBOX = "1";
+    else delete env.UNTL_SANDBOX;
     delete env.UNTL_GITHUB_TOKEN;
     const child = execFile(
       path.join(__dirname, "untl"),
@@ -739,6 +745,45 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     child.stdin.end(JSON.stringify(request));
   });
 }
+// Move the drafts an anonymous sandbox visitor built into the account they
+// just created in the same browser. The sandbox and the new account live in
+// separate workspace databases, so the Rust binary copies the rows.
+async function adoptWorkspace(dir, fromScope) {
+  const { bytes } = await load(fromScope);
+  if (!bytes) return;
+  const sandboxDb = path.join(dir, "sandbox.db");
+  await writeFile(sandboxDb, bytes, { mode: 0o600 });
+  await new Promise((resolve, reject) => {
+    const child = execFile(
+      path.join(__dirname, "untl"),
+      ["--adopt"],
+      {
+        cwd: dir,
+        env: {
+          ...process.env,
+          UNTL_DB: path.join(dir, "account.db"),
+          UNTL_SANDBOX_DB: sandboxDb,
+          UNTL_LICENSE_FILE: path.join(dir, "operator.license"),
+        },
+        maxBuffer: 5 * 1024 * 1024,
+        timeout: 20000,
+      },
+      (e, out) => {
+        if (e) return reject(Error("Could not move the draft to the new account"));
+        try {
+          const reply = JSON.parse(out);
+          if (!reply || reply.ok !== true) throw Error("bad reply");
+          resolve();
+        } catch {
+          reject(Error("Could not move the draft to the new account"));
+        }
+      },
+    );
+    child.stdin.on("error", reject);
+    child.stdin.end("{}");
+  });
+}
+
 // Invoke the guest runtime Lambda for live record and step control. Uses a
 // signed HTTPS request so the operator bundle needs no extra SDK package.
 async function invokeRuntime(payload, functionName = "untl-runtime-v1", queued = false) {
@@ -790,6 +835,9 @@ const builds = require("./builds.js")({
   bin: path.join(__dirname, "untl"),
   invokeSelf: (payload) =>
     invokeRuntime(payload, process.env.AWS_LAMBDA_FUNCTION_NAME, true),
+});
+const aguiRuns = require("./agui.js")({
+  db, TableName, key, get, builds, nonce, hash, releaseBuildSlot,
 });
 // Steps share this function with the studio. Keep most of it free. This runs
 // before a step starts, so a busy moment never marks a record as failed.
@@ -1074,7 +1122,8 @@ async function voiceRoute(event, host) {
       const sid = await get("sid:" + hash(session));
       const scope = sid?.scope.S;
       const prefix = host === "demo.untl.fyi" ? "demo:" : "account:";
-      if (!scope?.startsWith(prefix)) return null;
+      const sandboxHere = host === "app.untl.fyi" && scope?.startsWith("demo:");
+      if (!scope?.startsWith(prefix) && !sandboxHere) return null;
       // A viewer of a shared workspace changes nothing, so spends no voice.
       if (sid?.member?.BOOL === true && sid?.role?.S === "viewer") return null;
       const { meta } = await load(scope);
@@ -1407,6 +1456,7 @@ async function route(event) {
   const start = route === "/api/demo" && demo && method === "POST";
   const signup = route === "/api/signup" && method === "POST";
   const login = route === "/api/login" && method === "POST";
+  const tryStart = sandbox.tryStart(host, method, route);
   const guest = route.match(/^\/api\/guest\/([0-9a-f]{64})$/);
   // Hosted team workspaces (members.js): an invite link reaches the shared
   // scope it was made in; the workspace list and switch are answered here.
@@ -1418,7 +1468,8 @@ async function route(event) {
     inviteInfo = null,
     memberEmail = "",
     joinOwn = "",
-    attaching = null;
+    attaching = null,
+    adoptFrom = null;
   let scope,
     expires = 0;
   const binding = pilot ? "bot:" + hash(pilot.team + ":" + pilot.user) : "";
@@ -1445,11 +1496,32 @@ async function route(event) {
         403,
         "This agent token cannot draft apps. Create a token with app drafting turned on in Studio.",
       );
-  } else if (start || signup || login) {
-    if (demo !== start) return error(403, "Use the correct account type.");
+  } else if (start || signup || login || tryStart) {
+    if (demo !== start && !tryStart) return error(403, "Use the correct account type.");
     if (!(await limit(source + ":auth", 30, 600)))
       return error(429, "Too many requests. Try again in a few minutes.");
-    if (start) {
+    if (tryStart) {
+      // A visitor trying the builder: strict limits per address and globally.
+      if (!(await limit(source + ":try", sandbox.IP_LIMIT, sandbox.IP_WINDOW_SECONDS)))
+        return error(
+          429,
+          "You have reached the limit of free previews for now. Create an account to keep building.",
+          "sandbox_rate_ip",
+        );
+      if (!(await limit("try", sandbox.GLOBAL_LIMIT, sandbox.GLOBAL_WINDOW_SECONDS)))
+        return error(
+          429,
+          "Free previews are at capacity today. Create an account to keep building.",
+          "sandbox_rate_global",
+        );
+      scope = "demo:" + nonce();
+      expires = Math.floor(Date.now() / 1000) + sandbox.TTL_SECONDS;
+      body = {
+        name: "Guest",
+        email: nonce().slice(0, 20) + "@demo.invalid",
+        password: nonce(),
+      };
+    } else if (start) {
       if (!(await limit("demo", 500, 86400)))
         return error(429, "The daily demo limit has been reached.");
       scope = prefix + nonce();
@@ -1461,6 +1533,12 @@ async function route(event) {
       };
     } else {
       if (typeof body.email !== "string") return error(400, "Enter an email.");
+      // Signing up from the anonymous sandbox in the same browser keeps the
+      // draft: the sandbox session names the workspace to move it from.
+      if (signup && !demo) {
+        const sid = valid(session) ? await get("sid:" + hash(session)) : null;
+        if (sandbox.adoptable(host, sid)) adoptFrom = sid.scope.S;
+      }
       scope = prefix + hash(body.email.trim().toLowerCase());
     }
   } else if (guest) {
@@ -1490,8 +1568,11 @@ async function route(event) {
     if (!valid(session)) return signin();
     const sid = await get("sid:" + hash(session));
     scope = sid?.scope.S;
-    if (!scope?.startsWith(prefix)) return signin();
+    const sandboxHere = host === "app.untl.fyi" && sandbox.isSandboxScope(scope);
+    if (!scope?.startsWith(prefix) && !sandboxHere) return signin();
     sessionRecord = { scope, own: sid?.own?.S, member: sid?.member?.BOOL === true, role: sid?.role?.S };
+    if (sandboxHere && (hostedSpaces || hostedSwitch))
+      return error(404, "Unknown route.");
     if (hostedSpaces)
       return { statusCode: 200, headers, body: JSON.stringify({ workspaces: await members.listWorkspaces(mstore, sessionRecord) }) };
     if (hostedSwitch) {
@@ -1509,6 +1590,11 @@ async function route(event) {
       memberEmail = target.email;
     }
   }
+  const sandboxScope = !demo && sandbox.isSandboxScope(scope);
+  if (sandboxScope && !tryStart) {
+    const refused = sandbox.blocked(method, route);
+    if (refused) return error(403, refused.message, refused.code);
+  }
   const build = builds.ROUTE.exec(route);
   if (build && !guest && !agent && !product) {
     if (method !== (build[2] ? "POST" : "GET")) return error(404, "Unknown route.");
@@ -1516,8 +1602,21 @@ async function route(event) {
     if (!reply) return error(404, "This build was not found.");
     return { statusCode: 200, headers, body: JSON.stringify(reply) };
   }
+  const aguiRunRoute = aguiRuns.RUN_ROUTE.exec(route);
+  if (aguiRunRoute && !guest && !agent && !product) {
+    const stopping = aguiRunRoute[2] === "/cancel";
+    if (aguiRunRoute[2] !== (stopping ? "/cancel" : "/events")) return error(404, "Unknown route.");
+    if (method !== (stopping ? "POST" : "GET")) return error(404, "Unknown route.");
+    if (sessionRecord?.role === "viewer")
+      return error(403, "Your role in this workspace cannot do this. Ask a workspace owner.", "ROLE_FORBIDDEN");
+    const reply = await aguiRuns.show(
+      aguiRunRoute[1], scope, session, stopping, event.rawQueryString || "",
+    );
+    if (!reply) return error(404, "This run was not found.");
+    return { statusCode: 200, headers, body: JSON.stringify(reply) };
+  }
   const { meta, bytes } = await load(scope);
-  if (!meta && !start && !signup)
+  if (!meta && !start && !signup && !tryStart)
     return error(
       guest ? 410 : 401,
       guest ? "This link has closed." : "Sign in to continue.",
@@ -1540,9 +1639,10 @@ async function route(event) {
     if (out.status >= 400) return error(out.status, out.body.error, out.body.code);
     return { statusCode: out.status, headers, body: JSON.stringify(out.body) };
   }
-  if (demo && !start) expires = Number(meta.purgeAt.N);
+  if ((demo || sandboxScope) && !start && !tryStart && meta)
+    expires = Number(meta.purgeAt.N);
   if (
-    demo &&
+    (demo || sandboxScope) &&
     (route === "/api/apps" || /^\/api\/apps\/[a-f0-9]{64}\/deadline$/.test(route)) &&
     Number(body.deadline) > expires * 1000
   )
@@ -1552,7 +1652,7 @@ async function route(event) {
     return error(503, "Workspace service is not configured.");
   let nexusKey = "";
   let nexusAllowed = false;
-  if (demo || hostNexusForAccounts()) nexusKey = await readNexusKey();
+  if (demo || sandboxScope || hostNexusForAccounts()) nexusKey = await readNexusKey();
   const requestId = draftRequestId(method, route, body);
   let draftClaim = null;
   if (requestId) {
@@ -1563,6 +1663,7 @@ async function route(event) {
         "A draft with this request ID is still being created. Try again shortly.",
       );
   }
+  const aguiRun = route === "/api/agui/run" && method === "POST";
   let buildSlot = null;
   // Drop a pending draft claim when the request is refused before running, so
   // a retry with the same request ID is not told it is still being created.
@@ -1575,7 +1676,7 @@ async function route(event) {
   if (nexusKey && usesHostNexus(method, route, body) && !draftClaim?.replay) {
     buildSlot = await claimBuildSlot(
       scope,
-      route === "/api/builds" ? BUILD_SLOT_SECONDS : undefined,
+      route === "/api/builds" || aguiRun ? BUILD_SLOT_SECONDS : undefined,
     );
     if (!buildSlot) {
       await releaseDraftClaim();
@@ -1589,14 +1690,14 @@ async function route(event) {
     try {
       // Check the workspace plan before touching shared daily counters, so an
       // over-quota workspace cannot exhaust the ceiling for other workspaces.
-      if (!demo && billing.enabled()) {
+      if (!demo && !sandboxScope && billing.enabled()) {
         blocked = await billing.reserve({
           scope,
           store: billingStore,
-          build: route === "/api/builds",
+          build: route === "/api/builds" || aguiRun,
         });
       }
-      if (!blocked) blocked = await reserveNexus(scope, demo, expires);
+      if (!blocked) blocked = await reserveNexus(scope, demo || sandboxScope, expires);
     } catch (e) {
       await releaseBuildSlot(buildSlot);
       await releaseDraftClaim();
@@ -1650,7 +1751,7 @@ async function route(event) {
       );
     nexusAllowed = true;
   }
-  const building = route === "/api/builds" && method === "POST";
+  const building = (route === "/api/builds" && method === "POST") || aguiRun;
   if (building && !nexusAllowed)
     return error(400, "AI generation is disabled on this server.");
   // Hosted team records, after the shared database has saved the change.
@@ -1705,13 +1806,20 @@ async function route(event) {
     // Connections are read and saved on the same routes as GitHub.
     const connectorsKey = usesGithub(route) ? await readConnectorsKey() : "";
     const query = githubReturn ? String(event.rawQueryString || "").slice(0, 2000) : "";
+    // The workspace plan decides whether end-user pages carry the "Made with
+    // Untl" footer. Billing off means every workspace is on Pilot (free).
+    let plan = "free";
+    if (billing.enabled() && !demo && !(typeof scope === "string" && scope.startsWith("demo:"))) {
+      const row = await billingStore.getBilling(scope);
+      plan = row?.plan || "free";
+    }
     const response = await invoke(
       dir,
       {
         method,
         pilot: pilot || null,
         agent: product || agent,
-        path: attaching ? "/api/workspaces/attach" : start ? "/api/signup" : route + (query ? "?" + query : ""),
+        path: attaching ? "/api/workspaces/attach" : start || tryStart ? "/api/signup" : route + (query ? "?" + query : ""),
         host,
         cookie: valid(session) && !guest ? "untl_session=" + session : "",
         body: attaching ? "{}" : method === "POST" ? JSON.stringify(body) : "",
@@ -1728,9 +1836,21 @@ async function route(event) {
         voice: voiceOn,
         github: githubApp,
         connectors: connectorsKey,
+        plan,
+        sandbox: sandboxScope,
       },
     );
     lastRoster = response.roster || null;
+    if (adoptFrom && response.status < 400) {
+      // The account exists now. A draft that cannot move must not block the
+      // sign-up: the account is saved without it.
+      try {
+        await adoptWorkspace(dir, adoptFrom);
+      } catch (e) {
+        console.warn("Untl sandbox draft not moved", JSON.stringify({ error: e?.name || "Error" }));
+      }
+      adoptFrom = null;
+    }
     const changed = await readFile(path.join(dir, "account.db"));
     const out = { statusCode: response.status,
       headers: response.html ? { ...headers, "content-type": "text/html; charset=utf-8" } : headers,
@@ -1753,6 +1873,32 @@ async function route(event) {
         }
         out.body = JSON.stringify({ site: view });
       }
+    }
+    if (aguiRun) {
+      let checked = null;
+      try {
+        checked = JSON.parse(response.body);
+      } catch {
+        checked = null;
+      }
+      if (!checked || checked.agui !== true) {
+        await releaseBuildSlot(buildSlot);
+        buildSlot = null;
+        return error(500, "Could not start this run. Please try again.");
+      }
+      const started = await aguiRuns.start({
+        scope,
+        session,
+        prepared: JSON.stringify(checked.prepared),
+        interrupt: checked.interrupt || null,
+        keyCancelled: !!checked.keyCancelled,
+        threadId: checked.threadId || checked.snapshot?.snapshot?.threadId || "new",
+        snapshot: checked.snapshot || null,
+        slot: buildSlot,
+        expires,
+      });
+      buildSlot = null;
+      return { ...out, body: JSON.stringify(started) };
     }
     if (building) {
       const started = await builds.start({
@@ -1785,7 +1931,7 @@ async function route(event) {
       out.cookies = [
         response.cookie
           .replace(/^untl_session=/, "__Host-untl_session=")
-          .replace("Max-Age=604800", demo ? "Max-Age=86400" : "Max-Age=604800"),
+          .replace("Max-Age=604800", demo || sandboxScope ? "Max-Age=86400" : "Max-Age=604800"),
       ];
     }
     if (
@@ -1823,7 +1969,7 @@ async function route(event) {
         }),
       );
     claimSettled = true;
-    if (!demo) await afterMembers(out);
+    if (!demo && !sandboxScope) await afterMembers(out);
     return out;
   } finally {
     if (!claimSettled) await releaseDraftClaim();

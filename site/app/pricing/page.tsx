@@ -18,7 +18,7 @@ const plans = [
     name: "Pilot",
     price: "Free",
     per: "for 14 days",
-    lead: "1 builder, 3 active POCs",
+    lead: "Unlimited members, 3 active POCs",
     sub: "Demo dataset",
     items: ["Business map and templates", "Published apps with share links"],
     cta: { label: "Try the demo", href: DEMO, id: "try_demo" },
@@ -27,7 +27,7 @@ const plans = [
     name: "Design partner",
     price: "$500",
     per: "a month, locked 12 months",
-    lead: "5 builders, 20 active apps",
+    lead: "Unlimited members, 20 active apps",
     sub: "500 outside users a month",
     items: ["Everything in Pilot", "Price locked for 12 months", "Case study in exchange"],
     cta: { label: "Open Studio", href: STUDIO, id: "open_studio" },
@@ -36,7 +36,7 @@ const plans = [
     name: "Team",
     price: "$1,000",
     per: "a month, or $12,000 a year",
-    lead: "10 builders, 50 active apps",
+    lead: "Unlimited members, 50 active apps",
     sub: "2,000 outside users a month",
     items: ["Everything in Design partner", "$25 per extra active app", "$2 per extra outside user"],
     cta: { label: "Open Studio", href: STUDIO, id: "open_studio" },
@@ -93,8 +93,8 @@ export default function Pricing() {
         <div className="max-w-[720px]">
           <h1 className="t-display">Pay per active app and outside user.</h1>
           <p className="t-lead mt-6 text-body">
-            No credits, no seats. A plan covers your builders and a set number of active apps and outside users. An app
-            that ends stops counting the next month.
+            Members are always free. No credits, no seats. A plan covers a set number of active apps and outside users.
+            An app that ends stops counting the next month.
           </p>
         </div>
 

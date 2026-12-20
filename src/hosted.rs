@@ -94,6 +94,37 @@ pub async fn retire() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Copy drafts from an anonymous sandbox database into a new account's
+/// database. Used by the hosted operator right after sign-up when the same
+/// browser session built the draft.
+pub fn adopt_files(account: &std::path::Path, sandbox: &std::path::Path) -> crate::api::Outcome<usize> {
+    let a = rusqlite::Connection::open(account)?;
+    let s = rusqlite::Connection::open(sandbox)?;
+    let from: i64 = s
+        .query_row("SELECT id FROM owners ORDER BY id LIMIT 1", [], |r| r.get(0))
+        .optional()?
+        .ok_or_else(crate::api::Error::missing)?;
+    let to: i64 = a
+        .query_row("SELECT id FROM owners ORDER BY id LIMIT 1", [], |r| r.get(0))
+        .optional()?
+        .ok_or_else(crate::api::Error::missing)?;
+    crate::projects::adopt_between(&s, &a, from, to)
+}
+
+pub async fn adopt() -> Result<(), Box<dyn std::error::Error>> {
+    let account = std::path::PathBuf::from(
+        std::env::var_os("UNTL_DB").ok_or("Database required")?,
+    );
+    let sandbox = std::path::PathBuf::from(
+        std::env::var_os("UNTL_SANDBOX_DB").ok_or("Sandbox database required")?,
+    );
+    match adopt_files(&account, &sandbox) {
+        Ok(n) => println!("{}", json!({"ok": true, "projects": n})),
+        Err(error) => println!("{}", json!({"ok": false, "error": error.message()})),
+    }
+    Ok(())
+}
+
 pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     let input: Input = serde_json::from_reader(std::io::stdin().lock())?;
     if !input.path.starts_with("/api/")
@@ -214,4 +245,61 @@ pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
         json!({"archive":archive,"status":status,"cookie":cookie,"body":body,"grants":grants,"retirement":retirement,"html":html,"github":github,"roster":roster})
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn drafts_move_from_an_anonymous_sandbox_to_a_new_account() {
+        let dir = std::env::temp_dir().join(format!("untl-adopt-{}", crate::model::token()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sandbox = dir.join("sandbox.sqlite3");
+        let account = dir.join("account.sqlite3");
+        let sdb = crate::db::Database::open(sandbox.clone()).unwrap();
+        sdb.transact(|conn, now| {
+            conn.execute(
+                "INSERT INTO owners(name,email,hash) VALUES('Guest','try@demo.invalid','!guest')",
+                [],
+            )?;
+            let id = conn.last_insert_rowid();
+            crate::projects::new_project(conn, id, "Sandbox draft", "<html><head><title>Sandbox draft</title></head><body><p>hi</p></body></html>", "Created", "You", now)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let adb = crate::db::Database::open(account.clone()).unwrap();
+        adb.transact(|conn, _| {
+            conn.execute(
+                "INSERT INTO owners(name,email,hash) VALUES('Visitor','visitor@example.test','x')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let moved = adopt_files(&account, &sandbox).unwrap();
+        assert_eq!(moved, 1);
+        let adb = crate::db::Database::open(account.clone()).unwrap();
+        let (owner, title, real) = adb
+            .transact(|conn, _| {
+                let (owner, title): (i64, String) = conn.query_row(
+                    "SELECT owner,title FROM projects",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                let real: i64 = conn.query_row(
+                    "SELECT id FROM owners WHERE email='visitor@example.test'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                Ok((owner, title, real))
+            })
+            .await
+            .unwrap();
+        assert_eq!(title, "Sandbox draft");
+        assert_eq!(owner, real);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

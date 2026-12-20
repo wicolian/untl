@@ -170,7 +170,8 @@ export function Billing() {
     <section id="settings-plan" className="settings-section">
       <h2>Plan</h2>
       <p className="settings-lede">
-        Priced per active app and outside user. No credits, no seats.
+        Priced per active app and outside user. Members are always free. No
+        credits, no seats.
       </p>
       <div className="plan-now">
         <div>
@@ -181,10 +182,7 @@ export function Billing() {
       <div style={{ display: "grid", gap: 10, margin: "12px 0 16px", maxWidth: 540 }}>
         {meter("Active apps", usage.activeApps, current.activeApps)}
         {meter("External users", usage.externalUsers, current.externalUsers)}
-        <span className="settings-note">
-          {usage.builders} {usage.builders === 1 ? "builder" : "builders"} in this workspace
-          {current.builders === null ? "" : ` of ${current.builders} included`}.
-        </span>
+        <span className="settings-note">Members are always free.</span>
         {usage.overage.monthlyCents > 0 && (
           <span className="settings-note">
             Over the plan: {usage.overage.activeApps} extra active app

@@ -169,7 +169,11 @@ pub async fn run(
         }
         steps.add("intent", "ok", &format!("Understood: {}", clip(&intent.job, 80)), &detail);
     }
-    let skills = super::skills::render(&super::skills::pick(&job.prompt, &job.metadata, job.intent.as_ref()));
+    let template = job.starter.is_some();
+    let skills = super::skills::render(
+        &super::skills::pick(&job.prompt, &job.metadata, job.intent.as_ref(), template),
+        template,
+    );
     let skill_ids = super::skills::shown(&skills);
     if !skill_ids.is_empty() {
         steps.add(
@@ -200,8 +204,11 @@ pub async fn run(
     if !http_ok {
         notes.push_str("\nTHIS SERVER HAS NO NAMED HTTP ACTIONS YET: never write a function with \"http\" in src/untl.json and never show a Connect card for an outside API. Build the rest of the app and list the API under needs.");
     }
+    // The skills block rides in the system message, after the fixed prompt, so
+    // the prefix stays byte-stable across every call of the build and Nexus
+    // prompt caching can reuse it instead of charging for it on each call.
     let mut messages = vec![
-        json!({"role": "system", "content": prompt::system()}),
+        json!({"role": "system", "content": prompt::system_with(&skills)}),
         json!({"role": "user", "content": prompt::request(
             &job.prompt,
             &job.metadata,

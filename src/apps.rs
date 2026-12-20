@@ -73,6 +73,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     crate::github_push::init(conn)?;
     crate::manifest::init(conn)?;
     crate::market::init(conn)?;
+    crate::demo::init(conn)?;
     Ok(())
 }
 /// Remember the first and last time a guest saved changes for an app.
@@ -527,6 +528,11 @@ pub async fn publish_with(
             .await?
     {
         launch["brand"] = brand;
+    }
+    // The hosted runtime shows "Made with Untl" on free-plan pages and drops
+    // it on paid plans. The server decides here, never the page.
+    if remote {
+        launch["madeWith"] = json!(crate::brand::made_with());
     }
     // An app that chose sign-in never answers its share link on the runtime,
     // and its row rule scopes rows there from the first call.

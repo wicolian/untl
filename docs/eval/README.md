@@ -135,39 +135,44 @@ What this does not cover: one run per prompt, one model (Nexus Auto), synthetic 
 
 The layer is the skills block in the builder prompt, a design lint on every passing build, a once-only design review at finish, and the intent step (one fast call that reads who, job, audience, data and end condition before a new build). `UNTL_BUILDER_SKILLS=off` turns all four off, so one binary runs both arms. Reasoning summaries are not switched.
 
-Method: two local servers from the same commit with Nexus Auto and `UNTL_PLAN_LIMIT=1000`. `scripts/eval-builder.mjs --intent` calls `POST /api/builder/intent` first and passes the intent to `POST /api/builds`, as Studio does (a question is skipped). Nine prompts in [builder-prompts-skills.json](builder-prompts-skills.json): five template-shaped prompts from the connected-map set and four open ones (event check-in, lunch poll, room booking, standup notes). Three rounds per arm, 27 builds each. Raw results are in [builder-skills/](builder-skills/). "AI-UI tells" counts the review's own tell list in the final source (with its overlay and kit exceptions) plus raw `<table>` and `<button>`, so it shows whether the rule held, not general design quality.
+Method: two local servers from the same commit (`perf/skills-trim`) with Nexus Auto and `UNTL_PLAN_LIMIT=1000`. `scripts/eval-builder.mjs --intent` calls `POST /api/builder/intent` first and passes the intent to `POST /api/builds`, as Studio does (a question is skipped). Nine prompts in [builder-prompts-skills.json](builder-prompts-skills.json): five template-shaped prompts from the connected-map set and four open ones (event check-in, lunch poll, room booking, standup notes). Three rounds per arm, 27 builds each. Raw results are in [builder-skills/](builder-skills/). "AI-UI tells" counts the review's own tell list in the final source (with its overlay and kit exceptions) plus raw `<table>` and `<button>`, so it shows whether the rule held, not general design quality.
+
+What changed in `perf/skills-trim`: the skills block now rides in the system message after the fixed system prompt (a byte-stable prefix per build, so Nexus prompt caching reuses it instead of charging for it on each call); template-shaped prompts (a starter is already in the project) get only the anti-slop and data-apps digests plus a KEEP THE STARTER instruction to edit rather than rewrite working starter files; and the data skill joins prompts that save entries (polls, votes, surveys, quizzes, feedback, comments, notes, posts). Before this trim the layer measured 16/27 pass at 30.4 s median and 319k tokens per build against 14/27 at 18.3 s and 266k without it.
 
 | | layer on | layer off |
 |---|---|---|
 | Builds run | 27 | 27 |
-| Passed all 6 checks | 16 | 14 |
+| Passed all 6 checks | 18 | 18 |
 | One-page fallbacks | 0 | 0 |
-| Median wall time, s (incl. intent) | 30.4 | 18.3 |
-| Median intent step, s | 1.2 | 0.0 |
-| Tokens per build (avg) | 319270.0 | 265994.2 |
-| Model-loop builds per app (avg) | 2.0 | 1.7 |
-| Failed builds per app (avg) | 0.3 | 0.2 |
+| Median wall time, s (incl. intent) | 22.6 | 21.5 |
+| Median intent step, s | 1.3 | 0.0 |
+| Tokens per build (avg) | 269693.6 | 224463.9 |
+| Cost per build (avg, USD) | 0.0346 | 0.0352 |
+| Model-loop builds per app (avg) | 1.7 | 1.3 |
+| Failed builds per app (avg) | 0.3 | 0.04 |
 | Finish holds per app (avg, repair rounds) | 0.0 | 0.0 |
-| AI-UI tells in final source (total) | 0 | 3 |
-| Apps with any tell | 0 | 3 |
+| AI-UI tells in final source (total) | 0 | 4 |
+| Apps with any tell | 0 | 4 |
 | Apps that finished with review issues left | 0 | 0 |
-| Reasoning summary steps shown (total) | 201 | 194 |
-| check mapBound | 25/27 | 25/27 |
+| Reasoning summary steps shown (total) | 187 | 173 |
+| check mapBound | 27/27 | 27/27 |
 | check noDeadButtons | 27/27 | 27/27 |
-| check actionsAndTables | 18/27 | 17/27 |
+| check actionsAndTables | 18/27 | 18/27 |
 | check emptyAndError | 26/27 | 27/27 |
-| check fastBuild | 27/27 | 25/27 |
-| check phoneRenders | 26/27 | 27/27 |
+| check fastBuild | 27/27 | 27/27 |
+| check phoneRenders | 27/27 | 27/27 |
 
 What it shows, honestly:
 
-- Pass rate 16 of 27 with the layer, 14 of 27 without. The whole gap is the event check-in prompt (3 of 3 with, 1 of 3 without: two runs went over 60 s). Every other prompt scored the same in both arms. A small gain, not a proven one.
-- No app with the layer shipped an AI-UI tell; 3 apps without it used a raw HTML table or button instead of the kit components.
-- The layer costs time and tokens: median build 30.4 s against 18.3 s, and 20 % more tokens per build. The intent step is about 1.2 s of that (Nexus Auto served every intent call with a fast model). Most of the rest is the skills block riding on every model call and more rewriting of the starter on template-shaped prompts. Trimming the block for template-shaped prompts is the next lever.
+- Pass rate 18 of 27 with the layer and 18 of 27 without. All 9 failures in each arm are the three open prompts (lunch poll, room booking, standup notes) failing `actionsAndTables`; n02 with the layer also missed the error state once. No prompt failed for any other check.
+- No app with the layer shipped an AI-UI tell; 4 apps without it used a raw HTML table or button instead of the kit components (b06 twice, n01, n03).
+- The speed gap closed to 1.1 s: median 22.6 s with the layer against 21.5 s without (was 30.4 s against 18.3 s before the trim). Tokens per build are still 20 % higher (269.7k against 224.5k), but average cost per build is about the same ($0.0346 against $0.0352) because the skills block and the fixed prompt hit the Nexus prompt cache. A probe of one template build showed call 0 at 19,610 prompt tokens with 19,462 cached (the template skills prefix is shared across builds), later calls 23,594 to 25,218 of 23,723 to 25,525 cached, and call cost falling from $0.0172 to $0.00074.
+- Template-shaped prompts now send only the anti-slop and data-apps digests (about a tenth of the full five-skill block: 206 tokens against 2,058) and tell the model to keep the starter's structure and edit only what the request needs. Open prompts still get the full block (design, ux, anti-slop, data-apps, security, with security ranked first for outside audiences).
+- The lunch poll now gets the data-apps skill, and its build declared a table more often, but n02, n03 and n04 still fail `actionsAndTables` in both arms: they save entries with `useRecords`, which the data skill recommends for simple lists, while the check asks for declared tables and labelled actions. The check and the skill still need to agree.
 - The finish review held the agent 0 times in 54 builds: the tells were fixed or never written before finish. It stays as a safety net.
-- The lunch poll, room booking and standup prompts fail `actionsAndTables` in both arms. They save entries with `useRecords`, which the data skill recommends for simple lists, while the check asks for declared tables and actions. The check and the skill need to agree; the layer does not change this.
+- Median wall time without the layer moved from 18.3 s to 21.5 s between the two runs; the box was busy during this run (b01 with the layer ranged from 10 s to 47 s), so compare the two arms within a run rather than across runs.
 
-What this does not cover: three rounds per arm (b01 without the layer ranged from 13 s to 35 s), one model router, synthetic rows, a phone check at page load only, and a tell count that uses the layer's own rule.
+What this does not cover: three rounds per arm (b01 with the layer ranged from 10 s to 47 s), one model router, synthetic rows, a phone check at page load only, a tell count that uses the layer's own rule, and cached-token evidence from one probe build rather than per-build accounting (the eval's aggregate receipt does not break out cached tokens).
 
 ## Builder evaluation: 33 prompts, 3 repeats (20 Dec 2026)
 

@@ -1,6 +1,6 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import { api } from "./api";
-import { BrandMark, PoweredBy, pageBrand } from "./brand";
+import { BrandMark, MadeWith, PoweredBy, madeWith, pageBrand } from "./brand";
 import GuestConnect from "./GuestConnect";
 import "./site.css";
 
@@ -184,7 +184,11 @@ function SignIn({ me, done }: { me: Me; done: () => Promise<void> }) {
             </div>
           </form>
         )}
-        <PoweredBy brand={brand} />
+        {madeWith() === true ? (
+          <MadeWith />
+        ) : madeWith() === null ? (
+          <PoweredBy brand={brand} />
+        ) : null}
       </section>
     </main>
   );

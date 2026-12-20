@@ -1,5 +1,6 @@
 mod actions;
 mod agent;
+mod agui;
 mod agent_apps;
 mod api;
 mod appfile;
@@ -112,6 +113,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().nth(1).as_deref() == Some("--hands") {
         return hands::task().await;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--adopt") {
+        return hosted::adopt().await;
     }
     if std::env::args().nth(1).as_deref() == Some("--invoke") {
         return hosted::invoke().await;

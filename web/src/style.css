@@ -1909,3 +1909,89 @@ dialog.dialog-fallback[open] {
 }
 .home-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .home-tab-body { width: min(100%, 740px); margin: 16px auto 0; }
+
+/* Anonymous builder on the sign-in page: the prompt comes before the account. */
+.access form .try-box {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.access form .try-input {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.45;
+}
+.access form .try-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.access form .try-fine {
+  margin: 0;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.access form .try-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 2px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.access form .try-or::before,
+.access form .try-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.sandbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--body);
+  font-size: 13px;
+}
+.sandbox-bar strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.sandbox-bar .u-primary {
+  flex: none;
+}
+.join-form {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 420px);
+}
+.join-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--body);
+}
+.join-form input {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.join-form .u-primary {
+  justify-self: start;
+}

@@ -31,7 +31,7 @@ const PLANS = Object.freeze({
     spendLimitCents: 100,
     features: Object.freeze([
       "Free for 14 days",
-      "1 builder, 3 active POCs",
+      "Unlimited members, 3 active POCs",
       "Demo dataset",
     ]),
   }),
@@ -45,7 +45,7 @@ const PLANS = Object.freeze({
     overage: OVERAGE,
     spendLimitCents: 10000,
     features: Object.freeze([
-      "5 builders, 20 active apps",
+      "Unlimited members, 20 active apps",
       "500 external users a month",
       "Price locked for 12 months",
       "Case study in exchange",
@@ -61,7 +61,7 @@ const PLANS = Object.freeze({
     overage: OVERAGE,
     spendLimitCents: 20000,
     features: Object.freeze([
-      "10 builders, 50 active apps",
+      "Unlimited members, 50 active apps",
       "2,000 external users a month",
       "$25 per extra active app, $2 per extra external user",
     ]),
