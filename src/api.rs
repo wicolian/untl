@@ -136,7 +136,22 @@ impl IntoResponse for Error {
     }
 }
 
+/// Set once per router by the operator. A request cannot supply its own scope.
+#[derive(Clone)]
+pub(crate) struct WorkspaceScope(pub Option<std::sync::Arc<str>>);
+
+impl WorkspaceScope {
+    pub fn is_demo(&self) -> bool {
+        self.0.as_deref().is_some_and(|s| s.starts_with("demo:"))
+    }
+}
+
 pub fn router(database: Database, dist: PathBuf) -> Router {
+    let scope = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
+    router_in(database, dist, scope.as_deref())
+}
+
+pub(crate) fn router_in(database: Database, dist: PathBuf, scope: Option<&str>) -> Router {
     Router::new()
         .merge(crate::agent::routes())
         .merge(crate::agent_apps::routes())
@@ -201,6 +216,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .route("/vendor/{file}", get(crate::vendor::serve))
         .fallback(get(move |uri: Uri| spa(uri, dist)))
         .with_state(database.clone())
+        .layer(axum::Extension(WorkspaceScope(scope.map(Into::into))))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(database, guard))
 }

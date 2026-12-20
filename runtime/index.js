@@ -487,6 +487,19 @@ function demoStory(app) {
   }
 }
 
+// The public link and the private operator mint against the same app budget.
+async function mintDemoSession(app, email, now) {
+  await store.liveRate('demo_identity', app.id, 10, now, 'Please wait a moment before trying again.');
+  const token = randomBytes(32).toString('hex');
+  const digest = createHash('sha256').update(token).digest('hex');
+  const hour = 3600_000;
+  const expires = Math.min(now + hour, app.deadline);
+  await store.embedSessionPut(app.id, digest, { kind: 'demo', email, demo: true }, expires, now);
+  await store.appendActivity({ at: now, app: app.id, action: 'demo_identity', kind: 'open',
+    caller: 'Demo: ' + email, role: 'demo', text: 'Opened the app', changes: [], ok: true }, now, hour);
+  return { token, email, demo: true, expires };
+}
+
 // A share-link call is a plain link viewer unless it carries a valid embed
 // session (docs/embed-auth.md) or a workspace viewer session minted by the
 // operator for an app shared with the workspace.
@@ -1218,17 +1231,11 @@ async function shareAccess(app, event, now) {
       check(hex(event.id) && typeof event.email === 'string' && DEMO_STORY_PEOPLE.includes(event.email),
         400, 'Invalid demo person.');
       const app = await store.read(event.id);
-      active(app, app?.grant, clock());
-      check(demoStory(app) && !shareMode(app), 404, 'Not found.');
-      const token = randomBytes(32).toString('hex');
-      const digest = createHash('sha256').update(token).digest('hex');
       const now = clock();
-      const expires = Math.min(now + 3600_000, app.deadline);
-      await store.embedSessionPut(app.id, digest,
-        { kind: 'demo', email: event.email, demo: true }, expires, now);
-      await store.appendActivity({ at: now, app: app.id, action: 'demo_identity', kind: 'open',
-        caller: 'Demo: ' + event.email, role: 'demo', text: 'Opened the app', changes: [], ok: true }, now);
-      return { token, email: event.email, demo: true, expires };
+      active(app, app?.grant, now);
+      linkOpen(app);
+      check(demoStory(app) && !shareMode(app), 404, 'Not found.');
+      return mintDemoSession(app, event.email, now);
     }
     if (event.op === 'viewer') {
       // A workspace viewer session, minted only by the private operator after
@@ -1467,6 +1474,16 @@ async function shareAccess(app, event, now) {
         requestBody(event, operation === 'save' ? 'state' : 'input') : null;
       return json(200, await participate(app, {member, method:operation, body}));
     }
+    // The hosted gateway routes /a/ here, including on the Studio hosts.
+    // Keep the guest page and all subsequent calls on the guest origin.
+    if (host === 'demo.untl.fyi' && method === 'GET' && /^\/a\/[0-9a-f]{64}$/.test(route)) {
+      const grant = grantKey(route.slice(3));
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      check(demoStory(app) && !shareMode(app) && !app.requireSignIn, 404, 'Route not found.');
+      active(app, grant, clock());
+      return { statusCode: 302, headers: { ...headers, location: 'https://run.untl.fyi' + route }, body: '' };
+    }
     // Only the owner frame uses the guest API on the Studio hosts: its versioned
     // writes, and reading the live records it shows.
     if (['app.untl.fyi', 'demo.untl.fyi'].includes(event.requestContext.domainName) &&
@@ -1518,21 +1535,16 @@ async function shareAccess(app, event, now) {
       const grant = grantKey(demoIdentity[1]);
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
-      active(app, grant, clock());
+      const now = clock();
+      active(app, grant, now);
       linkOpen(app);
       check(demoStory(app) && !shareMode(app), 404, 'Not found.');
       let body = {};
       try { body = event.body ? JSON.parse(event.body) : {}; } catch { check(false, 400, 'Invalid request.'); }
       check(object(body) && Object.keys(body).length === 1 && typeof body.email === 'string' &&
         DEMO_STORY_PEOPLE.includes(body.email), 400, 'Choose one of the sample people.');
-      const now = clock();
-      const session = randomBytes(32).toString('hex');
-      const digest = createHash('sha256').update(session).digest('hex');
-      const expires = Math.min(now + 3600_000, app.deadline);
-      await store.embedSessionPut(app.id, digest, { kind: 'demo', email: body.email, demo: true }, expires, now);
-      await store.appendActivity({ at: now, app: app.id, action: 'demo_identity', kind: 'open',
-        caller: 'Demo: ' + body.email, role: 'demo', text: 'Opened the app', changes: [], ok: true }, now);
-      return json(200, { session, email: body.email, demo: true, expires });
+      const { token: session, ...person } = await mintDemoSession(app, body.email, now);
+      return json(200, { session, ...person });
     }
     const tableMatch = /^\/api\/share\/([0-9a-f]{64})\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
     if (tableMatch) {

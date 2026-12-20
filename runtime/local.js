@@ -81,6 +81,7 @@ function memoryStore() {
     if (count > limit) throw live.fail(429, message, 'live_rate');
   }
   const store = {
+    liveRate,
     create(app) {
       const store = checkOwner(app.bindings, app.workspace || '');
       if (apps.has(app.id) || grants.has(app.grant)) return false;
@@ -514,7 +515,11 @@ function memoryStore() {
       throw live.fail(409, 'The app changed. Try again.');
     },
     // Newest first. Never more than 200 per read.
-    appendActivity(entry) { appendActivity(entry, []); },
+    appendActivity(entry, now, onceForMs) {
+      if (onceForMs && activity.get(entry.app)?.some(e => e.action === entry.action &&
+          e.caller === entry.caller && e.at > now - onceForMs)) return;
+      appendActivity(entry, []);
+    },
     async activity(appId, limit = 100) {
       return [...(activity.get(appId) || [])].reverse().slice(0, Math.min(limit, 200));
     },

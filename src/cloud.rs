@@ -529,11 +529,14 @@ pub async fn demo_session(app: &str, email: &str) -> Outcome<Value> {
     if reply["ok"] == true {
         return Ok(reply["result"].clone());
     }
+    if reply["status"] == 429 {
+        return Err(Error::throttled());
+    }
     Err(Error::missing())
 }
 
-/// Proxy a share-link call to the hosted runtime. `bearer` is the viewer
-/// session minted by `viewer_session` for apps shared with the workspace.
+/// Proxy a share-link call with a workspace viewer session or a verified
+/// demo session for this app.
 pub async fn proxy_as(
     db: &Database,
     key: &str,

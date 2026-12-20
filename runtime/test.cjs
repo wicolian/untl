@@ -2410,6 +2410,19 @@ test('demo story apps offer the sample people on the public link and the row rul
   assert.equal((await run({ op: 'demo-identity', id: plain.id, email: 'ana@northwind.example' })).ok, false);
   assert.equal((await run({ op: 'demo-identity', id: real.id, email: 'ana@northwind.example' })).ok, false);
 
+  // The hosted demo link crosses to the guest origin only for a live story.
+  const openAt = (host, target) => {
+    const event = http('/a/' + target.token);
+    event.requestContext.domainName = host;
+    return run(event);
+  };
+  const redirect = await openAt('demo.untl.fyi', story);
+  assert.equal(redirect.statusCode, 302);
+  assert.equal(redirect.headers.location, 'https://run.untl.fyi/a/' + story.token);
+  assert.equal((await openAt('demo.untl.fyi', plain)).statusCode, 404);
+  assert.equal((await openAt('demo.untl.fyi', real)).statusCode, 404);
+  assert.equal((await openAt('app.untl.fyi', story)).statusCode, 404);
+
   // Ana's session sees only the Northwind rows; Ben's only the Globex row.
   const ana = body(await run(http(share + '/demo-identity', { email: 'ana@northwind.example' })));
   assert.equal(ana.demo, true);
@@ -2433,4 +2446,34 @@ test('demo story apps offer the sample people on the public link and the row rul
   assert.equal((await get('/api/share/' + plain.token + '/tables/records', ana.session)).statusCode, 401);
   now = start + 3601_000;
   assert.equal((await get(share + '/tables/records', ana.session)).statusCode, 401);
+});
+
+test('demo mints share a burst limit and log each person once per rolling hour per app', async () => {
+  let now = start + 3599_000;
+  const run = createHandler(memoryStore(), () => now);
+  const story = { ...app, title: 'Northwind: usage dashboard', workspace: 'c'.repeat(64),
+    demo: true, demoStory: true, deadline: start + 9_000_000 };
+  const other = { ...story, id: '3'.repeat(64), token: '4'.repeat(64) };
+  for (const target of [story, other]) assert.equal((await run({ op: 'deploy', app: target })).ok, true);
+  const email = 'ana@northwind.example';
+  const mint = () => run(http(share + '/demo-identity', { email }));
+  const control = { op: 'demo-identity', id, email };
+  const opens = async appId => (await run({ op: 'activity', id: appId })).result.entries
+    .filter(e => e.action === 'demo_identity').map(e => e.caller).sort();
+
+  const burst = await Promise.all([run(control), ...Array.from({ length: 9 }, mint)]);
+  assert.equal(burst[0].ok, true);
+  assert.ok(burst.slice(1).every(r => r.statusCode === 200));
+  assert.equal((await mint()).statusCode, 429);
+  assert.equal((await run(control)).status, 429);
+  assert.equal((await run({ ...control, id: other.id })).ok, true);
+  assert.deepEqual(await opens(other.id), ['Demo: ' + email]);
+
+  now += 2000; // next rate window and clock hour, still inside the rolling hour
+  assert.equal((await mint()).statusCode, 200);
+  assert.equal((await run({ ...control, email: 'ben@globex.example' })).ok, true);
+  assert.deepEqual(await opens(id), ['Demo: ' + email, 'Demo: ben@globex.example']);
+  now += 3598_000;
+  assert.equal((await mint()).statusCode, 200);
+  assert.deepEqual(await opens(id), ['Demo: ' + email, 'Demo: ' + email, 'Demo: ben@globex.example']);
 });

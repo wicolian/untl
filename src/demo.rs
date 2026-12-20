@@ -475,22 +475,6 @@ pub const IDENTITY_PEOPLE: [&str; 2] = [ANA, BEN];
 /// server's own records: the demo scope, the demo guest owner, the story seed
 /// and the story title. Real workspaces, ended apps and every other app never
 /// qualify.
-pub fn identity_people(conn: &Connection, app: &str, now: i64) -> Outcome<Option<Vec<&'static str>>> {
-    // Tests cannot set the process environment without racing other tests, so
-    // a test-only flag stands in for the demo scope. Production reads the env.
-    #[cfg(test)]
-    if TEST_DEMO_SCOPE.load(std::sync::atomic::Ordering::Relaxed) {
-        return identity_people_in(Some("demo:test"), conn, app, now);
-    }
-    let scope = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
-    identity_people_in(scope.as_deref(), conn, app, now)
-}
-
-#[cfg(test)]
-static TEST_DEMO_SCOPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The check above with the workspace scope passed in, so tests can prove a
-/// real account's scope and an unscoped server never qualify.
 pub fn identity_people_in(
     scope: Option<&str>,
     conn: &Connection,
@@ -543,7 +527,13 @@ pub fn identity_people_in(
 
 /// The email of a live demo session for this app, if the bearer is one. The
 /// session is short-lived, belongs to this one app and is marked as demo.
-pub fn session_email(conn: &Connection, app: &str, raw: &str, now: i64) -> Outcome<Option<String>> {
+pub fn session_email(
+    scope: Option<&str>,
+    conn: &Connection,
+    app: &str,
+    raw: &str,
+    now: i64,
+) -> Outcome<Option<String>> {
     let digest = Sha256::digest(raw.as_bytes()).to_vec();
     let row: Option<(String, i64)> = conn
         .query_row(
@@ -558,7 +548,7 @@ pub fn session_email(conn: &Connection, app: &str, raw: &str, now: i64) -> Outco
     if expires <= now {
         return Ok(None);
     }
-    let Some(people) = identity_people(conn, app, now)? else {
+    let Some(people) = identity_people_in(scope, conn, app, now)? else {
         return Ok(None);
     };
     if !people.contains(&email.as_str()) {
@@ -567,10 +557,20 @@ pub fn session_email(conn: &Connection, app: &str, raw: &str, now: i64) -> Outco
     Ok(Some(email))
 }
 
-/// Record a demo person's open: the usage feed marks the person as demo and
-/// the audit log gets an open line, the same way any open is recorded.
+const SESSION_MS: i64 = 3_600_000;
+
+/// Check and record in the same write transaction, even for simultaneous opens.
 fn record_identity_open(conn: &Connection, app: &str, email: &str, now: i64) -> Outcome<()> {
     let who = format!("Demo: {email}");
+    let recent: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM app_activity WHERE app=?1 AND at>?2
+         AND json_extract(entry, '$.action')='demo_identity' AND json_extract(entry, '$.caller')=?3)",
+        params![app, now - SESSION_MS, who],
+        |r| r.get(0),
+    )?;
+    if recent {
+        return Ok(());
+    }
     crate::usage::record(conn, app, &who, crate::usage::Kind::Open, "", now)?;
     let entry = json!({
         "at": now, "app": app, "action": "demo_identity", "kind": "open",
@@ -588,6 +588,7 @@ fn record_identity_open(conn: &Connection, app: &str, email: &str, now: i64) -> 
 /// the request names only one of the two story emails.
 async fn demo_identity(
     State(db): State<Database>,
+    axum::Extension(scope): axum::Extension<crate::api::WorkspaceScope>,
     Path(token): Path<String>,
     Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
@@ -615,25 +616,34 @@ async fn demo_identity(
             if crate::apps::share_with(&row.2).is_some() || crate::apps::sign_in_required(&row.2) {
                 return Err(Error::gone());
             }
-            if identity_people(conn, &row.0, now)?.is_none() {
+            if identity_people_in(scope.0.as_deref(), conn, &row.0, now)?.is_none() {
                 return Err(Error::missing());
             }
+            crate::tables::rate(conn, &row.0, "demo_identity", 10, now,
+                "Please wait a moment before trying again.")?;
             Ok((row.0, row.1))
         })
         .await?;
-    if crate::cloud::origin().is_some() {
+    // Keep only the digest, including when the runtime issued the token.
+    // The proxy can then authenticate the bearer before sending it upstream.
+    let (session, expires) = if crate::cloud::origin().is_some() {
         let issued = crate::cloud::demo_session(&app_id, &email).await?;
-        let session = issued["token"].as_str().ok_or_else(Error::internal)?.to_owned();
-        let expires = issued["expires"].as_i64().unwrap_or(deadline);
-        let (app, who) = (app_id.clone(), email.clone());
-        db.transact(move |conn, now| record_identity_open(conn, &app, &who, now)).await?;
-        return Ok(Json(json!({"session": session, "email": email, "demo": true, "expires": expires})));
-    }
+        if issued["demo"] != true || issued["email"] != email {
+            return Err(Error::internal());
+        }
+        let token = issued["token"].as_str().ok_or_else(Error::internal)?;
+        let expires = issued["expires"].as_i64().ok_or_else(Error::internal)?;
+        (token.to_owned(), expires.min(deadline))
+    } else {
+        (crate::model::token(), deadline)
+    };
     let issued = db
         .transact(move |conn, now| {
-            conn.execute("DELETE FROM demo_sessions WHERE expires<?1", [now])?;
-            let session = crate::model::token();
-            let expires = (now + 3_600_000).min(deadline);
+            let expires = expires.min(now + SESSION_MS);
+            if expires <= now {
+                return Err(Error::gone());
+            }
+            conn.execute("DELETE FROM demo_sessions WHERE expires<=?1", [now])?;
             conn.execute(
                 "INSERT INTO demo_sessions(digest,app,email,demo,expires) VALUES(?1,?2,?3,1,?4)",
                 params![Sha256::digest(session.as_bytes()).to_vec(), app_id, email, expires],
@@ -1660,10 +1670,10 @@ mod story_tests {
     /// the open as a demo person.
     #[tokio::test]
     async fn a_demo_story_link_signs_in_as_a_sample_person_and_ana_sees_only_northwind_rows() {
-        super::TEST_DEMO_SCOPE.store(true, std::sync::atomic::Ordering::Relaxed);
         let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
         let db = Database::open(path.clone()).unwrap();
-        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let app = crate::api::router_in(db, path.with_extension("dist"), Some("demo:test"));
+        let f = Fixture { app, path };
         let demo = "demo.untl.fyi";
         let guest = signup(&f.app, demo, "d3m0i9@demo.invalid").await;
         let (code, out, _) = call(&f.app, demo, &guest, "/api/demo/story", json!({})).await;
@@ -1730,6 +1740,18 @@ mod story_tests {
         assert_eq!(list.len(), 4, "{rows}");
         assert!(list.iter().all(|r| r["account"] == "Globex"), "{rows}");
 
+        // A burst is throttled even if it straddles a ten-second window.
+        let mut limited = false;
+        for _ in 0..21 {
+            let (code, out, _) = call(&f.app, demo, "", &mint, json!({"email": super::ANA})).await;
+            if code == 429 {
+                limited = true;
+                break;
+            }
+            assert_eq!(code, 200, "{out}");
+        }
+        assert!(limited, "the demo mint must rate limit a burst");
+
         // Activity records the demo open.
         let (_, activity, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}/activity"), Value::Null).await;
         assert!(
@@ -1740,6 +1762,13 @@ mod story_tests {
                 .any(|e| e["caller"] == "Demo: ana@northwind.example" && e["kind"] == "open"),
             "{activity}"
         );
+        for person in super::IDENTITY_PEOPLE {
+            let caller = format!("Demo: {person}");
+            let opens = activity["entries"].as_array().unwrap().iter()
+                .filter(|e| e["caller"] == caller && e["action"] == "demo_identity")
+                .count();
+            assert_eq!(opens, 1, "{activity}");
+        }
         let (_, usage, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}/usage"), Value::Null).await;
         assert!(
             usage["events"]
@@ -1749,8 +1778,6 @@ mod story_tests {
                 .any(|e| e["who"] == "Demo: ana@northwind.example"),
             "{usage}"
         );
-
-        super::TEST_DEMO_SCOPE.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The scope check itself: only a `demo:` workspace scope can qualify.
@@ -1790,7 +1817,9 @@ mod story_tests {
     async fn a_demo_identity_request_is_refused_outside_a_story_app() {
         let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
         let db = Database::open(path.clone()).unwrap();
-        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let account = crate::api::router_in(db.clone(), path.with_extension("dist"), Some("account:test"));
+        let app = crate::api::router_in(db, path.with_extension("dist"), Some("demo:test"));
+        let f = Fixture { app, path };
         let demo = "demo.untl.fyi";
         let guest = signup(&f.app, demo, "r3f0s3@demo.invalid").await;
         let (code, out, _) = call(&f.app, demo, &guest, "/api/demo/story", json!({})).await;
@@ -1806,6 +1835,23 @@ mod story_tests {
         let (_, info, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}"), Value::Null).await;
         let share = info["token"].as_str().unwrap().to_owned();
         let mint = format!("/api/share/{share}/demo-identity");
+
+        // Prove this router actually offers identities on the seeded app
+        // before checking the same title on an unseeded app below.
+        let (code, seeded, _) = call(&f.app, demo, "", &mint, json!({"email": super::ANA})).await;
+        assert_eq!(code, 200, "{seeded}");
+
+        // The same link and bearer on another router cannot inherit demo scope.
+        let auth = format!("Bearer {}", seeded["session"].as_str().unwrap());
+        let link = format!("/api/share/{share}");
+        let ((code, page), (other_code, other)) = tokio::join!(
+            call_auth(&f.app, demo, "", &link, &auth, Value::Null),
+            call_auth(&account, demo, "", &link, &auth, Value::Null),
+        );
+        assert_eq!(code, 200, "{page}");
+        assert_eq!(page["demoSignedIn"], super::ANA);
+        assert_eq!(other_code, 200, "{other}");
+        assert!(other.get("demoIdentity").is_none() && other.get("demoSignedIn").is_none());
 
         // A non-story email, a Brightline person and free text are refused.
         for bad in [
