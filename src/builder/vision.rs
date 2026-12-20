@@ -252,7 +252,7 @@ async fn look(shots: &[Shot], measured: &[Finding], nexus: &Nexus, limit: Durati
         parts.push(json!({"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{}", b64(&shot.jpeg))}}));
     }
     let body = json!({
-        "model": "auto", "max_tokens": 1800, "reasoning_effort": "low",
+        "model": "auto", "max_tokens": 3000, "reasoning_effort": "low",
         "messages": [
             {"role": "system", "content": format!("VISUAL REVIEW NOTES\n{}\n", super::skills::vision_digest())},
             {"role": "user", "content": parts},
@@ -271,7 +271,12 @@ async fn look(shots: &[Shot], measured: &[Finding], nexus: &Nexus, limit: Durati
     }
     let answer: Value = tokio::time::timeout(limit, reply.json()).await.ok()?.ok()?;
     let ms = began.elapsed().as_millis() as u64;
-    let content = answer["choices"][0]["message"]["content"].as_str().unwrap_or_default();
+    // A reply that spent its budget reasoning has no answer: treat it as no
+    // vision result rather than as a clean screen.
+    let content = answer["choices"][0]["message"]["content"].as_str()?;
+    if content.trim().is_empty() {
+        return None;
+    }
     let issues = parse_issues(content);
     let usage = &answer["usage"];
     let receipt = json!({
