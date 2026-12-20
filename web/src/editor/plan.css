@@ -38,21 +38,25 @@
   font-weight: 600;
   letter-spacing: -0.02em;
 }
-.plan-purpose {
-  margin: 4px 0 0;
-  color: var(--body);
-  font-size: var(--text-md);
-  line-height: 1.45;
-  max-width: 68ch;
+.plan-head > div { width: 100%; }
+.plan-summary {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 12px;
+  margin-top: 12px;
 }
-.plan-who {
-  margin: 4px 0 0;
-  color: var(--quiet);
-  font-size: var(--text-xs);
+.plan-summary textarea,
+.plan-description {
+  background: var(--panel);
+  color: var(--ink);
+  border-color: var(--line-strong);
+  box-shadow: none;
+  font-size: var(--text-sm);
 }
-.plan-who span {
-  padding: 0 4px;
-  color: var(--graphite);
+.plan-description { height: 32px; }
+.plan-action-controls .plan-who { max-width: 100%; }
+@media (max-width: 640px) {
+  .plan-summary { grid-template-columns: minmax(0, 1fr); }
 }
 
 .plan-card {
