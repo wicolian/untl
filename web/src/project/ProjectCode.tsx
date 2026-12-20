@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../api";
+import GitHubSync from "../editor/GitHubSync";
 import { Button } from "@/components/ui/button";
 import type { Problem } from "./CodeEditor";
 import "./project-code.css";
@@ -475,6 +476,14 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
           You can read this code. Ask an owner or builder to change it.
         </p>
       )}
+      <GitHubSync
+        projectId={projectId}
+        refresh={tree.n}
+        onPulled={(file) => {
+          void load();
+          if (file) onSaved(file, "Pulled from GitHub");
+        }}
+      />
       {status && (
         <p className={"pc-status is-" + status.tone} role={status.tone === "bad" ? "alert" : "status"}>
           {status.text}

@@ -5,12 +5,12 @@
 mod agent;
 mod asks;
 mod derived;
-mod files;
+pub(crate) mod files;
 mod honest;
 pub mod kit;
 pub mod hosted;
 mod nexus;
-mod project_files;
+pub(crate) mod project_files;
 mod prompt;
 mod sandbox;
 mod starters;
@@ -653,6 +653,9 @@ pub async fn store(
             Ok(json!({"project": id, "version": version, "title": title}))
         })
         .await?;
+    if let Some(project) = saved["project"].as_str() {
+        crate::github_push::after_version(&db, project);
+    }
     let mut result = saved;
     result["summary"] = json!(ending.summary);
     result["answer"] = json!(ending.answer);

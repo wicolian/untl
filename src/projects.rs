@@ -623,7 +623,8 @@ async fn add(
     Path(id): Path<String>,
     Json(input): Json<Add>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |conn, now| {
+    let hook = id.clone();
+    let reply = db.transact(move |conn, now| {
         let user = owner(conn, &h)?;
         project_row(conn, user, &id)?;
         let message = clean_message(&input.message, "Saved in Code")?;
@@ -651,7 +652,9 @@ async fn add(
         let version = insert_version(conn, &id, &normalized, &message, &author, now)?;
         Ok(Json(json!({"project": project_row(conn, user, &id)?, "version": version})))
     })
-    .await
+    .await?;
+    crate::github_push::after_version(&db, &hook);
+    Ok(reply)
 }
 
 async fn version_file(
@@ -705,7 +708,8 @@ async fn restore(
     Json(input): Json<Restore>,
 ) -> Outcome<Json<Value>> {
     fill(&db, &h, &id, input.n).await?;
-    db.transact(move |conn, now| {
+    let hook = id.clone();
+    let reply = db.transact(move |conn, now| {
         let user = owner(conn, &h)?;
         project_row(conn, user, &id)?;
         let (file, source): (String, Option<String>) = conn
@@ -721,7 +725,9 @@ async fn restore(
         let version = insert_built(conn, &id, &file, source.as_deref(), &message, "You", now)?;
         Ok(Json(json!({"project": project_row(conn, user, &id)?, "version": version})))
     })
-    .await
+    .await?;
+    crate::github_push::after_version(&db, &hook);
+    Ok(reply)
 }
 
 /// Build the page of an old version again when only its sources were kept.

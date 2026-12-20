@@ -11,6 +11,7 @@ import {
 import {
   ExternalLink,
   FileText,
+  GitBranch,
   Languages,
   Layers3,
   Square,
@@ -46,6 +47,7 @@ import { hasServer, takePublished } from "./files";
 import { HistoryView } from "./HistoryView";
 import { LiveRecords } from "./LiveRecords";
 import { Modal } from "./Modal";
+import GitHubSync from "./GitHubSync";
 import { MoreMenu, type MenuItem } from "./MoreMenu";
 import { AccessSheet, defaultRuleOf, textFields } from "./AccessSheet";
 import { ActivityFeed } from "./Activity";
@@ -197,6 +199,7 @@ export function LiveEditor({
   const [tableError, setTableError] = useState("");
   // Project versions: the history behind chat changes and Update.
   const [project, setProject] = useState<string | null>(app.project ?? null);
+  const [githubProject, setGithubProject] = useState<string | null>(null);
   const [versions, setVersions] = useState<ProjectVersion[]>([]);
   const [messages, setMessages] = useState<ProjectMessage[]>([]);
   const [codeFile, setCodeFile] = useState<string | null>(null);
@@ -698,6 +701,19 @@ export function LiveEditor({
           { heading: "App" },
         ]
       : []),
+    ...(canChange
+      ? [
+          {
+            label: "GitHub",
+            icon: GitBranch,
+            onSelect: () => {
+              void ensureProject()
+                .then((r) => setGithubProject(r.project.id))
+                .catch(() => {});
+            },
+          },
+        ]
+      : []),
     ...(reuse ? [{ label: "Reuse as a new app", icon: Layers3, onSelect: () => reuse(app) }] : []),
     ...skill.items,
     { label: "Results report", icon: FileText, onSelect: () => window.open("#report/" + app.id, "_blank", "noopener") },
@@ -1015,6 +1031,18 @@ export function LiveEditor({
 
   return (
     <>
+      {githubProject && (
+        <Modal title="GitHub" close={() => setGithubProject(null)}>
+          <GitHubSync
+            projectId={githubProject}
+            refresh={versions.length}
+            onPulled={() => {
+              void loadVersions(githubProject);
+              bumpApp((n) => n + 1);
+            }}
+          />
+        </Modal>
+      )}
       <EditorShell
         label="App editor"
         back={() => {

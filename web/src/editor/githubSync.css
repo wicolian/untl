@@ -1,0 +1,105 @@
+/* GitHub link strip in the Code tab and the app page GitHub dialog.
+ * Theme tokens only, 1px borders (theme.css). */
+.ghsync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+  color: var(--ink);
+}
+.ghsync.is-form {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.ghsync-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ghsync-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--quiet);
+}
+.ghsync-note {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ghsync-note strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ghsync-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.ghsync-repo:hover {
+  text-decoration: underline;
+}
+.ghsync-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+  flex: 1 1 180px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.ghsync-field input,
+.ghsync-field select {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.ghsync-field input:focus-visible,
+.ghsync-field select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.ghsync-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ghsync-link {
+  font-size: 12px;
+}
+.ghsync-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+}
+.ghsync-error {
+  color: var(--danger, #b42318);
+  font-size: 12px;
+}
+.ghsync-notice {
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ghsync.is-bad {
+  border-color: var(--danger, #b42318);
+}

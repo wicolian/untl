@@ -65,8 +65,7 @@ struct Stored {
     source: Option<Source>,
 }
 
-fn stored(conn: &Connection, h: &HeaderMap, id: &str, n: i64) -> Outcome<(i64, Stored)> {
-    let user = owner(conn, h)?;
+fn stored_for(conn: &Connection, user: i64, id: &str, n: i64) -> Outcome<Stored> {
     let project = crate::projects::project_row(conn, user, id)?;
     let (file, source): (String, Option<String>) = conn
         .query_row(
@@ -76,15 +75,45 @@ fn stored(conn: &Connection, h: &HeaderMap, id: &str, n: i64) -> Outcome<(i64, S
         )
         .optional()?
         .ok_or_else(Error::missing)?;
-    Ok((
-        user,
-        Stored {
-            title: project["title"].as_str().unwrap_or("App").to_owned(),
-            app: project["app"].as_str().map(str::to_owned),
-            file,
-            source: source.and_then(|s| serde_json::from_str(&s).ok()),
-        },
-    ))
+    Ok(Stored {
+        title: project["title"].as_str().unwrap_or("App").to_owned(),
+        app: project["app"].as_str().map(str::to_owned),
+        file,
+        source: source.and_then(|s| serde_json::from_str(&s).ok()),
+    })
+}
+
+fn stored(conn: &Connection, h: &HeaderMap, id: &str, n: i64) -> Outcome<(i64, Stored)> {
+    let user = owner(conn, h)?;
+    Ok((user, stored_for(conn, user, id, n)?))
+}
+
+/// The files a version exports: the template, the project files, the app's own
+/// files, `untl.json` and a README. None for a one-page version, which has no
+/// project files to push.
+pub(crate) fn export_entries(
+    conn: &Connection,
+    user: i64,
+    id: &str,
+    n: i64,
+    manifest_now: i64,
+) -> Outcome<Option<(String, BTreeMap<String, String>)>> {
+    let stored = stored_for(conn, user, id, n)?;
+    let Some(source) = stored.source.as_ref() else {
+        return Ok(None);
+    };
+    let own = own_files(source);
+    let manifest = manifest(conn, user, &stored, manifest_now);
+    let root = slug(&stored.title);
+    let mut entries: BTreeMap<String, String> = TEMPLATE
+        .iter()
+        .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
+        .chain(PROJECT_FILES.iter().map(|(p, t)| ((*p).to_owned(), (*t).to_owned())))
+        .collect();
+    entries.extend(own);
+    entries.insert("untl.json".into(), serde_json::to_string_pretty(&manifest)?);
+    entries.insert("README.md".into(), readme(&stored.title));
+    Ok(Some((root, entries)))
 }
 
 /// The app's own files of a version, with the made files filled in, so an old
@@ -226,6 +255,7 @@ async fn build_and_store(
             crate::projects::insert_built(conn, &project, &page, Some(&source), &message, "You", now)
         })
         .await?;
+    crate::github_push::after_version(db, id);
     Ok(Json(json!({"ok": true, "file": file, "files": files, "version": version})))
 }
 
@@ -320,6 +350,20 @@ async fn import(
     build_and_store(&db, &h, &id, files, message, true, &Sandbox::configured()).await
 }
 
+/// Import a project's files from GitHub as the next version, with the same
+/// path and locked-file rules as a zip import.
+pub(crate) async fn import_archive(
+    db: &Database,
+    h: &HeaderMap,
+    id: &str,
+    message: &str,
+    archive: BTreeMap<String, Vec<u8>>,
+) -> Outcome<Json<Value>> {
+    let message = clean_message(message, "Pulled from GitHub")?;
+    let files = checked(files_from_zip(archive)?)?;
+    build_and_store(db, h, id, files, message, true, &Sandbox::configured()).await
+}
+
 fn slug(title: &str) -> String {
     let s: String = title
         .to_lowercase()
@@ -381,21 +425,10 @@ async fn zip_out(
 ) -> Outcome<Response> {
     let (name, bytes) = db
         .transact(move |conn, now| {
-            let (user, stored) = stored(conn, &h, &id, n)?;
-            let source = stored.source.as_ref().ok_or_else(|| {
+            let user = owner(conn, &h)?;
+            let (root, entries) = export_entries(conn, user, &id, n, now)?.ok_or_else(|| {
                 Error::bad("This version is one HTML page, not a project. Download the file instead.")
             })?;
-            let own = own_files(source);
-            let manifest = manifest(conn, user, &stored, now);
-            let root = slug(&stored.title);
-            let mut entries: BTreeMap<String, String> = TEMPLATE
-                .iter()
-                .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
-                .chain(PROJECT_FILES.iter().map(|(p, t)| ((*p).to_owned(), (*t).to_owned())))
-                .collect();
-            entries.extend(own);
-            entries.insert("untl.json".into(), serde_json::to_string_pretty(&manifest)?);
-            entries.insert("README.md".into(), readme(&stored.title));
             let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
             let options = zip::write::SimpleFileOptions::default()
                 .compression_method(zip::CompressionMethod::Deflated);
