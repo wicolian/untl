@@ -726,7 +726,7 @@ pub(crate) fn status_message(status: u16) -> &'static str {
 // holds styles, the tail holds scripts. Quoting a label targets an interior edit.
 const INLINE_DRAFT_BYTES: usize = 80_000;
 
-fn draft_context(source: &str, prompt: &str) -> String {
+pub(crate) fn draft_context(source: &str, prompt: &str) -> String {
     if source.len() <= INLINE_DRAFT_BYTES {
         return source.to_owned();
     }
@@ -849,6 +849,9 @@ async fn make_at(
     }
     if !auto_fix.is_empty() && !(repair && !repair_action && !components) {
         return Err(Error::bad(crate::autofix::UNAVAILABLE));
+    }
+    if previous.contains(crate::builder::MARK) {
+        return Err(Error::bad("Open this project in Studio to edit its React files."));
     }
     if components && previous.len() > INLINE_DRAFT_BYTES {
         return Err(Error::bad("Reduce the component layout to 80 KB before revising."));

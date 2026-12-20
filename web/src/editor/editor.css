@@ -822,6 +822,21 @@ button.ed-state:hover {
   font-size: 12px;
 }
 
+.studio-simple {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0 8px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  min-height: 36px;
+}
+.studio-simple .u-link {
+  min-height: 36px;
+  font-size: inherit;
+}
+
 /* Stage: the app fills the rest. No frame around the app. */
 .ed-bar {
   display: flex;

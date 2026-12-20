@@ -1071,3 +1071,58 @@ async fn oversized_requests_retry_once_with_less_context_and_no_provider_switch(
     assert!(calls[1].to_string().len() < calls[0].to_string().len());
     assert!(sent.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_failed_tool_turn_can_still_save_a_compiled_editable_project() {
+    let f = Fixture::new();
+    let cookie = f.signup("compact").await;
+    let prepared = prepared_for(&f, &cookie, "Build a deals list").await;
+    let owner = prepared.owner;
+    // Tool requests fail. A plain component needs a compiler-guided repair.
+    let app = Router::new().route(
+        "/",
+        post(|Json(body): Json<Value>| async move {
+            if body["tools"].is_array() {
+                return axum::http::StatusCode::BAD_REQUEST.into_response();
+            }
+            let code = if body["messages"].to_string().contains("TS1005") {
+                CLEAN_APP
+            } else {
+                "export default function App() { return <main>;"
+            };
+            let event = json!({"model": "test", "choices": [{"delta": {"content": code}, "finish_reason": "stop"}]});
+            format!("data: {event}\n\ndata: [DONE]\n\n").into_response()
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let sandbox = sandbox::Sandbox::Fake(Arc::new(|files, _| {
+        if files["src/App.tsx"] == CLEAN_APP {
+            Ok(sandbox::Reply { ok: true, html: Some(PAGE.into()), ..Default::default() })
+        } else {
+            Ok(sandbox::Reply {
+                diagnostics: vec![sandbox::Diagnostic { file: "src/App.tsx".into(), message: "TS1005: expected }".into(), line: 1, col: 1 }],
+                ..Default::default()
+            })
+        }
+    }));
+    let ending = work_at(prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &sandbox).await;
+    assert!(ending.ok && !ending.one_page, "{}", ending.message);
+    let saved = store(&f.db, owner, None, "Build a deals list", ending).await.unwrap_or_else(|e| panic!("{}", e.message()));
+    let path = format!("/api/projects/{}/versions/1", saved["project"].as_str().unwrap());
+    let version = f.call(&cookie, &path, Value::Null).await.1;
+    assert_eq!(version["source"]["files"]["src/App.tsx"], CLEAN_APP);
+    assert!(version["file"].as_str().unwrap().contains(agent::MARK));
+}
+
+#[tokio::test]
+async fn the_page_editor_does_not_rewrite_compiled_project_html() {
+    let f = Fixture::new();
+    let cookie = f.signup("editor").await;
+    let previous = PAGE.replace("</head>", &format!("{MARK}</head>"));
+    let input = json!({"prompt": "Change the heading", "previous": previous, "selection": []});
+    let (status, reply, _) = f.call(&cookie, "/api/generate", input).await;
+    assert_eq!(status, 400);
+    assert!(reply["error"].as_str().unwrap().contains("React files"));
+}

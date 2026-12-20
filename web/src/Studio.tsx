@@ -982,8 +982,9 @@ export function Studio({
   const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
   // Inline asks in the build chat, and what to run once one is answered.
   const [asks, setAsks] = useState<Ask[]>([]);
+  type BuildRequest = { text: string; nexus?: boolean; label?: string; upgrade?: boolean };
   type Replay =
-    | { repair: boolean; request?: { text: string; nexus?: boolean; label?: string } }
+    | { repair: boolean; request?: BuildRequest }
     | { publish: { deadline: number; access: Extract<AccessAnswer, { who: string }> } };
   const checkingData = useRef(false);
   const replays = useRef<Record<string, Replay>>({});
@@ -995,7 +996,7 @@ export function Studio({
   // config) before it can start again with fresh state.
   const [resume, setResume] = useState<{
     repair: boolean;
-    request?: { text: string; nexus?: boolean; label?: string };
+    request?: BuildRequest;
     datasetId?: string;
   } | null>(null);
   const pendingAccess = useRef<Extract<AccessAnswer, { who: string }> | null>(null);
@@ -1552,16 +1553,19 @@ export function Studio({
   }
   async function build(
     repair = false,
-    request?: { text: string; nexus?: boolean; label?: string },
+    request?: BuildRequest,
     skipAsk = false,
     approved?: Plan,
   ) {
-    // New apps on Nexus, and every change to one, go to the project builder.
-    const viaAgent =
-      context.enabled &&
-      (!!approved || (draft
-        ? isProject(draft.html)
-        : config.provider === "nexus" && !(components && selection.length > 0)));
+    // Never send a compiled project to the single-page editor, even if
+    // Nexus was disabled after this project was created.
+    const projectEdit = draft && (isProject(draft.html) || request?.upgrade);
+    if (projectEdit && !context.enabled) {
+      fail("Project edits need Nexus Auto. You can still edit the files in Code.");
+      return;
+    }
+    const viaAgent = context.enabled && (!!approved || !!projectEdit ||
+      (!draft && config.provider === "nexus" && !(components && selection.length > 0)));
     const viaNexus =
       viaAgent ||
       (repair && context.enabled) ||
@@ -1668,9 +1672,11 @@ export function Studio({
       request?.label ??
       (repair
         ? "Fixing the error"
-        : draft
-          ? "Revising your app"
-          : "Building your app");
+        : request?.upgrade
+          ? "Upgrading your app"
+          : draft
+            ? "Revising your app"
+            : "Building your app");
     const providerName = viaNexus ? "Nexus Auto" : active;
     if (!draft) {
       if (saveTimer.current !== undefined) {
@@ -1684,7 +1690,7 @@ export function Studio({
     }
     stopAuto();
     const controller = new AbortController();
-    const submittedRevision = !request && !repair ? revision : null;
+    const submittedRevision = (!request || request.upgrade) && !repair ? revision : null;
     buildController.current = controller;
     setDone(null);
     setCancelled("");
@@ -1758,7 +1764,7 @@ export function Studio({
         );
         // The app runs once in the preview. If it fails, the builder gets the
         // error and fixes it, one time.
-        if (!repair)
+        if (!repair && isProject(sketch.html))
           applyAuto({
             phase: "checking",
             token: "project",
@@ -1952,6 +1958,16 @@ export function Studio({
     plan?: Plan,
   ): Promise<{ sketch?: Sketch; answer?: string }> {
     const file = draft ? draftFileOf(draft) : "";
+    // flushSaves can cancel the debounce before a new template or a recent
+    // edit has reached the server. The builder reads the saved version.
+    if (draft && saving.current)
+      throw Error("Wait for your draft to save, then try again.");
+    if (draft && projectRef.current && file !== lastProjectFile.current) {
+      recordVersion(file, "Draft saved");
+      await flushSaves();
+      if (file !== lastProjectFile.current)
+        throw Error("Wait for your draft to save, then try again.");
+    }
     const project = draft
       ? (projectRef.current ?? (await ensureProject(file)))
       : null;
@@ -3406,7 +3422,7 @@ export function Studio({
               onSend={() => void build()}
               onStop={() => buildRun?.controller.abort()}
               busy={!!buildRun}
-              disabled={!draft || (!!busy && !buildRun) || viewingOlder || !!stock}
+              disabled={!draft || (!!busy && !buildRun) || viewingOlder || !!stock || (isProject(draft.html) && !context.enabled)}
               placeholder={
                 stock
                   ? "Stock counts use built-in rules"
@@ -3449,8 +3465,34 @@ export function Studio({
               note={
                 stock
                   ? "This count uses the built-in rules. Reviewers see only assigned items."
-                  : needsKey
-                    ? "Add a model key to change this app by chat."
+                  : !isProject(draft.html) && !viewingOlder ? (
+                    <>
+                      <div className="studio-simple">
+                        <strong>Simple version</strong>
+                        {context.enabled && (
+                          <button
+                            type="button"
+                            className="u-link"
+                            disabled={!!busy || !!buildRun}
+                            onClick={() => void build(false, {
+                              text: revision.trim() || "Rebuild this app as a React project. Keep its features and layout.",
+                              upgrade: true,
+                            })}
+                          >
+                            Upgrade to full app
+                          </button>
+                        )}
+                      </div>
+                      {context.enabled
+                        ? revision.trim()
+                          ? "Send keeps this page in HTML. Upgrade includes your change in a React project."
+                          : "Upgrade to edit and download the React files."
+                        : needsKey
+                          ? "Add a model key to edit this page. Upgrading needs Nexus Auto."
+                          : "This app uses one HTML page. Upgrading needs Nexus Auto."}
+                    </>
+                  ) : isProject(draft.html) && !context.enabled
+                    ? "Project edits need Nexus Auto. You can still edit the files in Code."
                     : undefined
               }
             />
