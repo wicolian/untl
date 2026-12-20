@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { optional } from "../optional";
 import type { ProjectVersion } from "../CodeView";
 import type { AppRun } from "../v2types";
+import { AppFacts, type Usage } from "./AppOverview";
 import "./activity.css";
 
 // What happened in an app, newest first: who opened it, which actions ran and
@@ -77,9 +78,14 @@ function localEntries(app: AppRun, versions: ProjectVersion[]): Entry[] {
 const when = (t: number) =>
   new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function ActivityFeed({ app, versions }: { app: AppRun; versions: ProjectVersion[] }) {
+export function ActivityFeed({ app, versions, records, version }: {
+  app: AppRun;
+  versions: ProjectVersion[];
+  records: number | null;
+  version?: number;
+}) {
   const [server, setServer] = useState<Entry[] | null | "missing">(null);
-  const [opens, setOpens] = useState<number | null>(null);
+  const [usage, setUsage] = useState<Usage["summary"] | null>(undefined);
   useEffect(() => {
     let alive = true;
     const id = encodeURIComponent(app.id);
@@ -91,17 +97,18 @@ export function ActivityFeed({ app, versions }: { app: AppRun; versions: Project
         setServer(list.map(readEntry).filter((e): e is Entry => !!e));
       },
     );
-    // The usage route keeps its totals under `summary`.
-    void optional<{ opens?: number; visitors?: number; summary?: { opens?: number } }>(
-      `/api/apps/${id}/usage`,
-    ).then((r) => {
-      if (alive && r.state === "ok")
-        setOpens(r.data.summary?.opens ?? r.data.opens ?? r.data.visitors ?? null);
+    // Both the summary and tiles count visitors, never distinct audit actors.
+    void optional<Usage & { opens?: number; visitors?: number }>(`/api/apps/${id}/usage`).then((r) => {
+      if (!alive) return;
+      if (r.state !== "ok") return setUsage(null);
+      const { summary, opens, visitors } = r.data;
+      const total = summary?.opens ?? opens ?? visitors;
+      setUsage(summary || total != null ? { ...summary, opens: total } : null);
     });
     return () => {
       alive = false;
     };
-  }, [app.id]);
+  }, [app.id, app.version, app.closedAt]);
   const entries = [
     ...(server && server !== "missing" ? server : []),
     ...localEntries(app, versions),
@@ -109,11 +116,10 @@ export function ActivityFeed({ app, versions }: { app: AppRun; versions: Project
   const actions = server && server !== "missing" ? server.filter((e) => e.kind === "action").length : null;
   const cost =
     server && server !== "missing" ? server.reduce((sum, e) => sum + (e.cost ?? 0), 0) : null;
-  const people =
-    server && server !== "missing"
-      ? new Set(server.filter((e) => e.kind !== "preview").map((e) => e.who).filter(Boolean)).size
-      : null;
-  return (
+  const opens = usage?.opens;
+  const people = usage?.people;
+  const lastAction = server && server !== "missing" ? server.reduce((at, e) => Math.max(at, e.at), 0) : 0;
+  const feed = (
     <div className="act">
       <dl className="act-tiles">
         <div>
@@ -155,5 +161,11 @@ export function ActivityFeed({ app, versions }: { app: AppRun; versions: Project
         ))}
       </ol>
     </div>
+  );
+  return (
+    <>
+      <AppFacts app={app} records={records} version={version} usage={usage} lastAction={lastAction} />
+      {feed}
+    </>
   );
 }

@@ -132,6 +132,14 @@ export function EditorShell({
   // The Contract panel is closed by default in every state; it opens from the
   // shield button, or from Details in the Publish popover.
   const [contractOpen, setContractOpen] = useState(false);
+  // Match the mobile layout in editor.css. Mount only the visible tab list.
+  const [compact] = useState(() => window.matchMedia("(max-width: 760px)"));
+  const [phone, setPhone] = useState(compact.matches);
+  useEffect(() => {
+    const update = () => setPhone(compact.matches);
+    compact.addEventListener("change", update);
+    return () => compact.removeEventListener("change", update);
+  }, [compact]);
   const [pane, setPane] = useState<"chat" | "app">(initialPane);
   const [untilOpen, setUntilOpen] = useState(false);
   const [endsValue, setEndsValue] = useState("");
@@ -175,7 +183,7 @@ export function EditorShell({
     }
   }
   // Split and Code share a mounted editor. Arrow keys move across both groups.
-  const viewTab = (t: (typeof tabs)[number], quiet: boolean, phone: boolean) => {
+  const viewTab = (t: (typeof tabs)[number], quiet: boolean) => {
     const Icon = tabIcons[t.id];
     const selected = tab === t.id;
     return (
@@ -203,7 +211,7 @@ export function EditorShell({
   };
   const primaryView = (t: (typeof tabs)[number]) =>
     t.id === "preview" || isCodeTab(t.id) || t.id === "outcome";
-  const tabList = (phone: boolean) => (
+  const tabList = () => (
     <div
       className="ed-tabs"
       role="tablist"
@@ -227,9 +235,9 @@ export function EditorShell({
       }}
     >
       <div className="ed-views" role="presentation">
-        {tabs.filter(primaryView).map((t) => viewTab(t, false, phone))}
+        {tabs.filter(primaryView).map((t) => viewTab(t, false))}
       </div>
-      {tabs.filter((t) => !primaryView(t)).map((t) => viewTab(t, true, phone))}
+      {tabs.filter((t) => !primaryView(t)).map((t) => viewTab(t, true))}
     </div>
   );
   const canUntil = !!(onSaveEnds || onCloseApp) && tone === "live";
@@ -363,7 +371,7 @@ export function EditorShell({
           {plan ? (
             <span className="ed-plan-label">Plan</span>
           ) : (
-            tabs.length > 0 && tabList(false)
+            !phone && tabs.length > 0 && tabList()
           )}
         </div>
         <div className="ed-right">
@@ -478,7 +486,7 @@ export function EditorShell({
           <MessageSquare size={16} aria-hidden="true" />
           Chat
         </button>
-        {tabs.length > 0 && !plan ? tabList(true) : (
+        {phone && tabs.length > 0 && !plan ? tabList() : (
           <button
             type="button"
             aria-pressed={pane === "app"}

@@ -13,6 +13,12 @@
 import { ApiError } from "../api";
 import type { AgentStep } from "../agentBuild";
 
+export type BuildCursor = { runId: string; after: number; steps: AgentStep[] };
+export type FollowRun = {
+  resume?: BuildCursor;
+  checkpoint: (cursor: BuildCursor) => void;
+};
+
 export type AguiEvent = { type: string; [key: string]: unknown };
 
 export type AguiInterrupt = {
@@ -142,9 +148,11 @@ export async function runAgui(
   input: AguiRunInput,
   signal: AbortSignal,
   onEvent: (event: AguiEvent) => void,
-  onRunId?: (runId: string) => void,
+  onRunId?: (runId: string, cursor: number) => void,
+  resume?: BuildCursor,
 ): Promise<void> {
   if (signal.aborted) throw abortError();
+  if (resume) return pollRun(resume.runId, resume.after, signal, onEvent);
   let response: Response;
   try {
     response = await fetch("/api/agui/run", {
@@ -169,7 +177,7 @@ export async function runAgui(
   if (type.includes("text/event-stream")) {
     await readSse(response, signal, (event) => {
       if (event.type === "RUN_STARTED" && typeof event.runId === "string")
-        onRunId?.(event.runId);
+        onRunId?.(event.runId, 0);
       onEvent(event);
     });
     return;
@@ -182,14 +190,19 @@ export async function runAgui(
     cursor?: number;
   } | null;
   if (!started?.runId) throw new ApiError("The build could not start. Please try again.", 400);
-  onRunId?.(started.runId);
-  let after = started.cursor ?? 0;
+  onRunId?.(started.runId, started.cursor ?? 0);
+  return pollRun(started.runId, started.cursor ?? 0, signal, onEvent);
+}
+
+async function pollRun(
+  runId: string, after: number, signal: AbortSignal, onEvent: (event: AguiEvent) => void,
+) {
   let delay = 350;
   for (;;) {
     if (signal.aborted) throw abortError();
     let page: { events: AguiEvent[]; next: number; done: boolean };
     try {
-      const poll = await fetch(`/api/agui/runs/${started.runId}/events?after=${after}`, {
+      const poll = await fetch(`/api/agui/runs/${encodeURIComponent(runId)}/events?after=${after}`, {
         cache: "no-store",
         credentials: "same-origin",
         mode: "same-origin",
@@ -219,7 +232,7 @@ export async function runAgui(
 }
 
 export async function cancelAguiRun(runId: string) {
-  await fetch(`/api/agui/runs/${runId}/cancel`, {
+  await fetch(`/api/agui/runs/${encodeURIComponent(runId)}/cancel`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: "{}",
@@ -249,6 +262,17 @@ export class AguiTracker {
   private calls = new Map<string, { step: AgentStep; args: string }>();
   private reasoning = new Map<string, AgentStep>();
   private seq = 0;
+
+  constructor(previous: AgentStep[] = []) {
+    this.steps = previous;
+    this.seq = previous.at(-1)?.id ?? 0;
+  }
+
+  // Re-read any unfinished tool or reasoning span from its start. This keeps
+  // private tool arguments and state snapshots out of browser storage.
+  checkpoint() {
+    return this.steps.some(step => step.state === "run") ? undefined : this.snapshot();
+  }
 
   onEvent(event: AguiEvent): boolean {
     switch (event.type) {
@@ -367,19 +391,23 @@ export async function runAguiToEnd(
   input: AguiRunInput,
   signal: AbortSignal,
   onSteps: (steps: AgentStep[]) => void,
+  follow?: FollowRun,
 ): Promise<{ result: AguiRunResult; steps: AgentStep[] }> {
-  const tracker = new AguiTracker();
-  let runId = "";
+  const tracker = new AguiTracker(follow?.resume?.steps);
+  let runId = follow?.resume?.runId ?? "";
+  let after = follow?.resume?.after ?? 0;
   const stop = () => {
-    if (runId) void cancelAguiRun(runId);
+    if (runId && signal.reason !== "detach") void cancelAguiRun(runId);
   };
   signal.addEventListener("abort", stop, { once: true });
   let outcome: AguiRunResult | null = null;
   try {
+    if (follow?.resume) onSteps(tracker.snapshot());
     await runAgui(
       input,
       signal,
       (event) => {
+        after++;
         if (event.type === "RUN_FINISHED") {
           const outcomeValue = (event.outcome ?? { type: "success" }) as {
             type?: string;
@@ -415,10 +443,17 @@ export async function runAguiToEnd(
           return;
         }
         if (tracker.onEvent(event)) onSteps(tracker.snapshot());
+        if (follow && runId) {
+          const steps = tracker.checkpoint();
+          if (steps) follow.checkpoint({ runId, after, steps });
+        }
       },
-      (id) => {
+      (id, cursor) => {
         runId = id;
+        after = cursor;
+        follow?.checkpoint({ runId, after, steps: [] });
       },
+      follow?.resume,
     );
   } finally {
     signal.removeEventListener("abort", stop);
