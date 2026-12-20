@@ -571,9 +571,12 @@ async function limit(bucket, amount, seconds) {
     throw e;
   }
 }
+const queue = process.env.UNTL_RETIREMENTS;
+const blobs = require("./workspace-blobs.js")({ db, queue, get, hash });
 async function load(scope) {
   const meta = await get(scope);
   if (!meta) return {};
+  if (meta.blob) return { meta, bytes: await blobs.read(scope, meta) };
   const parts = await Promise.all(
     Array.from({ length: Number(meta.parts.N) }, (_, i) =>
       get(scope + ":" + i),
@@ -599,13 +602,15 @@ async function save(
   agentDrafts = false,
   draftDone = null,
 ) {
-  if (bytes.length > 32000000) return false;
+  if (bytes.length > blobs.MAX_BYTES || lookups.length > 85) return false;
   const packed = gzipSync(bytes, { level: 3 }),
     rev = { S: nonce() },
     chunks = [];
-  for (let i = 0; i < packed.length; i += 340000)
-    chunks.push(packed.subarray(i, i + 340000));
-  if (chunks.length > 9 || lookups.length > 85) return false;
+  const spill = bytes.length > 32000000 || packed.length > 9 * 340000;
+  if (!spill) {
+    for (let i = 0; i < packed.length; i += 340000)
+      chunks.push(packed.subarray(i, i + 340000));
+  }
   const put = (id, fields, condition = {}) => ({
     Put: {
       TableName,
@@ -616,7 +621,9 @@ async function save(
   const changes = [
     put(
       scope,
-      { rev, parts: { N: String(chunks.length) } },
+      spill
+        ? { rev, parts: { N: "0" }, blob: { S: blobs.key(scope, rev) }, size: { N: String(bytes.length) } }
+        : { rev, parts: { N: String(chunks.length) } },
       prior
         ? {
             ConditionExpression: "rev = :prev",
@@ -671,7 +678,11 @@ async function save(
     );
     changes.push({ Put: { TableName: queue, Item: job } });
   }
-  await db.send(new TransactWriteItemsCommand({ TransactItems: changes }));
+  if (spill || prior?.blob) {
+    await blobs.commit(scope, prior, packed, changes);
+  } else {
+    await db.send(new TransactWriteItemsCommand({ TransactItems: changes }));
+  }
   return true;
 }
 function invoke(dir, request, mode = "--invoke", nexus = {}) {
@@ -1178,7 +1189,6 @@ async function voiceRoute(event, host) {
 // the certificate and the API Gateway mapping.
 const DOMAIN_ROUTE = /^\/api\/apps\/[0-9a-f]{64}\/domain$/;
 
-const queue = process.env.UNTL_RETIREMENTS;
 const minuteKey = (ms) => String(ms).padStart(16, "0");
 function queueItem(scope, id, deadline, at = deadline, archive = false) {
   if (!queue || !valid(id) || !Number.isSafeInteger(deadline))
@@ -2093,8 +2103,11 @@ exports.handler = async (event, context) => {
   if (
     !Object.hasOwn(event, "requestContext") &&
     event.task === "untl.retire.v1"
-  )
-    return sweep(context);
+  ) {
+    const result = await sweep(context);
+    await blobs.sweep(context);
+    return result;
+  }
   if (!Object.hasOwn(event, "requestContext") && event.task === builds.TASK)
     return builds.work(event.id, context);
   if (!Object.hasOwn(event, "requestContext") && event.task === "untl.hands.v1")
