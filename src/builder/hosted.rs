@@ -25,7 +25,10 @@ pub async fn build() -> Result<(), Box<dyn std::error::Error>> {
     let mut steps = Vec::new();
     let ending = super::work(
         prepared,
-        Box::new(move |step| {
+        Box::new(move |mut step| {
+            if let Some(html) = super::take_preview(&mut step) {
+                say(&json!({"preview": {"id": step["id"], "html": html}}));
+            }
             super::put_step(&mut steps, step);
             say(&json!({"steps": steps}));
         }),

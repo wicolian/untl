@@ -261,6 +261,10 @@ pub async fn rebuild(source: &str) -> Outcome<String> {
 }
 
 pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> {
+    prepare_with_starters(conn, h, input, true)
+}
+
+pub(crate) fn prepare_with_starters(conn: &Connection, h: &HeaderMap, input: Start, allow_starters: bool) -> Outcome<Prepared> {
     let user = owner(conn, h)?;
     let prompt = input.prompt.trim().to_owned();
     if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT {
@@ -363,7 +367,12 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         }
         None => None,
     };
-    let mut starter = if project.is_none() {
+    // Studio opens an explicitly chosen template as an existing project.
+    // A free-form Studio prompt stays blank even when its data matches a starter.
+    if !allow_starters && let Some(plan) = &mut approved {
+        plan.starter = None;
+    }
+    let mut starter = if allow_starters && project.is_none() {
         let candidate = starters::pick(&prompt, &metadata);
         if let Some(plan) = &mut approved {
             // Respect a blank plan. Never seed a different template, or one
@@ -836,8 +845,18 @@ fn with<T>(id: &str, f: impl FnOnce(&mut Running) -> T) -> Option<T> {
     BUILDS.lock().ok()?.get_mut(id).map(f)
 }
 
+// Bundles travel separately from the log. Never include one in a receipt,
+// the terminal run event, or the legacy builds endpoint.
+pub(crate) fn take_preview(step: &mut Value) -> Option<String> {
+    match step.as_object_mut()?.remove("preview")? {
+        Value::String(html) => Some(html),
+        _ => None,
+    }
+}
+
 /// Replace the line with the same id, or add it.
-fn put_step(steps: &mut Vec<Value>, step: Value) {
+fn put_step(steps: &mut Vec<Value>, mut step: Value) {
+    take_preview(&mut step);
     match steps.iter_mut().rev().find(|s| s["id"] == step["id"]) {
         Some(old) => *old = step,
         None => steps.push(step),

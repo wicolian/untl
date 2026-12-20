@@ -183,7 +183,7 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
   }
 
   // Run the builder and copy its steps to the progress row as they come.
-  function run(build, prepared, nexusKey, remaining) {
+  function run(build, prepared, nexusKey, remaining, progress) {
     return new Promise((resolve, reject) => {
       const env = {
         ...process.env,
@@ -200,6 +200,9 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
       let rest = "";
       let steps = "";
       let sent = "";
+      // Keep one short-lived bundle outside the progress row. Its bytes must
+      // never enter the event history or count against that row's size limit.
+      let preview = null;
       let ending = null;
       let busy = false;
       const tick = async () => {
@@ -210,7 +213,26 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
           let row;
           if (steps && steps !== sent) {
             const now = steps;
-            row = (await change(build, { steps: { S: now } })).Attributes;
+            const fields = { steps: { S: now } };
+            const current = preview;
+            if (current) {
+              try {
+                await db.send(new PutItemCommand({
+                  TableName,
+                  Item: {
+                    ...key(id(build) + ":preview"),
+                    html: { B: gzipSync(current.html) },
+                    step: { N: String(current.id) },
+                    purgeAt: { N: String(Math.min(Number(progress.purgeAt.N), Math.floor(Date.now() / 1000) + 3600)) },
+                  },
+                }));
+                fields.previewStep = { N: String(current.id) };
+                if (preview === current) preview = null;
+              } catch (e) {
+                console.warn("Build preview not saved", e.name);
+              }
+            }
+            row = (await change(build, fields)).Attributes;
             sent = now;
           } else row = await get(id(build));
           // The builder stops at its next safe point and reports what it used.
@@ -229,6 +251,8 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
         for (const line of lines) {
           try {
             const said = JSON.parse(line);
+            if (progress.aguiThreadId && said.preview?.html && Number.isSafeInteger(said.preview.id))
+              preview = said.preview;
             if (said.steps) steps = JSON.stringify(said.steps);
             if (said.ending) ending = said.ending;
           } catch {
@@ -321,7 +345,7 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
     try {
       row = await get(id(build) + ":job");
       const prepared = gunzipSync(row.payload.B);
-      const ending = await run(build, prepared, await readNexusKey(), remaining);
+      const ending = await run(build, prepared, await readNexusKey(), remaining, progress);
       // Cancellation can arrive during one-page generation, after the
       // last progress update. Do not persist that late answer.
       if (ending.cancelled || (await get(id(build)))?.cancel?.BOOL) {

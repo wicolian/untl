@@ -313,7 +313,7 @@ RULES
 - actions: 1 to 5. screen is the zero-based index of the screen that contains the action. label is a short verb phrase the person reads on the button (Approve request, Add note). who is "anyone" (everyone with the link), "team" (the owner and their team) or "owner" (the owner only). writes lists tables from tables. Every table is written by at least one action.
 - rowRule: the rule for one row, for example "One note per deal row; anyone with the link can add a note." or "One request per deal; the team approves or rejects it once."
 - end: how the app stops. kind "date" with YYYY-MM-DD when the request names a date or an event with a date (use a sensible near future date when they say "the end of the month" and give the real date); kind "stage" with the stage name when the work ends at a deal or ticket stage (for example Closed Won, Shipped).
-- starter: when ATTACHED DATA lists map objects and one fits, pick dashboard (numbers, chart, table), approval (requests the team approves), integration (records flowing into a tool with a log), portal (partner registration for a summit), tracker (a list of accounts or work with a checklist), onboarding (customer onboarding steps to go-live), incident (incident war room to resolution), board-pack (board pack review to the board meeting), hiring (hiring loop scorecards to offer), checkin (event check-in desk closed after the event) or renewal-risk (renewal risk review to the renewal date). Otherwise null.
+- starter: use only the selected starter. Otherwise null.
 - Never invent objects or fields that are not in ATTACHED DATA. Never promise email, payments, sign-in or outside services.
 - JSON only, valid, double quotes, no trailing commas."##;
 
@@ -335,7 +335,9 @@ fn request(input: &PlanInput) -> String {
         out.push('\n');
     }
     if let Some(starter) = &input.starter {
-        out.push_str(&format!("A starter that fits by keyword: {starter}.\n\n"));
+        out.push_str(&format!("Selected starter: {starter}.\n\n"));
+    } else {
+        out.push_str("No template selected. Set starter to null and plan from the request.\n\n");
     }
     let today = Utc::now().date_naive();
     let default = suggested_end(&input.prompt, today);
@@ -454,7 +456,7 @@ fn prepare_input(conn: &rusqlite::Connection, h: &HeaderMap, input: PlanRequest)
     let selection = input.selection;
     let metadata = super::with_samples(conn, user, &selection, crate::context::describe(conn, user, &selection)?);
     let connections = super::connections_for(conn, user)?;
-    let starter = starters::pick(&prompt, &metadata).map(|s| s.id);
+    let starter = None; // Picking an object in Studio does not select a template.
     let intent = match input.intent.filter(|v| !v.is_null()) {
         Some(value) => Some(
             intent::validate(value)

@@ -839,7 +839,13 @@ impl Run<'_> {
         match &result {
             Ok(_) => {
                 let word = if self.failed_before { "Fixed, build passed" } else { "Build passed" };
-                self.steps.send(id, "build", "ok", &format!("{word} in {seconds:.1} s"), "");
+                // Only a judged, assembled bundle may replace the previous preview.
+                (self.steps.sink)(json!({
+                    "id": id, "kind": "build", "state": "ok",
+                    "text": format!("{word} in {seconds:.1} s"),
+                    "ms": self.steps.started.elapsed().as_millis() as u64,
+                    "preview": self.last.as_ref().map(|app| &app.html),
+                }));
                 self.failed_before = false;
             }
             Err(text) => {
