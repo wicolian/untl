@@ -270,7 +270,7 @@ fn thin(conn: &Connection, project: Option<&str>, owner: i64) -> Outcome<Option<
     let row: Option<(String, i64, i64, i64)> = conn
         .query_row(
             "SELECT v.project,v.n,v.size,LENGTH(CAST(v.source AS BLOB)) FROM project_versions v JOIN projects p ON p.id=v.project
-             WHERE p.owner=?1 AND (?2 IS NULL OR v.project=?2) AND v.released=0 AND v.source IS NOT NULL AND v.file<>''
+             WHERE p.owner=?1 AND (?2 IS NULL OR v.project=?2) AND v.source IS NOT NULL AND v.file<>''
                AND v.n < (SELECT MAX(n) FROM project_versions WHERE project=v.project)
              ORDER BY v.at ASC, v.rowid ASC LIMIT 1",
             params![owner, project],
