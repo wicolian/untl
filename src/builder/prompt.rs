@@ -243,6 +243,7 @@ pub fn plan_text(plan: &super::plan::Plan) -> String {
 }
 
 /// The context of this turn. Everything here is data, not instructions.
+#[allow(clippy::too_many_arguments)]
 pub fn request(
     prompt: &str,
     metadata: &Value,
