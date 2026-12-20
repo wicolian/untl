@@ -337,7 +337,7 @@ export default async function Home() {
             <div>
               <h2 className="t-section text-ink">Priced on active apps.</h2>
               <p className="t-lead mt-4 max-w-[420px] text-body">
-                No credits, no seats. An app that ends stops counting the next month.
+                Members are always free. No credits, no seats. An app that ends stops counting the next month.
               </p>
             </div>
             <div>
