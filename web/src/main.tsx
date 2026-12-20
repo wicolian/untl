@@ -440,9 +440,11 @@ function Workspace({
   const inSettings = isSettingsPage(page);
   const settingsSection = settingsSectionFor(page);
   const custom = page.startsWith("app/") ? page.slice(4) : "";
-  // Work screens (the map, an app editor) give the canvas the width: the
-  // sidebar shows as an icon rail there unless the owner opens it.
-  const work = page === "map" || page.startsWith("map/") || !!custom;
+  // A draft has its own address too: create/<projectId>.
+  const createId = page.startsWith("create/") ? page.slice(7) : "";
+  // Work screens (the map, a draft or an app editor) give the canvas the
+  // width: the sidebar shows as an icon rail there unless the owner opens it.
+  const work = page === "map" || page.startsWith("map/") || !!custom || !!createId;
   const rail = folded || (work && !railOpen);
   const evidenceFor = page.startsWith("evidence/") ? page.slice(9) : "";
   const report = page.startsWith("report/") ? page.slice(7) : "";
@@ -498,7 +500,7 @@ function Workspace({
     plan?.kind === "awards" ? plan.topN : plan?.reviewers.length;
   // A viewer cannot build, so the start page opens on the app list.
   useEffect(() => {
-    if (role === "viewer" && page === "create") go("apps");
+    if (role === "viewer" && (page === "create" || page.startsWith("create/"))) go("apps");
   });
   function go(next: string) {
     location.hash = next;
@@ -877,7 +879,7 @@ function Workspace({
         </header>
         <main
           className={
-            page === "create" || custom
+            page === "create" || createId || custom
               ? "stage studio-stage"
               : page === "map" || page.startsWith("map/")
                 ? "stage map-stage"
@@ -988,9 +990,10 @@ function Workspace({
               onAccountId={() => showIdentity(true)}
               onSignOut={() => (isDemo ? setDialog("leave") : void signOut())}
             />
-          ) : page === "create" ? (
+          ) : page === "create" || createId ? (
             extra ? (
               <Studio
+                initialProject={createId || undefined}
                 draftReturn={draftReturn}
                 restoreStored={session.key === 0}
                 refresh={reloadContext}

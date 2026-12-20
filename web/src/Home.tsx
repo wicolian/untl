@@ -31,7 +31,6 @@ import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
 import type { Run } from "./types";
 import { AppLedger, EmptyLedger, type DraftProject } from "./AppLedger";
-import { jobChips, jobs, useWorkspaceJob } from "./jobs";
 import { useRole } from "./role";
 import { PromptGallery } from "./PromptGallery";
 
@@ -341,9 +340,7 @@ export function Home({
   recent,
   onOpen,
   onAllApps,
-  onAllTemplates,
   onOpenTemplate,
-  onExample,
   apps,
   mentions = [],
   onMention,
@@ -354,12 +351,9 @@ export function Home({
   onPlanPrompt,
 }: HomeProps) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const job = useWorkspaceJob();
-  const chips =
-    job && job !== "other"
-      ? jobChips[job].map((c) => ({ label: c.label, prompt: c.prompt, icon: Sparkles }))
-      : starterPrompts;
-  const jobLabel = jobs.find((j) => j.key === job)?.label;
+  const [tab, setTab] = useState<"apps" | "prompts" | "templates">(() =>
+    apps && (apps.length || projects.length) ? "apps" : "prompts",
+  );
   const [mention, setMention] = useState<{ query: string; at: number } | null>(null);
   const [active, setActive] = useState(0);
   const matches = mention
@@ -397,7 +391,6 @@ export function Home({
     <section className="home">
       <div className="hero">
         <h1>What do you want to build?</h1>
-        <p>Describe an app. Connect data if you need it.</p>
       </div>
       <div className="compose">
         <textarea
@@ -414,11 +407,7 @@ export function Home({
           }}
           onBlur={() => setTimeout(() => setMention(null), 120)}
           disabled={!!busy}
-          placeholder={
-            mentions.length
-              ? "Build a usage dashboard for @Accounts, ending when the deal closes…"
-              : "Build a launch countdown with a checklist for the team…"
-          }
+          placeholder="Describe an app. Type @ to use your map…"
           role="combobox"
           aria-expanded={matches.length > 0}
           aria-controls="mention-list"
@@ -478,16 +467,17 @@ export function Home({
               <button
                 type="button"
                 aria-pressed={planMode}
+                title="Get a plan to check before anything is built."
                 onClick={() => onMode("plan")}
               >
-                Plan first
+                Plan
               </button>
               <button
                 type="button"
                 aria-pressed={!planMode}
                 onClick={() => onMode("build")}
               >
-                Build now
+                Build
               </button>
             </div>
           )}
@@ -507,99 +497,83 @@ export function Home({
         </div>
       </div>
       {below}
-      {mentions.length > 0 && (
-        <p className="composehint">
-          Type @ to use an object from your map.
-        </p>
-      )}
-      <div
-        className="home-examples"
-        aria-label={jobLabel ? "Apps for a " + jobLabel : "Example requests"}
-      >
-        {jobLabel && <span className="home-job">{jobLabel}</span>}
-        {chips.map((p) => (
+      <div className="home-tabs" role="tablist" aria-label="Start">
+        {(
+          [
+            ["apps", "Your apps"],
+            ["prompts", "Prompts"],
+            ["templates", "Templates"],
+          ] as const
+        ).map(([id, label]) => (
           <button
-            key={p.label}
+            key={id}
             type="button"
-            disabled={!!busy}
-            onClick={() => {
-              onExample(p.prompt);
-              input.current?.focus();
-            }}
+            role="tab"
+            aria-selected={tab === id}
+            className="home-tab"
+            onClick={() => setTab(id)}
           >
-            <p.icon size={15} />
-            <span>{p.label}</span>
+            {label}
           </button>
         ))}
       </div>
-      {onPlanPrompt && (
-        <PromptGallery onPick={onPlanPrompt} disabled={!!busy} />
-      )}
-      <AgentDrafts
-        drafts={drafts}
-        onOpen={onOpenDraft}
-        onRefresh={onRefresh}
-      />
-      {apps &&
-        (apps.length || (onOpenProject && projects.length) ? (
-          <AppLedger
-            apps={apps}
-            drafts={onOpenProject ? projects : []}
-            onOpen={onOpen}
-            onOpenDraft={onOpenProject}
-            onAll={onAllApps}
-            limit={6}
-            onChanged={() => void onRefresh()}
-          />
-        ) : (
-          <EmptyLedger first={recent.length === 0} />
-        ))}
-      {!apps && recent.length > 0 && (
-        <section className="home-section">
-          <div className="u-row">
-            <h2>Your apps</h2>
-            <button className="u-link" onClick={onAllApps}>
-              All apps
-            </button>
-          </div>
-          <div className="run-list">
-            {recent.slice(0, 3).map((r) => (
-              <button key={r.id} onClick={() => onOpen(r.id)}>
-                <span className="u-tile">
-                  {r.live ? <Hourglass /> : <CircleCheck />}
-                </span>
-                <span className="run-name">
-                  {r.title}
-                  <small>
-                    {r.live ? "Live" : "Closed"} · {shortDate(r.at)}
-                  </small>
-                </span>
-                <span className={"tag " + (r.live ? "live" : "closed")}>
-                  {r.live ? "Live" : "Closed"}
-                </span>
-                <ArrowRight size={15} />
-              </button>
+      <div className="home-tab-body" role="tabpanel">
+        {tab === "apps" &&
+          (apps && (apps.length || (onOpenProject && projects.length)) ? (
+            <>
+              <AgentDrafts
+                drafts={drafts}
+                onOpen={onOpenDraft}
+                onRefresh={onRefresh}
+              />
+              <AppLedger
+                apps={apps}
+                drafts={onOpenProject ? projects : []}
+                onOpen={onOpen}
+                onOpenDraft={onOpenProject}
+                onAll={onAllApps}
+                limit={6}
+                onChanged={() => void onRefresh()}
+              />
+            </>
+          ) : !apps && recent.length > 0 ? (
+            <div className="run-list">
+              {recent.slice(0, 6).map((r) => (
+                <button key={r.id} onClick={() => onOpen(r.id)}>
+                  <span className="u-tile">
+                    {r.live ? <Hourglass /> : <CircleCheck />}
+                  </span>
+                  <span className="run-name">
+                    {r.title}
+                    <small>
+                      {r.live ? "Live" : "Closed"} · {shortDate(r.at)}
+                    </small>
+                  </span>
+                  <span className={"tag " + (r.live ? "live" : "closed")}>
+                    {r.live ? "Live" : "Closed"}
+                  </span>
+                  <ArrowRight size={15} />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <EmptyLedger first={recent.length === 0} />
+          ))}
+        {tab === "prompts" && onPlanPrompt && (
+          <PromptGallery onPick={onPlanPrompt} disabled={!!busy} />
+        )}
+        {tab === "templates" && (
+          <div className="tpl-grid">
+            {cards.map((item) => (
+              <TemplateCard
+                key={item.key}
+                item={item}
+                onOpen={onOpenTemplate}
+              />
             ))}
           </div>
-        </section>
-      )}
-      <section className="home-section">
-        <div className="u-row">
-          <h2>Start from a template</h2>
-          <button className="u-link" onClick={onAllTemplates}>
-            All templates
-          </button>
-        </div>
-        <div className="tpl-grid">
-          {cards.map((item) => (
-            <TemplateCard
-              key={item.key}
-              item={item}
-              onOpen={onOpenTemplate}
-            />
-          ))}
-        </div>
-      </section>
+        )}
+      </div>
     </section>
   );
 }

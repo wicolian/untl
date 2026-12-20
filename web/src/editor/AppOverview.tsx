@@ -507,3 +507,99 @@ function EndControl({
     </Popover>
   );
 }
+
+// The facts that used to sit in the app's own header, now at the top of the
+// Activity tab: who uses it, which rows they see, when it ends, how it is used.
+export function AppFacts({
+  app,
+  records,
+  version,
+}: {
+  app: AppRun;
+  records: number | null;
+  version?: number;
+}) {
+  const finished = !!app.closedAt;
+  const assigned = !!app.accessPlan;
+  const [usage, setUsage] = useState<Usage["summary"] | null | undefined>(undefined);
+  const [rule, setRule] = useState<RowRule | null>(null);
+  const [lastAction, setLastAction] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const id = encodeURIComponent(app.id);
+    void optional<Usage>(`/api/apps/${id}/usage`).then(
+      (r) => alive && setUsage(r.state === "ok" ? (r.data.summary ?? null) : null),
+    );
+    void optional<{ entries?: Record<string, unknown>[] } | Record<string, unknown>[]>(
+      `/api/apps/${id}/activity`,
+    ).then((r) => {
+      if (!alive || r.state !== "ok") return;
+      const list = Array.isArray(r.data) ? r.data : (r.data.entries ?? []);
+      setLastAction(list.reduce((m, e) => Math.max(m, ms(e.at ?? e.time ?? e.createdAt)), 0));
+    });
+    void optional<RowRule>(`/api/apps/${id}/rows`).then(
+      (r) => alive && setRule(r.state === "ok" ? r.data : null),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [app.id, app.version, app.closedAt]);
+  const who = finished ? "No one. The link no longer opens." : whoUses(app) + ".";
+  const allRows = rule?.sentence
+    ? !!rule.everyoneWithLink || (rule.rule as { kind?: string } | null)?.kind === "all"
+    : !assigned;
+  const rows = finished
+    ? ""
+    : allRows
+      ? "Everyone sees all rows."
+      : (rule?.sentence ?? "Each person sees only the rows assigned to them.");
+  const last = Math.max(ms(usage?.lastAt), lastAction, ms(app.lastSave));
+  const tallies = [
+    usage ? count(usage.opens ?? 0, "open", "opens") : "",
+    usage ? count(usage.saves ?? 0, "save", "saves") : "",
+    records !== null ? count(records, "record", "records") : "",
+    usage ? count(usage.people ?? 0, "person", "people") : "",
+  ].filter(Boolean);
+  return (
+    <dl className="ed-facts" aria-label="About this app">
+      <div>
+        <dt>Who uses it</dt>
+        <dd>
+          {who}
+          {rows && <span>{rows}</span>}
+        </dd>
+      </div>
+      <div>
+        <dt>{finished ? "Ended" : "Ends"}</dt>
+        <dd>
+          <UntilLine
+            size="wide"
+            createdAt={app.createdAt}
+            deadline={app.deadline}
+            closedAt={app.closedAt}
+          />
+        </dd>
+      </div>
+      <div>
+        <dt>Status</dt>
+        <dd>
+          {finished
+            ? version
+              ? `Version ${version} was the last one live.`
+              : "Closed."
+            : version
+              ? `Version ${version} is live.`
+              : "Live."}
+          {tallies.length > 0 && <span>{tallies.join(", ")}.</span>}
+          <span>
+            {usage === undefined
+              ? "Reading activity…"
+              : last
+                ? `Last activity ${ago(last)}.`
+                : "No activity yet."}
+          </span>
+        </dd>
+      </div>
+    </dl>
+  );
+}
