@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { optional } from "./optional";
 import { UntilLine } from "./UntilLine";
 import { untilView } from "./until";
@@ -35,6 +35,29 @@ export function whoUses(app: Pick<AppRun, "token" | "site" | "accessPlan">): str
 
 const DAY = 86_400_000;
 
+// A hosted page load fires one read per app at once, and a snapshot saved by
+// another read can refuse this one with 409. Try twice more, then show a plain
+// value instead of leaving the cell on "Checking".
+const RETRY_MS = [150, 400];
+
+async function appDetail(id: string): Promise<AppRun | null> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api<AppRun>("/api/apps/" + id);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && attempt < RETRY_MS.length) {
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS[attempt]));
+        continue;
+      }
+      return null;
+    }
+  }
+}
+
+function plainWho(app: AppSummary): string {
+  return app.closedAt ? "Only you" : "Anyone with the link";
+}
+
 export function AppLedger({
   apps,
   drafts = [],
@@ -62,11 +85,11 @@ export function AppLedger({
     let alive = true;
     for (const a of apps) {
       const id = encodeURIComponent(a.id);
-      api<AppRun>("/api/apps/" + id)
-        .then((app) => {
-          if (alive) setFacts((f) => ({ ...f, [a.id]: { ...f[a.id], who: whoUses(app) } }));
-        })
-        .catch(() => {});
+      void appDetail(id).then((app) => {
+        if (!alive) return;
+        const who = app ? whoUses(app) : plainWho(a);
+        setFacts((f) => ({ ...f, [a.id]: { ...f[a.id], who } }));
+      });
       void optional<{ opens?: number; visitors?: number; summary?: { opens?: number } }>(`/api/apps/${id}/usage`).then(
         (r) => {
           if (!alive) return;
