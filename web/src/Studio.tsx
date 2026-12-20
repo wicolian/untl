@@ -691,10 +691,12 @@ export function Studio({
     if (!id) return;
     if (location.hash.startsWith("#app/") || location.hash === "#create/" + id) return;
     history.replaceState(null, "", "#create/" + id);
+    // Let the workspace know this is a work screen (rail folded, full width).
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
   }, [projectId, initialProject]);
   const initialOpened = useRef(false);
   useEffect(() => {
-    if (initialProject && !initialOpened.current) {
+    if (initialProject && !initialOpened.current && !projectId && !draft) {
       initialOpened.current = true;
       void openTemplateKey("project-" + initialProject);
     }
