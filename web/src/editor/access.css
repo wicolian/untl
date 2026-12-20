@@ -61,6 +61,7 @@
 }
 .as-body {
   overflow: auto;
+  overflow-x: hidden;
   /* Leave a footer's worth of room after the final end condition. */
   --footer-space: calc(2rem + 24px + 1px);
   padding: 0 20px var(--footer-space);
@@ -69,6 +70,7 @@
 .as-sec {
   display: grid;
   gap: 10px;
+  min-width: 0;
   padding: 16px 0;
   border-bottom: 1px solid var(--line);
 }
@@ -314,6 +316,20 @@
 .as-folds {
   display: grid;
   gap: 6px;
+  min-width: 0;
+}
+.as-folds .ed-fold,
+.as-folds .ed-fold-body {
+  min-width: 0;
+}
+/* The disclosure is a pointer target; only keyboard focus shows a ring. */
+.as-folds .ed-fold summary {
+  outline: none;
+}
+.as-folds .ed-fold summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 .as-foot {
   display: flex;

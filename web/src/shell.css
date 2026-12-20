@@ -134,6 +134,12 @@
   background: var(--well);
   margin-bottom: 10px;
 }
+.app-art img {
+  width: 100%;
+  aspect-ratio: 2;
+  object-fit: cover;
+  border-radius: inherit;
+}
 .app-art .gal-art {
   width: 62%;
   height: auto;

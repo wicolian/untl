@@ -14,6 +14,16 @@ The hosted demo link opens the story on `run.untl.fyi`. The Rust proxy forwards 
 
 **Why:** a judge should experience being the prospect on the public link, not only through View as. Tests: `src/demo.rs` (Ana gets only Northwind rows through a demo session; a demo-identity request for a real workspace, a non-story app or a non-story email is refused).
 
+## 2026-12-21: Allow embed sites from the Access sheet
+
+**Before:** Allowing a site to embed an app meant editing `embed.origins` in the app file, and the Access sheet showed two separate embed blocks that overflowed sideways.
+
+**After:** Access > Where > Embed in your product or site has one sequence: allow a site with a field and an Add button (saved by `POST /api/apps/{id}/embed-origins`, owner only), copy the tag, then optionally sign users in with an embed secret. Saved sites also go into the newest project version so the next release keeps them. The sheet no longer scrolls sideways, the code boxes scroll inside themselves and are syntax highlighted, and the disclosure only shows a focus ring for keyboard focus.
+
+**Who sees it:** People embedding an app in another product from Studio's Access sheet.
+
+**Why:** A non-programmer should not have to edit a file to allow a site, and the section was cut off inside the sheet.
+
 ## 2026-12-21: Hosted builds look at the rendered app
 
 **Before:** On the hosted site the builder's visual review silently did nothing, because the operator Lambda had no browser to take screenshots. Hosted builds skipped the 1440 and 390 checks and needed more revisions to get a good screen.

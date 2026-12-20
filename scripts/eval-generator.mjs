@@ -348,9 +348,9 @@ export async function api(base, path, { cookie, method = "GET", body, timeout = 
   return { data, res };
 }
 
-export async function signup(base) {
+export async function signup(base, demo = false) {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const email = `eval-${stamp}@example.test`;
+  const email = `eval-${stamp}@${demo ? "demo.invalid" : "example.test"}`;
   const password = `eval-${stamp}-pass`;
   const { res } = await api(base, "/api/signup", {
     method: "POST",

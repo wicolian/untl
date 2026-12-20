@@ -24,7 +24,6 @@ import { postBuild, type BuildStage } from "../build";
 import ProjectCode from "../project/ProjectCode";
 import CodeView, { type ProjectVersion } from "../CodeView";
 import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
-import { EmbedAuth } from "../EmbedAuth";
 import { SiteDomain } from "../CustomDomain";
 import Frame from "../Frame";
 import type { PreviewTables } from "../frameBoot";
@@ -804,10 +803,7 @@ export function LiveEditor({
         onSaveEnds={assigned ? undefined : changeEnds}
         embed={
           !assigned && !shared && app.token ? (
-            <>
-              <EmbedLinkSnippet app={app} bare />
-              <EmbedAuth app={app} />
-            </>
+            <EmbedLinkSnippet app={app} reload={load} />
           ) : undefined
         }
         domain={!assigned && !shared && app.token ? <SiteDomain app={app} reload={load} /> : undefined}

@@ -1,0 +1,8 @@
+{
+  "prompts": [
+    { "id": "map", "group": "map", "demoStory": true, "prompt": "create a data map would ya? and make it beautiful" },
+    { "id": "refund", "group": "queue", "prompt": "A refund request desk for support agents: queue of requests with status, amount and reason, and buttons to approve or decline." },
+    { "id": "hiring", "group": "pipeline", "prompt": "Hiring pipeline for a 20 person startup" },
+    { "id": "portal", "group": "portal", "prompt": "Partner portal for a hackathon: tracks, registration, submissions" }
+  ]
+}

@@ -303,8 +303,10 @@ pub fn from_text(text: &str) -> Result<Plan, String> {
 
 const PLANNER: &str = r##"You plan small web apps for teams. The person described an app in one request. You do not write code. Reply with one JSON object and nothing else: no markdown, no code fence, no words before or after.
 
+First decide two short lines, before choosing a starter or components. Put the ONE thing visible on arrival in screens[0].shows (data map = nodes with labelled links, queue = actionable rows, pipeline = stages). Put the main user action in purpose, starting with a verb, even for read-only exploration. Keep both under 15 words each.
+
 THE SHAPE
-{"purpose":"one plain sentence: what the app does","who":"who uses it and where they are","starter":"dashboard|approval|integration|portal|tracker|onboarding|incident|board-pack|hiring|checkin|renewal-risk or null","screens":[{"name":"2 to 3 words","shows":"one line: what the person sees here","reads":[{"object":"a map object name","fields":["only fields that exist"]}]}],"tables":[{"name":"snake_case","columns":["snake_case"]}],"actions":[{"screen":0,"label":"Short verb phrase","who":"anyone|team|owner","writes":["table name"],"does":"one line: what it saves or changes"}],"rowRule":"one sentence: one record per what, and who may change it","end":{"kind":"date|stage","value":"2027-01-31 or the deal stage"}}
+{"purpose":"main user action","who":"who uses it and where they are","starter":"dashboard|approval|integration|portal|tracker|onboarding|incident|board-pack|hiring|checkin|renewal-risk or null","screens":[{"name":"2 to 3 words","shows":"one line: what the person sees here","reads":[{"object":"a map object name","fields":["only fields that exist"]}]}],"tables":[{"name":"snake_case","columns":["snake_case"]}],"actions":[{"screen":0,"label":"Short verb phrase","who":"anyone|team|owner","writes":["table name"],"does":"one line: what it saves or changes"}],"rowRule":"one sentence: one record per what, and who may change it","end":{"kind":"date|stage","value":"2027-01-31 or the deal stage"}}
 
 RULES
 - purpose and who: plain words a non-programmer uses, no jargon.

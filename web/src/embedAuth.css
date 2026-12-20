@@ -98,18 +98,6 @@
   position: relative;
   min-width: 0;
 }
-.ea-code pre,
-.ea-block pre {
-  margin: 0;
-  padding: 10px 12px;
-  padding-right: 76px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--paper);
-  font: 12px/1.55 var(--mono, ui-monospace, monospace);
-  overflow-x: auto;
-  white-space: pre;
-}
 .ea-secret .ea-code {
   display: flex;
   align-items: center;
@@ -133,11 +121,6 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-}
-.ea-snippet > .ea-copy {
-  position: absolute;
-  top: 8px;
-  right: 8px;
 }
 .ea-block {
   display: grid;

@@ -1013,6 +1013,7 @@ struct Plan {
     dashboard: Planned,
     approval: Planned,
     closed: Planned,
+    game: Planned,
 }
 
 /// True when the story was already added to this workspace.
@@ -1025,7 +1026,7 @@ fn storied(conn: &Connection, owner: i64) -> Outcome<bool> {
     )?)
 }
 
-/// The story's running and closed apps, by title.
+/// The three sales POCs. The sample game appears with them in /api/context.
 fn story_apps(conn: &Connection, owner: i64) -> Outcome<Value> {
     let mut q = conn.prepare(
         "SELECT DISTINCT a.id, a.title, a.closed IS NOT NULL FROM custom_apps a
@@ -1068,16 +1069,23 @@ async fn story(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>
     };
     let user = plan.user;
 
-    // The three apps are independent: launch and set up each one at once, so
+    // The apps are independent: launch and set up each one at once, so
     // the hosted runtime deploys and actions overlap instead of adding up.
-    let (dashboard, approval, closed) = tokio::try_join!(
+    let (dashboard, approval, closed, (game, _)) = tokio::try_join!(
         setup_dashboard(&db, user, &plan.dashboard),
         setup_approval(&db, user, &plan.approval),
         setup_closed(&db, user, &plan.closed),
+        launch(&db, user, &plan.game, None),
     )?;
 
-    let ids = (dashboard.clone(), approval.clone(), closed.clone());
-    db.transact(move |conn, now| backfill(conn, user, &ids, now)).await?;
+    let ids = (dashboard, approval, closed.clone());
+    db.transact(move |conn, now| {
+        // Home sorts by project update, falling back to app creation. Keep
+        // the three sales POCs first on both reads, until someone edits the game.
+        conn.execute("UPDATE projects SET updated=created WHERE owner=?1 AND app=?2", params![user, game])?;
+        conn.execute("UPDATE custom_apps SET created=?1 WHERE owner=?2 AND id=?3", params![now - 10 * DAY, user, game])?;
+        backfill(conn, user, &ids, now)
+    }).await?;
     crate::apps::status(&db, user, closed.clone(), true).await?;
     let key = closed.clone();
     db.transact(move |conn, now| {
@@ -1106,11 +1114,11 @@ async fn story(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>
 }
 
 /// The first transaction: lists, the usage object, the identity review and
-/// the three drafts. Nothing here calls out.
+/// the drafts. Nothing here calls out.
 fn plan(conn: &Connection, user: i64, now: i64, tz_offset: i64) -> Outcome<Plan> {
     let remote = crate::cloud::origin().is_some();
     // The story replaces the sample company's two drafts so Your apps lists
-    // only the three apps of the tour.
+    // the tour apps and the sample game.
     let seeded: Vec<String> = conn
         .prepare(
             "SELECT DISTINCT p.id FROM projects p JOIN project_versions v ON v.project=p.id
@@ -1159,7 +1167,14 @@ fn plan(conn: &Connection, user: i64, now: i64, tz_offset: i64) -> Outcome<Plan>
     let mut starter = crate::templates::poc_file("poc-integration", None, Some("Brightline"))?;
     retitle(&mut starter, "Brightline: sync preview", |_| {})?;
     let closed = draft(conn, user, starter, now + 2, now + 23 * HOUR)?;
-    Ok(Plan { user, dashboard, approval, closed })
+    // A sample outside the sales story, with its own empty block_edits table.
+    let starter = crate::templates::auroral_basin()?;
+    let (project, _) = projects::new_built(
+        conn, user, &starter.title, &starter.file, starter.source()?.as_deref(),
+        "Opened from the Auroral Basin starter", AUTHOR, now - 10 * DAY,
+    )?;
+    let game = Planned { project, title: starter.title, file: starter.file, deadline: expiry_ms().unwrap_or(now + DAY) };
+    Ok(Plan { user, dashboard, approval, closed, game })
 }
 
 /// A time later today in the viewer's day, a few minutes before local midnight.

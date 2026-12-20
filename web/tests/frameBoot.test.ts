@@ -287,3 +287,19 @@ test("reloading an emptied preview preserves the deletion and continues the row 
   assert.equal(rows[0].name, "Review");
   assert.equal(rows[0].id, "row_8");
 });
+
+test("a preview function gets the same ctx shape as the server, so ctx.user works", async () => {
+  // The builder is told to record "who did this" with ctx.user.email; the
+  // preview used to call functions without ctx, so every such add failed.
+  const preview = {
+    tables: { members: {} },
+    functions: {
+      add: { code: "function (input, db, ctx) { return db.insert('members', { name: input.name, added_by: ctx.user.email, role: ctx.user.role }); }" },
+    },
+  };
+  const frame = boot(false, false, preview);
+  const out = (await frame.untl.tables!.call("add", { name: "Ana" })) as Record<string, unknown>;
+  assert.equal(out.name, "Ana");
+  assert.equal(out.added_by, null, "no signed-in user in this frame");
+  assert.equal(out.role, "owner", "the builder previews as the owner");
+});

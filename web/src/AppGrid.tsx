@@ -1,6 +1,7 @@
 import type { Run } from "./types";
 import type { AppSummary } from "./v2types";
 import type { DraftProject } from "./AppLedger";
+import basin from "./templates/starter-auroral-basin.webp?url";
 import { TinyPreview } from "./PromptGallery";
 import { UntilLine } from "./UntilLine";
 
@@ -82,7 +83,11 @@ export function AppGrid({
             style={{ animationDelay: Math.min(i, 5) * 32 + "ms" }}
           >
             <span className="app-art" aria-hidden="true">
-              <TinyPreview kind={previewKind(title)} />
+              {title === "Auroral Basin: voxel world" ? (
+                <img src={basin} alt="" />
+              ) : (
+                <TinyPreview kind={previewKind(title)} />
+              )}
             </span>
             <span className="app-caption">
               <strong title={title}>{title}</strong>

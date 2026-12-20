@@ -57,6 +57,7 @@ People in the story: `ana@northwind.example` (Northwind), `ben@globex.example` (
    **Other**. Under **Partner and events** are the Hackathon portal and the Buildathon portal
    (register, submit with proof, run demos and challenges, judge and publish). Every template opens
    with no model call.
+10. **Play Auroral Basin: voxel world** in **Apps**, or open a **fresh copy** from **Templates → Other**. Click to look around, walk with WASD and left-click to mine. Press 8, right-click to place a lamp, then press N for **night** or tap **Night on a phone**. The live world **keeps your edits** until the demo ends.
 
 To run Untl on your own machine instead, the repository includes a free evaluation license, so a local run works out of the box. See [Getting started](/docs/getting-started/).
 

@@ -51,7 +51,7 @@ mod buildathon;
 mod poc;
 pub use poc::label as action_label;
 
-pub const STARTERS: [Starter; 7] = [
+pub const STARTERS: [Starter; 8] = [
     Starter {
         id: "buildathon",
         title: "Buildathon portal",
@@ -86,6 +86,11 @@ pub const STARTERS: [Starter; 7] = [
         id: "poc-integration",
         title: "POC: integration preview",
         job: "The prospect's records flow through a preview of the integration step, with a log of every record.",
+    },
+    Starter {
+        id: "auroral-basin",
+        title: "Auroral Basin: voxel world",
+        job: "Explore a valley, mine blocks and light the way with lamps. The world remembers your edits.",
     },
 ];
 
@@ -265,6 +270,7 @@ fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: O
         None => base.to_owned(),
     };
     let starter = match id {
+        "auroral-basin" => auroral_basin()?,
         "poc-dashboard" => poc::dashboard(&named("POC: custom dashboard"), object, bind, prospect),
         "poc-approval" => poc::approval(&named("POC: approval flow"), prospect),
         "poc-integration" => poc::integration(&named("POC: integration preview"), object, bind, prospect),
@@ -280,13 +286,37 @@ fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: O
                     let (label, cols) = columns(object, ADMIN_DEFAULT);
                     (format!("Admin console: {label}"), admin_console(&label, &cols, bind))
                 }
-                _ => return Err(Error::bad("Choose a starter: buildathon, hackathon, sales-poc, admin-console, poc-dashboard, poc-approval or poc-integration.")),
+                _ => return Err(Error::bad("Choose a starter: buildathon, hackathon, sales-poc, admin-console, poc-dashboard, poc-approval, poc-integration or auroral-basin.")),
             };
             StarterDraft { title, file, source: None }
         }
     };
     appfile::parse(&starter.file)?;
     Ok(starter)
+}
+
+/// Nexus Auto's saved v4, including the packed page and its pinned Three.js
+/// reference. Keep the game files intact. Studio syncs the new title into
+/// untl.json just as it does for the POC starters.
+pub(crate) fn auroral_basin() -> Outcome<StarterDraft> {
+    let mut parts = appfile::parse(include_str!("starters/auroral/auroral.untl.html"))?;
+    let title = "Auroral Basin: voxel world";
+    parts.html = parts.html.replacen("<title>Auroral Basin</title>", &format!("<title>{title}</title>"), 1);
+    parts.title = title.into();
+    let files = json!({
+        "src/App.tsx": include_str!("starters/auroral/src/App.tsx"),
+        "src/actions.ts": include_str!("starters/auroral/src/actions.ts"),
+        "src/data/bindings.ts": include_str!("starters/auroral/src/data/bindings.ts"),
+        "src/game/TouchControls.tsx": include_str!("starters/auroral/src/game/TouchControls.tsx"),
+        "src/game/engine.ts": include_str!("starters/auroral/src/game/engine.ts"),
+        "src/game/terrain.ts": include_str!("starters/auroral/src/game/terrain.ts"),
+        "src/untl.json": include_str!("starters/auroral/src/untl.json"),
+    });
+    Ok(StarterDraft {
+        title: title.into(),
+        file: appfile::write(&parts),
+        source: Some(json!({"files": files}).to_string()),
+    })
 }
 
 /// Every starter page asks once whether its viewer is the workspace side, so

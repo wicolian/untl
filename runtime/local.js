@@ -337,6 +337,14 @@ function memoryStore() {
       apps.set(app.id, next);
       return true;
     },
+    setEmbedOrigins(app, embed, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (embed) next.embed = embed; else delete next.embed;
+      apps.set(app.id, next);
+      return true;
+    },
     embedReplay(appId, jti, expires, now) {
       for (const [key, until] of embedReplays) {
         if (until <= now) embedReplays.delete(key);
