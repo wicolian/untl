@@ -32,6 +32,7 @@ import {
   ThinkingMeta,
 } from "./Reasoning";
 import { Markdown } from "./Markdown";
+import { api } from "../api";
 import { askTools } from "./AskCards";
 import type { Ask, AskAnswer } from "./asks";
 
@@ -65,6 +66,17 @@ const serviceNames: Record<string, string> = {
   slack: "Slack",
   notes: "Company notes",
   sheets: "Google Sheets",
+  linear: "Linear",
+  hubspot: "HubSpot",
+  salesforce: "Salesforce",
+  zendesk: "Zendesk",
+  intercom: "Intercom",
+  stripe: "Stripe",
+  notion: "Notion",
+  airtable: "Airtable",
+  posthog: "PostHog",
+  openapi: "Your product API",
+  mcp: "MCP server",
 };
 
 // "github" reads as "GitHub"; an unknown name keeps its own words.
@@ -135,6 +147,23 @@ export function Conversation({
     () => new Map(turns.map((turn) => [turn.id, turn])),
     [turns],
   );
+  // Which services are already connected, so a need card never sends the
+  // person to Settings for a service that already says Working.
+  const [connected, setConnected] = useState<
+    Record<string, { status?: string; label?: string }>
+  >({});
+  useEffect(() => {
+    if (!onConnect) return;
+    let alive = true;
+    api<Record<string, { status?: string; label?: string }>>("/api/connected")
+      .then((all) => {
+        if (alive) setConnected(all ?? {});
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [turns]);
   // The thread as assistant-ui messages. Assistant parts carry only what the
   // builder really reported: its step log as tool calls, the stage it is on
   // as a running reasoning part, and the Nexus receipt as a tool result.
@@ -266,6 +295,7 @@ export function Conversation({
     onRestore,
     restoreDisabled,
     onConnect,
+    connected,
     progress,
   };
   return (
@@ -307,6 +337,7 @@ type ConvoView = {
   onRestore?: (id: string) => void;
   restoreDisabled?: boolean;
   onConnect?: (name: string) => void;
+  connected: Record<string, { status?: string; label?: string }>;
   progress?: Progress | null;
 };
 const ConvoContext = createContext<ConvoView | null>(null);
@@ -459,7 +490,7 @@ function ProgressMessage() {
 }
 
 function TurnAnswer({ turn }: { turn: Turn }) {
-  const { viewing, latestId, onView, onRestore, restoreDisabled, onConnect } =
+  const { viewing, latestId, onView, onRestore, restoreDisabled, onConnect, connected } =
     useConvo();
   const [more, setMore] = useState(false);
   const isQuestion = turn.version === undefined;
@@ -592,23 +623,39 @@ function TurnAnswer({ turn }: { turn: Turn }) {
       )}
       {needs.map((need) => {
         const name = serviceName(need.name);
+        const key = need.name.trim().toLowerCase();
+        const state = connected[key];
+        const isConnected = state?.status === "connected";
+        const why = typeof need.why === "string" ? need.why : "";
+        // A service that is already connected cannot be connected again. Say
+        // what is still missing (write access) instead of a dead-end button.
+        const wantsWrite =
+          /\b(create|update|comment|post|assign|close|move|write|add|change|edit|set)\b/i.test(
+            why,
+          );
         return (
           <div className="ed-need" key={need.name}>
             <Plug size={15} aria-hidden="true" />
             <div>
               <strong>{name}</strong>
-              {typeof need.why === "string" && need.why.trim() && (
-                <p>{need.why}</p>
-              )}
+              {why.trim() && <p>{why}</p>}
             </div>
-            {onConnect && (
-              <button
-                type="button"
-                className="studio-tool"
-                onClick={() => onConnect(need.name)}
-              >
-                Connect {name}
-              </button>
+            {isConnected ? (
+              <span className="ed-need-state" role="status">
+                {wantsWrite
+                  ? `Connected for reading${state?.label ? ` as ${state.label}` : ""}. Write access is not set up yet.`
+                  : `Connected${state?.label ? ` as ${state.label}` : ""}`}
+              </span>
+            ) : (
+              onConnect && (
+                <button
+                  type="button"
+                  className="studio-tool"
+                  onClick={() => onConnect(need.name)}
+                >
+                  Connect {name}
+                </button>
+              )
             )}
           </div>
         );

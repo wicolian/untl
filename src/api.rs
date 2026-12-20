@@ -281,6 +281,8 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
         // GitHub sends the person back here by a top-level link; the route checks its own state.
         && !(path == "/api/connections/github/callback" && req.method() == axum::http::Method::GET)
         && !(path.starts_with("/api/oauth/") && path.ends_with("/callback") && req.method() == axum::http::Method::GET)
+        // An MCP authorization server sends the person back by a top-level link; the route checks its one-time state.
+        && !(path == "/api/sources/mcp/oauth/callback" && req.method() == axum::http::Method::GET)
         // The identity provider sends the person back by a top-level link; the route checks its one-time state.
         && !(path == "/api/sso/callback" && req.method() == axum::http::Method::GET)
         && !same_origin(req.headers())

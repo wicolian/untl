@@ -617,3 +617,282 @@ async fn mysql_tables_and_health_report_the_saved_connection() {
     let (code, out) = call(&fx.app, &viewer, "/api/connected/hubspot", json!({"token": "pat-x"})).await;
     assert!(refused(code, &out), "{code} {out}");
 }
+
+#[test]
+fn openapi_detects_lists_inside_common_envelopes_and_asks_when_ambiguous() {
+    let doc = json!({"openapi": "3.0.3", "paths": {
+        "/data": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "data": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}}}},
+            "pagination": {"type": "object", "properties": {"next": {"type": "string"}}}
+        }}}}}}}},
+        "/nested": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "data": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}}}}}}
+        }}}}}}}},
+        "/records": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "records": {"type": "array", "items": {"type": "object"}}
+        }}}}}}}},
+        "/results": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "results": {"type": "array", "items": {"type": "object"}}
+        }}}}}}}},
+        "/paged": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "items": {"type": "array", "items": {"type": "object"}},
+            "meta": {"type": "object", "properties": {"total": {"type": "number"}}}
+        }}}}}}}},
+        "/plain": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "total": {"type": "number"}
+        }}}}}}}},
+        "/noschema": {"get": {"summary": "List things", "responses": {"200": {"description": "ok"}}}}
+    }});
+    let endpoints = list_endpoints(&doc).unwrap();
+    let paths: Vec<&str> = endpoints.iter().map(|e| e["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, vec!["/data", "/nested", "/noschema", "/paged", "/records", "/results"]);
+    let one = |p: &str| endpoints.iter().find(|e| e["path"] == p).unwrap().clone();
+    assert_eq!(one("/data")["arrayField"], json!("data"));
+    assert_eq!(one("/nested")["arrayField"], json!("data.items"));
+    assert_eq!(one("/records")["arrayField"], json!("records"));
+    assert_eq!(one("/results")["arrayField"], json!("results"));
+    assert_eq!(one("/noschema")["arrayField"], Value::Null);
+    assert_eq!(one("/noschema")["fields"], json!([]));
+    // Answers in common envelopes are read without a schema.
+    let (fields, rows) = rows_from(&json!({"data": [{"id": "a"}, {"id": "b"}], "pagination": {"next": "x"}}), None, &[]).unwrap();
+    assert_eq!(fields, vec!["id"]);
+    assert_eq!(rows.len(), 2);
+    let (_, rows) = rows_from(&json!({"data": {"items": [{"id": "c"}]}}), None, &[]).unwrap();
+    assert_eq!(Value::Array(rows), json!([{"id": "c"}]));
+    let (_, rows) = rows_from(&json!({"items": [{"id": "d"}], "meta": {"total": 1}}), None, &[]).unwrap();
+    assert_eq!(Value::Array(rows), json!([{"id": "d"}]));
+    // Ambiguous answers ask which list to use; an explicit path wins.
+    let amb = json!({"users": [{"id": "u1"}], "orders": [{"id": "o1"}]});
+    assert!(rows_from(&amb, None, &[]).is_err());
+    let (_, rows) = rows_from(&amb, Some("orders"), &[]).unwrap();
+    assert_eq!(Value::Array(rows), json!([{"id": "o1"}]));
+}
+
+#[tokio::test]
+async fn openapi_preview_reads_enveloped_lists_and_asks_which_path_when_ambiguous() {
+    let api = Router::new()
+        .route("/spec.json", get(|| async {
+            Json(json!({"openapi": "3.0.3", "paths": {
+                "/companies": {"get": {"summary": "List companies", "responses": {"200": {"description": "ok"}}}},
+                "/mixed": {"get": {"summary": "Two lists", "responses": {"200": {"description": "ok"}}}}
+            }}))
+        }))
+        .route("/companies", get(|| async {
+            Json(json!({"data": [{"id": "c1", "name": "Acme"}, {"id": "c2", "name": "Globex"}], "pagination": {"has_more": false}}))
+        }))
+        .route("/mixed", get(|| async {
+            Json(json!({"users": [{"id": "u1"}], "orders": [{"id": "o1"}]}))
+        }));
+    let addr = serve(api).await;
+    set_test_host("envelope.example.test", addr);
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let (code, out) = call(&fx.app, &owner, "/api/sources/openapi", json!({"url": "https://envelope.example.test/spec.json"})).await;
+    assert_eq!(code, 200, "{out}");
+    let paths: Vec<&str> = out["endpoints"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, vec!["/companies", "/mixed"]);
+    let (code, out) = call(&fx.app, &owner, "/api/sources/openapi/preview", json!({"path": "/companies"})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["fields"], json!(["id", "name"]));
+    assert_eq!(out["rows"].as_array().unwrap().len(), 2);
+    // Two lists and no common envelope key: the person picks the path.
+    let (code, out) = call(&fx.app, &owner, "/api/sources/openapi/preview", json!({"path": "/mixed"})).await;
+    assert_eq!(code, 200, "{out}");
+    let choice = out["choice"].as_array().unwrap();
+    let offered: Vec<&str> = choice.iter().map(|c| c["path"].as_str().unwrap()).collect();
+    assert_eq!(offered, vec!["orders", "users"]);
+    let (code, out) = call(&fx.app, &owner, "/api/sources/openapi/preview", json!({"path": "/mixed", "array_path": "orders"})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["rows"], json!([{"id": "o1"}]));
+    let (code, out) = call(&fx.app, &owner, "/api/sources/openapi/preview", json!({"path": "/mixed", "array_path": "nope"})).await;
+    assert_eq!(code, 400, "{out}");
+    clear_test_host("envelope.example.test");
+}
+
+async fn call_text(app: &Router, cookie: &str, path: &str) -> (u16, String) {
+    let req = Request::get(path)
+        .header("host", "test.ts.net")
+        .header("origin", "https://test.ts.net")
+        .header(header::COOKIE, cookie);
+    let response = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let code = response.status().as_u16();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (code, String::from_utf8_lossy(&bytes).to_string())
+}
+
+fn oauth_mcp_server(seen: Arc<Mutex<Vec<String>>>) -> Router {
+    let seen_register = seen.clone();
+    let seen_token = seen.clone();
+    Router::new()
+        .route("/.well-known/oauth-protected-resource", get(|h: HeaderMap| async move {
+            let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            if host.starts_with("mcp-bad") {
+                return Json(json!({"resource": format!("https://{host}/mcp"), "authorization_servers": ["https://127.0.0.1:9"]}));
+            }
+            Json(json!({
+                "resource": "https://mcp-oauth.example.test/mcp",
+                "authorization_servers": ["https://auth.example.test"],
+                "scopes_supported": ["mcp:read"]
+            }))
+        }))
+        .route("/.well-known/oauth-authorization-server", get(|| async {
+            Json(json!({
+                "issuer": "https://auth.example.test",
+                "authorization_endpoint": "https://auth.example.test/authorize",
+                "token_endpoint": "https://auth.example.test/token",
+                "registration_endpoint": "https://auth.example.test/register",
+                "code_challenge_methods_supported": ["S256"]
+            }))
+        }))
+        .route("/register", post(move |Json(body): Json<Value>| {
+            let seen = seen_register.clone();
+            async move {
+                seen.lock().unwrap().push(format!("register {}", body));
+                Json(json!({"client_id": "untl-client-1", "token_endpoint_auth_method": "none"}))
+            }
+        }))
+        .route("/token", post(move |body: String| {
+            let seen = seen_token.clone();
+            async move {
+                seen.lock().unwrap().push(format!("token {body}"));
+                let form = crate::oauth::test_form_pairs(&body);
+                let get = |k: &str| form.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                if get("grant_type") == "authorization_code"
+                    && get("code") == "good-code"
+                    && get("client_id") == "untl-client-1"
+                    && get("resource") == "https://mcp-oauth.example.test/mcp"
+                    && !get("code_verifier").is_empty()
+                    && get("redirect_uri") == "https://test.ts.net/api/sources/mcp/oauth/callback"
+                {
+                    Json(json!({"access_token": "oauth-access-1", "refresh_token": "oauth-refresh-1", "expires_in": 3600, "token_type": "Bearer"})).into_response()
+                } else {
+                    (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response()
+                }
+            }
+        }))
+        .route("/mcp", post(move |headers: HeaderMap, Json(body): Json<Value>| {
+            async move {
+                let ok = headers
+                    .get(header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|v| v == "Bearer oauth-access-1");
+                if !ok {
+                    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("mcp-oauth.example.test").to_string();
+                    let challenge = format!("Bearer resource_metadata=\"https://{host}/.well-known/oauth-protected-resource\"");
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        [(header::WWW_AUTHENTICATE, challenge.as_str())],
+                        Json(json!({"error": "no"})),
+                    )
+                        .into_response();
+                }
+                // The rest behaves like the bearer-token fake MCP server.
+                let method = body["method"].as_str().unwrap_or("");
+                let id = body["id"].clone();
+                match method {
+                    "initialize" => Json(json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "protocolVersion": "2025-06-18", "capabilities": {"tools": {}, "resources": {}},
+                        "serverInfo": {"name": "fake-oauth", "version": "1"}
+                    }})).into_response(),
+                    "notifications/initialized" => StatusCode::ACCEPTED.into_response(),
+                    "tools/list" => Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": [
+                        {"name": "list_deals", "description": "List deals", "inputSchema": {"type": "object", "properties": {}}}
+                    ]}})).into_response(),
+                    "resources/list" => Json(json!({"jsonrpc": "2.0", "id": id, "result": {"resources": []}})).into_response(),
+                    "tools/call" => Json(json!({"jsonrpc": "2.0", "id": id, "result": {
+                        "content": [{"type": "text", "text": json!([{"id": "D1", "name": "Bluepeak fleet"}]).to_string()}]
+                    }})).into_response(),
+                    _ => Json(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "unknown"}})).into_response(),
+                }
+            }
+        }))
+}
+
+#[tokio::test]
+async fn mcp_oauth_discovers_the_server_registers_with_pkce_and_keeps_tokens_sealed() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let addr = serve(oauth_mcp_server(seen.clone())).await;
+    set_test_host("mcp-oauth.example.test", addr);
+    set_test_host("auth.example.test", addr);
+    set_test_host("mcp-bad.example.test", addr);
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let other = signup(&fx.app, "other").await;
+
+    // The server wants OAuth: a bare connect says a token is needed.
+    let (code, out) = call(&fx.app, &owner, "/api/sources/mcp", json!({"url": "https://mcp-oauth.example.test/mcp"})).await;
+    assert_eq!(code, 400, "{out}");
+    assert!(out["error"].as_str().unwrap_or("").contains("needs a token"), "{out}");
+
+    // Start: discovery, dynamic client registration and PKCE S256.
+    let (code, out) = call(&fx.app, &owner, "/api/sources/mcp/oauth/start", json!({"url": "https://mcp-oauth.example.test/mcp"})).await;
+    assert_eq!(code, 200, "{out}");
+    let authorize = reqwest::Url::parse(out["url"].as_str().unwrap()).unwrap();
+    let q: std::collections::HashMap<String, String> = authorize.query_pairs().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    assert_eq!(authorize.host_str(), Some("auth.example.test"));
+    assert_eq!(q.get("response_type").map(String::as_str), Some("code"));
+    assert_eq!(q.get("client_id").map(String::as_str), Some("untl-client-1"));
+    assert_eq!(q.get("code_challenge_method").map(String::as_str), Some("S256"));
+    assert_eq!(q.get("resource").map(String::as_str), Some("https://mcp-oauth.example.test/mcp"));
+    assert_eq!(q.get("scope").map(String::as_str), Some("mcp:read"));
+    assert_eq!(q.get("redirect_uri").map(String::as_str), Some("https://test.ts.net/api/sources/mcp/oauth/callback"));
+    let state = q.get("state").cloned().unwrap();
+    assert!(q.get("code_challenge").is_some_and(|c| !c.is_empty()));
+    assert!(seen.lock().unwrap().iter().any(|l| l.starts_with("register ")));
+
+    // The owner's callback exchanges the code with the PKCE verifier, connects and lists tools.
+    let (_, page) = call_text(&fx.app, &owner, &format!("/api/sources/mcp/oauth/callback?code=good-code&state={state}")).await;
+    assert!(page.contains("oauth=mcp") && page.contains("result=connected"), "{page}");
+    assert!(!page.contains("oauth-access-1") && !page.contains("oauth-refresh-1"));
+    let (code, status) = call(&fx.app, &owner, "/api/sources/mcp/status", Value::Null).await;
+    assert_eq!(code, 200, "{status}");
+    assert_eq!(status["connected"], json!(true));
+    assert_eq!(status["tools"][0]["name"], json!("list_deals"));
+    assert_eq!(status["label"], json!("mcp-oauth.example.test"));
+    let (code, preview) = call(&fx.app, &owner, "/api/sources/mcp/preview", json!({"tool": "list_deals"})).await;
+    assert_eq!(code, 200, "{preview}");
+    assert_eq!(preview["rows"], json!([{"id": "D1", "name": "Bluepeak fleet"}]));
+    let (code, health) = call(&fx.app, &owner, "/api/sources/health", Value::Null).await;
+    assert_eq!(code, 200);
+    let entry = health["sources"].as_array().unwrap().iter().find(|s| s["id"] == "mcp").unwrap().clone();
+    assert_eq!(entry["status"], json!("ok"), "{entry}");
+    for path in ["/api/sources/health", "/api/sources/mcp/status", "/api/state", "/api/context", "/api/map", "/api/connections"] {
+        let (_, page) = call(&fx.app, &owner, path, Value::Null).await;
+        assert!(!page.to_string().contains("oauth-access-1") && !page.to_string().contains("oauth-refresh-1"), "token leaked on {path}");
+    }
+    // At rest the access and refresh tokens are sealed.
+    let stored: Vec<String> = fx
+        .db
+        .transact(|conn, _| {
+            let mut q = conn.prepare("SELECT body FROM hand_connectors WHERE kind='mcp'")?;
+            let bodies = q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok(bodies)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].starts_with("v1:") && !stored[0].contains("oauth-access-1") && !stored[0].contains("oauth-refresh-1"));
+
+    // A used state cannot be replayed.
+    let (_, page) = call_text(&fx.app, &owner, &format!("/api/sources/mcp/oauth/callback?code=good-code&state={state}")).await;
+    assert!(page.contains("result=refused"), "{page}");
+    // Another workspace cannot complete a state that belongs to this one.
+    let (code, out) = call(&fx.app, &other, "/api/sources/mcp/oauth/start", json!({"url": "https://mcp-oauth.example.test/mcp"})).await;
+    assert_eq!(code, 200, "{out}");
+    let other_url = reqwest::Url::parse(out["url"].as_str().unwrap()).unwrap();
+    let other_state = other_url.query_pairs().find(|(k, _)| k == "state").map(|(_, v)| v.to_string()).unwrap();
+    let (_, page) = call_text(&fx.app, &owner, &format!("/api/sources/mcp/oauth/callback?code=good-code&state={other_state}")).await;
+    assert!(page.contains("result=refused"), "{page}");
+
+    // Sign-in metadata that points at a private address is refused (SSRF).
+    let (code, out) = call(&fx.app, &owner, "/api/sources/mcp/oauth/start", json!({"url": "https://mcp-bad.example.test/mcp"})).await;
+    assert_eq!(code, 400, "{out}");
+    // And the discovery addresses themselves must be https and public.
+    for bad in ["https://127.0.0.1/mcp", "https://169.254.169.254/mcp", "http://mcp-oauth.example.test/mcp"] {
+        let (code, _) = call(&fx.app, &owner, "/api/sources/mcp/oauth/start", json!({"url": bad})).await;
+        assert_eq!(code, 400, "{bad}");
+    }
+    for host in ["mcp-oauth.example.test", "auth.example.test", "mcp-bad.example.test"] {
+        clear_test_host(host);
+    }
+}

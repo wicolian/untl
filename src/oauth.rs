@@ -272,12 +272,12 @@ pub fn routes() -> Router<Database> {
         .route("/api/oauth/{provider}/disconnect", post(disconnect))
 }
 
-fn state_hash(state: &str) -> String {
+pub(crate) fn state_hash(state: &str) -> String {
     format!("{:x}", Sha256::digest(state.as_bytes()))
 }
 
 /// application/x-www-form-urlencoded body, percent-encoded per RFC 3986.
-fn form_body(pairs: &[(&str, &str)]) -> String {
+pub(crate) fn form_body(pairs: &[(&str, &str)]) -> String {
     fn enc(input: &str) -> String {
         let mut out = String::new();
         for b in input.bytes() {
@@ -296,14 +296,42 @@ fn form_body(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-fn pkce_verifier() -> String {
+#[cfg(test)]
+pub(crate) fn test_form_pairs(body: &str) -> Vec<(String, String)> {
+    fn decode(s: &str) -> String {
+        let bytes = s.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len()
+                && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+            {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+            out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+            i += 1;
+        }
+        String::from_utf8_lossy(&out).to_string()
+    }
+    body.split('&')
+        .filter(|p| !p.is_empty())
+        .map(|pair| {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            (decode(k), decode(v))
+        })
+        .collect()
+}
+
+pub(crate) fn pkce_verifier() -> String {
     use rand_core::RngCore;
     let mut bytes = [0u8; 32];
     rand_core::OsRng.fill_bytes(&mut bytes);
     crate::github::b64url(&bytes)
 }
 
-fn pkce_challenge(verifier: &str) -> String {
+pub(crate) fn pkce_challenge(verifier: &str) -> String {
     crate::github::b64url(&Sha256::digest(verifier.as_bytes()))
 }
 
@@ -737,10 +765,10 @@ async fn start(
     Ok(Json(json!({"url": url})))
 }
 
-struct StateRow {
-    owner: i64,
-    verifier: String,
-    redirect_uri: String,
+pub(crate) struct StateRow {
+    pub(crate) owner: i64,
+    pub(crate) verifier: String,
+    pub(crate) redirect_uri: String,
 }
 
 enum Consumed {
@@ -751,8 +779,8 @@ enum Consumed {
 
 /// A plain page that sends the person back to the Connections page. Tokens
 /// never appear in the URL or the page.
-fn back(provider: &str, result: &str) -> Response {
-    let page = if provider == "mobbin" { "settings/data" } else { "data" };
+pub(crate) fn back(provider: &str, result: &str) -> Response {
+    let page = if matches!(provider, "mobbin" | "mcp") { "settings/data" } else { "data" };
     let url = format!("/?oauth={provider}&result={result}#{page}");
     let page = format!(
         "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={url}\"><title>Untl</title><a href=\"{url}\">Back to Untl</a>"
@@ -765,13 +793,13 @@ fn back(provider: &str, result: &str) -> Response {
 }
 
 #[derive(Default, serde::Deserialize)]
-struct CallbackQuery {
+pub(crate) struct CallbackQuery {
     #[serde(default)]
-    code: Option<String>,
+    pub(crate) code: Option<String>,
     #[serde(default)]
-    state: Option<String>,
+    pub(crate) state: Option<String>,
     #[serde(default)]
-    error: Option<String>,
+    pub(crate) error: Option<String>,
 }
 
 async fn callback(
@@ -790,7 +818,7 @@ async fn callback(
     back(provider.id(), result)
 }
 
-async fn consume(
+pub(crate) async fn consume(
     db: &Database, hash: String, provider_id: &'static str, session: Vec<u8>, workspace: i64,
 ) -> Result<StateRow, &'static str> {
     let current_session = session;

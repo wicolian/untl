@@ -985,16 +985,58 @@ async fn check_linear(token: &str) -> Result<String, CError> {
     Ok(clip(if !str_at(viewer, "name").is_empty() { str_at(viewer, "name") } else { str_at(viewer, "email") }, 80))
 }
 
-const LINEAR_ISSUES_QUERY: &str = "query Issues($first: Int, $after: String) { issues(first: $first, after: $after) { nodes { id identifier title priority estimate url createdAt updatedAt completedAt state { name } team { name } assignee { name } } pageInfo { hasNextPage endCursor } } }";
+const LINEAR_ISSUES_QUERY: &str = "query Issues($first: Int, $after: String, $team: ID) { issues(first: $first, after: $after, filter: { team: { id: { eq: $team } } }) { nodes { id identifier title description priority priorityLabel estimate url createdAt updatedAt completedAt state { name } team { name } assignee { name } project { name } labels { nodes { name } } } pageInfo { hasNextPage endCursor } } }";
 
-async fn pull_linear(token: &str) -> Result<Pulled, CError> {
+/// Linear's priority numbers as the words its own interface shows.
+fn linear_priority(issue: &Value) -> Value {
+    let label = str_at(issue, "priorityLabel").trim();
+    if !label.is_empty() {
+        return json!(clip(label, 40));
+    }
+    match issue["priority"].as_i64() {
+        Some(1) => json!("Urgent"),
+        Some(2) => json!("High"),
+        Some(3) => json!("Medium"),
+        Some(4) => json!("Low"),
+        Some(0) => json!("No priority"),
+        _ => num_or_text(&issue["priority"]),
+    }
+}
+
+/// The teams in the workspace, for the team picker.
+pub async fn linear_teams(db: &Database, user: i64) -> Reply {
+    let body = credential(db, user, "linear").await?;
+    let _slot = connectors::permit(user).await.map_err(refused)?;
+    let data = linear_call(str_at(&body, "token"), "query Teams { teams(first: 100) { nodes { id name key } } }", json!({}))
+        .await
+        .map_err(refused)?;
+    let teams: Vec<Value> = data["teams"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let id = str_at(t, "id");
+            if id.is_empty() || id.len() > 80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                return None;
+            }
+            Some(json!({"id": id, "name": clip(str_at(t, "name"), 80), "key": clip(str_at(t, "key"), 20)}))
+        })
+        .take(100)
+        .collect();
+    Ok(Json(json!({"teams": teams})))
+}
+
+async fn pull_linear(token: &str, team: Option<&str>) -> Result<Pulled, CError> {
     let mut rows = Vec::new();
     let mut after: Option<String> = None;
     for _ in 0..2 {
-        let vars = match &after {
+        let mut vars = match &after {
             Some(cursor) => json!({"first": 100, "after": cursor}),
             None => json!({"first": 100}),
         };
+        if let Some(team) = team {
+            vars["team"] = json!(team);
+        }
         let data = linear_call(token, LINEAR_ISSUES_QUERY, vars).await?;
         for issue in data["issues"]["nodes"].as_array().into_iter().flatten() {
             if rows.len() >= MAX_ROWS {
@@ -1003,14 +1045,18 @@ async fn pull_linear(token: &str) -> Result<Pulled, CError> {
             let Some(id) = issue["id"].as_str().filter(|s| !s.is_empty() && s.len() <= 100) else {
                 continue;
             };
+            let labels = joined(&issue["labels"]["nodes"], 1000);
             let mut row = Map::new();
             row.insert("id".into(), json!(id));
             row.insert("identifier".into(), json!(clip(str_at(issue, "identifier"), 60)));
             row.insert("title".into(), json!(clip(str_at(issue, "title"), 400)));
+            row.insert("description".into(), json!(clip(str_at(issue, "description"), MAX_TEXT)));
             row.insert("state".into(), json!(clip(str_at(&issue["state"], "name"), 120)));
             row.insert("team".into(), json!(clip(str_at(&issue["team"], "name"), 120)));
             row.insert("assignee".into(), json!(clip(str_at(&issue["assignee"], "name"), 120)));
-            row.insert("priority".into(), num_or_text(&issue["priority"]));
+            row.insert("project".into(), json!(clip(str_at(&issue["project"], "name"), 120)));
+            row.insert("labels".into(), json!(labels));
+            row.insert("priority".into(), linear_priority(issue));
             row.insert("estimate".into(), num_or_text(&issue["estimate"]));
             row.insert("created_at".into(), json!(clip(str_at(issue, "createdAt"), 40)));
             row.insert("updated_at".into(), json!(clip(str_at(issue, "updatedAt"), 40)));
@@ -1026,8 +1072,8 @@ async fn pull_linear(token: &str) -> Result<Pulled, CError> {
         after = Some(cursor);
     }
     let fields = [
-        "id", "identifier", "title", "state", "team", "assignee", "priority", "estimate",
-        "created_at", "updated_at", "completed_at", "url",
+        "id", "identifier", "title", "description", "state", "team", "assignee", "project", "labels",
+        "priority", "estimate", "created_at", "updated_at", "completed_at", "url",
     ];
     Ok(simple_pulled(&fields, rows, "id", "Linear issues: one record per issue, most recently created first. Read only."))
 }
@@ -1491,6 +1537,15 @@ async fn pull_bigquery(sa: &ServiceAccount, dataset: &str, table: &str) -> Resul
 
 const POSTHOG_HOGQL: &str = "SELECT event, count() AS events, count(DISTINCT distinct_id) AS people, min(timestamp) AS first_seen, max(timestamp) AS last_seen FROM events WHERE timestamp >= now() - INTERVAL 30 DAY GROUP BY event ORDER BY events DESC LIMIT 100";
 
+/// One row per group (a company or other group type) seen in the last 30
+/// days, from PostHog group analytics. Group type index 0 is companies.
+fn posthog_group_hogql(index: &str) -> String {
+    let column = format!("$group_{index}");
+    format!(
+        "SELECT {column} AS company, count() AS events, count(DISTINCT distinct_id) AS people, min(timestamp) AS first_seen, max(timestamp) AS last_seen FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND {column} IS NOT NULL GROUP BY {column} ORDER BY events DESC LIMIT 100"
+    )
+}
+
 fn posthog_host(region: &str) -> Result<&'static str, CError> {
     match region {
         "us" => Ok("https://us.posthog.com"),
@@ -1512,13 +1567,56 @@ async fn check_posthog(token: &str, region: &str) -> Result<String, CError> {
     Ok(clip(if !email.is_empty() { email } else if !first.is_empty() { first } else { "PostHog" }, 80))
 }
 
-async fn pull_posthog(token: &str, region: &str, project_id: &str) -> Result<Pulled, CError> {
+/// The projects this key can read, for the project picker.
+pub async fn posthog_projects(db: &Database, user: i64) -> Reply {
+    let body = credential(db, user, "posthog").await?;
+    let meta = db
+        .transact(move |conn, _| Ok(connectors::meta_of(conn, user, "posthog")?.unwrap_or(Value::Null)))
+        .await?;
+    let region = if !str_at(&meta, "region").is_empty() { str_at(&meta, "region") } else { str_at(&body, "region") };
+    let region = if region.is_empty() { "us" } else { region };
+    let _slot = connectors::permit(user).await.map_err(refused)?;
+    let reply = posthog_call(str_at(&body, "token"), region, reqwest::Method::GET, "/api/projects/", None)
+        .await
+        .map_err(refused)?;
+    let list = reply["results"].as_array().or_else(|| reply.as_array()).cloned().unwrap_or_default();
+    let projects: Vec<Value> = list
+        .iter()
+        .filter_map(|p| {
+            let id = match &p["id"] {
+                Value::Number(n) => n.as_i64().map(|x| x.to_string())?,
+                Value::String(s) => s.trim().to_string(),
+                _ => return None,
+            };
+            if !(1..=18).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let name = if !str_at(p, "name").is_empty() { str_at(p, "name") } else { &id };
+            Some(json!({"id": id, "name": clip(name, 120)}))
+        })
+        .take(100)
+        .collect();
+    Ok(Json(json!({"projects": projects})))
+}
+
+async fn pull_posthog(token: &str, region: &str, project_id: &str, breakdown: &str, group_index: &str) -> Result<Pulled, CError> {
+    let (hogql, description) = if breakdown == "group" {
+        (
+            posthog_group_hogql(group_index),
+            format!("PostHog groups summary: one record per company or group (type {group_index}) in the last 30 days, with counts. Read only."),
+        )
+    } else {
+        (
+            POSTHOG_HOGQL.to_string(),
+            "PostHog events summary: one record per event in the last 30 days, with counts. Read only.".into(),
+        )
+    };
     let reply = posthog_call(
         token,
         region,
         reqwest::Method::POST,
         &format!("/api/projects/{project_id}/query/"),
-        Some(&json!({"query": {"kind": "HogQLQuery", "query": POSTHOG_HOGQL}})),
+        Some(&json!({"query": {"kind": "HogQLQuery", "query": hogql}})),
     )
     .await?;
     let columns: Vec<String> = reply["columns"]
@@ -1543,13 +1641,7 @@ async fn pull_posthog(token: &str, region: &str, project_id: &str) -> Result<Pul
     }
     let mut fields: Vec<String> = pairs.iter().map(|(_, n)| n.clone()).collect();
     let key = pick_key(&mut fields, &mut rows);
-    Ok(Pulled {
-        fields,
-        rows,
-        key,
-        description: "PostHog events summary: one record per event in the last 30 days, with counts. Read only.".into(),
-        labels,
-    })
+    Ok(Pulled { fields, rows, key, description, labels })
 }
 
 // ---------- Gong ----------
@@ -1642,8 +1734,24 @@ fn origin_of(source: &str, body: &Value) -> Outcome<String> {
             Ok(format!("stripe:{object}"))
         }
         "linear" => {
-            obj(body, &[])?;
-            Ok("linear".into())
+            let map = obj(body, &["team"])?;
+            let team = map
+                .get("team")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(|t| {
+                    if t.len() <= 80 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                        Ok(t.to_string())
+                    } else {
+                        Err(Error::bad("Pick a team from the list."))
+                    }
+                })
+                .transpose()?;
+            Ok(match team {
+                Some(team) => format!("linear:{team}"),
+                None => "linear".into(),
+            })
         }
         "notion" => {
             let map = obj(body, &["database_id"])?;
@@ -1672,7 +1780,7 @@ fn origin_of(source: &str, body: &Value) -> Outcome<String> {
             Ok(format!("bigquery:{dataset}.{table}"))
         }
         "posthog" => {
-            let map = obj(body, &["project_id"])?;
+            let map = obj(body, &["project_id", "breakdown", "group_index"])?;
             let raw = map
                 .get("project_id")
                 .and_then(|v| match v {
@@ -1681,8 +1789,36 @@ fn origin_of(source: &str, body: &Value) -> Outcome<String> {
                     _ => None,
                 })
                 .filter(|s| (1..=18).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
-                .ok_or_else(|| Error::bad("Enter the PostHog project id (a number)."))?;
-            Ok(format!("posthog:{raw}"))
+                .ok_or_else(|| Error::bad("Pick a PostHog project from the list."))?;
+            let breakdown = map.get("breakdown").and_then(Value::as_str).unwrap_or("event").trim();
+            if !matches!(breakdown, "event" | "group") {
+                return Err(Error::bad("Choose events or companies and groups to summarize by."));
+            }
+            let index = match map.get("group_index") {
+                None => "0",
+                Some(Value::Number(n)) => match n.as_i64() {
+                    Some(0) => "0",
+                    Some(1) => "1",
+                    Some(2) => "2",
+                    Some(3) => "3",
+                    Some(4) => "4",
+                    _ => return Err(Error::bad("Group type index must be 0 to 4.")),
+                },
+                Some(Value::String(s)) => match s.trim() {
+                    "0" => "0",
+                    "1" => "1",
+                    "2" => "2",
+                    "3" => "3",
+                    "4" => "4",
+                    _ => return Err(Error::bad("Group type index must be 0 to 4.")),
+                },
+                Some(_) => return Err(Error::bad("Group type index must be 0 to 4.")),
+            };
+            if breakdown == "group" {
+                Ok(format!("posthog:{raw}:group:{index}"))
+            } else {
+                Ok(format!("posthog:{raw}"))
+            }
         }
         "gong" => {
             obj(body, &[])?;
@@ -1728,7 +1864,13 @@ async fn fetch_with(body: &Value, meta: &Value, kind: &str, origin: &str) -> Res
             }
             pull_stripe(str_at(body, "token"), object).await
         }
-        "linear" => pull_linear(str_at(body, "token")).await,
+        "linear" => {
+            let team = origin.strip_prefix("linear:").map(str::to_string);
+            if team.as_deref().is_some_and(|t| t.is_empty() || t.len() > 80 || !t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
+                return Err(CError::Refused("Connect Linear again to pick a team.".into()));
+            }
+            pull_linear(str_at(body, "token"), team.as_deref()).await
+        }
         "notion" => {
             let id = origin.strip_prefix("notion:").unwrap_or("");
             let id = notion_id(id).ok_or_else(|| CError::Refused("Connect Notion again to pick a database.".into()))?;
@@ -1780,14 +1922,24 @@ async fn fetch_with(body: &Value, meta: &Value, kind: &str, origin: &str) -> Res
         }
         "posthog" => {
             let rest = origin.strip_prefix("posthog:").unwrap_or("");
-            let (region, project_id) = match rest.split_once(':') {
-                Some((r, p)) => (r.to_string(), p),
-                None => (str_at(meta, "region").to_string(), rest),
+            let parts: Vec<&str> = rest.split(':').collect();
+            let (region, project_id, breakdown, group_index) = match parts.as_slice() {
+                // posthog:42 or posthog:42:group:0, with the region kept in meta.
+                [project] => (str_at(meta, "region").to_string(), (*project).to_string(), "event", "0".to_string()),
+                [project, "group", index] if matches!(*index, "0" | "1" | "2" | "3" | "4") => {
+                    (str_at(meta, "region").to_string(), (*project).to_string(), "group", (*index).to_string())
+                }
+                // A region inside the origin still works.
+                ["us" | "eu", project] => (parts[0].to_string(), (*project).to_string(), "event", "0".to_string()),
+                ["us" | "eu", project, "group", index] if matches!(*index, "0" | "1" | "2" | "3" | "4") => {
+                    (parts[0].to_string(), (*project).to_string(), "group", (*index).to_string())
+                }
+                _ => return Err(CError::Refused("Connect PostHog again to pick a project.".into())),
             };
             if !(1..=18).contains(&project_id.len()) || !project_id.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(CError::Refused("Connect PostHog again to pick a project.".into()));
             }
-            pull_posthog(str_at(body, "token"), &region, project_id).await
+            pull_posthog(str_at(body, "token"), &region, &project_id, breakdown, &group_index).await
         }
         "gong" => pull_gong(str_at(body, "access_key"), str_at(body, "access_key_secret")).await,
         _ => Err(CError::Refused("This source cannot be refreshed here.".into())),
