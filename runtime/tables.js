@@ -165,9 +165,58 @@ function parseBindings(value, schema) {
     store = binding.store;
     // The file's own access is a ceiling too: a read table never writes.
     const mode = table.access === 'read' && binding.mode === 'write' ? 'read' : binding.mode;
-    tables[name] = { store: binding.store, object: binding.object, mode, unique: [...new Set(binding.unique)].sort() };
+    const match = parseMatch(binding.match);
+    tables[name] = { store: binding.store, object: binding.object, mode, unique: [...new Set(binding.unique)].sort(),
+      ...(match ? { match } : {}) };
   }
   return { on: value.on, tables };
+}
+
+// Identity matching pushed with the bindings (docs/identity.md). The operator
+// sends the accepted groups, the object's fields and the owner's per-field
+// source choice; the runtime reads matched records through them. Anything that
+// does not fit refuses the bindings (fail closed), never guesses.
+const MATCH_SOURCE = /^(?:map:[a-z][a-z0-9_]*|list:[^|]{1,64})$/;
+const matchSource = value => typeof value === 'string' && value.length <= 80 && MATCH_SOURCE.test(value);
+function parseMatch(value) {
+  if (value === undefined || value === null) return null;
+  const bad = () => fail(400, 'Invalid bindings.');
+  if (!isObject(value)) throw bad();
+  if (!Array.isArray(value.fields) || value.fields.length > 64 ||
+      !value.fields.every(f => typeof f === 'string' && f.length <= 64 && /^[a-z][a-z0-9_]*$/.test(f))) throw bad();
+  const precedence = {};
+  if (value.precedence !== undefined && value.precedence !== null) {
+    if (!isObject(value.precedence) || Object.keys(value.precedence).length > 100) throw bad();
+    for (const [field, source] of Object.entries(value.precedence)) {
+      if (!matchSource(source) || !value.fields.includes(field)) throw bad();
+      precedence[field] = source;
+    }
+  }
+  if (!Array.isArray(value.groups) || value.groups.length > 5000) throw bad();
+  const groups = [];
+  for (const group of value.groups) {
+    if (!isObject(group) || typeof group.record !== 'string' || typeof group.anchor !== 'string' ||
+        group.record.length > 128 || group.anchor.length > 128 || typeof group.made !== 'boolean' ||
+        !Array.isArray(group.members) || group.members.length > 200 ||
+        !Array.isArray(group.parts) || group.parts.length > 200) throw bad();
+    const members = group.members.map(m => {
+      if (!isObject(m) || !matchSource(m.source) || typeof m.id !== 'string' || !m.id || m.id.length > 128) throw bad();
+      return { source: m.source, id: m.id };
+    });
+    const parts = group.parts.map(part => {
+      if (!isObject(part) || !matchSource(part.source) || !isObject(part.data)) throw bad();
+      const data = {};
+      for (const [k, v] of Object.entries(part.data)) {
+        if (typeof k !== 'string' || k.length > 64) throw bad();
+        if (v === null || typeof v === 'boolean' || (typeof v === 'string' && v.length <= 4000) ||
+            (typeof v === 'number' && Number.isFinite(v))) data[k] = v;
+        else throw bad();
+      }
+      return { source: part.source, data };
+    });
+    groups.push({ record: group.record, anchor: group.anchor, made: group.made, members, parts });
+  }
+  return { fields: [...new Set(value.fields)], precedence, groups };
 }
 
 // The store id the bindings name, or null when they name none.
@@ -329,6 +378,7 @@ function scopeAllows(filter, data) {
 const NOT_YOURS_ADD = 'You can only add rows that belong to you.';
 const NOT_YOURS_CHANGE = 'You can only change rows so they stay yours.';
 const CONTACTS_LOCKED = "Only a workspace owner can change the contacts this app's rule reads.";
+const MATCHED_DELETE = 'This record is matched with records in other sources. Split it on the Business map before deleting it.';
 // A new row of a scoped person takes their one value when the field is empty,
 // then must be a row they may see.
 // A new row. NOTHING sees no rows but may still add one, like a form; who may
@@ -629,10 +679,34 @@ class Engine {
     return this.scope ? (this.scope[name] || NOTHING) : ALL;
   }
 
+  // The match groups pushed for this bound table, or null when none.
+  matchOf(name) {
+    if (!this.shared(name)) return null;
+    const match = this.bound.tables[name]?.match;
+    return match && Array.isArray(match.groups) && match.groups.length ? match : null;
+  }
+
+  // Rows of a table this caller may see, matched records folded into one.
+  visibleList(name) {
+    const filter = this.filter(name);
+    const rows = this.list(name);
+    const match = this.matchOf(name);
+    if (!match) return rows.filter(row => scopeAllows(filter, row.data));
+    return applyMatchRows(rows, match, filter, 'map:' + this.schema.tables[name].object);
+  }
+
   // A row the caller may see, or null: someone else's row reads as missing.
+  // A matched id reads as its merged record under the requested id.
   visible(name, id) {
-    const row = this.list(name).find(item => item.id === id);
-    return row && scopeAllows(this.filter(name), row.data) ? row : null;
+    const filter = this.filter(name);
+    const rows = this.list(name);
+    const match = this.matchOf(name);
+    if (match) {
+      const merged = matchedGroup(rows, match, id, filter, 'map:' + this.schema.tables[name].object);
+      if (merged !== undefined) return merged ? { id, seq: merged.seq, data: merged.data } : null;
+    }
+    const row = rows.find(item => item.id === id);
+    return row && scopeAllows(filter, row.data) ? row : null;
   }
 
   noRow(name, id) {
@@ -750,8 +824,7 @@ class Engine {
         throw fail(400, `Unknown list option "${key}". Use where, sort, limit or offset.`);
       }
     }
-    const filter = this.filter(tableName);
-    let rows = this.list(tableName).filter(row => scopeAllows(filter, row.data));
+    let rows = this.visibleList(tableName);
     if (opts.where !== undefined && opts.where !== null) {
       if (!isObject(opts.where)) throw fail(400, 'list where must be an object of column values.');
       for (const col of Object.keys(opts.where)) {
@@ -820,9 +893,31 @@ class Engine {
     this.guard(tableName, true);
     const row = this.visible(tableName, id);
     if (!row) throw this.noRow(tableName, id);
-    if (this.filter(tableName).contacts) throw fail(403, CONTACTS_LOCKED);
+    const filter = this.filter(tableName);
+    if (filter.contacts) throw fail(403, CONTACTS_LOCKED);
     const data = this.cleanUpdate(tableName, row.data, patch);
-    if (!scopeAllows(this.filter(tableName), data)) throw fail(403, NOT_YOURS_CHANGE);
+    if (!scopeAllows(filter, data)) throw fail(403, NOT_YOURS_CHANGE);
+    // A matched record: the check above ran on the merged row; the write goes
+    // to the store row it named, so a split gives each source back unchanged.
+    const match = this.matchOf(tableName);
+    const here = match ? 'map:' + this.schema.tables[tableName].object : null;
+    if (match && matchedGroup(this.list(tableName), match, id, filter, here) !== undefined) {
+      const own = this.list(tableName).find(item => item.id === id);
+      if (!own) throw this.noRow(tableName, id);
+      const ownData = this.cleanUpdate(tableName, own.data, patch);
+      const ownSize = Buffer.byteLength(JSON.stringify(ownData));
+      if (ownSize > LIMITS.rowBytes) throw fail(429, 'A row can hold at most 8 KB. Split long text across rows or shorten it.');
+      const ownDelta = ownSize - Buffer.byteLength(JSON.stringify(own.data));
+      if (this.totalBytes(tableName) + ownDelta > LIMITS.bytes) {
+        throw fail(429, this.shared(tableName) ? 'Shared objects have reached their 3 MB row limit.' : 'This app has reached its 3 MB row limit.');
+      }
+      this.checkUnique(tableName, id, ownData, own.data);
+      this.checkRefs(tableName, ownData);
+      this.record('update', tableName, id, own.data, ownData);
+      own.data = ownData;
+      const after = matchedGroup(this.list(tableName), match, id, filter, here);
+      return this.present(tableName, { id, data: after && after.visible ? after.data : {} });
+    }
     const size = Buffer.byteLength(JSON.stringify(data));
     if (size > LIMITS.rowBytes) throw fail(429, 'A row can hold at most 8 KB. Split long text across rows or shorten it.');
     const delta = size - Buffer.byteLength(JSON.stringify(row.data));
@@ -841,6 +936,10 @@ class Engine {
     const rows = this.list(tableName);
     const index = this.visible(tableName, id) ? rows.findIndex(item => item.id === id) : -1;
     if (index < 0) throw this.noRow(tableName, id);
+    const match = this.matchOf(tableName);
+    if (match && matchedGroup(rows, match, id, this.filter(tableName), 'map:' + this.schema.tables[tableName].object) !== undefined) {
+      throw fail(400, MATCHED_DELETE);
+    }
     for (const [otherName, other] of Object.entries(this.schema.tables)) {
       for (const [col, spec] of Object.entries(other.columns)) {
         if (spec.type !== 'ref' || spec.table !== tableName) continue;
@@ -867,6 +966,100 @@ class Engine {
     if (op === 'delete') return this.delete(text(0), text(1));
     throw fail(400, 'Invalid database request.');
   }
+}
+
+// --- Reading through the canonical record on the hosted runtime (docs/identity.md). ---
+const hasField = value => (typeof value === 'string' && value.trim() !== '') ||
+  typeof value === 'number' || typeof value === 'boolean';
+const carriesText = value => (typeof value === 'string' && value.trim() !== '') ||
+  typeof value === 'number';
+
+// One accepted group as one merged row, with the same rules as identity.rs:
+// the merged row passes the caller's row rule, every own store row passes on
+// its own, and every other part that carries the rule field passes too. A part
+// that fails the rule never fills a field for a restricted caller.
+function mergeGroup(match, rowsById, group, filter, here) {
+  const own = [];
+  for (const m of group.members) {
+    if (m.source !== here) continue;
+    const row = rowsById.get(m.id);
+    if (row) own.push(row);
+  }
+  own.sort((a, b) => a.seq - b.seq);
+  const present = rowsById.get(group.anchor) || own[0];
+  if (!present) return null;
+  const parts = [];
+  if (group.made && present.id === group.anchor) parts.push({ source: here, data: present.data, strict: false });
+  for (const row of own) parts.push({ source: here, data: row.data, strict: true });
+  for (const part of group.parts) parts.push({ source: part.source, data: part.data, strict: false });
+  const merged = { ...present.data };
+  const restricted = !!filter && filter.kind !== 'all';
+  const fill = restricted ? parts.filter(part => scopeAllows(filter, part.data)) : parts;
+  const precedence = match.precedence || {};
+  for (const field of match.fields) {
+    const winner = precedence[field] !== undefined
+      ? fill.find(part => part.source === precedence[field] && hasField(part.data[field]))
+      : undefined;
+    const first = fill.find(part => hasField(part.data[field]));
+    if (winner) merged[field] = winner.data[field];
+    else if (first) merged[field] = first.data[field];
+  }
+  let visible = true;
+  if (restricted) {
+    visible = scopeAllows(filter, merged) && parts.every(part => {
+      const carries = filter.kind === 'match' ? carriesText(part.data[filter.column]) : true;
+      if (part.strict || carries) return scopeAllows(filter, part.data);
+      return true;
+    });
+  }
+  return { id: present.id, seq: present.seq, data: merged, visible };
+}
+
+// Every group of one match for a viewer: the rows list with matched records
+// folded into one merged row under the anchor id and hidden ones left out.
+function applyMatchRows(rows, match, filter, here) {
+  const rowsById = new Map(rows.map(row => [row.id, row]));
+  const hidden = new Set();
+  const shown = new Map();
+  for (const group of match.groups) {
+    hidden.add(group.anchor);
+    for (const m of group.members) if (m.source === here) hidden.add(m.id);
+    const merged = mergeGroup(match, rowsById, group, filter, here);
+    if (merged) shown.set(merged.id, merged);
+  }
+  const out = [];
+  for (const row of rows) {
+    const merged = shown.get(row.id);
+    if (merged) {
+      if (merged.visible) out.push({ id: row.id, seq: row.seq, data: merged.data });
+      continue;
+    }
+    if (hidden.has(row.id)) continue;
+    if (scopeAllows(filter, row.data)) out.push(row);
+  }
+  return out;
+}
+
+// The merged record for one id that is an anchor or a member store row, or
+// undefined when the id is not part of a match. A matched id the viewer may not
+// see gives null.
+function matchedGroup(rows, match, id, filter, here) {
+  for (const group of match.groups) {
+    if (group.anchor !== id && !group.members.some(m => m.source === here && m.id === id)) continue;
+    const rowsById = new Map(rows.map(row => [row.id, row]));
+    const merged = mergeGroup(match, rowsById, group, filter, here);
+    return merged && merged.visible ? merged : null;
+  }
+  return undefined;
+}
+
+// Rows of one table as a viewer sees them, with match groups folded in when
+// the binding carries them. Used by table reads on the hosted store.
+function tableRows(schema, tableName, rows, binding, filter) {
+  const list = Array.isArray(rows?.[tableName]) ? rows[tableName] : [];
+  const match = binding && binding.match && binding.match.groups.length ? binding.match : null;
+  if (!match) return { ...rows, [tableName]: list.filter(row => scopeAllows(filter, row.data)) };
+  return { ...rows, [tableName]: applyMatchRows(list, match, filter, 'map:' + schema.tables[tableName].object) };
 }
 
 function presentRows(schema, tableName, rows) {
@@ -988,4 +1181,5 @@ module.exports = {
   parseBindings, appBindings, bindingFor, bindingStore, readableBindings, NO_BINDINGS, NO_WORKSPACE, storeId,
   validName, ROLES, actionWho, callerAllowed, cleanCaller, auditEntry, actionExtras,
   parseRule, parseLocked, scopeFilter, scopeFilters, scopeAllows, scopeFill, scopedRows, companiesOf,
+  parseMatch, mergeGroup, applyMatchRows, matchedGroup, tableRows,
 };
