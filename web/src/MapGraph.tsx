@@ -1418,17 +1418,18 @@ export default function MapGraph({
 
   /** Open the map showing every card: fit width and height, down to minZoom. */
   const fitTop = useCallback(
-    (inst: ReactFlowInstance | null, duration = 0, overview = false) => {
+    (inst: ReactFlowInstance | null, duration = 0) => {
       const el = canvasRef.current;
       if (!inst || !el) return;
       const W = el.clientWidth;
-      const H = el.clientHeight;
+      // Keep the last row above the zoom and layout controls.
+      const H = el.clientHeight - Math.max(64, (el.querySelector(".mg-tools")?.clientHeight ?? 0) + 24);
       const { minX, maxX, minY, maxY } = base.bounds;
       const w = Math.max(1, maxX - minX);
       const h = Math.max(1, maxY - minY);
       const pad = 24;
       const zoom = Math.max(
-        overview ? MIN_ZOOM : 0.84,
+        MIN_ZOOM,
         Math.min(1, (W - pad * 2) / w, (H - pad * 2) / h),
       );
       const x = Math.max(pad, (W - w * zoom) / 2) - minX * zoom;
@@ -1679,7 +1680,7 @@ export default function MapGraph({
   }
   useEffect(() => {
     if (resetting && !Object.keys(saved).length) {
-      fitTop(rf.current, motion(), true);
+      fitTop(rf.current, motion());
       setResetting(false);
     }
   }, [resetting, saved, fitTop]);
@@ -1987,7 +1988,7 @@ export default function MapGraph({
               className="react-flow__controls-button"
               aria-label="Fit view"
               title="Fit view"
-              onClick={() => { dismiss(); fitTop(rf.current, motion(), true); }}
+              onClick={() => { dismiss(); fitTop(rf.current, motion()); }}
             >
               <Maximize2 size={12} aria-hidden="true" />
             </button>

@@ -1228,11 +1228,7 @@ dialog.dialog-fallback[open] {
     gap: 0;
   }
   .sidebar.folded .recent {
-    margin-top: 24px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
+    display: none;
   }
   .sidebar.folded .identity {
     flex-direction: column;

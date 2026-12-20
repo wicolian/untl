@@ -1,3 +1,7 @@
+// The hosted operator knows the actual expiry, including after a reload.
+let demoExpiry: number | undefined;
+export const demoEnd = () => demoExpiry;
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -43,6 +47,8 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       mode: "same-origin",
       redirect: "error",
     });
+    const expires = Number(response.headers.get("x-untl-demo-expiry"));
+    if (expires > 0) demoExpiry = expires;
   } catch {
     throw new ApiError("Connection lost. Check your network and try again.", 0);
   }

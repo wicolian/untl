@@ -699,6 +699,8 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     else delete env.UNTL_FIREWORKS_KEY;
     if (nexus.hosted) env.UNTL_NEXUS_HOSTED = "1";
     else delete env.UNTL_NEXUS_HOSTED;
+    if (nexus.expires) env.UNTL_DEMO_EXPIRY_MS = String(nexus.expires * 1000);
+    else delete env.UNTL_DEMO_EXPIRY_MS;
     if (nexus.scope) env.UNTL_WORKSPACE_SCOPE = nexus.scope;
     else delete env.UNTL_WORKSPACE_SCOPE;
     if (nexus.voice) env.UNTL_VOICE_AVAILABLE = "1";
@@ -1886,6 +1888,7 @@ async function route(event) {
         // A build gets the key later, in its own invocation.
         key: nexusAllowed && !building ? nexusKey : "",
         prepare: building,
+        expires: demo || sandboxScope ? expires : 0,
         hosted: !!nexusKey,
         scope,
         voice: voiceOn,
@@ -1919,6 +1922,8 @@ async function route(event) {
         await save(scope, meta, changed, expires, []).catch(() => {});
       return out;
     }
+    if ((demo || sandboxScope) && expires)
+      out.headers = { ...out.headers, "x-untl-demo-expiry": String(expires * 1000) };
     if (registering && !mobbinClient) {
       const clientId = new URL(JSON.parse(response.body).url).searchParams.get("client_id");
       if (clientId) await db.send(new PutItemCommand({

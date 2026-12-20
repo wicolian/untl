@@ -151,7 +151,14 @@ fn future_date(value: &str, today: NaiveDate) -> bool {
     value.len() == 10 && value.parse::<NaiveDate>().is_ok_and(|date| date > today && date.to_string() == value)
 }
 
+fn demo_end() -> Option<NaiveDate> {
+    chrono::DateTime::from_timestamp_millis(crate::demo::expiry_ms()?).map(|at| at.date_naive())
+}
+
 fn suggested_end(prompt: &str, today: NaiveDate) -> NaiveDate {
+    if let Some(end) = demo_end() {
+        return end;
+    }
     let weekend = prompt.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("weekend"));
     // End on Sunday. On a Sunday the next weekend ends seven days later.
     let days = if weekend { 7 - u64::from(today.weekday().num_days_from_sunday()) } else { 30 };
@@ -258,7 +265,13 @@ pub fn check(plan: &Plan, metadata: &Value) -> Result<(), String> {
             }
         }
     }
+    let expiry = demo_end();
     match plan.end.kind.as_str() {
+        "date" if expiry.is_some() => {
+            if plan.end.value.parse::<NaiveDate>().ok() != expiry {
+                return Err("Choose the day this demo expires.".into());
+            }
+        }
         "date" if !future_date(&plan.end.value, Utc::now().date_naive()) => {
             return Err("Choose an end date after today.".into());
         }
@@ -300,7 +313,7 @@ RULES
 - actions: 1 to 5. screen is the zero-based index of the screen that contains the action. label is a short verb phrase the person reads on the button (Approve request, Add note). who is "anyone" (everyone with the link), "team" (the owner and their team) or "owner" (the owner only). writes lists tables from tables. Every table is written by at least one action.
 - rowRule: the rule for one row, for example "One note per deal row; anyone with the link can add a note." or "One request per deal; the team approves or rejects it once."
 - end: how the app stops. kind "date" with YYYY-MM-DD when the request names a date or an event with a date (use a sensible near future date when they say "the end of the month" and give the real date); kind "stage" with the stage name when the work ends at a deal or ticket stage (for example Closed Won, Shipped).
-- starter: when ATTACHED DATA lists map objects and one fits, pick dashboard (numbers, chart, table), approval (requests the team approves), integration (records flowing into a tool with a log), portal (outside people register or submit), tracker (a list of accounts or work with a checklist), onboarding (customer onboarding steps to go-live), incident (incident war room to resolution), board-pack (board pack review to the board meeting), hiring (hiring loop scorecards to offer), checkin (event check-in desk closed after the event) or renewal-risk (renewal risk review to the renewal date). Otherwise null.
+- starter: when ATTACHED DATA lists map objects and one fits, pick dashboard (numbers, chart, table), approval (requests the team approves), integration (records flowing into a tool with a log), portal (partner registration for a summit), tracker (a list of accounts or work with a checklist), onboarding (customer onboarding steps to go-live), incident (incident war room to resolution), board-pack (board pack review to the board meeting), hiring (hiring loop scorecards to offer), checkin (event check-in desk closed after the event) or renewal-risk (renewal risk review to the renewal date). Otherwise null.
 - Never invent objects or fields that are not in ATTACHED DATA. Never promise email, payments, sign-in or outside services.
 - JSON only, valid, double quotes, no trailing commas."##;
 
@@ -326,7 +339,11 @@ fn request(input: &PlanInput) -> String {
     }
     let today = Utc::now().date_naive();
     let default = suggested_end(&input.prompt, today);
-    out.push_str(&format!("Today is {today} UTC. End dates must be later. If no date is given, use {default} for date-based plans.\n\n"));
+    if let Some(end) = demo_end() {
+        out.push_str(&format!("This demo expires on {end} UTC. Use {end} for date-based plans.\n\n"));
+    } else {
+        out.push_str(&format!("Today is {today} UTC. End dates must be later. If no date is given, use {default} for date-based plans.\n\n"));
+    }
     out.push_str(&format!("THE REQUEST\n{}", input.prompt));
     out
 }
@@ -365,8 +382,12 @@ pub async fn plan_at(input: &PlanInput, nexus: &Nexus) -> Outcome<(Plan, Value)>
             // Correct model suggestions only. A person editing a date must
             // see the validation error before approving a different deadline.
             let today = Utc::now().date_naive();
-            if plan.end.kind == "date" && !future_date(&plan.end.value, today) {
+            if plan.end.kind == "date" && (demo_end().is_some() || !future_date(&plan.end.value, today)) {
                 plan.end.value = suggested_end(&input.prompt, today).to_string();
+            }
+            // A suggested starter is not a template chosen by the person.
+            if plan.starter != input.starter {
+                plan.starter = None;
             }
             check(&plan, &input.metadata)?;
             Ok(plan)
@@ -442,11 +463,6 @@ fn prepare_input(conn: &rusqlite::Connection, h: &HeaderMap, input: PlanRequest)
         None => None,
     };
     Ok(PlanInput { owner: user, prompt, metadata, connections, starter, intent })
-}
-
-/// The starter a plan named, rebuilt for this workspace's map objects.
-pub fn starter_for(plan: &Plan, metadata: &Value) -> Option<starters::Starter> {
-    plan.starter.as_deref().and_then(|id| starters::get(id, metadata))
 }
 
 #[cfg(test)]

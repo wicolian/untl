@@ -353,7 +353,7 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         None => None,
     };
     // An approved plan is checked again here: it is the contract the builder follows.
-    let approved = match input.plan.filter(|_| project.is_none()) {
+    let mut approved = match input.plan.filter(|_| project.is_none()) {
         Some(value) => {
             let plan: plan::Plan = serde_json::from_value(value)
                 .map_err(|e| Error::bad_text(format!("The plan has a problem: {e}")))?;
@@ -364,10 +364,21 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         None => None,
     };
     let mut starter = if project.is_none() {
-        approved
-            .as_ref()
-            .and_then(|p| plan::starter_for(p, &metadata))
-            .or_else(|| starters::pick(&prompt, &metadata))
+        let candidate = starters::pick(&prompt, &metadata);
+        if let Some(plan) = &mut approved {
+            // Respect a blank plan. Never seed a different template, or one
+            // that displays attached objects the approved screens omit.
+            let fits = candidate.as_ref().is_some_and(|s| Some(&s.id) == plan.starter.as_ref())
+                && metadata["datasets"].as_array().is_some_and(|sets| sets.iter().all(|set| {
+                    plan.screens.iter().flat_map(|s| &s.reads).any(|r| set["name"] == r.object)
+                }));
+            if !fits {
+                plan.starter = None;
+            }
+            candidate.filter(|_| fits)
+        } else {
+            candidate
+        }
     } else {
         None
     };

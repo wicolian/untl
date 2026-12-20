@@ -52,7 +52,6 @@ const SHAPES: [&str; 10] = [
     "funnel",
     "breakdown",
 ];
-/// Words too common to match a list by.
 const COMMON: [&str; 12] = [
     "data", "list", "the", "for", "and", "app", "sample", "all", "new", "my", "our", "with",
 ];
@@ -106,9 +105,14 @@ fn words(text: &str) -> Vec<String> {
 }
 
 fn named(prompt: &[String], name: &str) -> bool {
-    words(name)
-        .iter()
-        .any(|w| !COMMON.contains(&w.as_str()) && prompt.iter().any(|p| p == w))
+    let name = words(name);
+    // A verb like "show" in "show a leaderboard" is not a request
+    // for Trade show companies. Allow a full name or a record subject.
+    (name.iter().any(|w| !COMMON.contains(&w.as_str()))
+        && prompt.windows(name.len()).any(|part| part == name))
+        || name.iter().any(|word| {
+            SUBJECTS.contains(&word.as_str()) && prompt.contains(word)
+        })
 }
 
 /// The decision for one request. `ask` is null when the build can start now.
@@ -506,6 +510,15 @@ mod tests {
         assert!(reply["ask"].is_null());
         assert_eq!(reply["attach"][0]["id"], "id-usage_events");
         assert_eq!(reply["attach"][0]["fields"], json!(["account", "day"]));
+    }
+
+    #[test]
+    fn a_leaderboard_does_not_attach_an_unrelated_list_or_partner_workflow() {
+        let held = held_with(&[("Trade show companies", &["badge", "name"])]);
+        let prompt = "Build a hackathon portal. Teams register, judges score, show a leaderboard.";
+        assert!(decide(prompt, false, false, &held)["attach"].is_null());
+        let metadata = json!({"datasets": [{"name":"Teams","fields":["name"]}]});
+        assert!(crate::builder::starters::pick(prompt, &metadata).is_none());
     }
 
     #[test]

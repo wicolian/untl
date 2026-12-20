@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
+import { Theme } from "../Account";
 import { parseLocalInput } from "../time";
 import { localTime } from "./PublishPanel";
 import "./editor.css";
@@ -366,6 +367,7 @@ export function EditorShell({
           )}
         </div>
         <div className="ed-right">
+          <Theme className="ed-icon" />
           <button
             type="button"
             className="ed-icon ed-chat-toggle"

@@ -201,3 +201,66 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.gallery-page .tpl-filters { margin-top: 16px; }
+
+/* Saved templates carry a brief and a handoff, unlike Home prompt cards. */
+.gallery-page .gal-grid {
+  margin-top: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+}
+.gallery-page .gal-card {
+  padding: 22px;
+  gap: 12px;
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+.gallery-page .gal-card > strong {
+  font-size: var(--text-xl);
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.gallery-page .gal-card > p {
+  margin: 0;
+  color: var(--quiet);
+  line-height: 1.5;
+}
+.gal-card-head, .gal-kind, .gal-head-right, .gal-note, .gal-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gal-card-head {
+  justify-content: space-between;
+  color: var(--quiet);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+.gal-kind { color: var(--ink); }
+.gal-kind svg {
+  padding: 7px;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.gal-facts, .gal-facts-flat {
+  margin: 4px 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  list-style: none;
+}
+.gal-facts > div {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  gap: 8px;
+}
+.gal-facts dt { color: var(--quiet); font-weight: 500; }
+.gal-facts dd { margin: 0; }
+.gal-row { flex-wrap: wrap; margin-top: auto; }

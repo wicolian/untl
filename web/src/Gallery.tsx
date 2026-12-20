@@ -605,7 +605,7 @@ export default function Gallery({
       setBusy("");
     }
   }
-  const shown = tab === "workspace" ? workspaceTemplates : gallery;
+  const shown = tab === "workspace" ? workspaceTemplates : gallery?.filter((item) => !item.builtin) ?? null;
   return (
     <section className="library gallery-page">
       <div className="u-row tpl-head">
@@ -684,7 +684,11 @@ export default function Gallery({
               ? "Save one from an app you already built."
               : "Publish a workspace template and it shows up here for everyone."}
           </p>
-          {tab === "workspace" && (
+          {tab === "public" ? (
+            <button className="studio-tool" onClick={() => setTab("workspace")}>
+              View workspace templates
+            </button>
+          ) : (
             <button className="u-primary" onClick={() => setTab("save")}>
               <Plus size={14} /> Save an app as a template
             </button>
