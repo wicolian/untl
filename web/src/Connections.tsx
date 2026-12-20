@@ -35,6 +35,7 @@ import { api } from "./api";
 import { addLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
 import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
 import "./connections.css";
+import { MobbinConnection } from "./Mobbin";
 import ProductViews from "./ProductViews";
 import LiveConnect, { isLiveSource } from "./LiveSources";
 import { closeDialog, openDialog } from "./dialog";
@@ -523,6 +524,8 @@ export default function Connections({
           </button>
         )}
       </header>
+
+      <MobbinConnection />
 
       <ConnectHome
         onOpen={openFlow}

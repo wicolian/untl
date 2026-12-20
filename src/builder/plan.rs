@@ -388,7 +388,7 @@ pub async fn route(
     h: HeaderMap,
     Json(input): Json<PlanRequest>,
 ) -> Outcome<Json<Value>> {
-    let prepared = db
+    let mut prepared = db
         .transact(move |conn, _| prepare_input(conn, &h, input))
         .await?;
     if !crate::engine::enabled() {
@@ -396,11 +396,18 @@ pub async fn route(
     }
     let key = crate::engine::reserve()?;
     let nexus = Nexus::new(crate::engine::NEXUS_ENDPOINT, &key).map_err(Error::bad_text)?;
+    let (references, ticket) = crate::oauth::mobbin::references(&db, prepared.owner, &prepared.prompt, None).await;
+    prepared.connections.push_str(&references.digest());
     let made = plan_at(&prepared, &nexus).await;
     match made {
-        Ok((plan, receipt)) => {
+        Ok((plan, mut receipt)) => {
+            references.count(&mut receipt);
             crate::receipts::record_json(&db, prepared.owner, Some(&receipt)).await?;
-            Ok(Json(json!({"plan": plan, "receipt": receipt})))
+            let mut response = json!({"plan": plan, "receipt": receipt});
+            if let Some(ticket) = ticket {
+                response["mobbin"] = json!({"cards": references.cards, "ticket": ticket});
+            }
+            Ok(Json(response))
         }
         Err(error) => Err(error),
     }

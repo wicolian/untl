@@ -1,3 +1,4 @@
+import { Reference } from "../Mobbin";
 import { createContext, useContext } from "react";
 import type {
   ReasoningGroupComponent,
@@ -22,6 +23,7 @@ const PHASES: Record<string, string> = {
   review: "Review",
   vision: "Visual",
   cite: "Sources",
+  mobbin: "Mobbin",
   fallback: "Fallback",
 };
 
@@ -77,14 +79,14 @@ export function ThinkingBlock({
             </span>
             <span className="ed-think-phase">{PHASES[step.kind] ?? step.kind}</span>
             <span className="ed-think-text">
-              {step.kind === "cite" && step.detail?.startsWith("https://") ? (
+              {step.kind === "mobbin" ? <Reference url={step.detail} name={step.text} /> : step.kind === "cite" && step.detail?.startsWith("https://") ? (
                 <a href={step.detail} target="_blank" rel="noreferrer">
                   {step.text}
                 </a>
               ) : (
                 step.text
               )}
-              {step.detail && step.kind !== "cite" && (
+              {step.detail && step.kind !== "cite" && step.kind !== "mobbin" && (
                 <small>{step.detail}</small>
               )}
               <Shots images={step.images} />
@@ -160,8 +162,8 @@ export const BuildStepPart: ToolCallMessagePartComponent = (part) => {
       </span>
       <span className="ed-think-phase">{PHASES[args.kind ?? ""] ?? args.kind ?? ""}</span>
       <span className="ed-think-text">
-        {args.text}
-        {args.detail && <small>{args.detail}</small>}
+        {args.kind === "mobbin" ? <Reference url={args.detail} name={args.text} /> : args.text}
+        {args.kind !== "mobbin" && args.detail && <small>{args.detail}</small>}
         <Shots images={args.images} />
       </span>
       <span className="ed-think-ms">{result.ms ? seconds(result.ms) : ""}</span>

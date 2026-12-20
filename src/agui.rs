@@ -486,7 +486,7 @@ async fn run(
         plan: plan_in.clone(),
     };
     let headers = h.clone();
-    let prepared: Prepared = db
+    let mut prepared: Prepared = db
         .transact(move |conn, _| builder::prepare(conn, &headers, start))
         .await?;
 
@@ -587,6 +587,11 @@ async fn run(
         })
         .or(intent_interrupt)
         .or(key_interrupt);
+
+    if interrupt.is_none() && !key_cancelled && prepared.project.is_none() {
+        let ticket = state.get("mobbinTicket").and_then(Value::as_str).filter(|_| prepared.plan.is_some());
+        prepared.references = crate::oauth::mobbin::references(&db, prepared.owner, &prepared.prompt, ticket).await.0;
+    }
 
     // The hosted operator runs the build outside this request: it gets the
     // checked request (or the interrupt) back and owns the run and its cursor.
