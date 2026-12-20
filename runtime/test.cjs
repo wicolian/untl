@@ -2105,3 +2105,120 @@ test('a contact object any app of the workspace reads under the company rule is 
   // A lock that is not a list of object names is refused.
   assert.equal((await run({ op: 'rows', id, rule: null, locked: ['Bad Name'] })).ok, false);
 });
+
+// Identity matching on the hosted runtime (docs/identity.md): the operator
+// pushes the accepted groups and the per-field choice with the bindings, and
+// the runtime reads one merged row, applies the row rule to the merged row and
+// every part, and writes only the store row an action names.
+test('hosted identity matching: merged read, scoped parts, split restores, actions write the named part', async () => {
+  const storeX = 'a1'.repeat(32), storeY = 'b2'.repeat(32);
+  const wsX = 'e'.repeat(64), wsY = 'f'.repeat(64);
+  const tables = { customer: { object: 'customer', columns: {
+    name: { type: 'text' }, domain: { type: 'text' }, plan: { type: 'text' }, email: { type: 'text' } } } };
+  const functions = {
+    add: { code: "function (input, db) { return db.insert('customer', input); }" },
+    plan: { code: "function (input, db) { return db.update('customer', input.id, { plan: input.plan }); }" },
+    one: { code: "function (input, db) { return db.get('customer', input.id); }" },
+    drop: { code: "function (input, db) { return db.delete('customer', input.id); }" },
+  };
+  const bind = (store, match) => ({ on: true, tables: { customer: {
+    store, object: 'customer', mode: 'write', unique: [], ...(match ? { match } : {}) } } });
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  let n = 0;
+  async function launch(workspace, bindings) {
+    n += 1;
+    const appId = n.toString(16).padStart(2, '0').repeat(32), tok = (n + 100).toString(16).padStart(2, '0').repeat(32);
+    const result = await run({ op: 'deploy', app: { ...app, id: appId, token: tok, tables, functions,
+      bindings, workspace } });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    return { appId, tok, share: '/api/share/' + tok };
+  }
+  const post = (path, b) => ({ version: '2.0', requestContext: { http: { method: 'POST' } }, rawPath: path, body: JSON.stringify(b) });
+  const get = path => ({ version: '2.0', requestContext: { http: { method: 'GET' } }, rawPath: path });
+  const rows = async a => body(await run(get(a.share + '/tables/customer'))).rows;
+  const fn = async (a, name, input, status = 200) => body(await run(post(a.share + '/fn/' + name, { input })), status).output;
+  const setMatch = async (a, match) => {
+    assert.equal((await run({ op: 'bindings', id: a.appId, bindings: bind(storeX, match) })).ok, true);
+  };
+  const a = await launch(wsX, bind(storeX));
+  await fn(a, 'add', { name: 'Acme', domain: 'acme.com', plan: null, email: 'ann@acme.com' });
+  await fn(a, 'add', { name: 'Globex', domain: 'globex.com', plan: 'starter', email: 'bob@globex.com' });
+  await fn(a, 'add', { name: 'Initech', domain: 'initech.com', plan: null, email: 'cy@initech.com' });
+  const fields = ['name', 'domain', 'plan', 'email'];
+
+  // 1. Merged read: r1 with a HubSpot list record, the list wins the name.
+  const match = { fields, precedence: { name: 'list:hub' }, groups: [{
+    record: 'rec1', anchor: 'r1', made: false,
+    members: [{ source: 'map:customer', id: 'r1' }, { source: 'list:hub', id: 'h1' }],
+    parts: [{ source: 'list:hub', data: { name: 'Acme Inc', domain: 'acme.com', plan: 'enterprise', email: 'ann@acme.com' } }],
+  }] };
+  await setMatch(a, match);
+  let list = await rows(a);
+  assert.equal(list.length, 3);
+  assert.deepEqual([list[0].id, list[0].name, list[0].plan], ['r1', 'Acme Inc', 'enterprise']);
+  assert.equal(list[1].name, 'Globex');
+  // get by any member id returns the merged record under the requested id.
+  assert.deepEqual([(await fn(a, 'one', { id: 'r1' })).name, (await fn(a, 'one', { id: 'r1' })).plan], ['Acme Inc', 'enterprise']);
+  // An action writes only the store row it names, not the list part.
+  assert.equal((await fn(a, 'plan', { id: 'r1', plan: 'custom' })).plan, 'custom');
+  const raw = store.sharedRows(storeX, 'customer');
+  assert.deepEqual([raw[0].id, raw[0].data.plan, raw[0].data.name], ['r1', 'custom', 'Acme']);
+  // A matched record cannot be deleted from an app.
+  assert.match((await run(post(a.share + '/fn/drop', { input: { id: 'r1' } }))).body, /Split it on the Business map/);
+
+  // 2. Split restores: with no groups the app reads its own rows as stored,
+  // including the write the action left on r1.
+  await setMatch(a, { fields, precedence: {}, groups: [] });
+  list = await rows(a);
+  assert.equal(list.length, 3);
+  assert.deepEqual([list[0].id, list[0].name, list[0].plan], ['r1', 'Acme', 'custom']);
+  assert.equal(list[0].name, 'Acme');
+
+  // 3. Row scoping holds for the merged row and every part. A part without the
+  // rule field never fills a scoped person's record; a wrong merge hides the
+  // mixed record from both people.
+  assert.equal((await run({ op: 'rows', id: a.appId, rule: { kind: 'match', field: 'email', by: 'email' } })).ok, true);
+  const seen = async email => (await run({ op: 'view-as', id: a.appId, email })).result.tables.customer.rows;
+  await setMatch(a, match);
+  assert.deepEqual((await seen('ann@acme.com')).map(r => [r.id, r.name, r.plan]), [['r1', 'Acme Inc', 'custom']]);
+  assert.deepEqual((await seen('bob@globex.com')).map(r => r.name), ['Globex']);
+  // A part with no email: it never fills Bob's record.
+  await setMatch(a, { fields, precedence: {}, groups: [{
+    record: 'rec2', anchor: 'r2', made: false,
+    members: [{ source: 'map:customer', id: 'r2' }, { source: 'list:notes', id: 'n1' }],
+    parts: [{ source: 'list:notes', data: { name: 'Globex', plan: 'other company plan' } }],
+  }] });
+  assert.deepEqual((await seen('bob@globex.com')).map(r => [r.name, r.plan]), [['Globex', 'starter']]);
+  assert.equal((await seen('ann@acme.com')).length, 1);
+  // Wrong merge by name: Initech with a CRM record carrying Globex's website and email.
+  await setMatch(a, { fields, precedence: {}, groups: [{
+    record: 'rec3', anchor: 'r3', made: false,
+    members: [{ source: 'map:customer', id: 'r3' }, { source: 'list:crm', id: 'h3' }],
+    parts: [{ source: 'list:crm', data: { name: 'Initech', domain: 'globex.com', plan: 'secret plan', email: 'bob@globex.com' } }],
+  }] });
+  assert.deepEqual((await seen('bob@globex.com')).map(r => r.name), ['Globex']);
+  assert.deepEqual(await seen('cy@initech.com'), []);
+  // The owner still sees every record, merged.
+  list = (await run({ op: 'table', id: a.appId, table: 'customer' })).result.rows;
+  assert.equal(list.length, 3);
+  assert.equal(list.find(r => r.id === 'r3').plan, 'secret plan');
+  // The action check ran on the merged row: Bob cannot change Initech's merged row.
+  const asBob = async (name, input) => run({ version: '2.0', requestContext: { domainName: 'x', http: { method: 'POST' } },
+    rawPath: '/api/share/' + a.tok + '/fn/' + name, body: JSON.stringify({ input }),
+    headers: { authorization: '' } });
+  assert.equal((await asBob('plan', { id: 'r3', plan: 'taken' })).statusCode, 404);
+  assert.equal(store.sharedRows(storeX, 'customer').find(r => r.id === 'r3').data.plan, null);
+
+  // 4. Cross-workspace never: another workspace's store is refused, and its
+  // app never reads this workspace's matched rows.
+  const crossed = await run({ op: 'deploy', app: { ...app, id: 'c'.repeat(64), token: 'd'.repeat(64), tables, functions,
+    bindings: bind(storeX, match), workspace: wsY } });
+  assert.equal(crossed.status, 403);
+  const b = await launch(wsY, bind(storeY, match));
+  assert.deepEqual(await rows(b), []);
+  // A binding push that names another workspace's store is refused too.
+  const moved = await run({ op: 'bindings', id: b.appId, bindings: bind(storeX, match) });
+  assert.equal(moved.status, 409);
+});
