@@ -74,7 +74,6 @@ import {
 import {
   Braces,
   Check,
-  ChevronDown,
   Clock3,
   Palette,
   RotateCcw,
@@ -82,7 +81,6 @@ import {
   CalendarCheck,
   Database,
   ExternalLink,
-  FileText,
   Languages,
   Mail,
   MessageSquareText,
@@ -145,6 +143,7 @@ import { UntilLine } from "./UntilLine";
 import { DraftContract } from "./editor/Contract";
 import "./guestpage.css";
 import { Composer, Conversation, type Turn } from "./editor/Conversation";
+import { PromptTools, type BrandChip } from "./PromptTools";
 import { MoreMenu, type MenuItem } from "./editor/MoreMenu";
 import { PublishPanel } from "./editor/PublishPanel";
 import { HistoryView } from "./editor/HistoryView";
@@ -983,6 +982,7 @@ export function Studio({
     | null;
   const [brandImport, setBrandImport] = useState<BrandImportState>(null);
   const [brandApplying, setBrandApplying] = useState(false);
+  const [homeMention, setHomeMention] = useState(0);
   const [brandApplyError, setBrandApplyError] = useState("");
   const [brandApplied, setBrandApplied] = useState("");
   const brandPdfInput = useRef<HTMLInputElement>(null);
@@ -1178,6 +1178,7 @@ export function Studio({
   const input = useRef<HTMLTextAreaElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const revisionRef = useRef<HTMLTextAreaElement>(null);
+  const planInputRef = useRef<HTMLTextAreaElement>(null);
   const draftBoxRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (restoredPlan) {
@@ -1303,46 +1304,55 @@ export function Studio({
     open("scope");
     fail("");
   };
-  const scopeBtn = (
-    <button
-      type="button"
-      disabled={!!busy}
-      className="studio-attach"
-      onClick={choose}
-    >
-      <Database size={15} />
-      {selection.length
-        ? plural(selection.length, "source") +
-          " · " +
-          plural(fieldCount, "field")
-        : "Attach data"}
-      <ChevronDown size={13} />
-    </button>
+  const scopeChip = selection.length
+    ? plural(selection.length, "source") + " · " + plural(fieldCount, "field")
+    : null;
+  const clearBrandImport = () => {
+    setBrandImport(null);
+    setBrandApplyError("");
+  };
+  const brandChip: BrandChip | null = brandImport
+    ? brandImport.phase === "loading"
+      ? { phase: "loading", text: brandImport.label }
+      : brandImport.phase === "error"
+        ? {
+            phase: "error",
+            text: brandImport.message,
+            onClear: clearBrandImport,
+          }
+        : {
+            phase: "ready",
+            text:
+              brandImport.result.source.filename ||
+              brandImport.result.source.url ||
+              "Brand guide",
+            onClear: brandApplying ? undefined : clearBrandImport,
+          }
+    : null;
+  const brandInput = (
+    <input
+      ref={brandPdfInput}
+      type="file"
+      hidden
+      accept="application/pdf,.pdf,text/plain,.txt,.md"
+      onChange={(e) => {
+        brandFile(e.target.files?.[0]);
+        e.target.value = "";
+      }}
+    />
   );
-  const brandPdfBtn = (
-    <>
-      <button
-        type="button"
-        disabled={!!busy || !!brandImport}
-        className="studio-attach"
-        title="Import a brand guidelines PDF"
-        onClick={() => brandPdfInput.current?.click()}
-      >
-        <FileText size={15} />
-        Brand PDF
-      </button>
-      <input
-        ref={brandPdfInput}
-        type="file"
-        hidden
-        accept="application/pdf,.pdf,text/plain,.txt,.md"
-        onChange={(e) => {
-          brandFile(e.target.files?.[0]);
-          e.target.value = "";
-        }}
-      />
-    </>
-  );
+  function insertPlanMention() {
+    setPlanRequest((current) =>
+      current && !/\s$/.test(current) ? current + " @" : current + "@",
+    );
+    requestAnimationFrame(() => {
+      const el = planInputRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    });
+  }
   // The model choice opens in place; only Manage keys goes to Settings,
   // and it keeps the typed request.
   const providerBtn = (
@@ -3753,7 +3763,7 @@ export function Studio({
               }
               inputRef={revisionRef}
               tools={
-                <>
+                <div className="composer-tools">
                   {stock ? (
                     <button
                       type="button"
@@ -3763,28 +3773,35 @@ export function Studio({
                       Map inventory
                     </button>
                   ) : (
-                    <>
-                      {scopeBtn}
-                      {brandPdfBtn}
-                    </>
-                  )}
-                  {!stock && providerBtn}
-                  {!stock && (
-                    <VoiceInput
-                      endpoint="/api/voice"
-                      serverVoice={context.voice === true}
-                      label="Hold to talk"
-                      iconOnly
-                      disabled={!!busy || !draft}
-                      onText={(text) => {
-                        edit((current) =>
-                          (current.trim() ? current.trimEnd() + " " : "") + text,
-                        );
-                        setCancelled("");
-                      }}
+                    <PromptTools
+                      brandDisabled={!!busy || !!brandImport}
+                      onPickBrand={() => brandPdfInput.current?.click()}
+                      brandChip={brandChip}
+                      scopeDisabled={!!busy}
+                      onChooseScope={choose}
+                      scopeChip={scopeChip}
+                      extra={
+                        <>
+                          {providerBtn}
+                          <VoiceInput
+                            endpoint="/api/voice"
+                            serverVoice={context.voice === true}
+                            label="Hold to talk"
+                            iconOnly
+                            disabled={!!busy || !draft}
+                            onText={(text) => {
+                              edit((current) =>
+                                (current.trim() ? current.trimEnd() + " " : "") +
+                                text,
+                              );
+                              setCancelled("");
+                            }}
+                          />
+                        </>
+                      }
                     />
                   )}
-                </>
+                </div>
               }
               note={
                 stock
@@ -3837,39 +3854,28 @@ export function Studio({
                 busy={!!planRun}
                 disabled={!!planRun || !!busy}
                 placeholder="Describe an app. Type @ to use your map…"
+                inputRef={planInputRef}
                 tools={
-                  <>
-                    <div
-                      className="mode-switch"
-                      role="group"
-                      aria-label="Build mode"
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={mode === "plan"}
-                        title="Get a plan to check before anything is built."
-                        onClick={() => setMode("plan")}
-                      >
-                        Plan
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={mode === "build"}
-                        onClick={() => {
-                          setMode("build");
-                          const text = planRequest.trim();
-                          setPlan(null);
-                          setPlanRequest("");
-                          setPlanError("");
-                          if (text) write(text);
-                          if (text) void build(false, { text });
-                        }}
-                      >
-                        Build
-                      </button>
-                    </div>
-                    {brandPdfBtn}
-                  </>
+                  <div className="composer-tools">
+                    <PromptTools
+                      mode={mode}
+                      onPlan={() => setMode("plan")}
+                      onBuild={() => {
+                        setMode("build");
+                        const text = planRequest.trim();
+                        setPlan(null);
+                        setPlanRequest("");
+                        setPlanError("");
+                        if (text) write(text);
+                        if (text) void build(false, { text });
+                      }}
+                      onMention={insertPlanMention}
+                      mentionDisabled={!!planRun || !!busy}
+                      brandDisabled={!!busy || !!brandImport}
+                      onPickBrand={() => brandPdfInput.current?.click()}
+                      brandChip={brandChip}
+                    />
+                  </div>
                 }
               />
             )
@@ -4062,6 +4068,7 @@ export function Studio({
           busy={busy}
           canBuild={!!prompt.trim()}
           planMode={mode === "plan"}
+          focusMention={homeMention}
           onMode={(next) => {
             setMode(next);
             advise(null);
@@ -4098,25 +4105,43 @@ export function Studio({
             setCancelled("");
           }}
           tools={
-            <>
-              {scopeBtn}
-              {brandPdfBtn}
-              {providerBtn}
-              <VoiceInput
-                endpoint="/api/voice"
-                serverVoice={context.voice === true}
-                label="Hold to talk"
-                disabled={!!busy}
-                onText={(text) => {
-                  write((current) =>
-                    (current.trim() ? current.trimEnd() + " " : "") + text,
-                  );
-                  advise(null);
-                  setGuideLimit("");
-                  setCancelled("");
-                }}
-              />
-            </>
+            <PromptTools
+              onMention={() => {
+                write((current) =>
+                  current && !/\s$/.test(current) ? current + " @" : current + "@",
+                );
+                advise(null);
+                setGuideLimit("");
+                setCancelled("");
+                setHomeMention((n) => n + 1);
+              }}
+              mentionDisabled={!!busy}
+              brandDisabled={!!busy || !!brandImport}
+              onPickBrand={() => brandPdfInput.current?.click()}
+              brandChip={brandChip}
+              scopeDisabled={!!busy}
+              onChooseScope={choose}
+              scopeChip={scopeChip}
+              extra={
+                <>
+                  {providerBtn}
+                  <VoiceInput
+                    endpoint="/api/voice"
+                    serverVoice={context.voice === true}
+                    label="Hold to talk"
+                    disabled={!!busy}
+                    onText={(text) => {
+                      write((current) =>
+                        (current.trim() ? current.trimEnd() + " " : "") + text,
+                      );
+                      advise(null);
+                      setGuideLimit("");
+                      setCancelled("");
+                    }}
+                  />
+                </>
+              }
+            />
           }
           below={
             <>
@@ -4225,49 +4250,22 @@ export function Studio({
       ) : (
         draftEditor
       )}
-      {brandImport && (
+      {brandInput}
+      {brandImport?.phase === "ready" && (
         <Modal
           title="Import brand"
-          busy={brandImport.phase === "loading" || brandApplying}
+          busy={brandApplying}
           close={() => {
-            if (brandImport.phase !== "loading" && !brandApplying) {
-              setBrandImport(null);
-              setBrandApplyError("");
-            }
+            if (!brandApplying) clearBrandImport();
           }}
         >
-          {brandImport.phase === "loading" && (
-            <p className="studio-note" role="status">
-              {brandImport.label}
-            </p>
-          )}
-          {brandImport.phase === "error" && (
-            <>
-              <p className="brand-hint is-error" role="alert">
-                {brandImport.message}
-              </p>
-              <div className="studio-footer">
-                <button
-                  className="u-primary"
-                  onClick={() => setBrandImport(null)}
-                >
-                  Close
-                </button>
-              </div>
-            </>
-          )}
-          {brandImport.phase === "ready" && (
-            <BrandReview
-              result={brandImport.result}
-              busy={brandApplying}
-              error={brandApplyError}
-              onApply={(brand) => void applyBrand(brand)}
-              onCancel={() => {
-                setBrandImport(null);
-                setBrandApplyError("");
-              }}
-            />
-          )}
+          <BrandReview
+            result={brandImport.result}
+            busy={brandApplying}
+            error={brandApplyError}
+            onApply={(brand) => void applyBrand(brand)}
+            onCancel={clearBrandImport}
+          />
         </Modal>
       )}
       {modal === "scope" && (
