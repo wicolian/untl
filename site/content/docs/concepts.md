@@ -4,7 +4,7 @@ Anyone can generate an app. Untl decides what it may touch, who may use it, and 
 
 ## The three layers
 
-Every app on Untl, whether Untl's template-first builder made it or it was imported from Claude, Lovable, v0 or Codex, runs on the same three layers.
+Every app on Untl, whether Untl's template-first builder made it or it was imported from another tool, runs on the same three layers.
 
 | Layer | What it does | Why it matters |
 | --- | --- | --- |
