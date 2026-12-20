@@ -173,6 +173,7 @@ function usesHostNexus(method, route, body) {
   if (route === "/api/search/ask") return true;
   if (route === "/api/agent/apps") return true;
   if (route === "/api/builds") return true;
+  if (route === "/api/agui/run") return true;
   if (route === "/api/generate")
     return body.provider === "nexus" && !String(body.key || "").trim();
   return false;
@@ -834,6 +835,9 @@ const builds = require("./builds.js")({
   bin: path.join(__dirname, "untl"),
   invokeSelf: (payload) =>
     invokeRuntime(payload, process.env.AWS_LAMBDA_FUNCTION_NAME, true),
+});
+const aguiRuns = require("./agui.js")({
+  db, TableName, key, get, builds, nonce, hash, releaseBuildSlot,
 });
 // Steps share this function with the studio. Keep most of it free. This runs
 // before a step starts, so a busy moment never marks a record as failed.
@@ -1598,6 +1602,19 @@ async function route(event) {
     if (!reply) return error(404, "This build was not found.");
     return { statusCode: 200, headers, body: JSON.stringify(reply) };
   }
+  const aguiRunRoute = aguiRuns.RUN_ROUTE.exec(route);
+  if (aguiRunRoute && !guest && !agent && !product) {
+    const stopping = aguiRunRoute[2] === "/cancel";
+    if (aguiRunRoute[2] !== (stopping ? "/cancel" : "/events")) return error(404, "Unknown route.");
+    if (method !== (stopping ? "POST" : "GET")) return error(404, "Unknown route.");
+    if (sessionRecord?.role === "viewer")
+      return error(403, "Your role in this workspace cannot do this. Ask a workspace owner.", "ROLE_FORBIDDEN");
+    const reply = await aguiRuns.show(
+      aguiRunRoute[1], scope, session, stopping, event.rawQueryString || "",
+    );
+    if (!reply) return error(404, "This run was not found.");
+    return { statusCode: 200, headers, body: JSON.stringify(reply) };
+  }
   const { meta, bytes } = await load(scope);
   if (!meta && !start && !signup && !tryStart)
     return error(
@@ -1646,6 +1663,7 @@ async function route(event) {
         "A draft with this request ID is still being created. Try again shortly.",
       );
   }
+  const aguiRun = route === "/api/agui/run" && method === "POST";
   let buildSlot = null;
   // Drop a pending draft claim when the request is refused before running, so
   // a retry with the same request ID is not told it is still being created.
@@ -1658,7 +1676,7 @@ async function route(event) {
   if (nexusKey && usesHostNexus(method, route, body) && !draftClaim?.replay) {
     buildSlot = await claimBuildSlot(
       scope,
-      route === "/api/builds" ? BUILD_SLOT_SECONDS : undefined,
+      route === "/api/builds" || aguiRun ? BUILD_SLOT_SECONDS : undefined,
     );
     if (!buildSlot) {
       await releaseDraftClaim();
@@ -1676,7 +1694,7 @@ async function route(event) {
         blocked = await billing.reserve({
           scope,
           store: billingStore,
-          build: route === "/api/builds",
+          build: route === "/api/builds" || aguiRun,
         });
       }
       if (!blocked) blocked = await reserveNexus(scope, demo || sandboxScope, expires);
@@ -1733,7 +1751,7 @@ async function route(event) {
       );
     nexusAllowed = true;
   }
-  const building = route === "/api/builds" && method === "POST";
+  const building = (route === "/api/builds" && method === "POST") || aguiRun;
   if (building && !nexusAllowed)
     return error(400, "AI generation is disabled on this server.");
   // Hosted team records, after the shared database has saved the change.
@@ -1855,6 +1873,32 @@ async function route(event) {
         }
         out.body = JSON.stringify({ site: view });
       }
+    }
+    if (aguiRun) {
+      let checked = null;
+      try {
+        checked = JSON.parse(response.body);
+      } catch {
+        checked = null;
+      }
+      if (!checked || checked.agui !== true) {
+        await releaseBuildSlot(buildSlot);
+        buildSlot = null;
+        return error(500, "Could not start this run. Please try again.");
+      }
+      const started = await aguiRuns.start({
+        scope,
+        session,
+        prepared: JSON.stringify(checked.prepared),
+        interrupt: checked.interrupt || null,
+        keyCancelled: !!checked.keyCancelled,
+        threadId: checked.threadId || checked.snapshot?.snapshot?.threadId || "new",
+        snapshot: checked.snapshot || null,
+        slot: buildSlot,
+        expires,
+      });
+      buildSlot = null;
+      return { ...out, body: JSON.stringify(started) };
     }
     if (building) {
       const started = await builds.start({
