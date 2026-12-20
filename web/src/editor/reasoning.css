@@ -149,3 +149,25 @@
   background: var(--panel);
   display: block;
 }
+
+.ed-progress .ed-think {
+  margin-top: 12px;
+  border-radius: 12px;
+}
+.ed-progress .ed-think-title {
+  color: var(--accent);
+}
+.ed-think-body .ed-think-step {
+  padding-block: 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ed-log .ask,
+  .ed-progress,
+  .ed-think-step {
+    transition: opacity 180ms ease, transform 220ms cubic-bezier(.2, 0, 0, 1);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+}

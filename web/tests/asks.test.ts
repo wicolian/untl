@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emailList, listName, plainReason, readCsv, ruleLine, viewAs } from "../src/editor/asks";
+import { addAsk, emailList, listName, plainReason, readCsv, ruleLine, viewAs } from "../src/editor/asks";
 
 test("a failed build reason is said in plain words", () => {
   assert.match(plainReason("TypeError: Failed to fetch"), /could not reach the server/);
@@ -57,4 +57,17 @@ test("the CSV reader handles quotes, new lines and numbers", () => {
 
 test("a list name comes from the file name", () => {
   assert.match(listName("Q3 Usage Export.csv"), /^[a-z0-9_]+$/);
+});
+
+test("a repeated data check keeps one answerable card and its original prompt", () => {
+  const request = "Build an employee expense report with a monthly breakdown by department.";
+  const first = {
+    id: "first", at: 1, request, tool: "ask_data" as const,
+    args: { subject: "employee", title: "Where does employee data come from?", why: "", sources: [], lists: [] },
+  };
+  const repeated = { ...first, id: "second", at: 2 };
+  const open = addAsk([first], repeated);
+  assert.deepEqual(open.map(a => [a.id, a.request]), [["first", request]]);
+  const changed = addAsk(open, { ...repeated, request: "Show expenses by team" });
+  assert.deepEqual(changed.map(a => a.id), ["second"]);
 });

@@ -3,9 +3,9 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
-import { Mic, Square, X } from "lucide-react";
+import { Mic, X } from "lucide-react";
 import { useVoice } from "./Voice";
 
 // Hold to talk in the Studio prompt box and the build chat. The transcript is
@@ -16,13 +16,12 @@ import { useVoice } from "./Voice";
 // note that says so. Audio never goes anywhere the owner did not configure.
 
 const SERVER_NOTE =
-  "Audio goes to the voice service this server is set up with. Untl does not keep the sound.";
+  "Your voice service transcribes the clip. Untl keeps no audio.";
 const BROWSER_NOTE =
   "Uses this browser's speech recognition. Audio is not sent to Untl.";
 
 type SpeechResult = { isFinal: boolean; 0?: { transcript?: string } };
 type SpeechEvent = {
-  resultIndex: number;
   results: ArrayLike<SpeechResult>;
 };
 type SpeechRecognitionLike = {
@@ -50,7 +49,8 @@ function speechError(code: string): string {
   if (code === "not-allowed" || code === "service-not-allowed")
     return "Microphone access was blocked. Allow the microphone in your browser and try again.";
   if (code === "no-speech") return "I could not hear any words. Try again.";
-  if (code === "audio-capture") return "No microphone was found on this device.";
+  if (code === "audio-capture")
+    return "No microphone was found on this device.";
   if (code === "network")
     return "Speech recognition needs a network connection. Type instead.";
   return "Speech recognition stopped. Try again, or type instead.";
@@ -110,8 +110,9 @@ function HoldToTalk({
 }) {
   const onTextRef = useRef(onText);
   onTextRef.current = onText;
-  const [held, setHeld] = useState(false);
-  const heldRef = useRef(false);
+  type Hold = { pointer: number; x: number; y: number } | { key: string };
+  const hold = useRef<Hold | null>(null);
+  const [held, setHeld] = useState<Hold | null>(null);
 
   // Server voice path (existing /api/voice transcription).
   const server = useVoice(endpoint, (text, language) => {
@@ -125,7 +126,6 @@ function HoldToTalk({
   const recognition = useRef<SpeechRecognitionLike | null>(null);
   const spoken = useRef("");
   const failed = useRef("");
-  const cancelled = useRef(false);
 
   const stopBrowser = useCallback(() => {
     const rec = recognition.current;
@@ -144,7 +144,6 @@ function HoldToTalk({
     setInterim("");
     spoken.current = "";
     failed.current = "";
-    cancelled.current = false;
     let rec: SpeechRecognitionLike;
     try {
       rec = new browser();
@@ -156,9 +155,12 @@ function HoldToTalk({
     rec.continuous = true;
     rec.interimResults = true;
     rec.onresult = (event) => {
+      if (recognition.current !== rec) return;
+      // Results contain the full transcript. Rebuild it when the browser
+      // revises a segment instead of appending the same words twice.
       let live = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
+      spoken.current = "";
+      for (const result of Array.from(event.results)) {
         const text = result[0]?.transcript || "";
         if (result.isFinal) spoken.current += text + " ";
         else live += text;
@@ -166,17 +168,18 @@ function HoldToTalk({
       setInterim(live.trim());
     };
     rec.onerror = (event) => {
+      if (recognition.current !== rec) return;
       const code = event.error || "";
       if (code === "aborted") return;
       failed.current = speechError(code);
       setBrowserError(failed.current);
     };
     rec.onend = () => {
-      if (recognition.current === rec) recognition.current = null;
+      if (recognition.current !== rec) return;
+      recognition.current = null;
       setListening(false);
       setInterim("");
       const text = spoken.current.trim();
-      if (cancelled.current) return;
       if (failed.current) {
         setBrowserError(failed.current);
         return;
@@ -200,7 +203,6 @@ function HoldToTalk({
 
   useEffect(
     () => () => {
-      cancelled.current = true;
       const rec = recognition.current;
       recognition.current = null;
       if (rec) {
@@ -214,239 +216,165 @@ function HoldToTalk({
     [],
   );
 
-  // Releasing the button while the server is still starting stops the clip as
-  // soon as recording actually begins.
-  useEffect(() => {
-    if (serverVoice && !held && server.state === "recording") server.stop();
-  }, [held, server.state, server.stop, serverVoice]);
-
-  const press = () => {
-    if (disabled || heldRef.current) return;
-    if (server.state === "error") server.dismiss();
-    heldRef.current = true;
-    setHeld(true);
-    if (serverVoice) void server.start();
-    else startBrowser();
-  };
-
-  const release = () => {
-    if (!heldRef.current) return;
-    heldRef.current = false;
-    setHeld(false);
-    if (serverVoice) server.stop();
-    else stopBrowser();
-  };
-
-  // The hold button is replaced by the status panel while active, so the
-  // release is caught on the window instead of on the button itself.
-  useEffect(() => {
-    if (!held) return;
-    const up = () => release();
-    const key = (event: KeyboardEvent) => {
-      if (event.key === " " || event.key === "Enter") release();
-    };
-    window.addEventListener("pointerup", up, true);
-    window.addEventListener("pointercancel", up, true);
-    window.addEventListener("blur", up);
-    window.addEventListener("keyup", key, true);
-    return () => {
-      window.removeEventListener("pointerup", up, true);
-      window.removeEventListener("pointercancel", up, true);
-      window.removeEventListener("blur", up);
-      window.removeEventListener("keyup", key, true);
-    };
-  }, [held, serverVoice, server.stop, stopBrowser]);
-
-  const cancelAll = () => {
-    heldRef.current = false;
-    setHeld(false);
-    if (serverVoice) {
-      server.cancel();
-    } else {
-      cancelled.current = true;
-      stopBrowser();
-      recognition.current = null;
-      setListening(false);
-      setInterim("");
-      setBrowserError("");
-    }
-  };
-
-  const dismissError = () => {
-    if (serverVoice) server.dismiss();
-    else {
-      failed.current = "";
-      setBrowserError("");
-    }
-  };
-
-  const serverActive = serverVoice && server.state !== "idle";
-  const browserActive = !serverVoice && (listening || !!browserError);
-  const active = serverActive || browserActive;
+  const error = serverVoice ? server.error : browserError;
+  const recording = serverVoice ? server.state === "recording" : listening;
+  const starting = serverVoice && server.state === "starting";
+  const sending = serverVoice ? server.state === "sending" : listening && !held;
   const note = serverVoice ? SERVER_NOTE : BROWSER_NOTE;
 
+  const finish = useCallback(
+    (cancel: boolean) => {
+      hold.current = null;
+      setHeld(null);
+      if (serverVoice) {
+        // Releasing during the permission prompt must not start a late clip.
+        if (cancel || starting) server.cancel();
+        else server.stop();
+      } else if (cancel) {
+        const rec = recognition.current;
+        recognition.current = null;
+        setListening(false);
+        setInterim("");
+        setBrowserError("");
+        rec?.abort();
+      } else {
+        stopBrowser();
+      }
+    },
+    [serverVoice, starting, server.cancel, server.stop, stopBrowser],
+  );
+
   useEffect(() => {
-    if (!active) return;
+    if (!held && !error && !sending) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        cancelAll();
+        finish(true);
       }
     };
+    const blur = () => {
+      if (hold.current) finish(true);
+    };
+    window.addEventListener("blur", blur);
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [active, serverVoice, server.cancel, stopBrowser]);
+    return () => {
+      window.removeEventListener("blur", blur);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [held, error, sending, finish]);
 
-  const keyHold = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== " " && event.key !== "Enter") return;
-    event.preventDefault();
-    if (event.type === "keydown") {
-      if (!event.repeat) press();
-    } else {
-      release();
+  // The device can stop on its own (permission denied, silence or time limit).
+  useEffect(() => {
+    if (!recording && !starting) {
+      hold.current = null;
+      setHeld(null);
     }
-  };
+  }, [recording, starting, error, held]);
+
+  function press(input: Hold) {
+    if (disabled || hold.current || sending || recording || starting) return;
+    hold.current = input;
+    setHeld(input);
+    if (serverVoice) void server.start();
+    else startBrowser();
+  }
+
+  function pointer(event: ReactPointerEvent<HTMLButtonElement>) {
+    const input = hold.current;
+    if (!input || !("pointer" in input) || input.pointer !== event.pointerId)
+      return;
+    const away =
+      Math.hypot(event.clientX - input.x, event.clientY - input.y) >= 64;
+    if (away || event.type !== "pointermove")
+      finish(away || event.type !== "pointerup");
+  }
 
   return (
-    <div className={active ? "voice-wrap is-open" : "voice-wrap"}>
-      {!active && (
-        <button
-          type="button"
-          className={iconOnly ? "voice-mic" : "voice-mic is-text"}
-          aria-label={label}
-          title={`${label}. ${note}`}
-          disabled={disabled}
-          style={{ touchAction: "none", userSelect: "none" }}
-          onPointerDown={(event) => {
-            if (event.button !== 0 && event.pointerType === "mouse") return;
-            event.preventDefault();
-            try {
-              event.currentTarget.setPointerCapture(event.pointerId);
-            } catch {
-              /* capture is a nice to have */
-            }
-            press();
-          }}
-          onPointerUp={(event) => {
-            event.preventDefault();
-            release();
-          }}
-          onPointerCancel={release}
-          onLostPointerCapture={() => release()}
-          onContextMenu={(event) => event.preventDefault()}
-          onKeyDown={keyHold}
-          onKeyUp={keyHold}
-          onBlur={() => release()}
-        >
+    <div className="voice-wrap voice-hold">
+      <button
+        type="button"
+        className={iconOnly ? "voice-mic" : "voice-mic is-text"}
+        aria-label={label}
+        aria-pressed={!!held}
+        title={label + " or hold Space. " + note}
+        disabled={disabled || sending}
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0 || hold.current) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          press({
+            pointer: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+          });
+        }}
+        onPointerMove={pointer}
+        onPointerUp={pointer}
+        onPointerCancel={pointer}
+        onLostPointerCapture={pointer}
+        onContextMenu={(event) => event.preventDefault()}
+        onKeyDown={(event) => {
+          if (event.key !== " " && event.key !== "Enter") return;
+          event.preventDefault();
+          if (!event.repeat) press({ key: event.key });
+        }}
+        onKeyUp={(event) => {
+          const input = hold.current;
+          if (input && "key" in input && event.key === input.key) finish(false);
+        }}
+        onBlur={() => {
+          if (hold.current && "key" in hold.current) finish(true);
+        }}
+      >
+        <span className="voice-face">
           <Mic size={16} aria-hidden="true" />
-          {!iconOnly && <span>{held ? "Listening…" : label}</span>}
-        </button>
-      )}
-      {active && serverVoice && (
+          {!iconOnly && <span>{label}</span>}
+        </span>
+      </button>
+      {(held || sending || error) && (
         <div className="voice-rec" role="group" aria-label="Voice input">
           <div className="voice-row">
-            {server.state === "recording" && (
+            {recording && held && (
               <div className="voice-bars" aria-hidden="true">
-                {[0.55, 0.85, 1, 0.75, 0.5].map((weight, index) => (
+                {[0.45, 0.75, 1, 0.65, 0.4].map((weight, index) => (
                   <span
                     key={index}
                     style={{
-                      transform: `scaleY(${Math.max(0.18, Math.min(1, server.level * weight * 1.6))})`,
+                      transform: `scaleY(${Math.min(1, 0.2 + weight * (serverVoice ? server.level * 1.8 : interim ? 0.9 : 0.25))})`,
                     }}
                   />
                 ))}
               </div>
             )}
-            {server.state === "starting" && (
-              <span className="voice-time">Starting microphone…</span>
-            )}
-            {server.state === "recording" && (
-              <span className="voice-time" role="timer">
-                Recording {clock(server.seconds)}. Release to stop.
+            {error ? (
+              <p className="voice-error" role="alert">
+                {error}
+              </p>
+            ) : (
+              <span className="voice-time" role="status">
+                {starting
+                  ? "Starting microphone…"
+                  : sending
+                    ? "Turning sound into text…"
+                    : serverVoice
+                      ? "Listening " + clock(server.seconds)
+                      : interim || "Listening…"}
               </span>
             )}
-            {server.state === "sending" && (
-              <span className="voice-time" role="status" aria-live="polite">
-                Turning sound into text…
-              </span>
-            )}
-            {server.state === "recording" && (
-              <button
-                type="button"
-                className="voice-stop"
-                onClick={cancelAll}
-                aria-label="Cancel recording"
-              >
-                <Square size={12} aria-hidden="true" />
-                Cancel
-              </button>
-            )}
-            {server.state === "starting" && (
-              <button
-                type="button"
-                className="voice-cancel"
-                onClick={cancelAll}
-                aria-label="Cancel recording"
-              >
-                <X size={13} aria-hidden="true" />
-                Cancel
-              </button>
-            )}
-            {server.state === "error" && (
-              <button
-                type="button"
-                className="voice-cancel"
-                onClick={dismissError}
-                aria-label="Close voice input"
-              >
-                <X size={13} aria-hidden="true" />
-                Close
-              </button>
-            )}
+            <button
+              type="button"
+              className="voice-cancel"
+              onClick={() => finish(true)}
+              aria-label={error ? "Close voice input" : "Cancel recording"}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
           </div>
-          {server.state === "error" && (
-            <p className="voice-error" role="alert">
-              {server.error}
-            </p>
-          )}
-          <p className="voice-note">{note}</p>
-        </div>
-      )}
-      {active && !serverVoice && (
-        <div className="voice-rec" role="group" aria-label="Voice input">
-          <div className="voice-row">
-            {listening && (
-              <span className="voice-time" role="status" aria-live="polite">
-                {interim ? interim : "Listening… release to stop."}
-              </span>
-            )}
-            {listening && (
-              <button
-                type="button"
-                className="voice-stop"
-                onClick={cancelAll}
-                aria-label="Cancel recording"
-              >
-                <Square size={12} aria-hidden="true" />
-                Cancel
-              </button>
-            )}
-            {!listening && browserError && (
-              <button
-                type="button"
-                className="voice-cancel"
-                onClick={dismissError}
-                aria-label="Close voice input"
-              >
-                <X size={13} aria-hidden="true" />
-                Close
-              </button>
-            )}
-          </div>
-          {browserError && (
-            <p className="voice-error" role="alert">
-              {browserError}
-            </p>
+          {held && !error && !sending && (
+            <strong role="status">
+              Release to {serverVoice ? "send" : "add text"}.{" "}
+              {"key" in held ? "Esc" : "Slide away"} to cancel.
+            </strong>
           )}
           <p className="voice-note">{note}</p>
         </div>

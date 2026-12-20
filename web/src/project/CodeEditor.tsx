@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
   EditorView,
   drawSelection,
@@ -15,7 +15,9 @@ import {
   indentOnInput,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { javascript } from "@codemirror/lang-javascript";
+import { html } from "@codemirror/lang-html";
+import { sql } from "@codemirror/lang-sql";
+import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
 import { css } from "@codemirror/lang-css";
 import { json } from "@codemirror/lang-json";
 import { lintGutter, setDiagnostics, type Diagnostic as CmDiagnostic } from "@codemirror/lint";
@@ -37,7 +39,22 @@ const highlight = HighlightStyle.define([
   { tag: [t.attributeName, t.propertyName], class: "tok-prop" },
 ]);
 
+const wrapping = new Compartment();
+
 function language(path: string): Extension {
+  if (/\.html?$/i.test(path)) {
+    // HTML already embeds JS, TS, JSX, JSON and CSS. Untl stores server
+    // functions in inert script tags so the browser never executes them.
+    return html({
+      nestedLanguages: [
+        { tag: "script", attrs: a => a.id === "untl-server", parser: javascriptLanguage.parser },
+        { tag: "script", attrs: a => /^(text|application)\/sql$/i.test(a.type), parser: sql().language.parser },
+      ],
+    });
+  }
+  if (path.endsWith(".sql")) return sql();
+  if (path.endsWith(".jsx")) return javascript({ jsx: true });
+  if (/\.[cm]?js$/.test(path)) return javascript();
   if (path.endsWith(".tsx")) return javascript({ jsx: true, typescript: true });
   if (path.endsWith(".ts")) return javascript({ typescript: true });
   if (path.endsWith(".css")) return css();
@@ -58,7 +75,9 @@ type Props = {
   path: string;
   value: string;
   readOnly: boolean;
-  problems: Problem[];
+  wrap: boolean;
+  label?: string;
+  problems?: Problem[];
   // Bumped to move the cursor to a problem line.
   jump?: { line: number; col: number; seq: number };
   onChange: (path: string, value: string) => void;
@@ -67,7 +86,7 @@ type Props = {
 
 // One CodeMirror view; each open file keeps its own state, so undo history
 // survives switching tabs.
-export default function CodeEditor({ path, value, readOnly, problems, jump, onChange, onSave }: Props) {
+export default function CodeEditor({ path, value, readOnly, wrap, label, problems, jump, onChange, onSave }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const states = useRef(new Map<string, EditorState>());
@@ -89,12 +108,11 @@ export default function CodeEditor({ path, value, readOnly, problems, jump, onCh
         highlightActiveLine(),
         highlightSelectionMatches(),
         search({ top: true }),
-        lintGutter(),
+        problems ? lintGutter() : [],
         syntaxHighlighting(highlight),
         language(p),
         EditorState.tabSize.of(2),
-        // The editor column is narrow: wrap long lines rather than scroll them out of sight.
-        EditorView.lineWrapping,
+        wrapping.of(wrap ? EditorView.lineWrapping : []),
         EditorState.readOnly.of(ro),
         EditorView.editable.of(!ro),
         keymap.of([
@@ -107,7 +125,7 @@ export default function CodeEditor({ path, value, readOnly, problems, jump, onCh
         EditorView.updateListener.of((u) => {
           if (u.docChanged) handlers.current.onChange(p, u.state.doc.toString());
         }),
-        EditorView.contentAttributes.of({ "aria-label": p + (ro ? " (read only)" : "") }),
+        EditorView.contentAttributes.of({ "aria-label": (label ?? p) + (ro ? " (read only)" : "") }),
       ],
     });
   }
@@ -145,9 +163,17 @@ export default function CodeEditor({ path, value, readOnly, problems, jump, onCh
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, value, readOnly]);
 
+  // Tabs restore their own editor state. Keep wrapping in sync without
+  // replacing that state and losing the selection or undo history.
   useEffect(() => {
     const v = view.current;
-    if (!v) return;
+    if (!v || (wrapping.get(v.state) === EditorView.lineWrapping) === wrap) return;
+    v.dispatch({ effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []) });
+  }, [wrap, path]);
+
+  useEffect(() => {
+    const v = view.current;
+    if (!v || !problems) return;
     v.dispatch(setDiagnostics(v.state, toCm(v.state, problems)));
   }, [problems, path, value]);
 

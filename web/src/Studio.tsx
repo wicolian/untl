@@ -71,8 +71,6 @@ import {
   Check,
   ChevronDown,
   Clock3,
-  Code2,
-  History,
   Palette,
   RotateCcw,
   Trash2,
@@ -132,7 +130,7 @@ import salesHTML from "./starters/product-preview.html?raw";
 import salesServer from "./starters/product-preview-server.js?raw";
 import "./studio.css";
 import { Modal } from "./editor/Modal";
-import { EditorShell, type Device, type ViewTab } from "./editor/EditorShell";
+import { EditorShell, isCodeTab, type Device, type ViewTab } from "./editor/EditorShell";
 import { UntilLine } from "./UntilLine";
 import { DraftContract } from "./editor/Contract";
 import "./guestpage.css";
@@ -157,6 +155,7 @@ import { useRole, useWorkspaceId, VIEWER_NOTE } from "./role";
 import { optional } from "./optional";
 import { AskPageContext } from "./editor/AskCards";
 import {
+  addAsk,
   askId,
   plainReason,
   ruleLine,
@@ -984,6 +983,7 @@ export function Studio({
   type Replay =
     | { repair: boolean; request?: { text: string; nexus?: boolean; label?: string } }
     | { publish: { deadline: number; access: Extract<AccessAnswer, { who: string }> } };
+  const checkingData = useRef(false);
   const replays = useRef<Record<string, Replay>>({});
   // The answers the next build carries to the builder as notes.
   const asked = useRef<unknown[]>([]);
@@ -1000,15 +1000,8 @@ export function Studio({
   const pushAsk = (ask: Omit<Ask, "id" | "at">, replay?: Replay) => {
     const id = askId();
     if (replay) replays.current[id] = replay;
-    // An open ask of the same kind is replaced, so the thread never shows two.
-    setAsks((list) => {
-      // The request shows once, on the first card that asked about it.
-      const shown = !!ask.request && list.some((a) => a.request === ask.request);
-      return [
-        ...list.filter((a) => a.result || a.tool !== ask.tool),
-        { ...ask, ...(shown ? { request: undefined } : {}), id, at: Date.now() } as Ask,
-      ];
-    });
+    const next = { ...ask, id, at: Date.now() } as Ask;
+    setAsks((list) => addAsk(list, next));
     return id;
   };
   const [cancelled, setCancelled] = useState("");
@@ -1578,12 +1571,17 @@ export function Studio({
     // A new app whose request names data the map does not hold asks for it
     // in the chat first. A server without the check builds as before.
     if (!draft && !repair && !skipAsk && !planForBuild && !selection.some((s) => s.fields.length)) {
+      // Two submissions can arrive before React commits the busy state.
+      // Only one response may open a card or carry this build on.
+      if (checkingData.current) return;
+      checkingData.current = true;
       work("Checking your request…");
       const check = await optional<{
         ask: (DataAskArgs | ApiAskArgs) | null;
         attach?: Selection[];
         matched?: string;
       }>("/api/builds/ask", { prompt: text, selection });
+      checkingData.current = false;
       work("");
       if (check.state === "ok" && check.data.ask) {
         const ask = check.data.ask;
@@ -2779,16 +2777,9 @@ export function Studio({
       .sort((x, y) => x.at - y.at || x.order - y.order)
       .map((item) => item.turn);
   }, [draftVersions, answers]);
-  const phoneTab = (id: ViewTab) => () => {
-    if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
-    setTab(id);
-    bumpApp((n) => n + 1);
-  };
   const themes = ["forest", "ink", "cobalt"] as const;
   const draftMore: MenuItem[] = draft
     ? [
-        { label: "Code", icon: Code2, onSelect: phoneTab("code"), phoneOnly: true },
-        { label: "History", icon: History, onSelect: phoneTab("history"), phoneOnly: true },
         ...(before
           ? [
               {
@@ -2878,7 +2869,7 @@ export function Studio({
     <EditorShell
       label="App editor"
       back={() => {
-        if (tab === "code" && !codeGuard.leave()) return;
+        if (isCodeTab(tab) && !codeGuard.leave()) return;
         location.hash = "apps";
       }}
       backLabel="All apps"
@@ -2946,11 +2937,11 @@ export function Studio({
         ) : undefined
       }
       tabs={
-        draft ? [{ id: "preview" }, { id: "code" }, { id: "history" }] : []
+        draft ? [{ id: "preview" }, { id: "split" }, { id: "code" }, { id: "history" }] : []
       }
       tab={tab}
       onTab={(t) => {
-        if (tab === "code" && t !== "code" && !codeGuard.leave()) return;
+        if (isCodeTab(tab) && !isCodeTab(t) && !codeGuard.leave()) return;
         setTab(t);
         if (t !== "preview") setViewing(null);
       }}
@@ -2959,6 +2950,7 @@ export function Studio({
       plan={!draft && !!(plan || planRun)}
       contractRequest={contractRequest}
       onReload={() => reset((x) => x + 1)}
+      chatEnabled={!stock || waitingAsk}
       initialPane={draft || plan || planRun ? "app" : "chat"}
       showApp={showApp}
       more={draft ? <MoreMenu items={draftMore} disabled={!draft} /> : null}
@@ -3224,7 +3216,7 @@ export function Studio({
           viewing={viewing !== null ? (draftVersions[viewing]?.id ?? null) : null}
           latestId={latestId || null}
           onView={(vid) => {
-            if (busy || autoBusy) return;
+            if (busy || autoBusy || (isCodeTab(tab) && !codeGuard.leave())) return;
             const index = draftVersions.findIndex((v) => v.id === vid);
             setTab("preview");
             setViewing(index < 0 || index === latestVersion ? null : index);
@@ -3552,8 +3544,10 @@ export function Studio({
             </button>
           </div>
         )
-      ) : tab === "code" && draft && !viewingOlder ? (
+      ) : isCodeTab(tab) && draft && !viewingOlder ? (
         <ProjectCode
+          split={tab === "split"}
+          onPreview={() => setTab("split")}
           projectId={projectId}
           refresh={draftVersions.length}
           preview={(file) => codePreview(parseAppFile(file))}
@@ -3561,6 +3555,7 @@ export function Studio({
           onDirty={codeGuard.onDirty}
           fallback={
             <CodeView
+              split={tab === "split"}
               mode="draft"
               projectId={projectId}
               initialFile={draftFileOf(shown)}
