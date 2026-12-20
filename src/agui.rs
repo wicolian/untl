@@ -1324,7 +1324,7 @@ mod tests {
     }
 
     fn passing() -> builder::sandbox::Sandbox {
-        builder::sandbox::Sandbox::Fake(Arc::new(|files| {
+        builder::sandbox::Sandbox::Fake(Arc::new(|files, _packages| {
             Ok(builder::sandbox::Reply {
                 ok: true,
                 html: Some(PAGE.replace("BODY", &files["src/App.tsx"].replace(['<', '>'], ""))),
