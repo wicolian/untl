@@ -47,7 +47,7 @@
   width: 7px;
   height: 7px;
   flex: none;
-  transform: rotate(45deg);
+  border-radius: 50%;
   background: var(--danger);
 }
 .ledger-table {

@@ -1,11 +1,9 @@
-import { untilView, type UntilInput } from "./until";
+import { shortDate, untilView, type UntilInput } from "./until";
 import { cn } from "@/lib/utils";
 import "./until.css";
 
-// The Until line. A thin track from created to the end condition, with a
-// tick for now. Amber marks the end; red only when it ends today; graphite
-// once it has ended. One component for the ledger, the studio header, the
-// Access sheet, the end-user footer and the close page.
+// Cards, ledger rows and the guest footer share the compact deadline.
+// Only the expanded view needs an elapsed-time track.
 export function UntilLine({
   size = "row",
   showLabel = true,
@@ -17,24 +15,32 @@ export function UntilLine({
   className?: string;
 }) {
   const v = untilView(input);
-  const pct = Math.round(v.progress * 1000) / 10;
+  const at = input.end?.at ?? input.deadline;
+  const tomorrow = v.tone === "soon" && v.relative === "tomorrow";
+  const dateFirst = v.fixedEnd && (v.tone === "open" || v.tone === "soon");
+  const detail =
+    at && (tomorrow || (v.tone === "today" && v.progress < 1))
+      ? shortDate(at, input.now)
+      : dateFirst && size !== "row"
+        ? v.relative
+        : "";
+
   return (
     <span
-      className={cn("until", `until-${size}`, `is-${v.tone}`, !v.fixedEnd && "is-open-end", className)}
+      className={cn("until", `until-${size}`, `is-${v.tone}`, className)}
+      role="img"
+      aria-label={v.sentence}
       title={v.sentence}
     >
-      <span className="until-track" role="img" aria-label={v.sentence}>
-        <span className="until-start" />
-        <span className="until-done" style={{ width: pct + "%" }} />
-        <span className="until-now" style={{ left: pct + "%" }} />
-        <span className="until-end" />
-      </span>
       {showLabel && (
-        <span className="until-label" aria-hidden="true">
-          {v.label}
-          {v.relative && v.tone !== "today" && v.fixedEnd && v.tone !== "ended" && (
-            <span className="until-rel">{v.relative}</span>
-          )}
+        <span className="until-caption" aria-hidden="true">
+          <span className="until-label">{tomorrow ? "Ends tomorrow" : v.label}</span>
+          {detail && <span className="until-meta">{detail}</span>}
+        </span>
+      )}
+      {v.fixedEnd && (size === "wide" || !showLabel) && (
+        <span className="until-track" aria-hidden="true">
+          <span className="until-done" style={{ width: v.progress * 100 + "%" }} />
         </span>
       )}
     </span>

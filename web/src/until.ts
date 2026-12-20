@@ -1,7 +1,5 @@
-// The Until line: every app on Untl has a start, a now and an end condition.
-// This file turns an app's dates and end condition into the words and the
-// positions the line draws. No React here, so the ledger, the Access sheet
-// and the end-user footer all say the same thing.
+// Keep the deadline wording and elapsed time consistent across the ledger,
+// the Access sheet and the end-user footer.
 
 export type EndCondition =
   | { kind: "date"; at: number }
@@ -26,7 +24,7 @@ export type UntilView = {
   progress: number;
   // Whether the end has a fixed point in time (a date) or stays open.
   fixedEnd: boolean;
-  // Short label for the end marker: "Ends 14 Jan", "Until the deal closes".
+  // Short deadline label: "Ends 14 Jan", "Until the deal closes".
   label: string;
   // Relative time: "in 3 days", "today", "2 days ago".
   relative: string;

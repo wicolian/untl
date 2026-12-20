@@ -4375,13 +4375,6 @@ export function CustomApp({
           ) : (
             <img src="/mark.svg" width="28" height="28" alt="Untl" />
           )}
-          <span className="until until-wide is-ended" aria-hidden="true">
-            <span className="until-track">
-              <span className="until-start" />
-              <span className="until-done" style={{ width: "100%" }} />
-              <span className="until-end" />
-            </span>
-          </span>
           <h1>{participant ? "Your access has ended" : "This app has ended"}</h1>
           <p>
             {participant
