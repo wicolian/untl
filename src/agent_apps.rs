@@ -227,6 +227,19 @@ async fn draft(
         Ok(())
     })
     .await?;
+    let key = crate::engine::key().unwrap_or_default();
+    if let crate::builder::request_check::Decision::Refused(message) = crate::builder::request_check::decide(
+        crate::engine::NEXUS_ENDPOINT,
+        &key,
+        &prompt,
+        None,
+        true,
+        "new",
+    )
+    .await
+    {
+        return Err(Error::refused(message));
+    }
     let result = generator::make(generator::Generate::draft(prompt, selection.clone()), meta).await?;
     let title = result["title"]
         .as_str()

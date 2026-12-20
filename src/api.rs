@@ -29,6 +29,13 @@ impl Error {
     pub fn bad_text(message: String) -> Self {
         Self(StatusCode::BAD_REQUEST, std::borrow::Cow::Owned(message), None)
     }
+    /// The request check refused this request before any build started.
+    pub fn refused(message: String) -> Self {
+        Self(StatusCode::BAD_REQUEST, std::borrow::Cow::Owned(message), Some("request_refused"))
+    }
+    pub(crate) fn code(&self) -> Option<&'static str> {
+        self.2
+    }
     pub fn unassigned() -> Self {
         Self::new(StatusCode::FORBIDDEN,
             "This account does not have access to this assignment.",

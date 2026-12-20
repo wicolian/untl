@@ -226,6 +226,23 @@ async fn generate(
     let meta = db
         .transact(move |conn, _| context::describe(conn, user, &selection))
         .await?;
+    // The same request check as the project builder, before any build starts.
+    // A repair follows an earlier build, so its prompt is a fault, not a request.
+    if !input.is_repair() {
+        let key = crate::engine::key().unwrap_or_default();
+        if let crate::builder::request_check::Decision::Refused(message) = crate::builder::request_check::decide(
+            crate::engine::NEXUS_ENDPOINT,
+            &key,
+            input.prompt_text(),
+            None,
+            true,
+            "new",
+        )
+        .await
+        {
+            return Err(Error::refused(message));
+        }
+    }
     let mut result = generator::make(input, meta).await?;
     crate::receipts::record_json(&db, user, result.get("receipt")).await?;
     if offers

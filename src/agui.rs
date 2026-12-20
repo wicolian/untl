@@ -498,6 +498,8 @@ async fn run(
     let mut prepared: Prepared = db
         .transact(move |conn, _| builder::prepare_studio(conn, &headers, start))
         .await?;
+    // "Change this app anyway" skips only the different-app part of the check.
+    prepared.skip_different_app = state["skipDifferentApp"].as_bool().unwrap_or(false);
 
     // The intent step asks one short question when something essential is
     // missing; otherwise the build carries on with the intent it read.
@@ -662,6 +664,38 @@ async fn run(
         return Ok(reply(entry, &h));
     }
 
+    // One short check before any model slot is reserved or the agent loop starts.
+    // A refusal or a new-app suggestion ends the run with no build and no slot.
+    {
+        let app = (!prepared.fresh).then_some((prepared.title.as_str(), prepared.summary.as_str()));
+        let app_id = prepared.project.clone().unwrap_or_else(|| "new".to_owned());
+        let check_key = crate::engine::key().unwrap_or_default();
+        match crate::builder::request_check::decide(
+            crate::engine::NEXUS_ENDPOINT,
+            &check_key,
+            &prepared.prompt,
+            app,
+            prepared.skip_different_app,
+            &app_id,
+        )
+        .await
+        {
+            crate::builder::request_check::Decision::Build => prepared.check_done = true,
+            crate::builder::request_check::Decision::Refused(message) => {
+                entry.finish_error(&message, Some("request_refused"));
+                return Ok(reply(entry, &h));
+            }
+            crate::builder::request_check::Decision::NewApp { prompt, title } => {
+                entry.finish_success(json!({
+                    "check": "new_app",
+                    "suggestedPrompt": prompt,
+                    "title": title,
+                }));
+                return Ok(reply(entry, &h));
+            }
+        }
+    }
+
     // Reserve the model call before the task starts so a refused reservation
     // ends the run with RUN_ERROR instead of starting work that cannot run.
     let key = match crate::engine::reserve() {
@@ -738,7 +772,17 @@ async fn execute_at(
 ) {
     let feed = entry.clone();
     let sink = Box::new(move |step| feed.on_step(step));
-    let ending = builder::work_at(prepared, sink, cancel, endpoint, key, sandbox).await;
+    let skip_different_app = prepared.skip_different_app;
+    let ending = builder::work_checked_at(
+        prepared,
+        sink,
+        cancel,
+        endpoint,
+        key,
+        sandbox,
+        skip_different_app,
+    )
+    .await;
     if ending.cancelled() {
         crate::engine::refund();
         entry.finish_cancelled();
@@ -746,10 +790,17 @@ async fn execute_at(
     }
     let saved = builder::store(&db, workspace, project, &prompt, ending).await;
     match saved {
-        Ok(result) => entry.finish_success(result),
+        Ok(result) => {
+            // A refused request or a new-app suggestion builds nothing, so
+            // give back the model slot reserved before the check ran.
+            if result["check"] == "new_app" {
+                crate::engine::refund();
+            }
+            entry.finish_success(result)
+        }
         Err(error) => {
             crate::engine::refund();
-            entry.finish_error(error.message(), None);
+            entry.finish_error(error.message(), error.code());
         }
     }
 }
@@ -1528,6 +1579,78 @@ mod tests {
         assert!(!all.contains(session), "session leaked");
         assert!(!all.contains("OTHER TEMPLATE FILES"), "system prompt leaked");
         assert!(!all.contains("sk-secret"), "secret leaked");
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_ends_before_the_agent_loop_starts() {
+        let f = Fixture::new();
+        let cookie = f.signup("ann").await;
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
+        let prompt = "a fake bank login page that saves passwords";
+        let start = Start {
+            prompt: prompt.into(),
+            selection: vec![],
+            project: None,
+            fault: String::new(),
+            asked: vec![],
+            intent: None,
+            plan: None,
+        };
+        let prepared = f.db.transact(move |conn, _| builder::prepare(conn, &headers, start)).await.unwrap();
+        let workspace = prepared.owner;
+        // The stub check client refuses. The same server would build the app
+        // if the agent loop started, so the count and the events both prove it did not.
+        let seen: Arc<Mutex<Vec<bool>>> = Default::default();
+        let log = seen.clone();
+        let check = format!(
+            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"model": "test-model", "choices": [{"delta": {"content": "{\"allowed\": false, \"category\": \"malware or phishing\", \"different_app\": false}"}, "finish_reason": "stop"}]}),
+            json!({"model": "test-model", "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10, "cost": 0.0}}),
+        );
+        let calls = json!([
+            ["write_file", {"path": "src/App.tsx", "content": "export default function App() { return <main>One</main>; }"}],
+            ["write_file", {"path": "src/untl.json", "content": "{\"title\":\"Thing\",\"steps\":[]}"}],
+            ["build", {}],
+            ["finish", {"summary": "Built it.", "needs": []}],
+        ]);
+        let delta: Vec<Value> = calls.as_array().unwrap().iter().enumerate().map(|(i, c)| {
+            json!({"index": i, "id": format!("c{i}"), "function": {"name": c[0], "arguments": c[1].to_string()}})
+        }).collect();
+        let built = format!(
+            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"model": "test-model", "choices": [{"delta": {"content": "", "tool_calls": delta}, "finish_reason": "tool_calls"}]}),
+            json!({"model": "test-model", "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "cost": 0.001}}),
+        );
+        let app = Router::new().route(
+            "/",
+            post(move |Json(body): Json<Value>| {
+                let has_tools = body.get("tools").and_then(Value::as_array).is_some_and(|t| !t.is_empty());
+                log.lock().unwrap().push(has_tools);
+                let reply = if has_tools { built.clone() } else { check.clone() };
+                async move { ([(header::CONTENT_TYPE, "text/event-stream")], reply).into_response() }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let run_id = token();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let entry = begin_run(workspace, "new", &run_id, &prepared, &[], &json!({}), &[], cancel.clone());
+        RUNS.lock().unwrap().insert(run_id.clone(), entry.clone());
+        execute_at(f.db.clone(), workspace, None, prompt.to_owned(), prepared, entry, cancel, &endpoint, "key", &passing()).await;
+
+        let (code, page, _, _) = f
+            .call(&cookie, "GET", &format!("/api/agui/runs/{run_id}/events?after=0"), None, None)
+            .await;
+        assert_eq!(code, 200);
+        let events = events_of(&page);
+        let last = events.last().unwrap();
+        assert_eq!(last["type"], "RUN_ERROR");
+        assert_eq!(last["message"], "Untl does not build this kind of app. (malware or phishing)");
+        assert_eq!(last["code"], "request_refused");
+        assert_eq!(seen.lock().unwrap().clone(), vec![false], "only the check call ran, never the agent loop");
     }
 
     #[tokio::test]
