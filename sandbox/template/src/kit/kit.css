@@ -50,3 +50,90 @@
   from { max-width: 1em; opacity: 1; }
   to { max-width: 0; opacity: 0; }
 }
+
+/* The display face belongs to the page title alone. Keep records dense. */
+:root {
+  --kit-display: clamp(2rem, 1.25rem + 2.5vw, 3rem);
+  --kit-rule: color-mix(in oklab, var(--foreground) 9%, var(--card));
+  --kit-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+.kit-title {
+  font-family: "Kit Sans", var(--font);
+  font-size: var(--kit-display);
+  line-height: 1.06;
+  letter-spacing: -0.05em;
+  text-wrap: balance;
+}
+[data-slot="card"] {
+  min-width: 0;
+  border-color: var(--kit-rule);
+  box-shadow: none;
+}
+[data-slot="card-title"], [data-slot="empty-title"] {
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+[data-slot="empty-description"] {
+  max-width: 42ch;
+  text-wrap: pretty;
+}
+[data-slot="tabs-list"][data-orientation="horizontal"] {
+  max-width: 100%;
+  overflow-x: auto;
+  justify-content: flex-start;
+}
+[data-slot="button"] {
+  transition: background-color 100ms ease, color 100ms ease, transform var(--kit-press) var(--kit-ease);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot="button"]:enabled:active:not(:focus-visible) {
+    transform: scale(0.97);
+  }
+  [data-slot="empty"] {
+    transition: opacity var(--kit-enter) var(--kit-ease), translate var(--kit-enter) var(--kit-ease);
+    @starting-style {
+      opacity: 0;
+      translate: 0 4px;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="skeleton"], [data-slot="spinner"] { animation: none; }
+}
+@media (max-width: 40rem) {
+  [data-slot="button"][data-size="default"], [data-slot="button"][data-size="lg"] {
+    min-height: 3.5rem;
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  [data-slot="input"], [data-slot="textarea"] { font-size: 1rem; }
+}
+
+:root {
+  --kit-paper: var(--untl-background, #f6f5f2);
+  --kit-ink: var(--untl-text, #201f1c);
+  --kit-accent: var(--untl-accent, #1c5a43);
+  --kit-panel: var(--untl-surface, #fffefa);
+  --kit-corner: var(--untl-radius, 14px);
+  --kit-feature-radius: calc(var(--kit-corner) * 2);
+  --kit-edge: 0 1px 2px color-mix(in srgb, var(--foreground) 5%, transparent);
+  --kit-shadow: var(--kit-edge), 0 12px 32px -12px color-mix(in srgb, var(--foreground) 13%, transparent);
+  --kit-press: 140ms;
+  --kit-enter: 200ms;
+}
+.kit-hero { font-size: clamp(2.75rem, 1.75rem + 5vw, 5.5rem); }
+.kit-feature {
+  border: 1px solid var(--kit-rule);
+  border-radius: var(--kit-feature-radius);
+  background: var(--card);
+  box-shadow: var(--kit-shadow);
+}
+.kit-label {
+  font: 500 0.75rem/1.5 "Kit Mono", ui-monospace, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted-foreground);
+}

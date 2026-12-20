@@ -3,7 +3,7 @@
 Run these on every screen:
 
 - Hick's law: one primary action and at most 4 to 5 choices. More goes behind a Select, Tabs or a second step.
-- Fitts's law: tap targets at least 40px high on phones; the main action sits where the eye lands after reading (header right, or under the form), never hidden in a menu.
+- Fitts's law: tap targets 56px high for main actions on phones; the main action sits where the eye lands after reading (header right, or under the form), never hidden in a menu.
 - Jakob's law: use familiar patterns. A list is a table or rows with a clear header; a detail opens in a Sheet or second column; create and edit open in a Dialog with Save and Cancel; destructive actions ask first. Do not invent a new way to pick a date, search or confirm.
 - Progressive disclosure: show the decision and result first; filters, advanced fields and history go behind a toggle, Tabs or a Sheet.
 - Recognition over recall: show options, examples and recent values instead of asking for an id or a format.

@@ -218,6 +218,20 @@
       "license": "MIT"
     },
     {
+      "name": "DashboardPanel",
+      "import": "import { DashboardPanel } from \"@/kit/screens\";",
+      "path": "src/kit/screens.tsx",
+      "use": "Full dashboard for reports, CRM or inventory with period, metrics and scrollable workspace.",
+      "props": "title, description, actions?, metrics: {label, value}[], children",
+      "example": "<DashboardPanel title=\"Stock\" description=\"Current inventory\" actions={<Button onClick={open}>Add item</Button>}\n  metrics={[{label:\"Items\",value:rows.length},{label:\"Low stock\",value:low.length}]}>\n  {inventoryTable}\n</DashboardPanel>",
+      "tags": [
+        "layout",
+        "data"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
       "name": "Dialog",
       "import": "import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from \"@/components/ui/dialog\";",
       "path": "src/components/ui/dialog.tsx",
@@ -313,6 +327,20 @@
       "license": "Untl"
     },
     {
+      "name": "FeatureHero",
+      "import": "import { FeatureHero } from \"@/kit/screens\";",
+      "path": "src/kit/screens.tsx",
+      "use": "Landing page hero with a display title and live feature panel. Place inside PageBody above sections.",
+      "props": "title, description, eyebrow?, actions?, children?",
+      "example": "<FeatureHero eyebrow=\"Applications\" title=\"Join the cohort\" description={deadline} actions={<Button onClick={apply}>Apply</Button>}>\n  <Section title=\"Places left\" count={remaining}>{schedule}</Section>\n</FeatureHero>",
+      "tags": [
+        "layout",
+        "navigation"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
       "name": "Field",
       "import": "import { Field, FieldLabel, FieldDescription, FieldError, FieldGroup, FieldLegend, FieldSeparator, FieldSet, FieldContent, FieldTitle } from \"@/components/ui/field\";",
       "path": "src/components/ui/field.tsx",
@@ -324,6 +352,21 @@
       ],
       "source": "shadcn",
       "license": "MIT"
+    },
+    {
+      "name": "FormFlow",
+      "import": "import { FormFlow } from \"@/kit/screens\";",
+      "path": "src/kit/screens.tsx",
+      "use": "Full poll, booking or signup form screen beside live results, with pending and retry states.",
+      "props": "title, description, submit: string, onSave(FormData): Promise<void>, result: ReactNode, children: named fields",
+      "example": "<FormFlow title=\"Friday lunch\" description=\"Choose one place.\" submit=\"Vote\" result={results}\n  onSave={async data => { await records.add({choice:String(data.get(\"choice\"))}); }}>\n  <RadioGroup name=\"choice\" required>{choices}</RadioGroup>\n</FormFlow>",
+      "tags": [
+        "form",
+        "layout",
+        "feedback"
+      ],
+      "source": "untl",
+      "license": "Untl"
     },
     {
       "name": "HoverCard",
@@ -514,6 +557,21 @@
       ],
       "source": "shadcn",
       "license": "MIT"
+    },
+    {
+      "name": "PortalHome",
+      "import": "import { PortalHome } from \"@/kit/screens\";",
+      "path": "src/kit/screens.tsx",
+      "use": "Complete hackathon portal home with hero and responsive registration cards for event tracks.",
+      "props": "title, description, eyebrow?, tracks: {name, description, count}[], onRegister(trackName), children? below cards",
+      "example": "<PortalHome title=\"Field Day\" eyebrow=\"Hackathon\" description=\"Choose a track to enter your team.\"\n  tracks={tracks.map(t => ({...t, count: teams.filter(team => team.track === t.name).length}))}\n  onRegister={openRegistration}>\n  {teamAndJudgingTabs}\n</PortalHome>",
+      "tags": [
+        "layout",
+        "navigation",
+        "form"
+      ],
+      "source": "untl",
+      "license": "Untl"
     },
     {
       "name": "Progress",
