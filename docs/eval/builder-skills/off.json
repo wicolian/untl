@@ -13,10 +13,10 @@
     "base": "http://127.0.0.1:4462",
     "promptsFile": "docs/eval/builder-prompts-skills.json",
     "viewport": "390x844",
-    "session": "untl-bs2-off"
+    "session": "untl-perf-off-r1"
   },
-  "startedAt": "2026-12-20T05:21:57.647Z",
-  "updatedAt": "2026-12-20T05:26:44.837Z",
+  "startedAt": "2026-12-20T06:12:10.583Z",
+  "updatedAt": "2026-12-20T06:16:30.051Z",
   "prompts": [
     {
       "id": "b01",
@@ -103,15 +103,15 @@
         "Usage"
       ],
       "completed": true,
-      "at": "2026-12-20T05:21:57.648Z",
+      "at": "2026-12-20T06:12:10.583Z",
       "template": "Starting from the Usage dashboard template",
-      "title": "Acme usage dashboard",
-      "wallMs": 12754,
+      "title": "Usage dashboard",
+      "wallMs": 13421,
       "onePage": false,
       "builds": 1,
       "calls": 4,
-      "tokens": 98096,
-      "costUsd": 0.01594266,
+      "tokens": 100460,
+      "costUsd": 0.02319438,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -131,11 +131,11 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "12.8 s"
+          "detail": "13.4 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 4872 chars"
+          "detail": "renders at 364px, 5047 chars"
         }
       },
       "pass": true,
@@ -144,7 +144,7 @@
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/DealClose.tsx",
+        "src/components/DealsApproval.tsx",
         "src/components/FollowUps.tsx",
         "src/components/MapTable.tsx",
         "src/components/NotesPanel.tsx",
@@ -153,15 +153,15 @@
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 0,
-      "intentModel": "",
+      "intentMs": 8,
+      "intentModel": "off",
       "intent": null,
       "finishHolds": 0,
       "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "",
       "slop": [],
-      "reasonSteps": 3
+      "reasonSteps": 4
     },
     {
       "id": "b02",
@@ -172,15 +172,15 @@
         "Deals"
       ],
       "completed": true,
-      "at": "2026-12-20T05:22:15.529Z",
+      "at": "2026-12-20T06:12:29.478Z",
       "template": "Starting from the Discount approvals template",
       "title": "Discount approvals",
-      "wallMs": 5740,
+      "wallMs": 35790,
       "onePage": false,
       "builds": 1,
-      "calls": 2,
-      "tokens": 41617,
-      "costUsd": 0.007547115,
+      "calls": 14,
+      "tokens": 374737,
+      "costUsd": 0.028785315,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -200,16 +200,16 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "5.7 s"
+          "detail": "35.8 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 3511 chars"
+          "detail": "renders at 364px, 4069 chars"
         }
       },
       "pass": true,
       "error": null,
-      "note": "2 calls, 1 builds",
+      "note": "14 calls, 1 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
@@ -222,15 +222,15 @@
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 0,
-      "intentModel": "",
+      "intentMs": 7,
+      "intentModel": "off",
       "intent": null,
       "finishHolds": 0,
       "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "",
       "slop": [],
-      "reasonSteps": 2
+      "reasonSteps": 10
     },
     {
       "id": "b05",
@@ -242,19 +242,87 @@
         "Usage"
       ],
       "completed": true,
-      "at": "2026-12-20T05:22:24.131Z",
+      "at": "2026-12-20T06:13:08.803Z",
       "template": "Starting from the Renewal tracker template",
       "title": "Renewal tracker",
-      "wallMs": 15450,
+      "wallMs": 13429,
       "onePage": false,
       "builds": 1,
-      "calls": 7,
-      "tokens": 179180,
-      "costUsd": 0.019433625,
+      "calls": 3,
+      "tokens": 82800,
+      "costUsd": 0.02975169,
       "checks": {
         "mapBound": {
           "ok": true,
           "detail": "3 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "13.4 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 4152 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "3 calls, 1 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/FollowUps.tsx",
+        "src/components/MapTable.tsx",
+        "src/components/NotesPanel.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ],
+      "intentMs": 5,
+      "intentModel": "off",
+      "intent": null,
+      "finishHolds": 0,
+      "failedBuilds": 0,
+      "reviewLeft": false,
+      "skills": "",
+      "slop": [],
+      "reasonSteps": 2
+    },
+    {
+      "id": "b06",
+      "group": "neighbour",
+      "prompt": "Support ticket triage board for our customer success team",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T06:13:26.035Z",
+      "template": "Starting from the Renewal tracker template",
+      "title": "Ticket triage board",
+      "wallMs": 42664,
+      "onePage": false,
+      "builds": 1,
+      "calls": 11,
+      "tokens": 329981,
+      "costUsd": 0.07088945999999999,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
         },
         "noDeadButtons": {
           "ok": true,
@@ -270,56 +338,56 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "15.4 s"
+          "detail": "42.7 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 4944 chars"
+          "detail": "renders at 364px, 3620 chars"
         }
       },
       "pass": true,
       "error": null,
-      "note": "7 calls, 1 builds",
+      "note": "11 calls, 1 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/ApprovalPanel.tsx",
-        "src/components/FollowUps.tsx",
         "src/components/MapTable.tsx",
-        "src/components/NotesPanel.tsx",
+        "src/components/TicketDetail.tsx",
+        "src/components/TicketList.tsx",
         "src/data/bindings.ts",
         "src/lib/map.ts",
+        "src/lib/triage.ts",
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 0,
-      "intentModel": "",
+      "intentMs": 18,
+      "intentModel": "off",
       "intent": null,
       "finishHolds": 0,
       "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "",
       "slop": [],
-      "reasonSteps": 6
+      "reasonSteps": 10
     },
     {
-      "id": "b06",
+      "id": "b12",
       "group": "neighbour",
-      "prompt": "Support ticket triage board for our customer success team",
+      "prompt": "Deal registration portal for channel partners",
       "objects": [
         "Accounts",
-        "Tickets"
+        "Deals"
       ],
       "completed": true,
-      "at": "2026-12-20T05:22:42.666Z",
-      "template": "Starting from the Renewal tracker template",
-      "title": "Ticket triage",
-      "wallMs": 26446,
+      "at": "2026-12-20T06:14:12.402Z",
+      "template": "Starting from the Partner portal template",
+      "title": "Deal registration",
+      "wallMs": 32827,
       "onePage": false,
       "builds": 2,
-      "calls": 8,
-      "tokens": 212481,
-      "costUsd": 0.031652085,
+      "calls": 15,
+      "tokens": 452432,
+      "costUsd": 0.060140700000000005,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -339,106 +407,37 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "26.4 s"
+          "detail": "32.8 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 3237 chars"
+          "detail": "renders at 364px, 4407 chars"
         }
       },
       "pass": true,
       "error": null,
-      "note": "8 calls, 2 builds",
+      "note": "15 calls, 2 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
+        "src/components/Approvals.tsx",
+        "src/components/FollowUps.tsx",
         "src/components/MapTable.tsx",
-        "src/components/TicketBoard.tsx",
-        "src/components/TicketDialog.tsx",
-        "src/data/bindings.ts",
-        "src/lib/map.ts",
-        "src/map-config.ts",
-        "src/untl.json"
-      ],
-      "intentMs": 0,
-      "intentModel": "",
-      "intent": null,
-      "finishHolds": 0,
-      "failedBuilds": 0,
-      "reviewLeft": false,
-      "skills": "",
-      "slop": [
-        "src/components/TicketBoard.tsx: raw table/button"
-      ],
-      "reasonSteps": 7
-    },
-    {
-      "id": "b12",
-      "group": "neighbour",
-      "prompt": "Deal registration portal for channel partners",
-      "objects": [
-        "Accounts",
-        "Deals"
-      ],
-      "completed": true,
-      "at": "2026-12-20T05:23:14.128Z",
-      "template": "Starting from the Partner portal template",
-      "title": "Deal registration portal",
-      "wallMs": 32919,
-      "onePage": false,
-      "builds": 3,
-      "calls": 21,
-      "tokens": 620563,
-      "costUsd": 0.031720905,
-      "checks": {
-        "mapBound": {
-          "ok": false,
-          "detail": "sample row values appear hard-coded: Acme Robotics, Acme Robotics expansion"
-        },
-        "noDeadButtons": {
-          "ok": true,
-          "detail": "no dead buttons"
-        },
-        "actionsAndTables": {
-          "ok": true,
-          "detail": "1 table(s), 1 action(s)"
-        },
-        "emptyAndError": {
-          "ok": true,
-          "detail": "empty and error states present"
-        },
-        "fastBuild": {
-          "ok": true,
-          "detail": "32.9 s"
-        },
-        "phoneRenders": {
-          "ok": true,
-          "detail": "renders at 364px, 3878 chars"
-        }
-      },
-      "pass": false,
-      "error": null,
-      "note": "mapBound",
-      "source": [
-        "src/App.tsx",
-        "src/actions.ts",
-        "src/components/MapTable.tsx",
-        "src/components/RegisteredDeals.tsx",
         "src/components/RegistrationForm.tsx",
         "src/data/bindings.ts",
         "src/lib/map.ts",
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 0,
-      "intentModel": "",
+      "intentMs": 5,
+      "intentModel": "off",
       "intent": null,
       "finishHolds": 0,
-      "failedBuilds": 1,
+      "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "",
       "slop": [],
-      "reasonSteps": 8
+      "reasonSteps": 11
     },
     {
       "id": "n01",
@@ -448,15 +447,15 @@
         "Accounts"
       ],
       "completed": true,
-      "at": "2026-12-20T05:23:50.139Z",
+      "at": "2026-12-20T06:14:48.779Z",
       "template": "Starting from the Partner portal template",
       "title": "Summit check-in",
-      "wallMs": 68162,
+      "wallMs": 22025,
       "onePage": false,
-      "builds": 4,
-      "calls": 19,
-      "tokens": 606343,
-      "costUsd": 0.08158184999999998,
+      "builds": 1,
+      "calls": 6,
+      "tokens": 176771,
+      "costUsd": 0.03699204,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -468,31 +467,32 @@
         },
         "actionsAndTables": {
           "ok": true,
-          "detail": "1 table(s), 1 action(s)"
+          "detail": "2 table(s), 1 action(s)"
         },
         "emptyAndError": {
           "ok": true,
           "detail": "empty and error states present"
         },
         "fastBuild": {
-          "ok": false,
-          "detail": "68.2 s"
+          "ok": true,
+          "detail": "22.0 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 2054 chars"
+          "detail": "renders at 364px, 1949 chars"
         }
       },
-      "pass": false,
+      "pass": true,
       "error": null,
-      "note": "fastBuild",
+      "note": "6 calls, 1 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/AddGuest.tsx",
-        "src/components/DoorDesk.tsx",
-        "src/components/DoorIssues.tsx",
+        "src/components/CheckInDesk.tsx",
+        "src/components/CheckedIn.tsx",
+        "src/components/FollowUps.tsx",
         "src/components/MapTable.tsx",
+        "src/components/RegistrationForm.tsx",
         "src/components/SummitStats.tsx",
         "src/data/bindings.ts",
         "src/lib/guests.ts",
@@ -500,15 +500,15 @@
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 0,
-      "intentModel": "",
+      "intentMs": 5,
+      "intentModel": "off",
       "intent": null,
       "finishHolds": 0,
-      "failedBuilds": 1,
+      "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "",
       "slop": [],
-      "reasonSteps": 14
+      "reasonSteps": 5
     },
     {
       "id": "n02",
@@ -516,15 +516,15 @@
       "prompt": "Lunch poll for the team this Friday",
       "objects": [],
       "completed": true,
-      "at": "2026-12-20T05:25:01.366Z",
+      "at": "2026-12-20T06:15:14.344Z",
       "template": "",
       "title": "Friday lunch poll",
-      "wallMs": 19630,
+      "wallMs": 28520,
       "onePage": false,
-      "builds": 2,
+      "builds": 1,
       "calls": 12,
-      "tokens": 222669,
-      "costUsd": 0.01827156,
+      "tokens": 316849,
+      "costUsd": 0.042271184999999996,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -536,7 +536,7 @@
         },
         "actionsAndTables": {
           "ok": false,
-          "detail": "no table with columns declared; no action with a label declared"
+          "detail": "no action with a label declared"
         },
         "emptyAndError": {
           "ok": true,
@@ -544,11 +544,11 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "19.6 s"
+          "detail": "28.5 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 421 chars"
+          "detail": "renders at 364px, 628 chars"
         }
       },
       "pass": false,
@@ -557,21 +557,21 @@
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/Results.tsx",
         "src/components/VoteForm.tsx",
+        "src/components/VoteResults.tsx",
         "src/data/bindings.ts",
-        "src/lib/poll.ts",
+        "src/lib/lunch.ts",
         "src/untl.json"
       ],
-      "intentMs": 0,
-      "intentModel": "",
+      "intentMs": 5,
+      "intentModel": "off",
       "intent": null,
       "finishHolds": 0,
-      "failedBuilds": 1,
+      "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "",
       "slop": [],
-      "reasonSteps": 8
+      "reasonSteps": 11
     },
     {
       "id": "n03",
@@ -579,15 +579,15 @@
       "prompt": "Book a meeting room for the office, one booking per room per hour",
       "objects": [],
       "completed": true,
-      "at": "2026-12-20T05:25:23.735Z",
+      "at": "2026-12-20T06:15:46.353Z",
       "template": "",
-      "title": "Room Booking",
-      "wallMs": 51785,
+      "title": "Room booking",
+      "wallMs": 26209,
       "onePage": false,
-      "builds": 1,
-      "calls": 15,
-      "tokens": 480704,
-      "costUsd": 0.09260023499999998,
+      "builds": 2,
+      "calls": 12,
+      "tokens": 260301,
+      "costUsd": 0.032962889999999995,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -599,7 +599,7 @@
         },
         "actionsAndTables": {
           "ok": false,
-          "detail": "no table with columns declared; no action with a label declared"
+          "detail": "no action with a label declared"
         },
         "emptyAndError": {
           "ok": true,
@@ -607,11 +607,11 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "51.8 s"
+          "detail": "26.2 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 657 chars"
+          "detail": "renders at 364px, 909 chars"
         }
       },
       "pass": false,
@@ -620,23 +620,21 @@
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/BookDialog.tsx",
-        "src/components/DayBar.tsx",
-        "src/components/DayList.tsx",
-        "src/components/RoomSchedule.tsx",
+        "src/components/BookingForm.tsx",
+        "src/components/DaySchedule.tsx",
         "src/data/bindings.ts",
         "src/lib/booking.ts",
         "src/untl.json"
       ],
-      "intentMs": 0,
-      "intentModel": "",
+      "intentMs": 4,
+      "intentModel": "off",
       "intent": null,
       "finishHolds": 0,
       "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "",
       "slop": [],
-      "reasonSteps": 12
+      "reasonSteps": 7
     },
     {
       "id": "n04",
@@ -644,15 +642,15 @@
       "prompt": "Daily standup notes, one entry per person per day, with blockers called out",
       "objects": [],
       "completed": true,
-      "at": "2026-12-20T05:26:18.316Z",
+      "at": "2026-12-20T06:16:16.031Z",
       "template": "",
-      "title": "Daily Standup",
-      "wallMs": 23716,
+      "title": "Daily standup",
+      "wallMs": 10580,
       "onePage": false,
-      "builds": 2,
-      "calls": 12,
-      "tokens": 232640,
-      "costUsd": 0.029595585000000004,
+      "builds": 1,
+      "calls": 4,
+      "tokens": 78427,
+      "costUsd": 0.016772114999999997,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -664,7 +662,7 @@
         },
         "actionsAndTables": {
           "ok": false,
-          "detail": "no table with columns declared; no action with a label declared"
+          "detail": "no action with a label declared"
         },
         "emptyAndError": {
           "ok": true,
@@ -672,11 +670,11 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "23.7 s"
+          "detail": "10.6 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 376 chars"
+          "detail": "renders at 364px, 441 chars"
         }
       },
       "pass": false,
@@ -685,23 +683,22 @@
       "source": [
         "src/App.tsx",
         "src/actions.ts",
+        "src/components/StandupBoard.tsx",
         "src/components/StandupForm.tsx",
-        "src/components/StandupList.tsx",
         "src/data/bindings.ts",
+        "src/lib/day.ts",
         "src/lib/standup.ts",
         "src/untl.json"
       ],
-      "intentMs": 0,
-      "intentModel": "",
+      "intentMs": 6,
+      "intentModel": "off",
       "intent": null,
       "finishHolds": 0,
-      "failedBuilds": 1,
+      "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "",
-      "slop": [
-        "src/components/StandupList.tsx: raw table/button"
-      ],
-      "reasonSteps": 9
+      "slop": [],
+      "reasonSteps": 2
     }
   ]
 }

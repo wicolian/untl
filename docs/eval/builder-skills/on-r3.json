@@ -13,10 +13,10 @@
     "base": "http://127.0.0.1:4461",
     "promptsFile": "docs/eval/builder-prompts-skills.json",
     "viewport": "390x844",
-    "session": "untl-bs2-on-r3"
+    "session": "untl-perf-on-r3"
   },
-  "startedAt": "2026-12-20T05:32:03.314Z",
-  "updatedAt": "2026-12-20T05:36:23.417Z",
+  "startedAt": "2026-12-20T06:22:29.713Z",
+  "updatedAt": "2026-12-20T06:26:41.072Z",
   "prompts": [
     {
       "id": "b01",
@@ -103,15 +103,15 @@
         "Usage"
       ],
       "completed": true,
-      "at": "2026-12-20T05:32:03.315Z",
+      "at": "2026-12-20T06:22:29.713Z",
       "template": "Starting from the Usage dashboard template",
-      "title": "Acme usage dashboard",
-      "wallMs": 12959,
+      "title": "Account usage dashboard",
+      "wallMs": 10278,
       "onePage": false,
       "builds": 1,
-      "calls": 5,
-      "tokens": 130208,
-      "costUsd": 0.01756458,
+      "calls": 3,
+      "tokens": 71077,
+      "costUsd": 0.015652245,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -131,16 +131,16 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "13.0 s"
+          "detail": "10.3 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 4982 chars"
+          "detail": "renders at 364px, 5394 chars"
         }
       },
       "pass": true,
       "error": null,
-      "note": "5 calls, 1 builds",
+      "note": "3 calls, 1 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
@@ -152,26 +152,26 @@
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 1124,
+      "intentMs": 1049,
       "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
       "intent": {
         "audience": "internal",
         "data": [
+          "Usage",
           "Accounts",
-          "Deals",
-          "Usage"
+          "Deals"
         ],
         "end": "when the deal closes",
-        "job": "Show Acme admins a usage dashboard for their accounts and deals.",
+        "job": "View a usage dashboard across accounts and deals for Acme admins",
         "questions": [],
         "who": "Acme admins"
       },
       "finishHolds": 0,
       "failedBuilds": 0,
       "reviewLeft": false,
-      "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
+      "skills": "Loaded 2 skills: anti-slop, data-apps",
       "slop": [],
-      "reasonSteps": 4
+      "reasonSteps": 2
     },
     {
       "id": "b02",
@@ -182,15 +182,15 @@
         "Deals"
       ],
       "completed": true,
-      "at": "2026-12-20T05:32:19.844Z",
+      "at": "2026-12-20T06:22:44.301Z",
       "template": "Starting from the Discount approvals template",
       "title": "Discount approvals",
-      "wallMs": 9382,
+      "wallMs": 12117,
       "onePage": false,
-      "builds": 1,
-      "calls": 4,
-      "tokens": 97359,
-      "costUsd": 0.005797334999999999,
+      "builds": 2,
+      "calls": 6,
+      "tokens": 137206,
+      "costUsd": 0.008531625,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -210,16 +210,16 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "9.4 s"
+          "detail": "12.1 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 3812 chars"
+          "detail": "renders at 364px, 3669 chars"
         }
       },
       "pass": true,
       "error": null,
-      "note": "4 calls, 1 builds",
+      "note": "6 calls, 2 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
@@ -232,27 +232,27 @@
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 1197,
+      "intentMs": 1424,
       "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
       "intent": {
         "audience": "internal",
         "data": [
-          "Deals",
-          "Accounts"
+          "Accounts",
+          "Deals"
         ],
         "end": "when the discount request is approved or rejected",
-        "job": "Route Deals discount requests over 20% to approvers and record approval decisions.",
+        "job": "Route discount requests over 20% for approval",
         "questions": [
-          "Who should approve discount requests over 20%?"
+          "Who approves requests: sales manager, finance, or both?"
         ],
-        "who": "Sales managers and sales reps"
+        "who": "Sales reps and sales managers"
       },
       "finishHolds": 0,
       "failedBuilds": 0,
       "reviewLeft": false,
-      "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
+      "skills": "Loaded 2 skills: anti-slop, data-apps",
       "slop": [],
-      "reasonSteps": 3
+      "reasonSteps": 5
     },
     {
       "id": "b05",
@@ -264,15 +264,15 @@
         "Usage"
       ],
       "completed": true,
-      "at": "2026-12-20T05:32:32.358Z",
+      "at": "2026-12-20T06:22:59.989Z",
       "template": "Starting from the Renewal tracker template",
       "title": "Renewal tracker",
-      "wallMs": 25039,
+      "wallMs": 16219,
       "onePage": false,
       "builds": 1,
-      "calls": 11,
-      "tokens": 305251,
-      "costUsd": 0.030427949999999995,
+      "calls": 6,
+      "tokens": 155778,
+      "costUsd": 0.022154805,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -292,30 +292,30 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "25.0 s"
+          "detail": "16.2 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 3800 chars"
+          "detail": "renders at 364px, 1878 chars"
         }
       },
       "pass": true,
       "error": null,
-      "note": "11 calls, 1 builds",
+      "note": "6 calls, 1 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/AccountDetail.tsx",
-        "src/components/AccountsTable.tsx",
         "src/components/FollowUps.tsx",
         "src/components/MapTable.tsx",
         "src/components/NotesPanel.tsx",
+        "src/components/Overview.tsx",
+        "src/components/Renewals.tsx",
         "src/data/bindings.ts",
         "src/lib/map.ts",
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 1309,
+      "intentMs": 1311,
       "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
       "intent": {
         "audience": "internal",
@@ -324,17 +324,17 @@
           "Deals",
           "Usage"
         ],
-        "end": "when each renewal is renewed or lost",
-        "job": "Track renewal status and timing for every account in my book",
+        "end": "when each renewal closes",
+        "job": "Track upcoming account renewals, deal status, and usage signals across my book",
         "questions": [],
-        "who": "Account manager tracking their book of accounts"
+        "who": "Account manager managing a book of accounts"
       },
       "finishHolds": 0,
       "failedBuilds": 0,
       "reviewLeft": false,
-      "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
+      "skills": "Loaded 2 skills: anti-slop, data-apps",
       "slop": [],
-      "reasonSteps": 7
+      "reasonSteps": 5
     },
     {
       "id": "b06",
@@ -345,15 +345,94 @@
         "Tickets"
       ],
       "completed": true,
-      "at": "2026-12-20T05:33:00.296Z",
+      "at": "2026-12-20T06:23:19.851Z",
       "template": "Starting from the Renewal tracker template",
-      "title": "Support triage board",
-      "wallMs": 31068,
+      "title": "Ticket triage",
+      "wallMs": 33778,
       "onePage": false,
       "builds": 2,
       "calls": 12,
-      "tokens": 347915,
-      "costUsd": 0.032528009999999996,
+      "tokens": 349141,
+      "costUsd": 0.05143419,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "33.8 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 3954 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "12 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/MapTable.tsx",
+        "src/components/TicketDetail.tsx",
+        "src/components/TicketList.tsx",
+        "src/data/bindings.ts",
+        "src/lib/map.ts",
+        "src/lib/triage.ts",
+        "src/map-config.ts",
+        "src/untl.json"
+      ],
+      "intentMs": 862,
+      "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
+      "intent": {
+        "audience": "internal",
+        "data": [
+          "Accounts",
+          "Tickets"
+        ],
+        "end": "",
+        "job": "Triage support tickets by account so the team can prioritize and assign work",
+        "questions": [],
+        "who": "Customer success team"
+      },
+      "finishHolds": 0,
+      "failedBuilds": 0,
+      "reviewLeft": false,
+      "skills": "Loaded 2 skills: anti-slop, data-apps",
+      "slop": [],
+      "reasonSteps": 8
+    },
+    {
+      "id": "b12",
+      "group": "neighbour",
+      "prompt": "Deal registration portal for channel partners",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ],
+      "completed": true,
+      "at": "2026-12-20T06:23:57.221Z",
+      "template": "Starting from the Partner portal template",
+      "title": "Deal registration portal",
+      "wallMs": 42814,
+      "onePage": false,
+      "builds": 1,
+      "calls": 14,
+      "tokens": 509125,
+      "costUsd": 0.06640267500000002,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -373,112 +452,32 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "31.1 s"
+          "detail": "42.8 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 3691 chars"
+          "detail": "renders at 364px, 383 chars"
         }
       },
       "pass": true,
       "error": null,
-      "note": "12 calls, 2 builds",
+      "note": "14 calls, 1 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
+        "src/components/Dashboard.tsx",
         "src/components/MapTable.tsx",
-        "src/components/NotesPanel.tsx",
-        "src/components/TicketBoard.tsx",
-        "src/components/TicketSheet.tsx",
-        "src/data/bindings.ts",
-        "src/lib/map.ts",
-        "src/map-config.ts",
-        "src/untl.json"
-      ],
-      "intentMs": 1152,
-      "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
-      "intent": {
-        "audience": "internal",
-        "data": [
-          "Tickets",
-          "Accounts"
-        ],
-        "end": "",
-        "job": "Triage support tickets on a board",
-        "questions": [
-          "Should ticket triage changes write back to the related Account?"
-        ],
-        "who": "Customer success team members"
-      },
-      "finishHolds": 0,
-      "failedBuilds": 0,
-      "reviewLeft": false,
-      "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
-      "slop": [],
-      "reasonSteps": 8
-    },
-    {
-      "id": "b12",
-      "group": "neighbour",
-      "prompt": "Deal registration portal for channel partners",
-      "objects": [
-        "Accounts",
-        "Deals"
-      ],
-      "completed": true,
-      "at": "2026-12-20T05:33:34.448Z",
-      "template": "Starting from the Partner portal template",
-      "title": "Deal registration",
-      "wallMs": 39576,
-      "onePage": false,
-      "builds": 4,
-      "calls": 14,
-      "tokens": 480397,
-      "costUsd": 0.05663449499999999,
-      "checks": {
-        "mapBound": {
-          "ok": false,
-          "detail": "sample row values appear hard-coded: Negotiation, Qualification"
-        },
-        "noDeadButtons": {
-          "ok": true,
-          "detail": "no dead buttons"
-        },
-        "actionsAndTables": {
-          "ok": true,
-          "detail": "1 table(s), 1 action(s)"
-        },
-        "emptyAndError": {
-          "ok": true,
-          "detail": "empty and error states present"
-        },
-        "fastBuild": {
-          "ok": true,
-          "detail": "39.6 s"
-        },
-        "phoneRenders": {
-          "ok": true,
-          "detail": "renders at 364px, 4264 chars"
-        }
-      },
-      "pass": false,
-      "error": null,
-      "note": "mapBound",
-      "source": [
-        "src/App.tsx",
-        "src/actions.ts",
-        "src/components/ApprovalRequests.tsx",
-        "src/components/MapTable.tsx",
-        "src/components/Overview.tsx",
         "src/components/RegistrationForm.tsx",
-        "src/components/RegistrationsList.tsx",
+        "src/components/RegistrationItem.tsx",
+        "src/components/Registrations.tsx",
+        "src/components/Registry.tsx",
         "src/data/bindings.ts",
         "src/lib/map.ts",
-        "src/lib/registrations.ts",
+        "src/lib/types.ts",
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 1215,
+      "intentMs": 1169,
       "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
       "intent": {
         "audience": "partner",
@@ -487,18 +486,18 @@
           "Deals"
         ],
         "end": "",
-        "job": "Register new deals and associate them with accounts",
+        "job": "Register new deals and track their review status",
         "questions": [
-          "Should registrations require approval, or only be recorded?"
+          "Should partners see only their own registered deals?"
         ],
-        "who": "Channel partner"
+        "who": "Channel partner sales reps"
       },
       "finishHolds": 0,
-      "failedBuilds": 1,
+      "failedBuilds": 0,
       "reviewLeft": false,
-      "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
+      "skills": "Loaded 2 skills: anti-slop, data-apps",
       "slop": [],
-      "reasonSteps": 8
+      "reasonSteps": 13
     },
     {
       "id": "n01",
@@ -508,15 +507,15 @@
         "Accounts"
       ],
       "completed": true,
-      "at": "2026-12-20T05:34:16.947Z",
+      "at": "2026-12-20T06:24:43.731Z",
       "template": "Starting from the Partner portal template",
       "title": "Summit check-in",
-      "wallMs": 34458,
+      "wallMs": 25950,
       "onePage": false,
       "builds": 2,
-      "calls": 9,
-      "tokens": 283613,
-      "costUsd": 0.054434355000000004,
+      "calls": 10,
+      "tokens": 281743,
+      "costUsd": 0.033895049999999996,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -536,31 +535,31 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "34.5 s"
+          "detail": "25.9 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 2423 chars"
+          "detail": "renders at 364px, 2194 chars"
         }
       },
       "pass": true,
       "error": null,
-      "note": "9 calls, 2 builds",
+      "note": "10 calls, 2 builds",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/AccountList.tsx",
-        "src/components/DoorNotes.tsx",
-        "src/components/GuestPanel.tsx",
+        "src/components/CheckInList.tsx",
+        "src/components/Desk.tsx",
+        "src/components/FollowUps.tsx",
         "src/components/MapTable.tsx",
-        "src/components/SummitStats.tsx",
+        "src/components/Stats.tsx",
         "src/data/bindings.ts",
-        "src/lib/guests.ts",
+        "src/lib/checkins.ts",
         "src/lib/map.ts",
         "src/map-config.ts",
         "src/untl.json"
       ],
-      "intentMs": 1715,
+      "intentMs": 1064,
       "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
       "intent": {
         "audience": "internal",
@@ -568,16 +567,14 @@
           "Accounts"
         ],
         "end": "",
-        "job": "Look up an account's guest at the door and check them in for the customer summit.",
-        "questions": [
-          "Should check-in status be saved back to Accounts?"
-        ],
-        "who": "Customer summit door staff"
+        "job": "Look up an account's guest at the door and mark them as checked in",
+        "questions": [],
+        "who": "Front-door check-in staff at the customer summit"
       },
       "finishHolds": 0,
       "failedBuilds": 0,
       "reviewLeft": false,
-      "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
+      "skills": "Loaded 2 skills: anti-slop, data-apps",
       "slop": [],
       "reasonSteps": 6
     },
@@ -587,15 +584,15 @@
       "prompt": "Lunch poll for the team this Friday",
       "objects": [],
       "completed": true,
-      "at": "2026-12-20T05:34:54.404Z",
+      "at": "2026-12-20T06:25:13.328Z",
       "template": "",
       "title": "Friday lunch poll",
-      "wallMs": 16748,
+      "wallMs": 34538,
       "onePage": false,
-      "builds": 2,
-      "calls": 7,
-      "tokens": 143559,
-      "costUsd": 0.017165415,
+      "builds": 1,
+      "calls": 12,
+      "tokens": 366449,
+      "costUsd": 0.054103214999999996,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -607,52 +604,51 @@
         },
         "actionsAndTables": {
           "ok": false,
-          "detail": "no action with a label declared"
+          "detail": "no table with columns declared; no action with a label declared"
         },
         "emptyAndError": {
-          "ok": true,
-          "detail": "empty and error states present"
+          "ok": false,
+          "detail": "no error state"
         },
         "fastBuild": {
           "ok": true,
-          "detail": "16.7 s"
+          "detail": "34.5 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 578 chars"
+          "detail": "renders at 364px, 470 chars"
         }
       },
       "pass": false,
       "error": null,
-      "note": "actionsAndTables",
+      "note": "actionsAndTables, emptyAndError",
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/Results.tsx",
-        "src/components/VoteForm.tsx",
+        "src/components/ResultsPanel.tsx",
+        "src/components/VoteCard.tsx",
         "src/data/bindings.ts",
         "src/lib/poll.ts",
         "src/untl.json"
       ],
-      "intentMs": 1577,
+      "intentMs": 1543,
       "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
       "intent": {
         "audience": "internal",
         "data": [
-          "poll options",
-          "votes"
+          "poll votes"
         ],
         "end": "this Friday",
-        "job": "Run a poll so the team can pick this Friday's lunch option.",
+        "job": "Collect the team's lunch preferences for this Friday and show the leading choice.",
         "questions": [],
-        "who": "Team member organizing lunch"
+        "who": "Team lunch organizer"
       },
       "finishHolds": 0,
-      "failedBuilds": 1,
+      "failedBuilds": 0,
       "reviewLeft": false,
       "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
       "slop": [],
-      "reasonSteps": 6
+      "reasonSteps": 11
     },
     {
       "id": "n03",
@@ -660,15 +656,15 @@
       "prompt": "Book a meeting room for the office, one booking per room per hour",
       "objects": [],
       "completed": true,
-      "at": "2026-12-20T05:35:14.105Z",
+      "at": "2026-12-20T06:25:51.513Z",
       "template": "",
-      "title": "Room Booking",
-      "wallMs": 40403,
+      "title": "Room booking",
+      "wallMs": 22631,
       "onePage": false,
-      "builds": 2,
-      "calls": 24,
-      "tokens": 658778,
-      "costUsd": 0.04580545500000001,
+      "builds": 3,
+      "calls": 10,
+      "tokens": 224440,
+      "costUsd": 0.025387365,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -688,11 +684,11 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "40.4 s"
+          "detail": "22.6 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 613 chars"
+          "detail": "renders at 364px, 749 chars"
         }
       },
       "pass": false,
@@ -701,14 +697,13 @@
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/BookingDialog.tsx",
-        "src/components/BookingList.tsx",
-        "src/components/ScheduleGrid.tsx",
+        "src/components/BookingForm.tsx",
+        "src/components/DayBoard.tsx",
         "src/data/bindings.ts",
-        "src/lib/rooms.ts",
+        "src/lib/schedule.ts",
         "src/untl.json"
       ],
-      "intentMs": 1378,
+      "intentMs": 1352,
       "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
       "intent": {
         "audience": "internal",
@@ -717,16 +712,16 @@
           "Bookings"
         ],
         "end": "",
-        "job": "Book a meeting room by hour, allowing only one booking per room per hour.",
+        "job": "Book a meeting room, enforcing one booking per room per hour.",
         "questions": [],
-        "who": "Office staff booking meeting rooms"
+        "who": "Office staff"
       },
       "finishHolds": 0,
-      "failedBuilds": 0,
+      "failedBuilds": 2,
       "reviewLeft": false,
       "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
       "slop": [],
-      "reasonSteps": 12
+      "reasonSteps": 5
     },
     {
       "id": "n04",
@@ -734,15 +729,15 @@
       "prompt": "Daily standup notes, one entry per person per day, with blockers called out",
       "objects": [],
       "completed": true,
-      "at": "2026-12-20T05:35:57.400Z",
+      "at": "2026-12-20T06:26:17.994Z",
       "template": "",
       "title": "Daily standup",
-      "wallMs": 22889,
+      "wallMs": 18552,
       "onePage": false,
       "builds": 2,
       "calls": 9,
-      "tokens": 212110,
-      "costUsd": 0.032355825,
+      "tokens": 190783,
+      "costUsd": 0.01800525,
       "checks": {
         "mapBound": {
           "ok": true,
@@ -762,11 +757,11 @@
         },
         "fastBuild": {
           "ok": true,
-          "detail": "22.9 s"
+          "detail": "18.6 s"
         },
         "phoneRenders": {
           "ok": true,
-          "detail": "renders at 364px, 694 chars"
+          "detail": "renders at 364px, 520 chars"
         }
       },
       "pass": false,
@@ -775,34 +770,30 @@
       "source": [
         "src/App.tsx",
         "src/actions.ts",
-        "src/components/BlockersPanel.tsx",
-        "src/components/DayNotes.tsx",
-        "src/components/NoteForm.tsx",
+        "src/components/EntryList.tsx",
+        "src/components/StandupForm.tsx",
         "src/data/bindings.ts",
         "src/lib/standup.ts",
         "src/untl.json"
       ],
-      "intentMs": 1111,
-      "intentModel": "deepseek-v4p1-flash-1214-ultrafast",
+      "intentMs": 1371,
+      "intentModel": "glm-5p3-flash",
       "intent": {
         "audience": "internal",
         "data": [
-          "standup entries",
-          "blockers"
+          "Standup entries"
         ],
         "end": "",
-        "job": "Capture one standup note per person per day and surface their blockers clearly",
-        "questions": [
-          "Should blockers be tracked until resolved, or just flagged in each day's note?"
-        ],
-        "who": "Team lead or scrum master running daily standups"
+        "job": "Record one standup entry per person per day and highlight blockers",
+        "questions": [],
+        "who": "Team members running daily standups"
       },
       "finishHolds": 0,
-      "failedBuilds": 0,
+      "failedBuilds": 1,
       "reviewLeft": false,
       "skills": "Loaded 5 skills: design, ux, anti-slop, data-apps, security",
       "slop": [],
-      "reasonSteps": 6
+      "reasonSteps": 7
     }
   ]
 }
