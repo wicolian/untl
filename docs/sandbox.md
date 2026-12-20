@@ -70,7 +70,7 @@ The local runner needs `npm ci` once in `sandbox/template` (Node 22.12 or newer)
 
 ## Template
 
-`sandbox/template` is Vite 8, React 19, TypeScript 7 (native `tsc`), Tailwind CSS 4 and shadcn/ui (new-york) with lucide-react, plus the packages shadcn components need (cmdk, vaul, react-day-picker, date-fns, input-otp). Nothing else is installed, so an import of any other package fails the type check with `TS2307`.
+`sandbox/template` is Vite 8, React 19, TypeScript 7 (native `tsc`), Tailwind CSS 4 and shadcn/ui (new-york) with lucide-react, plus the packages shadcn components need (cmdk, vaul, react-day-picker, date-fns, input-otp), and three.js (0.187, MIT, with `@types/three`) for 3D scenes. Nothing else is installed, so an import of any other package fails the type check with `TS2307`.
 
 ```
 index.html               locked
@@ -84,7 +84,7 @@ src/app.json             optional: {"title": "..."} becomes the page <title>
 src/lib/utils.ts         cn()
 src/lib/untl.ts          locked: typed access to window.untl
 src/components/ui/*.tsx  locked: the shadcn/ui set (45 components, new-york, neutral)
-src/kit/**               locked: the Untl design kit (layout, states, SVG charts, stat card) and Hairline UI blocks
+src/kit/**               locked: the Untl design kit (layout, states, SVG charts, stat card, Scene3D on three.js) and Hairline UI blocks
 src/components/*.tsx     the agent's own components
 ```
 
@@ -113,8 +113,12 @@ The frame that shows an app allows inline code only (no `src=`, no network, no `
 | --- | --- | --- |
 | Template counter | 354,197 | 135,905 |
 | Six-file app (dialog, select, tabs, table, dropdown, checkbox, switch, tooltip, progress, sonner) | 501,570 | 193,628 |
+| 3D campus scene (`Scene3D`: lights, shadows, orbit and walk controls, procedural meshes) | 978,040 | 330,333 |
+| Smallest 3D scene (`Scene3D`, two meshes) | 966,827 | 325,465 |
 
 Untl launches a page up to 300 KB (`generator::MAX_PAGE_BYTES`; 160 KB before this sandbox), and the page, its action and its data share the 345 KB launch budget. A runtime page item holds the page plus its data snapshot, under 350 KB, so no DynamoDB item comes near 400 KB and page code stays in DynamoDB.
+
+Three.js is big: three alone adds about 172 KB to the packed page, and the kit's `Scene3D` with controls brings a minimal 3D app to about 325 KB. That is over the current 300 KB page limit, so a 3D app fails the builder's size check until `MAX_PAGE_BYTES` is raised (340 KB would fit a 330 KB scene under the 345 KB launch budget only with very little action and data). React Three Fiber and drei pack a small scene to about 470 KB, over the 345 KB budget, so they are not installed.
 
 ## Speed (live Lambda, 3008 MB, arm64)
 
