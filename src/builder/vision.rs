@@ -339,12 +339,31 @@ pub fn parse_issues(text: &str) -> Vec<Finding> {
 
 // ---------- headless render with agent-browser ----------
 
+/// The app's code is model-written, so the page it renders on this server must
+/// not reach anything but itself: no local files, no network (internal hosts,
+/// cloud metadata), no frames. Otherwise a screenshot of such content would go
+/// to the vision model and back to the person as a thumbnail. Only inline and
+/// data/blob content is allowed; `'self'` is left out because on a file:// page
+/// it would allow other local files.
+const LOCKED_CSP: &str = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; \
+style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data:; media-src data: blob:; \
+worker-src blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+fn locked_page(html: &str) -> String {
+    let meta = format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{LOCKED_CSP}\">");
+    let lower = html.to_ascii_lowercase();
+    match lower.find("<head").and_then(|at| lower[at..].find('>').map(|end| at + end + 1)) {
+        Some(at) => format!("{}{meta}{}", &html[..at], &html[at..]),
+        None => format!("{meta}{html}"),
+    }
+}
+
 async fn render_browser(html: &str) -> Result<Vec<Shot>, String> {
     let bin = std::env::var("UNTL_VISION_BROWSER").unwrap_or_else(|_| "agent-browser".into());
     let dir = std::env::temp_dir().join(format!("untl-vision-{}", crate::model::token()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let page = dir.join("preview.html");
-    std::fs::write(&page, html).map_err(|e| e.to_string())?;
+    std::fs::write(&page, locked_page(html)).map_err(|e| e.to_string())?;
     let session = format!("untl-vision-{}", &crate::model::token()[..8]);
     let url = format!("file://{}", page.display());
     let result = render_shots(&bin, &session, &url, &dir).await;
@@ -360,6 +379,12 @@ async fn render_shots(bin: &str, session: &str, url: &str, dir: &std::path::Path
         let (ws, hs) = (w.to_string(), h.to_string());
         ab(bin, session, &["set", "viewport", &ws, &hs], None, WAIT_CALL).await?;
         tokio::time::sleep(SETTLE[at]).await;
+        // A script may navigate the tab away (for example to another local
+        // file); never screenshot anything but the preview itself.
+        let here = eval_json(bin, session, "JSON.stringify(location.href)").await?;
+        if here.as_str() != Some(url) {
+            return Err("the page left its preview".into());
+        }
         let metrics = eval_json(bin, session, METRICS).await?;
         let shot_path = dir.join(format!("{label}.jpg"));
         let shot_arg = shot_path.to_string_lossy().to_string();
@@ -371,6 +396,10 @@ async fn render_shots(bin: &str, session: &str, url: &str, dir: &std::path::Path
             WAIT_CALL,
         )
         .await?;
+        let here = eval_json(bin, session, "JSON.stringify(location.href)").await?;
+        if here.as_str() != Some(url) {
+            return Err("the page left its preview".into());
+        }
         let jpeg = std::fs::read(&shot_path).map_err(|e| e.to_string())?;
         let script = PIXELS.replace("__B64__", &b64(&jpeg));
         let pixels = eval_json(bin, session, &script).await?;
@@ -581,6 +610,20 @@ const PIXELS: &str = r#"(async () => {
 
 #[cfg(test)]
 mod tests {
+    /// The rendered page is locked to itself: the policy comes before any of
+    /// the app's markup and allows no local files, network or frames.
+    #[test]
+    fn the_rendered_preview_cannot_reach_local_files_or_the_network() {
+        let page = super::locked_page("<!doctype html><html><HEAD lang=en><script>fetch('http://169.254.169.254/')</script></head><body><iframe src=\"file:///etc/passwd\"></iframe></body></html>");
+        let csp_at = page.find("Content-Security-Policy").expect("policy injected");
+        assert!(csp_at < page.find("<script>").unwrap(), "the policy must come before the app's code");
+        for rule in ["default-src 'none'", "connect-src 'none'", "frame-src 'none'", "img-src data: blob:"] {
+            assert!(page.contains(rule), "missing {rule}");
+        }
+        assert!(!super::LOCKED_CSP.contains("'self'") && !super::LOCKED_CSP.contains("file:") && !super::LOCKED_CSP.contains("http"));
+        assert!(super::locked_page("<div>no head</div>").starts_with("<meta http-equiv=\"Content-Security-Policy\""));
+    }
+
     use super::*;
 
     fn shot(label: &'static str, width: u32, metrics: Value, pixels: Value) -> Shot {
