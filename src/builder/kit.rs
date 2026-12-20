@@ -22,15 +22,19 @@ const STOP: &[&str] = &[
 
 /// Words people use for a need, pointed at the words the catalog uses.
 const ALSO: &[(&str, &str)] = &[
-    ("hero", "featurehero"), ("landing", "featurehero"), ("portal", "portalhome"), ("hackathon", "portalhome"),
-    ("inventory", "dashboardpanel"), ("crm", "dashboardpanel"), ("signup", "formflow"),
+    ("hero", "heroband featurehero"), ("landing", "heroband featurehero"), ("portal", "portalhome"), ("hackathon", "portalhome"),
+    ("featured", "featurecards"), ("media", "featurecards"),
+    ("standings", "leaderboard"), ("schedule", "timeline"), ("avatar", "avatarstack"), ("sample", "sampledata"),
+    ("wizard", "multistepform"), ("multistep", "multistepform"), ("kanban", "kanbanboard"),
+    ("pricing", "pricingtiers"), ("question", "faq"),
+    ("inventory", "dashboardpanel"), ("crm", "dashboardpanel kanbanboard"), ("signup", "formflow"),
     ("graph", "chart"), ("plot", "chart"), ("kpi", "stat number"), ("metric", "stat number"), ("dashboard", "stat chart dashboardpanel"),
     ("date", "calendar day"), ("picker", "calendar pick"), ("modal", "dialog"), ("popup", "dialog popover"),
     ("nav", "sidebar navigation"), ("menu", "sidebar dropdown"), ("loading", "skeleton spinner"),
     ("toast", "toaster"), ("notification", "toaster alert"), ("vote", "votes share"), ("poll", "votes share radio formflow"),
     ("list", "item list"), ("row", "item table"), ("grid", "table"), ("search", "command input"), ("filter", "popover toggle"),
     ("status", "statusdot badge"), ("empty", "empty nothing"), ("error", "errorstate alert"), ("counter", "numberroll"),
-    ("ticker", "numberroll"), ("animation", "motion"), ("animate", "motion"), ("detail", "listdetail sheet"),
+    ("ticker", "numberroll"), ("animation", "motion"), ("animate", "motion"), ("detail", "detailpage listdetail sheet"),
     ("review", "listdetail section"), ("inbox", "listdetail section"), ("form", "field formflow"), ("booking", "calendar togglegroup"),
     ("seats", "dotmeter progress"), ("goal", "pace dotmeter"), ("chips", "togglegroup"), ("mobile", "drawer"),
 ];

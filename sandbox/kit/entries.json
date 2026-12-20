@@ -1,4 +1,190 @@
 {
+  "HeroBand": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "HeroBand"
+    ],
+    "use": "Colour hero for public pages with live counters and one action.",
+    "props": "title, description, eyebrow?, counters?: {label,value:number}[], actions?, children?",
+    "example": [
+      "<HeroBand title=\"Open studio\" eyebrow=\"Community\" description=\"Bring a work in progress.\"",
+      "  counters={[{label:\"Seats left\",value:remaining}]} actions={<Button onClick={join}>Book a seat</Button>} />"
+    ],
+    "tags": [
+      "layout",
+      "motion"
+    ],
+    "source": "untl"
+  },
+  "FeatureCards": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "FeatureCards"
+    ],
+    "use": "Featured items with built-in artwork, labels and avatars.",
+    "props": "items: {title,description,tag?,names?:string[],media?:ReactNode}[], onOpen?(item,index)",
+    "example": [
+      "<FeatureCards items={projects.map(p => ({title:p.name, description:p.summary, names:p.members, tag:p.track}))}",
+      "  onOpen={(_, i) => setProject(projects[i])} />"
+    ],
+    "tags": [
+      "layout",
+      "navigation"
+    ],
+    "source": "untl"
+  },
+  "Leaderboard": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "Leaderboard"
+    ],
+    "use": "Rank teams by score with ties and count-up.",
+    "props": "entries: {name,score:number,names?:string[]}[], unit",
+    "example": [
+      "<Leaderboard entries={teams.map(t => ({name:t.label,score:t.total,names:t.members}))} unit=\"points\" />"
+    ],
+    "tags": [
+      "data",
+      "motion"
+    ],
+    "source": "untl"
+  },
+  "Timeline": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "Timeline"
+    ],
+    "use": "Event schedule, deadlines or milestones in order.",
+    "props": "items: {time,title,description?}[]",
+    "example": [
+      "<Timeline items={[{time:opens,title:\"Doors open\"},{time:start,title:\"Build together\",description:room}]} />"
+    ],
+    "tags": [
+      "layout",
+      "data"
+    ],
+    "source": "untl"
+  },
+  "AvatarStack": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "AvatarStack"
+    ],
+    "use": "Overlapping member initials with an accessible name list.",
+    "props": "names: string[]",
+    "example": [
+      "<AvatarStack names={team.members.map(member => member.name)} />"
+    ],
+    "tags": [
+      "layout"
+    ],
+    "source": "untl"
+  },
+  "KanbanBoard": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "KanbanBoard"
+    ],
+    "use": "Columns with counts and a stack of cards per stage. Pass card contents, including any real stage control.",
+    "props": "columns: {title,cards:ReactNode[]}[]",
+    "example": [
+      "<KanbanBoard columns={stages.map(title => ({title,",
+      "  cards:deals.filter(d => d.stage === title).map(d => <Deal key={d.id} deal={d} />)",
+      "}))} />"
+    ],
+    "tags": [
+      "layout",
+      "data"
+    ],
+    "source": "untl"
+  },
+  "PricingTiers": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "PricingTiers"
+    ],
+    "use": "Plan comparison with a selection, no payment.",
+    "props": "tiers: {name,price:string,features:string[]}[], selected?, onChoose(name)",
+    "example": [
+      "<PricingTiers tiers={plans} selected={plan} onChoose={setPlan} />"
+    ],
+    "tags": [
+      "layout",
+      "form"
+    ],
+    "source": "untl"
+  },
+  "FAQ": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "FAQ"
+    ],
+    "use": "Expandable answers to common questions.",
+    "props": "items: {question,answer:ReactNode}[]",
+    "example": [
+      "<FAQ items={[{question:\"Who can enter?\",answer:eligibility},{question:\"When does it close?\",answer:deadline}]} />"
+    ],
+    "tags": [
+      "layout"
+    ],
+    "source": "untl"
+  },
+  "MultiStepForm": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "MultiStepForm"
+    ],
+    "use": "Multi-step wizard with validation, Back, progress and pending state. Use unique field names.",
+    "props": "steps: {title,fields:ReactNode}[], submit, onSave(FormData):Promise<void>",
+    "example": [
+      "<MultiStepForm submit=\"Register\" onSave={register} steps={[",
+      "  {title:\"Team\",fields:<label>Team name<Input required name=\"team\" /></label>},",
+      "  {title:\"Contact\",fields:<label>Team lead<Input required name=\"lead\" /></label>}",
+      "]} />"
+    ],
+    "tags": [
+      "layout",
+      "form"
+    ],
+    "source": "untl"
+  },
+  "DetailPage": {
+    "file": "src/kit/showcase.tsx",
+    "exports": [
+      "DetailPage"
+    ],
+    "use": "Detail view with a cover and Back.",
+    "props": "title, description, eyebrow?, cover?:ReactNode, onBack(), children",
+    "example": [
+      "<DetailPage title={project.name} description={project.summary} onBack={() => setProject(null)}>",
+      "  <AvatarStack names={project.members} />",
+      "</DetailPage>"
+    ],
+    "tags": [
+      "layout",
+      "navigation"
+    ],
+    "source": "untl"
+  },
+  "SampleData": {
+    "file": "src/kit/sample.tsx",
+    "exports": [
+      "SampleData"
+    ],
+    "use": "A labelled read-only preview with one Clear sample action. Show ONLY when live data is ready and empty.",
+    "props": "empty:boolean, children: local examples, fallback?:ReactNode shown instead when cleared or live",
+    "example": [
+      "<SampleData empty={ready && !error && rows.length === 0} fallback={realList}>",
+      "  <Leaderboard entries={[{name:\"Aster\", score:8},{name:\"Luna\", score:6}]} unit=\"votes\" />",
+      "</SampleData>"
+    ],
+    "tags": [
+      "layout",
+      "data",
+      "feedback"
+    ],
+    "source": "untl"
+  },
   "FeatureHero": {
     "file": "src/kit/screens.tsx",
     "exports": [
@@ -22,8 +208,8 @@
     "exports": [
       "PortalHome"
     ],
-    "use": "Complete hackathon portal home with hero and responsive registration cards for event tracks.",
-    "props": "title, description, eyebrow?, tracks: {name, description, count}[], onRegister(trackName), children? below cards",
+    "use": "Complete event home. Includes hero, live totals, track cards that open registration, schedule and clearable sample standings. Do not repeat these below.",
+    "props": "title, description, eyebrow?, tracks: {name, description, count, names?:string[]}[], onRegister(trackName), schedule?: {time,title}[], children? below cards",
     "example": [
       "<PortalHome title=\"Field Day\" eyebrow=\"Hackathon\" description=\"Choose a track to enter your team.\"",
       "  tracks={tracks.map(t => ({...t, count: teams.filter(team => team.track === t.name).length}))}",

@@ -10,7 +10,7 @@ Run these on every screen:
 
 Forms: ask only what the action needs, in the order a person thinks (who, what, when). Validate on submit and blur, not on every keystroke. Keep what was typed after an error. Clear on success only if another entry is likely, then toast.
 
-Empty states teach: say what appears here, why it is empty, and give the one button or form that fills it.
+Do not duplicate an action. When Add is already visible, the empty state points to it.
 
 Copy: plain words an operator uses. Buttons are verbs that name the result (Book room, Post review, Mark paid), never Submit, OK or Go. Labels are short nouns (Account, Stage, Owner). Errors say what happened and what to do next, one sentence, no codes. No exclamation marks, no marketing, no text about the app itself.
 

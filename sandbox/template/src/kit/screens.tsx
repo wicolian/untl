@@ -1,6 +1,7 @@
 // Ready-to-compose blocks. Data and persistence stay with the app.
-import { useState, type FormEvent, type ReactNode } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { Children, isValidElement, useState, type FormEvent, type ReactNode } from "react";
+import { HeroBand, FeatureCards, Leaderboard, Timeline } from "@/kit/showcase";
+import { SampleData } from "@/kit/sample";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { AppHeader, PageBody } from "@/kit/layout";
@@ -26,35 +27,49 @@ export function FeatureHero({ title, description, eyebrow, actions, children }: 
   );
 }
 
-type Track = { name: string; description: string; count: number };
+type Track = { name: string; description: string; count: number; names?: string[] };
 
-export function PortalHome({ tracks, onRegister, children, ...intro }: Intro & {
+export function PortalHome({ tracks, onRegister, children, schedule, ...intro }: Intro & {
   eyebrow?: string;
   tracks: Track[];
   onRegister: (track: string) => void;
+  schedule?: { time: string; title: string; description?: string }[];
   children?: ReactNode;
 }) {
+  // A portal can bring its own preview with the live tabs as its fallback.
+  // In that case leave the full width for it and offer Clear sample only once.
+  const customPreview = Children.toArray(children).some(child => isValidElement(child) && child.type === SampleData);
+  const total = tracks.reduce((sum, track) => sum + track.count, 0);
   return (
     <PageBody>
-      <FeatureHero {...intro} />
+      <HeroBand {...intro} counters={[{ label: "Tracks", value: tracks.length }, { label: "Teams", value: total }]} />
       <section className="flex flex-col gap-4">
-        <h2 className="text-xl font-semibold tracking-tight">Choose a track</h2>
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {tracks.map(({ name, description, count }, index) => (
-            <article key={name} className="kit-feature flex min-w-0 flex-col items-start gap-3 p-6 wrap-anywhere">
-              <p className="kit-label flex w-full flex-wrap justify-between gap-2">
-                <span>Track {String(index + 1).padStart(2, "0")}</span>
-                <span>{count} {count === 1 ? "team" : "teams"}</span>
-              </p>
-              <h3 className="mt-3 text-2xl font-semibold tracking-tight">{name}</h3>
-              <p className="mb-4 flex-1 text-muted-foreground">{description}</p>
-              <Button variant="outline" onClick={() => onRegister(name)} aria-label={`Register for ${name}`}>
-                Register team <ArrowUpRight aria-hidden />
-              </Button>
-            </article>
-          ))}
-        </div>
+        <h2 className="text-xl font-semibold tracking-tight">Choose a track to register</h2>
+        <FeatureCards
+          items={tracks.map(({ name, description, count, names }) => ({
+            title: name, description, names, tag: count === 1 ? "1 team" : `${count} teams`,
+          }))}
+          onOpen={item => onRegister(item.title)}
+        />
       </section>
+      <div className="kit-grid items-start">
+        <section className="space-y-5 py-4">
+          <h2 className="text-xl font-semibold tracking-tight">How it works</h2>
+          <Timeline items={schedule ?? [
+            { time: "01", title: "Register your team" },
+            { time: "02", title: "Submit a project" },
+            { time: "03", title: "Judges review the entries" },
+          ]} />
+        </section>
+        {!customPreview && <SampleData empty={total === 0}>
+          <h3 className="font-semibold">Team standings</h3>
+          <Leaderboard unit="points" entries={[
+            { name: "River Club", score: 9, names: ["Ari Shaw", "Jun Lee", "Ira Rao"] },
+            { name: "Night Shift", score: 8, names: ["Mel Ray", "Kai Reed"] },
+            { name: "Open Book", score: 7, names: ["Liv Das", "Jo Bell"] },
+          ]} />
+        </SampleData>}
+      </div>
       {children}
     </PageBody>
   );
@@ -68,7 +83,7 @@ export function DashboardPanel({ title, description, actions, metrics, children 
   return (
     <>
       <AppHeader title={title} description={description} actions={actions} />
-      <PageBody>
+      <PageBody className="kit-dashboard">
         <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-5">
           {metrics.map(({ label, value }) => (
             <div key={label} className="min-w-0 wrap-anywhere">
@@ -77,7 +92,7 @@ export function DashboardPanel({ title, description, actions, metrics, children 
             </div>
           ))}
         </dl>
-        <div className="overflow-x-auto rounded-xl border bg-card p-4 sm:p-6">{children}</div>
+        <div className="kit-workspace overflow-x-auto rounded-xl border bg-card p-4 sm:p-6">{children}</div>
       </PageBody>
     </>
   );
@@ -113,7 +128,7 @@ export function FormFlow({ title, description, submit, onSave, children, result 
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <Button type="submit" disabled={saving}>{saving && <Spinner />}{saving ? "Saving..." : submit}</Button>
         </form>
-        <section aria-live="polite" className="p-4 sm:p-8">{result}</section>
+        <section aria-live="polite" className="kit-result p-4 sm:p-8">{result}</section>
       </PageBody>
     </>
   );
