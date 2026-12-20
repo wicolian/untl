@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: Smaller Recall search index
+
+**Before:** Recall stored each message or call passage ID twice for every distinct word. Long IDs could fill a hosted workspace and block every save.
+
+**After:** Each word points to a short number. On first open, Untl rebuilds the old index from saved lists and reclaims the unused space. Search results and source links stay the same.
+
+**Who sees it:** People with saved message or call lists, especially those near the hosted workspace limit.
+
+**Why:** The hosted service stores the entire compressed database, including its search index.
+
 ## 2026-12-20: Larger hosted workspaces
 
 Studio and background builds now save workspaces up to 128 MB before compression. Snapshots that exceed nine 340 KB compressed chunks or 32 MB before compression use private S3 storage. Smaller snapshots keep the existing DynamoDB format. A save over 128 MB still returns 413 and leaves the last saved version intact. Demo access still expires after 24 hours. Self-hosted workspaces are unchanged.

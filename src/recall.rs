@@ -38,20 +38,46 @@ const K1: f64 = 1.2;
 const B: f64 = 0.75;
 
 pub fn init(conn: &Connection) -> Outcome<()> {
-    ensure(conn)
+    let legacy: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('recall_terms') WHERE name='doc')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !legacy {
+        return ensure(conn);
+    }
+
+    // Rebuild each previously indexed workspace from its saved lists. A failed
+    // rebuild must leave both the old index and its signatures intact.
+    let tx = conn.unchecked_transaction()?;
+    let workspaces = {
+        let mut stmt = tx.prepare("SELECT workspace FROM recall_meta")?;
+        stmt.query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    tx.execute_batch("DROP TABLE recall_terms; DROP TABLE recall_docs;")?;
+    ensure(&tx)?;
+    for workspace in workspaces {
+        reindex(&tx, workspace)?;
+    }
+    tx.commit()?;
+
+    // Hosted saves gzip the entire file, including pages freed by the upgrade.
+    conn.execute_batch("VACUUM")?;
+    Ok(())
 }
 
 fn ensure(conn: &Connection) -> Outcome<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS recall_docs(
-            workspace INTEGER NOT NULL, id TEXT NOT NULL, dataset TEXT NOT NULL,
+            doc_key INTEGER PRIMARY KEY, workspace INTEGER NOT NULL, id TEXT NOT NULL, dataset TEXT NOT NULL,
             dataset_name TEXT NOT NULL, kind TEXT NOT NULL, record_key TEXT NOT NULL,
             title TEXT NOT NULL, link TEXT NOT NULL, date TEXT NOT NULL, date_label TEXT NOT NULL,
             label TEXT NOT NULL, part TEXT NOT NULL, text TEXT NOT NULL, tokens INTEGER NOT NULL,
-            PRIMARY KEY(workspace, id));
+            UNIQUE(workspace, id));
         CREATE TABLE IF NOT EXISTS recall_terms(
-            workspace INTEGER NOT NULL, doc TEXT NOT NULL, term TEXT NOT NULL, tf INTEGER NOT NULL,
-            PRIMARY KEY(workspace, doc, term));
+            workspace INTEGER NOT NULL, doc_key INTEGER NOT NULL, term TEXT NOT NULL, tf INTEGER NOT NULL,
+            PRIMARY KEY(workspace, doc_key, term)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS recall_terms_by_term ON recall_terms(workspace, term);
         CREATE TABLE IF NOT EXISTS recall_meta(
             workspace INTEGER PRIMARY KEY, signature TEXT NOT NULL,
@@ -397,7 +423,7 @@ pub fn reindex(conn: &Connection, workspace: i64) -> Outcome<(usize, bool)> {
              title,link,date,date_label,label,part,text,tokens) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
         )?;
         let mut ins_term = conn.prepare(
-            "INSERT OR REPLACE INTO recall_terms(workspace,doc,term,tf) VALUES(?1,?2,?3,?4)",
+            "INSERT OR REPLACE INTO recall_terms(workspace,doc_key,term,tf) VALUES(?1,?2,?3,?4)",
         )?;
         let mut per_record: HashMap<&str, usize> = HashMap::new();
         for p in &passages {
@@ -417,7 +443,7 @@ pub fn reindex(conn: &Connection, workspace: i64) -> Outcome<(usize, bool)> {
             let counter = per_record.entry(p.record_key.as_str()).or_insert(0);
             let doc_id = format!("{}:{}:{}:{}", p.dataset, p.record_key, p.part, *counter);
             *counter += 1;
-            ins_doc.execute(params![
+            let doc_key = ins_doc.insert(params![
                 workspace,
                 doc_id,
                 p.dataset,
@@ -436,7 +462,7 @@ pub fn reindex(conn: &Connection, workspace: i64) -> Outcome<(usize, bool)> {
             let mut ordered: Vec<(String, i64)> = tf.into_iter().collect();
             ordered.sort();
             for (term, count) in &ordered {
-                ins_term.execute(params![workspace, doc_id, term, count])?;
+                ins_term.execute(params![workspace, doc_key, term, count])?;
             }
             term_rows += ordered.len();
             docs += 1;
@@ -485,9 +511,11 @@ pub fn search(conn: &Connection, workspace: i64, query: &str, limit: usize) -> O
     }
     let avgdl = total_tokens as f64 / n as f64;
     let placeholders = vec!["?"; terms.len()].join(",");
+    // Without statistics SQLite can scan every term in the workspace for
+    // an IN list instead of seeking each query term.
     let sql = format!(
-        "SELECT t.term, t.doc, t.tf, d.tokens FROM recall_terms t
-         JOIN recall_docs d ON d.workspace=t.workspace AND d.id=t.doc
+        "SELECT t.term, d.id, t.tf, d.tokens FROM recall_terms t INDEXED BY recall_terms_by_term
+         JOIN recall_docs d ON d.workspace=t.workspace AND d.doc_key=t.doc_key
          WHERE t.workspace=? AND t.term IN ({placeholders})"
     );
     let mut values: Vec<SqlValue> = Vec::with_capacity(terms.len() + 1);
@@ -691,6 +719,29 @@ mod tests {
             "fields": ["id","title","date","participants","organizer","summary","action_items","keywords","transcript_excerpt","url"],
             "key": "id", "origin": "fireflies", "rows": rows,
         })
+    }
+
+    #[test]
+    fn long_message_ids_fit_in_a_small_workspace() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::context::init(&conn).unwrap();
+        init(&conn).unwrap();
+        let text = (0..80).map(|i| format!("topic{i}")).collect::<Vec<_>>().join(" ");
+        let rows: Vec<_> = (0..100)
+            .map(|i| json!({"id": format!("{}-{i}", "a".repeat(70)), "text": text}))
+            .collect();
+        crate::context::add(&conn, 1, json!({
+            "name": "Messages", "provider": "slack", "key": "id",
+            "fields": ["id", "text"], "rows": rows
+        }), 0).unwrap();
+
+        // Count the whole database including saved messages, indexes and free pages.
+        let bytes: i64 = conn.query_row(
+            "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert!(bytes < 1_000_000, "100 messages took {bytes} bytes");
+        assert_eq!(search(&conn, 1, "topic79", 100).unwrap().len(), 100);
     }
 
     #[tokio::test]
