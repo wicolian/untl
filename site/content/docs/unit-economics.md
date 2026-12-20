@@ -14,11 +14,11 @@ Untl never sells credits or seats. A workspace is metered on **active apps** (pu
 | Enterprise | From $30,000 a year | negotiated | negotiated | negotiated | SSO, audit export, self-host licence, support terms. Talk to us |
 
 - **Design partner** is the first 10 teams. The $500 price is locked for 12 months; the exchange is a case study in copy only (no logo or quote rights beyond what the team approves).
-- **Team** overage: **$25 per extra active app** and **$2 per extra external user** a month. Retool charges $8 per external user up to 250 users, so $2 is a quarter of that. $25 per active app is half of the Design partner's per-app value ($500 / 20). Both sit far above the marginal cost (about $0.05 per active app and $0.005 per external user, below), so overage carries above 99% margin and never punishes a team for a busy month.
+- **Team** overage: **$25 per extra active app** and **$2 per extra external user** a month. Both sit far above the marginal cost (about $0.05 per active app and $0.005 per external user, below), so overage carries above 99% margin and never punishes a team for a busy month.
 - **Pilot** has no external user number in the plan; 10 is assumed **(A)**, enough to share a first POC with a prospect's team without turning the trial into a paid plan.
 - **Enterprise** is contact only: no Stripe checkout. The "Talk to us" link opens a GitHub issue.
 
-Why per active app and external user: a POC that closes ends on its date and stops counting the next month, so the bill follows the deal, not the headcount. Seats would tax the guests who fill in the apps, and builds or credits would reproduce the cost surprises buyers already complain about in Lovable (G2, December 2026: 52 mentions of expensive or unpredictable pricing, 46 of credits running out quickly).
+Why per active app and external user: a POC that closes ends on its date and stops counting the next month, so the bill follows the deal, not the headcount.
 
 ## Price impact before publish
 
@@ -84,18 +84,6 @@ Stripe fees: 2.9% + $0.30 per card payment plus 0.7% for Stripe Billing subscrip
 Team billed yearly at $12,000 is the same $1,000 a month equivalent, so its margin is the same. Enterprise from $30,000 a year ($2,500 a month equivalent) is usually self-hosted, where the customer's AWS account carries the hosting line: expected 5,000 AI builds ($63.00), Stripe $90.30, cost $153.30, **93.9% margin**; at its $500 AI ceiling, cost $447.44, **82.1% margin**. Pilot costs at most $1.00 of AI at its ceiling plus about $0.80 of AWS for 14 days and up to 10 external users, so about **$1.85 per trial**: treat it as an acquisition cost.
 
 Overage is priced at $25 per extra active app and $2 per extra external user a month against about $0.05 and $0.005 of cost, so every overage dollar is above 99% margin.
-
-## Comparables
-
-Read from search-result pages in December 2026; confirm prices before quoting them to investors.
-
-| Tool | Published price | Source |
-|---|---|---|
-| Navattic | $6,000 a year for 5 seats (Base) | Prospeo |
-| Walnut | $9,000 to $20,000 a year (reported range) | HowdyGo, Costbench |
-| Retool | $8 per external user, up to 250 users | Retool |
-
-Untl replaces engineer-weeks per POC, so Team at $12,000 a year is the low end.
 
 ## Spend controls
 

@@ -2,6 +2,7 @@
 // is the same runSandbox the Lambda calls. Set UNTL_SANDBOX_FUNCTION to run the same cases
 // against a deployed Lambda through client.mjs instead.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -276,6 +277,35 @@ export default function App() {
   assert.equal(three.version, "0.187.0");
   assert.match(three.file, /^three@0\.187\.0-[0-9a-f]{64}\.js$/);
   assert.ok(r.html.includes(`<script src="/vendor/${three.file}" integrity="${three.integrity}" crossorigin="anonymous"></script>`));
+  assert.ok(!r.html.includes("WebGLRenderer"), "three.js must not be inlined into the page");
+});
+
+test("a hosted-shaped build loads three.js from the runtime's pinned vendor file under the cap", LOCAL_ONLY, async () => {
+  const manifest = JSON.parse(readFileSync(join(here, "..", "hosted-vendor.json"), "utf8")).three;
+  const runtimeFile = readFileSync(join(here, "..", "..", "runtime", "vendor", manifest.file));
+  assert.equal(createHash("sha256").update(runtimeFile).digest("hex"), manifest.sha256);
+  assert.equal("sha384-" + createHash("sha384").update(runtimeFile).digest("base64"), manifest.integrity);
+  const files = {
+    "src/App.tsx": `import { Scene3D } from "@/kit/scene";
+import { Mesh, BoxGeometry, MeshStandardMaterial, PlaneGeometry } from "three";
+export default function App() {
+  return <div className="h-[70svh]"><Scene3D build={(scene) => {
+    const ground = new Mesh(new PlaneGeometry(40, 40), new MeshStandardMaterial({ color: "#9fb98a" }));
+    ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+    const block = new Mesh(new BoxGeometry(3, 2, 3), new MeshStandardMaterial({ color: "#d8cbb8" }));
+    block.position.y = 1; block.castShadow = true; scene.add(block);
+  }} /></div>;
+}`,
+  };
+  const r = await runSandbox({ files, command: "build", pinnedVendor: true }, { vendor: false });
+  shape(r);
+  assert.equal(r.ok, true, r.log);
+  assert.ok(r.bytes < 300_000, `${r.bytes} bytes is over the 300 KB page cap`);
+  assert.equal(r.vendor, undefined, "the hosted runtime already ships the pinned file");
+  assert.ok(
+    r.html.includes(`<script src="${manifest.url}" integrity="${manifest.integrity}" crossorigin="anonymous"></script>`),
+    "the page loads the pinned vendor file with SRI",
+  );
   assert.ok(!r.html.includes("WebGLRenderer"), "three.js must not be inlined into the page");
 });
 

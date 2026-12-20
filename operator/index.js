@@ -167,6 +167,8 @@ const hostNexusForAccounts = () => process.env.UNTL_NEXUS_ACCOUNTS === "1";
 function usesHostNexus(method, route, body) {
   if (method !== "POST") return false;
   if (route === "/api/plan" || route === "/api/guide") return true;
+  // Plan mode and the intent step call Nexus before a build.
+  if (route === "/api/builder/plan" || route === "/api/builder/intent") return true;
   if (/^\/api\/apps\/[0-9a-f]{64}\/(summary|question)$/.test(route)) return true;
   if (route === "/api/steps/preview") return true;
   if (route === "/api/assist/preview") return true;
@@ -1845,8 +1847,10 @@ async function route(event) {
     )
       voiceOn = !!(await readVoiceKey());
     const githubApp = usesGithub(route) ? await readGithubApp() : "";
-    // Connections are read and saved on the same routes as GitHub.
-    const connectorsKey = usesGithub(route) ? await readConnectorsKey() : "";
+    // Every route gets the connections key: sources, datasets, context, map and
+    // app routes all read or seal connection secrets, and a route list kept by
+    // hand went stale (Settings > Data said connections were not set up).
+    const connectorsKey = await readConnectorsKey();
     const query = githubReturn ? String(event.rawQueryString || "").slice(0, 2000) : "";
     // The workspace plan decides whether end-user pages carry the "Made with
     // Untl" footer. Billing off means every workspace is on Pilot (free).

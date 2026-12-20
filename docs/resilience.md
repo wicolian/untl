@@ -44,7 +44,11 @@ flowchart LR
 
 - **A request Nexus refuses** (400, 401, 403, 404, 413, 422 and any other 4xx
   except 408 and 429). A bad prompt or refused content would be refused by the
-  next provider too. The error shows as before, and the breaker does not count it.
+  next provider too. The breaker does not count it. A 403 is retried with the
+  same short backoff on every attempt the try bound allows (three without a
+  backup, two with one); if it persists, the person sees one plain line
+  ("Nexus Auto refused this request. Nothing was changed. Try again in a
+  moment.") instead of a provider-key message.
 - **A spend or budget limit.** The server's own Nexus allowance
   (`UNTL_PLAN_LIMIT`) and a 402 billing refusal stop the call before or at
   Nexus. The backup never runs to get around a limit someone set on purpose.

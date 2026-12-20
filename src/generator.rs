@@ -903,7 +903,11 @@ When you do include a server action: end the HTML section with </html>, then app
                             if reserved {
                                 crate::engine::refund();
                             }
-                            return Err(Error::bad(status_message(code)));
+                            return Err(Error::bad(if code == 403 {
+                                crate::chain::REFUSED
+                            } else {
+                                status_message(code)
+                            }));
                         }
                         break;
                     }
@@ -1094,7 +1098,11 @@ When you do include a server action: end the HTML section with </html>, then app
             }
             Err(crate::engine::Failure::Status(code)) => {
                 crate::engine::refund();
-                return Err(Error::bad(status_message(code)));
+                return Err(Error::bad(if code == 403 {
+                    crate::chain::REFUSED
+                } else {
+                    status_message(code)
+                }));
             }
         }
     } else {

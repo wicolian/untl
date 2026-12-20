@@ -7,7 +7,7 @@
 // nothing needs the network.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -30,6 +30,11 @@ export const PACKAGE_KEY = /^[0-9a-f]{128}$/;
 export const MAX_PACKAGES = 200;
 // Heavy kit libraries that are served as vendor files when an app imports them.
 export const HEAVY_KIT = Object.freeze(["three"]);
+// The pinned three.js build the hosted guest runtime ships in its own package
+// (runtime/vendor/<file>), so a hosted page loads it from its own origin's
+// /vendor/ path instead of inlining it. Built from the template's three@0.187.0
+// by sandbox/scripts/pin-hosted-vendor.mjs; hash and SRI stay pinned here.
+export const HOSTED_VENDOR = Object.freeze(JSON.parse(readFileSync(new URL("./hosted-vendor.json", import.meta.url), "utf8")));
 
 const rootPackage = (spec) => (spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]);
 
@@ -184,8 +189,10 @@ export function checkRequest(request) {
   }
   const command = typeof request.command === "string" ? request.command : "";
   if (!COMMANDS.includes(command)) fail("", `command must be one of: ${COMMANDS.join(", ")}.`);
-  const extra = Object.keys(request).filter((k) => k !== "files" && k !== "command" && k !== "packages");
-  if (extra.length) fail("", `Unknown field: ${extra.join(", ")}. Send only files, command and packages.`);
+  const extra = Object.keys(request).filter((k) => k !== "files" && k !== "command" && k !== "packages" && k !== "pinnedVendor");
+  if (extra.length) fail("", `Unknown field: ${extra.join(", ")}. Send only files, command, packages and pinnedVendor.`);
+  const pinnedVendor = request.pinnedVendor === true;
+  if (request.pinnedVendor !== undefined && typeof request.pinnedVendor !== "boolean") fail("", "pinnedVendor must be true or false.");
   const packages = request.packages ?? [];
   if (!Array.isArray(packages)) fail("", "packages must be a list of approved packages.");
   else {
@@ -227,7 +234,7 @@ export function checkRequest(request) {
     }
   }
   if (total > LIMITS.totalBytes) fail("", `Send at most 2 MB of files in all; this request has ${total} bytes.`);
-  return { command, files, packages: Array.isArray(packages) ? packages : [], problems };
+  return { command, files, packages: Array.isArray(packages) ? packages : [], pinnedVendor, problems };
 }
 
 /** Keeps the last `max` bytes of UTF-8 text without splitting a character. */
@@ -357,9 +364,12 @@ function titleOf(files) {
 /**
  * Runs one sandbox request. Never throws: every outcome is a response object.
  * @param {unknown} request `{ files, command }`, see docs/sandbox.md
- * @param {{ templateDir?: string, workRoot?: string, timeoutMs?: number, vendor?: boolean }} [options]
+ * @param {{ templateDir?: string, workRoot?: string, timeoutMs?: number, vendor?: boolean, kit?: string }} [options]
  *   `vendor: false` keeps heavy kit libraries and packages inline in the page: the caller
  *   cannot serve `/vendor/` files where the page is published (the hosted guest runtime).
+ *   With `vendor: false`, a build whose kit list (`options.kit` or UNTL_SANDBOX_KIT, or
+ *   `request.pinnedVendor` from the server that read it) contains `three` loads the
+ *   pinned three.js build from the hosted runtime's `/vendor/` path instead of inlining it.
  *   Default: on, unless UNTL_SANDBOX_VENDOR=0.
  */
 export async function runSandbox(request, options = {}) {
@@ -367,7 +377,7 @@ export async function runSandbox(request, options = {}) {
   const templateDir = resolve(options.templateDir || process.env.UNTL_SANDBOX_TEMPLATE || join(here, "template"));
   const workRoot = options.workRoot || process.env.UNTL_SANDBOX_WORK || tmpdir();
   const deadline = Date.now() + (options.timeoutMs ?? 60_000);
-  const { command, files, packages, problems } = checkRequest(request);
+  const { command, files, packages, pinnedVendor, problems } = checkRequest(request);
   const reply = (fields) => ({
     ok: false,
     command,
@@ -464,6 +474,22 @@ export async function runSandbox(request, options = {}) {
     const vendorFiles = [];
     const vendorScripts = [];
     const splitVendor = options.vendor ?? process.env.UNTL_SANDBOX_VENDOR !== "0";
+    const kit = (options.kit ?? process.env.UNTL_SANDBOX_KIT ?? "").split(",").map((item) => item.trim());
+    // Hosted pages cannot store vendor files, but the hosted guest runtime ships the pinned
+    // three.js build at a fixed content-addressed path under /vendor/. Use it only when the
+    // server's kit list says three is available and the app imports only pinned specifiers;
+    // anything else stays inline, as before.
+    const pinnedThree = !splitVendor && (pinnedVendor || kit.includes("three")) ? HOSTED_VENDOR.three : null;
+    let usedPinned = false;
+    if (command === "build" && !splitVendor && pinnedThree && templatePkg.dependencies?.three) {
+      const used = await usedExternals(work, new Set(["three"]));
+      const specs = [...(used.get("three") || [])].sort();
+      if (specs.length && specs.every((spec) => pinnedThree.specs.includes(spec))) {
+        env.UNTL_SANDBOX_EXTERNALS = JSON.stringify(["three"]);
+        vendorScripts.push({ url: pinnedThree.url, integrity: pinnedThree.integrity });
+        usedPinned = true;
+      }
+    }
     if (command === "build" && externals.size && splitVendor) {
       const used = await usedExternals(work, externals);
       const names = [...used.keys()].sort();
@@ -516,7 +542,7 @@ export async function runSandbox(request, options = {}) {
     if (built.code !== 0) return reply({ diagnostics: parseVite(viteOut), log: tail(log) });
 
     let raw;
-    if (vendorFiles.length) {
+    if (vendorScripts.length) {
       // The app build wrote separate assets; keep only the app entry and styles in the page.
       const manifest = JSON.parse(await readFile(join(work, "dist", ".vite", "manifest.json"), "utf8"));
       const entry = manifest["index.html"] || Object.values(manifest).find((e) => e.isEntry);
@@ -531,6 +557,7 @@ export async function runSandbox(request, options = {}) {
     const bytes = Buffer.byteLength(html, "utf8");
     log += `\nPacked ${Buffer.byteLength(raw, "utf8")} bytes into ${bytes} bytes.\n`;
     if (vendorFiles.length) log += `Vendor files: ${vendorFiles.map((v) => `${v.name}@${v.version} (${Buffer.byteLength(v.code, "utf8")} bytes)`).join(", ")}.\n`;
+    if (usedPinned) log += `Vendor files: three@${pinnedThree.version} (pinned at ${pinnedThree.url}).\n`;
     return reply({ ok: true, exitCode: 0, log: tail(log), html, bytes, ...(vendorFiles.length ? { vendor: vendorFiles } : {}) });
   } catch (error) {
     log += `\n${error?.stack || error}\n`;

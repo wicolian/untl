@@ -62,7 +62,7 @@ COPY --from=server /out/untl /app/untl
 COPY --from=web /src/web/dist /app/web/dist
 COPY --from=template /src/sandbox/template /app/sandbox/template
 COPY --from=runtime /src/runtime /app/runtime
-COPY sandbox/run.mjs sandbox/pack.mjs sandbox/cli.mjs sandbox/server.mjs /app/sandbox/
+COPY sandbox/run.mjs sandbox/pack.mjs sandbox/cli.mjs sandbox/server.mjs sandbox/hosted-vendor.json /app/sandbox/
 COPY deploy/docker/entrypoint.sh /app/entrypoint.sh
 # Fail the image build, not the first app build, if the template does not build here.
 RUN echo '{"files":{},"command":"build"}' | node /app/sandbox/cli.mjs | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8"));if(!r.ok){console.error(r.log);process.exit(1)}console.log("template builds:",r.bytes,"bytes")'
