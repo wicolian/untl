@@ -66,7 +66,7 @@ Every Nexus Auto call retries once after a short wait on a timeout, a connection
 | Where | Allowance |
 | --- | --- |
 | Local or self-hosted server | `UNTL_PLAN_LIMIT` generation attempts per process. Default 20 (Compose and Helm set 200). A restart resets it. Not a dollar limit. |
-| Hosted demo workspace | 5 Nexus Auto generations. Planning returns its slot and still counts toward the shared daily limit. |
+| Hosted demo workspace | 5 Nexus Auto generations (50 until 20 Jan 2027 UTC). Planning returns its slot and still counts toward the shared daily limit. |
 | Hosted signed-up account | 20 Nexus Auto calls per UTC day. |
 | Whole hosted site | 300 Nexus Auto calls per UTC day. |
 | Hosted concurrency | 5 Nexus builds at once per workspace. |

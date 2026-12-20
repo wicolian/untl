@@ -8,6 +8,9 @@ const { createRequire } = require("node:module");
 const { resolve } = require("node:path");
 
 test("hosted Nexus allowance is durable per demo workspace and per UTC day", async (t) => {
+  // Pin the base demo limit so this check does not depend on the date.
+  process.env.UNTL_DEMO_GENERATIONS = "5";
+  t.after(() => delete process.env.UNTL_DEMO_GENERATIONS);
   const loopback = (name) => {
     const url = new URL(process.env[name] || "");
     assert.ok(["127.0.0.1", "localhost"].includes(url.hostname));

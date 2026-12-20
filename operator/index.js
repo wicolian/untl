@@ -44,7 +44,18 @@ const error = (statusCode, message, code) => ({
 // line or state. Loading the SSM client lazily keeps it out of cold starts
 // that do not need a host key.
 const NEXUS_PARAMETER = "/untl/nexus-key";
+// Demo workspaces get 5 Nexus Auto generations. During the Fireworks
+// buildathon judging window (until 20 Jan 2027 UTC) judges may take many
+// turns, so the limit is 50; the shared daily ceiling still applies.
+// UNTL_DEMO_GENERATIONS (a positive whole number) overrides both.
 const DEMO_GENERATIONS = 5;
+const JUDGING_GENERATIONS = 50;
+const JUDGING_UNTIL = Date.UTC(2027, 0, 20);
+function demoGenerations(now = Date.now()) {
+  const set = Number(process.env.UNTL_DEMO_GENERATIONS);
+  if (Number.isInteger(set) && set > 0) return set;
+  return now < JUDGING_UNTIL ? JUDGING_GENERATIONS : DEMO_GENERATIONS;
+}
 const DAILY_NEXUS_CALLS = 300;
 const ACCOUNT_NEXUS_CALLS = 20;
 let nexusKey;
@@ -196,7 +207,7 @@ async function reserveNexus(scope, demo, expires, reservation) {
   const items = [];
   const labels = [];
   if (demo) {
-    items.push(builds.reserveDemo(scope, reservation, expires || now + 86400, DEMO_GENERATIONS));
+    items.push(builds.reserveDemo(scope, reservation, expires || now + 86400, demoGenerations()));
     labels.push("workspace");
   } else {
     items.push({
@@ -1791,7 +1802,7 @@ async function route(event) {
     if (blocked === "workspace")
       return error(
         429,
-        "This demo has used its 5 Nexus Auto generations. Start from a saved skill or template, or add your own model key.",
+        `This demo has used its ${demoGenerations()} Nexus Auto generations. Start from a saved skill or template, or add your own model key.`,
         "nexus_limit_workspace",
       );
     if (blocked === "account")
