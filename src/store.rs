@@ -616,10 +616,11 @@ pub fn hosted_plan(
             }
         }
         unique.sort();
-        out.insert(
-            tbl,
-            json!({"store": store, "object": object, "mode": asked.min(cap).as_str(), "unique": unique}),
-        );
+        let mut binding = json!({"store": store, "object": object, "mode": asked.min(cap).as_str(), "unique": unique});
+        if crate::identity::account_like(&object) {
+            binding["match"] = crate::identity::hosted_match(conn, owner, &object)?;
+        }
+        out.insert(tbl, binding);
     }
     Ok(Some(json!({"on": enabled(conn, owner)?, "tables": out})))
 }
@@ -657,10 +658,11 @@ pub fn bindings_of(conn: &Connection, app: &str) -> Outcome<Option<Value>> {
             .unwrap_or(Mode::None)
             .min(Mode::parse(&cap).unwrap_or(Mode::None));
         let unique = unique_of(conn, owner, &object)?;
-        out.insert(
-            tbl,
-            json!({"store": store, "object": object, "mode": mode.as_str(), "unique": unique}),
-        );
+        let mut binding = json!({"store": store, "object": object, "mode": mode.as_str(), "unique": unique});
+        if crate::identity::account_like(&object) {
+            binding["match"] = crate::identity::hosted_match(conn, owner, &object)?;
+        }
+        out.insert(tbl, binding);
     }
     Ok(Some(json!({"on": enabled(conn, owner)?, "tables": out})))
 }

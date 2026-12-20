@@ -1232,7 +1232,9 @@ function dynamo(TableName) {
       const scope = await this.scopeFor(app, schema, viewer);
       const rows = await loadTableRows(app, schema, Object.hasOwn(readable, table) ? { [table]: readable[table] } : {},
         table);
-      return tablesLib.presentRows(schema, table, tablesLib.scopedRows(schema, table, rows, scope?.[table]));
+      const filter = scope ? scope[table] : null;
+      const merged = tablesLib.tableRows(schema, table, rows, bindings.tables[table], filter);
+      return tablesLib.presentRows(schema, table, merged);
     },
     async tableFn(app, schema, functions, name, input, owner, now, opts = {}) {
       await this.liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');

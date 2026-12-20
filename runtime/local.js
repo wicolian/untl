@@ -441,7 +441,9 @@ function memoryStore() {
       const readable = tables.readableBindings(schema, bindings);
       const only = Object.hasOwn(readable, table) ? { [table]: readable[table] } : {};
       const scope = this.scopeFor(app, schema, viewer);
-      return tables.presentRows(schema, table, tables.scopedRows(schema, table, loadRows(app, schema, only), scope?.[table]));
+      const filter = scope ? scope[table] : null;
+      const merged = tables.tableRows(schema, table, loadRows(app, schema, only), bindings.tables[table], filter);
+      return tables.presentRows(schema, table, merged);
     },
     async tableFn(app, schema, functions, name, input, owner, now, opts = {}) {
       activeApp(app.id, app.grant, now);

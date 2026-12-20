@@ -139,11 +139,19 @@ or `auto`), when and the reason. The per-object action timeline can merge these 
 | `POST /api/matches/{object}/settings` | owner | `{auto?, precedence?: {field: source or null}}` |
 | `GET /api/matches/{object}/history/{id}` | members | Events of one record. |
 
+## Hosted apps
+
+Hosted apps read through the same canonical records. The Studio sends the accepted
+groups, the object's fields and the per-field source choice inside each table's
+binding (`match`), with the deploy and again on every accept, split, reject, settings
+change or auto-accept scan (`op: bindings`). The runtime folds the groups into one
+row under the anchor id, applies the row rule to the merged row and every part, and
+writes an action's change only to the store row it named. A split pushes bindings
+with the group gone, so each record reads as stored again. A rejected pair is never
+proposed again, and matching never crosses workspaces.
+
 ## Not in step 1
 
-- **Hosted apps.** Hosted runtimes read shared rows from DynamoDB and do not read
-  through canonical records yet. The runtime needs the groups pushed with the bindings
-  (`op: bindings`), as row rules are today.
 - Matching objects other than accounts (contacts, deals), and field mapping beyond the
   name, domain, email and CRM id roles.
 - Matching two records of the same source (duplicates inside one CRM).

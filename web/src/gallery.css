@@ -1,207 +1,202 @@
-/* Gallery: workspace templates, public gallery, save an app as a template. */
-.gallery-page .tpl-filters {
-  margin-top: 16px;
+/* Prompt gallery on Home and in an empty plan chat. Tokens only. */
+.gal {
+  margin-top: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gal-head h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.gal-head p {
+  margin: 4px 0 0;
+  color: var(--quiet);
+  font-size: var(--text-sm);
+}
+.gal-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 2px;
+}
+.gal-tab {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--quiet);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.gal-tab:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.gal-tab[aria-selected="true"] {
+  background: var(--ink);
+  color: var(--on);
 }
 .gal-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 12px;
-  margin-top: 16px;
 }
 .gal-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px;
+  gap: 10px;
+  padding: 14px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 10px;
   background: var(--panel);
-  min-width: 0;
 }
-.gal-card strong {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.gal-card p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--body);
-  line-height: 1.45;
-}
-.gal-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.gal-head-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.gal-kind {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--well);
-  color: var(--body);
-  font-size: 12px;
-  font-weight: 500;
-}
-.gal-kind[data-kind="standin"] {
-  background: transparent;
+.gal-card:hover {
   border-color: var(--line-strong);
-  color: var(--body);
 }
-.gal-note {
+.gal-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.gal-art {
+  width: 76px;
+  height: 44px;
+  flex-shrink: 0;
+}
+.gal-frame {
+  fill: var(--paper);
+  stroke: var(--line);
+}
+.gal-box {
+  fill: var(--panel);
+  stroke: var(--line-strong);
+  stroke-width: 0.75;
+}
+.gal-box-on {
+  fill: var(--tint);
+  stroke: var(--accent-edge);
+  stroke-width: 0.75;
+}
+.gal-bar {
+  fill: var(--line-strong);
+}
+.gal-rule {
+  fill: var(--line);
+}
+.gal-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.gal-dot {
+  fill: var(--line-strong);
+}
+.gal-dot-on {
+  fill: var(--accent);
+}
+.gal-pill {
+  fill: var(--well);
+  stroke: var(--line);
+  stroke-width: 0.75;
+}
+.gal-pill-on {
+  fill: var(--tint);
+  stroke: var(--accent-edge);
+  stroke-width: 0.75;
+}
+.gal-field {
+  fill: var(--paper);
+  stroke: var(--line-strong);
+  stroke-width: 0.75;
+}
+.gal-outcome {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 560;
+  line-height: 1.35;
+}
+.gal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.gal-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  color: var(--quiet);
-}
-/* Facts stack label over value: a 270px card has no room for a label
-   column, and a squeezed value column wraps every line. */
-.gal-facts {
-  margin: 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  display: grid;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--body);
-}
-.gal-facts > div {
-  display: grid;
-  gap: 1px;
-}
-.gal-facts dt {
-  color: var(--quiet);
-}
-.gal-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.gal-facts-flat {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--body);
-}
-.gal-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-top: auto;
-  padding-top: 4px;
-}
-.gal-ask,
-.gal-save {
-  display: grid;
-  gap: 12px;
-  margin-top: 16px;
-  padding: 20px;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 999px;
+  background: var(--well);
+  font-size: var(--text-xs);
+  color: var(--quiet);
+}
+.gal-chip:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--tint);
   background: var(--panel);
-  max-width: 620px;
 }
-.gal-ask h3,
-.gal-save h3 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
+.gal-chip span {
+  white-space: nowrap;
+}
+.gal-chip input {
+  width: 84px;
+  min-width: 40px;
+  border: 0;
+  background: transparent;
   color: var(--ink);
-}
-.gal-ask p,
-.gal-save p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--body);
-  line-height: 1.5;
-}
-.gal-ask label,
-.gal-save label {
-  display: grid;
-  gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-xs);
   font-weight: 500;
-  color: var(--ink);
 }
-.gal-ask input,
-.gal-ask select,
-.gal-ask textarea,
-.gal-save input,
-.gal-save select,
-.gal-save textarea {
-  width: 100%;
-  min-height: 38px;
-  padding: 8px 12px;
+.gal-chip input:focus {
+  outline: 0;
+}
+.gal-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  margin-top: auto;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: var(--panel);
   color: var(--ink);
-  font: inherit;
-  font-size: 14px;
+  font-size: var(--text-sm);
+  font-weight: 550;
 }
-.gal-ask textarea,
-.gal-save textarea {
-  min-height: 76px;
-  resize: vertical;
+.gal-pick:hover:not(:disabled) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on);
 }
-.gal-json {
-  font-family: Mono, ui-monospace, monospace;
-  font-size: 12px;
-  min-height: 96px;
+.gal-pick:disabled {
+  opacity: 0.5;
 }
-.gal-check {
-  display: flex !important;
-  align-items: center;
-  gap: 8px;
-  font-weight: 400 !important;
+.gal.is-compact {
+  margin-top: 0;
 }
-.gal-check input {
-  width: 16px !important;
-  min-height: 16px !important;
-  padding: 0 !important;
+.gal.is-compact .gal-head h2 {
+  font-size: var(--text-md);
 }
-.gal-error {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--danger-tint);
-  color: var(--danger);
-  font-size: 13px;
+.gal.is-compact .gal-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
-.gal-ok {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--positive);
-  color: var(--green);
-  font-size: 13px;
+.gal.is-compact .gal-tabs {
+  gap: 2px;
 }
-.gal-removed {
-  font-size: 12px;
-  color: var(--quiet);
+.gal.is-compact .gal-tab {
+  height: 28px;
+  padding: 0 8px;
+  font-size: var(--text-xs);
 }
-.gal-removed ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
-}
-@media (max-width: 720px) {
+@media (max-width: 640px) {
   .gal-grid {
     grid-template-columns: minmax(0, 1fr);
   }
