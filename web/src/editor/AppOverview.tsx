@@ -238,13 +238,15 @@ export function AppOverview({
               {finished ? "Closed" : "Live"}
             </span>
           </div>
-          {description && (
-            <p className="ov-desc" title={description}>
-              {description}
-            </p>
-          )}
-          <p className="ov-owner">
-            Owner: {owner === undefined ? "…" : ownerName ? `${ownerName} (you)` : "you"}
+          <p className="ov-sub">
+            {description && (
+              <span className="ov-desc" title={description}>
+                {description}
+              </span>
+            )}
+            <span className="ov-owner">
+              Owner: {owner === undefined ? "…" : ownerName ? `${ownerName} (you)` : "you"}
+            </span>
           </p>
         </div>
         <div className="ov-actions">
