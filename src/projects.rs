@@ -132,10 +132,13 @@ pub fn adopt_between(
             }
             continue;
         }
+        // Only the draft moves: a published app, its release and live version
+        // stay with the workspace that owns the app.
+        let _ = (app, release, live);
         dst.execute(
             "INSERT INTO projects(id,owner,title,created,updated,bytes,app,release,live)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![id, to, title, created, updated, bytes, app, release, live],
+             VALUES(?1,?2,?3,?4,?5,?6,NULL,0,0)",
+            params![id, to, title, created, updated, bytes],
         )?;
         let mut versions = src.prepare(
             "SELECT n,id,parent,message,author,at,size,released,file,source
@@ -157,11 +160,11 @@ pub fn adopt_between(
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (n, vid, parent, message, author, at, size, released, file, source) in list {
+        for (n, vid, parent, message, author, at, size, _released, file, source) in list {
             dst.execute(
                 "INSERT INTO project_versions(project,n,id,parent,message,author,at,size,released,file,source)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                params![id, n, vid, parent, message, author, at, size, released, file, source],
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?10)",
+                params![id, n, vid, parent, message, author, at, size, file, source],
             )?;
         }
         let mut messages = src.prepare(

@@ -562,7 +562,8 @@ pub fn anonymous_blocked(method: &str, path: &str) -> Option<Error> {
         route == *prefix
             || (prefix.ends_with('/') && route.starts_with(prefix))
             || route.starts_with(&format!("{prefix}/"))
-    }) {
+    }) || (method != "GET" && !build_write(route))
+    {
         return Some(Error::new(
             axum::http::StatusCode::FORBIDDEN,
             "Create a free account to connect sources.",
@@ -570,6 +571,31 @@ pub fn anonymous_blocked(method: &str, path: &str) -> Option<Error> {
         ));
     }
     None
+}
+
+/// The only writes an anonymous sandbox may make: build and edit drafts, the
+/// AI helpers the builder calls, and signing in or out. Any other write
+/// (shared links, reminders, outside sources, agent jobs, GitHub) needs an
+/// account, so a new route stays closed until it is listed here. Keep in step
+/// with BUILD_WRITES in operator/sandbox.js.
+fn build_write(route: &str) -> bool {
+    let parts: Vec<&str> = route.trim_start_matches('/').split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["api", "try" | "signup" | "login" | "logout"]
+            | ["api", "projects"]
+            | ["api", "projects", _, "versions" | "restore" | "files"]
+            | ["api", "builds"]
+            | ["api", "builds", "ask" | "sample"]
+            | ["api", "builds", _, "cancel"]
+            | ["api", "builder", "intent" | "plan"]
+            | ["api", "templates", "starter" | "import"]
+            | ["api", "plan" | "guide" | "generate" | "datasets" | "skills"]
+            | ["api", "datasets" | "skills", _, "remove"]
+            | ["api", "steps" | "assist", "preview"]
+            | ["api", "map", "layout" | "rename"]
+            | ["api", "workspace", "job"]
+    ) && parts.iter().all(|p| !p.is_empty())
 }
 
 /// The guard check for an anonymous sandbox request: refused routes never
@@ -644,7 +670,9 @@ async fn try_start(State(db): State<Database>, h: HeaderMap) -> Outcome<axum::re
     let body = db
         .transact(move |conn, now| {
             let owners: i64 = conn.query_row("SELECT COUNT(*) FROM owners", [], |r| r.get(0))?;
-            if !crate::api::signup_allowed(owners, &email) {
+            // A preview never takes the first-account place: with sign-up set
+            // to "first", the server owner must still be able to sign up.
+            if !crate::api::signup_allowed(owners.max(1), &email) {
                 return Err(Error::new(
                     axum::http::StatusCode::FORBIDDEN,
                     "Sign-up is closed on this server. Ask the server owner to set UNTL_SIGNUP_DOMAINS or UNTL_SIGNUP=open.",
@@ -1349,7 +1377,18 @@ mod story_tests {
         assert_eq!(code, 403, "{refused}");
         assert_eq!(refused["code"], "ACCOUNT_REQUIRED", "{refused}");
         assert!(refused["error"].as_str().unwrap().contains("publish"), "{refused}");
-        for path in ["/api/connections", "/api/oauth/google/start", "/api/slack/pair", "/api/crm"] {
+        for path in [
+            "/api/connections",
+            "/api/oauth/google/start",
+            "/api/slack/pair",
+            "/api/crm",
+            // Writes outside the builder: outside sources, shared links and
+            // their reminder emails, agent jobs.
+            "/api/sources/openapi",
+            "/api/sources/mcp/preview",
+            "/api/runs",
+            "/api/agent-jobs",
+        ] {
             let (code, refused, _) = call(&f.app, host, &cookie, path, json!({})).await;
             assert_eq!(code, 403, "{path}: {refused}");
             assert_eq!(refused["code"], "ACCOUNT_REQUIRED", "{path}: {refused}");

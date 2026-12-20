@@ -1824,7 +1824,13 @@ async function route(event) {
     );
     lastRoster = response.roster || null;
     if (adoptFrom && response.status < 400) {
-      await adoptWorkspace(dir, adoptFrom);
+      // The account exists now. A draft that cannot move must not block the
+      // sign-up: the account is saved without it.
+      try {
+        await adoptWorkspace(dir, adoptFrom);
+      } catch (e) {
+        console.warn("Untl sandbox draft not moved", JSON.stringify({ error: e?.name || "Error" }));
+      }
       adoptFrom = null;
     }
     const changed = await readFile(path.join(dir, "account.db"));

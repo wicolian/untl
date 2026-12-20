@@ -40,6 +40,17 @@ test("an anonymous preview cannot publish an app or connect an outside source", 
     "/api/warehouses",
     "/api/members/invite",
     "/api/billing",
+    // Writes outside the builder: outside sources, shared links and their
+    // reminder emails, agent jobs and GitHub pushes.
+    "/api/sources/openapi",
+    "/api/sources/mcp/preview",
+    "/api/sources",
+    "/api/import",
+    "/api/runs",
+    "/api/runs/" + "a".repeat(64) + "/reminders/send",
+    "/api/agent-jobs",
+    "/api/projects/" + "a".repeat(64) + "/github/repo",
+    "/api/map/link/preview",
   ]) {
     const refused = sandbox.blocked("POST", route);
     assert.ok(refused, route);
@@ -51,6 +62,10 @@ test("an anonymous preview cannot publish an app or connect an outside source", 
     ["POST", "/api/builds"],
     ["POST", "/api/builder/plan"],
     ["POST", "/api/projects"],
+    ["POST", "/api/projects/" + "a".repeat(64) + "/versions"],
+    ["POST", "/api/builds/" + "a".repeat(64) + "/cancel"],
+    ["POST", "/api/templates/starter"],
+    ["POST", "/api/logout"],
     ["GET", "/api/projects"],
     ["GET", "/api/state"],
     ["GET", "/api/context"],

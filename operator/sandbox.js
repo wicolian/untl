@@ -48,6 +48,27 @@ const CONNECT = [
   /^\/api\/standins(?:\/|$)/,
 ];
 
+// The only writes an anonymous sandbox may make: build and edit drafts, the
+// AI helpers the builder calls, and signing in or out. Any other write
+// (shared links, reminders, outside sources, agent jobs, GitHub) needs an
+// account, so a new route stays closed until it is listed here.
+const BUILD_WRITES = [
+  /^\/api\/(?:try|signup|login|logout)$/,
+  /^\/api\/projects$/,
+  /^\/api\/projects\/[^/]+\/(?:versions|restore|files)$/,
+  /^\/api\/builds(?:\/ask|\/sample)?$/,
+  /^\/api\/builds\/[^/]+\/cancel$/,
+  /^\/api\/builder\/(?:intent|plan)$/,
+  /^\/api\/templates\/(?:starter|import)$/,
+  /^\/api\/(?:plan|guide|generate|datasets)$/,
+  /^\/api\/datasets\/[^/]+\/remove$/,
+  /^\/api\/(?:steps|assist)\/preview$/,
+  /^\/api\/skills$/,
+  /^\/api\/skills\/[^/]+\/remove$/,
+  /^\/api\/map\/(?:layout|rename)$/,
+  /^\/api\/workspace\/job$/,
+];
+
 function blocked(method, route) {
   const path = String(route || "").split("?")[0];
   if ((path === "/api/apps" || path.startsWith("/api/apps/")) && method !== "GET") {
@@ -56,7 +77,10 @@ function blocked(method, route) {
       message: "Create a free account to publish this app.",
     };
   }
-  if (CONNECT.some((rx) => rx.test(path))) {
+  if (
+    CONNECT.some((rx) => rx.test(path)) ||
+    (method !== "GET" && !BUILD_WRITES.some((rx) => rx.test(path)))
+  ) {
     return {
       code: "ACCOUNT_REQUIRED",
       message: "Create a free account to connect sources.",
