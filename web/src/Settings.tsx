@@ -290,7 +290,10 @@ export function SettingsPage({
     );
   else if (current.id === "people")
     body = demo ? (
-      <p className="set-quiet">Demo workspaces have one owner.</p>
+      <Group title="Only you can edit this demo" lede="In a team workspace you can invite people and choose who can build or view apps.">
+        <p className="set-quiet">Want someone to try an app? Publish it and share the link.</p>
+        <a className="u-link" href="#apps">View apps</a>
+      </Group>
     ) : (
       <Group id="set-members" title="Members and roles">
         <Members />
@@ -340,7 +343,12 @@ export function SettingsPage({
     );
   else if (current.id === "brand") body = <BrandSettings />;
   else if (current.id === "billing")
-    body = demo ? <p className="set-quiet">Demo workspaces have no plan.</p> : <Billing />;
+    body = demo ? (
+      <Group title="Your 24-hour demo is free" lede="You can build five apps with Nexus Auto. Planning an app does not use a build.">
+        <p className="set-quiet">In a paid workspace, this page shows your plan and monthly usage.</p>
+        <a className="u-link" href="#settings/workspace">View model usage</a>
+      </Group>
+    ) : <Billing />;
   else
     body = (
       <>

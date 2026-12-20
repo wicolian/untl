@@ -21,6 +21,9 @@
   }
 }
 
+/* The fixed editor covers the workspace header. Keep one reachable toggle. */
+.desk:has(.ed) > .u-top { visibility: hidden; }
+
 /* Top bar: one row. Left: back, name, state. Middle: views. Right: More, primary. */
 .ed-top {
   z-index: 10;

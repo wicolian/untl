@@ -43,7 +43,7 @@ const SHAPES: [Shape; 11] = [
     Shape {
         id: "portal",
         title: "Partner portal",
-        words: &["portal", "partner", "summit", "event", "registration", "register", "conference", "channel", "external"],
+        words: &["partner portal", "partners register", "partner registration", "partner summit", "customer summit"],
     },
     Shape {
         id: "tracker",
@@ -117,29 +117,25 @@ pub fn pick(prompt: &str, metadata: &Value) -> Option<Starter> {
     if sets.is_empty() {
         return None;
     }
-    let lower = prompt.to_lowercase();
+    // Match whole words. "Leaderboard" is not a board, for example.
+    let lower = format!(" {} ", prompt.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
     let mut best: Option<(usize, &Shape)> = None;
     for shape in &SHAPES {
         let score: usize = shape
             .words
             .iter()
-            .map(|word| if lower.contains(word) { if word.contains(' ') { 2 } else { 1 } } else { 0 })
+            .map(|word| if lower.contains(&format!(" {word} ")) || lower.contains(&format!(" {word}s ")) {
+                if word.contains(' ') { 2 } else { 1 }
+            } else {
+                0
+            })
             .sum();
         if score >= 2 && best.is_none_or(|(top, _)| score > top) {
             best = Some((score, shape));
         }
     }
     let (_, shape) = best?;
-    Some(build(shape, &sets))
-}
-
-/// One named starter for these bound map objects, when the id is known.
-pub fn get(id: &str, metadata: &Value) -> Option<Starter> {
-    let sets = parse_sets(metadata);
-    if sets.is_empty() {
-        return None;
-    }
-    let shape = SHAPES.iter().find(|s| s.id == id)?;
     Some(build(shape, &sets))
 }
 

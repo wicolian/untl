@@ -36,6 +36,13 @@ export function documentFor(
   const vendorOrigin = typeof location !== "undefined" && /^https?:$/.test(location.protocol) ? location.origin + "/vendor/" : "";
   const boot = `<!doctype html><meta charset="utf-8">
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'${previewOn ? " 'unsafe-eval'" : ""}${vendorOrigin ? " " + vendorOrigin : ""}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">${themeStyle}
+ <style>
+ /* Older generated tables used pale warning fills even in dark mode. */
+ :root[data-studio-dark] :is(tr,td):is([class~="bg-amber-50"],[class~="bg-yellow-50"],[class~="bg-orange-50"],[class~="bg-amber-100"]) {
+   background-color:color-mix(in oklab,var(--warning) 15%,var(--background));
+   color:var(--foreground);
+ }
+ </style>
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
  const {data,links,state,server,check,records:recordsOn,tables:tablesOn,assist:assistOn,listen:listenOn,grow,user,previewTables:previewCfg,rowsScoped:scopedOn,signInAt}=JSON.parse(${encoded});
@@ -80,7 +87,27 @@ export function documentFor(
   later(()=>{if(recPending.delete(id))reject(untlError('The voice recorder did not answer. Try again.'))},180000);
  });
  const listen=()=>listenCall().then(m=>freeze({text:string(m&&m.text||''),language:string(m&&m.language||'')}));
+ // Compiled kit apps normally follow the device. Studio can change theme
+ // independently, including while the app is still mounting.
+ let studioDark;
+ function applyStudioMode(){
+   const root=document.documentElement;
+   if(typeof studioDark!=='boolean'||!document.querySelector('meta[name="generator"][content="untl-sandbox-v1"]'))return;
+   root.classList.toggle('dark',studioDark);
+   root.toggleAttribute('data-studio-dark',studioDark);
+ }
+ // The compressed kit can finish loading after the frame's load event.
+ window.addEventListener('load',()=>{
+   applyStudioMode();
+   const mount=document.getElementById('root');
+   if(mount&&!mount.childNodes.length&&typeof MutationObserver!=='undefined'){
+     const ready=new MutationObserver(()=>{ready.disconnect();applyStudioMode()});
+     ready.observe(mount,{childList:true});
+   }
+ });
+ window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change',()=>later(applyStudioMode,0));
  port.onmessage=({data:m})=>{
+ if(m&&m.kind==='studio-mode'){studioDark=m.dark;applyStudioMode();return}
  if(m&&m.push==='records'){recUpdate(m);return}
  if(m&&m.kind==='records'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.report!==undefined?m.report:m.record));return}
  if(m&&m.kind==='table'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(Array.isArray(m.rows)?m.rows:[]));return}

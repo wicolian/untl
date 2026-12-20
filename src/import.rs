@@ -154,7 +154,7 @@ fn proposal(
         actions: Vec::new(),
         sign_in: json!({"mode": "open"}),
         row_rule: json!({"mode": "all"}),
-        until: now + DEFAULT_DAYS * DAY_MS,
+        until: crate::demo::expiry_ms().unwrap_or(now + DEFAULT_DAYS * DAY_MS),
     };
     let bindings: Vec<Value> = manifest
         .data
@@ -176,7 +176,10 @@ fn proposal(
 
 /// Validate a manifest sent for review and return it canonical, with warnings.
 async fn review_manifest(db: &Database, h: &HeaderMap, value: Value) -> Outcome<Json<Value>> {
-    let manifest = manifest::parse(&value)?;
+    let mut manifest = manifest::parse(&value)?;
+    if let Some(end) = crate::demo::expiry_ms() {
+        manifest.until = manifest.until.min(end);
+    }
     let headers = h.clone();
     db.transact(move |conn, _| workspace(conn, &headers)).await?;
     let mut warnings = Vec::new();
@@ -219,7 +222,10 @@ fn manifest_html(
 }
 
 async fn create_from_manifest(db: &Database, h: &HeaderMap, value: Value) -> Outcome<Json<Value>> {
-    let manifest = manifest::parse(&value)?;
+    let mut manifest = manifest::parse(&value)?;
+    if let Some(end) = crate::demo::expiry_ms() {
+        manifest.until = manifest.until.min(end);
+    }
     let headers = h.clone();
     let (user, objects, now) = db
         .transact(move |conn, now| {

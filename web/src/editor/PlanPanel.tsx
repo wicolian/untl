@@ -1,7 +1,7 @@
 import { Reference, type Inspiration } from "../Mobbin";
 import { useMemo, useState } from "react";
 import { Select as FieldSelect } from "@/ui/Select";
-import { Input } from "@/components/ui/input";
+import { demoEnd } from "../api";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Plus, X } from "lucide-react";
@@ -329,7 +329,8 @@ export function PlanPanel({
                     maxLength={48}
                     onChange={(e) => setScreen(i, { name: e.target.value })}
                   />
-                  <Input
+                  <Textarea
+                    rows={2}
                     className="plan-description"
                     aria-label={`What screen ${i + 1} shows`}
                     value={screen.shows}
@@ -520,7 +521,8 @@ export function PlanPanel({
             {plan.actions.map((action, i) => (
               <div className="plan-row plan-row-action" key={i}>
                 <div className="plan-row-main">
-                  <input
+                  <textarea
+                    rows={2}
                     className="plan-name"
                     aria-label={`Action ${i + 1} label`}
                     value={action.label}
@@ -651,7 +653,7 @@ export function PlanPanel({
                         value:
                           plan.end.kind === "date" && plan.end.value
                             ? plan.end.value
-                            : new Date(Date.now() + 30 * 86400000)
+                            : new Date(demoEnd() ?? Date.now() + 30 * 86400000)
                                 .toISOString()
                                 .slice(0, 10),
                       },
@@ -681,6 +683,7 @@ export function PlanPanel({
                   type="date"
                   aria-label="End date"
                   min={earliestEnd()}
+                  max={demoEnd() ? earliestEnd() : undefined}
                   value={plan.end.value}
                   onChange={(e) =>
                     onChange({ ...plan, end: { kind: "date", value: e.target.value } })

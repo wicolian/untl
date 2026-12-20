@@ -1172,7 +1172,19 @@ async function shareViewer(app, event, now) {
     }
     // An ended app keeps no prospect credentials, whether it closed now or before.
     if (event.op === 'close' && app.closedAt !== null) await store.guestPurge(app.id);
-    return ownerResult(app, event.withSaves === true);
+    const result = ownerResult(app, event.withSaves === true);
+    // Only the private owner invocation supplies the saved schema. Close
+    // removes page code and bindings, so this works on a retry too. Never
+    // copy shared objects into an app archive or follow a supplied binding.
+    if (app.closedAt !== null && event.archiveTables) {
+      const schema = tablesLib.parseSchema(event.archiveTables);
+      const rows = {};
+      for (const [name, table] of Object.entries(schema.tables)) {
+        if (!table.object) rows[name] = await store.tableList(app, schema, name, clock(), 'owner');
+      }
+      result.tableRows = rows;
+    }
+    return result;
   }
 
   async function access(app, event) {

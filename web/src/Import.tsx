@@ -13,7 +13,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { api, ApiError } from "./api";
+import { api, ApiError, demoEnd } from "./api";
 import "./importApp.css";
 
 type MapField = {
@@ -168,6 +168,7 @@ export default function ImportPage({
   const [signInEmails, setSignInEmails] = useState("");
   const [rowMode, setRowMode] = useState<RowRule["mode"]>("all");
   const [rowField, setRowField] = useState("");
+  const expiry = demoEnd();
   const [until, setUntil] = useState("");
   const [addObject, setAddObject] = useState("");
   const htmlFile = useRef<HTMLInputElement>(null);
@@ -226,7 +227,7 @@ export default function ImportPage({
     const rule = m.rowRule ?? { mode: "all" };
     setRowMode(rule.mode);
     setRowField(rule.mode === "match" ? rule.field : "");
-    setUntil(toLocalInput(m.until?.at || Date.now() + 30 * 86_400_000));
+    setUntil(toLocalInput(Math.min(m.until?.at || Date.now() + 30 * 86_400_000, demoEnd() ?? Infinity)));
     setError("");
   }
 
@@ -612,6 +613,7 @@ export default function ImportPage({
               <span>Ends</span>
               <input
                 type="datetime-local"
+                max={expiry ? toLocalInput(expiry) : undefined}
                 value={until}
                 onChange={(e) => setUntil(e.target.value)}
               />

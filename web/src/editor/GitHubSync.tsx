@@ -217,7 +217,11 @@ export default function GitHubSync({
   if (!status.app) {
     return (
       <div className="ghsync">
-        <span className="ghsync-note">GitHub is not set up on this server.</span>
+        <span className="ghsync-note">
+          {location.hostname === "demo.untl.fyi"
+            ? "GitHub sync is unavailable in this demo. You can still edit and save your app here."
+            : "GitHub is not set up on this server."}
+        </span>
       </div>
     );
   }

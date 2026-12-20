@@ -164,6 +164,13 @@ function DocumentFrame({
   useEffect(() => {
     const frame = el.current!;
     let port: MessagePort | undefined;
+    // Use the existing private channel without replacing srcdoc and losing
+    // a partially filled form.
+    const syncMode = () => port?.postMessage({
+      kind: "studio-mode",
+      dark: document.documentElement.dataset.mode === "dark",
+    });
+    const mode = frame.closest(".studio-stage") ? new MutationObserver(syncMode) : null;
     let busy = false;
     // The boot script starts after the stripped doctype, so shift its lines back.
     const offset =
@@ -190,6 +197,10 @@ function DocumentFrame({
       )
         return;
       port = e.ports[0];
+      if (mode) {
+        mode.observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode"] });
+        syncMode();
+      }
       if (recordsCfg.current) {
         controller = new RecordsController(recordsCfg.current, (message) => {
           try {
@@ -396,6 +407,7 @@ function DocumentFrame({
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
       window.removeEventListener("message", start);
+      mode?.disconnect();
       controller?.stop();
       port?.close();
     };

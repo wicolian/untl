@@ -2,6 +2,8 @@
 // same shape (src/builder/plan.rs); these helpers keep the panel honest while
 // editing and name every problem in words a person reads.
 
+import { demoEnd } from "../api";
+
 export type PlanWho = "anyone" | "team" | "owner";
 export type PlanRead = { object: string; fields: string[] };
 export type PlanScreen = { name: string; shows: string; reads: PlanRead[] };
@@ -38,9 +40,10 @@ const identifier = (name: string) =>
   /^[a-z][a-z0-9_]*$/.test(name) && name.length <= 40 && name !== "id";
 
 // Plans use UTC calendar dates on both the editor and server.
-export const earliestEnd = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+export const earliestEnd = () => new Date(demoEnd() ?? Date.now() + 86400000).toISOString().slice(0, 10);
 
 const isDate = (value: string) => {
+  if (demoEnd() && value !== earliestEnd()) return false;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < earliestEnd()) return false;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
@@ -99,7 +102,7 @@ export function planProblems(plan: Plan, objects: PlanObject[]): string[] {
     }
   }
   if (plan.end.kind === "date" && !isDate(plan.end.value.trim())) {
-    problems.push("Choose an end date after today.");
+    problems.push(demoEnd() ? "Choose the day this demo expires." : "Choose an end date after today.");
   }
   if (plan.end.kind === "stage" && !plan.end.value.trim()) {
     problems.push("Name the stage that ends the app.");
@@ -110,6 +113,12 @@ export function planProblems(plan: Plan, objects: PlanObject[]): string[] {
 // Short line for the diagram and the chat: when the app stops.
 export function endLine(end: PlanEnd): string {
   if (end.kind === "date") {
+    const expiry = demoEnd();
+    if (expiry && end.value === earliestEnd()) {
+      return "Ends with the demo on " + new Date(expiry).toLocaleString(undefined, {
+        month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+      });
+    }
     const date = new Date(end.value + "T00:00:00");
     if (Number.isNaN(date.getTime())) return "Ends on " + end.value;
     return (
@@ -121,7 +130,7 @@ export function endLine(end: PlanEnd): string {
       })
     );
   }
-  return "Ends at " + end.value;
+  return "Ends: " + end.value;
 }
 
 // A fresh column or table name that is not taken yet.

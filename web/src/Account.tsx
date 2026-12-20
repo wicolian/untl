@@ -21,14 +21,19 @@ export function Brand() {
     </span>
   );
 }
-export function Theme() {
+export function Theme({ className = "u-icon" }: { className?: string }) {
   const [dark, set] = useState(
     document.documentElement.dataset.mode === "dark",
   );
+  useEffect(() => {
+    const observer = new MutationObserver(() => set(document.documentElement.dataset.mode === "dark"));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode"] });
+    return () => observer.disconnect();
+  }, []);
   return (
     <button
       type="button"
-      className="u-icon"
+      className={className}
       aria-label={dark ? "Use light theme" : "Use dark theme"}
       onClick={() => {
         const mode = dark ? "light" : "dark";

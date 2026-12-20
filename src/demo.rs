@@ -28,6 +28,10 @@ pub const AUTHOR: &str = "Untl sample";
 /// The origin of the seeded list.
 const ORIGIN: &str = "Sample company";
 
+pub fn expiry_ms() -> Option<i64> {
+    std::env::var("UNTL_DEMO_EXPIRY_MS").ok()?.parse().ok()
+}
+
 /// A demo guest: the operator creates it on demo.untl.fyi with a reserved
 /// `.invalid` address that no person can own.
 pub fn wanted(host: &str, email: &str) -> bool {
