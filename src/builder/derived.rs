@@ -132,7 +132,7 @@ fn bindings(files: &Files, settings: &Value) -> String {
         imports.extend(["dataset", "type Row"]);
     }
     if tables.is_some_and(|t| !t.is_empty()) {
-        imports.extend(["readTable", "useTable", "type TableRow"]);
+        imports.extend(["readTable", "useTable", "type UntlRow as _UntlRow"]);
     }
     out.push_str(&format!("import {{ {} }} from \"@/lib/untl\";\n", imports.join(", ")));
     if !datasets.is_empty() {
@@ -149,7 +149,7 @@ fn bindings(files: &Files, settings: &Value) -> String {
     if let Some(tables) = tables {
         for (name, table) in tables {
             let type_name = format!("{}Row", camel(name, true));
-            out.push_str(&format!("\n/** One row of the app table {}. */\nexport type {type_name} = TableRow & {{\n", comment(name)));
+            out.push_str(&format!("\n/** One row of the app table {}. */\nexport type {type_name} = _UntlRow & {{\n", comment(name)));
             if let Some(columns) = table["columns"].as_object() {
                 for (column, spec) in columns {
                     let optional = if spec["required"].as_bool() == Some(true) { "" } else { "?" };

@@ -1,3 +1,4 @@
+import { clearAllPreviews } from "./previewStore";
 import { clearChat } from "./chatStore";
 import "./app.css";
 import { plural } from "./plural";
@@ -731,12 +732,12 @@ function Workspace({
     try {
       await api("/api/logout", {});
       clearStoredDraft(state.user.email);
-      await clearChat(state.workspace?.id);
+      await Promise.all([clearChat(state.workspace?.id), clearAllPreviews()]);
       exit();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         clearStoredDraft(state.user.email);
-        await clearChat(state.workspace?.id);
+        await Promise.all([clearChat(state.workspace?.id), clearAllPreviews()]);
         exit();
       } else fail(errMsg(e));
       setDialog(null);
@@ -1833,6 +1834,7 @@ function Root() {
           if (prev) {
             clearStoredDraft(prev.user.email);
             void clearChat(prev.workspace?.id);
+            void clearAllPreviews();
           }
           return null;
         });

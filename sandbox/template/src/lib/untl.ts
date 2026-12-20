@@ -84,11 +84,14 @@ type RecordsBridge = {
 };
 
 /** One row of an app table. `id` is set by the server; other keys are the table's columns. */
-export type TableRow = Readonly<{ id: string } & Record<string, Json>>;
+export type UntlRow = Readonly<{ id: string } & Record<string, Json>>;
+
+/** @deprecated Saved projects only. Use UntlRow alongside the TableRow component. */
+export type TableRow = UntlRow;
 
 /** This app's tables and server functions. Writes only happen through call(). */
 export type TablesBridge = {
-  read(name: string): Promise<readonly TableRow[]>;
+  read(name: string): Promise<readonly UntlRow[]>;
   call(name: string, input: Record<string, unknown>, options?: ActionOptions): Promise<unknown>;
 };
 
@@ -334,12 +337,12 @@ export const records = {
 
 /** Live records as React state, redrawn on every change. */
 export function useRecords<F extends Fields = Fields>() {
-  const [all, setAll] = useState<readonly UntlRecord<F>[]>(() => records.all<F>());
+  const [all, setAll] = useState<UntlRecord<F>[]>(() => records.all<F>().slice());
   const [ready, setReady] = useState(false);
   const available = recordsAvailable();
   useEffect(() => {
     if (!available) return;
-    const stop = records.onChange((list) => setAll(list as readonly UntlRecord<F>[]));
+    const stop = records.onChange((list) => setAll(list.slice() as UntlRecord<F>[]));
     void records.ready().then(() => setReady(true));
     return stop;
   }, [available]);
@@ -358,7 +361,7 @@ export function useRecords<F extends Fields = Fields>() {
 
 // ---------------------------------------------------------------- app tables and server functions
 
-/** True when this app has server tables and functions (only after launch). */
+/** True when this app has server tables and functions (in preview or after launch). */
 export function tablesAvailable(): boolean {
   return !!bridge()?.tables;
 }
@@ -370,9 +373,9 @@ function tablesApi(): TablesBridge {
 }
 
 /** Read every row of one table, oldest first. */
-export async function readTable<T extends TableRow = TableRow>(name: string): Promise<readonly T[]> {
+export async function readTable<T extends UntlRow = UntlRow>(name: string): Promise<T[]> {
   if (typeof name !== "string" || !name) throw new Error("Name the table to read.");
-  return (await tablesApi().read(name)) as readonly T[];
+  return (await tablesApi().read(name)).slice() as T[];
 }
 
 /**
@@ -393,19 +396,19 @@ export async function call<O = unknown>(
 
 /**
  * Rows of one app table as React state, refreshed every 2 seconds and after refresh().
- * In the editor preview there are no rows yet (available is false, ready is true).
+ * Preview rows last until the preview reloads.
  * Call refresh() after a successful call() when you want the change at once.
  */
-export function useTable<T extends TableRow = TableRow>(name: string) {
+export function useTable<T extends UntlRow = UntlRow>(name: string) {
   const available = tablesAvailable();
-  const [rows, setRows] = useState<readonly T[]>([]);
+  const [rows, setRows] = useState<T[]>([]);
   const [ready, setReady] = useState(!available);
   const [error, setError] = useState<string | null>(null);
   const live = useRef(true);
   const refresh = useCallback(async () => {
     if (!tablesAvailable()) return;
     try {
-      const next = (await readTable<T>(name)) as readonly T[];
+      const next = await readTable<T>(name);
       if (!live.current) return;
       setRows(next);
       setError(null);

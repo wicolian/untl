@@ -56,7 +56,7 @@ type Props = {
   // A matching update action is already in the editor header.
   pendingVersion?: number | null;
   onProject: (id: string) => void;
-  onApply?: (parsed: AppFile, message: string) => void;
+  onApply?: (parsed: AppFile, message: string, version?: number) => void;
   onReleased?: () => void | Promise<void>;
   onClose: () => void;
   // Inside the editor: its tabs and top bar already hold the title, history
@@ -254,12 +254,14 @@ export default function CodeView({
     const msg = (label.trim() || "Code edit").slice(0, MAX_MESSAGE);
     try {
       let id = project;
+      let version: number | undefined;
       if (id) {
         try {
-          await api<{ version: ProjectVersion }>(
+          const saved = await api<{ version: ProjectVersion }>(
             "/api/projects/" + id + "/versions",
             { file: canonical, message: msg, author },
           );
+          version = saved.version.n;
         } catch (e) {
           if (!(e instanceof ApiError && e.status === 404)) throw e;
           id = null;
@@ -270,6 +272,7 @@ export default function CodeView({
           project: { id: string };
           version: ProjectVersion;
         }>("/api/projects", { file: canonical, message: msg });
+        version = created.version.n;
         id = created.project.id;
         setProject(id);
         onProject(id);
@@ -279,7 +282,7 @@ export default function CodeView({
       setMessage("");
       setNotice("Saved. " + msg);
       await loadVersions(id);
-      onApply?.(value, msg);
+      onApply?.(value, msg, version);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -304,7 +307,7 @@ export default function CodeView({
       setSaved(file.file);
       setNotice("Restored version " + n + " as version " + reply.version.n + ".");
       await loadVersions(project);
-      onApply?.(parseAppFile(file.file), "Restored version " + n);
+      onApply?.(parseAppFile(file.file), "Restored version " + n, reply.version.n);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -331,25 +334,28 @@ export default function CodeView({
     const canonical = writeAppFile(value);
     try {
       let id = project;
+      let version: number | undefined;
       if (!id) {
-        const created = await api<{ project: { id: string } }>("/api/projects", {
+        const created = await api<{ project: { id: string }; version: ProjectVersion }>("/api/projects", {
           file: canonical,
           message: "Imported file",
         });
+        version = created.version.n;
         id = created.project.id;
         setProject(id);
         onProject(id);
       } else {
-        await api("/api/projects/" + id + "/import", {
+        const imported = await api<{ version: ProjectVersion }>("/api/projects/" + id + "/import", {
           file: canonical,
           message: "Imported file",
         });
+        version = imported.version.n;
       }
       setText(canonical);
       setSaved(canonical);
       setNotice("Imported " + file.name + " as a new version.");
       await loadVersions(id);
-      onApply?.(value, "Imported file");
+      onApply?.(value, "Imported file", version);
     } catch (e) {
       setError((e as Error).message);
     } finally {

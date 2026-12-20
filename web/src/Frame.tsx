@@ -49,9 +49,11 @@ export default function Frame(props: FrameProps) {
     );
   }
   if (spec) return <ComponentView spec={spec} {...props} />;
-  return <DocumentFrame {...props} />;
+  return <DocumentFrame {...props} onSave={props.onPreviewState ?? props.onSave} />;
 }
-type FrameProps = Parameters<typeof DocumentFrame>[0];
+type FrameProps = Parameters<typeof DocumentFrame>[0] & {
+  onPreviewState?: (state: SharedState) => Promise<void>;
+};
 function DocumentFrame({
   html,
   scope,
@@ -68,6 +70,7 @@ function DocumentFrame({
   onListen,
   assist,
   preview,
+  onPreviewSave,
   onHeight,
   user,
   people,
@@ -97,6 +100,7 @@ function DocumentFrame({
   // A draft's declared tables and functions, run in memory inside this frame
   // so its preview shows sample rows without publishing.
   preview?: PreviewTables;
+  onPreviewSave?: (bytes: string) => Promise<void>;
   // The app's assistant, called from window.untl.ask inside the sandbox.
   onAsk?: (question: string) => Promise<{ answer: string; actions: unknown[] }>;
   // Voice input, called from window.untl.listen inside the sandbox.
@@ -216,6 +220,12 @@ function DocumentFrame({
         controller.start();
       }
       port.onmessage = async ({ data: m }) => {
+        if (m?.kind === "preview-save" && typeof m.id === "string") {
+          if (!dataCfg.current && previewCfg.current?.persist && typeof m.bytes === "string")
+            await onPreviewSave?.(m.bytes);
+          port?.postMessage({ id: m.id, kind: "preview-save" });
+          return;
+        }
         if (
           controller &&
           m &&

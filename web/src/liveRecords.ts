@@ -41,6 +41,7 @@ export type FrameRecords =
       mode: "preview";
       steps: StepDef[];
       initial?: LiveRecord[];
+      saveRows?: (rows: LiveRecord[]) => Promise<void>;
       preview: (body: Record<string, unknown>) => Promise<{
         output: Record<string, unknown>;
         head?: string;
@@ -99,6 +100,7 @@ function hashFields(record: LiveRecord, step: StepDef): string {
 
 export class RecordsController {
   private map = new Map<string, LiveRecord>();
+  private feedIds = new Set<string>();
   private pages = new Map<number, RecordsPage>();
   private reports: Record<string, StepReport> = {};
   private ai: RecordsAi = { used: 0, limit: 0, available: true };
@@ -170,6 +172,7 @@ export class RecordsController {
           if (this.closed) return;
           for (const row of rows) {
             const id = "r" + ++this.previewSeq;
+            this.feedIds.add(id);
             this.map.set(id, { ...row, id });
             this.startAuto(id, true);
           }
@@ -275,7 +278,14 @@ export class RecordsController {
     });
   }
 
-  // Preview: records stay in memory; record steps call the preview endpoint.
+  // Keep connector data, action results and AI responses out of IndexedDB.
+  private async saveRows() {
+    if (this.closed || this.cfg.mode !== "preview" || !this.cfg.saveRows) return;
+    await this.cfg.saveRows(this.all().filter(row => !this.feedIds.has(row.id))
+      .map(({ id, at, updated, v, fields }) => ({ id, at, updated, v, fields })));
+  }
+
+  // Record steps still call the preview endpoint.
   private async handlePreview(message: ChildMessage) {
     const id = message.id;
     const cfg = this.cfg as Extract<FrameRecords, { mode: "preview" }>;
@@ -291,6 +301,7 @@ export class RecordsController {
       };
       this.map.set(record.id, record);
       this.loaded = true;
+      await this.saveRows();
       this.push();
       this.reply(id, { record });
       this.startAuto(record.id, message.auto);
@@ -306,6 +317,7 @@ export class RecordsController {
         v: current.v + 1,
       };
       this.map.set(next.id, next);
+      await this.saveRows();
       this.push();
       this.reply(id, { record: next });
       return;

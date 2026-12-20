@@ -12,7 +12,27 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "n
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pack } from "./pack.mjs";
+import { Worker } from "node:worker_threads";
+import { appModule, pack } from "./pack.mjs";
+
+// Bound startup, JS execution and cleanup independently of the app clock.
+function checkMount(js, vendors, title, remaining) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./mount.mjs", import.meta.url), {
+      workerData: { js, vendors, title }, execArgv: [], env: {},
+    });
+    const timer = setTimeout(() => {
+      resolve({ problem: "The preview did not start in time." });
+      void worker.terminate();
+    }, Math.min(2600, remaining));
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", () => {
+      clearTimeout(timer);
+      reject(new Error("The preview check stopped unexpectedly."));
+    });
+  });
+}
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -553,7 +573,23 @@ export async function runSandbox(request, options = {}) {
     } else {
       raw = await readFile(join(work, "dist", "index.html"), "utf8");
     }
-    const html = pack(raw, { title: titleOf(files), vendor: vendorScripts });
+    const began = performance.now();
+    const previewVendors = vendorFiles.map(v => v.code);
+    if (usedPinned) {
+      const baked = join(here, "vendor", pinnedThree.file);
+      const path = existsSync(baked) ? baked : join(here, "..", "runtime", "vendor", pinnedThree.file);
+      previewVendors.push(await readFile(path, "utf8"));
+    }
+    const title = titleOf(files);
+    const { problem, unavailable } = await checkMount(appModule(raw), previewVendors, title, remaining());
+    log += `\nPreview (${Math.round(performance.now() - began)} ms): ${problem || unavailable || "mounted"}\n`;
+    if (problem) {
+      return reply({
+        diagnostics: [{ file: "src/App.tsx", line: 0, col: 0, message: "Preview failed: " + problem }],
+        log: tail(log),
+      });
+    }
+    const html = pack(raw, { title, vendor: vendorScripts });
     const bytes = Buffer.byteLength(html, "utf8");
     log += `\nPacked ${Buffer.byteLength(raw, "utf8")} bytes into ${bytes} bytes.\n`;
     if (vendorFiles.length) log += `Vendor files: ${vendorFiles.map((v) => `${v.name}@${v.version} (${Buffer.byteLength(v.code, "utf8")} bytes)`).join(", ")}.\n`;

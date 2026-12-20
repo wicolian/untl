@@ -1170,3 +1170,12 @@ async fn the_page_editor_does_not_rewrite_compiled_project_html() {
     assert_eq!(status, 400);
     assert!(reply["error"].as_str().unwrap().contains("React files"));
 }
+
+#[test]
+fn customer_onboarding_needs_a_customer_source() {
+    let prompt = "Customer onboarding checklist";
+    let mut meta = json!({"datasets": [{"name": "Customer contacts", "fields": ["name", "email"]}]});
+    assert!(starters::pick(prompt, &meta).is_none());
+    meta["datasets"].as_array_mut().unwrap().push(json!({"name": "Customers", "fields": ["name"]}));
+    assert_eq!(starters::pick(prompt, &meta).unwrap().id, "onboarding");
+}

@@ -23,7 +23,7 @@ This contract is fixed. Lane B (the agent loop) depends on it. Change it only wi
 | path | Relative, starts with `src/`, uses `/`, no `..`, `.`, empty segment, backslash or control character, at most 200 characters. Extension one of `.ts .tsx .css .json .svg`. |
 | locked | `src/components/ui/**`, `src/kit/**` and `src/lib/untl.ts` are refused. Everything outside `src/` is refused too, which covers `package.json`, `vite.config.ts`, `tsconfig*.json` and `index.html`. New files elsewhere under `src/components/` are fine. |
 | size | At most 200 files and 2 MB (2,097,152 bytes) of UTF-8 in all. |
-| `command` | `"typecheck"` runs `tsc --noEmit`. `"build"` runs the type check and then, only if it passes, `vite build`. Nothing else. |
+| `command` | `"typecheck"` runs `tsc --noEmit`. `"build"` runs the type check and then, only if it passes, `vite build`. The resulting module mounts in an isolated QuickJS WASM runtime with a lightweight DOM, empty data and virtual timers. A crash on startup or a first button click, or an empty root after two simulated seconds, returns a build diagnostic. This smoke check cannot validate layout, WebGL, real server actions or every interaction. |
 | `packages` | Optional list of approved packages pinned in the project lockfile: `[{ "name": "dayjs", "version": "1.11.13", "key": "<sha512 hex>" }]`. Each one must already be in the package cache at `$UNTL_PACKAGE_CACHE/packages/<key>/` (default `.untl/packages`). The sandbox links them into `node_modules` from the cache only; it never installs anything and never uses the network. A missing or mismatched package is refused with `exitCode: 2`. |
 | `pinnedVendor` | Optional boolean. `true` means the page is served by the hosted runtime that ships the pinned three.js build at `/vendor/`, so a build that imports only the pinned `three` specifiers loads it from there instead of inlining it (see Vendor files below). Only a server whose `UNTL_SANDBOX_KIT` contains `three` sends it. |
 
@@ -69,7 +69,7 @@ The same function, `runSandbox(request)` in `sandbox/run.mjs`, runs in both plac
 | Self-host | Set `UNTL_SANDBOX_URL` on the server to the sandbox service (`node sandbox/server.mjs`, or the Untl image with the `sandbox` role): `POST /build` with the request, the reply is the response. The service runs this same `runSandbox`. See [Self-host](self-host.md). |
 | Docker, no AWS | `docker build -t untl-sandbox-v1 sandbox`, `docker run -p 127.0.0.1:9000:8080 --read-only --tmpfs /tmp:exec untl-sandbox-v1`, then POST the request to `http://127.0.0.1:9000/2015-03-31/functions/function/invocations`. Same image as the Lambda. |
 
-The local runner needs `npm ci` once in `sandbox/template` (Node 22.12 or newer).
+The local runner needs `npm ci --ignore-scripts` in `sandbox` and `npm ci` in `sandbox/template` (Node 22.12 or newer).
 
 ## Template
 

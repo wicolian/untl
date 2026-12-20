@@ -288,6 +288,7 @@ export function StockCounter({
   spec,
   scope,
   initial,
+  onPreviewState,
   onRun,
   language: forced,
   hideSwitch,
@@ -295,6 +296,7 @@ export function StockCounter({
   spec: StockSpec;
   scope: Snapshot;
   initial?: SharedState;
+  onPreviewState?: (state: SharedState) => Promise<void>;
   onRun?: Run;
   language?: "ta" | "en";
   hideSwitch?: boolean;
@@ -304,7 +306,9 @@ export function StockCounter({
   const [quantity, enter] = useState("");
   const [busy, wait] = useState(false);
   const [problem, fail] = useState("");
-  const [sample, draft] = useState<Count[]>([]);
+  const [sample, draft] = useState<Count[]>(() =>
+    onPreviewState && Array.isArray(initial?.counts) ? initial.counts : [],
+  );
   const words = copy[language];
   let rows: Line[];
   try {
@@ -348,21 +352,21 @@ export function StockCounter({
             (r) => String(r[spec.key]) === current.id,
           )?.[spec.expected],
         );
-        draft(
-          recount
-            ? counts.map((c) =>
-                c.id === current.id ? { ...c, recount: value } : c,
-              )
-            : [
-                ...counts,
-                {
-                  id: current.id,
-                  count: value,
-                  recount: null,
-                  mismatch: expected !== value,
-                },
-              ],
-        );
+        const next = recount
+          ? counts.map((c) =>
+              c.id === current.id ? { ...c, recount: value } : c,
+            )
+          : [
+              ...counts,
+              {
+                id: current.id,
+                count: value,
+                recount: null,
+                mismatch: expected !== value,
+              },
+            ];
+        await onPreviewState?.({ counts: next });
+        draft(next);
       }
       enter("");
     } catch (e) {

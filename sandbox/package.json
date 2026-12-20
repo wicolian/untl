@@ -8,5 +8,10 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "image": "docker build --platform linux/arm64 -t untl-sandbox-v1 ."
+  },
+  "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "linkedom": "0.18.15",
+    "quickjs-emscripten-core": "0.32.0"
   }
 }

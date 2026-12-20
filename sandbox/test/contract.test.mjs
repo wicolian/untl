@@ -326,3 +326,30 @@ export default function App() {
   assert.ok(!r.html.includes("/vendor/"), "the page must not point at a /vendor/ file");
   assert.ok(r.bytes < UNTL_APP_LIMIT, `${r.bytes} bytes is over the ${UNTL_APP_LIMIT} byte hosted app limit`);
 });
+
+test("table rows and typed calls feed ordinary React state alongside TableRow", async () => {
+  const r = await sandbox({ files: fixture("table-state"), command: "build" });
+  assert.equal(r.ok, true, r.log);
+});
+
+test("a blank root or crashing primary action returns a repair diagnostic instead of a page", async () => {
+  const cases = [
+    ["export default function App() { return null; }", /empty root/],
+    [`import { useState } from "react";
+      import { Button } from "@/components/ui/button";
+      export default function App() {
+        const [open, setOpen] = useState(false);
+        if (open) throw new Error("incident dialog failed");
+        return <main>
+          <Button variant="outline">Help</Button>
+          <Button onClick={() => setOpen(true)}>Declare incident</Button>
+        </main>;
+      }`, /incident dialog failed/],
+  ];
+  for (const [app, reason] of cases) {
+    const r = await sandbox({ files: { "src/App.tsx": app }, command: "build" });
+    assert.equal(r.exitCode, 1, r.log);
+    assert.equal(r.html, undefined);
+    assert.match(r.diagnostics[0].message, reason);
+  }
+});
