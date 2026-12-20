@@ -146,6 +146,16 @@ pub fn shown(rendered: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// Design, UX and anti-slop notes for the visual reviewer's prompt: what the
+/// builder was taught, given to the model that looks at the rendered app.
+pub fn vision_digest() -> String {
+    [&DESIGN, &UX, &ANTI_SLOP]
+        .into_iter()
+        .map(|s| format!("### {}\n{}", s.title, s.digest))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 const TELLS: [(&str, &str); 12] = [
     ("bg-gradient-to-", "Gradient backgrounds are an AI-UI tell. Use one solid accent and neutral surfaces."),
     ("bg-clip-text", "Gradient text is an AI-UI tell. Use one solid text colour."),

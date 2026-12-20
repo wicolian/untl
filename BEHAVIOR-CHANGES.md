@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: growth follow-ups: self-host footer by licence, trusted proxy for /api/try (branch fix/growth-followups)
+
+**Before:** on a self-hosted server the "Made with Untl" footer always showed, including on a commercial license. On the hosted service a workspace that upgraded to a paid plan kept the footer on apps it had already published until it republished them. On a local or self-hosted server `POST /api/try` took the visitor's address from the `x-forwarded-for` or `x-real-ip` header, so any visitor could change the rate-limit key with a header.
+
+**After:** on self-host the footer shows only while the server runs the free evaluation license (`licensing/evaluation.license`); a commercial license hides it. Hosted behaviour is unchanged: Pilot and billing off keep it, paid plans drop it. When a hosted plan changes, the operator pushes the new footer flag to every live app of the workspace, so an upgrade removes the footer from already-published apps at once; a release also carries the flag. `/api/try` keys the per-address limit on the socket peer address by default; `x-forwarded-for` is read only when the peer is in `UNTL_TRUSTED_PROXIES` (a comma-separated CIDR list), taking the right-most hop that is not itself a trusted proxy. `x-real-ip` is no longer read.
+
+**Who sees it:** self-hosted customers on a commercial license (no footer); hosted owners who upgrade (footer removed on live apps); visitors to `/api/try` behind a reverse proxy (set `UNTL_TRUSTED_PROXIES` to the proxy's CIDR or every preview shares the proxy's limit).
+
+**Why:** two follow-ups from the growth-loops security review. Boundary tests: `src/license.rs` (evaluation license recognised, company license not), `src/brand.rs` (licence to footer flag), `src/demo.rs` (a faked header from an untrusted peer keeps the limit key; a trusted proxy reads from the right), runtime `test.cjs` (a plan upgrade removes the footer from an already-published app).
+
 ## 2026-12-20: vetted packages and outside API actions (branch feat/package-gate)
 
 **Before:** the build sandbox had a fixed kit and no internet, so the builder could not use any npm package outside it and apps could not call an outside HTTPS API.

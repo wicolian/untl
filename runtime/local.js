@@ -367,6 +367,12 @@ function memoryStore() {
       apps.set(app.id, next);
       return true;
     },
+    setMadeWith(app, value, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      apps.set(app.id, { ...current, madeWith: value });
+      return true;
+    },
     setGuestData(app, text, now, expected) {
       const current = apps.get(app.id);
       if (expected && current?.guestData !== expected) return false;
@@ -541,13 +547,14 @@ function memoryStore() {
       for (const object of objects) counts[object] = (sharedRows.get(store + ':' + object) || []).length;
       return counts;
     },
-    release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks, bindings) {
+    release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks, bindings, madeWith) {
       const current = apps.get(app.id);
       if (!current || current.closedAt !== null || current.deadline <= now) return false;
       if ((Number(current.release) || 0) + 1 !== release) return false;
       const store = bindings?.text ? checkOwner(bindings.text, bindings.owner) : null;
       claimOwner(store, bindings?.owner);
       const next = { ...current, snapshot, release, steps, aiLimit };
+      if (madeWith !== undefined) next.madeWith = madeWith;
       if (bindings) {
         if (bindings.text) next.bindings = bindings.text; else delete next.bindings;
       }

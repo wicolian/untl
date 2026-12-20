@@ -125,6 +125,19 @@ pub async fn adopt() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Push the current footer flag to every live hosted app in the workspace
+/// database. The operator runs this after a plan change so already-published
+/// apps drop or regain the "Made with Untl" footer.
+pub async fn footer() -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::path::PathBuf::from(std::env::var_os("UNTL_DB").ok_or("Database required")?);
+    let db = crate::db::Database::open(file)?;
+    match crate::brand::push_made_with(&db, None).await {
+        Ok(n) => println!("{}", json!({"ok": true, "apps": n})),
+        Err(error) => println!("{}", json!({"ok": false, "error": error.message()})),
+    }
+    Ok(())
+}
+
 pub async fn invoke() -> Result<(), Box<dyn std::error::Error>> {
     let input: Input = serde_json::from_reader(std::io::stdin().lock())?;
     if !input.path.starts_with("/api/")

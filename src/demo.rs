@@ -645,22 +645,107 @@ fn try_take(conn: &Connection, bucket: &str, limit: i64, window_secs: i64, now: 
     Ok(true)
 }
 
+/// One CIDR entry of `UNTL_TRUSTED_PROXIES`.
+#[derive(Clone, Copy)]
+struct Cidr {
+    addr: std::net::IpAddr,
+    bits: u8,
+}
+
+impl Cidr {
+    fn parse(raw: &str) -> Option<Cidr> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let (addr, bits) = match raw.split_once('/') {
+            Some((addr, bits)) => (addr.parse::<std::net::IpAddr>().ok()?, bits.parse::<u8>().ok()?),
+            None => {
+                let addr = raw.parse::<std::net::IpAddr>().ok()?;
+                let bits = if addr.is_ipv4() { 32 } else { 128 };
+                (addr, bits)
+            }
+        };
+        let max = if addr.is_ipv4() { 32 } else { 128 };
+        (bits <= max).then_some(Cidr { addr, bits })
+    }
+
+    fn contains(&self, ip: std::net::IpAddr) -> bool {
+        use std::net::IpAddr;
+        match (self.addr, ip) {
+            (IpAddr::V4(net), IpAddr::V4(ip)) => {
+                let mask = if self.bits == 0 { 0 } else { u32::MAX << (32 - u32::from(self.bits)) };
+                (u32::from(net) & mask) == (u32::from(ip) & mask)
+            }
+            (IpAddr::V6(net), IpAddr::V6(ip)) => {
+                let mask = if self.bits == 0 { 0 } else { u128::MAX << (128 - u32::from(self.bits)) };
+                (u128::from(net) & mask) == (u128::from(ip) & mask)
+            }
+            (IpAddr::V4(_), IpAddr::V6(v6)) => {
+                v6.to_ipv4_mapped().is_some_and(|v4| self.contains(IpAddr::V4(v4)))
+            }
+            (IpAddr::V6(_), IpAddr::V4(_)) => false,
+        }
+    }
+}
+
+fn trusted_proxies_from(raw: Option<&str>) -> Vec<Cidr> {
+    raw.unwrap_or("")
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter_map(Cidr::parse)
+        .collect()
+}
+
+fn trusted_proxies() -> Vec<Cidr> {
+    trusted_proxies_from(std::env::var("UNTL_TRUSTED_PROXIES").ok().as_deref())
+}
+
+/// The address `/api/try` rate-limits by. The socket peer is used unless
+/// `UNTL_TRUSTED_PROXIES` names it, in which case `x-forwarded-for` is read
+/// from the right: the first hop that is not itself a trusted proxy. A client
+/// can add hops on the left, never on the right of the proxy's entry.
+fn client_ip(peer: Option<std::net::IpAddr>, headers: &HeaderMap, trusted: &[Cidr]) -> String {
+    let Some(peer) = peer else {
+        return "local".to_owned();
+    };
+    if !trusted.iter().any(|cidr| cidr.contains(peer)) {
+        return peer.to_string();
+    }
+    if let Some(value) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        let hops: Vec<std::net::IpAddr> = value
+            .split(',')
+            .filter_map(|hop| hop.trim().parse::<std::net::IpAddr>().ok())
+            .collect();
+        if let Some(ip) = hops
+            .iter()
+            .rev()
+            .find(|ip| !trusted.iter().any(|cidr| cidr.contains(**ip)))
+        {
+            return ip.to_string();
+        }
+        if let Some(ip) = hops.first() {
+            return ip.to_string();
+        }
+    }
+    peer.to_string()
+}
+
 /// Start an anonymous, 24-hour sandbox workspace on a local or self-hosted
 /// server. The hosted operator starts the same kind of workspace through
 /// `/api/try` and reuses the demo scope machinery.
-async fn try_start(State(db): State<Database>, h: HeaderMap) -> Outcome<axum::response::Response> {
+async fn try_start(
+    State(db): State<Database>,
+    req: axum::extract::Request,
+) -> Outcome<axum::response::Response> {
     if std::env::var("UNTL_NEXUS_HOSTED").as_deref() == Ok("1") {
         return Err(Error::missing());
     }
-    let ip = h
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .or_else(|| h.get("x-real-ip").and_then(|v| v.to_str().ok()))
-        .unwrap_or("local")
-        .to_owned();
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip());
+    let h = req.headers().clone();
+    let ip = client_ip(peer, &h, &trusted_proxies());
     let key = crate::model::token();
     let digest = {
         use sha2::{Digest, Sha256};
@@ -1442,6 +1527,61 @@ mod story_tests {
             assert_eq!(code, 200, "try {n}: {out}");
         }
         let (code, out, _) = call(&f.app, host, "", "/api/try", json!({})).await;
+        assert_eq!(code, 429, "{out}");
+        assert_eq!(out["code"], "sandbox_rate_ip", "{out}");
+    }
+
+    #[test]
+    fn forwarded_for_is_read_only_behind_a_trusted_proxy_and_from_the_right() {
+        use std::net::{IpAddr, Ipv4Addr};
+        let ip = |a: u8, b: u8, c: u8, d: u8| IpAddr::V4(Ipv4Addr::new(a, b, c, d));
+        let trusted = super::trusted_proxies_from(Some("10.0.0.0/8, 2001:db8::/32"));
+        assert_eq!(trusted.len(), 2);
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7, 10.0.0.1".parse().unwrap());
+        // An untrusted peer's header is ignored.
+        assert_eq!(super::client_ip(Some(ip(203, 0, 113, 5)), &headers, &trusted), "203.0.113.5");
+        // Behind a trusted proxy the right-most untrusted hop wins; a left
+        // hop added by the client cannot choose the key.
+        assert_eq!(super::client_ip(Some(ip(10, 0, 0, 2)), &headers, &trusted), "198.51.100.7");
+        let mut forged = axum::http::HeaderMap::new();
+        forged.insert("x-forwarded-for", "6.6.6.6, 198.51.100.7, 10.0.0.1".parse().unwrap());
+        assert_eq!(super::client_ip(Some(ip(10, 0, 0, 2)), &forged, &trusted), "198.51.100.7");
+        // No header falls back to the socket peer.
+        assert_eq!(super::client_ip(Some(ip(10, 0, 0, 2)), &axum::http::HeaderMap::new(), &trusted), "10.0.0.2");
+    }
+
+    #[tokio::test]
+    async fn a_faked_forwarded_header_from_an_untrusted_peer_does_not_change_the_limit_key() {
+        let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let host = "test.ts.net";
+        let peer: std::net::SocketAddr = "203.0.113.5:40000".parse().unwrap();
+        let try_once = |forwarded: String| {
+            let app = f.app.clone();
+            let host = host.to_owned();
+            async move {
+                let req = Request::post("/api/try")
+                    .header("host", &host)
+                    .header("origin", format!("https://{host}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-forwarded-for", forwarded)
+                    .extension(axum::extract::ConnectInfo(peer))
+                    .body(Body::from("{}"))
+                    .unwrap();
+                let res = app.oneshot(req).await.unwrap();
+                let code = res.status().as_u16();
+                let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                (code, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+        for n in 0..super::TRY_IP_LIMIT {
+            let (code, out) = try_once(format!("198.51.100.{n}")).await;
+            assert_eq!(code, 200, "try {n}: {out}");
+        }
+        // A fresh forged address still counts against the same socket peer.
+        let (code, out) = try_once("198.51.100.99".to_owned()).await;
         assert_eq!(code, 429, "{out}");
         assert_eq!(out["code"], "sandbox_rate_ip", "{out}");
     }

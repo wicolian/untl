@@ -117,6 +117,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--adopt") {
         return hosted::adopt().await;
     }
+    if std::env::args().nth(1).as_deref() == Some("--footer") {
+        return hosted::footer().await;
+    }
     if std::env::args().nth(1).as_deref() == Some("--invoke") {
         return hosted::invoke().await;
     }
@@ -155,7 +158,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = database.clone();
     database.background(move || crm::sweep(db.clone()));
     let listener = tokio::net::TcpListener::bind(address).await?;
-    axum::serve(listener, api::router(database, "web/dist".into())).await?;
+    axum::serve(
+        listener,
+        api::router(database, "web/dist".into())
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 

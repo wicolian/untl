@@ -784,6 +784,46 @@ async function adoptWorkspace(dir, fromScope) {
   });
 }
 
+// Push the current "Made with Untl" footer flag to every live hosted app of
+// a workspace after its plan changes. The Rust binary lists the apps and the
+// runtime updates them; a failure never fails the billing change, and the
+// next release or plan change sends it again.
+async function pushFooter(scope, plan) {
+  try {
+    const [{ bytes }, license] = await Promise.all([load(scope), get("operator-license")]);
+    if (!bytes || !license?.value?.S) return;
+    const dir = await mkdtemp("/tmp/untl-footer-");
+    try {
+      await writeFile(path.join(dir, "account.db"), bytes, { mode: 0o600 });
+      await writeFile(path.join(dir, "operator.license"), license.value.S, { mode: 0o600 });
+      await new Promise((resolve) => {
+        const child = execFile(
+          path.join(__dirname, "untl"),
+          ["--footer"],
+          {
+            cwd: dir,
+            env: {
+              ...process.env,
+              UNTL_DB: path.join(dir, "account.db"),
+              UNTL_LICENSE_FILE: path.join(dir, "operator.license"),
+              UNTL_PLAN: plan,
+            },
+            maxBuffer: 5 * 1024 * 1024,
+            timeout: 20000,
+          },
+          () => resolve(),
+        );
+        child.stdin.on("error", () => resolve());
+        child.stdin.end("{}");
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  } catch (e) {
+    console.warn("Footer update failed", e?.name || "Error");
+  }
+}
+
 // Invoke the guest runtime Lambda for live record and step control. Uses a
 // signed HTTPS request so the operator bundle needs no extra SDK package.
 async function invokeRuntime(payload, functionName = "untl-runtime-v1", queued = false) {
@@ -1637,6 +1677,8 @@ async function route(event) {
       meter: (appId) => billing.meterFromSnapshot(bytes, appId, Date.now()),
     });
     if (out.status >= 400) return error(out.status, out.body.error, out.body.code);
+    if (route === "/api/billing/confirm" && typeof out.body?.plan === "string")
+      await pushFooter(scope, out.body.plan);
     return { statusCode: out.status, headers, body: JSON.stringify(out.body) };
   }
   if ((demo || sandboxScope) && !start && !tryStart && meta)
@@ -2025,6 +2067,11 @@ exports.handler = async (event, context) => {
       store: billingStore,
     });
     if (out.status >= 400) return error(out.status, out.body.error);
+    if (typeof out.body?.plan === "string") {
+      let scope;
+      try { scope = JSON.parse(rawBody)?.data?.object?.metadata?.scope; } catch { scope = undefined; }
+      if (typeof scope === "string" && scope) await pushFooter(scope, out.body.plan);
+    }
     return {
       statusCode: out.status,
       headers: { "content-type": "application/json" },

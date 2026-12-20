@@ -1758,6 +1758,27 @@ test('the made with Untl footer flag follows the workspace plan on every end-use
   assert.ok((await html('paid.example.org', '/')).includes('<meta name="untl-made-with" content="0">'));
 });
 
+test('a plan upgrade removes the made with Untl footer from an already-published app', async () => {
+  const { run, connect } = siteHarness();
+  const appId = 'e'.repeat(64);
+  const published = { ...app, id: appId, token: 'f'.repeat(64), title: 'Upgraded', madeWith: true };
+  assert.ok((await run({ op: 'deploy', app: published })).ok);
+  await connect(appId, 'upgrade.example.org', { mode: 'open' });
+  const html = async (host, path) => {
+    const event = http(path);
+    event.requestContext.domainName = host;
+    const response = await run(event);
+    assert.equal(response.statusCode, 200);
+    return response.isBase64Encoded ? Buffer.from(response.body, 'base64').toString() : response.body;
+  };
+  assert.ok((await html('run.untl.fyi', '/a/' + published.token)).includes('<meta name="untl-made-with" content="1">'));
+  assert.ok((await html('upgrade.example.org', '/')).includes('<meta name="untl-made-with" content="1">'));
+  assert.equal((await run({ op: 'made-with', id: appId, madeWith: 'no' })).status, 400);
+  assert.ok((await run({ op: 'made-with', id: appId, madeWith: false })).ok);
+  assert.ok((await html('run.untl.fyi', '/a/' + published.token)).includes('<meta name="untl-made-with" content="0">'));
+  assert.ok((await html('upgrade.example.org', '/')).includes('<meta name="untl-made-with" content="0">'));
+});
+
 // Named actions: who may call, which tables they change, and the audit log.
 function actionApp() {
   return {
