@@ -14,6 +14,7 @@ for (const m of docsTs.matchAll(re)) {
 
 function plain(md) {
   return md
+    .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")

@@ -35,6 +35,7 @@ export function DocsSearch() {
   const [index, setIndex] = useState<Hit[] | null>(null);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
@@ -46,12 +47,15 @@ export function DocsSearch() {
       .catch(() => setIndex([]));
   }, [index]);
 
+  useEffect(() => {
+    if (open && !index) load();
+  }, [open, index, load]);
+
   const show = useCallback(() => {
     setOpen(true);
     setQ("");
     setSel(0);
-    load();
-  }, [load]);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -60,14 +64,8 @@ export function DocsSearch() {
         target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       if ((e.key === "k" || e.key === "K") && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
-        setOpen((o) => {
-          if (!o) {
-            setQ("");
-            setSel(0);
-            load();
-          }
-          return !o;
-        });
+        if (dialog.current?.open) setOpen(false);
+        else show();
       } else if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         show();
@@ -85,15 +83,19 @@ export function DocsSearch() {
   }, [load, show]);
 
   useEffect(() => {
-    if (!open) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const t = setTimeout(() => inputRef.current?.focus(), 20);
-    return () => {
-      document.body.style.overflow = prev;
-      clearTimeout(t);
-    };
+    if (!open) {
+      dialog.current?.close();
+      return;
+    }
+    dialog.current?.showModal();
+    inputRef.current?.focus();
   }, [open]);
+
+  useEffect(() => {
+    dialog.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }, [sel, q]);
 
   const hits = useMemo(() => {
     if (!index) return [];
@@ -123,8 +125,14 @@ export function DocsSearch() {
   };
 
   return (
-    <div className="search-overlay" data-open={open ? "" : undefined} onClick={(e) => e.target === e.currentTarget && setOpen(false)} aria-hidden={!open}>
-      <div className="search-dialog" role="dialog" aria-modal="true" aria-label="Search docs">
+    <dialog
+      className="search-overlay"
+      ref={dialog}
+      aria-label="Search docs"
+      onCancel={() => setOpen(false)}
+      onClick={(e) => e.target === e.currentTarget && setOpen(false)}
+    >
+      <div className="search-dialog">
         <div className="search-input-row">
           <Search />
           <input
@@ -139,7 +147,7 @@ export function DocsSearch() {
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSel((s) => Math.min(hits.length - 1, s + 1));
+                setSel((s) => Math.max(0, Math.min(hits.length - 1, s + 1)));
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setSel((s) => Math.max(0, s - 1));
@@ -157,8 +165,20 @@ export function DocsSearch() {
         <div className="search-results">
           {index === null ? (
             <p className="search-empty">Loading</p>
+          ) : index.length === 0 ? (
+            <p className="search-empty">
+              Search could not load.{" "}
+              <button
+                className="underline"
+                onClick={() => {
+                  setIndex(null);
+                }}
+              >
+                Try again
+              </button>
+            </p>
           ) : hits.length === 0 ? (
-            <p className="search-empty">No page matches that.</p>
+            <p className="search-empty">No matches. Try a shorter term, like “map” or “actions”.</p>
           ) : (
             hits.map((h, i) => (
               <Link
@@ -167,7 +187,7 @@ export function DocsSearch() {
                 className="search-result"
                 aria-selected={i === sel}
                 onClick={() => setOpen(false)}
-                onMouseEnter={() => setSel(i)}
+                onMouseMove={() => setSel(i)}
               >
                 <span className="t-mono block text-quiet">{h.group}</span>
                 <span className="t-body-m mt-0.5 block text-ink">{h.title}</span>
@@ -181,53 +201,62 @@ export function DocsSearch() {
           <span>Esc to close</span>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
-/** Phone nav sheet for docs: slides in from the left. */
 export function DocsNavSheet({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open]);
+  const dialog = useRef<HTMLDialogElement>(null);
   return (
     <>
       <div className="docs-mobile-bar">
-        <button type="button" className="btn btn-outline btn-sm" onClick={() => setOpen(true)} aria-expanded={open}>
+        <button
+          type="button"
+          className="btn btn-outline btn-sm"
+          onClick={() => dialog.current?.showModal()}
+          aria-haspopup="dialog"
+        >
           <Menu />
           Docs menu
         </button>
         <SearchTrigger className="!mb-0 w-auto flex-1" />
       </div>
-      <div className="sheet-overlay" data-open={open ? "" : undefined} onClick={() => setOpen(false)} aria-hidden="true" />
-      <div className="sheet-panel sheet-left" data-open={open ? "" : undefined} role="dialog" aria-modal="true" aria-label="Docs menu">
-        <div className="sheet-head">
-          <span className="t-body-m text-ink">Docs</span>
-          <button type="button" className="icon-btn" aria-label="Close docs menu" onClick={() => setOpen(false)}>
-            <Close />
-          </button>
+      <dialog
+        className="mobile-menu"
+        ref={dialog}
+        aria-label="Docs menu"
+        onClick={(e) => {
+          if (e.target === e.currentTarget || (e.target as HTMLElement).closest("a")) dialog.current?.close();
+        }}
+      >
+        <div>
+          <div className="sheet-head">
+            <span className="eyebrow">Docs</span>
+            <button className="icon-btn" aria-label="Close docs menu" onClick={() => dialog.current?.close()}>
+              <Close />
+            </button>
+          </div>
+          {children}
         </div>
-        <div onClick={(e) => (e.target as HTMLElement).closest("a") && setOpen(false)}>{children}</div>
-      </div>
+      </dialog>
     </>
   );
 }
 
-/** Right rail: H2 and H3 headings with a scroll spy. */
 export function Toc({ headings }: { headings: Heading[] }) {
   const items = useMemo(() => headings.filter((h) => h.depth === 2 || h.depth === 3), [headings]);
   const [active, setActive] = useState<string>(items[0]?.id ?? "");
   useEffect(() => {
     if (!items.length || typeof IntersectionObserver === "undefined") return;
-    const els = items.map((h) => document.getElementById(h.id)).filter((el): el is HTMLElement => Boolean(el));
+    const els = items
+      .map((h) => document.getElementById(h.id))
+      .filter((el): el is HTMLElement => Boolean(el));
     if (!els.length) return;
     const io = new IntersectionObserver(
       (entries) => {
-        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
         if (visible[0]) setActive(visible[0].target.id);
       },
       { rootMargin: "-72px 0px -70% 0px", threshold: 0 },
@@ -237,17 +266,21 @@ export function Toc({ headings }: { headings: Heading[] }) {
   }, [items]);
   if (items.length < 2) return null;
   return (
-    <nav aria-label="On this page">
-      <p className="docs-toc-title">On this page</p>
+    <details className="docs-toc">
+      <summary>On this page</summary>
       <ul>
         {items.map((h) => (
           <li key={h.id}>
-            <a href={`#${h.id}`} className={`depth-${h.depth}`} aria-current={active === h.id ? "true" : undefined}>
+            <a
+              href={`#${h.id}`}
+              className={`depth-${h.depth}`}
+              aria-current={active === h.id ? "true" : undefined}
+            >
               {h.text}
             </a>
           </li>
         ))}
       </ul>
-    </nav>
+    </details>
   );
 }
