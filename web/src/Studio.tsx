@@ -10,6 +10,8 @@ import {
 } from "./Stock";
 import { period } from "./Retention";
 import { BrandMark, MadeWith, PoweredBy, madeWith, pageBrand } from "./brand";
+import { BrandReview, type Brand, type BrandImportResult } from "./brandUi";
+import { brandDomainFromPrompt } from "./brandDetect";
 import { siteOrigin } from "./CustomDomain";
 import { LayoutBinder } from "./LayoutTransfer";
 import Rehearsal, { type Candidate } from "./Rehearsal";
@@ -77,6 +79,7 @@ import {
   CalendarCheck,
   Database,
   ExternalLink,
+  FileText,
   Languages,
   Mail,
   MessageSquareText,
@@ -908,6 +911,85 @@ export function Studio({
   >(
     startModal ?? (followUp ? "stock" : seed ? "scope" : null),
   );
+  type BrandImportState =
+    | { phase: "loading"; label: string }
+    | { phase: "ready"; result: BrandImportResult }
+    | { phase: "error"; message: string }
+    | null;
+  const [brandImport, setBrandImport] = useState<BrandImportState>(null);
+  const [brandApplying, setBrandApplying] = useState(false);
+  const [brandApplyError, setBrandApplyError] = useState("");
+  const [brandApplied, setBrandApplied] = useState("");
+  const brandPdfInput = useRef<HTMLInputElement>(null);
+  async function startBrandImport(body: Record<string, string>, label: string) {
+    setBrandApplyError("");
+    setBrandImport({ phase: "loading", label });
+    try {
+      const result = await api<BrandImportResult>("/api/brand/import", body);
+      setBrandImport({ phase: "ready", result });
+    } catch (e) {
+      setBrandImport({ phase: "error", message: (e as Error).message });
+    }
+  }
+  function brandFile(f: File | undefined) {
+    if (!f) return;
+    if (f.type === "application/pdf" || /\.pdf$/i.test(f.name)) {
+      if (f.size > 2_500_000) {
+        setBrandImport({ phase: "error", message: "Use a PDF under 2.5 MB." });
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () =>
+        setBrandImport({
+          phase: "error",
+          message: "Could not read that PDF. Choose another file.",
+        });
+      reader.onload = () => {
+        const data = String(reader.result);
+        const pdf = data.includes(";base64,") ? data.split(";base64,")[1] : data;
+        void startBrandImport({ pdf, filename: f.name }, `Reading ${f.name}…`);
+      };
+      reader.readAsDataURL(f);
+      return;
+    }
+    if (f.type === "text/plain" || /\.(txt|md)$/i.test(f.name)) {
+      const reader = new FileReader();
+      reader.onerror = () =>
+        setBrandImport({
+          phase: "error",
+          message: "Could not read that file. Choose another file.",
+        });
+      reader.onload = () =>
+        void startBrandImport(
+          { text: String(reader.result), filename: f.name },
+          `Reading ${f.name}…`,
+        );
+      reader.readAsText(f);
+      return;
+    }
+    setBrandImport({
+      phase: "error",
+      message: "Choose a PDF, a plain text file, or paste the guidelines.",
+    });
+  }
+  async function applyBrand(brand: Brand) {
+    setBrandApplying(true);
+    setBrandApplyError("");
+    try {
+      await api("/api/brand", { ...brand, logo: brand.logo || null });
+      const source = brandImport?.phase === "ready" ? brandImport.result.source : null;
+      setBrandImport(null);
+      setBrandApplied(
+        source?.kind === "domain"
+          ? `Brand applied from ${source.url ?? "your website"}. New apps use it; ask for a change to re-theme this app.`
+          : "Brand applied. New apps use it; ask for a change to re-theme this app.",
+      );
+    } catch (e) {
+      setBrandApplyError((e as Error).message);
+    } finally {
+      setBrandApplying(false);
+    }
+  }
   const [error, fail] = useState(""),
     [limit, setLimit] = useState(""),
     [busy, work] = useState("");
@@ -1171,6 +1253,30 @@ export function Studio({
         : "Attach data"}
       <ChevronDown size={13} />
     </button>
+  );
+  const brandPdfBtn = (
+    <>
+      <button
+        type="button"
+        disabled={!!busy || !!brandImport}
+        className="studio-attach"
+        title="Import a brand guidelines PDF"
+        onClick={() => brandPdfInput.current?.click()}
+      >
+        <FileText size={15} />
+        Brand PDF
+      </button>
+      <input
+        ref={brandPdfInput}
+        type="file"
+        hidden
+        accept="application/pdf,.pdf,text/plain,.txt,.md"
+        onChange={(e) => {
+          brandFile(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+    </>
   );
   // The model choice opens in place; only Manage keys goes to Settings,
   // and it keeps the typed request.
@@ -1468,6 +1574,11 @@ export function Studio({
   async function requestPlan(text: string) {
     const clean = text.trim();
     if (!clean || busy || planRun) return;
+    const brandUrl = brandDomainFromPrompt(clean);
+    if (brandUrl) {
+      void startBrandImport({ url: brandUrl }, `Reading ${brandUrl}…`);
+      return;
+    }
     if (!context.enabled) {
       fail("Plan mode needs Nexus Auto on this workspace. Switch to Build now or add a model key.");
       return;
@@ -1574,6 +1685,13 @@ export function Studio({
       request?.text ?? (repair ? fault : draft ? revision : prompt)
     ).trim();
     if (!text || busy) return;
+    if (!repair) {
+      const brandUrl = brandDomainFromPrompt(text);
+      if (brandUrl) {
+        void startBrandImport({ url: brandUrl }, `Reading ${brandUrl}…`);
+        return;
+      }
+    }
     const planForBuild = approved ?? (draft ? undefined : approvedPlan ?? undefined);
     // A new app whose request names data the map does not hold asks for it
     // in the chat first. A server without the check builds as before.
@@ -3371,6 +3489,14 @@ export function Studio({
                   </button>
                 </div>
               )}
+              {brandApplied && (
+                <div className="ed-note" role="status">
+                  <span>{brandApplied}</span>
+                  <button className="u-link" onClick={() => setBrandApplied("")}>
+                    Dismiss
+                  </button>
+                </div>
+              )}
               {modal !== "publish" && limit && (
                 <NexusLimit
                   message={`${limit} Your draft is still here to edit, save as a skill or publish.`}
@@ -3442,7 +3568,10 @@ export function Studio({
                       Map inventory
                     </button>
                   ) : (
-                    scopeBtn
+                    <>
+                      {scopeBtn}
+                      {brandPdfBtn}
+                    </>
                   )}
                   {!stock && providerBtn}
                   {!stock && (
@@ -3514,35 +3643,38 @@ export function Studio({
                 disabled={!!planRun || !!busy}
                 placeholder="Describe an app. Type @ to use your map…"
                 tools={
-                  <div
-                    className="mode-switch"
-                    role="group"
-                    aria-label="Build mode"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={mode === "plan"}
-                      title="Get a plan to check before anything is built."
-                      onClick={() => setMode("plan")}
+                  <>
+                    <div
+                      className="mode-switch"
+                      role="group"
+                      aria-label="Build mode"
                     >
-                      Plan
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={mode === "build"}
-                      onClick={() => {
-                        setMode("build");
-                        const text = planRequest.trim();
-                        setPlan(null);
-                        setPlanRequest("");
-                        setPlanError("");
-                        if (text) write(text);
-                        if (text) void build(false, { text });
-                      }}
-                    >
-                      Build
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        aria-pressed={mode === "plan"}
+                        title="Get a plan to check before anything is built."
+                        onClick={() => setMode("plan")}
+                      >
+                        Plan
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={mode === "build"}
+                        onClick={() => {
+                          setMode("build");
+                          const text = planRequest.trim();
+                          setPlan(null);
+                          setPlanRequest("");
+                          setPlanError("");
+                          if (text) write(text);
+                          if (text) void build(false, { text });
+                        }}
+                      >
+                        Build
+                      </button>
+                    </div>
+                    {brandPdfBtn}
+                  </>
                 }
               />
             )
@@ -3678,6 +3810,14 @@ export function Studio({
       className={draft ? "studio studio-draft" : "studio start home"}
     >
       {!modal && !editorOpen && alert}
+      {!modal && !editorOpen && brandApplied && (
+        <div className="ed-note" role="status">
+          <span>{brandApplied}</span>
+          <button className="u-link" onClick={() => setBrandApplied("")}>
+            Dismiss
+          </button>
+        </div>
+      )}
       {!modal && !editorOpen && limit && (
         <NexusLimit
           message={
@@ -3752,6 +3892,7 @@ export function Studio({
           tools={
             <>
               {scopeBtn}
+              {brandPdfBtn}
               {providerBtn}
               <VoiceInput
                 endpoint="/api/voice"
@@ -3875,6 +4016,51 @@ export function Studio({
         />
       ) : (
         draftEditor
+      )}
+      {brandImport && (
+        <Modal
+          title="Import brand"
+          busy={brandImport.phase === "loading" || brandApplying}
+          close={() => {
+            if (brandImport.phase !== "loading" && !brandApplying) {
+              setBrandImport(null);
+              setBrandApplyError("");
+            }
+          }}
+        >
+          {brandImport.phase === "loading" && (
+            <p className="studio-note" role="status">
+              {brandImport.label}
+            </p>
+          )}
+          {brandImport.phase === "error" && (
+            <>
+              <p className="brand-hint is-error" role="alert">
+                {brandImport.message}
+              </p>
+              <div className="studio-footer">
+                <button
+                  className="u-primary"
+                  onClick={() => setBrandImport(null)}
+                >
+                  Close
+                </button>
+              </div>
+            </>
+          )}
+          {brandImport.phase === "ready" && (
+            <BrandReview
+              result={brandImport.result}
+              busy={brandApplying}
+              error={brandApplyError}
+              onApply={(brand) => void applyBrand(brand)}
+              onCancel={() => {
+                setBrandImport(null);
+                setBrandApplyError("");
+              }}
+            />
+          )}
+        </Modal>
       )}
       {modal === "scope" && (
         <Modal

@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: brand import from a website, PDF or pasted guidelines (branch feat/brand-import)
+
+**Before:** the workspace brand in Settings > Brand was typed in by hand (name, logo, accent, corners, font, appearance). The builder ignored the workspace brand: it chose its own theme and copy, and an imported brand could not reach generated apps.
+
+**After:** Settings > Brand and the builder chat can import a brand in one step from a public website (`POST /api/brand/import`, HTTPS only, private, loopback, link-local and metadata addresses refused on every redirect, 2 MB and 8 second caps), a brand guidelines PDF (under 2.5 MB) or pasted text. Deterministic extraction reads colours, fonts, logo, name, hero copy, logo rules and voice; Nexus, when available, cleans them into tokens and maps a paid or unknown font to a bundled one with a note. The review step shows the Brand page live preview with swatches, fonts, logo and voice, each editable; nothing is saved until Apply, which calls the existing `POST /api/brand`. The brand schema gains optional secondary, ink and surface colours, a font note and voice notes; old stored brands and old clients keep working with defaults. The builder now writes the workspace brand's colours, radius and font into src/untl.json theme, puts the logo in the app header and uses the voice for copy; the brand CSS variables also set the app theme tokens so existing apps pick up the new brand when served. On hosted, the operator passes Nexus to `/api/brand/import` and the runtime accepts the extended brand fields. No new required environment variable.
+
+**Who sees it:** workspace owners importing a brand; apps generated or re-built after a brand is set; end-user pages served with the workspace brand.
+
+**Why:** brief "Untl is the map of a business, so its apps should look like that business". Tests: `src/brand_import.rs` (public HTTPS and redirect safety, HTML fixture extraction, guidelines text extraction), existing brand, site and runtime brand tests unchanged.
+
 ## 2026-12-20: review fixes: preview builds, builder Plan mode, AG-UI event sync, Mobbin references (branch fix/review-findings)
 
 **Before:** an anonymous preview workspace (try before signup on app.untl.fyi, or `POST /api/try` on self-host) could not build at all: Studio builds through `POST /api/agui/run` and both sandbox guards refused it (and Stop) with "Create a free account to connect sources." A Builder-role member got "Your role in this workspace cannot do this" from Plan mode, and the intent step silently never ran for them. Two hosted pollers of one AG-UI run could overwrite each other's stored events, so the stored list and its cursor could shrink. In Connections a preview visitor saw "Could not check Mobbin", and the card did not say that members' plans and builds use the workspace's Mobbin connection. Mobbin references failed with no trace: every error was dropped, the search used Mobbin deep search (AI scored, slow, 5 AI credits) inside a 4 second budget that also covered the token refresh, sent a fixed MCP protocol version instead of the one the server chose, and the operator forwarded no Mobbin log line.

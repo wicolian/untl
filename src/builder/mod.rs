@@ -363,7 +363,7 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         }
         None => None,
     };
-    let starter = if project.is_none() {
+    let mut starter = if project.is_none() {
         approved
             .as_ref()
             .and_then(|p| plan::starter_for(p, &metadata))
@@ -371,6 +371,12 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
     } else {
         None
     };
+    let brand = crate::brand::load(conn, user)?;
+    if let Some(brand) = &brand
+        && let Some(starter) = starter.as_mut()
+    {
+        crate::brand::seed_starter_theme(&mut starter.files, brand);
+    }
     let connections = connections_for(conn, user)?;
     let cites = crate::recall::search(conn, user, &prompt, crate::recall::BUILD_PASSAGES)?;
     if !cites.is_empty() {
@@ -382,6 +388,13 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
             let text: String = c["text"].as_str().unwrap_or("").chars().take(600).collect();
             let link = c["link"].as_str().unwrap_or("");
             notes.push_str(&format!("- {label}, {when} ({part}): {text} {link}\n"));
+        }
+    }
+    if let Some(brand) = &brand {
+        let note = crate::brand::builder_note(brand);
+        if !note.is_empty() {
+            notes.push_str("\n\n");
+            notes.push_str(&note);
         }
     }
     let jira = crate::connectors::meta_of(conn, user, "jira")?.is_some();
