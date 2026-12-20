@@ -11,3 +11,5 @@ End conditions: every app has a clear end, a date or a deal stage. Show it in th
 Records and tables: use useRecords for simple lists, polls, sign-ups and one-entry-at-a-time forms. Use tables plus functions for related things and rules (stock never below zero, one booking per seat, approvals). Check limits on the server from the ordered rows, not from a count read earlier on the page.
 
 Keys: keep the bound object's key field in each record that writes about a row (for example {sku, note}), so writes join back to the source object.
+
+Signed-in people: on an app shared with the workspace or its owners, viewer() from src/lib/untl.ts is the signed-in person and people() lists who can open the app. Stamp each write with viewer()?.name || viewer()?.email and never a fixed author such as "team". Build owner pickers from people(). On a public link both are empty: fall back to a name the person types, and never show an email list to a public link.

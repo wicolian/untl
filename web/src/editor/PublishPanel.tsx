@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Globe, Lock } from "lucide-react";
+import { Globe, UserCheck, Users } from "lucide-react";
 import { outputLabel, type StepDef } from "../liveTypes";
 import { Fold, Popover } from "./Popover";
 import { parseLocalInput } from "../time";
@@ -61,11 +61,14 @@ export function PublishPanel({
   onPrimary,
   onPrivate,
   privateDisabled,
+  share,
 }: {
   onClose: () => void;
   title?: string;
   hosted: boolean;
   assigned: boolean;
+  // Who the link opens for right now: anyone, workspace members or chosen people.
+  share?: "anyone" | "workspace" | "assigned";
   deadline: string;
   onDeadline: (value: string) => void;
   consent?: { checked: boolean; onChange: (value: boolean) => void };
@@ -103,6 +106,7 @@ export function PublishPanel({
   const [opened] = useState(() => Date.now());
   const preset = presets.find((p) => Math.abs(at - opened - p.ms) < 5 * 60000);
   const [picking, setPicking] = useState(!preset);
+  const who = share ?? (assigned ? "assigned" : "anyone");
   return (
     <Popover
       label={title ? `Publish ${title}` : "Publish"}
@@ -110,17 +114,29 @@ export function PublishPanel({
       focus={go}
     >
       <div className="ed-pub-who">
-        {assigned ? <Lock size={16} /> : <Globe size={16} />}
+        {who === "assigned" ? (
+          <UserCheck size={16} />
+        ) : who === "workspace" ? (
+          <Users size={16} />
+        ) : (
+          <Globe size={16} />
+        )}
         <div>
           <strong>
-            {assigned ? "Only the people you choose" : "Anyone with the link"}
+            {who === "assigned"
+              ? "Only the people you choose"
+              : who === "workspace"
+                ? "People in this workspace"
+                : "Anyone with the link"}
           </strong>
           <p>
-            {assigned
+            {who === "assigned"
               ? "They sign in to open it."
-              : hosted
-                ? "The link is public. People can open it and save answers without signing in."
-                : "Works for people who can reach this server."}
+              : who === "workspace"
+                ? "Members of this workspace sign in to open it. Nobody outside the workspace can."
+                : hosted
+                  ? "The link is public. People can open it and save answers without signing in."
+                  : "Works for people who can reach this server."}
           </p>
         </div>
       </div>
@@ -185,7 +201,7 @@ export function PublishPanel({
           </span>
         </div>
       )}
-      {consent && (
+      {consent && who === "anyone" && (
         <label className="ed-pub-consent">
           <Checkbox
             checked={consent.checked}

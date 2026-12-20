@@ -34,6 +34,7 @@ export type Candidate = {
   customDomain?: boolean;
   deadline: number;
   productVersions: Record<string, number>;
+  shareWith?: "workspace" | "owner";
 };
 type Step = { hash: string; schema: string };
 type Result = {

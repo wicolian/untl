@@ -213,6 +213,13 @@ export type AppRun = AppSummary &
     customDomain?: boolean;
     // The signed-in person, on the app's own subdomain only.
     user?: { id: string; email: string };
+    // The signed-in member opening an app shared with the workspace (or its
+    // owners), and the people who can open that app. Never sent to a public
+    // link viewer or a guest.
+    viewer?: { id: string; name: string; email: string; role: string };
+    people?: { id: string; name: string; email: string; role: string }[];
+    // Who the link opens for: "workspace" or "owner". Absent means anyone with the link.
+    shareWith?: "workspace" | "owner";
     // Owner reads only: the app's own subdomain, when one is connected.
     site?: { host: string; plan: import("./CustomDomain").SitePlan };
     accessPlan?: import("./Assignments").AccessPlan;

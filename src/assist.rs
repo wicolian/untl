@@ -1108,12 +1108,14 @@ struct Prepared {
 
 async fn ask(
     State(db): State<Database>,
+    h: HeaderMap,
     Path(token): Path<String>,
     Json(body): Json<AskBody>,
 ) -> Outcome<Json<Value>> {
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
     }
+    crate::apps::share_open(&db, &h, &token).await?;
     let question = parse_question(Some(&body.question))?;
     let turns = parse_turns(body.turns.as_ref())?;
     let token_for_tx = token.clone();

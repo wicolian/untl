@@ -1592,15 +1592,23 @@ async fn guest_table(
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
     }
-    crate::apps::link_open(&db, &token).await?;
-    if let Some(reply) = crate::cloud::proxy(&db, &token, &format!("/tables/{table}"), None).await? {
+    let access = crate::apps::share_open(&db, &h, &token).await?;
+    let bearer = access.bearer().await?;
+    if let Some(reply) =
+        crate::cloud::proxy_as(&db, &token, &format!("/tables/{table}"), None, bearer.as_deref())
+            .await?
+    {
         return Ok(Json(reply));
     }
+    let member = access.viewer.clone();
     db.transact(move |conn, now| {
         let data = app_data(conn, &token, now)?;
         rate(conn, &data.id, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
-        let viewer = crate::embed_token::session_viewer(conn, &data.id, &h, now)?
-            .unwrap_or(crate::rows::Viewer::Link);
+        let viewer = match &member {
+            Some(viewer) => crate::rows::Viewer::Person(viewer.email.clone()),
+            None => crate::embed_token::session_viewer(conn, &data.id, &h, now)?
+                .unwrap_or(crate::rows::Viewer::Link),
+        };
         let scope = crate::rows::scope_as(conn, &data.id, viewer)?;
         let rows = table_rows(conn, &scope, &data.schema, &table)?;
         Ok(Json(json!({"rows": rows})))
@@ -1625,11 +1633,21 @@ async fn guest_fn(
     if extras.confirmed {
         forward["confirmed"] = json!(true);
     }
-    crate::apps::link_open(&db, &token).await?;
-    if let Some(reply) = crate::cloud::proxy(&db, &token, &format!("/fn/{name}"), Some(forward)).await? {
+    let access = crate::apps::share_open(&db, &h, &token).await?;
+    let bearer = access.bearer().await?;
+    if let Some(reply) = crate::cloud::proxy_as(
+        &db,
+        &token,
+        &format!("/fn/{name}"),
+        Some(forward),
+        bearer.as_deref(),
+    )
+    .await?
+    {
         crate::usage::by_key(&db, &token, crate::usage::Kind::Action, &name).await;
         return Ok(Json(reply));
     }
+    let member = access.viewer.clone();
     #[allow(clippy::large_enum_variant)]
     enum Ran {
         Done(Value),
@@ -1639,9 +1657,18 @@ async fn guest_fn(
     let ran = db
         .transact(move |conn, now| {
             let data = app_data(conn, &token, now)?;
-            let viewer = crate::embed_token::session_viewer(conn, &data.id, &h, now)?;
-            let (caller, who) = match &viewer {
-                Some(crate::rows::Viewer::Embed { email, .. }) => (crate::actions::Caller::user(email), email.clone()),
+            let viewer = match &member {
+                Some(viewer) => Some(crate::rows::Viewer::Person(viewer.email.clone())),
+                None => crate::embed_token::session_viewer(conn, &data.id, &h, now)?,
+            };
+            let (caller, who) = match (&member, &viewer) {
+                (Some(member), _) => (
+                    crate::actions::Caller::member(member.role, &member.email),
+                    member.email.clone(),
+                ),
+                (None, Some(crate::rows::Viewer::Embed { email, .. })) => {
+                    (crate::actions::Caller::user(email), email.clone())
+                }
                 _ => (crate::actions::Caller::guest(), crate::usage::LINK_VISITOR.to_owned()),
             };
             let scope = crate::rows::scope_as(conn, &data.id, viewer.unwrap_or(crate::rows::Viewer::Link))?;

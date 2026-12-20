@@ -2,6 +2,37 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: Workspace sharing, signed-in viewer identity and private previews (branch feat/team-share)
+
+**Before:** Publish offered only "Anyone with the link" (public) or "Assigned people" (a 64-character Account ID per
+person, shown nowhere in Settings). A team app could not be shared with the workspace. "Try it privately first" was
+greyed out whenever the public consent was unchecked or assigned access was incomplete. Apps had no signed-in viewer,
+so saves were stamped "by team" and owner pickers listed nobody. The Publish panel said "Reads nothing from your map"
+while the app read attached lists, and "Until" defaulted to one day outside the demo.
+
+**After:** Publish has a third option, "People in this workspace": the app's link opens only for signed-in members of
+the app's workspace (owner, builder or viewer), and anyone else gets 401 without a session or 403 from another
+workspace, with no member list or email in the answer. Assigned people and the Account ID path are unchanged.
+"Try it privately first" publishes an owner-only preview link (`shareWith: "owner"`) that only workspace owners can
+open, without needing the public consent. For workspace and owner shared apps the page receives `window.untl.user`
+(`{id, name, email, role}`, the member's stable id and workspace role) and `window.untl.people` (the people who can
+open that app, by name and email; owners only for a preview), and server actions and table functions run as that
+member (caller role and email; `_untlUser` on the hosted runtime). The builder library adds `viewer()`, `viewerName()`
+and `people()`, and the builder, skill and generator prompts stamp writes with the signed-in person and build owner
+pickers from the people who can open the app. Public link viewers and guests receive neither `user` nor `people`.
+Workspace-shared hosted apps open on the Studio origin; the runtime accepts their share calls only with a short-lived
+viewer session minted by the private operator and refuses anonymous calls. Sharing is refused at publish together
+with assigned access, embeds, custom domains, AI steps, the assistant or sign-in imports. The Publish panel now counts
+the attached lists it reads, and "Until" defaults to one week outside demo workspaces (demo keeps 24 hours).
+
+**Who sees it:** workspace members opening an app shared with the workspace; workspace owners opening a private
+preview; anonymous visitors of a workspace-shared link now see "Sign in to open this app" instead of the app; public
+link apps are unchanged.
+
+**Why:** findings 3, 4, 5 and P2 27 from the team test run. Boundary tests: `src/share_tests.rs` (anonymous, outsider
+and a refused member get no people list; fails on the old code), runtime `test.cjs` (workspace share refuses anonymous
+calls and passes the viewer to server actions), `web/tests/frameBoot.test.ts` (viewer and people only with identity).
+
 ## 2026-12-20: Demo planning, saved results and Studio previews
 
 - In a hosted demo, planning returns the generation slot that approval needs. The shared daily limit still counts each call. Date-based plans and imports respect the demo expiry.

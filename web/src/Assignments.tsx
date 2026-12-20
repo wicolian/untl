@@ -12,6 +12,7 @@ import {
   Link2,
   Plus,
   Square,
+  UserCheck,
   Users,
 } from "lucide-react";
 import { api, ApiError } from "./api";
@@ -373,6 +374,8 @@ function LinkedRows({
   );
 }
 
+export type ShareScope = "anyone" | "workspace" | "assigned";
+
 export function AccessEditor({
   stock,
   context,
@@ -380,6 +383,9 @@ export function AccessEditor({
   deadline,
   initial,
   onChange,
+  scope,
+  onScope,
+  canAssign,
 }: {
   stock?: string;
   context: WorkspaceData;
@@ -387,8 +393,22 @@ export function AccessEditor({
   deadline: number;
   initial?: AccessPlan;
   onChange: (plan: AccessPlan | null, valid: boolean) => void;
+  // Who can open the app: anyone with the link, workspace members, or the
+  // people chosen one by one. Assigned needs attached data (canAssign).
+  scope?: ShareScope;
+  onScope?: (scope: ShareScope) => void;
+  canAssign?: boolean;
 }) {
-  const [assigned, setAssigned] = useState(!!stock || !!initial);
+  const [ownScope, setOwnScope] = useState<ShareScope>(
+    stock || initial ? "assigned" : "anyone",
+  );
+  const current = scope ?? ownScope;
+  const assigned = current === "assigned";
+  const changeScope = (next: ShareScope) => {
+    if (onScope) onScope(next);
+    else setOwnScope(next);
+    if (next === "assigned" && !selected) choose(sourceId);
+  };
   const fresh = () => ({
     ...blank(),
     fields: stock ? selection[0].fields : [],
@@ -505,24 +525,38 @@ export function AccessEditor({
         >
           <button
             type="button"
-            aria-pressed={!assigned}
-            onClick={() => setAssigned(false)}
+            aria-pressed={current === "anyone"}
+            onClick={() => changeScope("anyone")}
           >
             <Link2 size={16} />
             Anyone with the link
           </button>
           <button
             type="button"
-            aria-pressed={assigned}
-            onClick={() => {
-              if (!selected) choose(sourceId);
-              setAssigned(true);
-            }}
+            aria-pressed={current === "workspace"}
+            onClick={() => changeScope("workspace")}
           >
             <Users size={16} />
-            Assigned people
+            People in this workspace
           </button>
+          {canAssign && (
+            <button
+              type="button"
+              aria-pressed={assigned}
+              onClick={() => changeScope("assigned")}
+            >
+              <UserCheck size={16} />
+              Assigned people
+            </button>
+          )}
         </div>
+      )}
+      {current === "workspace" && !stock && (
+        <p>
+          Members of this workspace sign in with their Untl account to open the
+          app and save to it. Nobody outside the workspace can open the link.
+          Invite people under Settings, then Members.
+        </p>
       )}
       {assigned && (
         <>

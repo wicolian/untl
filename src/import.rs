@@ -312,6 +312,7 @@ async fn create_from_manifest(db: &Database, h: &HeaderMap, value: Value) -> Out
         embed: None,
         project: None,
         require_sign_in: true,
+        share_with: None,
     };
     // The review's rule goes in with the launch: stored here and sent with a
     // hosted deploy, so it holds from the first call on either runtime.

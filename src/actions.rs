@@ -62,6 +62,12 @@ impl Caller {
         Self { role: "user", email: Some(email.to_lowercase()) }
     }
 
+    /// A signed-in member of the workspace that owns a workspace-shared app.
+    /// The role is their role there: owner, builder or viewer.
+    pub fn member(role: &'static str, email: &str) -> Self {
+        Self { role, email: Some(email.to_lowercase()) }
+    }
+
     /// Today's two callers: the Studio session (`owner`) or a link guest.
     pub fn legacy(owner: bool) -> Self {
         if owner {

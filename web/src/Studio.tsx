@@ -91,7 +91,11 @@ import {
 import { api, ApiError } from "./api";
 import { receiptLine } from "./receipt";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
-import { AccessEditor, type AccessPlan } from "./Assignments";
+import { AccessEditor, type AccessPlan, type ShareScope } from "./Assignments";
+
+// A new app stays open for a week; a demo workspace keeps its 24 hour rule.
+const defaultRunMs = () =>
+  location.hostname === "demo.untl.fyi" ? 86400000 : 7 * 86400000;
 import Frame from "./Frame";
 import type { PreviewTables } from "./frameBoot";
 import type { ActionExtras } from "./Frame";
@@ -1003,7 +1007,7 @@ export function Studio({
               365 * 86400000,
               Math.max(3600000, again.deadline - again.createdAt),
             )
-          : 86400000),
+          : defaultRunMs()),
     ),
   );
   const [frame, reset] = useState(0);
@@ -2306,6 +2310,14 @@ export function Studio({
     plan: AccessPlan | null;
     valid: boolean;
   }>(() => ({ plan: againPlan, valid: true }));
+  // Who can open the app. Assigned keeps its own per-person plan in access.
+  const [shareScope, setShareScope] = useState<ShareScope>(() =>
+    againPlan || again?.accessPlan
+      ? "assigned"
+      : again?.shareWith === "workspace"
+        ? "workspace"
+        : "anyone",
+  );
   const [embedHost, setEmbedHost] = useState(() => again?.embedOrigin ?? "");
   const [site, setSite] = useState(
     () => !!againPlan && again?.customDomain === true,
@@ -2375,9 +2387,12 @@ export function Studio({
       }));
   }, [selection, layout, stock, context.datasets]);
   const hasData = context.runtime === "aws" && launchSelection.length > 0;
-  const customDomain = hasData && !!access.plan && site;
+  const assignedShare = shareScope === "assigned" || !!stock;
+  const workspaceShare = shareScope === "workspace" && !stock;
+  const customDomain = hasData && assignedShare && !!access.plan && site;
   const address = site ? siteOrigin(embedHost) : hostOrigin(embedHost);
-  const extrasShown = !stock && !(hasData && access.plan) && !site;
+  const extrasShown =
+    !stock && !(hasData && assignedShare) && !site && !workspaceShare;
   const launchSites = embedChoiceOf(sites, context.runtime === "aws");
   const askChoice: Assistant | null = askOn
     ? {
@@ -2394,11 +2409,13 @@ export function Studio({
       }
     : null;
   const canLaunch =
-    (!hasData ||
-      (access.valid &&
-        (access.plan !== null
-          ? (!site && !embedHost) || !!address
-          : !stock && allowPublic))) &&
+    (workspaceShare
+      ? true
+      : !hasData ||
+        (access.valid &&
+          (access.plan !== null
+            ? (!site && !embedHost) || !!address
+            : !stock && allowPublic))) &&
     !(extrasShown && launchSites.invalid);
   const [trial, test] = useState<Candidate>();
   const requiresTest =
@@ -2421,7 +2438,10 @@ export function Studio({
     // and open the app's Share panel with it.
     const link =
       app.token && !app.accessPlan
-        ? (app.guestOrigin || location.origin).replace(/\/+$/, "") +
+        ? (app.shareWith ? location.origin : app.guestOrigin || location.origin).replace(
+            /\/+$/,
+            "",
+          ) +
           "/a/" +
           app.token
         : "";
@@ -2431,15 +2451,17 @@ export function Studio({
     launch(app);
   }
   async function publish(
-    preview = false,
+    preview: boolean | "owner" = false,
     inline?: { deadline: number; access: Extract<AccessAnswer, { who: string }> },
   ) {
+    // "owner" publishes a private preview only the workspace's owners can open.
+    const privateShare = preview === "owner";
     if (inline && draft && !busy && !canLaunch) {
       // The full panel says what is missing before this can go live.
       openPublish();
       return;
     }
-    if (!draft || busy || !canLaunch) return;
+    if (!draft || busy || !(privateShare || canLaunch)) return;
     work("Launching…");
     fail("");
     try {
@@ -2450,7 +2472,7 @@ export function Studio({
           throw Error(
             "This component view needs its original review action. Generate a new layout.",
           );
-        if (access.plan) {
+        if (assignedShare && access.plan) {
           const root = context.datasets.find(
             (d) => d.id === access.plan?.sourceId,
           );
@@ -2471,15 +2493,16 @@ export function Studio({
         }
       }
       await flushSaves();
+      const extrasFor = !privateShare && extrasShown;
       const file = draftFileOf(
         draft,
         draft.steps?.length && location.hostname !== "demo.untl.fyi"
           ? chosenAiLimit
           : undefined,
         {
-          assistant: extrasShown ? askChoice : null,
+          assistant: extrasFor ? askChoice : null,
           embed:
-            extrasShown && launchSites.origins.length
+            extrasFor && launchSites.origins.length
               ? { origins: launchSites.origins }
               : null,
         },
@@ -2499,9 +2522,20 @@ export function Studio({
               ),
             )
           : versions,
-        embedOrigin: hasData && access.plan && embedHost ? address : undefined,
-        customDomain: customDomain || undefined,
-        accessPlan: hasData ? (access.plan ?? undefined) : undefined,
+        embedOrigin:
+          !privateShare && hasData && assignedShare && access.plan && embedHost
+            ? address
+            : undefined,
+        customDomain: privateShare ? undefined : customDomain || undefined,
+        accessPlan:
+          !privateShare && hasData && assignedShare
+            ? (access.plan ?? undefined)
+            : undefined,
+        ...(privateShare
+          ? { shareWith: "owner" as const }
+          : workspaceShare
+            ? { shareWith: "workspace" as const }
+            : {}),
         title: draft.title.trim(),
         html: draft.html,
         file,
@@ -2515,14 +2549,14 @@ export function Studio({
                 : { aiLimit: chosenAiLimit }),
             }
           : {}),
-        ...(extrasShown && askChoice ? { assistant: askChoice } : {}),
-        ...(extrasShown && launchSites.origins.length
+        ...(extrasFor && askChoice ? { assistant: askChoice } : {}),
+        ...(extrasFor && launchSites.origins.length
           ? { embed: { origins: launchSites.origins } }
           : {}),
         deadline: inline?.deadline ?? parseLocalInput(deadline),
         ...(draft.agentDraftId ? { draftId: draft.agentDraftId } : {}),
       };
-      if (preview || requiresTest) {
+      if ((preview && !privateShare) || requiresTest) {
         test(candidate);
         return;
       }
@@ -2841,7 +2875,7 @@ export function Studio({
       return;
     }
     setPublishBlock("");
-    if (!again) editAccess(null, true);
+    if (!again) editAccess(assignedShare ? access.plan : null, true);
     confirmPublic(false);
     open("publish");
   }
@@ -2995,7 +3029,7 @@ export function Studio({
   const publishHint =
     hasData && !access.plan && stock
       ? "Choose who counts each item under Who can open it."
-      : access.plan && !access.valid
+      : assignedShare && access.plan && !access.valid
         ? "Finish choosing people under Who can open it."
         : extrasShown && launchSites.invalid
           ? "Fix the website address under Allowed websites."
@@ -3128,20 +3162,37 @@ export function Studio({
               onClose={() => open(null)}
               title={draft.title.trim() || "this app"}
               canDo={
-                hasServer(draft) || (draft.steps?.length ?? 0) > 0
-                  ? "Saves answers to its own tables. Reads nothing from your map."
-                  : "Runs in this browser. Reads nothing from your map."
+                (hasServer(draft) || (draft.steps?.length ?? 0) > 0
+                  ? "Saves answers to its own tables."
+                  : "Runs in this browser.") +
+                " " +
+                (launchSelection.length === 0
+                  ? "Reads nothing from your map."
+                  : `Reads ${launchSelection.length} ${launchSelection.length === 1 ? "list" : "lists"} from your map.`)
               }
               onDetails={() => {
                 open(null);
                 setContractRequest((n) => n + 1);
               }}
               hosted={context.runtime === "aws"}
-              assigned={hasData && !!access.plan}
+              assigned={assignedShare && hasData && !!access.plan}
+              share={
+                stock
+                  ? "assigned"
+                  : workspaceShare
+                    ? "workspace"
+                    : assignedShare
+                      ? "assigned"
+                      : "anyone"
+              }
               deadline={deadline}
               onDeadline={until}
               consent={
-                context.runtime === "aws" && hasData && !access.plan && !stock
+                context.runtime === "aws" &&
+                hasData &&
+                !assignedShare &&
+                !stock &&
+                !workspaceShare
                   ? { checked: allowPublic, onChange: confirmPublic }
                   : undefined
               }
@@ -3193,7 +3244,7 @@ export function Studio({
               }
               sitesCount={launchSites.origins.length}
               access={
-                hasData ? (
+                hasData || !stock ? (
                   <>
                     <AccessEditor
                       stock={stock?.expected}
@@ -3202,8 +3253,11 @@ export function Studio({
                       deadline={parseLocalInput(deadline)}
                       initial={access.plan ?? undefined}
                       onChange={editAccess}
+                      scope={shareScope}
+                      onScope={setShareScope}
+                      canAssign={hasData}
                     />
-                    {access.plan && location.hostname !== "demo.untl.fyi" && (
+                    {assignedShare && access.plan && location.hostname !== "demo.untl.fyi" && (
                       <>
                         <div
                           className="site-modes"
@@ -3261,7 +3315,7 @@ export function Studio({
                         )}
                       </>
                     )}
-                    {access.plan && (
+                    {assignedShare && access.plan && (
                       <p className="studio-note">
                         Everyone gets the same app code. Keep private values in
                         assigned fields and out of the code and title.
@@ -3272,6 +3326,7 @@ export function Studio({
               }
               warning={
                 noAccessLeft &&
+                assignedShare &&
                 access.plan !== null &&
                 (!access.valid || access.plan.assignments.length === 0) ? (
                   <p className="ed-pub-error">
@@ -3296,7 +3351,7 @@ export function Studio({
               }
               primaryDisabled={
                 !!publishBlock ||
-                !outdated && (!canLaunch || !(parseLocalInput(deadline) > Date.now()))
+                (!outdated && (!canLaunch || !(parseLocalInput(deadline) > Date.now())))
               }
               onPrimary={
                 outdated
@@ -3313,12 +3368,10 @@ export function Studio({
                     }
                   : () => void publish()
               }
-              onPrivate={
-                !requiresTest && context.runtime === "aws" && !outdated
-                  ? () => void publish(true)
-                  : undefined
+              onPrivate={!outdated ? () => void publish("owner") : undefined}
+              privateDisabled={
+                !draft.title.trim() || !(parseLocalInput(deadline) > Date.now())
               }
-              privateDisabled={!canLaunch || !(parseLocalInput(deadline) > Date.now())}
             />
           )}
         </div>
@@ -4160,7 +4213,7 @@ export function Studio({
               acceptSnapshot(snap, approved);
               editAccess(null, true);
               confirmPublic(false);
-              until(local(Date.now() + 86400000));
+              until(local(Date.now() + defaultRunMs()));
               setOutdated(false);
               edit("");
               write("");
@@ -4356,6 +4409,8 @@ export function CustomApp({
   const [expired, blocked] = useState(false),
     [newer, stale] = useState(false),
     [updated, setUpToDate] = useState(false);
+  // A workspace-shared app opened without a session: ask the person to sign in.
+  const [signIn, needSignIn] = useState(false);
   const typing = useRef(false);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -4405,6 +4460,7 @@ export function CustomApp({
       setUpToDate(false);
       fail("");
       notice("");
+      needSignIn(false);
     } catch (e) {
       if (
         participant &&
@@ -4413,10 +4469,18 @@ export function CustomApp({
       ) {
         set(undefined);
         fail(e.message);
+      } else if (
+        guest &&
+        !participant &&
+        e instanceof ApiError &&
+        e.status === 401
+      ) {
+        set(undefined);
+        needSignIn(true);
       } else if (e instanceof ApiError && e.status === 410) blocked(true);
       else fail((e as Error).message);
     }
-  }, [path, participant, request]);
+  }, [path, participant, guest, request]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -4620,6 +4684,25 @@ export function CustomApp({
         </section>
       </main>
     );
+  if (signIn && guest && !participant)
+    return (
+      <main className="guest-ended">
+        <section>
+          {pageBrand() ? (
+            <BrandMark brand={pageBrand()!} size={28} />
+          ) : (
+            <img src="/mark.svg" width="28" height="28" alt="Untl" />
+          )}
+          <h1>Sign in to open this app</h1>
+          <p>This app is shared with a workspace. Sign in with your Untl account to open it.</p>
+          <p className="guest-ended-next">
+            <a className="u-primary" href="/">
+              Sign in
+            </a>
+          </p>
+        </section>
+      </main>
+    );
   if (!app)
     return (
       <div className="zero">
@@ -4683,7 +4766,8 @@ export function CustomApp({
             }
           : undefined
       }
-      user={site ? app.user : undefined}
+      user={site ? app.user : app.viewer}
+      people={app.viewer ? app.people : undefined}
       rowsScoped={
         guest && !site && !participant && !app.user && app.rowsScoped === true
           ? true
