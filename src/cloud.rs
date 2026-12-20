@@ -329,32 +329,106 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     };
     let ident = id.to_string();
     db.transact(move |conn, _| {
+        apply_sync(
+            conn,
+            user,
+            &ident,
+            &state,
+            version,
+            release,
+            deadline,
+            ended,
+            (first_save, last_save),
+            pulled.as_ref(),
+        )
+    })
+    .await
+}
+
+/// Apply one runtime read's result to the workspace database. It writes only
+/// what actually changed: the hosted operator saves the whole snapshot when
+/// the bytes differ and refuses a concurrent save, so a read that rewrites
+/// identical rows makes two page-load reads conflict (409) for no reason.
+#[allow(clippy::too_many_arguments)]
+fn apply_sync(
+    conn: &Connection,
+    user: i64,
+    ident: &str,
+    state: &str,
+    version: i64,
+    release: i64,
+    deadline: Option<i64>,
+    ended: Option<i64>,
+    saves: (Option<i64>, Option<i64>),
+    pulled: Option<&Value>,
+) -> Outcome<()> {
+    let current = conn
+        .query_row(
+            "SELECT state,version,release,deadline,closed FROM custom_apps WHERE id=?1 AND owner=?2",
+            params![ident, user],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((old_state, old_version, old_release, old_deadline, old_closed)) = current else {
+        return Ok(());
+    };
+    let changed = if version > old_version {
+        true
+    } else if version == old_version {
+        old_state != state
+            || release > old_release
+            || deadline.is_some_and(|d| d != old_deadline)
+    } else {
+        false
+    };
+    if changed {
         conn.execute(
             "UPDATE custom_apps SET state=?1,version=?2,release=MAX(release,?3),deadline=COALESCE(?6,deadline) WHERE id=?4 AND owner=?5 AND version<=?2",
             params![state, version, release, ident, user, deadline],
         )?;
-        if let Some(reply) = &pulled {
-            crate::live::import_hosted(conn, &ident, reply)?;
-        }
-        if let (Some(first), Some(last)) = (first_save, last_save) {
+    }
+    if let Some(reply) = pulled {
+        crate::live::import_hosted(conn, ident, reply)?;
+    }
+    if let (Some(first), Some(last)) = saves {
+        let known: Option<(i64, i64)> = conn
+            .query_row("SELECT first,last FROM app_saves WHERE app=?1", [ident], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let next = match known {
+            Some((f, l)) => (f.min(first), l.max(last)),
+            None => (first, last),
+        };
+        if known != Some(next) {
             conn.execute(
                 "INSERT INTO app_saves(app,first,last) VALUES(?1,?2,?3)
                  ON CONFLICT(app) DO UPDATE SET first=MIN(first,excluded.first), last=MAX(last,excluded.last)",
-                params![ident, first, last],
+                params![ident, next.0, next.1],
             )?;
         }
-        if let Some(when) = ended {
+    }
+    if let Some(when) = ended {
+        if old_closed != Some(when) {
             conn.execute(
                 "UPDATE custom_apps SET closed=?1,access=NULL WHERE id=?2 AND owner=?3",
                 params![when, ident, user],
             )?;
-            // A completed job may already have retired on its final submission.
-            conn.execute("UPDATE deployments SET retired=1 WHERE id=?", [ident])?;
         }
-        Ok(())
-    })
-    .await
+        // A completed job may already have retired on its final submission.
+        conn.execute("UPDATE deployments SET retired=1 WHERE id=? AND retired=0", [ident])?;
+    }
+    Ok(())
 }
+
 pub async fn reclaim(db: Database) {
     let mut tick = tokio::time::interval(Duration::from_secs(10));
     loop {
@@ -454,5 +528,43 @@ pub async fn proxy(
 pub async fn discard(id: &str) {
     if call(json!({"op":"close","id":id})).await.is_err() {
         eprintln!("Cloud deployment cleanup failed. The grant will expire on its deadline.")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A hosted page load fires several reads at once. A read that finds
+    /// nothing new must not rewrite the snapshot, or the other reads conflict.
+    #[tokio::test]
+    async fn a_read_with_nothing_new_leaves_the_workspace_file_untouched() {
+        let path = PathBuf::from("target")
+            .join(format!("sync-test-{}", crate::model::token()))
+            .join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let app = "a".repeat(64);
+        let ident = app.clone();
+        db.transact(move |conn, now| {
+            conn.execute("INSERT INTO owners(id,email,name,hash) VALUES(1,'o@example.test','O','h')", [])?;
+            conn.execute(
+                "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline,state,version,release) VALUES(?1,1,'T','<p>x</p>','{}',?2,?3,'{}',1,1)",
+                params![ident, now, now + 86_400_000],
+            )?;
+            conn.execute("INSERT INTO deployments(id,origin,server) VALUES(?1,'https://run.untl.fyi','')", [&ident])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let ident = app.clone();
+        db.transact(move |conn, _| {
+            apply_sync(conn, 1, &ident, "{}", 1, 1, None, None, (None, None), None)
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before, "an unchanged read rewrote the snapshot");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }

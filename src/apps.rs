@@ -323,7 +323,7 @@ pub(crate) fn default_rule(html: &str, schema: &crate::tables::Schema) -> Option
 /// True when a starter or template file carries sample rows for its own
 /// tables only: every table its load_sample function writes is not bound to a
 /// map object, so seeding it at publish never copies rows into the shared store.
-fn own_sample_only(parts: &crate::appfile::Parts) -> bool {
+pub(crate) fn own_sample_only(parts: &crate::appfile::Parts) -> bool {
     let Some(spec) = parts.functions.get("load_sample") else {
         return false;
     };

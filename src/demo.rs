@@ -545,47 +545,14 @@ async fn story(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>
         Err(ready) => return Ok(Json(ready)),
     };
     let user = plan.user;
-    let remote = crate::cloud::origin().is_some();
 
-    // Northwind: the usage dashboard on the product usage object.
-    let dashboard = launch(&db, user, &plan.dashboard).await?;
-    if remote {
-        // Hosted map records live in the runtime: the app's own owner function adds them.
-        run(&db, user, &dashboard, "load_sample", json!({}), None).await?;
-    }
-    set_rule(&db, user, &dashboard, json!({"kind": "match", "field": "domain", "by": "domain"})).await?;
-    // Ana opens it twice and runs one action.
-    run(&db, user, &dashboard, "view", json!({}), Some(ANA)).await?;
-
-    // Globex: the approval flow, with requests from Globex people.
-    let approval = launch(&db, user, &plan.approval).await?;
-    run(&db, user, &approval, "load_sample", json!({}), None).await?;
-    set_rule(&db, user, &approval, json!({"kind": "match", "field": "requester", "by": "domain"})).await?;
-    run(
-        &db,
-        user,
-        &approval,
-        "submit_request",
-        json!({"title": "Audit log export for security review", "requester": BEN, "detail": "Our security team needs a CSV of every approval.", "amount": 0, "at": "2026-12-19T10:20"}),
-        Some(BEN),
-    )
-    .await?;
-    if let Some(id) = first_row(&db, user, &approval, "requests", "title", "Sandbox workspace for QA").await? {
-        run(
-            &db,
-            user,
-            &approval,
-            "approve_request",
-            json!({"request": id, "by": "Dana Reyes", "at": "2026-12-19T11:05"}),
-            None,
-        )
-        .await?;
-    }
-
-    // Brightline: a POC that ran its course and closed when the deal was won.
-    let closed = launch(&db, user, &plan.closed).await?;
-    run(&db, user, &closed, "load_sample", json!({}), None).await?;
-    run(&db, user, &closed, "run_preview", json!({"at": "2026-12-11T15:40"}), None).await?;
+    // The three apps are independent: launch and set up each one at once, so
+    // the hosted runtime deploys and actions overlap instead of adding up.
+    let (dashboard, approval, closed) = tokio::try_join!(
+        setup_dashboard(&db, user, &plan.dashboard),
+        setup_approval(&db, user, &plan.approval),
+        setup_closed(&db, user, &plan.closed),
+    )?;
 
     let ids = (dashboard.clone(), approval.clone(), closed.clone());
     db.transact(move |conn, now| backfill(conn, user, &ids, now)).await?;
@@ -830,25 +797,92 @@ fn match_review(conn: &Connection, user: i64, now: i64) -> Outcome<()> {
     Ok(())
 }
 
-async fn launch(db: &Database, user: i64, p: &Planned) -> Outcome<String> {
+/// Northwind: the usage dashboard on the product usage object.
+async fn setup_dashboard(db: &Database, user: i64, p: &Planned) -> Outcome<String> {
+    let rule = json!({"kind": "match", "field": "domain", "by": "domain"});
+    let (app, seeded) = launch(db, user, p, Some(&rule)).await?;
+    if crate::cloud::origin().is_some() && !seeded {
+        // Hosted map records live in the runtime: the app's own owner function
+        // adds them. A local workspace seeded them with the map object.
+        run(db, user, &app, "load_sample", json!({}), None).await?;
+    }
+    // Ana opens it twice and runs one action.
+    run(db, user, &app, "view", json!({}), Some(ANA)).await?;
+    Ok(app)
+}
+
+/// Globex: the approval flow, with requests from Globex people.
+async fn setup_approval(db: &Database, user: i64, p: &Planned) -> Outcome<String> {
+    let rule = json!({"kind": "match", "field": "requester", "by": "domain"});
+    let (app, seeded) = launch(db, user, p, Some(&rule)).await?;
+    if !seeded {
+        run(db, user, &app, "load_sample", json!({}), None).await?;
+    }
+    run(
+        db,
+        user,
+        &app,
+        "submit_request",
+        json!({"title": "Audit log export for security review", "requester": BEN, "detail": "Our security team needs a CSV of every approval.", "amount": 0, "at": "2026-12-19T10:20"}),
+        Some(BEN),
+    )
+    .await?;
+    if let Some(id) = first_row(db, user, &app, "requests", "title", "Sandbox workspace for QA").await? {
+        run(
+            db,
+            user,
+            &app,
+            "approve_request",
+            json!({"request": id, "by": "Dana Reyes", "at": "2026-12-19T11:05"}),
+            None,
+        )
+        .await?;
+    }
+    Ok(app)
+}
+
+/// Brightline: a POC that ran its course and closed when the deal was won.
+async fn setup_closed(db: &Database, user: i64, p: &Planned) -> Outcome<String> {
+    let (app, seeded) = launch(db, user, p, None).await?;
+    if !seeded {
+        run(db, user, &app, "load_sample", json!({}), None).await?;
+    }
+    run(db, user, &app, "run_preview", json!({"at": "2026-12-11T15:40"}), None).await?;
+    Ok(app)
+}
+
+/// Launch one story app with its row rule, when it has one, stored and sent
+/// with the deploy instead of a second hosted call. Returns the app id and
+/// whether publish already ran its own load_sample.
+async fn launch(db: &Database, user: i64, p: &Planned, rule: Option<&Value>) -> Outcome<(String, bool)> {
+    let parts = crate::appfile::parse(&p.file)?;
+    let seeded = crate::apps::own_sample_only(&parts);
+    let rule = match rule {
+        Some(value) => {
+            let schema = crate::tables::schema_from(&parts.tables)?;
+            crate::rows::parse_rule(value, &schema)?
+        }
+        None => None,
+    };
     let input: crate::apps::Launch = serde_json::from_value(json!({
         "title": p.title, "html": p.file, "file": p.file, "selection": [],
         "deadline": p.deadline, "project": p.project,
     }))
     .map_err(|_| Error::internal())?;
-    let out = crate::apps::publish(db, user, input).await?;
-    out["id"].as_str().map(str::to_owned).ok_or_else(Error::internal)
+    let out = crate::apps::publish_with(db, user, input, rule).await?;
+    let id = out["id"].as_str().map(str::to_owned).ok_or_else(Error::internal)?;
+    Ok((id, seeded))
 }
 
 /// Run one function of a story app: as the owner, or as a signed-in outside
 /// person. On the hosted service the runtime runs it; the runtime takes only
 /// workspace callers from the server, so there a person's call runs as the
-/// owner and the usage feed still names the person.
+/// owner, and the audit log still names the person.
 async fn run(db: &Database, user: i64, app: &str, name: &str, input: Value, person: Option<&str>) -> Outcome<()> {
     if crate::cloud::origin().is_some() {
         crate::cloud::owner_call(json!({
             "op": "fn", "id": app, "name": name, "input": input,
-            "caller": {"role": "owner", "email": null},
+            "caller": {"role": "owner", "email": person},
         }))
         .await?;
         return Ok(());
@@ -893,31 +927,6 @@ async fn first_row(db: &Database, user: i64, app: &str, table: &str, field: &str
         .and_then(|list| list.iter().find(|r| r[field] == value))
         .and_then(|r| r["id"].as_str())
         .map(str::to_owned))
-}
-
-/// Save one app's row rule, as the Access sheet does, and send it to the
-/// hosted runtime when the app runs there.
-async fn set_rule(db: &Database, user: i64, app: &str, rule: Value) -> Outcome<()> {
-    let key = app.to_owned();
-    let pushed = db
-        .transact(move |conn, now| {
-            let snapshot: String = conn.query_row(
-                "SELECT snapshot FROM custom_apps WHERE id=?1 AND owner=?2",
-                params![key, user],
-                |r| r.get(0),
-            )?;
-            let snapshot: Value = serde_json::from_str(&snapshot).unwrap_or(Value::Null);
-            let schema = crate::tables::schema_from(&snapshot["tables"])?;
-            let parsed = crate::rows::parse_rule(&rule, &schema)?.ok_or_else(Error::internal)?;
-            conn.execute(
-                "INSERT INTO row_rules(app,owner,rule,updated) VALUES(?1,?2,?3,?4)
-                 ON CONFLICT(app) DO UPDATE SET rule=?3, updated=?4",
-                params![key, user, crate::rows::rule_json(&parsed).to_string(), now],
-            )?;
-            crate::rows::hosted_rule(conn, &key)
-        })
-        .await?;
-    crate::rows::push(app, pushed).await
 }
 
 /// Give the story its days: when each app started, who opened it, what they

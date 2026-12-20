@@ -1828,11 +1828,15 @@ async function route(event) {
   }
 }
 // Project edits touch nothing outside the workspace, so a race with another
-// workspace write can be retried on a fresh copy.
+// workspace write can be retried on a fresh copy. Reads are retried too: a
+// page load fires several GETs at once and any one that saves the snapshot
+// makes the others see a newer revision.
 function workspaceRetry(event) {
   const method = event?.requestContext?.http?.method;
   const path = event?.rawPath;
-  if (method !== "POST" || typeof path !== "string") return false;
+  if (typeof path !== "string") return false;
+  if (method === "GET" && /^\/api\//.test(path)) return true;
+  if (method !== "POST") return false;
   return /^\/api\/projects(?:\/[^/]+\/(?:versions|restore|import))?$/.test(
     path,
   );

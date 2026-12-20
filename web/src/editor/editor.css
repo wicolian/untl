@@ -8,6 +8,17 @@
   background: var(--panel);
   color: var(--ink);
 }
+/* An app view leaves the workspace side bar in place: the editor starts after
+   it, so the rail (or the open side bar) stays visible and clickable and the
+   chat panel keeps its full width. */
+@media (min-width: 941px) {
+  .workspace.folded .studio-stage-wide .ed {
+    left: 64px;
+  }
+  .workspace:not(.folded) .studio-stage-wide .ed {
+    left: 228px;
+  }
+}
 
 /* Top bar: one row. Left: back, name, state. Middle: views. Right: More, primary. */
 .ed-top {

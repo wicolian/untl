@@ -932,20 +932,6 @@ pub async fn push_workspace(db: &Database, owner: i64) -> Outcome<()> {
     Ok(())
 }
 
-/// Send an app's rule to the hosted runtime at once.
-pub async fn push(id: &str, rule: Value) -> Outcome<()> {
-    if crate::cloud::origin().is_none() {
-        return Ok(());
-    }
-    crate::cloud::owner_call(json!({"op": "rows", "id": id, "rule": rule}))
-        .await
-        .map_err(|_| {
-            Error::bad(
-                "The rule is saved, but the hosted app did not get it yet. Try again in a moment.",
-            )
-        })?;
-    Ok(())
-}
 
 /// Exactly the rows one person would see, for each table of the app. Owner and
 /// builders only (members.rs); viewers cannot call it.

@@ -234,7 +234,9 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
           <button className="u-primary" disabled={busy}>
             <span aria-live="polite">
               {busy
-                ? "Opening workspace…"
+                ? isDemo
+                  ? "Setting up your demo: 3 apps…"
+                  : "Opening workspace…"
                 : isDemo
                   ? "Start a demo workspace"
                   : signing
