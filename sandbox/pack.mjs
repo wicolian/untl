@@ -25,7 +25,7 @@ export function escapeHtml(text) {
 
 /**
  * @param {string} html the vite-plugin-singlefile output
- * @param {{ title?: string }} [options]
+ * @param {{ title?: string, vendor?: { url: string, integrity: string }[] }} [options]
  * @returns {string} the packed page
  */
 export function pack(html, options = {}) {
@@ -38,6 +38,11 @@ export function pack(html, options = {}) {
   const lang = /<html\b[^>]*\blang="([^"]*)"/i.exec(html)?.[1] || "en";
   const theme = [...new Set(css.match(ROOT_RULE) || [])].join("");
   const marks = js.includes("untl.records") ? "<!-- uses untl.records -->\n" : "";
+  // Vendor files are immutable, content-addressed scripts from the app's own origin.
+  // They run first and set window.__untlVendor; SRI checks each one before it runs.
+  const vendor = (options.vendor || [])
+    .map((v) => `<script src="${escapeHtml(v.url)}" integrity="${escapeHtml(v.integrity)}" crossorigin="anonymous"></script>\n`)
+    .join("");
   return (
     `<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="UTF-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1.0">\n` +
@@ -45,6 +50,7 @@ export function pack(html, options = {}) {
     (theme ? `<style>${theme}</style>\n` : "") +
     marks +
     `</head>\n<body>\n<div id="root"></div>\n` +
+    vendor +
     `<script type="application/gzip;base64" id="untl-css">${b64(css)}</script>\n` +
     `<script type="application/gzip;base64" id="untl-js">${b64(js)}</script>\n` +
     `<script>${LOADER}</script>\n</body>\n</html>\n`

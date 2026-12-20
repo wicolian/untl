@@ -543,6 +543,20 @@
       "license": "MIT"
     },
     {
+      "name": "Scene3D",
+      "import": "import { Scene3D } from \"@/kit/scene\";",
+      "path": "src/kit/scene.tsx",
+      "use": "A 3D scene on three.js (installed): orbit or first-person walk controls, lights and shadows, animated meshes built with three. Use for maps, buildings, models and spatial views; charts stay SVG.",
+      "props": "build(scene, camera), onFrame?(delta, elapsed, camera), controls? \"orbit\"|\"walk\", camera?, target?, fov?, background?, lights?, className?",
+      "example": "import { Scene3D } from \"@/kit/scene\";\nimport { Mesh, BoxGeometry, MeshStandardMaterial, PlaneGeometry } from \"three\";\n<div className=\"h-[70svh] overflow-hidden rounded-xl border\"><Scene3D build={(scene) => {\n  const ground = new Mesh(new PlaneGeometry(40, 40), new MeshStandardMaterial({ color: \"#9fb98a\" }));\n  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);\n  const block = new Mesh(new BoxGeometry(3, 2, 3), new MeshStandardMaterial({ color: \"#d8cbb8\" }));\n  block.position.y = 1; block.castShadow = true; scene.add(block);\n}} /></div>",
+      "tags": [
+        "motion",
+        "chart"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
       "name": "ScrollArea",
       "import": "import { ScrollArea, ScrollBar } from \"@/components/ui/scroll-area\";",
       "path": "src/components/ui/scroll-area.tsx",

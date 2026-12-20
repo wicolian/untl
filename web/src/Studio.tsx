@@ -164,6 +164,7 @@ import {
   type Ask,
   type AskAnswer,
   type AccessAnswer,
+  type ApiAskArgs,
   type DataAskArgs,
 } from "./editor/asks";
 
@@ -1589,13 +1590,18 @@ export function Studio({
     if (!draft && !repair && !skipAsk && !planForBuild && !selection.some((s) => s.fields.length)) {
       work("Checking your request…");
       const check = await optional<{
-        ask: DataAskArgs | null;
+        ask: (DataAskArgs | ApiAskArgs) | null;
         attach?: Selection[];
         matched?: string;
       }>("/api/builds/ask", { prompt: text, selection });
       work("");
       if (check.state === "ok" && check.data.ask) {
-        pushAsk({ tool: "ask_data", request: text, args: check.data.ask }, { repair, request });
+        const ask = check.data.ask;
+        if (ask.kind === "api") {
+          pushAsk({ tool: "ask_api", request: text, args: ask as ApiAskArgs }, { repair, request });
+        } else {
+          pushAsk({ tool: "ask_data", request: text, args: ask as DataAskArgs }, { repair, request });
+        }
         return;
       }
       if (check.state === "ok" && check.data.attach?.length) {
@@ -2592,6 +2598,21 @@ export function Studio({
         }
         return again();
       }
+      case "api": {
+        if ("cancel" in result) return closeIfIdle();
+        asked.current = [
+          {
+            kind: "api",
+            via: "http",
+            name: result.name,
+            endpoint: result.endpoint,
+            method: result.method,
+            path: result.path,
+            params: result.params,
+          },
+        ];
+        return again();
+      }
       case "key":
         if ("cancel" in result) return closeIfIdle();
         applyConfig(
@@ -3207,7 +3228,7 @@ export function Studio({
         <AskPageContext.Provider value={{ onMorePublish: openPublish }}>
         <Conversation
           turns={draft ? turns : []}
-          asks={draft ? asks : []}
+          asks={draft || waitingAsk ? asks : []}
           onAnswer={answerAsk}
           onConnect={onConnect}
           viewing={viewing !== null ? (draftVersions[viewing]?.id ?? null) : null}

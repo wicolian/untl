@@ -465,7 +465,9 @@ async fn poll(
             if feeds {
                 crate::hands::poll_hook(&db_for_hook, &app);
             }
-            let connections = if feeds { Some(crate::hands::page_connections(conn, &app)?) } else { None };
+            // Connection statuses are labels only, so every app gets them: an app
+            // whose named actions call a connected HTTP API needs them too.
+            let connections = Some(crate::hands::page_connections(conn, &app)?);
             let count = row.seq;
             let total_pages = (count + PAGE_SIZE - 1) / PAGE_SIZE;
             let mut pages = Map::new();

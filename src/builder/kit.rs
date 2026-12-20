@@ -106,10 +106,17 @@ fn line(entry: &Value, example: bool) -> String {
 
 /// The best catalog matches for a need, with import lines; the first few with an example.
 pub fn find(query: &str, tags: &[String]) -> String {
+    find_except(query, tags, &[])
+}
+
+/// `find` without the entries this server cannot build (such as Scene3D when
+/// the sandbox image has no three.js).
+pub fn find_except(query: &str, tags: &[String], hidden: &[&str]) -> String {
     let q = words(query);
     let tags: Vec<String> = tags.iter().map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty()).collect();
     let mut ranked: Vec<(usize, &Value)> = CATALOG
         .iter()
+        .filter(|e| !e["name"].as_str().is_some_and(|n| hidden.contains(&n)))
         .filter(|e| tags.is_empty() || tags.iter().any(|t| has_tag(e, t)))
         .map(|e| (score(e, &q, &tags), e))
         .filter(|(s, _)| *s > 0)

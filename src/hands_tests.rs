@@ -526,3 +526,225 @@ async fn guests_cannot_steer_connector_reads_and_a_confirm_holds_the_values_seen
     assert_eq!(code, 200, "{out}");
     assert_eq!(sent.lock().unwrap().as_slice(), &["globex".to_string(), "initech".to_string()]);
 }
+
+/// An outside HTTPS API through a connector: the page calls a named action, the
+/// server makes the call with the sealed secret, guests cannot run owner-only
+/// actions, redirects to another host are refused, and the secret never shows.
+#[tokio::test]
+async fn a_named_http_action_calls_the_api_and_keeps_the_secret_off_every_response() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let state = (hits.clone(), seen.clone());
+    let api = Router::new()
+        .route(
+            "/posts/{id}",
+            get(move |axum::extract::Path(id): axum::extract::Path<String>, h: axum::http::HeaderMap| {
+                let (hits, seen) = state.clone();
+                async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let key = h
+                        .get(axum::http::header::HeaderName::from_static("x-api-key"))
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_owned();
+                    seen.lock().unwrap().push((id.clone(), key));
+                    Json(json!({"post": {"id": id, "title": "A post from the API"}}))
+                }
+            }),
+        )
+        .route(
+            "/go",
+            get(|| async {
+                (
+                    axum::http::StatusCode::FOUND,
+                    [(axum::http::header::LOCATION, "https://elsewhere.test/steal")],
+                    Json(json!({})),
+                )
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+
+    // Its own database and router, with no global test hooks touched.
+    let path = PathBuf::from("target").join(format!("hands-http-test-{}", token())).join("state.sqlite3");
+    let db = Database::open(path.clone()).unwrap();
+    let api_app = router(db.clone(), path.with_extension("dist"));
+    let owner = signup(&api_app, "owner").await;
+    let stranger = signup(&api_app, "stranger").await;
+
+    // The API card's quick route seals one base address and one secret. No live
+    // call is made, and the secret is never returned.
+    let (code, quick) = call(
+        &api_app,
+        &owner,
+        "/api/connections/http/quick",
+        json!({"url": "https://api.example.com", "secret": "SECRET-QUICK-KEY", "header": "X-Api-Key",
+            "method": "GET", "path": "/posts/{id}"}),
+    )
+    .await;
+    assert_eq!(code, 200, "{quick}");
+    assert_eq!(quick["label"], json!("api.example.com"));
+    assert_eq!(quick["endpoint"], json!("call"));
+    assert_eq!(quick["params"], json!(["id"]));
+    assert!(!quick.to_string().contains("SECRET-QUICK-KEY"), "{quick}");
+    let (_, state) = call(&api_app, &owner, "/api/connections", Value::Null).await;
+    assert!(!state.to_string().contains("SECRET-QUICK-KEY"), "{state}");
+
+    // Save a loopback test API (internal, as the existing connector tests do).
+    let (code, saved) = call(
+        &api_app,
+        &owner,
+        "/api/connections/http",
+        json!({
+            "url": url, "header": "X-Api-Key", "secret": "SECRET-API-KEY", "internal": true,
+            "endpoints": [
+                {"name": "call", "method": "GET", "path": "/posts/{id}", "params": ["id"]},
+                {"name": "go", "method": "GET", "path": "/go", "params": []}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(code, 200, "{saved}");
+    // The secret is sealed at rest.
+    let body: String = db
+        .transact(|conn, _| Ok(conn.query_row("SELECT body FROM hand_connectors WHERE kind='http'", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert!(body.starts_with("v1:") && !body.contains("SECRET-API-KEY"), "{body}");
+
+    let settings = json!({
+        "untl": 1, "title": "Posts",
+        "functions": {
+            "fetch_post": {"label": "Fetch post", "who": "anyone", "writes": [], "reason": false, "http": {"endpoint": "call"}},
+            "admin_fetch": {"label": "Admin fetch", "who": ["owner"], "writes": [], "reason": true, "http": {"endpoint": "call"}},
+            "follow_redirect": {"label": "Follow redirect", "who": "anyone", "writes": [], "reason": false, "http": {"endpoint": "go"}}
+        }
+    });
+    let file = format!(
+        "<!doctype html><html><head><script type=\"application/json\" id=\"untl-app\">\n{}\n</script><title>Posts</title></head><body><script>untl.records</script></body></html>",
+        serde_json::to_string_pretty(&settings).unwrap()
+    );
+    let (code, app) = call(&api_app, &owner, "/api/apps", json!({"title":"Posts","html":file,"file":file,"selection":[],"deadline":now()+600_000})).await;
+    assert_eq!(code, 200, "{app}");
+    let id = app["id"].as_str().unwrap().to_string();
+    let token = app["token"].as_str().unwrap().to_string();
+
+    // The owner calls the named action: the server calls the API with the secret.
+    let (code, out) = call(&api_app, &owner, &format!("/api/apps/{id}/fn/fetch_post"), json!({"input": {"id": "1"}})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["output"]["post"]["title"], json!("A post from the API"));
+    assert_eq!(seen.lock().unwrap().last().unwrap().clone(), ("1".to_owned(), "SECRET-API-KEY".to_owned()));
+    assert!(!out.to_string().contains("SECRET-API-KEY"), "{out}");
+    // A path parameter that looks like another host stays inside the connector's host.
+    let (code, out) = call(&api_app, &owner, &format!("/api/apps/{id}/fn/fetch_post"), json!({"input": {"id": "//elsewhere.test/x"}})).await;
+    assert_eq!(code, 200, "{out}");
+    let (got_id, got_key) = seen.lock().unwrap().last().unwrap().clone();
+    assert!(got_id.contains("elsewhere.test"), "{got_id}");
+    assert_eq!(got_key, "SECRET-API-KEY");
+    assert_eq!(out["output"]["post"]["id"], json!("//elsewhere.test/x"));
+
+    // A link guest may call an action open to anyone.
+    let (code, out) = call(&api_app, "", &format!("/api/share/{token}/fn/fetch_post"), json!({"input": {"id": "2"}})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["output"]["post"]["id"], json!("2"));
+    assert!(!out.to_string().contains("SECRET-API-KEY"), "{out}");
+
+    // A guest cannot call the owner-only API action; another workspace cannot either.
+    let before = hits.load(Ordering::SeqCst);
+    let (code, out) = call(&api_app, "", &format!("/api/share/{token}/fn/admin_fetch"), json!({"input": {"id": "3"}, "reason": "why"})).await;
+    assert_eq!(code, 403, "{out}");
+    assert_eq!(out["error"], json!("Only the app's owner can do this."));
+    let (code, _) = call(&api_app, &stranger, &format!("/api/apps/{id}/fn/admin_fetch"), json!({"input": {"id": "3"}, "reason": "why"})).await;
+    assert!(code == 401 || code == 403 || code == 404, "stranger got {code}");
+    assert_eq!(hits.load(Ordering::SeqCst), before, "a refused call must not reach the API");
+    // The owner must give the reason, then it runs.
+    let (code, out) = call(&api_app, &owner, &format!("/api/apps/{id}/fn/admin_fetch"), json!({"input": {"id": "3"}})).await;
+    assert_eq!(code, 400, "{out}");
+    assert!(out["error"].as_str().unwrap().contains("reason"), "{out}");
+    let (code, out) = call(&api_app, &owner, &format!("/api/apps/{id}/fn/admin_fetch"), json!({"input": {"id": "4"}, "reason": "Monthly check"})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(out["output"]["post"]["id"], json!("4"));
+
+    // A redirect to another host is refused, and the secret stays out of every page.
+    let (code, out) = call(&api_app, &owner, &format!("/api/apps/{id}/fn/follow_redirect"), json!({"input": {}})).await;
+    assert!(code >= 400, "{out}");
+    assert!(out["error"].as_str().unwrap().contains("redirect"), "{out}");
+    let (_, app_state) = call(&api_app, &owner, &format!("/api/apps/{id}"), Value::Null).await;
+    let (_, share) = call(&api_app, "", &format!("/api/share/{token}"), Value::Null).await;
+    for text in [app_state.to_string(), share.to_string()] {
+        assert!(!text.contains("SECRET-API-KEY") && !text.contains("SECRET-QUICK-KEY"), "{text}");
+    }
+    // The launched app's page poll carries the connection status (labels only).
+    let (code, poll) = call(&api_app, "", &format!("/api/share/{token}/records"), Value::Null).await;
+    assert_eq!(code, 200, "{poll}");
+    assert_eq!(poll["connections"]["http"], json!({"status": "connected", "label": ""}), "{poll}");
+    assert!(!poll.to_string().contains("SECRET-API-KEY"), "{poll}");
+    // The builder sees the endpoint and never the secret.
+    let brief = db
+        .transact(|conn, _| crate::connectors::builder_text(conn, 1))
+        .await
+        .unwrap();
+    assert!(brief.contains("call GET /posts/{id}"), "{brief}");
+    assert!(!brief.contains("SECRET-API-KEY") && !brief.contains("SECRET-QUICK-KEY"), "{brief}");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// The owner's sealed secret signs every HTTP action. One that changes data in
+/// the outside API (POST, PUT, PATCH, DELETE) is not open to anonymous link
+/// visitors unless the app names them in `who`.
+#[tokio::test]
+async fn a_link_guest_cannot_run_an_http_write_action_the_app_did_not_open_to_guests() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let api = Router::new().route(
+        "/orders",
+        axum::routing::post(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Json(json!({"id": "o-1"}))
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+
+    let path = PathBuf::from("target").join(format!("hands-http-write-{}", token())).join("state.sqlite3");
+    let db = Database::open(path.clone()).unwrap();
+    let api_app = router(db.clone(), path.with_extension("dist"));
+    let owner = signup(&api_app, "owner").await;
+    let (code, saved) = call(
+        &api_app,
+        &owner,
+        "/api/connections/http",
+        json!({"url": url, "header": "X-Api-Key", "secret": "SECRET-API-KEY", "internal": true,
+            "endpoints": [{"name": "place", "method": "POST", "path": "/orders", "params": ["item"]}]}),
+    )
+    .await;
+    assert_eq!(code, 200, "{saved}");
+    let settings = json!({
+        "untl": 1, "title": "Orders",
+        "functions": {
+            "place_order": {"label": "Place order", "http": {"endpoint": "place"}},
+            "guest_order": {"label": "Guest order", "who": ["guest"], "http": {"endpoint": "place"}}
+        }
+    });
+    let file = format!(
+        "<!doctype html><html><head><script type=\"application/json\" id=\"untl-app\">\n{}\n</script><title>Orders</title></head><body></body></html>",
+        serde_json::to_string_pretty(&settings).unwrap()
+    );
+    let (code, app) = call(&api_app, &owner, "/api/apps", json!({"title":"Orders","html":file,"file":file,"selection":[],"deadline":now()+600_000})).await;
+    assert_eq!(code, 200, "{app}");
+    let token = app["token"].as_str().unwrap().to_string();
+
+    let (code, out) = call(&api_app, "", &format!("/api/share/{token}/fn/place_order"), json!({"input": {"item": "x"}})).await;
+    assert_eq!(code, 403, "{out}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "a refused write must not reach the API");
+    // Named in who, a guest may run it.
+    let (code, out) = call(&api_app, "", &format!("/api/share/{token}/fn/guest_order"), json!({"input": {"item": "x"}})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

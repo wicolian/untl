@@ -76,7 +76,7 @@ impl Fixture {
             ("src/App.tsx".to_owned(), "export default function App() { return <main>Desk</main>; }".to_owned()),
             ("src/untl.json".to_owned(), "{\"title\":\"Desk\"}".to_owned()),
         ]);
-        let source = source_json(files, "Built").unwrap();
+        let source = source_json(files, "Built", Value::Null).unwrap();
         let project = id.clone();
         self.db
             .transact(move |conn, now| {
