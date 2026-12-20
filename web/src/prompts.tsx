@@ -106,9 +106,9 @@ export const galleryPrompts: GalleryPrompt[] = [
   {
     id: "event-checkin",
     category: "partner",
-    outcome: "Guests check in at the door and the team sees arrivals",
+    outcome: "Guests check in at the door and the desk closes after the event",
     template:
-      "Build an event check-in list for {event}: each guest enters a name and team to check in. Everyone sees how many have arrived and a list of guests with team and time. The app ends on {date}.",
+      "Build an event check-in desk for {event}: guests check in at the door, walk-ins add a name and team, and everyone sees who has arrived and who is still missing. Close the desk after the event on {date}.",
     chips: [
       { key: "event", label: "Event", value: "Customer Night" },
       { key: "date", label: "Date", value: "2027-02-20" },
@@ -120,9 +120,9 @@ export const galleryPrompts: GalleryPrompt[] = [
   {
     id: "incident-board",
     category: "ops",
-    outcome: "Field reports rated for severity with repeats spotted",
+    outcome: "One war room timeline for each incident until it is resolved",
     template:
-      "Build an incident board for {team}: people log incident reports, AI rates severity and spots repeats, and a live board groups open and resolved. The app ends on {end}.",
+      "Build an incident war room for {team}: pick an open incident, post status updates and mitigations on one timeline, and mark it resolved with what fixed it. The app ends at resolution by {end}.",
     chips: [
       { key: "team", label: "Team", value: "Field Support" },
       { key: "end", label: "End date", value: "2027-01-31" },
@@ -197,9 +197,9 @@ export const galleryPrompts: GalleryPrompt[] = [
   {
     id: "onboarding-tracker",
     category: "customer",
-    outcome: "Each new account gets its steps, owners and progress",
+    outcome: "Each new account gets a checklist and a go-live date",
     template:
-      "Build an onboarding tracker for {customer} accounts: steps with an owner and status, a progress bar per account, and notes on each step. The app ends on {end}.",
+      "Build a customer onboarding tracker for {customer} accounts: steps with an owner and status, a progress bar per account, and a go-live button that unlocks when every step is done. The app ends at go-live on {end}.",
     chips: [
       { key: "customer", label: "Accounts", value: "new" },
       { key: "end", label: "End date", value: "2027-01-31" },
@@ -211,9 +211,9 @@ export const galleryPrompts: GalleryPrompt[] = [
   {
     id: "renewal-tracker",
     category: "internal",
-    outcome: "Accounts with renewal dates and risk, and a checklist each",
+    outcome: "At-risk accounts with a save plan and a renewal date",
     template:
-      "Build a renewal tracker for {owner}: accounts from the map with renewal date and risk, a checklist on each account and notes. The app ends on {end}.",
+      "Build a renewal risk review for {owner}: accounts from the map with renewal date and risk, a save plan with an owner on each account, and a mark renewed action. The app ends at the renewal date on {end}.",
     chips: [
       { key: "owner", label: "Owner", value: "My team" },
       { key: "end", label: "End date", value: "2027-01-31" },
