@@ -672,6 +672,9 @@ function Workspace({
     if (focus) setView("graph");
   }, [focus]);
   const shown = focus ? "graph" : view;
+  // The first list on the map: the link dialog opens from it and lets the
+  // person pick both sides.
+  const firstList = data.objects.find((o) => o.id.startsWith("list/"))?.id;
   return (
     <section className="bm">
       <header className={"bm-head" + (shown === "list" ? " is-list" : "")}>
@@ -711,6 +714,15 @@ function Workspace({
               <Network size={15} /> Graph
             </ToggleGroupItem>
           </ToggleGroup>
+          {firstList && (
+            <button
+              type="button"
+              className="bm-add"
+              onClick={() => onLink(firstList)}
+            >
+              <Link2 size={15} aria-hidden="true" /> Link sources
+            </button>
+          )}
           <button type="button" className="bm-add" onClick={onAdd}>
             <Plus size={15} aria-hidden="true" /> Add a source
           </button>

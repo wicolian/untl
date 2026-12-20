@@ -179,7 +179,9 @@ Joins, leaves and other housekeeping events are skipped.
    User tokens (`xoxp-`) are refused.
 4. In each channel Untl should read, type `/invite @your-app`. Then pick the channels in Untl.
 
-The bot never needs `chat:write`: Untl does not post.
+The bot never needs `chat:write`: Untl does not post, and it never asks for direct message scopes (`im:*`, `mpim:*`):
+when Slack lists those in a missing-scope error, Untl names only the channel scopes it reads. Authors are shown as
+display names; if Slack cannot return names, Untl asks for `users:read` instead of showing member ids.
 
 **Limits:** up to 500 messages across the chosen channels per pull (shared evenly, at most 200 per channel), one page
 of history per channel, author names for up to 100 people per pull. Slack rate-limits `conversations.history` for
@@ -269,8 +271,12 @@ Unrestricted secret keys (`sk_`) are refused. Untl sends `Stripe-Version: 2026-1
 
 **What it reads:** up to 200 issues, one record per issue. Each issue is an Issue on the Business map.
 
-**Fields:** `id` (the unique key), `identifier`, `title`, `state`, `team`, `assignee`, `priority`, `estimate`,
-`created_at`, `updated_at`, `completed_at`, `url`.
+**Fields:** `id` (the unique key), `identifier`, `title`, `description`, `state`, `team`, `assignee`, `project`,
+`labels`, `priority` (Urgent, High, Medium, Low, No priority), `estimate`, `created_at`, `updated_at`,
+`completed_at`, `url`.
+
+**Team filter:** pick one team (`GET /api/connected/linear/teams` lists the workspace's teams) or all teams. The
+saved list keeps the team filter when it refreshes.
 
 **Setup:** in Linear, open Settings, Security and access (API), and create a personal API key. Paste it on the
 Connections page under "Linear". Untl calls `api.linear.app/graphql` only with the key in the `Authorization` header.
@@ -338,15 +344,18 @@ short-lived access token at `oauth2.googleapis.com` and calls `bigquery.googleap
 ## PostHog (events summary)
 
 **What it reads:** one record per event seen in the last 30 days, with event count, distinct people, first seen and
-last seen, newest counts first, up to 100 events.
+last seen, newest counts first, up to 100 events. Or, with group analytics, one record per company or group (group
+type index 0 to 4, 0 is usually companies) with the same counts.
 
-**Fields:** `event` (the unique key), `events`, `people`, `first_seen`, `last_seen`.
+**Fields:** `event` (the unique key), `events`, `people`, `first_seen`, `last_seen`. For the group summary: `company`
+(the group key, the unique key), `events`, `people`, `first_seen`, `last_seen`.
 
 **Setup:** in PostHog, open Account settings, Personal API keys, and create a key with Query Read permission for the
-project. Paste the key (it starts with `phx_`) and the project id on the Connections page under "PostHog", choosing
-the `us` or `eu` region. Untl calls `us.posthog.com` or `eu.posthog.com` only, with one fixed HogQL summary query.
+project. Paste the key (it starts with `phx_`) on the Connections page under "PostHog", choosing the `us` or `eu`
+region. Untl lists the projects the key can read (`GET /api/connected/posthog/projects`) and calls `us.posthog.com`
+or `eu.posthog.com` only, with one fixed HogQL summary query.
 
-**Limits:** one query per pull, up to 100 event rows. Mixpanel is not a separate source today.
+**Limits:** one query per pull, up to 100 rows. Mixpanel is not a separate source today.
 
 ## Gong (calls)
 

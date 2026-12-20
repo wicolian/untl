@@ -363,6 +363,7 @@ export default function Connections({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
+  const [savedNote, setSavedNote] = useState("");
   const health = useSourceHealth();
   const [flow, setFlow] = useState<"database" | "openapi" | "mcp" | null>(null);
   const [addPreset, setAddPreset] = useState<Source | null>(null);
@@ -380,6 +381,41 @@ export default function Connections({
   );
   const linkCount = (id: string) =>
     edges.filter((e) => e.fromId === id || e.toId === id).length;
+  // Providers that already have a saved list, so their card shows the saved
+  // state at once, before the live health check answers.
+  const savedProviders = useMemo(
+    () => new Set(datasets.map((d) => d.provider as string)),
+    [datasets],
+  );
+
+  // Back from an MCP server's OAuth sign-in: open the MCP step on the tool
+  // picker, or say plainly that the sign-in did not finish.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("oauth") !== "mcp") return;
+    const result = params.get("result") || "";
+    params.delete("oauth");
+    params.delete("result");
+    const rest = params.toString();
+    const clean =
+      window.location.pathname +
+      (rest ? `?${rest}` : "") +
+      (window.location.hash || "#settings/data");
+    window.history.replaceState(window.history.state, "", clean);
+    if (result === "connected") {
+      setFlow("mcp");
+      setSavedNote("MCP server connected. Pick a read tool to turn into a list.");
+      void health.refresh();
+    } else {
+      setError(
+        result === "signin"
+          ? "Sign in to Untl again, then connect the MCP server."
+          : "MCP sign-in did not finish. Try again, or paste a bearer token.",
+      );
+    }
+    // Runs once when the page opens after the redirect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function run(tag: string, work: () => Promise<unknown>) {
     setBusy(tag);
@@ -460,6 +496,10 @@ export default function Connections({
   async function afterSave(saved: Dataset) {
     setFlow(null);
     await onRefresh();
+    void health.refresh();
+    setSavedNote(
+      `${saved.name} saved with ${plural(saved.rows.length, "record")}.`,
+    );
     const all = [...datasets.filter((d) => d.id !== saved.id), saved];
     const proposals = suggestLinks(all, edges).filter(
       (s) => s.fromId === saved.id || s.toId === saved.id,
@@ -525,6 +565,7 @@ export default function Connections({
         onSample={loadSample}
         sampleBusy={busy === "sample"}
         health={health}
+        saved={savedProviders}
       />
 
       <ProductViews
@@ -543,6 +584,19 @@ export default function Connections({
             className="u-icon"
             aria-label="Dismiss"
             onClick={() => setError("")}
+          >
+            <X size={14} />
+          </button>
+        </p>
+      )}
+
+      {savedNote && (
+        <p className="cx-saved" role="status">
+          <Check size={15} /> {savedNote}
+          <button
+            className="u-icon"
+            aria-label="Dismiss"
+            onClick={() => setSavedNote("")}
           >
             <X size={14} />
           </button>
@@ -707,7 +761,11 @@ export default function Connections({
           }}
           onSaved={async (d) => {
             await onRefresh();
+            void health.refresh();
             setFresh(d.id);
+            setSavedNote(
+              `${d.name} saved with ${plural(d.rows.length, "record")}. It is in Saved snapshots below.`,
+            );
             setAdding(false);
             setAddPreset(null);
           }}
@@ -722,6 +780,7 @@ export default function Connections({
               setFlow(null);
               void onRefresh();
               void health.refresh();
+              setSavedNote("Connection saved.");
             }}
           />
         </Dialog>
@@ -822,7 +881,7 @@ function Preview({
   if (fields.length === 0)
     return (
       <p className="cx-preview-empty">
-        Approve at least one field to see what apps will receive.
+        Pick fields to see what apps will receive.
       </p>
     );
   return (
@@ -1307,9 +1366,9 @@ function FileStep({
         rows,
         description: "",
         origin,
-        // Files name the dataset from the file name; pasted rows from their
-        // first column, so the default is never just "data".
-        name: slug(origin === "Pasted" ? (fields[0] ?? "") : origin),
+        // Files name the dataset from the file name; pasted rows get a plain
+        // name instead of the first column, which is often an id.
+        name: slug(origin === "Pasted" ? `pasted_${kind}` : origin),
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not read this data.");
@@ -1430,6 +1489,7 @@ function Review({
   const [meaning, setMeaning] = useState(sample.description);
   const [picked, setPicked] = useState<string[]>([]);
   const [key, setKey] = useState("");
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -1463,9 +1523,15 @@ function Review({
   const dropped = sample.rows.length - rows.length;
   const keyOptions = info.filter((i) => picked.includes(i.f) && i.unique);
 
+  // The unique key defaults to the first approved field that is unique, and
+  // follows the approved fields when the current choice stops being valid.
   useEffect(() => {
-    if (key && !picked.includes(key)) setKey("");
-  }, [picked, key]);
+    if (keyOptions.length === 0) {
+      if (key) setKey("");
+    } else if (!keyOptions.some((i) => i.f === key)) {
+      setKey(keyOptions[0].f);
+    }
+  }, [keyOptions, key]);
 
   const cleanName = name.trim();
   const nameError =
@@ -1497,6 +1563,7 @@ function Review({
 
   async function save(ev: FormEvent) {
     ev.preventDefault();
+    setTried(true);
     if (!ready || busy) return;
     setBusy(true);
     setError("");
@@ -1584,7 +1651,7 @@ function Review({
           className="cx-input cx-textarea cx-textarea-short"
           value={meaning}
           maxLength={500}
-          placeholder="One record per person registered for the event, with their team and role."
+          placeholder="One record per row, with what it is and what a reader would misread."
           onChange={(e) => setMeaning(e.target.value)}
         />
         <p className="cx-hint">
@@ -1663,12 +1730,16 @@ function Review({
           <span className="cx-quiet">
             {`Saves ${plural(rows.length, "record")} with ${plural(fields.length, "field")}${dropped ? `. ${plural(dropped, "empty record")} skipped` : ""}.`}
           </span>
-        ) : (
-          <span className="cx-hint-warn" role="status">
+        ) : tried ? (
+          <span className="cx-hint-warn" role="alert">
             {missing}
           </span>
+        ) : (
+          <span className="cx-quiet">
+            Pick the fields apps may read, then save.
+          </span>
         )}
-        <button className="u-primary" type="submit" disabled={!ready || busy}>
+        <button className="u-primary" type="submit" disabled={busy}>
           {busy ? "Saving…" : "Save dataset"}
         </button>
       </footer>
@@ -1684,11 +1755,13 @@ function ConnectHome({
   onSample,
   sampleBusy,
   health,
+  saved,
 }: {
   onOpen: (kind: FlowKind) => void;
   onSample: () => Promise<void>;
   sampleBusy: boolean;
   health: ReturnType<typeof useSourceHealth>;
+  saved: Set<string>;
 }) {
   const [job, setJob] = useState<string | null | undefined>(undefined);
   const [showJobs, setShowJobs] = useState(false);
@@ -1761,7 +1834,8 @@ function ConnectHome({
       );
     }
     const h = health.byId(entry.health);
-    const connected = h && h.status !== "missing";
+    const connected = !!h && h.status !== "missing";
+    const savedNow = !connected && !!entry.health && saved.has(entry.health);
     return (
       <>
         {connected && h && (
@@ -1770,12 +1844,19 @@ function ConnectHome({
             {healthLabel(h.status)}
           </span>
         )}
+        {savedNow && (
+          <span className="cf-done">
+            <Check size={14} />
+            Saved
+          </span>
+        )}
         <button
           type="button"
           className="cx-btn"
+          aria-label={`${connected || savedNow ? "Open" : "Connect"} ${entry.title}`}
           onClick={() => onOpen(entry.flow!)}
         >
-          {connected ? "Open" : "Connect"}
+          {connected || savedNow ? "Open" : "Connect"}
         </button>
       </>
     );
@@ -2349,6 +2430,7 @@ type PreviewReply = {
   description: string;
   origin: string;
   name: string;
+  choice?: { path: string; count: number; fields: string[] }[];
 };
 
 function OpenApiFlow({
@@ -2368,6 +2450,8 @@ function OpenApiFlow({
   const [error, setError] = useState("");
   const [endpoints, setEndpoints] = useState<EndpointInfo[] | null>(null);
   const [picked, setPicked] = useState("");
+  const [choices, setChoices] = useState<{ path: string; count: number }[] | null>(null);
+  const [arrayPath, setArrayPath] = useState("");
   const [sample, setSample] = useState<Sample | null>(null);
 
   useEffect(() => () => setToken(""), []);
@@ -2379,12 +2463,14 @@ function OpenApiFlow({
     setError("");
     try {
       const secret = token.trim();
-      setToken("");
-      setShow(false);
       const out = await api<{ label: string; endpoints: EndpointInfo[] }>(
         "/api/sources/openapi",
         { url: url.trim(), token: secret || undefined },
       );
+      // The token stays in the field when the read fails, so a wrong or
+      // missing permission can be fixed without pasting it again.
+      setToken("");
+      setShow(false);
       setEndpoints(out.endpoints);
       setPicked(out.endpoints[0]?.path ?? "");
     } catch (e) {
@@ -2404,10 +2490,19 @@ function OpenApiFlow({
     try {
       const out = await api<PreviewReply>("/api/sources/openapi/preview", {
         path: picked,
+        array_path: arrayPath || undefined,
       });
+      if (out.choice && out.choice.length > 1) {
+        setChoices(out.choice.map((c) => ({ path: c.path, count: c.count })));
+        setArrayPath(out.choice[0].path);
+        setError("");
+        return;
+      }
       checkSize(out.fields, out.rows);
       const endpoint = endpoints?.find((e) => e.path === picked);
       const raw = out.name || picked.split("/").filter(Boolean).pop() || "";
+      setChoices(null);
+      setArrayPath("");
       setSample({
         provider: "openapi",
         fields: out.fields,
@@ -2519,6 +2614,8 @@ function OpenApiFlow({
         sub="These GET endpoints return an array of records. Pick one to turn into a list."
         onBack={() => {
           setEndpoints(null);
+          setChoices(null);
+          setArrayPath("");
           setError("");
         }}
         step="Step 2 of 2"
@@ -2546,6 +2643,33 @@ function OpenApiFlow({
           </button>
         ))}
       </div>
+      {choices && choices.length > 1 && (
+        <fieldset className="cx-field">
+          <legend className="cx-label">Which list in this answer?</legend>
+          <div className="cf-endpoints" role="radiogroup" aria-label="Lists in the answer">
+            {choices.map((c) => (
+              <button
+                type="button"
+                key={c.path}
+                className="cf-endpoint"
+                role="radio"
+                aria-checked={arrayPath === c.path}
+                aria-pressed={arrayPath === c.path}
+                onClick={() => setArrayPath(c.path)}
+              >
+                <span className="cf-endpoint-path">{c.path || "the answer"}</span>
+                <span className="cf-endpoint-text">
+                  <span>{plural(c.count, "record")}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+          <p className="cx-hint">
+            This endpoint returns more than one list. Pick the one Untl should
+            read as records.
+          </p>
+        </fieldset>
+      )}
       {error && (
         <p className="cx-error" role="alert">
           <AlertTriangle size={15} /> {error}
@@ -2553,7 +2677,9 @@ function OpenApiFlow({
       )}
       <footer className="cx-dialog-foot">
         <span className="cx-quiet">
-          {picked ? `GET ${picked}` : "Pick an endpoint."}
+          {picked
+            ? `GET ${picked}${choices && arrayPath ? `, list ${arrayPath}` : ""}`
+            : "Pick an endpoint."}
         </span>
         <button className="u-primary" type="submit" disabled={!picked || !!busy}>
           {busy === "preview" ? "Fetching sample…" : "Fetch sample"}
@@ -2593,8 +2719,49 @@ function McpFlow({
   const [picked, setPicked] = useState("");
   const [args, setArgs] = useState<Record<string, string>>({});
   const [sample, setSample] = useState<Sample | null>(null);
+  const [connectedLabel, setConnectedLabel] = useState("");
 
   useEffect(() => () => setToken(""), []);
+
+  // A server connected by OAuth (or a saved token) opens straight on its
+  // read tools.
+  useEffect(() => {
+    let alive = true;
+    api<{
+      connected: boolean;
+      label?: string;
+      tools?: McpTool[];
+      resources?: McpResource[];
+    }>("/api/sources/mcp/status")
+      .then((out) => {
+        if (!alive || !out.connected) return;
+        setTools(out.tools ?? []);
+        setResources(out.resources ?? []);
+        setPicked(out.tools?.[0]?.name ?? "");
+        setConnectedLabel(out.label ?? "");
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function signIn() {
+    if (busy || !url.trim()) return;
+    setBusy("oauth");
+    setError("");
+    try {
+      const out = await api<{ url: string }>("/api/sources/mcp/oauth/start", {
+        url: url.trim(),
+      });
+      window.location.assign(out.url);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not start the MCP sign-in.",
+      );
+      setBusy("");
+    }
+  }
 
   async function connect(ev: FormEvent) {
     ev.preventDefault();
@@ -2603,13 +2770,14 @@ function McpFlow({
     setError("");
     try {
       const secret = token.trim();
-      setToken("");
-      setShow(false);
       const out = await api<{
         label: string;
         tools: McpTool[];
         resources: McpResource[];
       }>("/api/sources/mcp", { url: url.trim(), token: secret || undefined });
+      // Keep the token in the field when the server refuses it.
+      setToken("");
+      setShow(false);
       setTools(out.tools);
       setResources(out.resources);
       setPicked(out.tools[0]?.name ?? "");
@@ -2745,7 +2913,8 @@ function McpFlow({
           </div>
           <p className="cx-hint">
             Sent as Authorization: Bearer. Untl stores it encrypted on the
-            server and never shows it again.
+            server and never shows it again. Servers that use OAuth need no
+            token here: leave it empty and sign in with OAuth.
           </p>
         </div>
         {error && (
@@ -2755,13 +2924,23 @@ function McpFlow({
         )}
         <footer className="cx-dialog-foot">
           <span className="cx-quiet">Read tools only. Write tools are not listed.</span>
-          <button
-            className="u-primary"
-            type="submit"
-            disabled={!url.trim() || !!busy}
-          >
-            {busy === "connect" ? "Connecting…" : "List tools"}
-          </button>
+          <span className="cx-foot-actions">
+            <button
+              type="button"
+              className="cx-btn"
+              onClick={() => void signIn()}
+              disabled={!url.trim() || !!busy}
+            >
+              {busy === "oauth" ? "Opening sign-in…" : "Sign in with OAuth"}
+            </button>
+            <button
+              className="u-primary"
+              type="submit"
+              disabled={!url.trim() || !!busy}
+            >
+              {busy === "connect" ? "Connecting…" : "List tools"}
+            </button>
+          </span>
         </footer>
       </form>
     );
@@ -2771,7 +2950,11 @@ function McpFlow({
     <form className="cx-step" onSubmit={fetchSample}>
       <DialogHead
         title="Pick a read tool"
-        sub="The tool's JSON result becomes a list. Tools that need no arguments, or only fixed values, are listed."
+        sub={
+          connectedLabel
+            ? `Connected to ${connectedLabel}. The tool's JSON result becomes a list.`
+            : "The tool's JSON result becomes a list. Tools that need no arguments, or only fixed values, are listed."
+        }
         onBack={() => {
           setTools(null);
           setError("");
@@ -2904,11 +3087,11 @@ export function NamingDialog({
       <div className="cx-step">
         <DialogHead
           title="Your map is ready"
-          sub="Untl named the objects and proposed the links. One click confirms them. You can edit any link later on Connections."
+          sub="Untl named the objects and proposed the links. One click confirms them. You can edit links later on Connections."
         />
         {sentences.length === 0 ? (
           <p className="cx-quiet">
-            Untl named the objects. Add links later on Connections.
+            Untl named the objects. You can add links later on Connections.
           </p>
         ) : (
           <ul className="cf-sentences" aria-label="Proposed links">
@@ -2925,7 +3108,7 @@ export function NamingDialog({
           </p>
         )}
         <footer className="cx-dialog-foot">
-          <span className="cx-quiet">Edits come later on this page.</span>
+          <span className="cx-quiet">You can edit these links later on Connections.</span>
           <button
             type="button"
             className="u-primary"

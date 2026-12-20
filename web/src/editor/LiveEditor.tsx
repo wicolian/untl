@@ -27,6 +27,7 @@ import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
 import { EmbedAuth } from "../EmbedAuth";
 import { SiteDomain } from "../CustomDomain";
 import Frame from "../Frame";
+import type { PreviewTables } from "../frameBoot";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile } from "../appFile";
 import { extractSteps, usesRecords, type StepDef } from "../liveTypes";
 import {
@@ -284,6 +285,12 @@ export function LiveEditor({
   }, [app.id, request]);
 
   const liveVersion = versions.find((v) => v.live);
+  // An ended POC can show its released source without reopening the link
+  // or allowing a new version. Never show a later, unpublished draft here.
+  const archivedVersion =
+    finished && !assigned && project && isProject(app.html) && app.html.includes('id="untl-poc"')
+      ? liveVersion?.n
+      : undefined;
   const latest = versions[versions.length - 1];
   const pendingN = canChange && latest && liveVersion && !latest.live ? latest.n : null;
   const shownN = previewN ?? pendingN;
@@ -672,7 +679,7 @@ export function LiveEditor({
         : tables.reduce((n, t) => n + t.rows.length, 0);
   const tabs: { id: ViewTab; count?: number }[] = [
     ...(finished ? [{ id: "outcome" as const }] : [{ id: "preview" as const }]),
-    ...(canChange ? [{ id: "split" as const }, { id: "code" as const }] : []),
+    ...(canChange || archivedVersion ? [{ id: "split" as const }, { id: "code" as const }] : []),
     ...(records !== null || finished ? [{ id: "records" as const, count: records ?? undefined }] : []),
     ...(!finished ? [{ id: "activity" as const }] : []),
     { id: "history" as const },
@@ -879,6 +886,22 @@ export function LiveEditor({
   );
 
   const appPreview = (parsed: AppFile) => {
+    // Split view runs the draft against in-memory tables, never the live
+    // endpoints. An ended app has no active data link.
+    if (archivedVersion || (parsed.tables && parsed.html.includes('id="untl-poc"'))) {
+      const html = writeAppFile(parsed);
+      return (
+        <Frame
+          key={html}
+          scope={{ data: {}, links: [] }}
+          html={html}
+          preview={{
+            tables: parsed.tables,
+            functions: parsed.functions as PreviewTables["functions"],
+          }}
+        />
+      );
+    }
     const steps = (parsed.steps as StepDef[]).length
       ? (parsed.steps as StepDef[])
       : extractSteps(writeAppFile(parsed));
@@ -965,14 +988,15 @@ export function LiveEditor({
         onRelease={canChange ? (n) => void release(n) : undefined}
       />
     );
-  else if (codeOpen && canChange)
+  else if (codeOpen && (canChange || archivedVersion))
     stage =
-      codeFile === null ? (
+      !archivedVersion && codeFile === null ? (
         <div className="ed-empty">
           <strong>Opening the code…</strong>
         </div>
       ) : (
         <ProjectCode
+          archivedVersion={archivedVersion}
           split={tab === "split"}
           onPreview={() => setTab("split")}
           projectId={project}
@@ -980,7 +1004,9 @@ export function LiveEditor({
           preview={(file) => appPreview(parseAppFile(file))}
           onSaved={() => void loadVersions(project)}
           onDirty={codeGuard.onDirty}
-          fallback={
+          fallback={archivedVersion || codeFile === null ? (
+            <p className="ed-empty">This version has no project files.</p>
+          ) : (
             <CodeView
               split={tab === "split"}
               mode="app"
@@ -1004,7 +1030,7 @@ export function LiveEditor({
               bare
               onDirty={codeGuard.onDirty}
             />
-          }
+          )}
         />
       );
   else if (tab === "preview" && bundle && previewN === null)

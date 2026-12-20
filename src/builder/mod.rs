@@ -114,6 +114,9 @@ pub struct Prepared {
     /// The starter template a fresh build begins from, when one fits.
     #[serde(default)]
     starter: Option<starters::Starter>,
+    /// This build starts a new app (no project yet, or a plan-only project with no version).
+    #[serde(default)]
+    fresh: bool,
     /// The structured intent of this request, when the intent step ran.
     #[serde(default)]
     pub(crate) intent: Option<intent::Intent>,
@@ -282,8 +285,17 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
     let project = input.project.filter(|p| !p.is_empty());
     let (mut files, mut past, mut notes) = (Files::new(), Vec::new(), String::new());
     let mut packages = Value::Null;
+    // A project row created for a plan has no version yet: it is still a fresh
+    // build, so the approved plan and starter apply and the version lands here.
+    let mut empty_project = false;
     if let Some(id) = &project {
         crate::projects::project_row(conn, user, id)?;
+        let has_versions: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_versions WHERE project=?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        empty_project = !has_versions;
         let sources: Vec<String> = conn
             .prepare("SELECT source FROM project_versions WHERE project=?1 AND source IS NOT NULL ORDER BY n DESC LIMIT ?2")?
             .query_map(params![id, PAST_TURNS as i64], |r| r.get(0))?
@@ -364,7 +376,8 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         None => None,
     };
     // An approved plan is checked again here: it is the contract the builder follows.
-    let mut approved = match input.plan.filter(|_| project.is_none()) {
+    let fresh_project = project.is_none() || empty_project;
+    let mut approved = match input.plan.filter(|_| fresh_project) {
         Some(value) => {
             let plan: plan::Plan = serde_json::from_value(value)
                 .map_err(|e| Error::bad_text(format!("The plan has a problem: {e}")))?;
@@ -374,7 +387,7 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         }
         None => None,
     };
-    let mut starter = if project.is_none() {
+    let mut starter = if fresh_project {
         let candidate = starters::pick(&prompt, &metadata);
         if let Some(plan) = &mut approved {
             // Respect a blank plan. Never seed a different template, or one
@@ -425,7 +438,7 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         .filter(|s| **s != "github" && !(**s == "jira" && jira))
         .map(|s| (*s).to_owned())
         .collect();
-    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, intent, plan: approved, packages, references: Default::default() })
+    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, fresh: fresh_project, intent, plan: approved, packages, references: Default::default() })
 }
 
 /// The schema plus up to 3 sample rows of each selected field, so the builder
@@ -688,7 +701,7 @@ async fn work_at_with(
     };
     // A failed upgrade must leave the original page intact. Only a brand
     // new app can fall back to an unrelated single-page generation.
-    if fresh && prepared.project.is_none() && !cancelled {
+    if fresh && prepared.fresh && !cancelled {
         let say = |state: &str, text: &str| {
             if let Ok(mut sink) = sink.lock() {
                 sink(json!({"id": 1000, "kind": "fallback", "state": state, "text": text, "ms": ms(started)}));
@@ -872,7 +885,7 @@ async fn start(
     Json(input): Json<Start>,
 ) -> Outcome<Json<Value>> {
     let mut prepared = db.transact(move |conn, _| prepare(conn, &h, input)).await?;
-    if prepared.project.is_none() && (crate::engine::enabled() || std::env::var("UNTL_BUILD_PREPARE").as_deref() == Ok("1")) {
+    if prepared.fresh && (crate::engine::enabled() || std::env::var("UNTL_BUILD_PREPARE").as_deref() == Ok("1")) {
         prepared.references = crate::oauth::mobbin::references(&db, prepared.owner, &prepared.prompt, None).await.0;
     }
     // The hosted operator runs the job itself, outside this request.

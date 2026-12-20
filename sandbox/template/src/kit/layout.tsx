@@ -9,7 +9,7 @@ import "./fonts.css";
 /** The top bar: app name, one line of context, and the main action on the right. */
 export function AppHeader({ title, description, icon, actions, className }: { title: string; description?: string; icon?: React.ReactNode; actions?: React.ReactNode; className?: string }) {
   return (
-    <header className={cn("mx-auto w-full max-w-6xl px-4 pt-8 sm:px-8 sm:pt-14", className)}>
+    <header className={cn("kit-header mx-auto w-full max-w-6xl px-4 pt-8 sm:px-8 sm:pt-14", className)}>
       <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-6 sm:pb-8">
         <div className="min-w-0 flex-auto basis-64 wrap-anywhere">
           <div className="flex items-center gap-3">
@@ -26,13 +26,13 @@ export function AppHeader({ title, description, icon, actions, className }: { ti
 
 /** The page body under AppHeader: centred, padded, with room between sections. */
 export function PageBody({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <main className={cn("mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-8 px-4 py-6 sm:gap-10 sm:p-8 [&>*]:min-w-0", className)}>{children}</main>;
+  return <main className={cn("kit-page mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-8 px-4 py-6 sm:gap-10 sm:p-8 [&>*]:min-w-0", className)}>{children}</main>;
 }
 
 /** A titled group with a count, e.g. "Needs your review 3", and optional actions. */
 export function Section({ title, count, description, actions, children, className }: { title: string; count?: number; description?: string; actions?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <section className={cn("flex min-w-0 flex-col gap-4", className)}>
+    <section className={cn("kit-section flex min-w-0 flex-col gap-4", className)}>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h2 className="flex flex-wrap items-center gap-2 text-xl font-semibold tracking-tight wrap-anywhere">
@@ -68,15 +68,17 @@ export function StatusDot({ tone = "neutral", children, className }: { tone?: ke
 
 /**
  * A list on the left and the selected item on the right. On a phone it shows one at a time:
- * the list, then the detail with a Back button. Pass selected=false when nothing is chosen.
+ * the list, then the detail with a Back button. Open the first relevant row on load (for
+ * example the first at-risk or oldest item) instead of an empty panel. Pass selected=false
+ * only when the user clears the choice.
  */
-export function ListDetail({ list, detail, selected, onBack, empty, className }: { list: React.ReactNode; detail: React.ReactNode; selected: boolean; onBack: () => void; empty?: React.ReactNode; className?: string }) {
+export function ListDetail({ list, detail, selected = true, onBack, empty, className }: { list: React.ReactNode; detail: React.ReactNode; selected?: boolean; onBack: () => void; empty?: React.ReactNode; className?: string }) {
   return (
-    <div className={cn("grid min-h-[60vh] gap-4 md:grid-cols-[minmax(260px,360px)_1fr] md:gap-0 md:overflow-hidden md:rounded-xl md:bg-card md:border", className)}>
+    <div className={cn("kit-listdetail grid min-h-[60vh] gap-4 md:grid-cols-[minmax(260px,360px)_1fr] md:gap-0 md:overflow-hidden md:rounded-xl md:bg-card md:border", className)}>
       <div className={cn("min-w-0 md:overflow-y-auto md:border-r", selected && "hidden md:block")}>{list}</div>
       <div className={cn("min-w-0 md:overflow-y-auto", !selected && "hidden md:block")}>
         {selected ? (
-          <div className="flex flex-col gap-4 md:p-6">
+          <div className="kit-detail flex flex-col gap-4 md:p-6">
             <Button variant="ghost" size="sm" className="self-start md:hidden" onClick={onBack}>
               <ArrowLeft />
               Back
