@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-21: Hosted builds look at the rendered app
+
+**Before:** On the hosted site the builder's visual review silently did nothing, because the operator Lambda had no browser to take screenshots. Hosted builds skipped the 1440 and 390 checks and needed more revisions to get a good screen.
+
+**After:** Hosted builds render the built app in a separate screenshot renderer Lambda (`untl-vision-v1`), measure it at 1440x900 and 390x844 and send the shots to Nexus Auto. Concrete issues go back to the builder for one repair round. The Thinking block says "Looked at the app" when Nexus Auto reviewed the screenshots and "Checked the app layout" when only the measured checks ran. A render failure still never fails a build. Self-hosted and local builds keep using `agent-browser`.
+
+**Who sees it:** People building apps in hosted Studio and on the hosted demo.
+
+**Why:** Reviewing the rendered screen catches spacing, contrast, overflow and empty-area problems that the source checks miss.
+
 ## 2026-12-20: Smaller Recall search index
 
 **Before:** Recall stored each message or call passage ID twice for every distinct word. Long IDs could fill a hosted workspace and block every save.

@@ -26,6 +26,7 @@ variable "protected_certificate_arns" {
 locals {
   operator = "untl-studio-v1"
   sandbox  = "untl-sandbox-v1"
+  vision   = "untl-vision-v1"
   # API Gateway authorizes TagResource and UntagResource on
   # /tags/<URL-encoded resource ARN>. Both hex cases are listed, because IAM
   # matches the resource ARN case-sensitively.
@@ -81,6 +82,8 @@ resource "aws_iam_role_policy" "studio" {
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = aws_lambda_function.runtime.arn },
       # App builds call the build sandbox (infra/sandbox). The background build job uses the self-invoke above.
       { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:${local.sandbox}" },
+      # The visual review renders the built preview in its own image (infra/vision).
+      { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:${local.vision}" },
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = ["arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key", "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/voice-key"] },
       # Seals workspace connection secrets (Postgres, HTTP APIs, Jira). A SecureString made outside Terraform, like the keys above.
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/connectors-key" },
@@ -173,6 +176,8 @@ resource "aws_lambda_function" "studio" {
       UNTL_GUEST_ORIGIN     = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
       UNTL_NEXUS_ACCOUNTS   = "1"
       UNTL_SANDBOX_FUNCTION = local.sandbox
+      # Hosted builds render the preview in untl-vision-v1 for the visual review.
+      UNTL_VISION_FUNCTION = local.vision
       # The deployed sandbox image carries three.js (sandbox/deploy.sh); the builder offers 3D only when this lists it.
       UNTL_SANDBOX_KIT = "three"
       # Custom site domains map their host onto this API and its default stage.

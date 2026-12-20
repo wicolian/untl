@@ -436,10 +436,11 @@ pub async fn run(
             run.extra_calls.push(receipt.clone());
         }
         if outcome.ran {
+            let verb = if outcome.receipt.is_some() { "Looked at the app" } else { "Checked the app layout" };
             let text = if outcome.issues.is_empty() {
-                "Looked at the app: no visual issues".to_owned()
+                format!("{verb}: no visual issues")
             } else {
-                format!("Looked at the app: {}", issues_phrase(&outcome.issues))
+                format!("{verb}: {}", issues_phrase(&outcome.issues))
             };
             let detail = clip(
                 &outcome
@@ -1054,14 +1055,17 @@ impl Run<'_> {
                 let first = self.vision_first.clone().unwrap_or_default();
                 let found = first.len();
                 let seen = outcome.issues.len();
+                // Say plainly when only the measured checks ran: the screenshots
+                // were rendered but no vision model answered.
+                let verb = if outcome.receipt.is_some() || same { "Looked at the app" } else { "Checked the app layout" };
                 let text = if found == 0 {
-                    "Looked at the app: no visual issues".to_owned()
+                    format!("{verb}: no visual issues")
                 } else if seen == 0 {
-                    format!("Looked at the app: {}, fixed", issues_phrase(&first))
+                    format!("{verb}: {}, fixed", issues_phrase(&first))
                 } else if same || self.vision_rounds >= super::vision::MAX_ROUNDS {
-                    format!("Looked at the app: {}, {seen} left ({})", issues_phrase(&first), categories(&outcome.issues))
+                    format!("{verb}: {}, {seen} left ({})", issues_phrase(&first), categories(&outcome.issues))
                 } else {
-                    format!("Looked at the app: {}", issues_phrase(&outcome.issues))
+                    format!("{verb}: {}", issues_phrase(&outcome.issues))
                 };
                 let detail = clip(
                     &outcome
