@@ -27,7 +27,9 @@ const ms = (v: unknown) => {
 export function readEntry(r: Raw): Entry | null {
   const at = ms(r.at ?? r.time ?? r.createdAt);
   if (!at) return null;
-  const who = (r.who ?? r.email ?? r.caller ?? r.actor) as string | undefined;
+  const actor = (r.who ?? r.email ?? r.caller ?? r.actor) as string | undefined;
+  const demoOwner = r.role === "owner" && actor?.endsWith("@demo.invalid");
+  const who = demoOwner ? "Demo owner" : actor;
   const name = (r.name ?? r.action ?? r.fn) as string | undefined;
   const error = r.error as string | null | undefined;
   const kind = String(r.kind ?? r.type ?? (name ? "action" : "open"));
@@ -37,6 +39,10 @@ export function readEntry(r: Raw): Entry | null {
     return { at, kind: "error", who, text: `${name ?? "An action"} failed`, detail: error, cost };
   if (kind === "open" || kind === "visit")
     return { at, kind: "open", who, text: "Opened the app", cost };
+  // The demo starter probes its owner controls on every open. Keep the
+  // event visible without counting it as an action by a prospect.
+  if (demoOwner && r.action === "can_manage" && r.ok === true && changes === 0)
+    return { at, kind: "preview", who, text: "checked owner controls" };
   if (r.action === "view_as" && kind === "access")
     return { at, kind: "preview", who, text: "checked visible rows" };
   if (kind === "access")
