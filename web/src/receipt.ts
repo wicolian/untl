@@ -38,6 +38,7 @@ export function receiptLine(r: Receipt) {
   const replies = r.priorModels?.length
     ? ` · ${r.priorModels.length + 1} replies`
     : "";
+  const external = r.externalCalls ? ` · ${r.externalCalls} external call${r.externalCalls === 1 ? "" : "s"}` : "";
   const unit = replies ? "reported tokens" : "tokens";
-  return `${head} → ${receiptModel(r.source, r.model)}${replies} · ${r.tokens.toLocaleString("en-US")} ${unit} · ${(r.ms / 1000).toFixed(1)} s${cost}`;
+  return `${head} → ${receiptModel(r.source, r.model)}${replies} · ${r.tokens.toLocaleString("en-US")} ${unit} · ${(r.ms / 1000).toFixed(1)} s${cost}${external}`;
 }

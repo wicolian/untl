@@ -119,6 +119,8 @@ pub struct Prepared {
     /// The approved plan this build must follow.
     #[serde(default)]
     pub(crate) plan: Option<plan::Plan>,
+    #[serde(default)]
+    pub(crate) references: crate::oauth::mobbin::References,
     /// The project's pinned package lockfile (packages approved by the gate).
     #[serde(default)]
     packages: Value,
@@ -382,7 +384,7 @@ pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome
         .filter(|s| **s != "github" && !(**s == "jira" && jira))
         .map(|s| (*s).to_owned())
         .collect();
-    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, intent, plan: approved, packages })
+    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, intent, plan: approved, packages, references: Default::default() })
 }
 
 /// The schema plus up to 3 sample rows of each selected field, so the builder
@@ -553,6 +555,9 @@ async fn work_at_with(
             sink(step);
         }
     }));
+    for card in &prepared.references.cards {
+        steps.add("mobbin", "ok", &format!("{} · {}", card.name, card.kind), &card.url);
+    }
     for cite in &prepared.cites {
         let label = cite["label"].as_str().unwrap_or("Passage");
         let when = cite["dateLabel"].as_str().unwrap_or("");
@@ -584,7 +589,7 @@ async fn work_at_with(
             .map(|t| prompt::Past { request: t.request, summary: t.summary, answered: t.answered })
             .collect(),
         files: prepared.files,
-        notes: prepared.notes,
+        notes: prepared.notes + &prepared.references.digest(),
         starter: prepared.starter.clone(),
         intent: prepared.intent.clone(),
         plan: prepared.plan.clone(),
@@ -611,6 +616,8 @@ async fn work_at_with(
                 Some(built) => (built.file, built.files),
                 None => (String::new(), Files::default()),
             };
+            let mut bill = receipt(kind, &done.calls, ms(started));
+            prepared.references.count(&mut bill);
             return Ending {
                 ok: true,
                 file,
@@ -620,7 +627,7 @@ async fn work_at_with(
                 plan: done.plan,
                 needs: done.needs,
                 cannot: done.cannot,
-                receipt: receipt(kind, &done.calls, ms(started)),
+                receipt: bill,
                 calls: done.calls,
                 builds: done.builds,
                 ms: ms(started),
@@ -662,6 +669,7 @@ async fn work_at_with(
             Err(_) => say("fail", "The one-page builder could not finish either"),
         }
     }
+    prepared.references.count(&mut ending.receipt);
     ending.ms = ms(started);
     ending
 }
@@ -810,7 +818,10 @@ async fn start(
     h: HeaderMap,
     Json(input): Json<Start>,
 ) -> Outcome<Json<Value>> {
-    let prepared = db.transact(move |conn, _| prepare(conn, &h, input)).await?;
+    let mut prepared = db.transact(move |conn, _| prepare(conn, &h, input)).await?;
+    if prepared.project.is_none() && (crate::engine::enabled() || std::env::var("UNTL_BUILD_PREPARE").as_deref() == Ok("1")) {
+        prepared.references = crate::oauth::mobbin::references(&db, prepared.owner, &prepared.prompt, None).await.0;
+    }
     // The hosted operator runs the job itself, outside this request.
     if std::env::var("UNTL_BUILD_PREPARE").as_deref() == Ok("1") {
         return Ok(Json(json!(prepared)));

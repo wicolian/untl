@@ -21,6 +21,8 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 
+pub(crate) mod mobbin;
+
 /// How long an authorization attempt stays valid.
 pub const STATE_MS: i64 = 10 * 60 * 1000;
 const REFRESH_SKEW_MS: i64 = 60 * 1000;
@@ -262,6 +264,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
 
 pub fn routes() -> Router<Database> {
     Router::new()
+        .merge(mobbin::routes())
         .route("/api/oauth/status", get(status_route))
         .route("/api/oauth/check", post(check_route))
         .route("/api/oauth/{provider}/start", post(start))
@@ -304,7 +307,7 @@ fn pkce_challenge(verifier: &str) -> String {
     crate::github::b64url(&Sha256::digest(verifier.as_bytes()))
 }
 
-fn redirect_uri(provider: Provider, h: &HeaderMap) -> String {
+fn redirect_uri(provider: &str, h: &HeaderMap) -> String {
     let base = std::env::var("UNTL_OAUTH_BASE_URL")
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -317,7 +320,7 @@ fn redirect_uri(provider: Provider, h: &HeaderMap) -> String {
             let scheme = if crate::api::secure(h) { "https" } else { "http" };
             format!("{scheme}://{host}")
         });
-    format!("{base}/api/oauth/{}/callback", provider.id())
+    format!("{base}/api/oauth/{provider}/callback")
 }
 
 /// Where the person lands after reconnecting (used in notices).
@@ -713,7 +716,7 @@ async fn start(
     let state = crate::model::token();
     let verifier = pkce_verifier();
     let challenge = pkce_challenge(&verifier);
-    let redirect = redirect_uri(provider, &h);
+    let redirect = redirect_uri(provider.id(), &h);
     let url = authorize_url(provider, &cfg, &redirect, &state, &challenge)?;
     let sealed_verifier = crate::connectors::seal(&verifier)?;
     let hash = state_hash(&state);
@@ -749,7 +752,8 @@ enum Consumed {
 /// A plain page that sends the person back to the Connections page. Tokens
 /// never appear in the URL or the page.
 fn back(provider: &str, result: &str) -> Response {
-    let url = format!("/?oauth={provider}&result={result}#data");
+    let page = if provider == "mobbin" { "settings/data" } else { "data" };
+    let url = format!("/?oauth={provider}&result={result}#{page}");
     let page = format!(
         "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={url}\"><title>Untl</title><a href=\"{url}\">Back to Untl</a>"
     );
@@ -786,26 +790,10 @@ async fn callback(
     back(provider.id(), result)
 }
 
-async fn callback_inner(
-    db: &Database,
-    h: &HeaderMap,
-    provider: Provider,
-    q: CallbackQuery,
-) -> &'static str {
-    let Some(session) = crate::api::session_digest(h) else {
-        return "signin";
-    };
-    let Some(state) = q.state.filter(|s| !s.is_empty()) else {
-        return "refused";
-    };
-    let hash = state_hash(&state);
-    let provider_id = provider.id();
-    let headers = h.clone();
-    let workspace = match db.transact(move |conn, _| connection_owner(conn, &headers, provider)).await {
-        Ok(workspace) => workspace,
-        Err(_) => return "signin",
-    };
-    let current_session = session.clone();
+async fn consume(
+    db: &Database, hash: String, provider_id: &'static str, session: Vec<u8>, workspace: i64,
+) -> Result<StateRow, &'static str> {
+    let current_session = session;
     let consumed = db
         .transact(move |conn, now| {
             let row: Option<(String, i64, Vec<u8>, String, String, i64)> = conn
@@ -842,10 +830,35 @@ async fn callback_inner(
             }))
         })
         .await;
-    let row = match consumed {
-        Ok(Consumed::Valid(row)) => row,
-        Ok(Consumed::Expired) => return "expired",
-        Ok(Consumed::Refused) | Err(_) => return "refused",
+    match consumed {
+        Ok(Consumed::Valid(row)) => Ok(row),
+        Ok(Consumed::Expired) => Err("expired"),
+        Ok(Consumed::Refused) | Err(_) => Err("refused"),
+    }
+}
+
+async fn callback_inner(
+    db: &Database,
+    h: &HeaderMap,
+    provider: Provider,
+    q: CallbackQuery,
+) -> &'static str {
+    let Some(session) = crate::api::session_digest(h) else {
+        return "signin";
+    };
+    let Some(state) = q.state.filter(|s| !s.is_empty()) else {
+        return "refused";
+    };
+    let hash = state_hash(&state);
+    let provider_id = provider.id();
+    let headers = h.clone();
+    let workspace = match db.transact(move |conn, _| connection_owner(conn, &headers, provider)).await {
+        Ok(workspace) => workspace,
+        Err(_) => return "signin",
+    };
+    let row = match consume(db, hash, provider_id, session, workspace).await {
+        Ok(row) => row,
+        Err(result) => return result,
     };
     if q.error.is_some() {
         return "refused";

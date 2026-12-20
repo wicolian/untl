@@ -98,6 +98,7 @@ export type Receipt = {
   requested: string;
   model: string;
   priorModels?: string[];
+  externalCalls?: number;
   promptTokens: number;
   completionTokens: number;
   tokens: number;

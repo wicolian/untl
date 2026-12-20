@@ -1,0 +1,45 @@
+.cx .mobbin-connect {
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.mobbin-connect .cx-set-icon {
+  color: var(--accent);
+  align-self: flex-start;
+}
+.mobbin-connect .cx-set-text { gap: 5px; }
+.mobbin-connect .cx-btn { flex: none; }
+.mobbin-cards {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  margin-top: 8px;
+}
+.mobbin-cards .mobbin-ref, .ed-think .mobbin-ref {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 11px;
+  background: var(--panel);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 550;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+  transition: border-color 140ms ease-out, background 140ms ease-out;
+}
+.mobbin-ref small { display: block; font-size: 12px; color: var(--quiet); font-weight: 400; }
+.mobbin-ref svg { flex: none; color: var(--quiet); }
+.mobbin-ref:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) {
+  a.mobbin-ref:hover { background: var(--hover); border-color: var(--line-strong); }
+}
+@media (max-width: 640px) {
+  .cx .mobbin-connect { flex-direction: column; align-items: stretch; }
+  .mobbin-connect .cx-set-icon { display: none; }
+  .mobbin-connect .cx-btn { min-height: 44px; }
+}

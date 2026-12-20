@@ -143,6 +143,7 @@ import { useSkillActions } from "./editor/skill";
 import { useCodeGuard } from "./editor/codeGuard";
 import { ModelMenu } from "./editor/ModelMenu";
 import { suggestFor } from "./editor/suggest";
+import type { Inspiration } from "./Mobbin";
 import { PlanPanel } from "./editor/PlanPanel";
 import { parsePlan, planProblems, type Plan } from "./editor/plan";
 import { PromptGallery } from "./PromptGallery";
@@ -651,6 +652,7 @@ export function Studio({
     startedAt: number;
   } | null>(null);
   const [planError, setPlanError] = useState("");
+  const [inspiration, setInspiration] = useState<Inspiration>();
   const [approvedPlan, setApprovedPlan] = useState<Plan | null>(null);
   const planController = useRef<AbortController | null>(null);
   const planObjects = context.datasets.map((d) => ({
@@ -1512,13 +1514,14 @@ export function Studio({
           read.state === "ok" && read.data.intent ? { prompt: clean, value: read.data.intent } : null;
       }
       const intent = intentRef.current?.prompt === clean ? intentRef.current.value : undefined;
-      const reply = await api<{ plan: unknown }>("/api/builder/plan", {
+      const reply = await api<{ plan: unknown; mobbin?: Inspiration }>("/api/builder/plan", {
         prompt: clean,
         selection: chosen,
         ...(intent ? { intent } : {}),
       });
       if (controller.signal.aborted) return;
       setPlan(parsePlan(reply.plan));
+      setInspiration(reply.mobbin);
       setApprovedPlan(null);
     } catch (e) {
       if (controller.signal.aborted) return;
@@ -1960,7 +1963,7 @@ export function Studio({
       intentRef.current?.prompt === prompt ? intentRef.current.value : undefined;
     intentRef.current = null;
     const built = await runAgentBuild(
-      { prompt, selection, project, fault, asked: notes, intent, ...(plan ? { plan } : {}) },
+      { prompt, selection, project, fault, asked: notes, intent, ...(plan ? { plan, mobbinTicket: inspiration?.ticket } : {}) },
       controller.signal,
       onSteps,
     );
@@ -3512,6 +3515,7 @@ export function Studio({
           </div>
         ) : plan ? (
           <PlanPanel
+            references={inspiration?.cards}
             plan={plan}
             objects={planObjects}
             onChange={(next) => setPlan(next)}

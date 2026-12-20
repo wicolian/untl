@@ -53,6 +53,7 @@ export async function runAgentBuild(
     intent?: unknown;
     // The plan the person approved in Plan mode; the builder follows it.
     plan?: Plan;
+    mobbinTicket?: string;
   },
   signal: AbortSignal,
   onSteps: (steps: AgentStep[]) => void,
@@ -68,6 +69,7 @@ export async function runAgentBuild(
   if (input.asked?.length) state.asked = input.asked;
   if (input.intent) state.intent = input.intent;
   if (input.plan) state.plan = input.plan;
+  if (input.mobbinTicket) state.mobbinTicket = input.mobbinTicket;
   const { result, steps } = await runAguiToEnd(
     {
       threadId: input.project ?? "new",

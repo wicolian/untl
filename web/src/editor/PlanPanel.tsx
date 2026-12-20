@@ -1,3 +1,4 @@
+import { Reference, type Inspiration } from "../Mobbin";
 import { useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -192,6 +193,7 @@ function ColumnAdder({ onAdd }: { onAdd: (name: string) => void }) {
 }
 
 export function PlanPanel({
+  references,
   plan,
   objects,
   onChange,
@@ -200,6 +202,7 @@ export function PlanPanel({
   busy,
   error,
 }: {
+  references?: Inspiration["cards"];
   plan: Plan;
   objects: PlanObject[];
   onChange: (next: Plan) => void;
@@ -294,6 +297,15 @@ export function PlanPanel({
             </div>
           </div>
         </header>
+
+        {!!references?.length && (
+          <section aria-label="Design references from Mobbin">
+            <p className="plan-quiet">Design references from Mobbin</p>
+            <div className="mobbin-cards">
+              {references.map((card) => <Reference key={card.url} {...card} />)}
+            </div>
+          </section>
+        )}
 
         <section className="plan-card plan-card-diagram" aria-label="How it fits together">
           <PlanDiagram plan={plan} />

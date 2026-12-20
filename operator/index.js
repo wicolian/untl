@@ -718,6 +718,8 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
     else delete env.UNTL_BUILD_PREPARE;
     if (nexus.github) env.UNTL_GITHUB_APP = nexus.github;
     else delete env.UNTL_GITHUB_APP;
+    if (nexus.mobbinClient) env.UNTL_MOBBIN_PUBLIC_CLIENT = nexus.mobbinClient;
+    else delete env.UNTL_MOBBIN_PUBLIC_CLIENT;
     if (nexus.connectors) env.UNTL_CONNECTORS_KEY = nexus.connectors;
     else delete env.UNTL_CONNECTORS_KEY;
     if (nexus.plan) env.UNTL_PLAN = nexus.plan;
@@ -1430,6 +1432,8 @@ async function route(event) {
   // GitHub sends the person back here after an install: a top-level GET from
   // github.com. The Rust handler checks the one-time state against the session.
   const githubReturn = method === "GET" && route === "/api/connections/github/callback";
+  const mobbinReturn = method === "GET" && route === "/api/oauth/mobbin/callback";
+  const oauthReturn = githubReturn || mobbinReturn;
   // Log what a refused browser sent (no IP, no cookies), so a wrong refusal can be traced.
   const refuse = (why) => {
     console.log("Untl refused origin", JSON.stringify({ why, host, route, method,
@@ -1441,13 +1445,13 @@ async function route(event) {
   // under our no-referrer policy. Sec-Fetch-Site is set by the browser and no
   // page can forge it, so "null" plus "same-origin" is still a same-site call.
   const nullSameOrigin = event.headers?.origin === "null" && event.headers?.["sec-fetch-site"] === "same-origin";
-  if (!githubReturn && event.headers?.origin && event.headers.origin !== "https://" + host && !nullSameOrigin)
+  if (!oauthReturn && event.headers?.origin && event.headers.origin !== "https://" + host && !nullSameOrigin)
     return refuse("origin");
   // An exact Origin match is the stronger proof of a same-site call; some phone
   // browsers send a wrong Sec-Fetch-Site on same-origin calls. Check it only
   // when there is no Origin header.
   if (
-    !githubReturn &&
+    !oauthReturn &&
     !event.headers?.origin &&
     event.headers?.["sec-fetch-site"] &&
     !["none", "same-origin"].includes(event.headers["sec-fetch-site"])
@@ -1603,7 +1607,9 @@ async function route(event) {
   } else {
     // A GitHub install started on github.com comes back with no Untl session:
     // send the person to Studio with a plain message, not a JSON error.
-    const signin = () => githubReturn
+    const signin = () => mobbinReturn
+      ? { statusCode: 303, headers: { location: "/?oauth=mobbin&result=signin#settings/data", "cache-control": "no-store" }, body: "" }
+      : githubReturn
       ? { statusCode: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
           body: '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/?github=signin"><title>GitHub</title><a href="/?github=signin">Back to Untl</a>' }
       : error(401, "Sign in to continue.");
@@ -1851,7 +1857,11 @@ async function route(event) {
     // app routes all read or seal connection secrets, and a route list kept by
     // hand went stale (Settings > Data said connections were not set up).
     const connectorsKey = await readConnectorsKey();
-    const query = githubReturn ? String(event.rawQueryString || "").slice(0, 2000) : "";
+    // Only DCR's public client id is shared across workspaces on this origin.
+    const registering = method === "POST" && route === "/api/oauth/mobbin/start";
+    const registrationKey = "mobbin:client:" + host;
+    const mobbinClient = registering ? (await get(registrationKey))?.clientId?.S : undefined;
+    const query = oauthReturn ? String(event.rawQueryString || "").slice(0, 2000) : "";
     // The workspace plan decides whether end-user pages carry the "Made with
     // Untl" footer. Billing off means every workspace is on Pilot (free).
     let plan = "free";
@@ -1882,6 +1892,7 @@ async function route(event) {
         voice: voiceOn,
         github: githubApp,
         connectors: connectorsKey,
+        mobbinClient,
         plan,
         sandbox: sandboxScope,
       },
@@ -1902,6 +1913,17 @@ async function route(event) {
       headers: response.html ? { ...headers, "content-type": "text/html; charset=utf-8" } : headers,
       body: response.body };
     if (response.status >= 400) return out;
+    if (registering && !mobbinClient) {
+      const clientId = new URL(JSON.parse(response.body).url).searchParams.get("client_id");
+      if (clientId) await db.send(new PutItemCommand({
+        TableName, Item: { ...key(registrationKey), clientId: { S: clientId } },
+        ConditionExpression: "attribute_not_exists(id)",
+      })).catch((e) => { if (e.name !== "ConditionalCheckFailedException") throw e; });
+    }
+    // A build normally leaves the workspace untouched, but a rotated OAuth
+    // refresh token must be durable before the background job is dispatched.
+    if (building && !bytes?.equals(changed) && !(await save(scope, meta, changed, expires, [])))
+      return error(413, "Workspace limit reached. Remove unused sources and try again.");
     if (method === "POST" && DOMAIN_ROUTE.test(route)) {
       // Rust and the runtime have checked and recorded the host. The AWS
       // part runs here, and the workspace database is saved below as usual.
