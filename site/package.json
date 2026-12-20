@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
+    "predev": "node scripts/build-search-index.mjs",
     "build": "next build",
+    "prebuild": "node scripts/build-search-index.mjs",
     "start": "npx serve out"
   },
   "dependencies": {

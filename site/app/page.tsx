@@ -1,53 +1,41 @@
 import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/site-header";
-import { CopyButtons, CtaLink } from "@/components/client";
-import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
-import { ArrowRight, ArrowUpRight, Code, Github, Key, Log, Rows, Server } from "@/components/icons";
-import { HeroLedger } from "@/components/landing/hero-ledger";
-import { Layers } from "@/components/landing/layers";
-import { DealLoop } from "@/components/landing/deal-loop";
-import { ViewAs } from "@/components/landing/view-as";
-import { Builders } from "@/components/landing/builders";
-import { Heading } from "@/components/landing/frame";
-import { Reveal } from "@/components/landing/motion";
+import { CtaLink } from "@/components/client";
+import { ArrowUpRight, Check, Github } from "@/components/icons";
+import { HeroIn } from "@/components/landing/hero-in";
+import { EndLine } from "@/components/landing/end-line";
+import { UseCases } from "@/components/landing/use-cases";
 import { highlight } from "@/lib/highlight";
 import { DEMO, REPO } from "@/lib/links";
 
 const trust = [
-  { icon: Rows, term: "Row scoping", line: "Checked on the server, every read and write.", href: "/docs/actions-and-rows/" },
-  { icon: Log, term: "Audit log", line: "Every action: who, why, before and after.", href: "/docs/actions-and-rows/" },
-  { icon: Key, term: "SSO", line: "Email-code sign-in on your domain today.", coming: true, href: "/docs/security/" },
-  { icon: Server, term: "Self-host", line: "One image. Docker Compose or Helm.", href: "/docs/self-host/" },
-  { icon: Code, term: "Open core", line: "Public code, commercial self-host licence.", href: REPO },
+  { term: "Row scoping", line: "Checked on the server, every read and write.", href: "/docs/actions-and-rows/" },
+  { term: "Audit log", line: "Every action: who, why, before and after.", href: "/docs/actions-and-rows/" },
+  { term: "Sign-in", line: "An email code on your domain. SSO is coming.", href: "/docs/security/" },
+  { term: "Self-host", line: "One image in your own cloud, Docker Compose or Helm.", href: "/docs/self-host/" },
+  { term: "Open core", line: "Public code, commercial self-host licence.", href: REPO, external: true },
 ];
 
 const plans = [
-  { name: "Pilot", price: "Free", per: "14 days" },
+  { name: "Pilot", price: "Free", per: "for 14 days" },
   { name: "Design partner", price: "$500", per: "a month" },
   { name: "Team", price: "$1,000", per: "a month" },
-  { name: "Enterprise", price: "$30,000", per: "a year, from" },
+  { name: "Enterprise", price: "From $30,000", per: "a year" },
 ];
 
-/** One section: a short heading, then the visual. Space between sections is one token. */
-function Section({ id, title, line, children, after }: { id: string; title: React.ReactNode; line?: React.ReactNode; children: React.ReactNode; after?: React.ReactNode }) {
+function SectionHead({ title, line }: { title: React.ReactNode; line?: React.ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-20">
-      <div className="mx-auto max-w-[1160px] px-5 pt-[clamp(96px,12vw,160px)]">
-        <Reveal>
-          <Heading title={title} line={line} />
-        </Reveal>
-        <div className="mt-12 sm:mt-14">{children}</div>
-        {after}
-      </div>
-    </section>
+    <div className="max-w-[640px]">
+      <h2 className="t-section text-ink">{title}</h2>
+      {line ? <p className="t-lead mt-4 text-body">{line}</p> : null}
+    </div>
   );
 }
 
 export default async function Home() {
   const manifest = await highlight(
     `{
-  "name": "Usage dashboard: Northwind",
+  "name": "Sales POC: Northwind",
   "data": [{ "object": "account", "access": "read" }],
   "actions": [{ "name": "log_call" }],
   "roles": { "signIn": { "mode": "domain" } },
@@ -55,178 +43,321 @@ export default async function Home() {
   "until": { "kind": "deal" }
 }`,
     "json",
+    "untl.json",
   );
 
   return (
     <>
       <SiteHeader />
       <main id="top">
-        {/* Hero: one line, one sentence, the product moving. */}
-        <section className="mx-auto max-w-[1160px] px-5 pt-14 sm:pt-20">
-          <h1 className="arrive text-[clamp(40px,5.2vw,66px)] leading-[1.03] font-semibold tracking-[-0.045em] text-balance text-ink">
-            <span className="block">A working POC by the next call.</span>
-            <span className="block text-quiet">Gone when the deal closes.</span>
-          </h1>
-          <p className="arrive arrive-2 mt-6 max-w-[560px] text-[clamp(17px,1.5vw,19px)] leading-[1.55] text-pretty text-body">
-            Untl is the governed runtime for disposable software on company data. Every app gets sign-in on your
-            domain, rows scoped to each person, and an end.
-          </p>
-          <div className="arrive arrive-3 mt-8 flex flex-wrap items-center gap-3">
-            <CtaLink cta="try_demo" href={DEMO} className={buttonVariants({ size: "lg", className: "active:scale-[0.97]" })}>
-              Try the demo
-              <ArrowUpRight />
-            </CtaLink>
-            <CtaLink cta="read_docs" href="/docs/" className={buttonVariants({ variant: "outline", size: "lg", className: "active:scale-[0.97]" })}>
-              Read the docs
-            </CtaLink>
-            <span className="text-[13px] text-quiet">No signup. The demo expires after 24 hours.</span>
-          </div>
-          <div className="arrive-4 mt-12 sm:mt-14">
-            <HeroLedger />
+        {/* 1. Hero */}
+        <section className="container-1200 pt-20 sm:pt-28">
+          <HeroIn>
+            <h1 className="hero-h1 t-display">Apps on your company data that end when the job does.</h1>
+          </HeroIn>
+          <HeroIn delay={60}>
+            <p className="hero-lead t-lead">
+              Untl is the governed runtime for disposable software on company data. Every app gets sign-in on your
+              domain, rows scoped to each person, and an end.
+            </p>
+          </HeroIn>
+          <HeroIn delay={120}>
+            <div className="hero-actions">
+              <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary">
+                Try the demo
+                <ArrowUpRight />
+              </CtaLink>
+              <CtaLink cta="read_docs" href="/docs/" className="btn btn-outline">
+                Read the docs
+              </CtaLink>
+              <span className="hero-note t-small">No signup. The demo workspace lasts 24 hours.</span>
+            </div>
+          </HeroIn>
+          <HeroIn window className="hero-window">
+            <div className="window hero-desktop">
+              <div className="window-bar">Studio / Published app</div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/shots/app-page-light.webp"
+                alt="A published Sales POC app in Untl Studio, with its data rows and end date"
+                width={1200}
+                height={750}
+                fetchPriority="high"
+                decoding="async"
+                className="only-light"
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/shots/app-page-dark.webp"
+                alt="A published Sales POC app in Untl Studio, in dark mode"
+                width={1200}
+                height={750}
+                decoding="async"
+                className="only-dark"
+              />
+            </div>
+            <div className="window hero-phone">
+              <div className="window-bar">Studio / Published app</div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/shots/app-page-phone-light.webp"
+                alt="A published Sales POC app in Untl Studio on a phone"
+                width={390}
+                height={844}
+                decoding="async"
+              />
+            </div>
+          </HeroIn>
+        </section>
+
+        {/* 2. End line */}
+        <section className="container-1200 section-pad">
+          <SectionHead
+            title="Every app carries its own end date."
+            line="Six example apps on a six-week track. The stub stops at the day the app closes itself."
+          />
+          <div className="mt-12">
+            <EndLine />
           </div>
         </section>
 
-        <Section
-          id="layers"
-          title="Three layers under every app."
-          line="However the app was made, it runs on the same map, the same actions and the same runtime."
-        >
-          <Layers />
-        </Section>
-
-        <Section
-          id="deal"
-          title="Built for the deal, not the backlog."
-          line="The sales engineer ships the missing feature by the next call. It stays open until the deal closes."
-          after={
-            <Link href="/docs/deal-loop/" className={buttonVariants({ variant: "link", className: "mt-6 h-auto" })}>
-              How the deal loop works
-              <ArrowRight />
-            </Link>
-          }
-        >
-          <DealLoop />
-        </Section>
-
-        <Section
-          id="rows"
-          title="Each person sees only their rows."
-          line="One rule per app, checked on the server. Another person's row answers like a row that does not exist."
-          after={
-            <Link href="/docs/actions-and-rows/" className={buttonVariants({ variant: "link", className: "mt-8 h-auto" })}>
-              How row scoping works
-              <ArrowRight />
-            </Link>
-          }
-        >
-          <ViewAs />
-        </Section>
-
-        <Section
-          id="builders"
-          title="Bring an app from any builder."
-          line="Untl reads it, proposes bindings to your map, and runs it once you confirm."
-          after={
-            <Link href="/docs/import/" className={buttonVariants({ variant: "link", className: "mt-8 h-auto" })}>
-              How import works
-              <ArrowRight />
-            </Link>
-          }
-        >
-          <Reveal>
-            <Builders manifest={manifest} />
-          </Reveal>
-        </Section>
-
-        {/* Trust strip */}
-        <section id="trust" className="scroll-mt-20">
-          <div className="mx-auto max-w-[1160px] px-5 pt-[clamp(96px,12vw,160px)]">
-            <Reveal>
-              <h2 className="text-[22px] leading-tight font-semibold tracking-[-0.02em] text-ink sm:text-[26px]">Safe to hand to someone outside the company.</h2>
-            </Reveal>
-            <Reveal delay={80}>
-              <ul className="mt-8 grid grid-cols-2 gap-x-6 border-t border-line sm:grid-cols-3 lg:grid-cols-5 lg:gap-x-0 lg:divide-x lg:divide-line lg:border-b">
-                {trust.map((t) => {
-                  const Icon = t.icon;
-                  return (
-                    <li key={t.term} className="border-b border-line py-6 lg:border-b-0 lg:px-5 lg:first:pl-0">
-                      <a href={t.href} className="group block">
-                        <Icon className="size-[18px] text-quiet transition-colors group-hover:text-ink" />
-                        <p className="mt-4 flex items-center gap-2 text-[15px] font-semibold text-ink">
-                          {t.term}
-                          {t.coming ? <Badge tone="quiet">Coming</Badge> : null}
-                        </p>
-                        <p className="mt-1 text-[13.5px] leading-5 text-body">{t.line}</p>
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Reveal>
+        {/* 3. Use cases */}
+        <section id="use-cases" className="container-1200 section-pad scroll-mt-20">
+          <SectionHead
+            title="One runtime, every temporary app."
+            line="Start from a template or bring your own. Each app opens on company data and closes when its job is done."
+          />
+          <div className="mt-12">
+            <UseCases />
           </div>
         </section>
 
-        {/* Pricing teaser: one line and the four prices. */}
-        <section id="pricing" className="scroll-mt-20">
-          <div className="mx-auto max-w-[1160px] px-5 pt-[clamp(96px,12vw,160px)]">
-            <Reveal className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] lg:items-end">
-              <div>
-                <h2 className="text-[32px] leading-[1.08] font-semibold tracking-[-0.035em] text-ink sm:text-[44px]">Priced on active apps.</h2>
-                <p className="mt-4 max-w-[420px] text-[17px] leading-7 text-body">No credits, no seats. An app that ends stops counting the next month.</p>
+        {/* 4. How it works */}
+        <section id="how" className="container-1200 section-pad scroll-mt-20">
+          <SectionHead
+            title="Map, write the rules, share the link."
+            line="Three steps from a data source to an app that ends on its own."
+          />
+          <div className="steps mt-14">
+            <div className="step">
+              <div className="step-text">
+                <p className="step-index t-mono">Step 1</p>
+                <h3 className="t-title text-ink">Map the company</h3>
+                <p className="t-body mt-3 max-w-[440px] text-body">
+                  Connect the sources the app needs. Untl keeps each one as a connected list on the Business map, with
+                  the fields apps may read.
+                </p>
+                <p className="step-proof t-mono">
+                  <Check />
+                  30 sources connect today
+                </p>
               </div>
-              <div>
-                <dl className="grid grid-cols-2 overflow-hidden rounded-[14px] border border-line bg-panel sm:grid-cols-4">
-                  {plans.map((p, i) => (
-                    <div key={p.name} className={`p-4 sm:p-5 ${i % 2 ? "border-l border-line" : ""} ${i > 1 ? "border-t border-line sm:border-t-0" : ""} ${i === 2 ? "sm:border-l" : ""}`}>
-                      <dt className="text-[13px] text-quiet">{p.name}</dt>
-                      <dd className="mt-2">
-                        <span className="text-[24px] leading-none font-semibold tracking-[-0.02em] text-ink">{p.price}</span>
-                        <span className="mt-1 block font-mono text-[11px] text-quiet">{p.per}</span>
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-                <Link href="/pricing/" className={buttonVariants({ variant: "link", className: "mt-4 h-auto" })}>
-                  See what each plan includes
-                  <ArrowRight />
+              <div className="window step-shot">
+                <div className="window-bar">Business map</div>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/shots/map-graph-light.webp"
+                  alt="The Business map in Untl Studio, with connected objects and their relations"
+                  width={720}
+                  height={450}
+                  loading="lazy"
+                  decoding="async"
+                  className="only-light"
+                />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/shots/map-graph-dark.webp"
+                  alt="The Business map in Untl Studio, in dark mode"
+                  width={720}
+                  height={450}
+                  loading="lazy"
+                  decoding="async"
+                  className="only-dark"
+                />
+              </div>
+            </div>
+
+            <div className="step">
+              <div className="step-text">
+                <p className="step-index t-mono">Step 2</p>
+                <h3 className="t-title text-ink">Write the rules</h3>
+                <p className="t-body mt-3 max-w-[440px] text-body">
+                  One untl.json names the data, the actions, who signs in, which rows each person sees and when the app
+                  ends.
+                </p>
+                <p className="step-proof t-mono">
+                  <Check />
+                  12 of 12 builder test prompts pass
+                </p>
+              </div>
+              <div className="step-code" dangerouslySetInnerHTML={{ __html: manifest }} />
+            </div>
+
+            <div className="step">
+              <div className="step-text">
+                <p className="step-index t-mono">Step 3</p>
+                <h3 className="t-title text-ink">Share it, then it ends</h3>
+                <p className="t-body mt-3 max-w-[440px] text-body">
+                  Send the link. When the end date or the deal stage arrives, the app closes itself and the map stays.
+                </p>
+                <p className="step-proof t-mono">
+                  <Check />
+                  The demo workspace lasts 24 hours
+                </p>
+              </div>
+              <div className="window step-shot">
+                <div className="window-bar">Studio / Closed app</div>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/shots/app-page-closed-light.webp"
+                  alt="A closed app in Untl Studio, showing its end date and the data it left behind"
+                  width={720}
+                  height={450}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 5. Trust */}
+        <section id="trust" className="container-1200 section-pad scroll-mt-20">
+          <div className="trust-grid">
+            <div>
+              <SectionHead
+                title="Safe to hand to someone outside the company."
+                line="Access is checked on the server, every action is logged, and the code is public."
+              />
+              <div className="trust-rows mt-8">
+                {trust.map((t) => (
+                  <div key={t.term} className="trust-row">
+                    <span className="t-body-m text-ink">{t.term}</span>
+                    <span className="t-body text-body">
+                      {"external" in t && t.external ? (
+                        <a href={t.href} rel="noopener" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+                          {t.line}
+                        </a>
+                      ) : (
+                        <Link href={t.href} className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+                          {t.line}
+                        </Link>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="t-small mt-4 text-quiet">
+                SSO is not built yet. Sign-in today is an email code on your domain.{" "}
+                <Link href="/docs/security/" className="underline decoration-line-strong underline-offset-4 hover:text-ink">
+                  Read the security page
                 </Link>
-              </div>
-            </Reveal>
+                .
+              </p>
+            </div>
+            <div className="window">
+              <div className="window-bar">Studio / Access</div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/shots/view-as-ana-access.webp"
+                alt="The Access sheet in Untl Studio showing who can open an app and what each person sees"
+                width={480}
+                height={540}
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
           </div>
         </section>
 
-        {/* Closing band */}
-        <section className="px-5 pt-[clamp(96px,12vw,160px)] pb-24">
-          <Reveal className="mx-auto max-w-[1120px] overflow-hidden rounded-[20px] border border-line bg-panel">
-            <div className="flex flex-col gap-8 px-6 py-12 sm:px-12 sm:py-16 lg:flex-row lg:items-end lg:justify-between">
+        {/* 6. Proof strip */}
+        <section className="container-1200 section-pad">
+          <SectionHead title="Measured, not promised." />
+          <div className="proof-strip mt-10">
+            <div className="proof-cell">
+              <p className="proof-num">12 of 12</p>
+              <p className="proof-line t-small">builder test prompts pass</p>
+            </div>
+            <div className="proof-cell">
+              <p className="proof-num">17.6 s</p>
+              <p className="proof-line t-small">median build time</p>
+            </div>
+            <div className="proof-cell">
+              <p className="proof-num">30</p>
+              <p className="proof-line t-small">sources connect today</p>
+            </div>
+          </div>
+          <div className="proof-foot t-small">
+            <span>One run of 12 prompts on 17 Dec 2026 with Nexus Auto.</span>
+            <a href={`${REPO}/blob/main/docs/eval/README.md`} rel="noopener" className="btn-link">
+              Read the method
+              <ArrowUpRight />
+            </a>
+          </div>
+        </section>
+
+        {/* 7. Pricing teaser */}
+        <section id="pricing" className="container-1200 section-pad scroll-mt-20">
+          <div className="teaser">
+            <div>
+              <h2 className="t-section text-ink">Priced on active apps.</h2>
+              <p className="t-lead mt-4 max-w-[420px] text-body">
+                No credits, no seats. An app that ends stops counting the next month.
+              </p>
+            </div>
+            <div>
+              <dl className="teaser-plans">
+                {plans.map((p) => (
+                  <div key={p.name} className="teaser-plan">
+                    <dt className="t-small text-quiet">{p.name}</dt>
+                    <dd className="mt-2">
+                      <span className="block text-[20px] leading-7 font-medium tracking-[-0.015em] whitespace-nowrap text-ink">{p.price}</span>
+                      <span className="t-mono mt-1 block text-quiet">{p.per}</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <Link href="/pricing/" className="btn-link mt-4">
+                See what each plan includes
+                <ArrowUpRight />
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* 8. Closing band */}
+        <section className="container-1200 pt-[clamp(72px,12vw,160px)] pb-24">
+          <div className="closing">
+            <div className="closing-body">
               <div>
-                <h2 className="max-w-[16ch] text-[32px] leading-[1.06] font-semibold tracking-[-0.035em] text-ink sm:text-[44px]">See it in two minutes.</h2>
-                <p className="mt-3 max-w-[440px] text-[16px] leading-7 text-body">Open a POC starter, share it, watch it get used, close it.</p>
+                <h2 className="t-section max-w-[16ch] text-ink">Open the demo. It ends in 24 hours.</h2>
+                <p className="t-lead mt-3 max-w-[460px] text-body">
+                  No signup. Pick a starter, share the link, and watch it close on its end date.
+                </p>
               </div>
               <div className="flex flex-wrap gap-3">
-                <CtaLink cta="try_demo" href={DEMO} className={buttonVariants({ size: "lg", className: "active:scale-[0.97]" })}>
+                <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary">
                   Try the demo
                   <ArrowUpRight />
                 </CtaLink>
-                <CtaLink cta="github" href={REPO} className={buttonVariants({ variant: "outline", size: "lg", className: "active:scale-[0.97]" })}>
+                <CtaLink cta="github" href={REPO} className="btn btn-outline">
                   <Github />
                   GitHub
                 </CtaLink>
               </div>
             </div>
-            <div aria-hidden="true" className="flex items-center gap-3 border-t border-line px-6 py-4 sm:px-12">
-              <span className="font-mono text-[11px] text-quiet">Today</span>
+            <div aria-hidden="true" className="closing-line">
+              <span className="t-mono text-quiet">Today</span>
               <span className="relative h-px flex-1 bg-line-strong">
                 <span className="absolute -top-px left-0 h-[3px] w-[38%] rounded-full bg-until-line" />
               </span>
               <span className="size-[7px] rotate-45 border border-until-line bg-panel" />
-              <span className="font-mono text-[11px] text-until">Until the deal closes</span>
+              <span className="t-mono text-until">Until the job is done</span>
             </div>
-          </Reveal>
+          </div>
         </section>
       </main>
       <SiteFooter />
-      <CopyButtons />
     </>
   );
 }

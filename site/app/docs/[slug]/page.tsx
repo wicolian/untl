@@ -21,7 +21,7 @@ export default async function DocPageRoute({ params }: { params: Promise<{ slug:
   if (!page) notFound();
   const doc = await loadDoc(slug);
   return (
-    <DocsShell active={slug} headings={doc.headings} prev={prev} next={next}>
+    <DocsShell active={slug} slug={slug} headings={doc.headings} prev={prev} next={next}>
       <article className="prose" dangerouslySetInnerHTML={{ __html: doc.html }} />
     </DocsShell>
   );

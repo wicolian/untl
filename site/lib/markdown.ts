@@ -26,14 +26,31 @@ export async function renderMarkdown(src: string): Promise<{ html: string; headi
     async: true,
     async walkTokens(token) {
       if (token.type === "code") {
-        const t = token as Tokens.Code & { highlighted?: string };
-        t.highlighted = await highlight(t.text, (t.lang || "text").split(/\s/)[0]);
+        const t = token as Tokens.Code & { highlighted?: string; filename?: string };
+        const info = (t.lang || "").trim();
+        const m = /^(\S+)?(?:\s+(?:title|filename)="([^"]+)")?/.exec(info);
+        const lang = (m?.[1] || "text").split(/\s/)[0];
+        const file = m?.[2] || (info.split(/\s+/).slice(1).join(" ") || undefined);
+        t.filename = file;
+        t.highlighted = await highlight(t.text, lang, file);
       }
     },
     renderer: {
       code(token) {
         const t = token as Tokens.Code & { highlighted?: string };
         return t.highlighted ?? `<pre><code>${t.text}</code></pre>`;
+      },
+      blockquote(token) {
+        const body = this.parser.parse(token.tokens);
+        const text = token.text ?? body.replace(/<[^>]+>/g, "").trim();
+        const m = /^(Note|Warning):\s*([\s\S]*)$/i.exec(text.trim());
+        if (m) {
+          const kind = m[1].toLowerCase();
+          const inner = body.replace(/^\s*<p>/, "").replace(/<\/p>\s*$/, "");
+          const rest = inner.replace(new RegExp(`^(${m[1]}):\s*`, "i"), "");
+          return `<div class="callout callout-${kind}" role="note"><p><span class="callout-label">${m[1]}:</span> ${rest}</p></div>`;
+        }
+        return `<blockquote>${body}</blockquote>`;
       },
       heading(token) {
         const text = this.parser.parseInline(token.tokens);

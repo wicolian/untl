@@ -1,34 +1,49 @@
 import Link from "next/link";
-import { buttonVariants } from "./ui/button";
 import { CtaLink, ThemeToggle } from "./client";
+import { HeaderMenu } from "./header-menu";
 import { Github, Mark } from "./icons";
-import { DEMO, REPO } from "@/lib/links";
+import { DEMO, REPO, STUDIO } from "@/lib/links";
 
-export function SiteHeader({ wide = false }: { wide?: boolean }) {
+export const NAV = [
+  { label: "Use cases", href: "/#use-cases" },
+  { label: "How it works", href: "/#how" },
+  { label: "Docs", href: "/docs/" },
+  { label: "Pricing", href: "/pricing/" },
+];
+
+export function SiteHeader({ wide = false, active }: { wide?: boolean; active?: "docs" | "pricing" }) {
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-paper">
-      <div className={`mx-auto flex h-14 items-center gap-6 px-5 ${wide ? "max-w-[1320px]" : "max-w-[1160px]"}`}>
-        <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight text-ink">
+    <header className="site-header">
+      <div className={`site-header-inner${wide ? " wide" : ""}`}>
+        <Link href="/" className="flex items-center gap-2 text-ink" aria-label="Untl home">
           <Mark className="size-[18px] text-mark" />
-          <span className="text-[17px]">Untl</span>
+          <span className="text-[17px] leading-6 font-medium tracking-tight">Untl</span>
         </Link>
-        <nav className="hidden items-center gap-1 text-sm text-body sm:flex" aria-label="Main">
-          <Link href="/#layers" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Layers</Link>
-          <Link href="/#deal" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Deal loop</Link>
-          <Link href="/#rows" className="hidden rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink md:inline">Rows</Link>
-          <Link href="/#builders" className="hidden rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink md:inline">Import</Link>
-          <Link href="/pricing/" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Pricing</Link>
-          <Link href="/docs/" className="rounded-md px-2.5 py-1.5 hover:bg-hover hover:text-ink">Docs</Link>
+        <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
+          {NAV.map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              className="nav-link"
+              aria-current={active === "docs" && l.href === "/docs/" ? "page" : active === "pricing" && l.href === "/pricing/" ? "page" : undefined}
+            >
+              {l.label}
+            </Link>
+          ))}
         </nav>
         <div className="ml-auto flex items-center gap-1.5">
-          <CtaLink cta="github" href={REPO} className={buttonVariants({ variant: "ghost", size: "sm", className: "hidden sm:inline-flex" })}>
-            <Github />
-            GitHub
-          </CtaLink>
+          <span className="hidden sm:inline-flex">
+            <CtaLink cta="github" href={REPO} className="icon-btn" aria-label="GitHub">
+              <Github />
+            </CtaLink>
+          </span>
           <ThemeToggle />
-          <CtaLink cta="try_demo" href={DEMO} className={buttonVariants({ size: "sm" })}>
-            Try the demo
-          </CtaLink>
+          <span className="hidden md:inline-flex">
+            <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary btn-sm">
+              Try the demo
+            </CtaLink>
+          </span>
+          <HeaderMenu items={NAV} demo={DEMO} />
         </div>
       </div>
     </header>
@@ -39,69 +54,83 @@ const footer = [
   {
     head: "Product",
     links: [
-      { label: "Deal loop", href: "/#deal" },
-      { label: "Row scoping", href: "/#rows" },
-      { label: "Import", href: "/#builders" },
+      { label: "Use cases", href: "/#use-cases" },
+      { label: "How it works", href: "/#how" },
       { label: "Pricing", href: "/pricing/" },
+      { label: "Try the demo", href: DEMO, external: true },
+    ],
+  },
+  {
+    head: "Docs",
+    links: [
+      { label: "Overview", href: "/docs/" },
+      { label: "Getting started", href: "/docs/getting-started/" },
+      { label: "Concepts", href: "/docs/concepts/" },
+      { label: "Use cases and starters", href: "/docs/use-cases/" },
+      { label: "API reference", href: "/docs/api-reference/" },
     ],
   },
   {
     head: "Build",
     links: [
-      { label: "Docs", href: "/docs/" },
-      { label: "Tour", href: "/docs/tour/" },
-      { label: "API", href: "/docs/api-reference/" },
-      { label: "Import guide", href: "/docs/import/" },
+      { label: "The 2-minute tour", href: "/docs/tour/" },
+      { label: "Import and the manifest", href: "/docs/import/" },
+      { label: "Self-host", href: "/docs/self-host/" },
+      { label: "Security", href: "/docs/security/" },
+      { label: "Unit economics", href: "/docs/unit-economics/" },
     ],
   },
   {
-    head: "Run",
+    head: "Code",
     links: [
-      { label: "Self-host", href: "/docs/self-host/" },
-      { label: "Security", href: "/docs/security/" },
-      { label: "Actions and rows", href: "/docs/actions-and-rows/" },
+      { label: "GitHub", href: REPO, external: true },
+      { label: "Issues", href: `${REPO}/issues`, external: true },
+      { label: "Open Studio", href: STUDIO, external: true },
     ],
   },
 ];
 
 export function SiteFooter() {
   return (
-    <footer className="border-t border-line">
-      <div className="mx-auto grid max-w-[1160px] gap-10 px-5 pt-14 pb-10 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,2.4fr)]">
+    <footer className="site-footer">
+      <div className="site-footer-inner">
         <div>
           <Link href="/" className="inline-flex items-center gap-2 text-ink">
             <Mark className="size-4 text-mark" />
-            <span className="font-semibold">Untl</span>
+            <span className="text-[15px] leading-6 font-medium">Untl</span>
           </Link>
-          <p className="mt-3 max-w-[240px] text-quiet">Permanent intelligence, temporary software.</p>
+          <p className="t-small mt-3 max-w-[240px] text-quiet">Permanent intelligence, temporary software.</p>
           <div className="mt-5 flex flex-wrap gap-2">
-            <CtaLink cta="try_demo" href={DEMO} className={buttonVariants({ size: "sm" })}>Try the demo</CtaLink>
-            <CtaLink cta="open_studio" href="https://app.untl.fyi/" className={buttonVariants({ variant: "outline", size: "sm" })}>Open Studio</CtaLink>
+            <CtaLink cta="try_demo" href={DEMO} className="btn btn-primary btn-sm">
+              Try the demo
+            </CtaLink>
+            <CtaLink cta="open_studio" href={STUDIO} className="btn btn-outline btn-sm">
+              Open Studio
+            </CtaLink>
           </div>
         </div>
-        <nav className="grid grid-cols-2 gap-8 sm:grid-cols-4" aria-label="Footer">
+        <nav className="site-footer-cols" aria-label="Footer">
           {footer.map((col) => (
-            <div key={col.head}>
-              <p className="font-mono text-[11px] tracking-wide text-quiet uppercase">{col.head}</p>
-              <ul className="mt-3 space-y-2">
+            <div key={col.head} className="site-footer-col">
+              <h2>{col.head}</h2>
+              <ul>
                 {col.links.map((l) => (
                   <li key={l.label}>
-                    <Link href={l.href} className="text-body hover:text-ink">{l.label}</Link>
+                    {"external" in l && l.external ? (
+                      <a href={l.href} rel="noopener">
+                        {l.label}
+                      </a>
+                    ) : (
+                      <Link href={l.href}>{l.label}</Link>
+                    )}
                   </li>
                 ))}
               </ul>
             </div>
           ))}
-          <div>
-            <p className="font-mono text-[11px] tracking-wide text-quiet uppercase">Code</p>
-            <ul className="mt-3 space-y-2">
-              <li><CtaLink cta="github" href={REPO} className="text-body hover:text-ink">GitHub</CtaLink></li>
-              <li><a href={`${REPO}/issues`} className="text-body hover:text-ink">Issues</a></li>
-            </ul>
-          </div>
         </nav>
       </div>
-      <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-5 font-mono text-[11px] text-quiet">
+      <div className="site-footer-legal t-mono">
         <span>Open core. Commercial self-host licence.</span>
         <span>untl.fyi</span>
       </div>
