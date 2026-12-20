@@ -413,4 +413,8 @@ fn the_builder_is_told_how_to_start_a_table_with_rows() {
         system.contains("load_sample") && system.contains("start empty"),
         "the builder prompt must say tables start empty and name load_sample for starting rows"
     );
+    assert!(
+        system.contains("Date is not defined") && system.contains("Date.now()"),
+        "the builder prompt must warn that server functions have no Date"
+    );
 }
