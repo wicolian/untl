@@ -7,7 +7,7 @@
 // Usage:
 //   node scripts/eval-builder.mjs --base http://127.0.0.1:4451 \
 //     --out docs/eval/builder-before [--prompts docs/eval/builder-prompts.json]
-//     [--only b01,b02] [--shots DIR] [--session untl-eval-builder] [--force]
+//     [--only b01,b02] [--shots DIR] [--dump DIR] [--session untl-eval-builder] [--force]
 //
 // The server must run with UNTL_FIREWORKS_KEY and UNTL_PLAN_LIMIT=1000. Never
 // pass the key here or write it to a file. Uses agent-browser (named session,
@@ -355,7 +355,7 @@ function renderMarkdown(doc) {
   const lines = [];
   lines.push(`# Builder evaluation: ${doc.name}`, "");
   lines.push(
-    `Method: ${doc.prompts.length} connected-map prompts through a local Untl server with Nexus Auto, project builder (/api/builds), one fresh workspace account, sample SaaS map (Accounts, Deals, Tickets, Usage) bound per prompt. Each app was launched and opened at 390x844 with agent-browser.`,
+    `Method: ${doc.prompts.length} connected-map prompts through a local Untl server with Nexus Auto, project builder (/api/builds), a fresh workspace account per prompt, sample SaaS map (Accounts, Deals, Tickets, Usage) bound per prompt. Each app was launched and opened at 390x844 with agent-browser.`,
     "",
   );
   lines.push("Checks (fixed before the first run):", "");
