@@ -1,4 +1,4 @@
-//! Starter apps: three proven app files an owner opens as a draft with one
+//! Starter apps: app files an owner opens as a draft with one
 //! click, from Studio or from a suggestion on the business map. Each is a
 //! fixed page, typed tables and server functions. No model call makes them.
 //! A Sales POC or an Admin console can take the columns of a map object, so
@@ -17,6 +17,24 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+
+pub(crate) use poc::configure_rebuild as configure_poc;
+
+pub(crate) struct StarterDraft {
+    pub title: String,
+    pub file: String,
+    source: Option<String>,
+}
+
+impl StarterDraft {
+    /// Apply the final settings after the demo has named its apps and supplied
+    /// their loaders. Rebuilding in Code must keep those same server functions.
+    pub fn source(&self) -> Outcome<Option<String>> {
+        let Some(source) = &self.source else { return Ok(None) };
+        let parts = appfile::parse(&self.file)?;
+        crate::builder::with_new_settings(source, &parts).map(Some).ok_or_else(Error::internal)
+    }
+}
 
 /// The author of a starter draft's first version.
 const AUTHOR: &str = "Untl starter";
@@ -127,7 +145,7 @@ async fn open(
             Some(p) => crate::store::resolve_object(c, user, &p.name, now)?,
             None => None,
         };
-        let (title, file, bound) = if input.id == "buildathon" {
+        let (starter, bound) = if input.id == "buildathon" {
             // The portal's participants and submissions tables bind to map
             // objects of the same name when the workspace already has them.
             let objects = crate::store::bindable(c, user)?;
@@ -152,14 +170,14 @@ async fn open(
             let file = buildathon::buildathon(parts.as_deref(), subs.as_deref());
             appfile::parse(&file)?;
             let bound = parts.clone().or(subs.clone());
-            ("Buildathon portal".to_owned(), file, bound)
+            (StarterDraft { title: "Buildathon portal".to_owned(), file, source: None }, bound)
         } else {
             let label = input
                 .object
                 .as_ref()
                 .map(|p| p.name.trim().to_owned())
                 .filter(|n| !n.is_empty());
-            let (title, file) = match &stored {
+            let starter = match &stored {
                 Some((name, columns)) => build_bound(
                     &input.id,
                     name,
@@ -170,10 +188,12 @@ async fn open(
                 None => build_for(&input.id, input.object.as_ref(), input.prospect.as_deref())?,
             };
             let bound = stored.map(|(name, _)| name);
-            (title, file, bound)
+            (starter, bound)
         };
-        let (project, _) = projects::new_project(c, user, &title, &file, "Opened from a starter", AUTHOR, now)?;
-        Ok(Json(json!({"project": project, "title": title, "object": bound})))
+        let (project, _) = projects::new_built(
+            c, user, &starter.title, &starter.file, starter.source()?.as_deref(), "Opened from a starter", AUTHOR, now,
+        )?;
+        Ok(Json(json!({"project": project, "title": starter.title, "object": bound})))
     })
     .await
 }
@@ -186,22 +206,23 @@ pub(crate) fn draft_project(
     id: &str,
     now: i64,
 ) -> Outcome<(String, String)> {
-    let (title, file) = build_for(id, None, None)?;
-    let (project, _) = projects::new_project(
+    let starter = build_for(id, None, None)?;
+    let (project, _) = projects::new_built(
         conn,
         user,
-        &title,
-        &file,
+        &starter.title,
+        &starter.file,
+        starter.source()?.as_deref(),
         "Drafted from Slack",
         AUTHOR,
         now,
     )?;
-    Ok((project, title))
+    Ok((project, starter.title))
 }
 
 /// A POC starter's title and app file for the hosted demo seed: the same file
 /// Studio opens, with the records table bound to a map object when one is given.
-pub(crate) fn poc_file(id: &str, object: Option<(&str, &[(&str, &str)])>, prospect: Option<&str>) -> Outcome<(String, String)> {
+pub(crate) fn poc_file(id: &str, object: Option<(&str, &[(&str, &str)])>, prospect: Option<&str>) -> Outcome<StarterDraft> {
     match object {
         Some((name, fields)) => {
             let columns: Map<String, Value> = fields.iter().map(|(f, t)| ((*f).to_owned(), json!({"type": t}))).collect();
@@ -214,17 +235,18 @@ pub(crate) fn poc_file(id: &str, object: Option<(&str, &[(&str, &str)])>, prospe
 /// The title and app file for a starter, checked by the app file parser.
 #[cfg(test)]
 fn build(id: &str, object: Option<&Picked>) -> Outcome<(String, String)> {
-    build_with(id, object, None, None)
+    let starter = build_with(id, object, None, None)?;
+    Ok((starter.title, starter.file))
 }
 
 /// `build`, plus the prospect a POC starter is for.
-fn build_for(id: &str, object: Option<&Picked>, prospect: Option<&str>) -> Outcome<(String, String)> {
+fn build_for(id: &str, object: Option<&Picked>, prospect: Option<&str>) -> Outcome<StarterDraft> {
     build_with(id, object, None, prospect)
 }
 
 /// A starter whose records table binds to a stored map object: the object's
 /// own field names, so the app adds no copy and no renamed field.
-fn build_bound(id: &str, name: &str, label: &str, columns: &Map<String, Value>, prospect: Option<&str>) -> Outcome<(String, String)> {
+fn build_bound(id: &str, name: &str, label: &str, columns: &Map<String, Value>, prospect: Option<&str>) -> Outcome<StarterDraft> {
     let picked = Picked {
         name: label.to_owned(),
         fields: columns
@@ -237,41 +259,34 @@ fn build_bound(id: &str, name: &str, label: &str, columns: &Map<String, Value>, 
     build_with(id, Some(&picked), Some(name), prospect)
 }
 
-fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: Option<&str>) -> Outcome<(String, String)> {
+fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: Option<&str>) -> Outcome<StarterDraft> {
     let named = |base: &str| match prospect.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => format!("{base}: {}", p.chars().take(60).collect::<String>()),
         None => base.to_owned(),
     };
-    let (title, file) = match id {
-        "poc-dashboard" => {
-            let title = named("POC: custom dashboard");
-            let file = poc::dashboard(&title, object, bind, prospect);
-            (title, file)
+    let starter = match id {
+        "poc-dashboard" => poc::dashboard(&named("POC: custom dashboard"), object, bind, prospect),
+        "poc-approval" => poc::approval(&named("POC: approval flow"), prospect),
+        "poc-integration" => poc::integration(&named("POC: integration preview"), object, bind, prospect),
+        _ => {
+            let (title, file) = match id {
+                "buildathon" => ("Buildathon portal".to_owned(), buildathon::buildathon(None, None)),
+                "hackathon" => ("Hackathon portal".to_owned(), hackathon()),
+                "sales-poc" => {
+                    let (label, cols) = columns(object, SALES_DEFAULT);
+                    (format!("Sales POC: {label}"), sales_poc(&label, &cols, bind))
+                }
+                "admin-console" => {
+                    let (label, cols) = columns(object, ADMIN_DEFAULT);
+                    (format!("Admin console: {label}"), admin_console(&label, &cols, bind))
+                }
+                _ => return Err(Error::bad("Choose a starter: buildathon, hackathon, sales-poc, admin-console, poc-dashboard, poc-approval or poc-integration.")),
+            };
+            StarterDraft { title, file, source: None }
         }
-        "poc-approval" => {
-            let title = named("POC: approval flow");
-            let file = poc::approval(&title, prospect);
-            (title, file)
-        }
-        "poc-integration" => {
-            let title = named("POC: integration preview");
-            let file = poc::integration(&title, object, bind, prospect);
-            (title, file)
-        }
-        "buildathon" => ("Buildathon portal".to_owned(), buildathon::buildathon(None, None)),
-        "hackathon" => ("Hackathon portal".to_owned(), hackathon()),
-        "sales-poc" => {
-            let (label, cols) = columns(object, SALES_DEFAULT);
-            (format!("Sales POC: {label}"), sales_poc(&label, &cols, bind))
-        }
-        "admin-console" => {
-            let (label, cols) = columns(object, ADMIN_DEFAULT);
-            (format!("Admin console: {label}"), admin_console(&label, &cols, bind))
-        }
-        _ => return Err(Error::bad("Choose a starter: buildathon, hackathon, sales-poc, admin-console, poc-dashboard, poc-approval or poc-integration.")),
     };
-    appfile::parse(&file)?;
-    Ok((title, file))
+    appfile::parse(&starter.file)?;
+    Ok(starter)
 }
 
 /// Every starter page asks once whether its viewer is the workspace side, so
