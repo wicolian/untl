@@ -147,6 +147,7 @@ import { LiveEditor } from "./editor/LiveEditor";
 import { useSkillActions } from "./editor/skill";
 import { useCodeGuard } from "./editor/codeGuard";
 import { ModelMenu } from "./editor/ModelMenu";
+import { PreviewSkeleton, Updating, useBuildPreview } from "./editor/BuildPreview";
 import { suggestFor } from "./editor/suggest";
 import type { Inspiration } from "./Mobbin";
 import { PlanPanel } from "./editor/PlanPanel";
@@ -1070,6 +1071,7 @@ export function Studio({
     controller: AbortController;
     work?: AgentStep[];
   } | null>(null);
+  const bundle = useBuildPreview(buildRun);
   const [done, setDone] = useState<{ label: string; ms: number } | null>(null);
   // Inline asks in the build chat, and what to run once one is answered.
   type BuildRequest = { text: string; nexus?: boolean; label?: string; upgrade?: boolean };
@@ -3064,10 +3066,10 @@ export function Studio({
           ? "Draft"
           : planRun
             ? "Planning"
-            : plan
-              ? "Plan ready"
-              : buildRun
-                ? "Building"
+            : buildRun
+              ? "Building"
+              : plan
+                ? "Plan ready"
                 : "Waiting for you"
       }
       tone={draft ? "draft" : plan || planRun || buildRun ? "busy" : "draft"}
@@ -3110,7 +3112,7 @@ export function Studio({
         ) : undefined
       }
       tabs={
-        draft ? [{ id: "preview" }, { id: "split" }, { id: "code" }, { id: "history" }] : []
+        draft ? [{ id: "preview" }, { id: "split" }, { id: "code" }, { id: "history" }] : buildRun ? [{ id: "preview" }] : []
       }
       tab={tab}
       onTab={(t) => {
@@ -3120,7 +3122,7 @@ export function Studio({
       }}
       device={device}
       onDevice={setDevice}
-      plan={!draft && !!(plan || planRun)}
+      plan={!draft && !buildRun && !!(plan || planRun)}
       contractRequest={contractRequest}
       onReload={() => reset((x) => x + 1)}
       chatEnabled={!stock || waitingAsk}
@@ -3403,7 +3405,7 @@ export function Studio({
           pending={
             draft
               ? buildRun?.request || undefined
-              : planRequest || undefined
+              : buildRun?.request || planRequest || undefined
           }
           progress={
             buildRun
@@ -3560,7 +3562,7 @@ export function Studio({
             window.requestAnimationFrame(() => revisionRef.current?.focus());
           }}
           empty={
-            !draft && !planRequest && !planRun ? (
+            !draft && !planRequest && !planRun && !buildRun && !waitingAsk ? (
               <PromptGallery
                 compact
                 onPick={(text) => {
@@ -3716,14 +3718,15 @@ export function Studio({
         </AskPageContext.Provider>
       }
     >
-      {!draft && (plan || planRun || planError) ? (
-        buildRun ? (
-          <div className="ed-building" role="status">
-            <RefreshCw size={18} className="spin" aria-hidden="true" />
-            <strong>Building your app</strong>
-            <p>It shows here as soon as it is ready.</p>
-          </div>
-        ) : plan ? (
+      {buildRun && tab === "preview" && bundle && !viewingOlder ? (
+        <>
+          <Frame key={frame + ":" + bundle} html={bundle} scope={preview(context, selection)} />
+          <Updating />
+        </>
+      ) : !draft && buildRun ? (
+        <PreviewSkeleton steps={buildRun.work} />
+      ) : !draft && (plan || planRun || planError) ? (
+        plan ? (
           <PlanPanel
             references={inspiration?.cards}
             plan={plan}
@@ -3792,16 +3795,10 @@ export function Studio({
           busy={!!busy}
           onRestore={(n) => void restoreProject(n)}
         />
-      ) : !draft && !buildRun ? (
+      ) : !draft ? (
         <div className="ed-building" role="status">
           <strong>Waiting for your answer</strong>
           <p>Answer the question in the chat and the build starts.</p>
-        </div>
-      ) : !draft ? (
-        <div className="ed-building" role="status">
-          <RefreshCw size={18} className="spin" aria-hidden="true" />
-          <strong>Building your app</strong>
-          <p>It shows here as soon as it is ready.</p>
         </div>
       ) : (
         <Frame

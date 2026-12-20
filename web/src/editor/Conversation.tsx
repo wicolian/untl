@@ -21,16 +21,10 @@ type ReadonlyJSONObject = Extract<ThreadMessageLike["content"], readonly unknown
     ? NonNullable<A>
     : never
   : never;
-import { ArrowUp, ChevronDown, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
+import { ArrowUp, ChevronDown, CircleSlash, Plug, Square } from "lucide-react";
 import { useState } from "react";
 import type { AgentStep } from "../agentBuild";
-import {
-  BuildStepPart,
-  ReasoningPart,
-  ThinkingBlock,
-  ThinkingGroup,
-  ThinkingMeta,
-} from "./Reasoning";
+import { ThinkingBlock } from "./Reasoning";
 import { Markdown } from "./Markdown";
 import { askTools } from "./AskCards";
 import type { Ask, AskAnswer } from "./asks";
@@ -222,21 +216,7 @@ export function Conversation({
       list.push({
         id: "progress",
         role: "assistant",
-        content: [
-          { type: "reasoning", text: progress.label },
-          ...(progress.work ?? []).map((step) => ({
-            type: "tool-call" as const,
-            toolCallId: `progress:${step.id}`,
-            toolName: "build_step",
-            args: {
-              kind: step.kind,
-              text: step.text,
-              detail: step.detail ?? "",
-              images: step.images ?? [],
-            },
-            result: { state: step.state, ms: step.ms },
-          })),
-        ],
+        content: [{ type: "reasoning", text: progress.label }],
         status: { type: "running" },
         metadata: { custom: { progress: true } },
       });
@@ -367,7 +347,7 @@ function BuiltParts({ ms, version }: { ms?: number; version?: number }) {
     receipt?.type === "tool-call"
       ? (receipt.result as { line?: string } | undefined)?.line
       : undefined;
-  const total = steps.reduce((sum, s) => sum + (s.result.ms ?? 0), 0);
+  const total = steps.reduce((max, s) => Math.max(max, s.result.ms ?? 0), 0);
   const seconds = ms ?? (total || undefined);
   if (!line && steps.length === 0) return null;
   const label = `${version === 1 ? "Built" : "Changed"} in ${
@@ -401,7 +381,6 @@ function BuiltParts({ ms, version }: { ms?: number; version?: number }) {
                 images: s.args.images,
                 ms: s.result.ms ?? 0,
               }))}
-              ms={ms ?? (total || undefined)}
             />
           )}
           {line && <p className="ed-meta">{line}</p>}
@@ -416,44 +395,20 @@ function ProgressMessage() {
   if (!progress) return null;
   return (
     <MessagePrimitive.Root>
-          <div className="ed-progress" role="status">
-            <div className="ed-progress-head">
-              <LoaderCircle size={15} className="spin" aria-hidden="true" />
-              <strong>{progress.label}</strong>
-              <span className="ed-seconds" aria-hidden="true">
-                {progress.seconds} s
-              </span>
-              {progress.onStop && (
-                <button
-                  type="button"
-                  className="ed-stop"
-                  onClick={progress.onStop}
-                >
-                  <Square size={12} aria-hidden="true" />
-                  Stop
-                </button>
-              )}
-            </div>
-            <ThinkingMeta.Provider
-              value={{
-                running: true,
-                seconds: progress.seconds,
-                current:
-                  [...(progress.work ?? [])]
-                    .reverse()
-                    .find((s) => s.kind !== "think" && s.text)?.text ??
-                  progress.label,
-              }}
-            >
-              <MessagePrimitive.Parts
-                components={{
-                  Reasoning: ReasoningPart,
-                  ReasoningGroup: ThinkingGroup,
-                  tools: { by_name: { build_step: BuildStepPart } },
-                }}
-              />
-            </ThinkingMeta.Provider>
-          </div>
+      <div className="ed-progress" role="status">
+        <div className="ed-progress-head">
+          {!progress.work?.length && <span className="ed-pulse" />}
+          <strong>{progress.work?.length ? "Build progress" : progress.label}</strong>
+          <span className="ed-seconds" aria-hidden="true">{progress.seconds} s</span>
+          {progress.onStop && (
+            <button type="button" className="ed-stop" onClick={progress.onStop}>
+              <Square size={12} aria-hidden="true" />
+              Stop
+            </button>
+          )}
+        </div>
+        {progress.work && <ThinkingBlock steps={progress.work} running />}
+      </div>
     </MessagePrimitive.Root>
   );
 }
