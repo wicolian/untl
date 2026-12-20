@@ -58,6 +58,15 @@ function demoGenerations(now = Date.now()) {
 }
 const DAILY_NEXUS_CALLS = 300;
 const ACCOUNT_NEXUS_CALLS = 20;
+// UNTL_DAILY_NEXUS_CALLS and UNTL_ACCOUNT_NEXUS_CALLS (positive whole numbers)
+// raise the shared day cap and the per-account cap, for example while judges use
+// the hosted demo. The spend ceiling still holds.
+function capFromEnv(name, fallback) {
+  const set = Number(process.env[name]);
+  return Number.isInteger(set) && set > 0 ? set : fallback;
+}
+const dailyNexusCalls = () => capFromEnv("UNTL_DAILY_NEXUS_CALLS", DAILY_NEXUS_CALLS);
+const accountNexusCalls = () => capFromEnv("UNTL_ACCOUNT_NEXUS_CALLS", ACCOUNT_NEXUS_CALLS);
 let nexusKey;
 function readNexusKey() {
   if (!nexusKey)
@@ -219,7 +228,7 @@ async function reserveNexus(scope, demo, expires, reservation) {
           "attribute_not_exists(attempts) OR attempts < :limit",
         ExpressionAttributeValues: {
           ":one": { N: "1" },
-          ":limit": { N: String(ACCOUNT_NEXUS_CALLS) },
+          ":limit": { N: String(accountNexusCalls()) },
           ":ttl": { N: String(Math.floor(midnight / 1000) + 2 * 86400) },
         },
       },
@@ -234,7 +243,7 @@ async function reserveNexus(scope, demo, expires, reservation) {
       ConditionExpression: "attribute_not_exists(attempts) OR attempts < :limit",
       ExpressionAttributeValues: {
         ":one": { N: "1" },
-        ":limit": { N: String(DAILY_NEXUS_CALLS) },
+        ":limit": { N: String(dailyNexusCalls()) },
         ":ttl": { N: String(Math.floor(midnight / 1000) + 2 * 86400) },
       },
     },
@@ -1808,7 +1817,7 @@ async function route(event) {
     if (blocked === "account")
       return error(
         429,
-        "You have used today's 20 Nexus Auto calls. Start from a saved skill or template, or add your own model key.",
+        `You have used today's ${accountNexusCalls()} Nexus Auto calls. Start from a saved skill or template, or add your own model key.`,
         "nexus_limit_account",
       );
     if (blocked === "day")
