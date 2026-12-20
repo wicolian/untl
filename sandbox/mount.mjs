@@ -11,6 +11,7 @@ const dom = readFileSync(new URL(import.meta.resolve("linkedom/worker")), "utf8"
 const setup = `
 {
   const win = parseHTML('<html><head></head><body><div id="root"></div></body></html>');
+  win.document.title = ${JSON.stringify(workerData.title ?? "Untl app")};
   const noop = () => {};
   const rows = [];
   // The guest receives only values. IDs and cloned JSON stay in this mount.
