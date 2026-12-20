@@ -25,7 +25,8 @@ pub enum Failure {
 }
 
 /// Send one Nexus Auto request. A timeout, connection error or 429/5xx reply
-/// is tried once more after a short wait; other failures stop at once.
+/// is tried once more after a short wait. An initial Auto 403 gets one
+/// retry too. A repeated denial remains a refusal, never a fallback.
 pub async fn send_nexus(
     client: &reqwest::Client,
     key: &str,
@@ -153,6 +154,7 @@ async fn send_one_deadline_at(
             .timeout(left.min(Duration::from_secs(50)));
         match request.send().await {
             Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response) if attempt == 0 && response.status().as_u16() == 403 && body["model"] == "auto" => {}
             Ok(response) if retryable(response.status().as_u16()) => {
                 if attempt == 1 {
                     return Err(Failure::Busy);
@@ -183,6 +185,7 @@ async fn send_nexus_at(
         }
         match client.post(endpoint).bearer_auth(key).json(body).send().await {
             Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response) if attempt == 0 && response.status().as_u16() == 403 && body["model"] == "auto" => {}
             Ok(response) if retryable(response.status().as_u16()) => {
                 if attempt == 1 {
                     return Err(Failure::Busy);

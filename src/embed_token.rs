@@ -426,6 +426,13 @@ fn load(conn: &Connection, app: &str) -> Outcome<Config> {
             secret: if stored.starts_with("v1:") {
                 crate::connectors::open(&stored)?
             } else {
+                if !stored.is_empty() {
+                    let sealed = crate::connectors::seal(&stored)?;
+                    conn.execute(
+                        "UPDATE embed_auth SET secret=?1 WHERE app=?2 AND secret=?3",
+                        params![sealed, app, stored],
+                    )?;
+                }
                 stored
             },
             jwks_url,
@@ -1028,6 +1035,23 @@ mod tests {
         let jwt = hs_token(&key, json!({"alg": "HS256", "typ": "JWT"}), &claims(&f.app_id, "ana@acme.test", now, 300, "seal-1"));
         let (code, out) = exchange(&f, &jwt).await;
         assert_eq!(code, 200, "{out}");
+    }
+
+    #[tokio::test]
+    async fn reading_a_legacy_key_seals_it_once_without_rotating() {
+        let f = fixture().await;
+        let key = secret(&f).await;
+        let app = f.app_id.clone();
+        f.db.transact(move |conn, _| {
+            conn.execute("UPDATE embed_auth SET secret=?1 WHERE app=?2", params![key, app])?;
+            let stored = || conn.query_row("SELECT secret FROM embed_auth WHERE app=?1", [&app], |r| r.get::<_, String>(0));
+            assert_eq!(load(conn, &app)?.secret, key);
+            let sealed = stored()?;
+            assert!(sealed.starts_with("v1:"));
+            assert_eq!(load(conn, &app)?.secret, key);
+            assert_eq!(stored()?, sealed);
+            Ok(())
+        }).await.unwrap();
     }
 
     #[tokio::test]

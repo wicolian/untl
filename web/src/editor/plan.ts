@@ -7,6 +7,7 @@ export type PlanRead = { object: string; fields: string[] };
 export type PlanScreen = { name: string; shows: string; reads: PlanRead[] };
 export type PlanTable = { name: string; columns: string[] };
 export type PlanAction = {
+  screen?: number;
   label: string;
   who: PlanWho;
   writes: string[];
@@ -52,6 +53,7 @@ export function planProblems(plan: Plan, objects: PlanObject[]): string[] {
   if (plan.screens.length === 0) problems.push("Keep at least one screen.");
   for (const screen of plan.screens) {
     if (!screen.name.trim()) problems.push("Every screen needs a name.");
+    if (!screen.shows.trim()) problems.push("Describe what each screen shows.");
     for (const read of screen.reads) {
       const source = objects.find((o) => o.name === read.object);
       if (!source) {
@@ -83,6 +85,7 @@ export function planProblems(plan: Plan, objects: PlanObject[]): string[] {
     }
   }
   for (const action of plan.actions) {
+    if (!plan.screens[action.screen ?? 0]) problems.push("Choose a screen for each action.");
     if (!action.label.trim()) problems.push("Every action needs a label.");
     if (action.writes.length === 0) {
       problems.push(`${action.label || "An action"} needs a table to write.`);

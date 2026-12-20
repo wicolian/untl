@@ -8,8 +8,8 @@
 // when the app ends.
 const tablesLib = require('./tables');
 
-const SOURCES = ['csv', 'sheets', 'postgres', 'mysql', 'hubspot'];
-const TITLES = { csv: 'CSV', sheets: 'Google Sheets', postgres: 'Postgres', mysql: 'MySQL', hubspot: 'HubSpot' };
+const SOURCES = ['csv', 'json', 'sheets', 'postgres', 'mysql', 'hubspot'];
+const TITLES = { csv: 'CSV', json: 'JSON', sheets: 'Google Sheets', postgres: 'Postgres', mysql: 'MySQL', hubspot: 'HubSpot' };
 const MAX_ROWS = 2000;
 const MAX_CONNECTIONS = 8;
 const MAX_LABEL = 80;
