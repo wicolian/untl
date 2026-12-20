@@ -46,6 +46,7 @@ export type Turn = {
   detail?: string;
   // Missing on a question-only turn, which has no version.
   version?: number;
+  historyOnly?: boolean;
   at: number;
   // Quiet line: who ran it, which model, seconds, tokens.
   meta?: string;
@@ -496,10 +497,10 @@ function TurnAnswer({ turn }: { turn: Turn }) {
             <button
               type="button"
               className="ed-answer-main"
-              disabled={!onView}
+              disabled={!onView || turn.historyOnly}
               aria-pressed={isViewed}
               onClick={() => onView?.(turn.id)}
-              title={isViewed ? "In the preview" : "Preview this version"}
+              title={turn.historyOnly ? undefined : isViewed ? "In the preview" : "Preview this version"}
             >
               <span
                 className={
@@ -556,7 +557,7 @@ function TurnAnswer({ turn }: { turn: Turn }) {
                 <p className="ed-answer-detail">{turn.detail}</p>
               </details>
             )}
-            {onRestore && turn.id !== latestId && (
+            {onRestore && !turn.historyOnly && turn.id !== latestId && (
               <div className="ed-chip-actions">
                 <button
                   type="button"

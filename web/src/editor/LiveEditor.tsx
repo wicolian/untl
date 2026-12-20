@@ -1,3 +1,4 @@
+import { mergeChat, messageTurn, useChat, type PendingBuild } from "../chatStore";
 import { KeepRunningPrompt } from "../keepRunning";
 import {
   useCallback,
@@ -205,7 +206,8 @@ export function LiveEditor({
   const [project, setProject] = useState<string | null>(app.project ?? null);
   const [githubProject, setGithubProject] = useState<string | null>(null);
   const [versions, setVersions] = useState<ProjectVersion[]>([]);
-  const [messages, setMessages] = useState<ProjectMessage[]>([]);
+  const chat = useChat("app:" + app.id);
+  const { messages, asks, setAsks, last } = chat;
   const [codeFile, setCodeFile] = useState<string | null>(null);
   const [previewN, setPreviewN] = useState<number | null>(null);
   const [previewFile, setPreviewFile] = useState<{ n: number; file: string } | null>(null);
@@ -224,8 +226,6 @@ export function LiveEditor({
   const [changeError, setChangeError] = useState("");
   // The last change that failed, so its retry card can run it again.
   const [failed, setFailed] = useState<{ text: string; label: string } | null>(null);
-  // Inline cards in the chat. A failed change waits here as a retry card.
-  const [asks, setAsks] = useState<Ask[]>([]);
   const [limit, setLimit] = useState("");
   const [refused, setRefused] = useState<number | null>(null);
   const [done, setDone] = useState("");
@@ -240,7 +240,7 @@ export function LiveEditor({
     return () => window.clearInterval(timer);
   }, [run]);
   const runRef = useRef<AbortController | null>(null);
-  useEffect(() => () => runRef.current?.abort(), []);
+  useEffect(() => () => runRef.current?.abort("detach"), []);
   useEffect(() => {
     if (!done) return;
     const t = window.setTimeout(() => setDone(""), 5000);
@@ -256,7 +256,7 @@ export function LiveEditor({
           messages?: ProjectMessage[];
         }>("/api/projects/" + id);
         setVersions(reply.versions);
-        setMessages(reply.messages ?? []);
+        chat.addMessages(reply.messages);
         return reply.versions;
       } catch {
         return [];
@@ -278,7 +278,7 @@ export function LiveEditor({
     }>("/api/apps/" + app.id + "/project", {});
     setProject(reply.project.id);
     setVersions(reply.versions);
-    setMessages(reply.messages ?? []);
+    chat.addMessages(reply.messages);
     return reply;
   }, [app.id, request]);
 
@@ -369,7 +369,13 @@ export function LiveEditor({
 
   // Ask for a change: build it, keep it as the newest version, show it. Guests
   // keep the version they have until Update.
-  async function change(text: string, label = "Making the change") {
+  useEffect(() => {
+    if (!chat.resume || run || !canChange || !nexusEnabled) return;
+    chat.setResume(undefined);
+    void change(chat.resume.request, undefined, chat.resume);
+  }, [chat.resume, canChange, nexusEnabled]);
+
+  async function change(text: string, label = "Making the change", resume?: PendingBuild) {
     const ask = text.trim();
     if (!ask || run || !canChange) return;
     if (!nexusEnabled) {
@@ -380,43 +386,46 @@ export function LiveEditor({
     }
     const controller = new AbortController();
     runRef.current = controller;
-    const startedAt = Date.now();
+    const startedAt = resume?.startedAt ?? Date.now();
     setChangeError("");
     setLimit("");
     setDone("");
     setFailed(null);
     setRun({ label, request: ask, step: "sending", startedAt, controller });
     try {
-      const base = await baseFile();
+      const base = resume ? null : await baseFile();
       const ready = (n: number) => {
         setRevision((current) => (current.trim() === ask ? "" : current));
         setDone(
           `Version ${n} is ready (took ${Math.round((Date.now() - startedAt) / 1000)} s). Guests see it after you click Update.`,
         );
       };
-      if (isProject(base.parts.html)) {
+      if (!base || isProject(base.parts.html)) {
         const show = (steps: AgentStep[]) =>
           setRun((r) =>
             r && r.controller === controller ? { ...r, work: steps } : r,
           );
         show([]);
         const built = await runAgentBuild(
-          { prompt: ask, selection: [], project: base.project },
+          { prompt: ask, selection: [], project: base?.project ?? project },
           controller.signal,
           show,
+          { resume, checkpoint: cursor => chat.setRun({ ...cursor, request: ask, startedAt }) },
         );
         // A pure question: no version was made. Show the saved answer in chat.
         if (!built.sketch) {
           setRevision((current) => (current.trim() === ask ? "" : current));
-          await loadVersions(base.project);
+          if (built.message) chat.addMessages([built.message]);
+          await loadVersions(built.project);
           return;
         }
-        const now = (await ensureProject()).versions;
+        chat.recordBuild(built.version, built.sketch);
+        await loadVersions(built.project);
         setPreviewN(null);
         setRefused(null);
         setTab("preview");
         bumpApp((n) => n + 1);
-        ready(now[now.length - 1].n);
+        if (built.version) ready(built.version);
         return;
       }
       const response = await postBuild<Sketch>(
@@ -458,6 +467,7 @@ export function LiveEditor({
       }
       const file = fileFromParts(made);
       const version = await saveVersion(base.project, file, ask, "Nexus");
+      chat.recordBuild(version.n, response);
       ready(version.n);
     } catch (e) {
       const aborted =
@@ -482,7 +492,10 @@ export function LiveEditor({
       }
     } finally {
       setRun((r) => (r?.controller === controller ? null : r));
-      if (runRef.current === controller) runRef.current = null;
+      if (runRef.current === controller) {
+        runRef.current = null;
+        chat.setRun(undefined);
+      }
     }
   }
 
@@ -596,6 +609,7 @@ export function LiveEditor({
         plan: v.said?.plan,
         needs: v.said?.needs,
         cannot: v.said?.cannot,
+        ...(last?.version === v.n ? last : {}),
         tagLive: v.live,
         tag: v.live
           ? finished
@@ -605,24 +619,10 @@ export function LiveEditor({
             ? "Not sent to guests yet"
             : undefined,
       };
-      return { at: v.at, order: 0, turn };
+      return turn;
     });
-    const messageTurns = messages.map((m) => ({
-      at: m.at,
-      order: 1,
-      turn: {
-        id: "m" + m.id,
-        request: m.question,
-        answer: "",
-        markdown: m.answer,
-        at: m.at,
-        meta: !m.author || m.author === "Nexus" ? "Nexus Auto" : m.author,
-      } as Turn,
-    }));
-    return [...versionTurns, ...messageTurns]
-      .sort((a, b) => a.at - b.at || a.order - b.order)
-      .map((item) => item.turn);
-  }, [versions, messages, finished, pendingN, app.release, app.createdAt]);
+    return mergeChat(versionTurns, messages.map(messageTurn));
+  }, [versions, messages, last, finished, pendingN, app.release, app.createdAt]);
   const latestVersionId =
     [...turns].reverse().find((t) => t.version !== undefined)?.id ??
     turns[turns.length - 1]?.id ??
