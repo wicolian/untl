@@ -69,6 +69,19 @@
       "license": "MIT"
     },
     {
+      "name": "AvatarStack",
+      "import": "import { AvatarStack } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Overlapping member initials with an accessible name list.",
+      "props": "names: string[]",
+      "example": "<AvatarStack names={team.members.map(member => member.name)} />",
+      "tags": [
+        "layout"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
       "name": "Badge",
       "import": "import { Badge, badgeVariants } from \"@/components/ui/badge\";",
       "path": "src/components/ui/badge.tsx",
@@ -232,6 +245,20 @@
       "license": "Untl"
     },
     {
+      "name": "DetailPage",
+      "import": "import { DetailPage } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Detail view with a cover and Back.",
+      "props": "title, description, eyebrow?, cover?:ReactNode, onBack(), children",
+      "example": "<DetailPage title={project.name} description={project.summary} onBack={() => setProject(null)}>\n  <AvatarStack names={project.members} />\n</DetailPage>",
+      "tags": [
+        "layout",
+        "navigation"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
       "name": "Dialog",
       "import": "import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from \"@/components/ui/dialog\";",
       "path": "src/components/ui/dialog.tsx",
@@ -327,6 +354,33 @@
       "license": "Untl"
     },
     {
+      "name": "FAQ",
+      "import": "import { FAQ } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Expandable answers to common questions.",
+      "props": "items: {question,answer:ReactNode}[]",
+      "example": "<FAQ items={[{question:\"Who can enter?\",answer:eligibility},{question:\"When does it close?\",answer:deadline}]} />",
+      "tags": [
+        "layout"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
+      "name": "FeatureCards",
+      "import": "import { FeatureCards } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Featured items with built-in artwork, labels and avatars.",
+      "props": "items: {title,description,tag?,names?:string[],media?:ReactNode}[], onOpen?(item,index)",
+      "example": "<FeatureCards items={projects.map(p => ({title:p.name, description:p.summary, names:p.members, tag:p.track}))}\n  onOpen={(_, i) => setProject(projects[i])} />",
+      "tags": [
+        "layout",
+        "navigation"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
       "name": "FeatureHero",
       "import": "import { FeatureHero } from \"@/kit/screens\";",
       "path": "src/kit/screens.tsx",
@@ -364,6 +418,20 @@
         "form",
         "layout",
         "feedback"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
+      "name": "HeroBand",
+      "import": "import { HeroBand } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Colour hero for public pages with live counters and one action.",
+      "props": "title, description, eyebrow?, counters?: {label,value:number}[], actions?, children?",
+      "example": "<HeroBand title=\"Open studio\" eyebrow=\"Community\" description=\"Bring a work in progress.\"\n  counters={[{label:\"Seats left\",value:remaining}]} actions={<Button onClick={join}>Book a seat</Button>} />",
+      "tags": [
+        "layout",
+        "motion"
       ],
       "source": "untl",
       "license": "Untl"
@@ -436,6 +504,20 @@
       "license": "MIT"
     },
     {
+      "name": "KanbanBoard",
+      "import": "import { KanbanBoard } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Columns with counts and a stack of cards per stage. Pass card contents, including any real stage control.",
+      "props": "columns: {title,cards:ReactNode[]}[]",
+      "example": "<KanbanBoard columns={stages.map(title => ({title,\n  cards:deals.filter(d => d.stage === title).map(d => <Deal key={d.id} deal={d} />)\n}))} />",
+      "tags": [
+        "layout",
+        "data"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
       "name": "Kbd",
       "import": "import { Kbd, KbdGroup } from \"@/components/ui/kbd\";",
       "path": "src/components/ui/kbd.tsx",
@@ -460,6 +542,20 @@
       ],
       "source": "shadcn",
       "license": "MIT"
+    },
+    {
+      "name": "Leaderboard",
+      "import": "import { Leaderboard } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Rank teams by score with ties and count-up.",
+      "props": "entries: {name,score:number,names?:string[]}[], unit",
+      "example": "<Leaderboard entries={teams.map(t => ({name:t.label,score:t.total,names:t.members}))} unit=\"points\" />",
+      "tags": [
+        "data",
+        "motion"
+      ],
+      "source": "untl",
+      "license": "Untl"
     },
     {
       "name": "LineChart",
@@ -498,6 +594,20 @@
       "example": "if (!ready) return <ListSkeleton rows={5} />;",
       "tags": [
         "feedback"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
+      "name": "MultiStepForm",
+      "import": "import { MultiStepForm } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Multi-step wizard with validation, Back, progress and pending state. Use unique field names.",
+      "props": "steps: {title,fields:ReactNode}[], submit, onSave(FormData):Promise<void>",
+      "example": "<MultiStepForm submit=\"Register\" onSave={register} steps={[\n  {title:\"Team\",fields:<label>Team name<Input required name=\"team\" /></label>},\n  {title:\"Contact\",fields:<label>Team lead<Input required name=\"lead\" /></label>}\n]} />",
+      "tags": [
+        "layout",
+        "form"
       ],
       "source": "untl",
       "license": "Untl"
@@ -562,12 +672,26 @@
       "name": "PortalHome",
       "import": "import { PortalHome } from \"@/kit/screens\";",
       "path": "src/kit/screens.tsx",
-      "use": "Complete hackathon portal home with hero and responsive registration cards for event tracks.",
-      "props": "title, description, eyebrow?, tracks: {name, description, count}[], onRegister(trackName), children? below cards",
+      "use": "Complete event home. Includes hero, live totals, track cards that open registration, schedule and clearable sample standings. Do not repeat these below.",
+      "props": "title, description, eyebrow?, tracks: {name, description, count, names?:string[]}[], onRegister(trackName), schedule?: {time,title}[], children? below cards",
       "example": "<PortalHome title=\"Field Day\" eyebrow=\"Hackathon\" description=\"Choose a track to enter your team.\"\n  tracks={tracks.map(t => ({...t, count: teams.filter(team => team.track === t.name).length}))}\n  onRegister={openRegistration}>\n  {teamAndJudgingTabs}\n</PortalHome>",
       "tags": [
         "layout",
         "navigation",
+        "form"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
+      "name": "PricingTiers",
+      "import": "import { PricingTiers } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Plan comparison with a selection, no payment.",
+      "props": "tiers: {name,price:string,features:string[]}[], selected?, onChoose(name)",
+      "example": "<PricingTiers tiers={plans} selected={plan} onChoose={setPlan} />",
+      "tags": [
+        "layout",
         "form"
       ],
       "source": "untl",
@@ -599,6 +723,21 @@
       ],
       "source": "shadcn",
       "license": "MIT"
+    },
+    {
+      "name": "SampleData",
+      "import": "import { SampleData } from \"@/kit/sample\";",
+      "path": "src/kit/sample.tsx",
+      "use": "A labelled read-only preview with one Clear sample action. Show ONLY when live data is ready and empty.",
+      "props": "empty:boolean, children: local examples, fallback?:ReactNode shown instead when cleared or live",
+      "example": "<SampleData empty={ready && !error && rows.length === 0} fallback={realList}>\n  <Leaderboard entries={[{name:\"Aster\", score:8},{name:\"Luna\", score:6}]} unit=\"votes\" />\n</SampleData>",
+      "tags": [
+        "layout",
+        "data",
+        "feedback"
+      ],
+      "source": "untl",
+      "license": "Untl"
     },
     {
       "name": "Scene3D",
@@ -856,6 +995,20 @@
       ],
       "source": "@hairline/text-morph",
       "license": "MIT"
+    },
+    {
+      "name": "Timeline",
+      "import": "import { Timeline } from \"@/kit/showcase\";",
+      "path": "src/kit/showcase.tsx",
+      "use": "Event schedule, deadlines or milestones in order.",
+      "props": "items: {time,title,description?}[]",
+      "example": "<Timeline items={[{time:opens,title:\"Doors open\"},{time:start,title:\"Build together\",description:room}]} />",
+      "tags": [
+        "layout",
+        "data"
+      ],
+      "source": "untl",
+      "license": "Untl"
     },
     {
       "name": "Toaster",

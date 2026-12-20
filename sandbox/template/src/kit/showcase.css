@@ -1,0 +1,132 @@
+.kit-band {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  overflow: hidden;
+  padding: clamp(24px, 5vw, 64px);
+  border-radius: var(--kit-feature-radius);
+  background: color-mix(in oklab, var(--primary) 12%, var(--card));
+}
+.kit-band .kit-label { color: color-mix(in oklab, var(--foreground) 80%, var(--primary)); }
+.kit-band-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  opacity: .52;
+  mask-image: linear-gradient(115deg, transparent 42%, black);
+}
+.kit-cover { display: block; width: 100%; height: 100%; color: var(--primary); }
+.kit-counts {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-self: end;
+  gap: 20px;
+  padding: 20px 24px;
+  background: var(--card);
+  border-radius: var(--kit-corner);
+  box-shadow: var(--kit-shadow);
+}
+.kit-counts dd { font-size: 2rem; font-weight: 600; }
+@media (min-width: 52rem) {
+  .kit-band { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .kit-counts { justify-self: end; gap: 32px; }
+}
+.kit-grid {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.kit-tile {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.kit-media {
+  background: color-mix(in oklab, var(--primary) 15%, var(--card));
+}
+.kit-media > img { width: 100%; height: 100%; object-fit: cover; }
+.kit-tile .kit-media { height: clamp(100px, 11vw, 148px); }
+.kit-tile:nth-child(3n+2) .kit-media { background: var(--primary); }
+.kit-tile:nth-child(3n+2) .kit-cover { color: var(--primary-foreground); }
+.kit-tile:nth-child(3n) .kit-media { background: var(--muted); }
+.kit-tile:nth-child(3n) .kit-cover { color: var(--foreground); }
+.kit-tile .kit-open:enabled:active:not(:focus-visible) { transform: none; }
+.kit-tile .kit-open {
+  position: static;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  white-space: normal;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+  text-align: start;
+  cursor: pointer;
+}
+.kit-open::after { content: ""; position: absolute; inset: 0; }
+.kit-tile:has(:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.kit-avatars { display: inline-flex; flex-wrap: wrap; padding-inline-start: 8px; }
+.kit-avatars > span {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+  height: 36px;
+  margin-inline-start: -8px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--foreground);
+  color: var(--background);
+  border: 2px solid var(--card);
+  font-size: .75rem;
+  font-weight: 600;
+}
+.kit-avatars > span:nth-child(even) { background: var(--primary); color: var(--primary-foreground); }
+.kit-timeline li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  gap: 16px;
+  padding: 0 0 24px 24px;
+  position: relative;
+  overflow-wrap: anywhere;
+}
+.kit-timeline li:last-child { padding-bottom: 0; }
+.kit-timeline li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 10px;
+  height: 10px;
+  background: var(--foreground);
+  border-radius: 50%;
+}
+.kit-timeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 20px;
+  bottom: -2px;
+  border-left: 1px solid var(--border);
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes kit-arrive { from { transform: translateY(6px); opacity: 0; } }
+  .kit-arrive > :nth-child(-n+5) { animation: kit-arrive 220ms var(--kit-ease) backwards; }
+  .kit-arrive > :nth-child(2) { animation-delay: 36ms; }
+  .kit-arrive > :nth-child(3) { animation-delay: 72ms; }
+  .kit-arrive > :nth-child(4) { animation-delay: 108ms; }
+  .kit-arrive > :nth-child(5) { animation-delay: 144ms; }
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .kit-tile { transition: translate var(--kit-enter) var(--kit-ease); }
+  .kit-tile:has(.kit-open:hover) { translate: 0 -3px; }
+}

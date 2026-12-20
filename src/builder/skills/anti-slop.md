@@ -6,4 +6,4 @@ Use a single solid accent. Let the kit handle depth, shape and motion. Give a fe
 
 Avoid gradient text, purple washes, neon glows, heavy card shadows, emoji and decorative copy. Skip slogans, repeated buttons and empty charts. Show the first action once. When a search misses offer Clear filters.
 
-No filler data or invented activity. Compute counts and charts from real rows. Every control must work. A toast alone is not an action.
+Live counts use only real rows. Keep illustrative content in SampleData. Every control must work. A toast alone is not an action.

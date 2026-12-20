@@ -1,6 +1,7 @@
 // Ready-to-compose blocks. Data and persistence stay with the app.
 import { useState, type FormEvent, type ReactNode } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { HeroBand, FeatureCards, Leaderboard, Timeline } from "@/kit/showcase";
+import { SampleData } from "@/kit/sample";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { AppHeader, PageBody } from "@/kit/layout";
@@ -26,35 +27,46 @@ export function FeatureHero({ title, description, eyebrow, actions, children }: 
   );
 }
 
-type Track = { name: string; description: string; count: number };
+type Track = { name: string; description: string; count: number; names?: string[] };
 
-export function PortalHome({ tracks, onRegister, children, ...intro }: Intro & {
+export function PortalHome({ tracks, onRegister, children, schedule, ...intro }: Intro & {
   eyebrow?: string;
   tracks: Track[];
   onRegister: (track: string) => void;
+  schedule?: { time: string; title: string; description?: string }[];
   children?: ReactNode;
 }) {
+  const total = tracks.reduce((sum, track) => sum + track.count, 0);
   return (
     <PageBody>
-      <FeatureHero {...intro} />
+      <HeroBand {...intro} counters={[{ label: "Tracks", value: tracks.length }, { label: "Teams", value: total }]} />
       <section className="flex flex-col gap-4">
-        <h2 className="text-xl font-semibold tracking-tight">Choose a track</h2>
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {tracks.map(({ name, description, count }, index) => (
-            <article key={name} className="kit-feature flex min-w-0 flex-col items-start gap-3 p-6 wrap-anywhere">
-              <p className="kit-label flex w-full flex-wrap justify-between gap-2">
-                <span>Track {String(index + 1).padStart(2, "0")}</span>
-                <span>{count} {count === 1 ? "team" : "teams"}</span>
-              </p>
-              <h3 className="mt-3 text-2xl font-semibold tracking-tight">{name}</h3>
-              <p className="mb-4 flex-1 text-muted-foreground">{description}</p>
-              <Button variant="outline" onClick={() => onRegister(name)} aria-label={`Register for ${name}`}>
-                Register team <ArrowUpRight aria-hidden />
-              </Button>
-            </article>
-          ))}
-        </div>
+        <h2 className="text-xl font-semibold tracking-tight">Choose a track to register</h2>
+        <FeatureCards
+          items={tracks.map(({ name, description, count, names }) => ({
+            title: name, description, names, tag: count === 1 ? "1 team" : `${count} teams`,
+          }))}
+          onOpen={item => onRegister(item.title)}
+        />
       </section>
+      <div className="grid items-start gap-6 md:grid-cols-2">
+        <section className="space-y-5 py-4">
+          <h2 className="text-xl font-semibold tracking-tight">How it works</h2>
+          <Timeline items={schedule ?? [
+            { time: "01", title: "Register your team" },
+            { time: "02", title: "Submit a project" },
+            { time: "03", title: "Judges review the entries" },
+          ]} />
+        </section>
+        <SampleData empty={total === 0}>
+          <h3 className="font-semibold">Team standings</h3>
+          <Leaderboard unit="points" entries={[
+            { name: "River Club", score: 9, names: ["Ari Shaw", "Jun Lee", "Ira Rao"] },
+            { name: "Night Shift", score: 8, names: ["Mel Ray", "Kai Reed"] },
+            { name: "Open Book", score: 7, names: ["Liv Das", "Jo Bell"] },
+          ]} />
+        </SampleData>
+      </div>
       {children}
     </PageBody>
   );

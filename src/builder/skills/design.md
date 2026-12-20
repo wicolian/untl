@@ -1,9 +1,9 @@
-# Choose the composition with find_components
+# Compose from the kit
 
-- PortalHome: a full event page. Pass the actual tracks with live counts, open registration for the chosen track, put team and judging tabs below. Use FeatureHero for other landing pages with a real result or next step beside the title.
-- FormFlow: a poll, booking or sign-up. Pass named fields, an async save and live results. Make the whole option row a target.
-- DashboardPanel: compact totals above a wide table or chart. Include period and units. Keep edits by the affected row.
+Events: PortalHome first. Its track cards open registration. Pass schedule and team counts. Keep submission and judging in separate tabs. For a consumer home, HeroBand tells one short story with live counters and one action. Follow with FeatureCards and Timeline. Use soft feature panels and labelled groups.
 
-Use the kit display face once. Portals can use a large rounded feature surface with kit-feature and a short kit-label. Tools use text-xl sections, text-sm rows and right-aligned tabular-nums. Use text-base for choices. Use theme colours. Space groups by 32px, cards by 16px, rows by 8px. On phones stack groups with 16px gutters and wrap names.
+Poll: FormFlow with whole-row choices and live shares. Tools: DashboardPanel with units, period and a wide table. Use KanbanBoard for stages and DetailPage to inspect an item.
 
-Match skeletons to rows. Keep input after a failed save. Show how to retry and update the affected row on success.
+When empty, use SampleData for a local preview. Example: a Leaderboard of fictional votes, or a read-only board of sample deals. Show the form once outside. When cleared explain how to start. Never mix, edit or save the preview.
+
+text-xl sections, text-sm rows, tabular numbers. Space groups by 32px and cards by 16px. Match skeletons to rows. Keep input after failure.
