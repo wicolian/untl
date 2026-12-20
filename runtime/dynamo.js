@@ -493,11 +493,37 @@ function dynamo(TableName) {
           ExpressionAttributeValues: marshall({ ':expiry': expiry }),
         },
       });
+      // Fence the index against a concurrent connect/disconnect. Normally
+      // the app and all its credentials change expiry in one transaction.
+      const index = guestIndexKey(app.id);
+      const keys = (await get(index))?.ks?.SS || [];
+      writes.push({ Update: {
+        TableName, Key: key(index),
+        ConditionExpression: keys.length ? 'ks = :keys' : 'attribute_not_exists(ks)',
+        UpdateExpression: 'SET purgeAt = :purge',
+        ExpressionAttributeValues: { ':purge': { N: String(purgeAt) }, ...(keys.length ? { ':keys': { SS: keys } } : {}) },
+      } });
+      const update = name => ({ Update: {
+        TableName, Key: key(name), ConditionExpression: 'attribute_exists(id)',
+        UpdateExpression: 'SET purgeAt = :expiry', ExpressionAttributeValues: marshall({ ':expiry': expiry }),
+      } });
+      const remaining = keys.slice(100 - writes.length);
+      writes.push(...keys.slice(0, 100 - writes.length).map(update));
       try {
         await transact(writes);
+        // Larger sets need more than one transaction. Never recreate a
+        // disconnected credential or overwrite a newer deadline.
+        for (let i = 0; i < remaining.length; i += 99) {
+          const liveKeys = await batchGet(remaining.slice(i, i + 99));
+          if (!liveKeys.size) continue;
+          await transact([{ ConditionCheck: {
+            TableName, Key: key(app.id), ConditionExpression: '#deadline = :at AND attribute_not_exists(closedAt)',
+            ExpressionAttributeNames: { '#deadline': 'deadline' }, ExpressionAttributeValues: marshall({ ':at': at }),
+          } }, ...Array.from(liveKeys.keys(), update)]);
+        }
         return true;
       } catch (error) {
-        if (conditional(error) || (cancelled(error) && reason(error, 0))) return false;
+        if (conditional(error) || cancelled(error)) return false;
         throw error;
       }
     },
@@ -577,6 +603,13 @@ function dynamo(TableName) {
       const item = await get('recs:' + appId + ':' + page);
       if (!item) return null;
       const value = unmarshall(item);
+      // DynamoDB maps are unordered. Keep the action response in the same
+      // status-first form as the immediate result and the local runtime.
+      for (const record of Object.values(value.records || {})) {
+        for (const [action, result] of Object.entries(record.done || {})) {
+          record.done[action] = { status: result.status, ...result };
+        }
+      }
       return { records: value.records || {} };
     },
 
@@ -1090,13 +1123,15 @@ function dynamo(TableName) {
     // source holds the sealed credential and the ids of the rows it brought;
     // a string set on the app's index item names them all, so closing the app
     // deletes every one. Each item also expires at the app's deadline.
-    async setGuestData(app, text, now) {
+    async setGuestData(app, text, now, expected) {
       const values = { ':now': now };
+      if (expected) values[':old'] = expected;
       if (text) values[':g'] = text;
       try {
         await client.send(new UpdateItemCommand({
           TableName, Key: key(app.id),
-          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now' +
+            (expected ? ' AND guestData = :old' : ''),
           UpdateExpression: text ? 'SET guestData = :g' : 'REMOVE guestData',
           ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
           ExpressionAttributeValues: marshall(values),
@@ -1136,8 +1171,11 @@ function dynamo(TableName) {
           sealed: entry.sealed, rows: data.length, rowIds: done.added.map(row => row.id),
           created: existing?.created || now, updated: now };
         try {
+          const guard = appLive(app.id, now);
+          guard.ConditionCheck.ConditionExpression += ' AND #deadline = :expected';
+          guard.ConditionCheck.ExpressionAttributeValues[':expected'] = { N: String(app.deadline) };
           await transact([
-            appLive(app.id, now),
+            guard,
             metaWrite(app.id, meta, done.seq, bytes, purgeAt),
             { Put: { TableName, Item: marshall({ id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } },
             { Put: { TableName, Item: marshall({ id: name, ...conn, rowIds: JSON.stringify(conn.rowIds),

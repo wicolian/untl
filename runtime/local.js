@@ -372,8 +372,9 @@ function memoryStore() {
       apps.set(app.id, next);
       return true;
     },
-    setGuestData(app, text, now) {
+    setGuestData(app, text, now, expected) {
       const current = apps.get(app.id);
+      if (expected && current?.guestData !== expected) return false;
       if (!current || current.closedAt !== null || current.deadline <= now) return false;
       const next = { ...current };
       if (text) next.guestData = text; else delete next.guestData;
@@ -512,6 +513,7 @@ function memoryStore() {
       throw live.fail(409, 'The app changed. Try again.');
     },
     // Newest first. Never more than 200 per read.
+    appendActivity(entry) { appendActivity(entry, []); },
     async activity(appId, limit = 100) {
       return [...(activity.get(appId) || [])].reverse().slice(0, Math.min(limit, 200));
     },

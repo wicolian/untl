@@ -33,11 +33,12 @@ const MAX_CONNECTIONS: i64 = 8;
 const MAX_HTTP_BYTES: usize = 1_000_000;
 const MAX_HUBSPOT_BYTES: usize = 2_000_000;
 const HTTP_TIMEOUT_SECS: u64 = 10;
-pub const SOURCES: [&str; 5] = ["csv", "sheets", "postgres", "mysql", "hubspot"];
+pub const SOURCES: [&str; 6] = ["csv", "json", "sheets", "postgres", "mysql", "hubspot"];
 
 pub fn source_title(source: &str) -> &'static str {
     match source {
         "csv" => "CSV",
+        "json" => "JSON",
         "sheets" => "Google Sheets",
         "postgres" => "Postgres",
         "mysql" => "MySQL",
@@ -370,7 +371,7 @@ fn set_config(conn: &Connection, h: &HeaderMap, id: &str, body: &Value, now: i64
             let source = item
                 .as_str()
                 .filter(|s| SOURCES.contains(s))
-                .ok_or_else(|| bad("Choose CSV, Google Sheets, Postgres, MySQL or HubSpot."))?;
+                .ok_or_else(|| bad("Choose CSV, JSON, Google Sheets, Postgres, MySQL or HubSpot."))?;
             if !sources.iter().any(|s| s == source) {
                 sources.push(source.to_owned());
             }
@@ -444,6 +445,7 @@ async fn usage(
 #[derive(Clone, Debug, PartialEq)]
 enum Spec {
     Csv { csv: String, name: String },
+    Json { url: String },
     Sheets { url: String },
     Postgres { url: String, table: Option<String> },
     Mysql { url: String, table: Option<String> },
@@ -454,7 +456,7 @@ impl Spec {
     fn credential(&self) -> Option<Value> {
         match self {
             Self::Csv { .. } => None,
-            Self::Sheets { url } => Some(json!({"url": url})),
+            Self::Json { url } | Self::Sheets { url } => Some(json!({"url": url})),
             Self::Postgres { url, table } | Self::Mysql { url, table } => {
                 Some(json!({"url": url, "table": table}))
             }
@@ -519,6 +521,18 @@ fn parse_source(source: &str, body: &Value) -> Outcome<Spec> {
                 name: name.trim().to_owned(),
             })
         }
+        "json" => {
+            only_keys(body, &["url"])?;
+            let invalid = || bad("Enter a public HTTPS address without a username, password or custom port.");
+            let raw = body["url"].as_str().filter(|s| s.len() <= MAX_URL).ok_or_else(invalid)?;
+            let url = reqwest::Url::parse(raw.trim()).map_err(|_| invalid())?;
+            if url.scheme() != "https" || url.host_str().is_none() || url.port().is_some()
+                || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some()
+            {
+                return Err(invalid());
+            }
+            Ok(Spec::Json { url: url.to_string() })
+        }
         "sheets" => {
             only_keys(body, &["url"])?;
             let url = body
@@ -581,7 +595,7 @@ fn parse_source(source: &str, body: &Value) -> Outcome<Spec> {
                 token: token.to_owned(),
             })
         }
-        _ => Err(bad("Choose CSV, Google Sheets, Postgres, MySQL or HubSpot.")),
+        _ => Err(bad("Choose CSV, JSON, Google Sheets, Postgres, MySQL or HubSpot.")),
     }
 }
 
@@ -644,6 +658,7 @@ fn source_label(_source: &str, spec: &Spec) -> String {
                 name.clone()
             }
         }
+        Spec::Json { .. } => "JSON endpoint".into(),
         Spec::Sheets { .. } => "Google Sheet".into(),
         Spec::Postgres { url, .. } => crate::connectors::parse_pg(&json!({"url": url}))
             .map(|c| c.label())
@@ -949,6 +964,23 @@ async fn fetch_hubspot(token: &str, table: &Table, field: &str) -> Outcome<Vec<M
 async fn fetch_raw(spec: &Spec, table: &Table, field: &str) -> Outcome<Vec<Map<String, Value>>> {
     match spec {
         Spec::Csv { csv, .. } => parse_csv(csv),
+        Spec::Json { url } => {
+            let url = reqwest::Url::parse(url).map_err(|_| bad("Check the JSON address."))?;
+            let host = url.host_str().ok_or_else(|| bad("Check the JSON address."))?;
+            let client = pinned_client(host.trim_matches(['[', ']']), "JSON").await?;
+            let mut response = client.get(url).send().await
+                .map_err(|_| bad("The JSON source did not answer. Check the address."))?;
+            if response.status().as_u16() != 200 {
+                return Err(bad("Use a direct JSON link that opens without signing in or redirecting."));
+            }
+            let bytes = read_capped(&mut response, MAX_HTTP_BYTES).await?;
+            let rows: Vec<Map<String, Value>> = serde_json::from_slice(&bytes)
+                .map_err(|_| bad("The JSON source must return an array of records."))?;
+            if rows.iter().any(|row| row.len() > MAX_COLUMNS || row.values().any(|v| v.is_array() || v.is_object())) {
+                return Err(bad("Use up to 40 fields per JSON record, without nested objects or lists."));
+            }
+            Ok(rows)
+        }
         Spec::Sheets { url } => {
             let (id, gid) = parse_sheet_link(url)?;
             let target = format!(
@@ -1366,7 +1398,7 @@ async fn connect(
         .map(str::to_owned)
         .ok_or_else(|| bad("Choose a source to connect."))?;
     if !SOURCES.contains(&source.as_str()) {
-        return Err(bad("Choose CSV, Google Sheets, Postgres, MySQL or HubSpot."));
+        return Err(bad("Choose CSV, JSON, Google Sheets, Postgres, MySQL or HubSpot."));
     }
     let spec = parse_source(&source, &body)?;
     let allowed = db
@@ -1619,7 +1651,7 @@ pub async fn hosted_pull(request: Value) -> Outcome<Value> {
         return Err(bad("Invalid request."));
     }
     if !SOURCES.contains(&source) {
-        return Err(bad("Choose CSV, Google Sheets, Postgres, MySQL or HubSpot."));
+        return Err(bad("Choose CSV, JSON, Google Sheets, Postgres, MySQL or HubSpot."));
     }
     let schema = crate::tables::schema_from(obj.get("tables").unwrap_or(&Value::Null))
         .map_err(|_| bad("The app's data table is not available."))?;
@@ -2409,6 +2441,20 @@ mod tests {
             out[k] = v.clone();
         }
         out
+    }
+
+    #[tokio::test]
+    async fn prospect_json_never_fetches_internal_addresses_or_unencrypted_urls() {
+        for (url, reason) in [
+            ("https://127.0.0.1/data", "localhost"),
+            ("https://169.254.169.254/data", "cloud metadata"),
+            ("http://example.org/data", "HTTPS"),
+            ("https://user:pass@example.org/data", "HTTPS"),
+        ] {
+            let err = hosted_pull(pull_request("connect", "json", json!({"body": {"url": url}})))
+                .await.unwrap_err();
+            assert!(err.message().contains(reason), "{}", err.message());
+        }
     }
 
     #[tokio::test]

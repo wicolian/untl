@@ -432,9 +432,25 @@ async function shareViewer(app, event, now) {
     'Your embed session has ended. Reload the app.');
   return { email: session.email, company: session.company || undefined };
 }
-  async function proofFor(host) {
+  const verifying = new Map();
+  async function siteProof(host) {
+    // Cache only simultaneous requests. Never reuse a settled DNS answer.
+    if (verifying.has(host)) return verifying.get(host);
+    const pending = (async () => {
+      const proof = await lookup(host);
+      if (proof) return proof;
+      // A temporary empty TXT response on an already verified host.
+      await new Promise(resolve => setTimeout(resolve, 100));
+      return lookup(host);
+    })();
+    verifying.set(host, pending);
+    try { return await pending; }
+    finally { verifying.delete(host); }
+  }
+
+  async function proofFor(host, resolve = lookup) {
     try {
-      return await lookup(host);
+      return await resolve(host);
     } catch (error) {
       if (!(error instanceof domain.DnsUnavailable)) throw error;
       throw new Failure(503, 'Could not verify this address. Reconnect and check the current result.');
@@ -547,10 +563,21 @@ async function shareViewer(app, event, now) {
       if (proof && proof.id === entry.app && proof.nonce === entry.nonce) {
         const next = { ...entry, active: true };
         check(await store.siteHostPut(next, entry), 409, conflict);
+        await syncGuestHost(app, host);
         return siteView(next);
       }
     }
+    if (event.method === 'verify' && entry.active) await syncGuestHost(app, host);
     return siteView(entry);
+  }
+
+  // Update only the setting that we read. A concurrent disable must win.
+  async function syncGuestHost(app, host) {
+    const config = guestdata.parseConfig(app.guestData);
+    if (!config || config.host === host) return;
+    const text = guestdata.checkConfig({ ...config, host });
+    check(await store.setGuestData(app, text, clock(), app.guestData), 409,
+      'The data setting changed. Check the address again.');
   }
 
   function siteBody(event) {
@@ -610,7 +637,7 @@ async function shareViewer(app, event, now) {
     } else {
       const body = siteBody(event);
       source = body.source;
-      check(guestdata.SOURCES.includes(source), 400, 'Choose CSV, Google Sheets, Postgres, MySQL or HubSpot.');
+      check(guestdata.SOURCES.includes(source), 400, 'Choose CSV, JSON, Google Sheets, Postgres, MySQL or HubSpot.');
       existing = list.find(c => c.source === source);
       check(existing || list.length < guestdata.MAX_CONNECTIONS, 429,
         'You have connected 8 sources. Disconnect one to add another.');
@@ -648,7 +675,7 @@ async function shareViewer(app, event, now) {
     if (route === '/' || route === '/index.html') {
       check(method === 'GET', 405, 'Method not allowed.');
       let proof;
-      try { proof = await lookup(host); }
+      try { proof = await siteProof(host); }
       catch (error) {
         if (error instanceof domain.DnsUnavailable) return domain.unavailable(true);
         throw error;
@@ -674,7 +701,7 @@ async function shareViewer(app, event, now) {
     check(known.includes(route) || tableMatch || connectMatch, 404, 'Route not found.');
     // Every API call checks DNS again: once the TXT record stops naming this
     // app and connection, the host stops answering for it.
-    check(matches(await proofFor(host)), 404, 'Route not found.');
+    check(matches(await proofFor(host, siteProof)), 404, 'Route not found.');
     if (method === 'POST') check(siteLib.sameOrigin(event, host), 403, 'Open this page from its own address.');
     else check(method === 'GET', 405, 'Method not allowed.');
     const app = await store.read(entry.app);
@@ -919,6 +946,9 @@ async function shareViewer(app, event, now) {
           out[name] = { rows: [], error: error.message };
         }
       }
+      const at = clock();
+      await store.appendActivity({ at, app: app.id, action: 'view_as', kind: 'access',
+        caller: 'View as ' + viewer.email, text: 'Checked visible rows', changes: [], ok: true }, at);
       return { tables: out };
     }
     if (event.op === 'release') {

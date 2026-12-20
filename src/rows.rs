@@ -920,14 +920,26 @@ pub async fn push_workspace(db: &Database, owner: i64) -> Outcome<()> {
             Ok((out, locked))
         })
         .await?;
+    let mut failures = 0;
     for (rule, id) in targets {
-        crate::cloud::owner_call(json!({"op": "rows", "id": id, "rule": rule, "locked": locked}))
-            .await
-            .map_err(|_| {
-                Error::bad(
-                    "The rule is saved, but the hosted app did not get it yet. Try again in a moment.",
-                )
-            })?;
+        let payload = json!({"op": "rows", "id": id, "rule": rule, "locked": locked});
+        for attempt in 0..3 {
+            match crate::cloud::owner_call(payload.clone()).await {
+                Ok(_) => break,
+                Err(e) if attempt < 2 && matches!(e.status_code(), 409 | 429 | 500..=599) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(100 << attempt)).await;
+                }
+                Err(_) => {
+                    failures += 1;
+                    break;
+                }
+            }
+        }
+    }
+    if failures > 0 {
+        return Err(Error::bad_text(format!(
+            "The rule is saved. Hosted apps still missing this update: {failures}. Save the rule again before sharing."
+        )));
     }
     Ok(())
 }
@@ -983,7 +995,14 @@ async fn view_as(
                 };
                 tables.insert(table.name.clone(), entry);
             }
-            let _ = now;
+            let entry = json!({
+                "app": app.id, "at": now, "action": "view_as", "kind": "access",
+                "caller": format!("View as {email}"), "text": "Checked visible rows", "changes": [], "ok": true
+            });
+            conn.execute(
+                "INSERT INTO app_activity(app,at,entry) VALUES(?1,?2,?3)",
+                params![app.id, now, entry.to_string()],
+            )?;
             Ok(Json(json!({
                 "email": email,
                 "sentence": sentence(scope.view.rule.as_ref(), false),

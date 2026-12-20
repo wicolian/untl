@@ -155,6 +155,7 @@ function parseBindings(value, schema) {
   if (!isObject(value) || typeof value.on !== 'boolean' || !isObject(value.tables)) throw bad();
   const tables = {};
   let store = null;
+  let matchBytes = 0;
   for (const [name, binding] of Object.entries(value.tables)) {
     const table = schema.tables[name];
     if (!table || !table.object || !isObject(binding)) throw bad();
@@ -165,6 +166,12 @@ function parseBindings(value, schema) {
     store = binding.store;
     // The file's own access is a ceiling too: a read table never writes.
     const mode = table.access === 'read' && binding.mode === 'write' ? 'read' : binding.mode;
+    if (binding.match) {
+      matchBytes += Buffer.byteLength(JSON.stringify(binding.match));
+      if (matchBytes > 256 * 1024 || binding.match.groups?.length > 5000) {
+        throw fail(400, 'Too many match groups for this hosted app. Split groups on the Business map or bind fewer tables (256 KiB total, 5,000 groups per table).');
+      }
+    }
     const match = parseMatch(binding.match);
     tables[name] = { store: binding.store, object: binding.object, mode, unique: [...new Set(binding.unique)].sort(),
       ...(match ? { match } : {}) };
@@ -933,6 +940,7 @@ class Engine {
 
   delete(tableName, id) {
     this.guard(tableName, true);
+    if (this.filter(tableName).contacts) throw fail(403, CONTACTS_LOCKED);
     const rows = this.list(tableName);
     const index = this.visible(tableName, id) ? rows.findIndex(item => item.id === id) : -1;
     if (index < 0) throw this.noRow(tableName, id);
