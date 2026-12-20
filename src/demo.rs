@@ -588,6 +588,10 @@ fn build_write(route: &str) -> bool {
             | ["api", "builds"]
             | ["api", "builds", "ask" | "sample"]
             | ["api", "builds", _, "cancel"]
+            // Studio builds through AG-UI: start a run and stop it. Following
+            // its events is a GET, which is always allowed.
+            | ["api", "agui", "run"]
+            | ["api", "agui", "runs", _, "cancel"]
             | ["api", "builder", "intent" | "plan"]
             | ["api", "templates", "starter" | "import"]
             | ["api", "plan" | "guide" | "generate" | "datasets" | "skills"]
@@ -1514,6 +1518,33 @@ mod story_tests {
             list.iter().any(|p| p["id"] == project_id && p["title"] == "Try draft"),
             "{projects}"
         );
+    }
+
+    /// Studio builds only through AG-UI, so an anonymous preview must reach
+    /// the run and cancel handlers (here they answer 400 and 404 for an empty
+    /// request and an unknown run) while publishing stays closed.
+    #[tokio::test]
+    async fn an_anonymous_builder_can_start_and_stop_an_agui_run() {
+        let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let host = "test.ts.net";
+        let (code, out, cookie) = call(&f.app, host, "", "/api/try", json!({})).await;
+        assert_eq!(code, 200, "{out}");
+        let cookie = cookie.expect("sandbox session cookie");
+
+        let (code, out, _) = call(&f.app, host, &cookie, "/api/agui/run", json!({})).await;
+        assert_eq!(code, 400, "{out}");
+        assert_ne!(out["code"], "ACCOUNT_REQUIRED", "{out}");
+        let cancel = format!("/api/agui/runs/{}/cancel", "a".repeat(64));
+        let (code, out, _) = call(&f.app, host, &cookie, &cancel, json!({})).await;
+        assert_eq!(code, 404, "{out}");
+        assert_ne!(out["code"], "ACCOUNT_REQUIRED", "{out}");
+
+        let (code, out, _) = call(&f.app, host, &cookie, "/api/apps", json!({"title": "Try"})).await;
+        assert_eq!(code, 403, "{out}");
+        assert_eq!(out["code"], "ACCOUNT_REQUIRED", "{out}");
+        assert!(super::anonymous_blocked("POST", "/api/agui/runs/x/events").is_some());
     }
 
     #[tokio::test]

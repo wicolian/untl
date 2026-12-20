@@ -281,6 +281,10 @@ const BUILDER_WRITES: &[&str] = &[
     "/api/apps",
     "/api/builds",
     "/api/agui",
+    // Plan mode and the intent step run before a build, so a builder who can
+    // build can plan too.
+    "/api/builder/plan",
+    "/api/builder/intent",
     "/api/runs",
     "/api/sources",
     "/api/edges",

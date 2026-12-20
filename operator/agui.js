@@ -105,9 +105,9 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash }) => {
     return descriptor(started.id, threadId, "running");
   }
 
-  // Build the next AG-UI events from the build progress row and append them to
-  // the row's stored event list. Returns the whole stored list.
-  async function syncBuildEvents(id, row) {
+  // Build the next AG-UI events from the build progress row on top of the
+  // row's stored event list. Pure: the caller decides whether to store them.
+  function deriveEvents(id, row) {
     let events = [];
     let track = { calls: {}, thinks: {}, reasoned: {}, intent: false, seq: 0, closed: false };
     try {
@@ -322,23 +322,64 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash }) => {
       }
       track.closed = true;
     }
-    if (events.length !== before || terminal) {
-      await db
-        .send(
+    return { events, track, state, terminal, threadId, write: events.length !== before || terminal };
+  }
+
+  // The stored list alone, for a poll that lost every write race: it is what
+  // other pollers already returned, so its cursor never moves backwards.
+  function storedEvents(row) {
+    let events = [];
+    let closed = false;
+    try {
+      events = JSON.parse(row.aguiEvents?.S || "[]");
+    } catch {
+      events = [];
+    }
+    try {
+      closed = JSON.parse(row.aguiTrack?.S || "null")?.closed === true;
+    } catch {
+      closed = false;
+    }
+    const raw = row.state?.S === "queued" ? "running" : row.state?.S || "running";
+    return { events, state: raw, terminal: closed, threadId: row.aguiThreadId?.S || "new" };
+  }
+
+  // Append the derived events to the row's stored list. Two pollers can read
+  // the same row at once (two tabs, a client retrying on timeout), so the
+  // write is conditional on the version this poll read: the poll that read an
+  // older row loses, re-reads and derives again on top of the newer list,
+  // and the stored list and its cursor only grow.
+  async function syncBuildEvents(id, row) {
+    for (let attempt = 0; ; attempt++) {
+      const out = deriveEvents(id, row);
+      if (!out.write) return out;
+      const seen = Number(row.aguiVersion?.N || 0);
+      try {
+        await db.send(
           new UpdateItemCommand({
             TableName,
             Key: key("build:" + id),
-            UpdateExpression: "SET #e = :e, #t = :t",
-            ExpressionAttributeNames: { "#e": "aguiEvents", "#t": "aguiTrack" },
+            UpdateExpression: "SET #e = :e, #t = :t, #v = :v",
+            ConditionExpression: seen ? "#v = :seen" : "attribute_not_exists(#v)",
+            ExpressionAttributeNames: { "#e": "aguiEvents", "#t": "aguiTrack", "#v": "aguiVersion" },
             ExpressionAttributeValues: {
-              ":e": { S: JSON.stringify(events) },
-              ":t": { S: JSON.stringify(track) },
+              ":e": { S: JSON.stringify(out.events) },
+              ":t": { S: JSON.stringify(out.track) },
+              ":v": { N: String(seen + 1) },
+              ...(seen ? { ":seen": { N: String(seen) } } : {}),
             },
           }),
-        )
-        .catch(() => {});
+        );
+        return out;
+      } catch (e) {
+        // Any other failure keeps the old behaviour: answer from this read.
+        if (e.name !== "ConditionalCheckFailedException") return out;
+      }
+      const fresh = await get("build:" + id);
+      if (!fresh) return out;
+      if (attempt >= 2) return storedEvents(fresh);
+      row = fresh;
     }
-    return { events, state, terminal, threadId };
   }
 
   async function show(id, scope, session, stop, rawQuery) {
