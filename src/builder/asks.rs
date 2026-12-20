@@ -173,7 +173,7 @@ fn sources(subject: &str) -> Value {
     json!(list)
 }
 
-fn held(conn: &Connection, user: i64) -> Outcome<Held> {
+pub(crate) fn held(conn: &Connection, user: i64) -> Outcome<Held> {
     let lists = crate::context::read(conn, user)?["datasets"]
         .as_array()
         .cloned()

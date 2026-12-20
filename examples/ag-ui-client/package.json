@@ -1,0 +1,13 @@
+{
+  "name": "untl-ag-ui-client-example",
+  "private": true,
+  "type": "module",
+  "description": "A tiny AG-UI client that drives an Untl build from another app.",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "@ag-ui/client": "1.0.5",
+    "@ag-ui/core": "1.0.5"
+  }
+}

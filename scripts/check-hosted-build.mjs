@@ -68,7 +68,10 @@ if (!process.env.UNTL_CHECK_TMP) {
 
 const bundle = join(process.env.UNTL_CHECK_TMP, "op");
 mkdirSync(bundle, { recursive: true });
-for (const file of ["index.js", "billing.js", "builds.js", "voice.js"])
+for (const file of [
+  "index.js", "billing.js", "builds.js", "voice.js", "agui.js",
+  "github.js", "domains.js", "guestpull.js", "members.js",
+])
   copyFileSync(join(root, "operator", file), join(bundle, file));
 copyFileSync(process.env.UNTL_OPERATOR_BIN, join(bundle, "untl"));
 symlinkSync(join(root, "runtime/node_modules"), join(bundle, "node_modules"));

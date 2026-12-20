@@ -1,5 +1,6 @@
 mod actions;
 mod agent;
+mod agui;
 mod agent_apps;
 mod api;
 mod appfile;

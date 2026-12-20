@@ -3,18 +3,18 @@
 //! one version of the project. The one-page builder (generator.rs) stays as the
 //! fallback when this one cannot run.
 mod agent;
-mod asks;
+pub(crate) mod asks;
 mod derived;
 pub(crate) mod files;
 mod honest;
-mod intent;
+pub(crate) mod intent;
 pub mod kit;
 pub mod hosted;
-mod nexus;
+pub(crate) mod nexus;
 mod plan;
 pub(crate) mod project_files;
 mod prompt;
-mod sandbox;
+pub(crate) mod sandbox;
 mod skills;
 mod starters;
 #[cfg(test)]
@@ -69,34 +69,34 @@ pub fn routes() -> Router<Database> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Start {
-    prompt: String,
+pub(crate) struct Start {
+    pub(crate) prompt: String,
     #[serde(default)]
-    selection: Vec<Selection>,
+    pub(crate) selection: Vec<Selection>,
     /// Continue this project. Missing for a new app.
     #[serde(default)]
-    project: Option<String>,
+    pub(crate) project: Option<String>,
     /// What went wrong when the last version ran in the browser.
     #[serde(default)]
-    fault: String,
+    pub(crate) fault: String,
     /// What the person answered in the chat before this build (inline cards).
     #[serde(default)]
-    asked: Vec<Value>,
+    pub(crate) asked: Vec<Value>,
     /// The intent the intent step understood from the request, when it ran.
     #[serde(default)]
-    intent: Option<Value>,
+    pub(crate) intent: Option<Value>,
     /// The plan the person approved in Plan mode. The builder follows it.
     #[serde(default)]
-    plan: Option<Value>,
+    pub(crate) plan: Option<Value>,
 }
 
 /// Everything one build needs, so it can run away from the workspace.
 #[derive(Serialize, Deserialize)]
 pub struct Prepared {
-    owner: i64,
-    prompt: String,
-    metadata: Value,
-    project: Option<String>,
+    pub(crate) owner: i64,
+    pub(crate) prompt: String,
+    pub(crate) metadata: Value,
+    pub(crate) project: Option<String>,
     files: Files,
     past: Vec<Turn>,
     notes: String,
@@ -114,10 +114,10 @@ pub struct Prepared {
     starter: Option<starters::Starter>,
     /// The structured intent of this request, when the intent step ran.
     #[serde(default)]
-    intent: Option<intent::Intent>,
+    pub(crate) intent: Option<intent::Intent>,
     /// The approved plan this build must follow.
     #[serde(default)]
-    plan: Option<plan::Plan>,
+    pub(crate) plan: Option<plan::Plan>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -149,6 +149,12 @@ pub struct Ending {
     calls: Vec<Value>,
     builds: usize,
     ms: u64,
+}
+
+impl Ending {
+    pub(crate) fn cancelled(&self) -> bool {
+        self.cancelled
+    }
 }
 
 /// What a version keeps next to its built page.
@@ -237,7 +243,7 @@ pub async fn rebuild(source: &str) -> Outcome<String> {
     agent::assemble(&html, settings).map(|(_, file)| file).map_err(|_| gone())
 }
 
-fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> {
+pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> {
     let user = owner(conn, h)?;
     let prompt = input.prompt.trim().to_owned();
     if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT {
@@ -465,10 +471,34 @@ fn connections_for(conn: &Connection, owner: i64) -> Outcome<String> {
     Ok(out)
 }
 
+
+/// The data ask for an AG-UI run: the same check the Studio chat runs before a build.
+pub(crate) fn data_ask(
+    conn: &Connection,
+    user: i64,
+    prompt: &str,
+    selected: bool,
+    project: bool,
+) -> Outcome<Value> {
+    let held = asks::held(conn, user)?;
+    Ok(asks::decide(prompt, selected, project, &held))
+}
+
+/// The intent read for an AG-UI run, when the server can make one.
+pub(crate) async fn intent_for(prepared: &Prepared) -> Option<(intent::Intent, String)> {
+    if !skills::enabled() || !crate::engine::enabled() {
+        return None;
+    }
+    let key = crate::engine::reserve().ok()?;
+    let nexus = nexus::Nexus::new(crate::engine::NEXUS_ENDPOINT, &key).ok()?;
+    let (intent, model) = intent::understand(&nexus, &prepared.prompt, &prepared.metadata).await;
+    intent.map(|i| (i, model))
+}
+
 type Sink = Box<dyn FnMut(Value) + Send>;
 
 /// Run one build from start to end. Never fails: the ending says what happened.
-pub async fn work(prepared: Prepared, sink: Sink, cancel: Arc<AtomicBool>) -> Ending {
+pub(crate) async fn work(prepared: Prepared, sink: Sink, cancel: Arc<AtomicBool>) -> Ending {
     let key = match crate::engine::reserve() {
         Ok(key) => key,
         Err(error) => return Ending { message: error.message().to_owned(), ..Ending::default() },
@@ -476,7 +506,7 @@ pub async fn work(prepared: Prepared, sink: Sink, cancel: Arc<AtomicBool>) -> En
     work_at(prepared, sink, cancel, crate::engine::NEXUS_ENDPOINT, &key, &sandbox::Sandbox::configured()).await
 }
 
-async fn work_at(
+pub(crate) async fn work_at(
     prepared: Prepared,
     sink: Sink,
     cancel: Arc<AtomicBool>,
@@ -618,7 +648,7 @@ fn receipt(kind: &str, calls: &[Value], ms: u64) -> Value {
 }
 
 /// Save the finished app as the next version and answer what the page shows.
-pub async fn store(
+pub(crate) async fn store(
     db: &Database,
     user: i64,
     project: Option<String>,
