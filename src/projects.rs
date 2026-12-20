@@ -77,6 +77,118 @@ pub fn routes() -> Router<Database> {
         .route("/api/agent/projects/{id}/push", post(agent_push))
 }
 
+/// Copy a workspace's drafts (projects, versions and chat messages) to another
+/// owner in the same database. Used when an anonymous sandbox visitor signs up
+/// in the same browser. An existing project id is left alone.
+pub fn adopt(conn: &Connection, from: i64, to: i64) -> Outcome<usize> {
+    adopt_between(conn, conn, from, to)
+}
+
+/// Copy drafts from one owner in `src` to another owner in `dst`. The two
+/// connections may be the same database (local server) or separate workspace
+/// databases (hosted sandbox to a new account). An existing project id is
+/// left alone unless it belongs to `from` in the same database.
+pub fn adopt_between(
+    src: &Connection,
+    dst: &Connection,
+    from: i64,
+    to: i64,
+) -> Outcome<usize> {
+    let mut q = src.prepare(
+        "SELECT id,title,created,updated,bytes,app,release,live FROM projects WHERE owner=?1",
+    )?;
+    let rows = q
+        .query_map([from], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut copied = 0;
+    for (id, title, created, updated, bytes, app, release, live) in rows {
+        let exists: bool = dst.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
+            [&id],
+            |r| r.get(0),
+        )?;
+        if exists {
+            // Same database: move the draft to the new owner.
+            let owner: Option<i64> = dst
+                .query_row("SELECT owner FROM projects WHERE id=?1", [&id], |r| r.get(0))
+                .optional()?;
+            if owner == Some(from) {
+                dst.execute(
+                    "UPDATE projects SET owner=?1 WHERE id=?2 AND owner=?3",
+                    params![to, id, from],
+                )?;
+                copied += 1;
+            }
+            continue;
+        }
+        dst.execute(
+            "INSERT INTO projects(id,owner,title,created,updated,bytes,app,release,live)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![id, to, title, created, updated, bytes, app, release, live],
+        )?;
+        let mut versions = src.prepare(
+            "SELECT n,id,parent,message,author,at,size,released,file,source
+             FROM project_versions WHERE project=?1 ORDER BY n",
+        )?;
+        let list = versions
+            .query_map([&id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
+                    r.get::<_, Option<String>>(9)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (n, vid, parent, message, author, at, size, released, file, source) in list {
+            dst.execute(
+                "INSERT INTO project_versions(project,n,id,parent,message,author,at,size,released,file,source)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                params![id, n, vid, parent, message, author, at, size, released, file, source],
+            )?;
+        }
+        let mut messages = src.prepare(
+            "SELECT at,question,answer,author FROM project_messages WHERE project=?1 ORDER BY id",
+        )?;
+        let list = messages
+            .query_map([&id], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (at, question, answer, author) in list {
+            dst.execute(
+                "INSERT INTO project_messages(project,at,question,answer,author)
+                 VALUES(?1,?2,?3,?4,?5)",
+                params![id, at, question, answer, author],
+            )?;
+        }
+        copied += 1;
+    }
+    Ok(copied)
+}
+
 fn clean_message(text: &str, fallback: &str) -> Outcome<String> {
     let text = text.trim();
     if text.is_empty() {

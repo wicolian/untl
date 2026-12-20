@@ -1716,6 +1716,29 @@ test('a workspace brand is checked, escaped and reaches only its own embed and o
   assert.equal(display('Café', 'codes@untl.fyi'), '=?UTF-8?B?Q2Fmw6k=?= <codes@untl.fyi>');
 });
 
+test('the made with Untl footer flag follows the workspace plan on every end-user page', async () => {
+  const { run, on, connect } = siteHarness();
+  const free = { ...app, id: 'a'.repeat(64), token: 'b'.repeat(64), title: 'Free', madeWith: true };
+  const paid = { ...app, id: 'c'.repeat(64), token: 'd'.repeat(64), title: 'Paid', madeWith: false };
+  assert.ok((await run({ op: 'deploy', app: free })).ok);
+  assert.ok((await run({ op: 'deploy', app: paid })).ok);
+  assert.equal((await run({ op: 'deploy', app: { ...app, madeWith: 'yes' } })).status, 400);
+  const html = async (host, path) => {
+    const event = http(path);
+    event.requestContext.domainName = host;
+    const response = await run(event);
+    assert.equal(response.statusCode, 200);
+    return response.isBase64Encoded ? Buffer.from(response.body, 'base64').toString() : response.body;
+  };
+  assert.ok((await html('run.untl.fyi', '/a/' + free.token)).includes('<meta name="untl-made-with" content="1">'));
+  const hidden = await html('run.untl.fyi', '/a/' + paid.token);
+  assert.ok(hidden.includes('<meta name="untl-made-with" content="0">'));
+  await connect(free.id, 'free.example.org', { mode: 'open' });
+  await connect(paid.id, 'paid.example.org', { mode: 'open' });
+  assert.ok((await html('free.example.org', '/')).includes('<meta name="untl-made-with" content="1">'));
+  assert.ok((await html('paid.example.org', '/')).includes('<meta name="untl-made-with" content="0">'));
+});
+
 // Named actions: who may call, which tables they change, and the audit log.
 function actionApp() {
   return {

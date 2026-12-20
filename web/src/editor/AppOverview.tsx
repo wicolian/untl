@@ -17,6 +17,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { localTime } from "./PublishPanel";
+import { KeepRunningPrompt } from "../keepRunning";
 import "./overview.css";
 
 // The top of an app's page. In this order: what the app is and whose it is,
@@ -443,6 +444,13 @@ function EndControl({
       <PopoverContent align="end" sideOffset={6} className="ov-pop">
         <h2 className="ov-pop-title">{onSaveEnds ? "Change the end" : "Close this app"}</h2>
         <UntilLine size="wide" createdAt={app.createdAt} deadline={app.deadline} closedAt={app.closedAt} />
+        {onSaveEnds && (
+          <KeepRunningPrompt
+            app={app}
+            variant="popover"
+            onExtend={(next) => onSaveEnds(next)}
+          />
+        )}
         {onSaveEnds ? (
           <>
             <div className="ov-pop-row">

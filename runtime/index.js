@@ -140,7 +140,10 @@ function deployment(app, now) {
     brand = brandLib.parse(app.brand);
     check(brand, 400, 'Invalid brand.');
   }
-  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}) });
+  // The workspace plan decides the "Made with Untl" footer on end-user pages.
+  if (app.madeWith !== undefined) check(typeof app.madeWith === 'boolean', 400, 'Invalid madeWith.');
+  const madeWith = app.madeWith;
+  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), ...(typeof madeWith === 'boolean' ? { madeWith } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}) });
   if (counting) {
     // Refuse jobs whose completed ledger could not fit, before opening access.
     const full = structuredClone(assigned.state);
@@ -658,9 +661,10 @@ async function shareViewer(app, event, now) {
       const siteApp = await store.read(entry.app);
       if (!liveApp(siteApp)) return domain.unavailable();
       const response = await serve(root, '/index.html');
+      const siteSnap = JSON.parse(siteApp.snapshot);
       response.body = brandLib.inject(
         response.body.replace('</head>', '<meta name="untl-site" content="1"></head>'),
-        JSON.parse(siteApp.snapshot).brand);
+        siteSnap.brand, siteSnap.madeWith);
       return response;
     }
     if (asset.test(route)) {
@@ -1267,7 +1271,7 @@ async function shareViewer(app, event, now) {
         const html = response.body;
         response.isBase64Encoded = true;
         response.body = Buffer.from(brandLib.inject(html.replace('</head>',
-          '<meta name="untl-parent" content="' + origin + '"></head>'), snapshot.brand)).toString('base64');
+          '<meta name="untl-parent" content="' + origin + '"></head>'), snapshot.brand, snapshot.madeWith)).toString('base64');
         response.headers['content-security-policy'] = headers['content-security-policy'].replace("frame-ancestors 'none'", 'frame-ancestors ' + origin);
         return response;
       }
@@ -1402,10 +1406,12 @@ async function shareViewer(app, event, now) {
     active(app, grant, clock());
     linkOpen(app);
     if (page) {
-      const brand = JSON.parse(app.snapshot).brand;
-      // A branded page is rewritten, so it is served uncompressed.
-      const response = await serve(root, '/index.html', brand ? '' : accept);
-      if (brand) response.body = brandLib.inject(response.body, brand);
+      const snap = JSON.parse(app.snapshot);
+      const brand = snap.brand;
+      const madeWith = typeof snap.madeWith === 'boolean' ? snap.madeWith : undefined;
+      // A branded or footer-flagged page is rewritten, so it is served uncompressed.
+      const response = await serve(root, '/index.html', brand || typeof madeWith === 'boolean' ? '' : accept);
+      if (brand || typeof madeWith === 'boolean') response.body = brandLib.inject(response.body, brand, madeWith);
       active(app, grant, clock());
       const origins = app.embed && Array.isArray(app.embed.origins) ? app.embed.origins : [];
       if (origins.length) {

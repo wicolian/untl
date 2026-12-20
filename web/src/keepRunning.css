@@ -1,0 +1,47 @@
+/* Keep it running: a quiet prompt at the end of an app, on Home and in the
+   Until popover. Plain type and one primary action; no countdown. */
+.keep {
+  color: var(--ink);
+}
+.keep-banner {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.keep-popover {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.keep-say {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.keep-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+.keep-note {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.keep-upgrade {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--body);
+}
+.keep-upgrade a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

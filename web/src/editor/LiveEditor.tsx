@@ -1,3 +1,4 @@
+import { KeepRunningPrompt } from "../keepRunning";
 import {
   useCallback,
   useEffect,
@@ -1043,6 +1044,11 @@ export function LiveEditor({
         titleReadOnly={!canChange}
         state={finished ? "Closed" : `Live, ends ${endsShort}`}
         onSaveEnds={finished || assigned ? undefined : changeEnds}
+        untilExtra={
+          !finished && !assigned ? (
+            <KeepRunningPrompt app={app} variant="popover" onExtend={changeEnds} />
+          ) : undefined
+        }
         onCloseApp={finished ? undefined : () => confirmClose(true)}
         contract={
           <Contract

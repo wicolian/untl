@@ -83,6 +83,7 @@ export function EditorShell({
   plan,
   onSaveEnds,
   onCloseApp,
+  untilExtra,
   children,
 }: {
   label: string;
@@ -118,6 +119,8 @@ export function EditorShell({
   plan?: boolean;
   // Live apps: the state pill opens the Until popover.
   onSaveEnds?: (deadline: number) => Promise<void>;
+  // Shown in the Until popover: the keep-it-running prompt near the end.
+  untilExtra?: ReactNode;
   onCloseApp?: () => void;
   children: ReactNode;
 }) {
@@ -221,6 +224,7 @@ export function EditorShell({
   const untilPopover = untilOpen && canUntil && (
     <div className="ed-until-pop" role="dialog" aria-label="Until when">
       <h2>Until when</h2>
+      {untilExtra}
       {onSaveEnds ? (
         <>
           <div className="ed-until-presets">

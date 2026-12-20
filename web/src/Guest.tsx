@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
-import { BrandMark, pageBrand } from "./brand";
+import { BrandMark, MadeWith, madeWith, pageBrand } from "./brand";
 import type { Guest, Item } from "./types";
 import { GuestReminder } from "./GuestReminder";
 import { GuestForward } from "./GuestForward";
@@ -1125,6 +1125,7 @@ export default function GuestView({ token }: { token: string }) {
           </main>
           <footer className="gv-foot gv-noprint">
             <span>Personal link for one person. Please do not share it.</span>
+            {madeWith() === true ? <MadeWith /> : null}
           </footer>
         </div>
       </div>

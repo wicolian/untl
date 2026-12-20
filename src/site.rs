@@ -2074,6 +2074,16 @@ mod tests {
     }
 
 
+    #[tokio::test]
+    async fn a_free_plan_link_carries_the_made_with_flag() {
+        let (f, _owner) = fixture().await;
+        let html = page(&f, "studio.local.test", &format!("/a/{}", "1".repeat(64))).await;
+        assert!(
+            html.contains("<meta name=\"untl-made-with\" content=\"1\">"),
+            "{html}"
+        );
+    }
+
     /// Give app `a` a deals table and functions, then add two people's rows as the owner.
     async fn deals_app(f: &Fixture, owner: &str, a: &str) -> (String, String) {
         let tables = crate::tables::parse_tables(Some(&json!({

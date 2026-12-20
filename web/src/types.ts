@@ -43,6 +43,8 @@ export type Run = {
 };
 export type State = {
   user: { name: string; email: string };
+  /** An anonymous 24-hour sandbox on the hosted builder: drafts only. */
+  sandbox?: boolean;
   /** The signed-in person's role here, and the workspace they act on. */
   role?: "owner" | "builder" | "viewer";
   workspace?: { id: number; name: string; shared: boolean };
