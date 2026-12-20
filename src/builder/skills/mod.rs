@@ -18,7 +18,7 @@ const DESIGN: Skill = Skill {
     id: "design",
     title: "Visual craft for business apps",
     body: include_str!("design.md"),
-    digest: "Give portals a FeatureHero and soft kit-feature panels. Keep tools compact. Use theme tokens, stack on phones and cover loading, empty and error states.",
+    digest: "Pick the density register from the brief: ops console, admin, CRM, queue or tracker gets className=\"kit-ops\" on the root div (13-14px text, 18-20px title, compact rows, 1px borders); landing, game, portfolio and portal keep the showcase register. Sizes the brief names always win. Open the first relevant row in master-detail. Use theme tokens, stack on phones and cover loading, empty and error states.",
 };
 const UX: Skill = Skill {
     id: "ux",
@@ -30,7 +30,7 @@ const ANTI_SLOP: Skill = Skill {
     id: "anti-slop",
     title: "AI-UI tells to avoid",
     body: include_str!("anti-slop.md"),
-    digest: "Use one accent and the kit's depth scale. No gradient text, emoji, slogans, icon tiles, filler or dead controls. Use kit components, never raw tables or unstyled buttons.",
+    digest: "Use one accent and the kit's depth scale. No gradient text, emoji, slogans, icon tiles, filler or dead controls. A dense ops tool never gets a display-size title or loose spacing. Flag values the brief names with a warning chip. Add no unrequested write-back or integration. Use kit components, never raw tables or unstyled buttons.",
 };
 const DATA_APPS: Skill = Skill {
     id: "data-apps",

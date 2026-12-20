@@ -79,6 +79,11 @@ async fn slack_api(Fake(p): Fake<Provider>, UrlPath(method): UrlPath<String>, h:
     }
     Json(match method.as_str() {
         "auth.test" => json!({"ok": true, "team": "Acme", "url": "https://acme.slack.com/"}),
+        "conversations.list" if p.mode() == "missing_scope" => {
+            json!({"ok": false, "error": "missing_scope", "needed": "channels:read,groups:read,mpim:read,im:read"})
+        }
+        "users.info" if p.mode() == "no_user_scope" => json!({"ok": false, "error": "missing_scope", "needed": "users:read"}),
+        "users.info" if p.mode() == "gone_user" => json!({"ok": false, "error": "user_not_found"}),
         "conversations.list" => json!({"ok": true, "channels": [
             {"id": "C0SALES0001", "name": "sales", "is_member": true},
             {"id": "C0RANDOM001", "name": "random", "is_member": false}
@@ -313,4 +318,35 @@ async fn a_provider_error_reads_as_a_plain_message_without_the_providers_text() 
     for text in [key.to_string(), invite.to_string(), out.to_string(), status.to_string()] {
         assert!(!text.contains(UPSTREAM) && !text.contains("127.0.0.1"), "{text}");
     }
+}
+
+#[tokio::test]
+async fn slack_asks_only_for_channel_scopes_and_names_every_author() {
+    let _one = SERIAL.lock().await;
+    let provider = fake_provider().await;
+    let f = Fixture::new();
+    let owner = signup(&f.app, "owner").await;
+    let (code, _) = call(&f.app, &owner, "/api/connected/slack", json!({"token": BOT})).await;
+    assert_eq!(code, 200);
+
+    // Slack lists direct message scopes for conversations.list; Untl asks
+    // only for the channel scopes it reads.
+    *provider.mode.lock().unwrap() = "missing_scope";
+    let (code, out) = call(&f.app, &owner, "/api/connected/slack/channels", Value::Null).await;
+    assert_eq!(code, 400, "{out}");
+    let text = out["error"].as_str().unwrap_or("");
+    assert!(text.contains("channels:read") && text.contains("groups:read"), "{text}");
+    assert!(!text.contains("im:read") && !text.contains("mpim:read"), "{text}");
+
+    // Authors are display names, never raw member ids.
+    *provider.mode.lock().unwrap() = "no_user_scope";
+    let (code, out) = call(&f.app, &owner, "/api/connected/slack/pull", json!({"channels": ["C0SALES0001"]})).await;
+    assert_eq!(code, 400, "{out}");
+    assert!(out["error"].as_str().unwrap_or("").contains("users:read"), "{out}");
+    *provider.mode.lock().unwrap() = "gone_user";
+    let (code, out) = call(&f.app, &owner, "/api/connected/slack/pull", json!({"channels": ["C0SALES0001"]})).await;
+    assert_eq!(code, 200, "{out}");
+    let author = out["rows"][0]["author"].as_str().unwrap_or("");
+    assert!(!author.is_empty() && !author.starts_with('U'), "{author}");
+    *provider.mode.lock().unwrap() = "ok";
 }

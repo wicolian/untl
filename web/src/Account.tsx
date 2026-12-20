@@ -473,7 +473,7 @@ function ConnectStep({
       <p>
         {loaded
           ? "Sample SaaS dataset loaded: Account, Contact, Deal, Ticket and Product usage, linked."
-          : `Sources that fit a ${jobLabel(job)}. Connect one now, or load a sample dataset to try it first.`}
+          : `Sources that fit ${/^[AEIOU]/i.test(jobLabel(job)) ? "an" : "a"} ${jobLabel(job)}. Connect one now, or load a sample dataset to try it first.`}
       </p>
       <div className="connect-list">
         {suggested.map((entry) => (
@@ -485,6 +485,7 @@ function ConnectStep({
             <button
               type="button"
               className="u-link"
+              aria-label={`Connect ${entry.title}`}
               disabled={busy}
               onClick={() => onDone("settings/data")}
             >

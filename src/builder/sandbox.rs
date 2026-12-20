@@ -159,12 +159,15 @@ impl Sandbox {
             Self::Http(url) => remote(url, &request).await?,
             Self::Local(cli) => local(cli, &request, self.vendor_ok()).await?,
         };
-        let reply: Reply = serde_json::from_value(reply)
+        let mut reply: Reply = serde_json::from_value(reply)
             .map_err(|_| "The build sandbox sent an unreadable reply.".to_owned())?;
         if reply.exit_code == 3 {
             return Err(reply
                 .error
                 .unwrap_or_else(|| "The build sandbox failed.".into()));
+        }
+        if let (Some(html), Some(config)) = (&mut reply.html, files.get("src/untl-poc.json")) {
+            *html = crate::templates::configure_poc(html, config);
         }
         Ok(reply)
     }

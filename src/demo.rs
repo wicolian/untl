@@ -943,8 +943,8 @@ fn plan(conn: &Connection, user: i64, now: i64, tz_offset: i64) -> Outcome<Plan>
     store::seed_object(conn, user, USAGE, &columns, &rows, now)?;
     match_review(conn, user, now)?;
 
-    let (title, file) = crate::templates::poc_file("poc-dashboard", Some((USAGE, USAGE_FIELDS)), None)?;
-    let file = retitle(&file, &title, "Northwind: usage dashboard", |parts| {
+    let mut starter = crate::templates::poc_file("poc-dashboard", Some((USAGE, USAGE_FIELDS)), None)?;
+    retitle(&mut starter, "Northwind: usage dashboard", |parts| {
         if remote {
             // On the hosted service the object's records start in the runtime,
             // added once by this owner function.
@@ -952,18 +952,18 @@ fn plan(conn: &Connection, user: i64, now: i64, tz_offset: i64) -> Outcome<Plan>
             parts.functions["load_sample"] = json!({"ownerOnly": true, "code": usage_loader()});
         }
     })?;
-    let dashboard = draft(conn, user, "Northwind: usage dashboard", &file, now, now + 23 * HOUR)?;
+    let dashboard = draft(conn, user, starter, now, now + 23 * HOUR)?;
     store::grant_draft(conn, user, &dashboard.project, USAGE, if remote { Mode::Write } else { Mode::Read }, now)?;
 
-    let (title, file) = crate::templates::poc_file("poc-approval", None, Some("Globex"))?;
-    let file = retitle(&file, &title, "Globex: approval flow", |parts| {
+    let mut starter = crate::templates::poc_file("poc-approval", None, Some("Globex"))?;
+    retitle(&mut starter, "Globex: approval flow", |parts| {
         parts.functions["load_sample"] = json!({"ownerOnly": true, "code": GLOBEX_REQUESTS});
     })?;
-    let approval = draft(conn, user, "Globex: approval flow", &file, now + 1, end_of_local_day(now, tz_offset))?;
+    let approval = draft(conn, user, starter, now + 1, end_of_local_day(now, tz_offset))?;
 
-    let (title, file) = crate::templates::poc_file("poc-integration", None, Some("Brightline"))?;
-    let file = retitle(&file, &title, "Brightline: sync preview", |_| {})?;
-    let closed = draft(conn, user, "Brightline: sync preview", &file, now + 2, now + 23 * HOUR)?;
+    let mut starter = crate::templates::poc_file("poc-integration", None, Some("Brightline"))?;
+    retitle(&mut starter, "Brightline: sync preview", |_| {})?;
+    let closed = draft(conn, user, starter, now + 2, now + 23 * HOUR)?;
     Ok(Plan { user, dashboard, approval, closed })
 }
 
@@ -981,20 +981,22 @@ fn end_of_local_day(now: i64, offset_minutes: i64) -> i64 {
     }
 }
 
-fn draft(conn: &Connection, user: i64, title: &str, file: &str, at: i64, deadline: i64) -> Outcome<Planned> {
-    let (project, _) = projects::new_project(conn, user, title, file, "Opened from a POC starter", STORY, at)?;
-    Ok(Planned { project, title: title.into(), file: file.into(), deadline })
+fn draft(conn: &Connection, user: i64, starter: crate::templates::StarterDraft, at: i64, deadline: i64) -> Outcome<Planned> {
+    let (project, _) = projects::new_built(
+        conn, user, &starter.title, &starter.file, starter.source()?.as_deref(), "Opened from a POC starter", STORY, at,
+    )?;
+    Ok(Planned { project, title: starter.title, file: starter.file, deadline })
 }
 
 /// A starter file with its own title, and any change the story needs.
-fn retitle(file: &str, from: &str, to: &str, change: impl FnOnce(&mut appfile::Parts)) -> Outcome<String> {
-    let mut parts = appfile::parse(file)?;
+fn retitle(starter: &mut crate::templates::StarterDraft, to: &str, change: impl FnOnce(&mut appfile::Parts)) -> Outcome<()> {
+    let mut parts = appfile::parse(&starter.file)?;
     parts.title = to.into();
-    parts.html = parts.html.replace(from, to);
+    parts.html = parts.html.replacen(&starter.title, to, 1);
     change(&mut parts);
-    let out = appfile::write(&parts);
-    appfile::parse(&out)?;
-    Ok(out)
+    starter.title = to.into();
+    starter.file = appfile::write(&parts);
+    Ok(())
 }
 
 fn usage_row(r: &(&str, &str, &str, i64, i64, &str)) -> Value {

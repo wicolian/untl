@@ -32,14 +32,16 @@ Pick an engine: Postgres, MySQL or Snowflake.
 Paste the https address of an OpenAPI 3 JSON document (JSON only, not YAML; use the JSON address your API publishes). With an optional bearer token, Untl reads the document and lists the GET endpoints that return an array of records:
 
 - endpoints with a required path or query parameter are not listed (they cannot be called with no arguments);
-- an array of objects is read directly; an object whose only property is an array of records (a common list wrapper) is read through that property;
-- fields come from the schema, or from the first records when the schema has none.
+- an array of objects is read directly; an object that holds an array of records (a common list wrapper such as `data`, `items`, `results` or `records`, also nested one level as in `data.items`) is read through that property;
+- a document with no response schema still lists its GET endpoints; the live answer is inspected when a sample is fetched;
+- fields come from the schema, or from the first records when the schema has none;
+- when an answer holds more than one list and no common wrapper, Untl asks which list path to read.
 
-Pick one endpoint, review the records like any list, and save. The connection (address and token) stays on the server; refresh the fields by connecting again. At most 500 records and 40 fields per list.
+The bearer token stays in the form when a read fails, so it can be fixed without pasting it again. Pick one endpoint, review the records like any list, and save. The connection (address and token) stays on the server; refresh the fields by connecting again. At most 500 records and 40 fields per list.
 
 ## MCP server as a source
 
-Paste the https address of a remote MCP server that speaks streamable HTTP (the 2025-03-26 / 2025-06-18 transport), with an optional bearer token. Untl opens a session (`initialize`), lists its tools and resources, and shows the read tools: a tool whose name clearly changes data (create, delete, update, remove, ...) is not listed, unless the server marks it `readOnlyHint: true`. A tool that needs a required argument that is not a plain value cannot be used with fixed arguments and is not listed.
+Paste the https address of a remote MCP server that speaks streamable HTTP (the 2025-03-26 / 2025-06-18 transport), with an optional bearer token, or sign in with OAuth. OAuth follows the MCP authorization spec: protected resource metadata (from the 401 `WWW-Authenticate` header or the well-known address), authorization server metadata (RFC 8414, with OpenID Connect discovery as a fallback), dynamic client registration when the server offers it, and PKCE S256 with the `resource` parameter (RFC 8707). Every discovery and token address is fetched under the same egress rules as the MCP server. Tokens are sealed with the connection secrets; the access token refreshes before expiry and once on a refusal. A server with no registration endpoint can use a pre-registered client id from `UNTL_MCP_OAUTH_CLIENT_ID`. Untl opens a session (`initialize`), lists its tools and resources, and shows the read tools: a tool whose name clearly changes data (create, delete, update, remove, ...) is not listed, unless the server marks it `readOnlyHint: true`. A tool that needs a required argument that is not a plain value cannot be used with fixed arguments and is not listed.
 
 Pick a read tool, fill fixed values for its arguments if it needs any, and the tool's JSON result becomes a list: an array of objects, an object with one array of records, or one object. Write tools are never called. Sessions are closed with a DELETE when the call is done.
 
@@ -52,12 +54,12 @@ Twelve sources connect as refreshable lists through the same card pattern as Fir
 - **Zendesk**: subdomain, agent email and API token.
 - **Intercom**: access token with read_conversations.
 - **Stripe**: restricted key (`rk_`), customers or subscriptions.
-- **Linear**: personal API key.
+- **Linear**: personal API key, optional team filter (`GET /api/connected/linear/teams`), issues with labels, project and description.
 - **Notion**: integration token and database id.
 - **Airtable**: personal access token, base id and table.
 - **MySQL**: connection string for a read-only user, one table (the table list comes from `GET /api/connected/mysql/tables`).
 - **BigQuery**: service account JSON key, dataset and table.
-- **PostHog**: personal API key (`phx_`), region us or eu, project id.
+- **PostHog**: personal API key (`phx_`), region us or eu, project picked from the list the key can read (`GET /api/connected/posthog/projects`), summary per event or per company or group (group analytics).
 - **Gong**: API access key and secret.
 
 The rules, routes and fields are in `docs/sources.md`. Health reports each of them as saved (checked when records are pulled), like Slack and Fireflies.
