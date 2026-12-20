@@ -280,6 +280,7 @@ const BUILDER_WRITES: &[&str] = &[
     "/api/connected",
     "/api/apps",
     "/api/builds",
+    "/api/agui",
     "/api/runs",
     "/api/sources",
     "/api/edges",
