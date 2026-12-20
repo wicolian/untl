@@ -844,7 +844,7 @@ impl Run<'_> {
                     "id": id, "kind": "build", "state": "ok",
                     "text": format!("{word} in {seconds:.1} s"),
                     "ms": self.steps.started.elapsed().as_millis() as u64,
-                    "preview": self.last.as_ref().map(|app| &app.html),
+                    "preview": self.last.as_ref().map(|app| &app.file),
                 }));
                 self.failed_before = false;
             }

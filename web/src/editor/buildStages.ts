@@ -5,6 +5,7 @@ type Stage = {
   phase: Phase;
   steps: AgentStep[];
   ms: number;
+  failure?: string;
   fixed?: boolean;
   errors?: number;
 };
@@ -60,10 +61,11 @@ export function buildStages(steps: AgentStep[]) {
     // Never echo model prose. Thinking spans belong to the surrounding work.
     if (!thinking || group.steps.length === 0) group.steps.push(step);
     if (failed) {
+      group.failure = step.kind;
       const count = /^Build failed: (\d+) errors? in /.exec(step.text);
       group.errors = count ? Number(count[1]) : undefined;
     }
-    if (repairing && step.state === "ok" && (step.kind === "build" || step.kind === "finish"))
+    if (repairing && step.state === "ok" && step.kind === group.failure)
       group.fixed = true;
   }
   return stages;
@@ -71,18 +73,22 @@ export function buildStages(steps: AgentStep[]) {
 
 const count = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
 
-export function stageSummary(group: Stage) {
+export function stageSummary(group: Stage, live = false) {
   const { phase, steps } = group;
-  const edits = steps.filter(s => s.kind === "write");
+  const edits = steps.filter(s => s.kind === "write" && s.state !== "fail");
   const file = filename(edits.at(-1) ?? steps[0]);
   if (phase === "Fixing") {
-    const issue = group.errors ? count(group.errors, "error") : "build issues";
+    const issue = group.errors ? count(group.errors, "error") : group.failure === "build" ? "build issues" : "review issues";
     if (group.fixed) return "Fixed " + issue;
-    return "Fixing " + (file ?? issue);
+    return live ? "Fixing " + (file ?? issue) : "Found " + issue;
   }
   if (phase === "Writing code" && edits.length) {
     const target = file && edits.every(s => filename(s) === file) ? " to " + file : "";
     return "Writing code: " + count(edits.length, "edit") + target;
   }
-  return phase + ": " + count(steps.length, phase === "Building" ? "build" : phase === "Checking" ? "check" : "step");
+  const current = steps.at(-1)!;
+  if (live && current.state === "run" && current.kind !== "think") return stepLabel(current);
+  if (phase === "Building") return count(steps.filter(s => s.kind === "build").length, "build") + " passed";
+  if (phase === "Checking") return count(steps.length, "check") + " completed";
+  return phase + ": " + count(steps.length, "step");
 }

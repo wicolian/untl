@@ -27,8 +27,10 @@ export function messageTurn(m: ProjectMessage): Turn {
 }
 
 function visibleSteps(steps?: AgentStep[]) {
-  return steps?.slice(-200).map(({ id, kind, state, text, ms, detail }) =>
-    ({ id, kind, state, text, ms, ...(kind === "cite" ? { detail } : {}) }));
+  return steps?.slice(-200).map(({ id, kind, state, text, ms, detail, previewUrl }) =>
+    ({ id, kind, state, text: kind === "reason" || kind === "think" ? "" : text, ms,
+      ...(kind === "cite" ? { detail } : {}),
+      ...(kind === "build" && previewUrl && /^events\?preview=\d+$/.test(previewUrl) ? { previewUrl } : {}) }));
 }
 
 // Only the text and cards shown in the conversation. Never serialize a run

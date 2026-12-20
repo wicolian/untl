@@ -28,8 +28,8 @@ export function ThinkingBlock({ steps, running }: { steps: AgentStep[]; running?
           <details key={stage.steps[0].id} className="ed-stage-log">
             <summary>
               {live ? <span className="ed-pulse" /> : issue ? <X size={14} /> : <Check size={14} />}
-              <span>{live && current.kind === "write" && current.state === "run"
-                ? stepLabel(current) : stageSummary(stage)}</span>
+              <span>{live && stage.phase === "Writing code" && current.kind === "write" && current.state === "run"
+                ? stepLabel(current) : stageSummary(stage, live)}</span>
               <time>{stage.ms > 0 && seconds(stage.ms)}</time>
               <ChevronRight size={14} aria-hidden="true" />
             </summary>

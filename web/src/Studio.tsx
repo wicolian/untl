@@ -3402,11 +3402,7 @@ export function Studio({
             if (index >= 0) keepVersion(index);
           }}
           restoreDisabled={!!busy || autoBusy}
-          pending={
-            draft
-              ? buildRun?.request || undefined
-              : buildRun?.request || planRequest || undefined
-          }
+          pending={buildRun?.request || (!draft && planRequest) || undefined}
           progress={
             buildRun
               ? {
@@ -3720,7 +3716,7 @@ export function Studio({
     >
       {buildRun && tab === "preview" && bundle && !viewingOlder ? (
         <>
-          <Frame key={frame + ":" + bundle} html={bundle} scope={preview(context, selection)} />
+          <Frame key={frame + ":" + bundle.url} html={bundle.html} preview={bundle.preview} scope={preview(context, selection)} />
           <Updating />
         </>
       ) : !draft && buildRun ? (

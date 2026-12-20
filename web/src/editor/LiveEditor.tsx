@@ -1010,7 +1010,7 @@ export function LiveEditor({
   else if (tab === "preview" && bundle && previewN === null)
     stage = (
       <>
-        <Frame key={bundle} scope={app} html={bundle} />
+        <Frame key={bundle.url} scope={app} html={bundle.html} preview={bundle.preview} />
         <Updating />
       </>
     );

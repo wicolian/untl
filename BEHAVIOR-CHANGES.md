@@ -2,6 +2,11 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: Studio build progress
+
+- Studio groups the builder's steps into expandable stages. A running build can show the latest passing preview before the final version is saved. Intermediate previews run inside the preview frame with in-memory tables. Changes made there do not carry over to the next build.
+- A new Studio request starts from its own description, even when attached data matches a starter. Opening a template still creates a project with that template.
+
 ## 2026-12-20: Demo planning, saved results and Studio previews
 
 - In a hosted demo, planning returns the generation slot that approval needs. The shared daily limit still counts each call. Date-based plans and imports respect the demo expiry.

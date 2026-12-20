@@ -41,6 +41,10 @@ let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
   if (arg === "--build") {
+    if (process.env.FAKE_RESULT === "preview") {
+      console.log(JSON.stringify({ preview: { id: 5, html: "<p>First bundle</p>" } }));
+      console.log(JSON.stringify({ steps: [{ id: 5, kind: "build", state: "ok" }] }));
+    }
     const outcome = process.env.FAKE_RESULT === "ok" ? { result: { project: "p", version: { n: 1 } } } : { error: "Nexus Auto refused this request. Nothing was changed. Try again in a moment." };
     if (process.env.FAKE_RESULT === "ok") {
       console.log(JSON.stringify({ ending: { ok: true, cancelled: false, message: "", file: "<p>x</p>", calls: [], builds: 1 } }));
@@ -72,6 +76,8 @@ async function runBuild(scope, result) {
       sent.push(command);
       if (result === "lostProgress" && command.input.ExpressionAttributeValues?.[":state"]?.S === "failed")
         throw Error("Lost progress write");
+      if (result === "preview")
+        return { Attributes: { aguiThreadId: { S: "new" }, purgeAt: { N: "123456" } } };
       return { Attributes: {} };
     },
   };
@@ -214,4 +220,14 @@ test("a plan or another run reserved in between never takes a failed build's ref
   for (const run of ["e", "f", "g", "h"]) reserve("build-" + run);
   assert.equal(counter().attempts, 5);
   assert.throws(() => reserve("build-i"), { name: "ConditionalCheckFailedException" });
+});
+
+test("a passing bundle is stored separately and expires with the job", async () => {
+  const { sent } = await runBuild("account:local", "preview");
+  const stored = sent.find(c => c.input.Item?.id.S.endsWith(":preview")).input.Item;
+  assert.equal(stored.purgeAt.N, "123456");
+  assert.equal(require("node:zlib").gunzipSync(stored.html.B).toString(), "<p>First bundle</p>");
+  const progress = sent.find(c => c.input.ExpressionAttributeValues?.[":steps"]).input.ExpressionAttributeValues;
+  assert.equal(progress[":previewStep"].N, "5");
+  assert.deepEqual(JSON.parse(progress[":steps"].S), [{ id: 5, kind: "build", state: "ok" }]);
 });
