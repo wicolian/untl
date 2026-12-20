@@ -1,3 +1,4 @@
+import { clearChat } from "./chatStore";
 import "./app.css";
 import { plural } from "./plural";
 import { createRoot } from "react-dom/client";
@@ -383,7 +384,7 @@ function Workspace({
   // reload of the unaddressed editor, resolve the newest server draft before
   // Studio can restore an older local copy and replace the URL with its id.
   const [recoverDraft, setRecoverDraft] = useState(() =>
-    location.hash === "#create" && !tryPrompt && !history.state?.untlPlan &&
+    location.hash === "#create" && !tryPrompt && !history.state?.untlPlan && !history.state?.untlChat &&
     (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload",
   );
   const [edits, setEdits] = useState(new Map<string, number>());
@@ -444,13 +445,14 @@ function Workspace({
     try {
       const data = await api<WorkspaceData>("/api/context");
       if (seq !== contextVersion.current) return;
+      void clearChat(state.workspace?.id, new Set(data.apps.map(app => app.id)));
       setExtra(data);
       showError("");
     } catch (e) {
       if (seq === contextVersion.current) showError(errMsg(e));
       throw e;
     }
-  }, []);
+  }, [state.workspace?.id]);
   useEffect(() => {
     void reloadContext().catch(() => {});
     let active = true;
@@ -696,10 +698,12 @@ function Workspace({
     try {
       await api("/api/logout", {});
       clearStoredDraft(state.user.email);
+      await clearChat(state.workspace?.id);
       exit();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         clearStoredDraft(state.user.email);
+        await clearChat(state.workspace?.id);
         exit();
       } else fail(errMsg(e));
       setDialog(null);
@@ -1792,7 +1796,10 @@ function Root() {
       if (n !== version.current) return;
       if (e instanceof ApiError && e.status === 401) {
         set((prev) => {
-          if (prev) clearStoredDraft(prev.user.email);
+          if (prev) {
+            clearStoredDraft(prev.user.email);
+            void clearChat(prev.workspace?.id);
+          }
           return null;
         });
         fail("");
@@ -1840,7 +1847,7 @@ function Root() {
     );
   return (
     <Suspense fallback={<main className="zero">Opening workspace…</main>}>
-      <Workspace state={state} refresh={refresh} exit={() => change(null)} />
+      <Workspace key={state.workspace?.id} state={state} refresh={refresh} exit={() => change(null)} />
     </Suspense>
   );
 }

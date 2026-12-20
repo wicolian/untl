@@ -1,5 +1,5 @@
 import { api, ApiError } from "./api";
-import { newRunId, runAguiToEnd } from "./editor/agui";
+import { newRunId, runAguiToEnd, type FollowRun } from "./editor/agui";
 import { parseAppFile } from "./appFile";
 import type { StepDef } from "./liveTypes";
 import type { Plan } from "./editor/plan";
@@ -57,7 +57,8 @@ export async function runAgentBuild(
   },
   signal: AbortSignal,
   onSteps: (steps: AgentStep[]) => void,
-): Promise<{ sketch?: Sketch; project: string; answer?: string }> {
+  follow?: FollowRun,
+): Promise<{ sketch?: Sketch; project: string; answer?: string; message?: ProjectMessage; version?: number }> {
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   const state: Record<string, unknown> = {
     selection: input.selection,
@@ -80,6 +81,7 @@ export async function runAgentBuild(
     },
     signal,
     onSteps,
+    follow,
   );
   if (result.kind === "cancelled")
     throw new DOMException("Aborted", "AbortError");
@@ -105,6 +107,7 @@ export async function runAgentBuild(
   if (!r.version) {
     return {
       project: r.project,
+      message: r.message,
       answer: r.answer ?? r.message?.answer ?? "",
     };
   }
@@ -115,6 +118,7 @@ export async function runAgentBuild(
   const finalSteps = Array.isArray(r.steps) ? r.steps : steps;
   return {
     project: r.project,
+    version: r.version.n,
     answer: r.answer || undefined,
     sketch: {
       title: parts.title,
