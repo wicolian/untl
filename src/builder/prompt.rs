@@ -235,8 +235,9 @@ pub fn plan_text(plan: &super::plan::Plan) -> String {
     out.push_str("Actions (in src/untl.json functions, with these labels and who; who \"anyone\" is \"anyone\", \"team\" is [\"owner\",\"builder\"], \"owner\" is [\"owner\"]):\n");
     for action in &plan.actions {
         out.push_str(&format!(
-            "- {} (who: {}, writes: {}): {}\n",
+            "- {} on {} (who: {}, writes: {}): {}\n",
             action.label,
+            plan.screens.get(action.screen).map_or("the first screen", |s| s.name.as_str()),
             action.who,
             action.writes.join(", "),
             action.does

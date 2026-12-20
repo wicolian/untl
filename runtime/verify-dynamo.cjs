@@ -304,6 +304,11 @@ test('prospect data on DynamoDB: rows per person, a sealed credential that never
   assert.equal((await run({ op: 'table', id, table: 'accounts' })).result.rows.length, 60);
   // The sealed value is stored only on the connection item and never shown.
   const scan = async () => (await client.send(new ScanCommand({ TableName }))).Items;
+  for (const deadline of [now + 1200000, now + 300000]) {
+    assert.equal((await run({ op: 'deadline', id, deadline })).ok, true);
+    const connections = (await scan()).filter(item => item.id.S.startsWith('gconn:'));
+    assert.deepEqual(connections.map(item => Number(item.purgeAt.N)), Array(2).fill(Math.ceil(deadline / 1000)));
+  }
   const stored = JSON.stringify(await scan());
   assert.equal(stored.includes(secret), false);
   assert.equal(stored.includes(sealedFor('ana@acme.test')), true);

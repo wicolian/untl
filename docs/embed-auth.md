@@ -144,6 +144,9 @@ behaviour: all rows when no rule matches people, no rows when one does.
 old one and ends every open session. **Turn off** does the same and refuses new
 token exchanges until a secret or JWKS is set again.
 
+An older unsealed secret in the Studio database is sealed on its first read.
+The signing value and key version stay the same, so this does not end sessions.
+
 The secret is returned only by the create or rotate call. Status reads return
 only whether it is configured, the mode, the JWKS address (if any) and the
 dates.

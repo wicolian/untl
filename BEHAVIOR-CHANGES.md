@@ -2,6 +2,25 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20 Clean pass
+
+- Outside callers can no longer delete contacts used by any company rule through another app.
+  Each hosted app applies its rule and contact locks together. Untl retries delivery, attempts every
+  live app and tells the owner to save the rule again if any update fails.
+- Publishing a project uses its saved page to determine the default row rule even when the submitted
+  page omits that rule. HubSpot and Salesforce OAuth handlers check workspace ownership, including
+  after the token exchange. The first read seals an older plaintext embed key without rotating it.
+- Hosted prospect connections follow the revised app deadline and verified address. Owners may allow
+  a JSON link. Like the other network sources, it must resolve to a public address and use TLS.
+- Hosted matching allows up to 5,000 groups per table and 256 KiB of match data per app.
+  Split groups or reduce bindings if the app exceeds that limit.
+- Connected sites share simultaneous TXT lookups and retry empty answers. Later requests verify
+  ownership again. Activity labels a simulated read with the View as email.
+- Plan edits survive reload in the same browser tab. Actions specify their screen, with the first
+  screen as the default for older plans. Purpose, audience and screen descriptions are editable.
+  An initial Nexus Auto 403 gets one retry. A repeated denial stops the request.
+- Access explains when email sign-in needs an own address. Import lists each named object once.
+
 ## 2026-12-20: workspace contact lock, voice sign-in, POC rule fails closed, SSO, write-back, billing (branch y27/secfix-c)
 
 **Before:** the company rule's contact object was locked only in the app whose own rule was the company rule. Another

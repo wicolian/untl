@@ -70,6 +70,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
  CREATE TABLE IF NOT EXISTS app_saves (
  app TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);")?;
     crate::projects::init(conn)?;
+    crate::github_push::init(conn)?;
     crate::manifest::init(conn)?;
     crate::market::init(conn)?;
     Ok(())
@@ -404,13 +405,27 @@ pub async fn publish_with(
     let steps_value = crate::steps::steps_to_value(&parsed_steps);
     let remote = crate::cloud::origin().is_some();
     let auto_sample = file_parts.as_ref().is_some_and(own_sample_only);
-    let rule = rule.or_else(|| {
-        let schema = file_parts
-            .as_ref()
-            .and_then(|p| crate::tables::schema_from(&p.tables).ok())
-            .unwrap_or_default();
-        default_rule(&input.html, &schema)
-    });
+    // Prefer the exact saved version. For an edited draft the last saved
+    // page is authoritative too: omitting its default must not open the rows.
+    let mut rule = rule;
+    if rule.is_none() && let Some(parts) = &file_parts {
+        let schema = crate::tables::schema_from(&parts.tables)?;
+        if let Some(project) = input.project.clone().filter(|p| !p.is_empty()) {
+            let file = canonical_file.clone();
+            let saved = db.transact(move |conn, _| {
+                crate::projects::project_row(conn, user, &project)?;
+                Ok(conn.query_row(
+                    "SELECT file FROM project_versions WHERE project=?1 AND file<>''
+                     ORDER BY (file=?2) DESC, n DESC LIMIT 1",
+                    params![project, file], |r| r.get::<_, String>(0),
+                ).optional()?)
+            }).await?;
+            if let Some(saved) = saved {
+                rule = default_rule(&crate::appfile::parse(&saved)?.html, &schema);
+            }
+        }
+        rule = rule.or_else(|| default_rule(&parts.html, &schema));
+    }
     let parsed_assistant = crate::assist::parse_assistant(input.assistant.as_ref())?;
     let parsed_embed = crate::assist::parse_embed(input.embed.as_ref(), remote)?;
     if (parsed_assistant.is_some() || parsed_embed.is_some())
@@ -655,12 +670,10 @@ pub async fn publish_with(
         crate::cloud::discard(&ident).await;
     }
     // A new company rule locks its contacts in the workspace's other hosted apps.
-    if saved.is_ok()
-        && remote
-        && company_rule
-        && crate::rows::push_workspace(db, user).await.is_err()
-    {
-        eprintln!("The contact lock will be sent to the other apps on the next rule change.");
+    if saved.is_ok() && remote && company_rule {
+        crate::rows::push_workspace(db, user).await.map_err(|_| Error::bad(
+            "The app is published, but some hosted apps did not receive the contact lock. Open Access and save the row rule again before sharing.",
+        ))?;
     }
     if saved.is_ok() && remote && crate::hands::push(db, &ident).await.is_err() {
         eprintln!("App tool settings will be sent on the next change.");

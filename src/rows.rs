@@ -920,14 +920,34 @@ pub async fn push_workspace(db: &Database, owner: i64) -> Outcome<()> {
             Ok((out, locked))
         })
         .await?;
-    for (rule, id) in targets {
-        crate::cloud::owner_call(json!({"op": "rows", "id": id, "rule": rule, "locked": locked}))
-            .await
-            .map_err(|_| {
-                Error::bad(
-                    "The rule is saved, but the hosted app did not get it yet. Try again in a moment.",
-                )
-            })?;
+    use futures_util::{StreamExt, stream};
+    let failures = stream::iter(targets)
+        .map(|(rule, id)| {
+            let payload = json!({"op": "rows", "id": id, "rule": rule, "locked": locked});
+            async move {
+                for wait in [0, 100, 250] {
+                    if wait > 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                    }
+                    // The cloud adapter also returns transport failures as
+                    // bad requests. Replaying this full replacement is safe.
+                    match crate::cloud::owner_call(payload.clone()).await {
+                        Ok(_) => return true,
+                        Err(e) if matches!(e.status_code(), 401 | 403 | 404 | 410) => break,
+                        Err(_) => {}
+                    }
+                }
+                false
+            }
+        })
+        .buffer_unordered(4)
+        .filter(|sent| std::future::ready(!*sent))
+        .count()
+        .await;
+    if failures > 0 {
+        return Err(Error::bad_text(format!(
+            "The rule is saved. Hosted apps still missing this update: {failures}. Save the rule again before sharing."
+        )));
     }
     Ok(())
 }
@@ -983,7 +1003,14 @@ async fn view_as(
                 };
                 tables.insert(table.name.clone(), entry);
             }
-            let _ = now;
+            let entry = json!({
+                "app": app.id, "at": now, "action": "view_as", "kind": "access",
+                "caller": format!("View as {email}"), "text": "Checked visible rows", "changes": [], "ok": true
+            });
+            conn.execute(
+                "INSERT INTO app_activity(app,at,entry) VALUES(?1,?2,?3)",
+                params![app.id, now, entry.to_string()],
+            )?;
             Ok(Json(json!({
                 "email": email,
                 "sentence": sentence(scope.view.rule.as_ref(), false),

@@ -425,7 +425,7 @@ pub fn routes() -> Router<Database> {
 
 /// Owner-only routes check the role here too, so the rule holds even if the
 /// route policy changes.
-fn require_owner(a: &Access) -> Outcome<()> {
+pub(crate) fn require_owner(a: &Access) -> Outcome<()> {
     if a.role != Role::Owner {
         return Err(Error::new(
             StatusCode::FORBIDDEN,

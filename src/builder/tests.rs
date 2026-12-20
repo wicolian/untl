@@ -381,6 +381,14 @@ async fn ask_once(client: &nexus::Nexus) -> Result<nexus::Reply, String> {
 }
 
 #[tokio::test]
+async fn a_nexus_403_gets_one_retry_before_returning_the_denial() {
+    let (url, backup, calls, sent) = chain_server(403).await;
+    assert!(ask_once(&chained(&url, &backup, Arc::default())).await.is_err());
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_nexus_outage_or_hang_falls_back_and_the_reply_says_who_answered() {
     for (status, cause) in [(503, "503"), (0, "timeout")] {
         let (nexus_url, backup_url, to_nexus, to_backup) = chain_server(status).await;

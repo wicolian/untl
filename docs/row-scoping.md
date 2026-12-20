@@ -87,6 +87,13 @@ sign-in is then refused (403) until the owner sends `confirmExposure: true`.
   on a hosted app is the operator op `view-as`.
 - The rule stays when an app is closed and comes back if it is opened again.
 
+A contact object used by a company rule is locked against outside inserts,
+updates and deletes across the workspace. A hosted rule update sends the lock
+to every live app. If delivery fails, save the rule again before sharing.
+
+Access checks appear in Activity as **View as** followed by the address you
+checked. These checks do not count as people using the app or actions run.
+
 ## Known limits
 
 - A unique field and "still used by" errors on delete can tell a person that a row
