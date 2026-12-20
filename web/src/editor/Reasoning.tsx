@@ -1,7 +1,7 @@
 import { Check, ChevronRight, X } from "lucide-react";
 import { Reference } from "../Mobbin";
 import type { AgentStep } from "../agentBuild";
-import { buildStages, stageSummary, stepLabel } from "./buildStages";
+import { buildStages, stageSummary, stepLabel, thinkingHint } from "./buildStages";
 import "./reasoning.css";
 
 const seconds = (ms: number) => ms < 100 ? "<0.1 s" : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " s";
@@ -18,10 +18,11 @@ function Detail({ step }: { step: AgentStep }) {
 export function ThinkingBlock({ steps, running }: { steps: AgentStep[]; running?: boolean }) {
   const stages = buildStages(steps);
   if (!stages.length) return null;
+  const hint = running && thinkingHint(steps[steps.length - 1]);
   return (
     <div className="ed-stages">
       {stages.map((stage, i) => {
-        const live = running && i === stages.length - 1 && !stage.fixed;
+        const live = running && i === stages.length - 1;
         const issue = stage.phase === "Fixing" && !stage.fixed && !live;
         const current = stage.steps.at(-1)!;
         return (
@@ -45,6 +46,7 @@ export function ThinkingBlock({ steps, running }: { steps: AgentStep[]; running?
           </details>
         );
       })}
+      {hint && <p className="ed-think-hint">{hint}</p>}
     </div>
   );
 }

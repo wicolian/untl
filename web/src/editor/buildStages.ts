@@ -38,6 +38,15 @@ export function stepLabel(step: AgentStep) {
   }
 }
 
+// A reasoning span can include code or pasted prompt text. Describe only
+// a recognized action, without copying any of the model's words into chat.
+export function thinkingHint(step: AgentStep) {
+  if (step.kind !== "reason" || /[<>{}="`]/.test(step.text)) return;
+  if (/\bfix(?:ing)? (?:the )?(?:build|type) errors?\b/i.test(step.text)) return "Looking into build errors";
+  if (/\b(?:check|review)(?:ing)? (?:the )?layout\b/i.test(step.text)) return "Reviewing the layout";
+  if (/\b(?:choose|choosing|selecting) components\b/i.test(step.text)) return "Choosing components";
+}
+
 // Step clocks are elapsed time since the run began, not durations. Nested
 // calls can finish out of order. Never charge the same interval twice.
 export function buildStages(steps: AgentStep[]) {
