@@ -221,7 +221,8 @@ export function SettingsPage({
     // Keep focus with the person who switched sections by keyboard.
     if (moved.current) heading.current?.focus({ preventScroll: true });
     moved.current = true;
-    window.scrollTo({ top: 0 });
+    heading.current?.closest(".set-panel")?.scrollTo({ top: 0 });
+    navRef.current?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [section]);
   const navRef = useRef<HTMLDivElement>(null);
   // Viewers read the workspace; every section that changes something shows one plain line.

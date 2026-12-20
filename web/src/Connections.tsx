@@ -1,6 +1,6 @@
+import { Select } from "@/ui/Select";
 import { suggestLinks } from "./suggestLinks";
 import { plural } from "./plural";
-import { clipUnits } from "./text";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, FormEvent, ReactNode } from "react";
 import Papa from "papaparse";
@@ -32,7 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
-import { addLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
+import { addLink } from "./links";
 import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
 import "./connections.css";
 import ProductViews from "./ProductViews";
@@ -362,7 +362,6 @@ export default function Connections({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
-  const [hot, setHot] = useState<string | null>(null);
   const health = useSourceHealth();
   const [flow, setFlow] = useState<"database" | "openapi" | "mcp" | null>(null);
   const [addPreset, setAddPreset] = useState<Source | null>(null);
@@ -378,12 +377,6 @@ export default function Connections({
     () => new Map(datasets.map((d) => [d.id, d])),
     [datasets],
   );
-  const suggested = useMemo(
-    () => suggestLinks(datasets, edges),
-    [datasets, edges],
-  );
-  const [reviewing, review] = useState("");
-  const [relation, rename] = useState("");
   const linkCount = (id: string) =>
     edges.filter((e) => e.fromId === id || e.toId === id).length;
 
@@ -697,221 +690,9 @@ export default function Connections({
         </section>
       ) : null}
 
-      {datasets.length > 0 && (
-        <section className="cx-section" aria-labelledby="cx-rels">
-          <div className="cx-section-head">
-            <h2 id="cx-rels">Relationships</h2>
-            <span className="cx-count">{edges.length}</span>
-          </div>
-          <p className="cx-quiet cx-section-sub">
-            Links describe how records connect. Each app still needs approval
-            for the fields it uses.
-          </p>
-          {suggested.length > 0 && (
-            <section
-              className="cx-suggest"
-              aria-label="Suggested relationships"
-            >
-              <h3>
-                <Sparkles size={16} /> Suggested links
-              </h3>
-              <p className="cx-quiet">
-                Based on field names and matching keys in your saved records.
-                Review each link before adding it.
-              </p>
-              {suggested.map((link) => {
-                const {
-                  fromId,
-                  fromField,
-                  toId,
-                  toField,
-                  total,
-                  matched,
-                  missing,
-                  unmatched,
-                  distinct,
-                  maxFanIn,
-                  ambiguous,
-                } = link;
-                const from = byId.get(fromId)!,
-                  to = byId.get(toId)!;
-                const key = JSON.stringify([fromId, fromField, toId, toField]);
-                const expanded = reviewing === key;
-                return (
-                  <article key={key}>
-                    <div className="cx-proposal">
-                      <span className="cx-edge-path">
-                        <code>
-                          {from.name}.{fromField}
-                        </code>
-                        <ArrowRight size={15} />
-                        <code>
-                          {to.name}.{toField}
-                        </code>
-                      </span>
-                      <span className="cx-quiet">
-                        {matched} of {total} match
-                      </span>
-                      <button
-                        className="cx-btn"
-                        aria-expanded={expanded}
-                        disabled={!!busy}
-                        onClick={() => {
-                          review(expanded ? "" : key);
-                          rename("Links to " + to.name);
-                        }}
-                      >
-                        {expanded ? "Cancel" : "Review link"}
-                      </button>
-                    </div>
-                    {ambiguous && (
-                      <p className="cx-hint-warn">
-                        More than one dataset matches this field. Check which
-                        one owns these records.
-                      </p>
-                    )}
-                    {expanded && (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          if (busy || !relation.trim()) return;
-                          if (
-                            await run("edge-new", () =>
-                              addLink({
-                                fromId,
-                                fromField,
-                                toId,
-                                toField,
-                                label: relation.trim(),
-                              }),
-                            )
-                          )
-                            review("");
-                        }}
-                      >
-                        <div className="cx-coverage">
-                          <div
-                            style={{ width: (100 * matched) / total + "%" }}
-                          />
-                        </div>
-                        <p>
-                          {matched} matching rows point to{" "}
-                          {plural(distinct, "unique record")} in {to.name}.{" "}
-                          {missing} blank and {unmatched} unmatched. Rows
-                          without a match stay unlinked.
-                        </p>
-                        <p>
-                          {maxFanIn > 1 ? (
-                            <>
-                              <strong>Many to one.</strong> Up to {maxFanIn}{" "}
-                              rows share a record. Summing values from {to.name}{" "}
-                              after joining could count them more than once.
-                            </>
-                          ) : (
-                            <>
-                              <strong>One to one in this snapshot.</strong> Each
-                              matched row points to a different record.
-                            </>
-                          )}
-                        </p>
-                        <p className="cx-quiet">
-                          This saves a relationship only. Assigned apps can
-                          include matching {to.name} records when both joining
-                          fields are approved.
-                        </p>
-                        <div className="cx-edge-foot">
-                          <label className="cx-field cx-grow">
-                            <span className="cx-label">Relationship name</span>
-                            <input
-                              className="cx-input"
-                              value={relation}
-                              disabled={!!busy}
-                              onChange={(e) => rename(e.target.value)}
-                              maxLength={256}
-                              required
-                            />
-                          </label>
-                          <button
-                            type="submit"
-                            className="u-primary"
-                            disabled={!!busy || !relation.trim()}
-                          >
-                            {busy === "edge-new" ? "Adding…" : "Confirm link"}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                  </article>
-                );
-              })}
-            </section>
-          )}
-          <RelationMap datasets={datasets} edges={edges} hot={hot} />
-          {edges.length > 0 && (
-            <ul className="cx-edges">
-              {edges.map((e) => {
-                const from = byId.get(e.fromId);
-                const to = byId.get(e.toId);
-                if (!from || !to) return null;
-                const tag = "edge:" + e.id;
-                return (
-                  <li
-                    key={e.id}
-                    className="cx-edge"
-                    onMouseEnter={() => setHot(e.id)}
-                    onMouseLeave={() => setHot(null)}
-                  >
-                    <div className="cx-edge-row">
-                      <Link size={15} className="cx-quiet-icon" />
-                      <span className="cx-edge-path">
-                        <code>
-                          {from.name}.{e.fromField}
-                        </code>
-                        <ArrowRight size={13} />
-                        <code>
-                          {to.name}.{e.toField}
-                        </code>
-                      </span>
-                      <span className="cx-edge-label">{e.label}</span>
-                      <span className="cx-quiet cx-edge-match">
-                        {matchLine(from, e.fromField, to, e.toField)}
-                      </span>
-                      <button
-                        className="u-icon"
-                        aria-label={`Remove link ${from.name} to ${to.name}`}
-                        onClick={() => setConfirm(tag)}
-                      >
-                        <Trash size={15} />
-                      </button>
-                    </div>
-                    {confirm === tag && (
-                      <Confirm
-                        busy={busy === tag}
-                        action="Remove link"
-                        onCancel={() => setConfirm(null)}
-                        onConfirm={() =>
-                          run(tag, () => removeLink(e.id))
-                        }
-                      >
-                        New apps will no longer know that {from.name} {e.label}{" "}
-                        {to.name}. Both datasets stay.
-                      </Confirm>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <EdgeForm
-            datasets={datasets}
-            edges={edges}
-            busy={busy === "edge-new"}
-            onAdd={(body) =>
-              run("edge-new", () => addLink(body))
-            }
-          />
-        </section>
-      )}
+      <p className="cx-quiet">
+        Links between records live on the <a className="u-link" href="#map">map</a>.
+      </p>
 
       {adding && (
         <AddDialog
@@ -1072,326 +853,6 @@ function Preview({
         {plural(rows.length, "record")}.
       </p>
     </div>
-  );
-}
-
-/* ---------- relationship map ---------- */
-
-const NW = 168;
-const NH = 50;
-
-function RelationMap({
-  datasets,
-  edges,
-  hot,
-}: {
-  datasets: Dataset[];
-  edges: Edge[];
-  hot: string | null;
-}) {
-  const W = 776;
-  const H = datasets.length <= 2 ? 150 : datasets.length <= 4 ? 230 : 290;
-  const shown = datasets.slice(0, 12);
-  const pos = new Map<string, { x: number; y: number }>();
-  const n = shown.length;
-  shown.forEach((d, i) => {
-    if (n === 1) pos.set(d.id, { x: W / 2, y: H / 2 });
-    else {
-      const a = Math.PI + (i * 2 * Math.PI) / n;
-      pos.set(d.id, {
-        x: W / 2 + (W / 2 - NW / 2 - 12) * Math.cos(a),
-        y: H / 2 + (H / 2 - NH / 2 - 12) * Math.sin(a),
-      });
-    }
-  });
-  const pairs = new Map<string, number>();
-  const linked = new Set(edges.flatMap((e) => [e.fromId, e.toId]));
-  const summary =
-    edges.length === 0
-      ? `${n} datasets, not linked yet`
-      : `${n} datasets with ${edges.length} links`;
-
-  return (
-    <figure className="cx-map">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        role="img"
-        aria-label={summary}
-        preserveAspectRatio="xMidYMid meet"
-      >
-        <defs>
-          <marker
-            id="cx-arrow"
-            viewBox="0 0 10 10"
-            refX="9"
-            refY="5"
-            markerWidth="7"
-            markerHeight="7"
-            orient="auto-start-reverse"
-          >
-            <path d="M0 1 L9 5 L0 9 z" className="cx-arrowhead" />
-          </marker>
-          <marker
-            id="cx-arrow-hot"
-            viewBox="0 0 10 10"
-            refX="9"
-            refY="5"
-            markerWidth="7"
-            markerHeight="7"
-            orient="auto-start-reverse"
-          >
-            <path d="M0 1 L9 5 L0 9 z" className="cx-arrowhead-hot" />
-          </marker>
-        </defs>
-        {edges.map((e) => {
-          const p = pos.get(e.fromId);
-          const q = pos.get(e.toId);
-          if (!p || !q) return null;
-          const isHot = hot === e.id;
-          const cls = "cx-link" + (isHot ? " cx-link-hot" : "");
-          const label = `${e.fromField} → ${e.toField}`;
-          if (e.fromId === e.toId) {
-            const x = p.x + NW / 2 - 20;
-            const y = p.y - NH / 2;
-            return (
-              <g key={e.id} className={cls}>
-                <path
-                  d={`M${x} ${y} C ${x + 10} ${y - 40}, ${x + 50} ${y - 10}, ${x + 20} ${y + 6}`}
-                  fill="none"
-                  markerEnd={`url(#${isHot ? "cx-arrow-hot" : "cx-arrow"})`}
-                />
-                <text x={x + 30} y={y - 26} className="cx-link-text">
-                  {label}
-                </text>
-              </g>
-            );
-          }
-          const key = [e.fromId, e.toId].sort().join("|");
-          const k = pairs.get(key) ?? 0;
-          pairs.set(key, k + 1);
-          const dx = q.x - p.x;
-          const dy = q.y - p.y;
-          const len = Math.hypot(dx, dy) || 1;
-          const off = k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 16;
-          const ox = (-dy / len) * off;
-          const oy = (dx / len) * off;
-          const clip = (sx: number, sy: number) =>
-            Math.min(
-              NW / 2 / Math.max(Math.abs(sx), 1e-6),
-              NH / 2 / Math.max(Math.abs(sy), 1e-6),
-            );
-          const t = clip(dx, dy) + 3 / len;
-          const x1 = p.x + ox + dx * t;
-          const y1 = p.y + oy + dy * t;
-          const x2 = q.x + ox - dx * t;
-          const y2 = q.y + oy - dy * t;
-          return (
-            <g key={e.id} className={cls}>
-              <line
-                x1={x1}
-                y1={y1}
-                x2={x2}
-                y2={y2}
-                markerEnd={`url(#${isHot ? "cx-arrow-hot" : "cx-arrow"})`}
-              />
-              <text
-                x={(x1 + x2) / 2}
-                y={(y1 + y2) / 2 - 6}
-                textAnchor="middle"
-                className="cx-link-text"
-              >
-                {label}
-              </text>
-            </g>
-          );
-        })}
-        {shown.map((d) => {
-          const p = pos.get(d.id)!;
-          const name =
-            d.name.length > 20 ? clipUnits(d.name, 19) + "…" : d.name;
-          return (
-            <g
-              key={d.id}
-              className={"cx-node" + (linked.has(d.id) ? "" : " cx-node-alone")}
-              transform={`translate(${p.x - NW / 2} ${p.y - NH / 2})`}
-            >
-              <title>{d.name}</title>
-              <rect width={NW} height={NH} rx={9} />
-              <text x={14} y={21} className="cx-node-name">
-                {name}
-              </text>
-              <text x={14} y={38} className="cx-node-meta">
-                {plural(d.rows.length, "record")}
-                {d.key ? `, key ${d.key}` : ""}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      {datasets.length > shown.length && (
-        <figcaption className="cx-quiet">
-          The map shows the first {shown.length} datasets. Every link is listed
-          below.
-        </figcaption>
-      )}
-      {edges.length === 0 && datasets.length > 1 && (
-        <figcaption className="cx-quiet">
-          No links yet. Add one below so apps can join these datasets.
-        </figcaption>
-      )}
-    </figure>
-  );
-}
-
-function EdgeForm({
-  datasets,
-  edges,
-  busy,
-  onAdd,
-}: {
-  datasets: Dataset[];
-  edges: Edge[];
-  busy: boolean;
-  onAdd: (body: Omit<Edge, "id">) => Promise<boolean>;
-}) {
-  const uid = useId();
-  const [fromId, setFromId] = useState("");
-  const [fromField, setFromField] = useState("");
-  const [toId, setToId] = useState("");
-  const [toField, setToField] = useState("");
-  const [label, setLabel] = useState("");
-
-  const from = datasets.find((d) => d.id === fromId);
-  const to = datasets.find((d) => d.id === toId);
-  const targets = useMemo(() => linkTargets(to), [to]);
-
-  useEffect(() => {
-    setToField(targets[0] ?? "");
-  }, [targets]);
-
-  const dupe = isLinked(edges, { fromId, fromField, toId, toField });
-  const ready =
-    !!from && !!to && !!fromField && !!toField && label.trim() !== "" && !dupe;
-
-  async function submit(ev: FormEvent) {
-    ev.preventDefault();
-    if (!ready) return;
-    if (
-      await onAdd({ fromId, fromField, toId, toField, label: label.trim() })
-    ) {
-      setFromField("");
-      setLabel("");
-    }
-  }
-
-  return (
-    <form className="cx-edge-form" onSubmit={submit}>
-      <p className="cx-form-title">Add a link</p>
-      <div className="cx-edge-grid">
-        <label className="cx-field">
-          <span className="cx-label">Records in</span>
-          <select
-            className="cx-input"
-            value={fromId}
-            onChange={(e) => {
-              setFromId(e.target.value);
-              setFromField("");
-            }}
-          >
-            <option value="">Choose dataset</option>
-            {datasets.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="cx-field">
-          <span className="cx-label">use the field</span>
-          <select
-            className="cx-input"
-            value={fromField}
-            disabled={!from}
-            onChange={(e) => setFromField(e.target.value)}
-          >
-            <option value="">Choose field</option>
-            {from?.fields.map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="cx-field">
-          <span className="cx-label">to point to one record in</span>
-          <select
-            className="cx-input"
-            value={toId}
-            onChange={(e) => setToId(e.target.value)}
-          >
-            <option value="">Choose dataset</option>
-            {datasets.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="cx-field">
-          <span className="cx-label">by its saved key</span>
-          <select
-            className="cx-input"
-            value={toField}
-            disabled={!to || targets.length === 0}
-            onChange={(e) => setToField(e.target.value)}
-          >
-            {targets.length === 0 && (
-              <option value="">Choose a dataset with a key</option>
-            )}
-            {targets.map((f) => (
-              <option key={f} value={f}>
-                {f}
-                {to?.key === f ? " (key)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="cx-edge-foot">
-        <label className="cx-field cx-grow" htmlFor={`${uid}-label`}>
-          <span className="cx-label">What the link means</span>
-          <input
-            id={`${uid}-label`}
-            className="cx-input"
-            value={label}
-            maxLength={60}
-            placeholder={
-              from && to
-                ? `${from.name} belongs to ${to.name}`
-                : "registered for"
-            }
-            onChange={(e) => setLabel(e.target.value)}
-          />
-        </label>
-        <button className="u-primary" type="submit" disabled={!ready || busy}>
-          {busy ? "Linking…" : "Add link"}
-        </button>
-      </div>
-      {to && targets.length === 0 && (
-        <p className="cx-hint-warn">
-          <AlertTriangle size={14} /> {to.name} has no field with a different,
-          non-empty value in every record, so nothing can point to it. Add it
-          again with a unique key.
-        </p>
-      )}
-      {dupe && <p className="cx-hint-warn">This link already exists.</p>}
-      {from && to && fromField && toField && !dupe && (
-        <p className="cx-quiet">
-          {matchLine(from, fromField, to, toField)}: records in {from.name}{" "}
-          whose {fromField} is found in {to.name}.{toField}.
-        </p>
-      )}
-    </form>
   );
 }
 
@@ -2090,11 +1551,11 @@ function Review({
           <label className="cx-label" htmlFor={`${uid}-key`}>
             Unique key
           </label>
-          <select
+          <Select
             id={`${uid}-key`}
             className="cx-input"
             value={key}
-            onChange={(e) => setKey(e.target.value)}
+            onValueChange={(nextValue) => setKey(nextValue)}
           >
             <option value="">No key</option>
             {keyOptions.map((i) => (
@@ -2102,7 +1563,7 @@ function Review({
                 {i.f}
               </option>
             ))}
-          </select>
+          </Select>
           <p className="cx-hint">
             {keyOptions.length
               ? "One value per record. Other datasets can link to it."

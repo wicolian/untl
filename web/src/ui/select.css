@@ -1,0 +1,86 @@
+button.u-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  vertical-align: middle;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  gap: 12px;
+  padding: 7px 10px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  text-align: left;
+  font-size: var(--text-md);
+  font-weight: 450;
+}
+label > .u-select,
+.sheet-export .u-select,
+.provider-config .u-select {
+  width: 100%;
+}
+.u-select > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.u-select > svg {
+  flex: none;
+  color: var(--quiet);
+}
+.u-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.u-select:enabled:hover {
+  border-color: var(--graphite);
+}
+.u-select:is(:focus-visible, [data-state="open"]) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.u-select[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.u-options {
+  z-index: 100;
+  min-width: min(var(--radix-select-trigger-width), 100vw - 16px);
+  max-width: min(28rem, 100vw - 16px);
+  max-height: min(320px, var(--radix-select-content-available-height));
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--lift);
+  border-radius: 12px;
+  overflow: hidden;
+  transform-origin: var(--radix-select-content-transform-origin);
+}
+.u-options [data-radix-select-viewport] {
+  padding: 4px;
+}
+.u-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  outline: none;
+}
+.u-option[data-highlighted] {
+  background: var(--hover);
+}
+.u-option[data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+@media (pointer: coarse) {
+  button.u-select,
+  .u-option {
+    min-height: 44px;
+  }
+}

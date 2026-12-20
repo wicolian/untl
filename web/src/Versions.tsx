@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { describeChanges, type DraftVersion } from "./versions";
 import type { Sketch } from "./v2types";
 
@@ -35,12 +36,12 @@ export function VersionPanel({
       <div className="studio-versions-bar">
         <label>
           <span>Version</span>
-          <select
+          <Select
             aria-label="Draft version"
             value={shown}
             disabled={disabled}
-            onChange={(event) => {
-              const index = Number(event.target.value);
+            onValueChange={(nextValue) => {
+              const index = Number(nextValue);
               onView(index === latest ? null : index);
             }}
           >
@@ -49,7 +50,7 @@ export function VersionPanel({
                 {`${index + 1} of ${versions.length} · ${version.label} · ${clock(version.at)}`}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {viewingOlder ? (
           <>

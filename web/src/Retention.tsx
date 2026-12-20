@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useRef, useState } from "react";
 import { Archive, CalendarClock, Download, Trash2, X } from "lucide-react";
 import { api } from "./api";
@@ -106,9 +107,9 @@ export function RetentionSettings({
           </p>
           <label>
             Keep new app archives for
-            <select
+            <Select
               value={selected}
-              onChange={(e) => choose(+e.target.value)}
+              onValueChange={(nextValue) => choose(+nextValue)}
               disabled={busy}
             >
               {[0, 1, 7, 30, 90].map((n) => (
@@ -116,7 +117,7 @@ export function RetentionSettings({
                   {period(n)}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {selected > 0 && (
             <div className="archive-impact">

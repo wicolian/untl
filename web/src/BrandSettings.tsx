@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Select } from "@/ui/Select";
+import { Upload, Check } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api } from "./api";
 import { optional } from "./optional";
@@ -34,15 +35,32 @@ export type Brand = {
 };
 
 export const FONTS: { id: Font; label: string; stack: string }[] = [
-  { id: "geist", label: "Geist", stack: "Geist, ui-sans-serif, system-ui, sans-serif" },
+  {
+    id: "geist",
+    label: "Geist",
+    stack: "Geist, ui-sans-serif, system-ui, sans-serif",
+  },
   {
     id: "system",
     label: "System",
-    stack: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+    stack:
+      'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
   },
-  { id: "rounded", label: "Rounded", stack: 'ui-rounded, "SF Pro Rounded", system-ui, sans-serif' },
-  { id: "serif", label: "Serif", stack: 'ui-serif, Georgia, "Times New Roman", serif' },
-  { id: "mono", label: "Mono", stack: 'Mono, ui-monospace, "SFMono-Regular", monospace' },
+  {
+    id: "rounded",
+    label: "Rounded",
+    stack: 'ui-rounded, "SF Pro Rounded", system-ui, sans-serif',
+  },
+  {
+    id: "serif",
+    label: "Serif",
+    stack: 'ui-serif, Georgia, "Times New Roman", serif',
+  },
+  {
+    id: "mono",
+    label: "Mono",
+    stack: 'Mono, ui-monospace, "SFMono-Regular", monospace',
+  },
 ];
 const RADII = [0, 4, 8, 12, 20];
 const LOGO_BYTES = 48 * 1024;
@@ -55,7 +73,9 @@ function channel(v: number) {
 }
 function luminance(hex: string) {
   const p = (i: number) => parseInt(hex.slice(i, i + 2), 16);
-  return 0.2126 * channel(p(1)) + 0.7152 * channel(p(3)) + 0.0722 * channel(p(5));
+  return (
+    0.2126 * channel(p(1)) + 0.7152 * channel(p(3)) + 0.0722 * channel(p(5))
+  );
 }
 export function contrast(a: string, b: string) {
   const x = luminance(a);
@@ -81,6 +101,7 @@ const blank: Brand = {
 };
 
 export function BrandSettings() {
+  const [signIn, showSignIn] = useState(false);
   const [saved, setSaved] = useState<Brand | null>(null);
   const [draft, setDraft] = useState<Brand>(blank);
   const [loaded, setLoaded] = useState(false);
@@ -115,7 +136,10 @@ export function BrandSettings() {
   const on = onAccent(accent);
   const onWhite = contrast(accent, "#ffffff");
   const changed = JSON.stringify(saved ?? blank) !== JSON.stringify(draft);
-  const logoUrl = draft.logo && !draft.logo.startsWith("data:") ? draft.logo : "";
+  const logoUrl =
+    draft.logo && !draft.logo.startsWith("data:") ? draft.logo : "";
+
+  const logoOk = !logoUrl || /^https:\/\/[^\s]+$/i.test(logoUrl);
 
   async function save() {
     setBusy(true);
@@ -160,6 +184,7 @@ export function BrandSettings() {
       return;
     }
     const reader = new FileReader();
+    reader.onerror = () => setError("Could not read that image. Choose another file.");
     reader.onload = () => {
       setError("");
       set("logo", String(reader.result));
@@ -170,11 +195,11 @@ export function BrandSettings() {
   const preview = useMemo<PageBrand>(
     () => ({
       name: draft.name.trim() || "Your company",
-      logo: draft.logo,
+      logo: logoOk ? draft.logo : null,
       mode: draft.mode,
       powered: draft.powered,
     }),
-    [draft.name, draft.logo, draft.mode, draft.powered],
+    [draft.name, draft.logo, draft.mode, draft.powered, logoOk],
   );
   const previewMode =
     draft.mode === "auto"
@@ -209,143 +234,191 @@ export function BrandSettings() {
               void save();
             }}
           >
-            <div className="brand-field">
-              <Label htmlFor="brand-name">Name</Label>
-              <Input
-                id="brand-name"
-                value={draft.name}
-                maxLength={60}
-                placeholder="Acme"
-                onChange={(e) => set("name", e.target.value)}
-              />
-            </div>
-            <div className="brand-field">
-              <Label htmlFor="brand-logo">Logo</Label>
-              <div className="brand-row">
+            <fieldset>
+              <legend>Identity</legend>
+              <div className="brand-field">
+                <Label htmlFor="brand-name">Display name</Label>
                 <Input
-                  id="brand-logo"
-                  type="url"
-                  inputMode="url"
-                  placeholder={
-                    draft.logo?.startsWith("data:")
-                      ? "Uploaded image"
-                      : "https://acme.com/logo.png"
-                  }
-                  value={logoUrl}
-                  onChange={(e) => set("logo", e.target.value || null)}
+                  id="brand-name"
+                  value={draft.name}
+                  required
+                  maxLength={60}
+                  placeholder="Acme"
+                  onChange={(e) => set("name", e.target.value)}
                 />
-                <Button type="button" variant="outline" onClick={() => file.current?.click()}>
-                  Upload
-                </Button>
-                {draft.logo && (
-                  <Button type="button" variant="ghost" onClick={() => set("logo", null)}>
-                    Clear
+              </div>
+              <div className="brand-field">
+                <Label htmlFor="brand-logo">Logo</Label>
+                <div className="brand-row">
+                  <Input
+                    id="brand-logo"
+                    type="url"
+                    aria-invalid={!logoOk}
+                    inputMode="url"
+                    placeholder={
+                      draft.logo?.startsWith("data:")
+                        ? "Uploaded image"
+                        : "https://acme.com/logo.png"
+                    }
+                    value={logoUrl}
+                    onChange={(e) => set("logo", e.target.value || null)}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => file.current?.click()}
+                  >
+                    <Upload size={15} /> Upload
                   </Button>
-                )}
-                <input
-                  ref={file}
-                  type="file"
-                  hidden
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(e) => {
-                    upload(e.target.files?.[0]);
-                    e.target.value = "";
-                  }}
-                />
+                  {draft.logo && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => set("logo", null)}
+                    >
+                      Clear
+                    </Button>
+                  )}
+                  <input
+                    ref={file}
+                    type="file"
+                    hidden
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => {
+                      upload(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </div>
+                <p className={"brand-hint" + (logoOk ? "" : " is-error")}>
+                  {logoOk
+                    ? "Use an HTTPS link or upload a PNG, JPEG or WebP under 48 KB."
+                    : "Use a link that starts with https://"}
+                </p>
               </div>
-              <p className="brand-hint">PNG, JPEG or WebP under 48 KB, or an https address.</p>
-            </div>
-            <div className="brand-field">
-              <Label htmlFor="brand-accent">Accent colour</Label>
-              <div className="brand-row">
-                <input
-                  type="color"
-                  className="brand-swatch"
-                  aria-label="Pick accent colour"
-                  value={accent}
-                  onChange={(e) => set("accent", e.target.value)}
-                />
-                <Input
-                  id="brand-accent"
-                  value={draft.accent}
-                  maxLength={7}
-                  aria-invalid={!accentOk}
-                  onChange={(e) => set("accent", e.target.value.trim())}
-                />
-              </div>
-              <p className={"brand-hint" + (onWhite < 3 ? " is-warn" : "")} role="status">
-                {!accentOk
-                  ? "Use six hex digits, like #2457ff."
-                  : onWhite < 3
-                    ? `Buttons use ${on === "#ffffff" ? "white" : "dark"} text. As text on white this colour is hard to read (${onWhite.toFixed(1)}:1); pick a darker shade for links.`
-                    : `Buttons use ${on === "#ffffff" ? "white" : "dark"} text (${contrast(accent, on).toFixed(1)}:1).`}
-              </p>
-            </div>
-            <div className="brand-field">
-              <Label id="brand-radius">Corners</Label>
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                aria-labelledby="brand-radius"
-                value={String(draft.radius)}
-                onValueChange={(v) => v && set("radius", Number(v))}
-              >
-                {RADII.map((r) => (
-                  <ToggleGroupItem key={r} value={String(r)} aria-label={`${r} pixels`}>
-                    {r === 0 ? "Square" : `${r}px`}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </div>
-            <div className="brand-pair">
+            </fieldset>
+            <fieldset>
+              <legend>App style</legend>
               <div className="brand-field">
-                <Label htmlFor="brand-font">Font</Label>
-                <Select value={draft.font} onValueChange={(v) => set("font", v as Font)}>
-                  <SelectTrigger id="brand-font">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FONTS.map((f) => (
-                      <SelectItem key={f.id} value={f.id} style={{ fontFamily: f.stack }}>
-                        {f.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor="brand-accent">Accent colour</Label>
+                <div className="brand-row">
+                  <input
+                    type="color"
+                    className="brand-swatch"
+                    aria-label="Pick accent colour"
+                    value={accent}
+                    onChange={(e) => set("accent", e.target.value)}
+                  />
+                  <Input
+                    className="brand-hex"
+                    id="brand-accent"
+                    value={draft.accent}
+                    maxLength={7}
+                    aria-invalid={!accentOk}
+                    onChange={(e) => set("accent", e.target.value.trim())}
+                  />
+                  {[blank.accent, "#08765d", "#a0441b", "#713ab0", INK].map(
+                    (colour) => (
+                      <button
+                        key={colour}
+                        type="button"
+                        className="brand-preset"
+                        style={{
+                          backgroundColor: colour,
+                          color: onAccent(colour),
+                        }}
+                        aria-pressed={accentOk && accent === colour}
+                        aria-label={"Use " + colour}
+                        onClick={() => set("accent", colour)}
+                      >
+                        {accentOk && accent === colour && <Check size={14} />}
+                      </button>
+                    ),
+                  )}
+                </div>
+                <p
+                  className={"brand-hint" + (onWhite < 3 ? " is-warn" : "")}
+                  role="status"
+                >
+                  {!accentOk
+                    ? "Use six hex digits, like #2457ff."
+                    : onWhite < 3
+                      ? `Buttons use ${on === "#ffffff" ? "white" : "dark"} text. As text on white this colour is hard to read (${onWhite.toFixed(1)}:1); pick a darker shade for links.`
+                      : `Buttons use ${on === "#ffffff" ? "white" : "dark"} text (${contrast(accent, on).toFixed(1)}:1).`}
+                </p>
               </div>
               <div className="brand-field">
-                <Label id="brand-mode">Appearance</Label>
+                <Label id="brand-radius">Corners</Label>
                 <ToggleGroup
                   type="single"
                   variant="outline"
-                  aria-labelledby="brand-mode"
-                  value={draft.mode}
-                  onValueChange={(v) => v && set("mode", v as Mode)}
+                  aria-labelledby="brand-radius"
+                  value={String(draft.radius)}
+                  onValueChange={(v) => v && set("radius", Number(v))}
                 >
-                  <ToggleGroupItem value="light">Light</ToggleGroupItem>
-                  <ToggleGroupItem value="dark">Dark</ToggleGroupItem>
-                  <ToggleGroupItem value="auto">Device</ToggleGroupItem>
+                  {RADII.map((r) => (
+                    <ToggleGroupItem
+                      key={r}
+                      value={String(r)}
+                      aria-label={`${r} pixels`}
+                    >
+                      {r === 0 ? "Square" : `${r}px`}
+                    </ToggleGroupItem>
+                  ))}
                 </ToggleGroup>
               </div>
-            </div>
-            <div className="brand-switch">
-              <Switch
-                id="brand-powered"
-                checked={draft.powered}
-                onCheckedChange={(v) => set("powered", v)}
-              />
-              <Label htmlFor="brand-powered">Show “Powered by Untl”</Label>
-            </div>
-            {plan === "free" ? (
-              <p className="brand-hint">
-                Made with Untl shows on your apps on the free Pilot plan. A
-                paid plan removes it.
-              </p>
-            ) : plan ? (
-              <p className="brand-hint">
-                Your plan removes the Made with Untl footer from your apps.
-              </p>
-            ) : null}
+              <div className="brand-pair">
+                <div className="brand-field">
+                  <Label htmlFor="brand-font">Font</Label>
+                  <Select
+                    id="brand-font"
+                    value={draft.font}
+                    onValueChange={(v) => set("font", v as Font)}
+                  >
+                    {FONTS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="brand-field">
+                  <Label id="brand-mode">Appearance</Label>
+                  <ToggleGroup
+                    type="single"
+                    variant="outline"
+                    aria-labelledby="brand-mode"
+                    value={draft.mode}
+                    onValueChange={(v) => v && set("mode", v as Mode)}
+                  >
+                    <ToggleGroupItem value="light">Light</ToggleGroupItem>
+                    <ToggleGroupItem value="dark">Dark</ToggleGroupItem>
+                    <ToggleGroupItem value="auto">Device</ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Footer</legend>
+              <div className="brand-switch">
+                <Switch
+                  id="brand-powered"
+                  checked={draft.powered}
+                  onCheckedChange={(v) => set("powered", v)}
+                />
+                <Label htmlFor="brand-powered">Show “Powered by Untl”</Label>
+              </div>
+              {plan === "free" ? (
+                <p className="brand-hint">
+                  Made with Untl shows on your apps on the free Pilot plan. A
+                  paid plan removes it.
+                </p>
+              ) : plan ? (
+                <p className="brand-hint">
+                  Your plan removes the Made with Untl footer from your apps.
+                </p>
+              ) : null}
+            </fieldset>
             {error && (
               <p className="brand-hint is-error" role="alert">
                 {error}
@@ -357,48 +430,86 @@ export function BrandSettings() {
               </p>
             )}
             <div className="brand-actions">
-              <Button type="submit" disabled={busy || !changed || !draft.name.trim() || !accentOk}>
+              <Button
+                type="submit"
+                disabled={
+                  busy || !changed || !draft.name.trim() || !accentOk || !logoOk
+                }
+              >
                 {busy ? "Saving…" : "Save brand"}
               </Button>
               {saved && (
-                <Button type="button" variant="ghost" disabled={busy} onClick={() => void remove()}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void remove()}
+                >
                   Remove brand
                 </Button>
               )}
             </div>
           </form>
-          <div
-            className="brand-preview"
-            data-mode={previewMode}
-            style={vars}
-            aria-label="Preview"
-            role="group"
-          >
-            <p className="brand-preview-label">App</p>
-            <div className="brand-preview-card">
-              <div className="brand-preview-head">
-                <BrandMark brand={preview} size={22} />
+          <aside className="brand-sample" aria-label="Live preview">
+            <div className="brand-sample-head">
+              <h3>Live preview</h3>
+              <div
+                role="group"
+                aria-label="Preview page"
+                className="view-switch"
+              >
+                <button
+                  aria-pressed={!signIn}
+                  onClick={() => showSignIn(false)}
+                >
+                  App
+                </button>
+                <button aria-pressed={signIn} onClick={() => showSignIn(true)}>
+                  Sign in
+                </button>
               </div>
-              <h3>Weekly orders</h3>
-              <div className="brand-preview-rows">
-                <span>North store</span>
-                <strong>128</strong>
-                <span>South store</span>
-                <strong>96</strong>
+            </div>
+            <div className="brand-preview" data-mode={previewMode} style={vars}>
+              <div className="brand-preview-card">
+                <div className="brand-preview-head">
+                  <BrandMark brand={preview} size={28} />
+                </div>
+                {signIn ? (
+                  <>
+                    <p className="brand-preview-quiet">Sign in to</p>
+                    <h3>Weekly orders</h3>
+                    <span className="brand-preview-input">you@example.com</span>
+                    <span className="brand-preview-button">
+                      Email me a code
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <h3>Weekly orders</h3>
+                    <p className="brand-preview-quiet">Orders by store</p>
+                    <div className="brand-preview-rows">
+                      {[
+                        ["North", 128],
+                        ["South", 96],
+                        ["West", 64],
+                      ].map(([store, count]) => (
+                        <div key={store}>
+                          <span>{store}</span>
+                          <span
+                            className="brand-bar"
+                            style={{ width: (Number(count) / 128) * 100 + "%" }}
+                          />
+                          <strong>{count}</strong>
+                        </div>
+                      ))}
+                    </div>
+                    <span className="brand-preview-button">View orders</span>
+                  </>
+                )}
+                <PoweredBy brand={preview} />
               </div>
-              <span className="brand-preview-button">Save count</span>
-              <PoweredBy brand={preview} />
             </div>
-            <p className="brand-preview-label">Sign-in page</p>
-            <div className="brand-preview-card">
-              <BrandMark brand={preview} size={26} />
-              <p className="brand-preview-quiet">Sign in to</p>
-              <h3>Weekly orders</h3>
-              <span className="brand-preview-input">you@example.com</span>
-              <span className="brand-preview-button is-wide">Email me a code</span>
-              <PoweredBy brand={preview} />
-            </div>
-          </div>
+          </aside>
         </div>
       )}
     </section>

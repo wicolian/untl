@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import "./evidence.css";
@@ -104,8 +105,8 @@ export default function Evidence({ appId, back }: { appId: string; back?: () => 
             setConsent(false); setObservedAt("");
           });
         }}>
-          <label>Source<select value={source} onChange={(e) => setSource(e.target.value)}>{Object.entries(SOURCES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-          <label>Result<select value={observed} onChange={(e) => setObserved(e.target.value)}>{Object.entries(OUTCOMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label>Source<Select value={source} onValueChange={(nextValue) => setSource(nextValue)}>{Object.entries(SOURCES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></label>
+          <label>Result<Select value={observed} onValueChange={(nextValue) => setObserved(nextValue)}>{Object.entries(OUTCOMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></label>
           <label>Observed time (blank for now)<input type="datetime-local" value={observedAt} onChange={(e) => setObservedAt(e.target.value)} /></label>
           <label>Uncertainty (0 to 100)<input type="number" min="0" max="100" value={uncertainty} onChange={(e) => setUncertainty(e.target.value)} required /></label>
           <label className="evidence-check"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />Consent to use this synthetic evidence</label>
@@ -187,10 +188,10 @@ export default function Evidence({ appId, back }: { appId: string; back?: () => 
                 )}
                 {!settled && c.status === "active" && (
                   <div className="evidence-row">
-                    <select aria-label="Evidence scan for settlement" value={pick[c.id] ?? (verified[0]?.id || "")} onChange={(e) => setPick({ ...pick, [c.id]: e.target.value })}>
+                    <Select aria-label="Evidence scan for settlement" value={pick[c.id] ?? (verified[0]?.id || "")} onValueChange={(nextValue) => setPick({ ...pick, [c.id]: nextValue })}>
                       <option value="">No verified evidence (missed work)</option>
                       {verified.map((s) => <option key={s.id} value={s.id}>{SOURCES[s.source]} · {OUTCOMES[s.observed]} · {when(s.observedAt)}</option>)}
-                    </select>
+                    </Select>
                     <button disabled={busy} onClick={() => void run(() => api(`/api/commitments/${c.id}/settle`, { scanId: (pick[c.id] ?? (verified[0]?.id || "")) || null }))}>Calculate sample charge</button>
                   </div>
                 )}

@@ -12,11 +12,12 @@
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
   gap: 40px;
-  align-items: start;
+  min-height: 0;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
 }
 .set-nav {
-  position: sticky;
-  top: 20px;
+  overflow: auto;
 }
 .set-nav [role="tablist"] {
   display: flex;
@@ -257,13 +258,29 @@
   color: var(--ink);
 }
 
-/* Brand inside the settings panel: a narrower preview so the Corners
-   choice fits next to it; one column when the panel is narrow. */
-.set-panel .brand-settings {
-  grid-template-columns: minmax(300px, 1fr) 260px;
+/* Keep the title and navigation in place, even on the long Data panel. */
+.desk:has(.settings-page) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
 }
-@media (max-width: 1100px) {
-  .set-panel .brand-settings {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.desk:has(.settings-page) > .u-top { flex: none; }
+.stage:has(.settings-page), .set.settings-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  margin-bottom: 0;
+  width: min(1120px, 100% - 64px);
+}
+.set.settings-page { width: 100%; }
+.set-panel {
+  overflow: auto;
+  padding: 4px 12px 64px 4px;
+  margin: -4px 0 0 -4px;
+}
+@media (max-width: 900px) {
+  .stage:has(.settings-page) { width: calc(100% - 36px); }
+  .set-shell { grid-template-rows: auto minmax(0, 1fr); }
+  .set-panel { padding-right: 4px; }
 }

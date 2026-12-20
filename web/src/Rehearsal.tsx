@@ -1,3 +1,4 @@
+import { Select } from "@/ui/Select";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -388,10 +389,10 @@ export default function Rehearsal({
           {people ? (
             <label>
               Preview as
-              <select
+              <Select
                 disabled={!!busy || !!proposal}
                 value={index}
-                onChange={(e) => select(+e.target.value)}
+                onValueChange={(nextValue) => select(+nextValue)}
               >
                 {people.map((p, i) => (
                   <option key={p.member} value={i}>
@@ -399,7 +400,7 @@ export default function Rehearsal({
                     {p.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           ) : (
             <h3>Anyone with the link</h3>
