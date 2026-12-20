@@ -921,6 +921,31 @@ async fn the_visual_review_sends_only_the_owners_preview() {
 }
 
 #[tokio::test]
+async fn the_first_build_gives_vision_the_task_without_forwarding_free_text() {
+    let f = Fixture::new();
+    let cookie = f.signup("ann").await;
+    let prepared = prepared_for(&f, &cookie, "Show the schema").await;
+    let (endpoint, _, looks) = sighted(
+        vec![json!([
+            ["write_project", {
+                "focus": {"show": "Connected nodes from PRIVATE-SCHEMA", "action": "Inspect PRIVATE-ROW"},
+                "settings": "{\"title\":\"Schema\",\"steps\":[]}", "app": CLEAN_APP
+            }],
+            ["finish", {"summary": "Done", "needs": []}]
+        ])],
+        json!([]),
+    ).await;
+    let renderer = sighted_shots(clean_page(), b"SHOT");
+    let ending = work_at_with(
+        prepared, Box::new(|_| {}), Default::default(), &endpoint, "key", &passing(), &renderer,
+    ).await;
+    assert!(ending.ok, "{}", ending.message);
+    let body = looks.lock().unwrap()[0].to_string();
+    assert!(body.contains("nodes with labelled links") && body.contains("inspect"));
+    assert!(!body.to_lowercase().contains("private-"));
+}
+
+#[tokio::test]
 async fn the_visual_review_gives_one_repair_round_and_stops_after_two_looks() {
     let f = Fixture::new();
     let cookie = f.signup("ann").await;

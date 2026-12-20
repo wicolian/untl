@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Measure the project builder (/api/builds) on the connected-map POC prompts.
+// Measure the project builder (/api/builds) on connected-map or standalone prompts.
+// For eval-prompts-fit.json set UNTL_WORKSPACE_SCOPE=demo:local on the server.
+// For eval-prompts-heldout.json the named datasets come from eval-generator.
 // For each prompt: bind the sample SaaS map objects, build with Nexus Auto on a
 // local server, launch the app, and score six checks from the saved source and
 // a real browser at phone width.
@@ -7,7 +9,7 @@
 // Usage:
 //   node scripts/eval-builder.mjs --base http://127.0.0.1:4451 \
 //     --out docs/eval/builder-before [--prompts docs/eval/builder-prompts.json]
-//     [--only b01,b02] [--shots DIR] [--dump DIR] [--session untl-eval-builder] [--force]
+//     [--only b01,b02] [--shots DIR] [--desktop] [--dump DIR] [--session untl-eval-builder] [--force]
 //
 // The server must run with UNTL_FIREWORKS_KEY and UNTL_PLAN_LIMIT=1000. Never
 // pass the key here or write it to a file. Uses agent-browser (named session,
@@ -17,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { api, agent, agentJson, browserErrors, signup } from "./eval-generator.mjs";
+import { api, agent, agentJson, browserErrors, DATASETS, signup } from "./eval-generator.mjs";
 
 const arg = (name, fallback = "") => {
   const at = process.argv.indexOf("--" + name);
@@ -38,7 +40,14 @@ if (shots) mkdirSync(shots, { recursive: true });
 process.env.AGENT_BROWSER_IDLE_TIMEOUT_MS = "0";
 
 const fixture = JSON.parse(readFileSync(promptsFile, "utf8"));
+// Generator held-outs name a single dataset instead of supplying a map.
 const allPrompts = fixture.prompts;
+fixture.map ??= {};
+fixture.links ??= [];
+for (const p of allPrompts) {
+  p.objects ??= p.dataset ? [p.dataset] : [];
+  if (p.dataset) fixture.map[p.dataset] ??= DATASETS[p.dataset];
+}
 const prompts = allPrompts.filter((p) => !only.length || only.includes(p.id));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const nowIso = () => new Date().toISOString();
@@ -162,7 +171,7 @@ const BOUND_FIELDS = (fixture, names) => {
   return [...set];
 };
 
-export function checkMapBound(files, prompt) {
+export function checkMapBound(files, prompt, map = fixture.map) {
   const code = Object.entries(files)
     .filter(([p]) => /\.(ts|tsx)$/.test(p))
     .map(([, t]) => t)
@@ -171,7 +180,7 @@ export function checkMapBound(files, prompt) {
   for (const name of prompt.objects) {
     const re = new RegExp(`dataset(?:\\s*<[^>]*>)?\\(\\s*["']${name}["']\\s*\\)`);
     if (!re.test(code)) problems.push(`dataset("${name}") is not called`);
-    const fields = fixture.map[name].fields;
+    const fields = map[name].fields;
     if (!fields.some((f) => new RegExp(`\\b${f}\\b`).test(code))) {
       problems.push(`no field of ${name} is used`);
     }
@@ -180,7 +189,7 @@ export function checkMapBound(files, prompt) {
   const asked = prompt.prompt.toLowerCase();
   const invented = [];
   for (const name of prompt.objects) {
-    for (const row of fixture.map[name].rows) {
+    for (const row of map[name].rows) {
       for (const v of Object.values(row)) {
         if (typeof v !== "string" || v.length < 10) continue;
         // Status codes and dates (lowercase, no space) are fine as UI constants.
@@ -321,12 +330,17 @@ async function checkPhone(appToken, url, id) {
     return { ok: false, detail: e.message.slice(0, 160) };
   } finally {
     cdp?.close();
+    if (shots && flag("desktop")) {
+      agent(session, ["set", "viewport", "1440", "900"]);
+      await sleep(800);
+      agent(session, ["screenshot", join(shots, `${id}-desktop.png`)]);
+    }
   }
 }
 
 // ---------- build one prompt
-async function buildPrompt(cookie, prompt, ids) {
-  const selection = prompt.objects.map((name) => ({ id: ids[name], fields: fixture.map[name].fields }));
+async function buildPrompt(cookie, prompt, ids, map) {
+  const selection = prompt.objects.map((name) => ({ id: ids[name], fields: map[name].fields }));
   const started = Date.now();
   // --intent runs the intent step the way Studio does before a new app (the
   // person skips any question), so its time counts in the wall time.
@@ -410,7 +424,7 @@ function renderMarkdown(doc) {
   const lines = [];
   lines.push(`# Builder evaluation: ${doc.name}`, "");
   lines.push(
-    `Method: ${doc.prompts.length} connected-map prompts through a local Untl server with Nexus Auto, project builder (/api/builds), a fresh workspace account per prompt, sample SaaS map (Accounts, Deals, Tickets, Usage) bound per prompt. Each app was launched and opened at 390x844 with agent-browser.`,
+    `Method: ${doc.prompts.length} prompts through a local Untl server with Nexus Auto, project builder (/api/builds), a fresh workspace account per prompt, bindings as listed in the fixture. Each app was launched and opened at 390x844 with agent-browser.`,
     "",
   );
   lines.push("Checks (fixed before the first run):", "");
@@ -444,8 +458,18 @@ function renderMarkdown(doc) {
 
 // A fresh workspace per prompt: the map datasets and links are created again
 // under a new account so projects never share the 3 MB workspace file limit.
-async function setupWorkspace() {
-  const cookie = await signup(base);
+async function setupWorkspace(prompt) {
+  const cookie = await signup(base, prompt.demoStory);
+  if (prompt.demoStory) {
+    await api(base, "/api/demo/story", { method: "POST", cookie, body: {} });
+    const { data } = await api(base, "/api/context", { cookie });
+    const linked = new Set(data.edges.flatMap((edge) => [edge.fromId, edge.toId]));
+    const sets = data.datasets.filter((set) => linked.has(set.id));
+    if (!sets.length) throw Error("No linked demo datasets");
+    prompt.objects = sets.map((set) => set.name);
+    const map = Object.fromEntries(sets.map((set) => [set.name, set]));
+    return { cookie, map, ids: Object.fromEntries(sets.map((set) => [set.name, set.id])) };
+  }
   const ids = {};
   for (const [name, ds] of Object.entries(fixture.map)) {
     const { data } = await api(base, "/api/datasets", {
@@ -468,7 +492,7 @@ async function setupWorkspace() {
       },
     });
   }
-  return { cookie, ids };
+  return { cookie, ids, map: fixture.map };
 }
 
 async function main() {
@@ -521,11 +545,15 @@ async function main() {
       source: null,
     };
     try {
-      const { cookie, ids } = await setupWorkspace();
-      const made = await buildPrompt(cookie, prompt, ids);
+      const { cookie, ids, map } = await setupWorkspace(prompt);
+      row.objects = prompt.objects;
+      const made = await buildPrompt(cookie, prompt, ids, map);
       const r = made.result;
       row.template =
         made.steps.find((s) => s.kind === "starter")?.text || "";
+      row.models = [...new Set((r.calls || []).map((c) => c.model))];
+      row.focus = made.steps.find((s) => s.kind === "intent")?.text || "";
+      row.vision = made.steps.filter((s) => s.kind === "vision").map((s) => s.text);
       row.title = r.title || "";
       row.wallMs = made.wallMs;
       row.onePage = !!r.onePage;
@@ -561,7 +589,7 @@ async function main() {
         row.checks.phoneRenders = { ok: false, detail: "not launched" };
         row.note = `one-page fallback: ${(r.summary || "").slice(0, 120)}`;
       } else {
-        row.checks.mapBound = checkMapBound(files, prompt);
+        row.checks.mapBound = checkMapBound(files, prompt, map);
         row.checks.noDeadButtons = checkDeadButtons(files);
         row.checks.actionsAndTables = checkActionsAndTables(files);
         row.checks.emptyAndError = checkEmptyAndError(files);
@@ -578,7 +606,7 @@ async function main() {
               title: row.title || "Untl app",
               html: "",
               file: made.file,
-              selection: prompt.objects.map((name) => ({ id: ids[name], fields: fixture.map[name].fields })),
+              selection: prompt.objects.map((name) => ({ id: ids[name], fields: map[name].fields })),
               deadline: Date.now() + 86400e3,
             },
           });

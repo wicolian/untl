@@ -18,7 +18,7 @@ const DESIGN: Skill = Skill {
     id: "design",
     title: "Visual craft for business apps",
     body: include_str!("design.md"),
-    digest: "Pick the density register from the brief: ops console, admin, CRM, queue or tracker gets className=\"kit-ops\" on the root div (13-14px text, 18-20px title, compact rows, 1px borders); landing, game, portfolio and portal keep the showcase register. Sizes the brief names always win. Open the first relevant row in master-detail. Use theme tokens, stack on phones and cover loading, empty and error states.",
+    digest: "One focal view and one main action. Data maps show linked nodes (a list of connections on phones), pipelines show stages, queues show actionable rows. Only repeated queue or admin work needs dense kit-ops or master-detail. Give maps, portals and showcases room. At most four actionable stats. No filler. Use theme tokens and cover loading, empty and error states.",
 };
 const UX: Skill = Skill {
     id: "ux",

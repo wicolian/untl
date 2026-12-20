@@ -1,4 +1,21 @@
 {
+  "RelationshipGraph": {
+    "file": "src/kit/relationship-graph.tsx",
+    "exports": [
+      "RelationshipGraph"
+    ],
+    "use": "Interactive data map, graph, relationships, lineage, org chart or network. Pan, zoom, inspect fields and neighbours, phone list built in. For a schema map use one node per dataset and one edge per real link.",
+    "props": "nodes: {id:string,label:string,type:string,count?:number,fields?:string[] | Record<string,unknown>}[], edges: {from:string,to:string,label:string}[] (node IDs)",
+    "example": [
+      "<RelationshipGraph nodes={[{id:\"sales\",label:\"Sales\",type:\"Transactions\",fields:[\"customer_id\"],count:sales.length},{id:\"people\",label:\"Customers\",type:\"People\",fields:[\"id\"],count:customers.length}]} edges={[{from:\"sales\",to:\"people\",label:\"sold to\"}]} />"
+    ],
+    "tags": [
+      "data",
+      "chart",
+      "layout"
+    ],
+    "source": "untl"
+  },
   "HeroBand": {
     "file": "src/kit/showcase.tsx",
     "exports": [
