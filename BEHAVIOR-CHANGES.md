@@ -2,6 +2,16 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: brand import from a website, PDF or pasted guidelines (branch feat/brand-import)
+
+**Before:** the workspace brand in Settings > Brand was typed in by hand (name, logo, accent, corners, font, appearance). The builder ignored the workspace brand: it chose its own theme and copy, and an imported brand could not reach generated apps.
+
+**After:** Settings > Brand and the builder chat can import a brand in one step from a public website (`POST /api/brand/import`, HTTPS only, private, loopback, link-local and metadata addresses refused on every redirect, 2 MB and 8 second caps), a brand guidelines PDF (under 2.5 MB) or pasted text. Deterministic extraction reads colours, fonts, logo, name, hero copy, logo rules and voice; Nexus, when available, cleans them into tokens and maps a paid or unknown font to a bundled one with a note. The review step shows the Brand page live preview with swatches, fonts, logo and voice, each editable; nothing is saved until Apply, which calls the existing `POST /api/brand`. The brand schema gains optional secondary, ink and surface colours, a font note and voice notes; old stored brands and old clients keep working with defaults. The builder now writes the workspace brand's colours, radius and font into src/untl.json theme, puts the logo in the app header and uses the voice for copy; the brand CSS variables also set the app theme tokens so existing apps pick up the new brand when served. On hosted, the operator passes Nexus to `/api/brand/import` and the runtime accepts the extended brand fields. No new required environment variable.
+
+**Who sees it:** workspace owners importing a brand; apps generated or re-built after a brand is set; end-user pages served with the workspace brand.
+
+**Why:** brief "Untl is the map of a business, so its apps should look like that business". Tests: `src/brand_import.rs` (public HTTPS and redirect safety, HTML fixture extraction, guidelines text extraction), existing brand, site and runtime brand tests unchanged.
+
 ## 2026-12-20: hosted three.js vendor, Nexus 403 retry, demo refund, pointer lock (branch fix/hosted-3d-harness)
 
 **Before:** on the hosted service a three.js app was built with three.js inlined into the page (about 290 to 325 KB), over or at the 300 KB page cap before any real UI, so the builder spent its calls trimming and dropped styles and providers. A Nexus Auto 403 was retried once, then failed with "The provider denied access. Check the key and model permissions." even though a hosted user has no provider key, and a failed build still used one of a demo workspace's five generations. The preview iframe was sandboxed without `allow-pointer-lock`, so first-person apps were stuck on their start screen or could not turn the mouse.

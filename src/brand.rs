@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 
 const NAME_MAX: usize = 60;
 const URL_MAX: usize = 500;
+const FONT_NOTE_MAX: usize = 240;
+const VOICE_MAX: usize = 400;
 // An uploaded logo is kept as a data URL. 48 KB of image is plenty for a
 // header mark and keeps every branded page small.
 const LOGO_BYTES: usize = 48 * 1024;
@@ -44,7 +46,7 @@ pub fn init(conn: &Connection) -> Outcome<()> {
     Ok(())
 }
 
-fn hex6(raw: &str) -> Option<String> {
+pub(crate) fn hex6(raw: &str) -> Option<String> {
     let value = raw.trim();
     (value.len() == 7
         && value.starts_with('#')
@@ -155,7 +157,8 @@ pub fn parse(input: &Value) -> Outcome<Value> {
         .as_object()
         .ok_or_else(|| Error::bad("Send the brand as an object."))?;
     let known = [
-        "name", "logo", "accent", "radius", "font", "mode", "powered",
+        "name", "logo", "accent", "secondary", "ink", "surface", "radius", "font",
+        "fontNote", "voice", "mode", "powered",
     ];
     if map.keys().any(|k| !known.contains(&k.as_str())) {
         return Err(Error::bad("Unknown brand setting."));
@@ -176,6 +179,40 @@ pub fn parse(input: &Value) -> Outcome<Value> {
         .and_then(Value::as_str)
         .and_then(hex6)
         .ok_or_else(|| Error::bad("Use an accent colour like #2457ff."))?;
+    let optional_hex = |key: &str| -> Outcome<Value> {
+        match map.get(key) {
+            None | Some(Value::Null) => Ok(Value::Null),
+            Some(Value::String(s)) if s.trim().is_empty() => Ok(Value::Null),
+            Some(Value::String(s)) => hex6(s)
+                .map(Value::String)
+                .ok_or_else(|| Error::bad("Use a six digit hex colour like #2457ff.")),
+            Some(_) => Err(Error::bad("Use a six digit hex colour like #2457ff.")),
+        }
+    };
+    let secondary = optional_hex("secondary")?;
+    let ink = optional_hex("ink")?;
+    let surface = optional_hex("surface")?;
+    let text_field = |key: &str, max: usize, message: &'static str| -> Outcome<String> {
+        let value = match map.get(key) {
+            None | Some(Value::Null) => "",
+            Some(Value::String(s)) => s.trim(),
+            Some(_) => return Err(Error::bad(message)),
+        };
+        if value.chars().count() > max || value.chars().any(char::is_control) {
+            return Err(Error::bad(message));
+        }
+        Ok(value.to_owned())
+    };
+    let font_note = text_field(
+        "fontNote",
+        FONT_NOTE_MAX,
+        "Keep the font note under 240 characters on one line.",
+    )?;
+    let voice = text_field(
+        "voice",
+        VOICE_MAX,
+        "Keep the voice notes under 400 characters on one line.",
+    )?;
     let radius = match map.get("radius") {
         None => 12,
         Some(v) => v
@@ -211,9 +248,11 @@ pub fn parse(input: &Value) -> Outcome<Value> {
         Some(Value::String(s)) => json!(logo(s)?),
         Some(_) => return Err(Error::bad("Use an https:// logo address.")),
     };
-    Ok(
-        json!({"name":name,"logo":logo,"accent":accent,"radius":radius,"font":font,"mode":mode,"powered":powered}),
-    )
+    Ok(json!({
+        "name": name, "logo": logo, "accent": accent, "secondary": secondary,
+        "ink": ink, "surface": surface, "radius": radius, "font": font,
+        "fontNote": font_note, "voice": voice, "mode": mode, "powered": powered
+    }))
 }
 
 pub fn load(conn: &Connection, owner: i64) -> Outcome<Option<Value>> {
@@ -293,10 +332,23 @@ pub fn tags(brand: &Value) -> Option<String> {
         .find(|(k, _)| Some(*k) == brand["font"].as_str())?
         .1;
     let on = on_accent(accent);
+    let mut extra = String::new();
+    if let Some(v) = brand["secondary"].as_str() {
+        extra.push_str(&format!("--brand-secondary:{v};"));
+    }
+    if let Some(v) = brand["ink"].as_str() {
+        extra.push_str(&format!("--brand-ink:{v};--untl-text:{v};"));
+    }
+    if let Some(v) = brand["surface"].as_str() {
+        extra.push_str(&format!(
+            "--brand-surface:{v};--untl-background:{v};--untl-surface:{v};"
+        ));
+    }
     let style = format!(
         ":root:root:root{{--accent:{accent};--btn:{accent};--on:{on};--focus:{accent};\
          --radius:{radius}px;--radius-md:{radius}px;--font-sans:{font};\
-         --brand-accent:{accent};--brand-on-accent:{on};--brand-radius:{radius}px}}\
+         --brand-accent:{accent};--brand-on-accent:{on};--brand-radius:{radius}px;\
+         --untl-accent:{accent};--untl-radius:{radius}px;--untl-font:{font};{extra}}}\
          body{{font-family:var(--font-sans)}}"
     );
     let meta = json!({"name":brand["name"],"logo":brand["logo"],"mode":brand["mode"],"powered":brand["powered"]});
@@ -414,6 +466,87 @@ pub fn inject_made_with(html: &[u8], show: bool) -> Vec<u8> {
     } else {
         html.to_vec()
     }
+}
+
+/// The app theme (src/untl.json "theme") for a workspace brand.
+pub fn theme_for_app(brand: &Value) -> Option<Value> {
+    let brand = parse(brand).ok()?;
+    let accent = brand["accent"].as_str()?;
+    let surface = brand["surface"].as_str().unwrap_or("#ffffff");
+    let ink = brand["ink"].as_str().unwrap_or("#1b1a17");
+    let radius = brand["radius"].as_i64().unwrap_or(12);
+    let font = match brand["font"].as_str().unwrap_or("geist") {
+        "serif" => "serif",
+        "mono" => "mono",
+        "rounded" => "rounded",
+        _ => "system",
+    };
+    Some(json!({
+        "accent": accent, "background": surface, "surface": surface,
+        "text": ink, "radius": radius, "font": font
+    }))
+}
+
+/// Write the workspace brand theme into a starter template's src/untl.json,
+/// so a fresh build starts themed even before the agent edits it.
+pub fn seed_starter_theme(files: &mut std::collections::BTreeMap<String, String>, brand: &Value) {
+    let Some(theme) = theme_for_app(brand) else {
+        return;
+    };
+    let Some(text) = files.get("src/untl.json") else {
+        return;
+    };
+    let Ok(mut settings) = serde_json::from_str::<Value>(text) else {
+        return;
+    };
+    if settings.get("theme").is_some() {
+        settings["theme"] = theme;
+        if let Ok(pretty) = serde_json::to_string_pretty(&settings) {
+            files.insert("src/untl.json".into(), pretty);
+        }
+    }
+}
+
+/// The workspace brand as the builder reads it: the theme to write into
+/// src/untl.json, the logo for the app header and the voice for copy.
+pub fn builder_note(brand: &Value) -> String {
+    let Ok(brand) = parse(brand) else {
+        return String::new();
+    };
+    let accent = brand["accent"].as_str().unwrap_or("#254fff");
+    let surface = brand["surface"].as_str().unwrap_or("#ffffff");
+    let ink = brand["ink"].as_str().unwrap_or("#1b1a17");
+    let radius = brand["radius"].as_i64().unwrap_or(12);
+    let font = match brand["font"].as_str().unwrap_or("geist") {
+        "serif" => "serif",
+        "mono" => "mono",
+        "rounded" => "rounded",
+        _ => "system",
+    };
+    let mut out = String::from(
+        "WORKSPACE BRAND (the owner's own brand from Settings > Brand; it is their product, so use it in this app. Never claim affiliation with any other company.)\n",
+    );
+    out.push_str(&format!(
+        "- Name: {}\n- src/untl.json theme: set \"theme\" to {{\"accent\":\"{accent}\",\"background\":\"{surface}\",\"surface\":\"{surface}\",\"text\":\"{ink}\",\"radius\":{radius},\"font\":\"{font}\"}} (keep any other settings; if the project already has a theme, update it to these values on this build so the app is re-themed).\n",
+        brand["name"].as_str().unwrap_or("")
+    ));
+    match brand["logo"].as_str() {
+        Some(logo) => out.push_str(&format!(
+            "- Logo: {logo}\n  Put the logo in AppHeader as its icon: icon={{<img src=\"{logo}\" alt=\"\" className=\"size-6 object-contain\" />}} and use the brand name as the header title when no app name is clearer.\n"
+        )),
+        None => out.push_str(
+            "- Logo: none. Use the brand name as the AppHeader title when no app name is clearer.\n",
+        ),
+    }
+    if let Some(note) = brand["fontNote"].as_str().filter(|s| !s.is_empty()) {
+        out.push_str(&format!("- Font note: {note}\n"));
+    }
+    if let Some(voice) = brand["voice"].as_str().filter(|s| !s.is_empty()) {
+        out.push_str(&format!(
+            "- Voice for copy: {voice} Write labels, empty states and messages in this voice.\n"
+        ));
+    }
+    out
 }
 
 fn view(brand: Option<Value>) -> Value {

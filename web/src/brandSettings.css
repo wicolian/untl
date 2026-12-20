@@ -249,3 +249,151 @@
     }
   }
 }
+
+@layer legacy {
+  /* Brand import card, review step and palette chips. */
+  .brand-import {
+    margin-bottom: 24px;
+    padding: 20px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+  }
+  .brand-import-main {
+    display: grid;
+    gap: 12px;
+  }
+  .brand-import h3,
+  .brand-review-head h3 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 560;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .brand-import-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .brand-import-row input {
+    flex: 1;
+    min-width: 0;
+  }
+  .brand-import-more {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+  }
+  .brand-import-more > .u-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .brand-import-panel {
+    display: grid;
+    gap: 12px;
+    width: 100%;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--well);
+  }
+  .brand-review {
+    display: grid;
+    gap: 16px;
+  }
+  .brand-review-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .brand-review-head .settings-note {
+    margin: 0;
+  }
+  .brand-review-tag {
+    flex: none;
+    padding: 3px 9px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-size: 11px;
+    color: var(--quiet);
+    white-space: nowrap;
+  }
+  .brand-notes {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 10px 14px 10px 30px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--well);
+    font-size: 13px;
+    color: var(--body);
+  }
+  .brand-palette,
+  .brand-candidates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .brand-palette-chip,
+  .brand-candidate {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px 4px 4px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--body);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .brand-palette-chip[aria-pressed="true"],
+  .brand-candidate[aria-pressed="true"] {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+  .brand-palette-dot {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  }
+  .brand-palette-hex {
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .brand-candidate {
+    border-radius: 8px;
+    padding: 4px 8px;
+  }
+  .brand-candidate img {
+    height: 20px;
+    max-width: 64px;
+    object-fit: contain;
+  }
+  .brand-form textarea {
+    resize: vertical;
+  }
+  @media (max-width: 520px) {
+    .brand-import-row {
+      flex-wrap: wrap;
+    }
+    .brand-import-row button {
+      width: 100%;
+    }
+    .brand-review-head {
+      flex-wrap: wrap;
+    }
+  }
+}
+
+.u-dialog:has(.brand-review) {
+  width: min(960px, 100% - 28px);
+}

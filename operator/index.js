@@ -169,6 +169,8 @@ function usesHostNexus(method, route, body) {
   if (route === "/api/plan" || route === "/api/guide") return true;
   // Plan mode and the intent step call Nexus before a build.
   if (route === "/api/builder/plan" || route === "/api/builder/intent") return true;
+  // Brand import cleans the extraction with Nexus before the review step.
+  if (route === "/api/brand/import") return true;
   if (/^\/api\/apps\/[0-9a-f]{64}\/(summary|question)$/.test(route)) return true;
   if (route === "/api/steps/preview") return true;
   if (route === "/api/assist/preview") return true;

@@ -15,7 +15,7 @@ const FONTS = {
   mono: 'Mono, ui-monospace, "SFMono-Regular", monospace',
 };
 const MODES = ['light', 'dark', 'auto'];
-const KNOWN = ['name', 'logo', 'accent', 'radius', 'font', 'mode', 'powered'];
+const KNOWN = ['name', 'logo', 'accent', 'secondary', 'ink', 'surface', 'radius', 'font', 'fontNote', 'voice', 'mode', 'powered'];
 const LOGO_BYTES = 48 * 1024;
 const INK = '#12151b';
 
@@ -83,7 +83,29 @@ function parse(raw) {
   } else if (raw.logo !== undefined && raw.logo !== null && raw.logo !== '') {
     return null;
   }
-  return { name, logo, accent, radius, font, mode, powered };
+  const hex = (key, optional) => {
+    const value = raw[key];
+    if (value === undefined || value === null || value === '') return optional ? null : undefined;
+    if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value.trim())) return undefined;
+    return value.trim().toLowerCase();
+  };
+  const secondary = hex('secondary', true);
+  const ink = hex('ink', true);
+  const surface = hex('surface', true);
+  if (secondary === undefined || ink === undefined || surface === undefined) return null;
+  const text = (key, max) => {
+    const value = raw[key];
+    if (value === undefined || value === null) return '';
+    if (typeof value !== 'string') return undefined;
+    const clean = value.trim();
+    // eslint-disable-next-line no-control-regex
+    if ([...clean].length > max || /[\u0000-\u001f\u007f-\u009f]/.test(clean)) return undefined;
+    return clean;
+  };
+  const fontNote = text('fontNote', 240);
+  const voice = text('voice', 400);
+  if (fontNote === undefined || voice === undefined) return null;
+  return { name, logo, accent, secondary, ink, surface, radius, font, fontNote, voice, mode, powered };
 }
 
 const attr = text => String(text).replace(/[&<>"']/g, c =>
@@ -93,10 +115,16 @@ function tags(raw) {
   const brand = parse(raw);
   if (!brand) return '';
   const on = onAccent(brand.accent);
+  let extra = '';
+  if (brand.secondary) extra += `--brand-secondary:${brand.secondary};`;
+  if (brand.ink) extra += `--brand-ink:${brand.ink};--untl-text:${brand.ink};`;
+  if (brand.surface) extra += `--brand-surface:${brand.surface};--untl-background:${brand.surface};--untl-surface:${brand.surface};`;
   const style = `:root:root:root{--accent:${brand.accent};--btn:${brand.accent};--on:${on};` +
     `--focus:${brand.accent};--radius:${brand.radius}px;--radius-md:${brand.radius}px;` +
     `--font-sans:${FONTS[brand.font]};--brand-accent:${brand.accent};--brand-on-accent:${on};` +
-    `--brand-radius:${brand.radius}px}body{font-family:var(--font-sans)}`;
+    `--brand-radius:${brand.radius}px;--untl-accent:${brand.accent};` +
+    `--untl-radius:${brand.radius}px;--untl-font:${FONTS[brand.font]};${extra}}` +
+    `body{font-family:var(--font-sans)}`;
   const meta = JSON.stringify({ name: brand.name, logo: brand.logo, mode: brand.mode, powered: brand.powered });
   return `<style id="untl-brand">${style}</style><meta name="untl-brand" content="${attr(meta)}">`;
 }

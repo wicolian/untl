@@ -7,6 +7,7 @@ mod appfile;
 mod apps;
 mod assist;
 mod brand;
+mod brand_import;
 mod autofix;
 mod builder;
 mod chain;
