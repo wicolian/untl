@@ -1038,7 +1038,7 @@ export function Studio({
       return;
     }
     const returning = draftReturn.current;
-    if (reuse || seed || followUp || again) return;
+    if (reuse || seed || followUp || again || (initialProject && !returning) || autoBuild || startTemplate) return;
     const saved = returning
       ? returning.saved
       : restoreStored ? claimStoredDraft(ownerKey) : null;
@@ -2024,7 +2024,10 @@ export function Studio({
           () => {},
         );
         if (autoSeq.current !== a.seq) return;
-        if (!fixed.sketch) return;
+        if (!fixed.sketch) {
+          finalFailure(a.versionId, failure, a.seq);
+          return;
+        }
         const sketch = fixed.sketch;
         const repairedId = start(sketch, "Fixed");
         applyAuto({
@@ -3372,7 +3375,7 @@ export function Studio({
           }
           suggestions={
             draft && !stock && !viewingOlder && !revision.trim()
-              ? suggestFor(shown.html).filter(
+              ? suggestFor(shown.html, undefined, draftVersions[0]?.request).filter(
                   (text) => !draftVersions.some((v) => v.request === text),
                 )
               : []

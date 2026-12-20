@@ -183,7 +183,7 @@ function usesHostNexus(method, route, body) {
 // Reserve one Nexus call atomically: the per-workspace (demo only) or
 // per-account (signed-up only) allowance and the shared UTC daily ceiling are
 // counted in DynamoDB, never in memory.
-async function reserveNexus(scope, demo, expires) {
+async function reserveNexus(scope, demo, expires, reservation) {
   const day = new Date().toISOString().slice(0, 10);
   const midnight = Date.UTC(
     Number(day.slice(0, 4)),
@@ -198,7 +198,8 @@ async function reserveNexus(scope, demo, expires) {
       Update: {
         TableName,
         Key: key("nexus:workspace:" + scope),
-        UpdateExpression: "SET purgeAt = :ttl ADD attempts :one",
+        UpdateExpression: "SET purgeAt = :ttl, #reservation = :one ADD attempts :one",
+        ExpressionAttributeNames: { "#reservation": "run_" + reservation },
         ConditionExpression:
           "attribute_not_exists(attempts) OR attempts < :limit",
         ExpressionAttributeValues: {
@@ -736,7 +737,9 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
         maxBuffer: 5 * 1024 * 1024,
         timeout: 119000,
       },
-      (e, out) => {
+      (e, out, stderr) => {
+        for (const line of (stderr || "").split("\n"))
+          if (/^Nexus HTTP [0-9]{3} (context|quota|access|policy|other)$/.test(line)) console.warn(line);
         if (e) return reject(Error("Operator invocation failed"));
         try {
           resolve(JSON.parse(out));
@@ -881,7 +884,7 @@ const builds = require("./builds.js")({
     invokeRuntime(payload, process.env.AWS_LAMBDA_FUNCTION_NAME, true),
 });
 const aguiRuns = require("./agui.js")({
-  db, TableName, key, get, builds, nonce, hash, releaseBuildSlot,
+  db, TableName, key, get, builds, nonce, hash,
 });
 // Steps share this function with the studio. Keep most of it free. This runs
 // before a step starts, so a busy moment never marks a record as failed.
@@ -1747,7 +1750,7 @@ async function route(event) {
           build: route === "/api/builds" || aguiRun,
         });
       }
-      if (!blocked) blocked = await reserveNexus(scope, demo || sandboxScope, expires);
+      if (!blocked) blocked = await reserveNexus(scope, demo || sandboxScope, expires, buildSlot.owner);
     } catch (e) {
       await releaseBuildSlot(buildSlot);
       await releaseDraftClaim();
@@ -1837,6 +1840,10 @@ async function route(event) {
   };
   let dir = null;
   let claimSettled = !draftClaim?.owned;
+  // The request owns this reservation until a successful save or handoff.
+  // Empty generation prompts are validation attempts, not started runs.
+  let refund = nexusAllowed && (demo || sandboxScope) &&
+    !(route === "/api/generate" && !String(body.prompt || "").trim());
   try {
     dir = await mkdtemp("/tmp/untl-request-");
     await writeFile(path.join(dir, "operator.license"), license.value.S, {
@@ -1950,8 +1957,6 @@ async function route(event) {
         checked = null;
       }
       if (!checked || checked.agui !== true) {
-        await releaseBuildSlot(buildSlot);
-        buildSlot = null;
         return error(500, "Could not start this run. Please try again.");
       }
       const started = await aguiRuns.start({
@@ -1965,7 +1970,10 @@ async function route(event) {
         slot: buildSlot,
         expires,
       });
-      buildSlot = null;
+      if (started.state === "running") {
+        refund = false;
+        buildSlot = null;
+      }
       return { ...out, body: JSON.stringify(started) };
     }
     if (building) {
@@ -1976,7 +1984,10 @@ async function route(event) {
         slot: buildSlot,
         expires,
       });
-      buildSlot = null;
+      if (started.state === "running") {
+        refund = false;
+        buildSlot = null;
+      }
       return { ...out, body: JSON.stringify(started) };
     }
     const lookups = response.grants.map((token) => "link:" + hash(token));
@@ -2036,10 +2047,14 @@ async function route(event) {
           },
         }),
       );
+    // Intent is an internal step of a generation. The daily call cap still
+    // counts it, but the demo pays only once for the resulting build.
+    if (route !== "/api/builder/intent") refund = false;
     claimSettled = true;
     if (!demo && !sandboxScope) await afterMembers(out);
     return out;
   } finally {
+    if (refund) await builds.refundDemo(scope, buildSlot.owner);
     if (!claimSettled) await releaseDraftClaim();
     await releaseBuildSlot(buildSlot);
     if (dir) await rm(dir, { recursive: true, force: true });

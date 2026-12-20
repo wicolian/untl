@@ -248,8 +248,8 @@
   background: var(--hover);
   color: var(--danger);
 }
-.plan-add-select {
-  height: 24px;
+button.u-select.plan-add-select {
+  min-height: 28px;
   padding: 0 6px;
   border: 1px dashed var(--line-strong);
   border-radius: 999px;

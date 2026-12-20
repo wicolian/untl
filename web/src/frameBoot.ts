@@ -1,3 +1,4 @@
+import { threePage } from "./threePage";
 import {
   CHECK_EMPTY_WAIT_MS,
   CHECK_MAX_MS,
@@ -169,6 +170,12 @@ export function documentFor(
  note('rejection',message,{});
  });
  if(check){
+ // Catch renderer errors that libraries report without throwing.
+ const logError=console.error.bind(console);
+ console.error=(...args)=>{logError(...args);if(!sent)note('error','The app logged an error while starting.')};
+ window.addEventListener('error',e=>{
+ if(e.target&&e.target.tagName==='SCRIPT')note('error','A required script did not load. Use the built-in three.js engine for 3D.');
+ },true);
  // A keyboard user can reach a preview before the first paint check finishes.
  const mark=e=>{if(e.isTrusted)interacted=true};
  for(const event of ['keydown','pointerdown','click','input'])window.addEventListener(event,mark,true);
@@ -202,5 +209,5 @@ export function documentFor(
  }
  })();
  </script>`;
-  return boot + html.replace(/^\s*<!doctype html>/i, "");
+  return boot + threePage(html.replace(/^\s*<!doctype html>/i, ""));
 }

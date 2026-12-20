@@ -1,5 +1,6 @@
 import { Reference, type Inspiration } from "../Mobbin";
 import { useMemo, useState } from "react";
+import { Select as FieldSelect } from "@/ui/Select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -15,6 +16,7 @@ import {
 import {
   WHO_LABELS,
   endLine,
+  earliestEnd,
   freeName,
   planProblems,
   removeTable,
@@ -356,13 +358,13 @@ export function PlanPanel({
                     )),
                   )}
                   {objects.length > 0 && (
-                    <select
+                    <FieldSelect
                       className="plan-add-select"
                       aria-label={`Add a field to ${screen.name}`}
                       value=""
-                      onChange={(e) => addField(i, e.target.value)}
+                      onValueChange={(value) => addField(i, value)}
                     >
-                      <option value="">Add a field…</option>
+                      <option value="" disabled>Add a field…</option>
                       {taken
                         .filter(
                           (t) =>
@@ -374,10 +376,10 @@ export function PlanPanel({
                         )
                         .map((t) => (
                           <option key={t.key} value={t.key}>
-                            {t.object}.{t.field}
+                            {`${t.object}.${t.field}`}
                           </option>
                         ))}
-                    </select>
+                    </FieldSelect>
                   )}
                 </div>
                 {plan.screens.length > 1 && (
@@ -678,6 +680,7 @@ export function PlanPanel({
                 <input
                   type="date"
                   aria-label="End date"
+                  min={earliestEnd()}
                   value={plan.end.value}
                   onChange={(e) =>
                     onChange({ ...plan, end: { kind: "date", value: e.target.value } })

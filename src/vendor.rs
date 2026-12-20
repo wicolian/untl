@@ -141,8 +141,13 @@ pub async fn serve(Path(file): Path<String>) -> Response {
         return StatusCode::NOT_FOUND.into_response();
     }
     let path = dir().join(&file);
-    let Ok(bytes) = tokio::fs::read(path).await else {
-        return StatusCode::NOT_FOUND.into_response();
+    let bytes = match tokio::fs::read(path).await {
+        Ok(bytes) => bytes,
+        Err(_) if file.starts_with("three@") => match tokio::fs::read(FsPath::new("runtime/vendor").join(file)).await {
+            Ok(bytes) => bytes,
+            Err(_) => return StatusCode::NOT_FOUND.into_response(),
+        },
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
     };
     (
         [

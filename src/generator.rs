@@ -8,6 +8,7 @@ SANDBOX CONTRACT (the page runs in a sandboxed iframe with a provided bridge). D
 - `untl.data` — frozen object keyed by dataset NAME. Each value is an array of plain record objects containing only selected columns. Rows are read-only. The metadata below has dataset names, fields, descriptions, link structure and up to 3 sample rows that show the shape of values. Read real rows at runtime from `untl.data` and never hard-code or copy the sample rows. Never fabricate rows. Use every attached dataset and its listed fields. Datasets may be missing or empty — handle zero rows gracefully with an empty state, and show an error state when a save fails.
 - `untl.links` — array of `{from, fromField, to, toField, label}` where `from` and `to` are dataset names. Use them for relationships.
 - `untl.state` — a JSON object shared across all viewers of this app, initially `{}`. Read it synchronously at load. It is read-only: never assign to `untl.state`, `window.untl.state`, `window.untl` or `untl.data`. An app WITHOUT a server action saves with `await untl.save(next)` where `next` is the whole next state object (it resolves with the saved object or rejects on failure; catch errors and surface a small non-blocking notice). An app WITH a server action changes state only through `await window.untl.run(input)`, which updates `untl.state` from the action result, and never calls `untl.save`.
+- For 3D scenes and games, the frame provides window.THREE from the pinned local /vendor/three build before inline scripts. Use THREE directly, with no script src, remote imports or CDN. Render the first frame immediately, before any click. Make a small playable scene first.
 - Nothing else exists: no fetch, no network, no storage APIs you can rely on, no files, no permissions, no sign-in, no clipboard guarantee, no external navigation. Explicitly forbid external calls, remote scripts/fonts/images, `<iframe>`, navigation/`location` changes, and app-level authentication. Everything must work offline from the single file.
 - Do not use browser storage.  `untl.state` is the source of truth. Preserve unrelated keys when updating state; keep your own keys namespaced.
 
@@ -712,6 +713,7 @@ fn chat_body(
 pub(crate) fn status_message(status: u16) -> &'static str {
     match status {
         401 | 403 => "The provider denied access. Check the key and model permissions.",
+        413 => crate::chain::TOO_LARGE,
         402 => "The provider needs billing credit. Check its balance or switch models.",
         404 => "The provider could not find this model. Copy the model ID from its catalog.",
         429 => "The provider's limit was reached. Wait or use a saved skill.",
@@ -796,6 +798,29 @@ fn page_reply(text: &str, patched: bool) -> PageReply<'_> {
 
 pub async fn make(request: Generate, metadata: Value) -> Outcome<Value> {
     make_at(crate::engine::NEXUS_ENDPOINT, None, request, metadata).await
+}
+
+// Keep a generation only after the whole response passes validation.
+// Dropping the future (including cancellation) also returns the local slot.
+#[derive(Default)]
+struct Generation {
+    pending: bool,
+}
+
+impl Generation {
+    fn reserve(&mut self) -> Outcome<String> {
+        let key = crate::engine::reserve()?;
+        self.pending = true;
+        Ok(key)
+    }
+}
+
+impl Drop for Generation {
+    fn drop(&mut self) {
+        if self.pending {
+            crate::engine::refund();
+        }
+    }
 }
 
 async fn make_at(
@@ -934,28 +959,23 @@ When you do include a server action: end the HTML section with </html>, then app
     } else {
         model.trim()
     };
+    let mut generation = Generation::default();
     let started = std::time::Instant::now();
     if provider == "nexus" && generate_html {
         if !key.trim().is_empty() {
             return Err(Error::bad("Select a provider to use your own key."));
         }
         // One allowance slot for the whole request, including validation retries.
-        let reserved = test_key.is_none();
         let secret = match test_key {
             Some(key) => key.to_string(),
-            None => crate::engine::reserve()?,
+            None => generation.reserve()?,
         };
         let kind = if previous.is_empty() { "app" } else { "revision" };
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| {
-                if reserved {
-                    crate::engine::refund();
-                }
-                Error::internal()
-            })?;
+            .map_err(|_| Error::internal())?;
         let deadline = started + std::time::Duration::from_millis(HOSTED_GENERATION_BUDGET_MS);
         let base_instructions = instructions.clone();
         let base_user = user.clone();
@@ -978,18 +998,12 @@ When you do include a server action: end the HTML section with </html>, then app
                     Ok(response) => response,
                     Err(crate::engine::Failure::Busy) => {
                         if attempt == 0 {
-                            if reserved {
-                                crate::engine::refund();
-                            }
                             return Err(Error::bad(crate::engine::BUSY));
                         }
                         break;
                     }
                     Err(crate::engine::Failure::Status(code)) => {
                         if attempt == 0 {
-                            if reserved {
-                                crate::engine::refund();
-                            }
                             return Err(Error::bad(if code == 403 {
                                 crate::chain::REFUSED
                             } else {
@@ -1146,6 +1160,7 @@ When you do include a server action: end the HTML section with </html>, then app
                 result["theme"] = json!(theme);
             }
             result["file"] = json!(app_file(doc, server, &title, &steps, theme));
+            generation.pending = false;
             return Ok(result);
         }
         return Err(Error::bad(
@@ -1156,7 +1171,7 @@ When you do include a server action: end the HTML section with </html>, then app
         if !key.trim().is_empty() {
             return Err(Error::bad("Select a provider to use your own key."));
         }
-        let secret = crate::engine::reserve()?;
+        let secret = generation.reserve()?;
         let body = chat_body(
             "auto",
             if repair || repair_action { 1300 } else { 8000 },
@@ -1168,18 +1183,13 @@ When you do include a server action: end the HTML section with </html>, then app
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| {
-                crate::engine::refund();
-                Error::internal()
-            })?;
+            .map_err(|_| Error::internal())?;
         match crate::engine::send_nexus(&client, &secret, &body).await {
             Ok(response) => response,
             Err(crate::engine::Failure::Busy) => {
-                crate::engine::refund();
                 return Err(Error::bad(crate::engine::BUSY));
             }
             Err(crate::engine::Failure::Status(code)) => {
-                crate::engine::refund();
                 return Err(Error::bad(if code == 403 {
                     crate::chain::REFUSED
                 } else {
@@ -1276,6 +1286,7 @@ When you do include a server action: end the HTML section with </html>, then app
             usage["input_tokens"].as_u64().unwrap_or(0)
                 + usage["output_tokens"].as_u64().unwrap_or(0)
         });
+        generation.pending = false;
         return Ok(
             json!({"manifest":manifest,"tokens":tokens,"model":data["model"].as_str().unwrap_or(model),"receipt":receipt}),
         );
@@ -1292,6 +1303,7 @@ When you do include a server action: end the HTML section with </html>, then app
             usage["input_tokens"].as_u64().unwrap_or(0)
                 + usage["output_tokens"].as_u64().unwrap_or(0)
         });
+        generation.pending = false;
         return Ok(
             json!({"server":server,"model":data["model"].as_str().unwrap_or(model),"tokens":tokens,"receipt":receipt}),
         );
@@ -1344,6 +1356,7 @@ When you do include a server action: end the HTML section with </html>, then app
         result["theme"] = json!(theme);
     }
     result["file"] = json!(app_file(doc, server, &title, &steps, theme));
+    generation.pending = false;
     Ok(result)
 }
 

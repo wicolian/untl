@@ -81,7 +81,7 @@ function boot(
       call(fn: string, input: Record<string, unknown>): Promise<unknown>;
     };
   };
-  return { port, fire, flush, untl };
+  return { port, fire, flush, untl, context };
 }
 
 test("a hidden preview reports a startup save without passing row data to repair", async () => {
@@ -199,4 +199,34 @@ test("the frame may load scripts only from its own /vendor/ path, never the whol
   } finally {
     g.location = before;
   }
+});
+
+test("a fallback scene loads only the pinned engine before its module and classic scripts", () => {
+  const page = documentFor(`<script src="https://cdn.jsdelivr.net/npm/three@0.150.0/build/three.min.js"></script>
+<script type="module">import * as T from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import {OrbitControls as Orbit} from 'three/addons/controls/OrbitControls.js';
+window.scene = new T.Scene();</script>
+<script>window.camera = new THREE.PerspectiveCamera()</script>
+<script src="https://unpkg.com/unrelated"></script>`, {data:{},links:[],state:{},server:false}, true);
+  assert.doesNotMatch(page, /unpkg\.com\/three|cdn\.jsdelivr/);
+  assert.match(page, /unpkg\.com\/unrelated/);
+  assert.match(page, /src="\/vendor\/three@[^"]+" integrity="sha384-[^"]+" crossorigin="anonymous"/);
+  const scripts = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].slice(1);
+  const context = vm.createContext({ __untlVendor: {
+    three: { Scene: class {}, PerspectiveCamera: class {} },
+    "three/addons/controls/OrbitControls.js": { OrbitControls: class {} },
+  }});
+  context.window = context;
+  for (const [, source] of scripts) vm.runInContext(source, context);
+  assert.ok(context.scene && context.camera);
+});
+
+test("a console-only renderer error fails the startup check without sharing its arguments", () => {
+  const frame = boot(true);
+  vm.runInContext('console.error("private scene data")', frame.context);
+  frame.flush();
+  const check = frame.port.messages.find((m) => m.check)?.check as { ok: boolean; problem: string };
+  assert.equal(check.ok, false);
+  assert.equal(check.problem, "error");
+  assert.doesNotMatch(JSON.stringify(check), /private scene data/);
 });

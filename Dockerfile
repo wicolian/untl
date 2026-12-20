@@ -20,6 +20,7 @@ COPY web/ ./
 # The web app reads these from outside web/ at build time (web/public/fonts links to docs/fonts).
 COPY docs/fonts/ /src/docs/fonts/
 COPY slack/manifest.json /src/slack/manifest.json
+COPY sandbox/hosted-vendor.json /src/sandbox/
 COPY runtime/stock-action.js /src/runtime/stock-action.js
 RUN npm run build
 
@@ -62,6 +63,7 @@ COPY --from=server /out/untl /app/untl
 COPY --from=web /src/web/dist /app/web/dist
 COPY --from=template /src/sandbox/template /app/sandbox/template
 COPY --from=runtime /src/runtime /app/runtime
+COPY runtime/vendor/ /app/runtime/vendor/
 COPY sandbox/run.mjs sandbox/pack.mjs sandbox/cli.mjs sandbox/server.mjs sandbox/hosted-vendor.json /app/sandbox/
 COPY deploy/docker/entrypoint.sh /app/entrypoint.sh
 # Fail the image build, not the first app build, if the template does not build here.

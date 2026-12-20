@@ -37,11 +37,13 @@ export const WHO_LABELS: Record<PlanWho, string> = {
 const identifier = (name: string) =>
   /^[a-z][a-z0-9_]*$/.test(name) && name.length <= 40 && name !== "id";
 
+// Plans use UTC calendar dates on both the editor and server.
+export const earliestEnd = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+
 const isDate = (value: string) => {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const month = Number(value.slice(5, 7));
-  const day = Number(value.slice(8, 10));
-  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < earliestEnd()) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 };
 
 // What stops this plan from being approved, in plain sentences. Empty means ready.
@@ -97,7 +99,7 @@ export function planProblems(plan: Plan, objects: PlanObject[]): string[] {
     }
   }
   if (plan.end.kind === "date" && !isDate(plan.end.value.trim())) {
-    problems.push("Pick the end date.");
+    problems.push("Choose an end date after today.");
   }
   if (plan.end.kind === "stage" && !plan.end.value.trim()) {
     problems.push("Name the stage that ends the app.");

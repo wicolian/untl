@@ -379,6 +379,13 @@ function Workspace({
     location.hash.slice(1) || (tryPrompt || (state.sandbox && !isDemo) ? "create" : "home"),
   );
   const [extra, setExtra] = useState<WorkspaceData>();
+  // A background build can finish after the tab loses its response. On a
+  // reload of the unaddressed editor, resolve the newest server draft before
+  // Studio can restore an older local copy and replace the URL with its id.
+  const [recoverDraft, setRecoverDraft] = useState(() =>
+    location.hash === "#create" && !tryPrompt && !history.state?.untlPlan &&
+    (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload",
+  );
   const [edits, setEdits] = useState(new Map<string, number>());
   const [projects, setProjects] = useState<
     { id: string; title: string; updated: number }[]
@@ -452,6 +459,11 @@ function Workspace({
     )
       .then((r) => {
         if (!active) return;
+        if (recoverDraft && page === "create" && session.key === 0) {
+          // GET /projects is ordered by last update, newest first.
+          const latest = r.projects.find(p => !p.app && (p.versions ?? 0) > 0);
+          if (latest) show("create/" + latest.id);
+        }
         setEdits(new Map((r.projects ?? []).flatMap((p) => p.app ? [[p.app, p.updated] as const] : [])));
         setProjects(
           (r.projects ?? [])
@@ -459,7 +471,8 @@ function Workspace({
             .map((p) => ({ id: p.id, title: p.title, updated: p.updated })),
         );
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (active) setRecoverDraft(false); });
     return () => { active = false; };
   }, [reloadContext, page]);
   useEffect(() => {
@@ -1112,7 +1125,7 @@ function Workspace({
               onSignOut={() => (isDemo ? setDialog("leave") : void signOut())}
             />
           ) : page === "create" || createId ? (
-            extra ? (
+            extra && !recoverDraft ? (
               <Studio
                 initialProject={createId || undefined}
                 draftReturn={draftReturn}

@@ -135,6 +135,7 @@ async fn send_one_deadline_at(
     body: &Value,
     deadline: std::time::Instant,
 ) -> Result<reqwest::Response, Failure> {
+    let mut compact = None;
     let retryable = |status: u16| status == 429 || (500..=599).contains(&status);
     for attempt in 0..2 {
         if attempt == 1 {
@@ -147,6 +148,7 @@ async fn send_one_deadline_at(
         if left.is_zero() {
             return Err(Failure::Busy);
         }
+        let body = compact.as_ref().unwrap_or(body);
         let request = client
             .post(endpoint)
             .bearer_auth(key)
@@ -154,13 +156,22 @@ async fn send_one_deadline_at(
             .timeout(left.min(Duration::from_secs(50)));
         match request.send().await {
             Ok(response) if response.status().is_success() => return Ok(response),
-            Ok(response) if attempt == 0 && response.status().as_u16() == 403 && body["model"] == "auto" => {}
             Ok(response) if retryable(response.status().as_u16()) => {
                 if attempt == 1 {
                     return Err(Failure::Busy);
                 }
             }
-            Ok(response) => return Err(Failure::Status(response.status().as_u16())),
+            Ok(response) => {
+                let status = response.status().as_u16();
+                if crate::chain::refusal(response).await {
+                    if attempt > 0 {
+                        return Err(Failure::Status(413));
+                    }
+                    compact = Some(crate::chain::compact(body));
+                } else if attempt > 0 || status != 403 || body["model"] != "auto" {
+                    return Err(Failure::Status(status));
+                }
+            }
             Err(error) if error.is_timeout() || error.is_connect() || error.is_request() => {
                 if attempt == 1 {
                     return Err(Failure::Busy);
@@ -178,20 +189,31 @@ async fn send_nexus_at(
     key: &str,
     body: &Value,
 ) -> Result<reqwest::Response, Failure> {
+    let mut compact = None;
     let retryable = |status: u16| status == 429 || (500..=599).contains(&status);
     for attempt in 0..2 {
         if attempt == 1 {
             tokio::time::sleep(crate::chain::jitter(RETRY_WAIT)).await;
         }
+        let body = compact.as_ref().unwrap_or(body);
         match client.post(endpoint).bearer_auth(key).json(body).send().await {
             Ok(response) if response.status().is_success() => return Ok(response),
-            Ok(response) if attempt == 0 && response.status().as_u16() == 403 && body["model"] == "auto" => {}
             Ok(response) if retryable(response.status().as_u16()) => {
                 if attempt == 1 {
                     return Err(Failure::Busy);
                 }
             }
-            Ok(response) => return Err(Failure::Status(response.status().as_u16())),
+            Ok(response) => {
+                let status = response.status().as_u16();
+                if crate::chain::refusal(response).await {
+                    if attempt > 0 {
+                        return Err(Failure::Status(413));
+                    }
+                    compact = Some(crate::chain::compact(body));
+                } else if attempt > 0 || status != 403 || body["model"] != "auto" {
+                    return Err(Failure::Status(status));
+                }
+            }
             Err(error) if error.is_timeout() || error.is_connect() || error.is_request() => {
                 if attempt == 1 {
                     return Err(Failure::Busy);

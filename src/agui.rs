@@ -731,13 +731,17 @@ async fn execute_at(
     let sink = Box::new(move |step| feed.on_step(step));
     let ending = builder::work_at(prepared, sink, cancel, endpoint, key, sandbox).await;
     if ending.cancelled() {
+        crate::engine::refund();
         entry.finish_cancelled();
         return;
     }
     let saved = builder::store(&db, workspace, project, &prompt, ending).await;
     match saved {
         Ok(result) => entry.finish_success(result),
-        Err(error) => entry.finish_error(error.message(), None),
+        Err(error) => {
+            crate::engine::refund();
+            entry.finish_error(error.message(), None);
+        }
     }
 }
 
