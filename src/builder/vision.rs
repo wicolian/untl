@@ -20,6 +20,8 @@ const WAIT_CALL: Duration = Duration::from_secs(20);
 const SETTLE: [Duration; 2] = [Duration::from_millis(1000), Duration::from_millis(800)];
 const VIEWPORTS: [(u32, u32, &str); 2] = [(1440, 900, "desktop"), (390, 844, "phone")];
 
+/// The visual review is on by default; `UNTL_VISION=off` turns it off for the
+/// on/off measurement (the same switch style as `UNTL_BUILDER_SKILLS`).
 pub fn enabled() -> bool {
     std::env::var("UNTL_VISION").map_or(true, |v| v.trim() != "off")
 }
@@ -86,9 +88,10 @@ pub async fn review(html: &str, nexus: &Nexus, deadline: Instant, renderer: &Ren
     let Ok(_slot) = tokio::time::timeout(Duration::from_secs(8), SLOTS_LOCK.acquire()).await else {
         return Outcome::default();
     };
-    let rendered = match render(html, renderer).await {
-        Ok(rendered) => rendered,
-        Err(_) => return Outcome::default(),
+    // A hung browser never eats the build's remaining time.
+    let rendered = match tokio::time::timeout(Duration::from_secs(30), render(html, renderer)).await {
+        Ok(Ok(rendered)) => rendered,
+        _ => return Outcome::default(),
     };
     let mut issues = structural(&rendered.shots);
     let mut outcome = Outcome {
@@ -510,8 +513,10 @@ const METRICS: &str = r#"(() => {
       const tag = el.tagName;
       const clickable = tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'A' && el.hasAttribute('href')) || (tag === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() !== 'hidden') || el.getAttribute('role') === 'button' || el.hasAttribute('onclick');
       if (!clickable) continue;
+      if (tag === 'INPUT' && el.closest('label')) continue;
       const r = el.getBoundingClientRect();
       if (r.bottom < 0 || r.top > out.sh) continue;
+      if (r.width < 4 || r.height < 4) continue;
       if (r.height < 32 || r.width < 32) {
         const label = (el.getAttribute('aria-label') || el.innerText || el.getAttribute('placeholder') || tag).trim().replace(/\s+/g, ' ').slice(0, 28);
         tiny.push({label, w: Math.round(r.width), h: Math.round(r.height)});
