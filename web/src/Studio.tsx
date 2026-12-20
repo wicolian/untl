@@ -144,7 +144,7 @@ import { LiveEditor } from "./editor/LiveEditor";
 import { useSkillActions } from "./editor/skill";
 import { useCodeGuard } from "./editor/codeGuard";
 import { ModelMenu } from "./editor/ModelMenu";
-import { gameIntent, suggestFor } from "./editor/suggest";
+import { suggestFor } from "./editor/suggest";
 import { PlanPanel } from "./editor/PlanPanel";
 import { parsePlan, planProblems, type Plan } from "./editor/plan";
 import { PromptGallery } from "./PromptGallery";
@@ -1043,7 +1043,7 @@ export function Studio({
       return;
     }
     const returning = draftReturn.current;
-    if (reuse || seed || followUp || again || initialProject || autoBuild || startTemplate) return;
+    if (reuse || seed || followUp || again || (initialProject && !returning) || autoBuild || startTemplate) return;
     const saved = returning
       ? returning.saved
       : restoreStored ? claimStoredDraft(ownerKey) : null;
@@ -1564,8 +1564,8 @@ export function Studio({
     const viaAgent =
       context.enabled &&
       (!!approved || (draft
-        ? isProject(draft.html) || (config.provider === "nexus" && gameIntent(draftVersions[0]?.request ?? draft.html))
-        : config.provider === "nexus" && (!(components && selection.length > 0) || gameIntent(request?.text ?? prompt))));
+        ? isProject(draft.html)
+        : config.provider === "nexus" && !(components && selection.length > 0)));
     const viaNexus =
       viaAgent ||
       (repair && context.enabled) ||
@@ -2023,7 +2023,10 @@ export function Studio({
           () => {},
         );
         if (autoSeq.current !== a.seq) return;
-        if (!fixed.sketch) return;
+        if (!fixed.sketch) {
+          finalFailure(a.versionId, failure, a.seq);
+          return;
+        }
         const sketch = fixed.sketch;
         const repairedId = start(sketch, "Fixed");
         applyAuto({
@@ -3377,7 +3380,7 @@ export function Studio({
           }
           suggestions={
             draft && !stock && !viewingOlder && !revision.trim()
-              ? suggestFor(shown.html, 4, draftVersions[0]?.request).filter(
+              ? suggestFor(shown.html, undefined, draftVersions[0]?.request).filter(
                   (text) => !draftVersions.some((v) => v.request === text),
                 )
               : []

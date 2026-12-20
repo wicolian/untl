@@ -81,7 +81,7 @@ function boot(
       call(fn: string, input: Record<string, unknown>): Promise<unknown>;
     };
   };
-  return { port, fire, flush, untl };
+  return { port, fire, flush, untl, context };
 }
 
 test("a hidden preview reports a startup save without passing row data to repair", async () => {
@@ -219,4 +219,14 @@ window.scene = new T.Scene();</script>
   context.window = context;
   for (const [, source] of scripts) vm.runInContext(source, context);
   assert.ok(context.scene && context.camera);
+});
+
+test("a console-only renderer error fails the startup check without sharing its arguments", () => {
+  const frame = boot(true);
+  vm.runInContext('console.error("private scene data")', frame.context);
+  frame.flush();
+  const check = frame.port.messages.find((m) => m.check)?.check as { ok: boolean; problem: string };
+  assert.equal(check.ok, false);
+  assert.equal(check.problem, "error");
+  assert.doesNotMatch(JSON.stringify(check), /private scene data/);
 });

@@ -209,5 +209,5 @@ export function documentFor(
  }
  })();
  </script>`;
-  return boot + threePage(html).replace(/^\s*<!doctype html>/i, "");
+  return boot + threePage(html.replace(/^\s*<!doctype html>/i, ""));
 }

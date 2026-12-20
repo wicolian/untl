@@ -800,6 +800,29 @@ pub async fn make(request: Generate, metadata: Value) -> Outcome<Value> {
     make_at(crate::engine::NEXUS_ENDPOINT, None, request, metadata).await
 }
 
+// Keep a generation only after the whole response passes validation.
+// Dropping the future (including cancellation) also returns the local slot.
+#[derive(Default)]
+struct Generation {
+    pending: bool,
+}
+
+impl Generation {
+    fn reserve(&mut self) -> Outcome<String> {
+        let key = crate::engine::reserve()?;
+        self.pending = true;
+        Ok(key)
+    }
+}
+
+impl Drop for Generation {
+    fn drop(&mut self) {
+        if self.pending {
+            crate::engine::refund();
+        }
+    }
+}
+
 async fn make_at(
     endpoint: &str,
     test_key: Option<&str>,
@@ -936,28 +959,23 @@ When you do include a server action: end the HTML section with </html>, then app
     } else {
         model.trim()
     };
+    let mut generation = Generation::default();
     let started = std::time::Instant::now();
     if provider == "nexus" && generate_html {
         if !key.trim().is_empty() {
             return Err(Error::bad("Select a provider to use your own key."));
         }
         // One allowance slot for the whole request, including validation retries.
-        let reserved = test_key.is_none();
         let secret = match test_key {
             Some(key) => key.to_string(),
-            None => crate::engine::reserve()?,
+            None => generation.reserve()?,
         };
         let kind = if previous.is_empty() { "app" } else { "revision" };
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| {
-                if reserved {
-                    crate::engine::refund();
-                }
-                Error::internal()
-            })?;
+            .map_err(|_| Error::internal())?;
         let deadline = started + std::time::Duration::from_millis(HOSTED_GENERATION_BUDGET_MS);
         let base_instructions = instructions.clone();
         let base_user = user.clone();
@@ -980,18 +998,12 @@ When you do include a server action: end the HTML section with </html>, then app
                     Ok(response) => response,
                     Err(crate::engine::Failure::Busy) => {
                         if attempt == 0 {
-                            if reserved {
-                                crate::engine::refund();
-                            }
                             return Err(Error::bad(crate::engine::BUSY));
                         }
                         break;
                     }
                     Err(crate::engine::Failure::Status(code)) => {
                         if attempt == 0 {
-                            if reserved {
-                                crate::engine::refund();
-                            }
                             return Err(Error::bad(if code == 403 {
                                 crate::chain::REFUSED
                             } else {
@@ -1148,6 +1160,7 @@ When you do include a server action: end the HTML section with </html>, then app
                 result["theme"] = json!(theme);
             }
             result["file"] = json!(app_file(doc, server, &title, &steps, theme));
+            generation.pending = false;
             return Ok(result);
         }
         return Err(Error::bad(
@@ -1158,7 +1171,7 @@ When you do include a server action: end the HTML section with </html>, then app
         if !key.trim().is_empty() {
             return Err(Error::bad("Select a provider to use your own key."));
         }
-        let secret = crate::engine::reserve()?;
+        let secret = generation.reserve()?;
         let body = chat_body(
             "auto",
             if repair || repair_action { 1300 } else { 8000 },
@@ -1170,18 +1183,13 @@ When you do include a server action: end the HTML section with </html>, then app
             .timeout(std::time::Duration::from_secs(NEXUS_GENERATION_TIMEOUT_SECS))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| {
-                crate::engine::refund();
-                Error::internal()
-            })?;
+            .map_err(|_| Error::internal())?;
         match crate::engine::send_nexus(&client, &secret, &body).await {
             Ok(response) => response,
             Err(crate::engine::Failure::Busy) => {
-                crate::engine::refund();
                 return Err(Error::bad(crate::engine::BUSY));
             }
             Err(crate::engine::Failure::Status(code)) => {
-                crate::engine::refund();
                 return Err(Error::bad(if code == 403 {
                     crate::chain::REFUSED
                 } else {
@@ -1278,6 +1286,7 @@ When you do include a server action: end the HTML section with </html>, then app
             usage["input_tokens"].as_u64().unwrap_or(0)
                 + usage["output_tokens"].as_u64().unwrap_or(0)
         });
+        generation.pending = false;
         return Ok(
             json!({"manifest":manifest,"tokens":tokens,"model":data["model"].as_str().unwrap_or(model),"receipt":receipt}),
         );
@@ -1294,6 +1303,7 @@ When you do include a server action: end the HTML section with </html>, then app
             usage["input_tokens"].as_u64().unwrap_or(0)
                 + usage["output_tokens"].as_u64().unwrap_or(0)
         });
+        generation.pending = false;
         return Ok(
             json!({"server":server,"model":data["model"].as_str().unwrap_or(model),"tokens":tokens,"receipt":receipt}),
         );
@@ -1346,6 +1356,7 @@ When you do include a server action: end the HTML section with </html>, then app
         result["theme"] = json!(theme);
     }
     result["file"] = json!(app_file(doc, server, &title, &steps, theme));
+    generation.pending = false;
     Ok(result)
 }
 

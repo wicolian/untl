@@ -1,4 +1,4 @@
-// Two or three next changes that fit this app, read from its code. No model call.
+// Next changes that fit the app, read from its code and initial request. No model call.
 const ideas: { text: string; missing: RegExp; needs?: RegExp }[] = [
   {
     text: "Add a search box above the list",
@@ -35,10 +35,10 @@ const ideas: { text: string; missing: RegExp; needs?: RegExp }[] = [
   },
 ];
 
-export const gameIntent = (text: string) =>
-  /\b(?:games?|3d|voxel|webgl|three\.js|wasd|platformer|first.person)\b/i.test(text);
+const gameIntent = (text: string) =>
+  /\b(?:games?|3d|voxel|webgl|three\.js|wasd|platformer|first[- ]person)\b/i.test(text);
 
-export function suggestFor(html: string | undefined, limit = 3, request = ""): string[] {
+export function suggestFor(html: string | undefined, limit?: number, request = ""): string[] {
   if (!html) return [];
   if (gameIntent(request) || /\bTHREE\.|\/vendor\/three@|requestPointerLock|WebGLRenderer|gameOver/i.test(html))
     return [
@@ -46,10 +46,10 @@ export function suggestFor(html: string | undefined, limit = 3, request = ""): s
       "Add another level",
       "Fix the starting view",
       "Make the game run faster",
-    ].slice(0, limit);
+    ].slice(0, limit ?? 4);
   const out: string[] = [];
   for (const idea of ideas) {
-    if (out.length >= limit) break;
+    if (out.length >= (limit ?? 3)) break;
     if (idea.missing.test(html)) continue;
     if (idea.needs && !idea.needs.test(html)) continue;
     out.push(idea.text);

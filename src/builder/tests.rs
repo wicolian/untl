@@ -1052,3 +1052,22 @@ async fn a_passing_build_that_stops_at_the_cap_still_gets_one_look() {
     assert!(step["text"].as_str().unwrap().contains("1 issue (spacing)"), "{step}");
     assert_eq!(step["images"].as_array().map(Vec::len), Some(2));
 }
+
+#[tokio::test]
+async fn oversized_requests_retry_once_with_less_context_and_no_provider_switch() {
+    let (url, backup, calls, sent) = chain_server(413).await;
+    let client = chained(&url, &backup, Arc::default());
+    let messages = [
+        json!({"role": "user", "content": "Keep the starting view"}),
+        json!({"role": "assistant", "tool_calls": [{"id": "a"}]}),
+        json!({"role": "tool", "tool_call_id": "a", "content": "output ".repeat(2000)}),
+    ];
+    let error = client.ask(&messages, &json!([]), Instant::now() + Duration::from_secs(20), &mut |_, _, _| {})
+        .await.unwrap_err();
+    assert_eq!(error, crate::chain::TOO_LARGE);
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1]["messages"][0], messages[0]);
+    assert!(calls[1].to_string().len() < calls[0].to_string().len());
+    assert!(sent.lock().unwrap().is_empty());
+}

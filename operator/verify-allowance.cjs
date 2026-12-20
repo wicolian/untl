@@ -483,5 +483,22 @@ test("hosted Nexus allowance is durable per demo workspace and per UTC day", asy
   assert.equal((await attempt(demoG)).status, 400);
   assert.equal(await counters(), 7);
   childProcess.execFile = prior;
+  // G has used two attempts. A refusal after validation must leave all
+  // three remaining slots available, even after an operator cold start.
+  childProcess.execFile = function (_file, _args, _options, callback) {
+    const stdin = new Writable({ write(_chunk, _encoding, done) { done(); } });
+    stdin.on("finish", () => callback(null, JSON.stringify({
+      status: 400, body: JSON.stringify({ error: "Nexus Auto refused this request." }),
+    })));
+    return { stdin };
+  };
+  handler = coldStart();
+  const refused = await attempt(demoG, { prompt: "Build a small scene" });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error, /Nexus Auto refused/);
+  childProcess.execFile = prior;
+  handler = coldStart();
+  for (let i = 0; i < 3; i++) assert.equal((await attempt(demoG)).status, 400);
+  assert.equal((await attempt(demoG)).body.code, "nexus_limit_workspace");
   assert.ok(!logs.join("\n").includes(key), "logs must never carry the key");
 });

@@ -1207,7 +1207,7 @@ export function LiveEditor({
             }
             suggestions={
               canChange && nexusEnabled && !revision.trim()
-                ? suggestFor(app.html).filter(
+                ? suggestFor(app.html, undefined, turns[0]?.request).filter(
                     (s) => !turns.some((t) => t.request === s),
                   )
                 : []

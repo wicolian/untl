@@ -300,12 +300,18 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
       row = await get(id(build) + ":job");
       const prepared = gunzipSync(row.payload.B);
       const ending = await run(build, prepared, await readNexusKey(), remaining);
+      // Cancellation can arrive during one-page generation, after the
+      // last progress update. Do not persist that late answer.
+      if (ending.cancelled || (await get(id(build)))?.cancel?.BOOL) {
+        await finish(build, "cancelled");
+        return;
+      }
       const reply = await store(row.scope.S, JSON.parse(prepared), ending, Number(row.expires.N));
       if (reply.result) {
         saved = true;
         await finish(build, "done", { result: JSON.stringify(reply.result) });
       } else {
-        await finish(build, ending.cancelled ? "cancelled" : "failed", {
+        await finish(build, "failed", {
           message: reply.error || STOPPED,
         });
       }

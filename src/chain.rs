@@ -175,10 +175,21 @@ pub fn compact(body: &Value) -> Value {
             messages.drain(user + 1..last);
         }
         for message in messages {
-            if message["role"] == "tool" && let Some(content) = message["content"].as_str()
-                && content.len() > 4096
-            {
+            let Some(content) = message["content"].as_str() else { continue };
+            if message["role"] == "tool" && content.len() > 4096 {
                 message["content"] = json!(format!("{} [truncated]", &content[..content.floor_char_boundary(4096)]));
+            } else if message["role"] == "system" {
+                // Drop optional design guidance and the long persistence
+                // example, never the sandbox rules or the user's request.
+                let core = content.split("\nSKILLS FOR THIS REQUEST (").next().unwrap_or(content);
+                let core = if let Some((head, rest)) = core.split_once("\nPERSISTENCE EXAMPLE")
+                    && let Some((_, tail)) = rest.split_once("\nSAVING RULES")
+                {
+                    format!("{head}\nSAVING RULES{tail}")
+                } else {
+                    core.to_owned()
+                };
+                message["content"] = json!(core);
             }
         }
     }

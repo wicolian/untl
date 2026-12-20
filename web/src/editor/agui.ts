@@ -201,7 +201,7 @@ export async function runAgui(
       if (!Array.isArray(page?.events) || page.next < after)
         throw new Error("Incomplete progress response");
     } catch (e) {
-      if (signal.aborted || (e as Error)?.name === "AbortError") throw abortError();
+      if (signal.aborted) throw abortError();
       if (e instanceof ApiError && e.status > 0 && e.status < 500 &&
           ![408, 429].includes(e.status)) throw e;
       // A failed read says nothing about the job. Only retry the GET, never
