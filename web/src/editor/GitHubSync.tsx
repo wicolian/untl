@@ -42,7 +42,7 @@ export default function GitHubSync({
 }: {
   projectId: string | null;
   refresh?: unknown;
-  onPulled?: (file?: string) => void;
+  onPulled?: (file?: string, version?: number) => void;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -193,7 +193,7 @@ export default function GitHubSync({
         setNotice(
           `Imported the GitHub commit as version ${reply.version?.n ?? ""}.`,
         );
-        onPulled?.(reply.file);
+        onPulled?.(reply.file, reply.version?.n);
       }
       await load();
     } catch (e) {

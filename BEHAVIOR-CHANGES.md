@@ -2,6 +2,13 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: Check generated apps before saving a build
+
+- React builds now mount with empty data in a disposable sandbox and try one enabled button. A crash or an empty root goes back to the builder for repair within the same request. WebGL and real data still need a browser check.
+- New code uses UntlRow for data and TableRow for the UI. Existing type imports keep working. Customer onboarding no longer treats the first unrelated list as customers.
+- Deploy the sandbox image before the builder. Local runners also need `npm ci --ignore-scripts` in `sandbox`.
+- Studio saves preview rows and shared state in IndexedDB by workspace, project and version. Reloading keeps changes, including an emptied table. Reset preview data starts that version over. Publishing, discarding the draft, deleting its app or signing out clears browser preview data. Publishing never copies test rows into live tables. When browser storage is unavailable, rows last until the preview reloads.
+
 ## 2026-12-20: connector fixes: OpenAPI envelopes, MCP OAuth, Slack scopes and names, Linear and PostHog fields, linking sources (branch fix/connectors)
 
 **Before:** the Product API connector listed only GET endpoints whose OpenAPI schema described a bare array or a single-property wrapper, so APIs with no response schemas (or common envelopes such as `{"data": [...]}`) showed zero usable endpoints, and the bearer token field cleared after an error. The MCP connector took a bearer token only. Slack's missing-scope error repeated direct message scopes (`im:read`, `mpim:read`), and authors fell back to raw member ids when Slack refused `users.info`. Saving a source left its card saying Connect and Source health stale with no confirmation. The approve-fields form showed its error before any input and defaulted the unique key to No key. Linear had no team filter, showed raw priority numbers, and had no labels, project or description. PostHog asked for a project id by hand and only summarized per event. There was no way to link two sources from Attach data or the map header. A need card said Connect Linear even when Linear was already connected. Copy fixes: "a Ops console", inconsistent onboarding link copy, the Connections page titled Data and the Import nav label, CSV default name and placeholder, and connector buttons all labelled Connect.

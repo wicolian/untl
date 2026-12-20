@@ -1,3 +1,4 @@
+import { clearPreview } from "./previewStore";
 import { deleteAppChat } from "./chatStore";
 import { useWorkspaceId } from "./role";
 import { Select } from "@/ui/Select";
@@ -193,6 +194,7 @@ export function ArchiveControls({
         version: app.version,
         confirm: text,
       });
+      if (app.project) await clearPreview(workspace, app.project);
       await deleteAppChat(workspace, app.id);
       onDeleted();
     } catch (e) {

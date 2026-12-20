@@ -25,6 +25,9 @@ COPY runtime/stock-action.js /src/runtime/stock-action.js
 RUN npm run build
 
 FROM ${NODE_IMAGE} AS template
+WORKDIR /src/sandbox
+COPY sandbox/package.json sandbox/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
 WORKDIR /src/sandbox/template
 COPY sandbox/template/package.json sandbox/template/package-lock.json ./
 RUN npm ci --no-audit --no-fund && npm cache clean --force
@@ -64,7 +67,8 @@ COPY --from=web /src/web/dist /app/web/dist
 COPY --from=template /src/sandbox/template /app/sandbox/template
 COPY --from=runtime /src/runtime /app/runtime
 COPY runtime/vendor/ /app/runtime/vendor/
-COPY sandbox/run.mjs sandbox/pack.mjs sandbox/cli.mjs sandbox/server.mjs sandbox/hosted-vendor.json /app/sandbox/
+COPY --from=template /src/sandbox/node_modules /app/sandbox/node_modules
+COPY sandbox/mount.mjs sandbox/run.mjs sandbox/pack.mjs sandbox/cli.mjs sandbox/server.mjs sandbox/hosted-vendor.json /app/sandbox/
 COPY deploy/docker/entrypoint.sh /app/entrypoint.sh
 # Fail the image build, not the first app build, if the template does not build here.
 RUN echo '{"files":{},"command":"build"}' | node /app/sandbox/cli.mjs | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8"));if(!r.ok){console.error(r.log);process.exit(1)}console.log("template builds:",r.bytes,"bytes")'

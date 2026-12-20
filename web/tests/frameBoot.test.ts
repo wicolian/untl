@@ -230,3 +230,30 @@ test("a console-only renderer error fails the startup check without sharing its 
   assert.equal(check.problem, "error");
   assert.doesNotMatch(JSON.stringify(check), /private scene data/);
 });
+
+test("reloading an emptied preview preserves the deletion and continues the row sequence", async () => {
+  const preview = {
+    tables: { tasks: {} },
+    functions: {
+      load_sample: { code: "function (_, db) { db.insert('tasks', {name:'Example'}); }" },
+      add: { code: "function (input, db) { return db.insert('tasks', input); }" },
+    },
+    // A saved empty table is distinct from a first visit.
+    saved: { rows: { tasks: [] }, seq: 7 },
+    persist: true,
+  };
+  const frame = boot(false, false, preview);
+  const tables = frame.untl.tables!;
+  assert.equal((await tables.read("tasks")).length, 0);
+  const added = tables.call("add", { name: "Review" });
+  const save = frame.port.messages.find(m => m.kind === "preview-save");
+  assert.ok(save);
+  frame.port.onmessage?.({ data: { kind: save.kind, id: save.id } });
+  await added;
+  const restored = { ...preview, saved: JSON.parse(String(save.bytes)) };
+  const reopened = boot(false, false, restored);
+  const rows = await reopened.untl.tables!.read("tasks");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].name, "Review");
+  assert.equal(rows[0].id, "row_8");
+});
