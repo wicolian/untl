@@ -357,7 +357,10 @@ function titleOf(files) {
 /**
  * Runs one sandbox request. Never throws: every outcome is a response object.
  * @param {unknown} request `{ files, command }`, see docs/sandbox.md
- * @param {{ templateDir?: string, workRoot?: string, timeoutMs?: number }} [options]
+ * @param {{ templateDir?: string, workRoot?: string, timeoutMs?: number, vendor?: boolean }} [options]
+ *   `vendor: false` keeps heavy kit libraries and packages inline in the page: the caller
+ *   cannot serve `/vendor/` files where the page is published (the hosted guest runtime).
+ *   Default: on, unless UNTL_SANDBOX_VENDOR=0.
  */
 export async function runSandbox(request, options = {}) {
   const started = performance.now();
@@ -460,7 +463,8 @@ export async function runSandbox(request, options = {}) {
     for (const heavy of HEAVY_KIT) if (templatePkg.dependencies?.[heavy]) externals.add(heavy);
     const vendorFiles = [];
     const vendorScripts = [];
-    if (command === "build" && externals.size) {
+    const splitVendor = options.vendor ?? process.env.UNTL_SANDBOX_VENDOR !== "0";
+    if (command === "build" && externals.size && splitVendor) {
       const used = await usedExternals(work, externals);
       const names = [...used.keys()].sort();
       if (names.length) {

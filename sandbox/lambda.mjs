@@ -4,7 +4,9 @@ import { runSandbox } from "./run.mjs";
 
 export const handler = async (event, context) => {
   const left = typeof context?.getRemainingTimeInMillis === "function" ? context.getRemainingTimeInMillis() : 60_000;
-  const response = await runSandbox(event, { workRoot: "/tmp", timeoutMs: Math.max(1_000, left - 3_000) });
+  // Hosted apps are served by the guest runtime, which has no /vendor/ files yet:
+  // three.js and packages stay inline in the page.
+  const response = await runSandbox(event, { workRoot: "/tmp", timeoutMs: Math.max(1_000, left - 3_000), vendor: false });
   // Request content and paths stay out of the logs.
   console.log(JSON.stringify({ command: response.command, ok: response.ok, exitCode: response.exitCode, durationMs: response.durationMs, bytes: response.bytes ?? 0, diagnostics: response.diagnostics.length }));
   return response;

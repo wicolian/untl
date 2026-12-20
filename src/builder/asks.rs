@@ -182,7 +182,9 @@ fn split_url(url: &str) -> (String, String) {
 
 /// An outside HTTPS API named by the request, when no HTTP connection exists yet.
 fn api_ask(prompt: &str, held: &Held) -> Option<Value> {
-    if held.http {
+    // The hosted guest runtime cannot run named HTTP actions yet, so the card
+    // would make an app that fails for its users: never offer it there.
+    if held.http || !crate::tables::http_actions_available() {
         return None;
     }
     let url = first_url(prompt);

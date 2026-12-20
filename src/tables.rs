@@ -1728,6 +1728,21 @@ fn audited_call(
 
 // ---------------------------------------------------------------- HTTP actions
 
+/// Named HTTP actions run on this server. Published apps on the hosted guest
+/// runtime (`UNTL_GUEST_ORIGIN`) cannot reach it for them yet, so they are off
+/// there: the builder does not offer them and a deploy that has one is refused.
+pub fn http_actions_available() -> bool {
+    !crate::connectors::hosted_server()
+}
+
+/// The refusal for an app with a named HTTP action on a server that cannot run them.
+pub const HTTP_ACTIONS_OFF: &str = "This app calls an outside API through a named action, and published apps on hosted Untl cannot do that yet. Remove the action, or run Untl on your own server.";
+
+/// True when any of the app's functions (the `functions` object) is an HTTP action.
+pub fn has_http_action(functions: &Value) -> bool {
+    functions.as_object().is_some_and(|f| f.values().any(|spec| spec.get("http").is_some()))
+}
+
 /// What an HTTP action needs after its checks pass: the endpoint, the resolved
 /// parameters and the decrypted connection (which stays on the server).
 pub struct HttpPlan {
@@ -1811,6 +1826,15 @@ pub fn prepare_http(
             conn,
         );
     };
+    // The owner's sealed secret signs every call. A call that changes something
+    // outside (any method but GET) is never open to anonymous link visitors by
+    // default: the app must name "guest" (or "anyone") in who for that.
+    if endpoint.method != "GET" && caller.role == "guest" && function.who.is_none() {
+        return refused(
+            Error::forbidden("This action changes data in an outside API, so only signed-in people can run it."),
+            conn,
+        );
+    }
     let mut args = Vec::new();
     for param in &endpoint.params {
         let value = input.get(param).cloned().unwrap_or(Value::Null);

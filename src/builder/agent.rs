@@ -137,7 +137,13 @@ pub async fn run(
     max_calls: usize,
 ) -> Result<Done, Failed> {
     let deadline = Instant::now() + time_limit();
-    let tools = prompt::tools();
+    let mut tools = prompt::tools();
+    let packages_ok = sandbox.packages_ok();
+    let three_ok = sandbox.kit_has("three");
+    let http_ok = crate::tables::http_actions_available();
+    if !packages_ok && let Some(list) = tools.as_array_mut() {
+        list.retain(|t| t["function"]["name"] != "add_package");
+    }
     let bound: Vec<String> = job.metadata["datasets"]
         .as_array()
         .map(|sets| {
@@ -182,6 +188,17 @@ pub async fn run(
         notes.push_str("\nPACKAGES ADDED TO THIS PROJECT (approved by the package gate and pinned): ");
         notes.push_str(&packages.names().join(", "));
         notes.push_str(". Import them by name in the page. Call add_package only for a package not listed here.");
+    }
+    // What this server can do today. The system prompt is the same everywhere
+    // (it is cached), so a missing ability is said here, per request.
+    if !packages_ok {
+        notes.push_str("\nTHIS SERVER CANNOT ADD PACKAGES: add_package is not available here. Use only the kit and the template's packages.");
+    }
+    if !three_ok {
+        notes.push_str("\nTHIS SERVER HAS NO 3D KIT: three.js and Scene3D (@/kit/scene) are not available here. Never import \"three\" or \"@/kit/scene\"; draw a 2D view with SVG instead.");
+    }
+    if !http_ok {
+        notes.push_str("\nTHIS SERVER HAS NO NAMED HTTP ACTIONS YET: never write a function with \"http\" in src/untl.json and never show a Connect card for an outside API. Build the rest of the app and list the API under needs.");
     }
     let mut messages = vec![
         json!({"role": "system", "content": prompt::system()}),
@@ -473,7 +490,11 @@ impl Run<'_> {
                     .as_array()
                     .map(|t| t.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                     .unwrap_or_default();
-                Ok(super::kit::find(field("query"), &tags))
+                if self.sandbox.kit_has("three") {
+                    Ok(super::kit::find(field("query"), &tags))
+                } else {
+                    Ok(super::kit::find_except(field("query"), &tags, &["Scene3D"]))
+                }
             }
             "read_component" => super::kit::read(field("name")),
             "read_file" => self.project.read(&path).map(|text| {
@@ -524,6 +545,11 @@ impl Run<'_> {
         if name.is_empty() {
             self.steps.send(id, "package", "fail", "Adding a package", "No package name was given.");
             return Ran::Text("Refused: Name the npm package to add, such as {\"name\": \"dayjs\", \"reason\": \"dates\"}.".into());
+        }
+        if !self.sandbox.packages_ok() {
+            let why = "This server cannot add packages yet. Use the kit instead.";
+            self.steps.send(id, "package", "fail", &format!("Did not add {name}"), why);
+            return Ran::Text(format!("Refused: {why}"));
         }
         let gate = crate::packages::Gate::configured();
         match gate.add(&mut self.packages, &name, version, reason).await {
@@ -598,8 +624,8 @@ impl Run<'_> {
     }
 
     fn judge(&mut self, reply: &sandbox::Reply) -> Result<String, String> {
-        if reply.ok && !reply.vendor.is_empty() {
-            crate::vendor::store_all(&reply.vendor)?;
+        if reply.ok {
+            crate::vendor::store_all(&reply.vendor, &self.packages, self.sandbox.vendor_ok())?;
         }
         let Some(html) = reply.html.as_deref().filter(|_| reply.ok) else {
             let mut text = format!("Build failed.\n{}", self.diagnostics(reply));

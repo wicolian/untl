@@ -278,3 +278,21 @@ export default function App() {
   assert.ok(r.html.includes(`<script src="/vendor/${three.file}" integrity="${three.integrity}" crossorigin="anonymous"></script>`));
   assert.ok(!r.html.includes("WebGLRenderer"), "three.js must not be inlined into the page");
 });
+
+test("with vendor files off (hosted runtime) three.js stays inline and the page names no /vendor/ file", LOCAL_ONLY, async () => {
+  const files = {
+    "src/App.tsx": `import { Scene3D } from "@/kit/scene";
+import { Mesh, BoxGeometry, MeshStandardMaterial } from "three";
+export default function App() {
+  return <div className="h-[70svh]"><Scene3D build={(scene) => {
+    scene.add(new Mesh(new BoxGeometry(3, 2, 3), new MeshStandardMaterial({ color: "#d8cbb8" })));
+  }} /></div>;
+}`,
+  };
+  const r = await runSandbox({ files, command: "build" }, { vendor: false });
+  shape(r);
+  assert.equal(r.ok, true, r.log);
+  assert.equal(r.vendor, undefined, "no vendor file: the hosted runtime could not serve it");
+  assert.ok(!r.html.includes("/vendor/"), "the page must not point at a /vendor/ file");
+  assert.ok(r.bytes < UNTL_APP_LIMIT, `${r.bytes} bytes is over the ${UNTL_APP_LIMIT} byte hosted app limit`);
+});

@@ -10,6 +10,8 @@ Changes that alter what an existing user sees or what a stored setting does. New
 
 **Who sees it:** app builders; existing apps and kit-only builds are unchanged.
 
+**Hosted (same branch, review pass):** where apps are published to the hosted guest runtime, these abilities are off until wired, so no hosted build fails on them: `add_package` is not offered with the sandbox Lambda; three.js and Scene3D are offered only when the sandbox image says it has them (`UNTL_SANDBOX_KIT=three`); vendor files are never split out (three.js stays inline, under the 345 KB app limit); the API card is not shown and launching or releasing an app with an `http` function is refused with one plain sentence. An HTTP action that changes something outside (any method but GET) is not open to anonymous link visitors unless the app names `guest` in `who`. The gate also refuses tarballs that bundle their own `node_modules` or list `bundleDependencies`, never writes an unpacked file past the size cap, and checks dependency names with the sandbox's rule.
+
 **Why:** brief "Untl: let the builder add npm packages and call outside APIs, safely". Tests: `packages.rs`, `vendor.rs`, `builder/tests.rs`, `hands_tests.rs`, `sandbox/test/contract.test.mjs`.
 
 ## 2026-12-20 Clean pass

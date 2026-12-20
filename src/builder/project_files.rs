@@ -191,13 +191,13 @@ fn diagnostics(reply: &Reply) -> Value {
 }
 
 /// Build the files; on a pass, the page with the app's settings, ready to store.
-async fn build(files: &Files, packages: &serde_json::Value, sandbox: &Sandbox) -> Outcome<Result<String, Value>> {
+async fn build(files: &Files, lock: &crate::packages::Lockfile, sandbox: &Sandbox) -> Outcome<Result<String, Value>> {
     let reply = sandbox
-        .build(files, packages)
+        .build(files, &lock.sandbox_packages())
         .await
         .map_err(|_| Error::bad("The build sandbox is not available. Try again in a moment."))?;
-    if reply.ok && !reply.vendor.is_empty() {
-        crate::vendor::store_all(&reply.vendor)
+    if reply.ok {
+        crate::vendor::store_all(&reply.vendor, lock, sandbox.vendor_ok())
             .map_err(|e| Error::bad_text(format!("The app built, but its vendor files could not be stored: {e}")))?;
     }
     let Some(html) = reply.html.as_deref().filter(|_| reply.ok) else {
@@ -258,7 +258,7 @@ async fn build_and_store(
         })
         .await?;
     let lock = crate::packages::Lockfile::from_value(&packages);
-    let file = match build(&files, &lock.sandbox_packages(), sandbox).await? {
+    let file = match build(&files, &lock, sandbox).await? {
         Ok(file) => file,
         Err(failed) => return Ok(Json(failed)),
     };

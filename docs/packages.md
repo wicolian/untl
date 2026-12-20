@@ -16,12 +16,19 @@ The builder can ask for an npm package that is not in the fixed kit, and the ser
 | No lifecycle install scripts (`preinstall`, `install`, `postinstall`, `prepare`); `hasInstallScript` also refuses | refused |
 | Permissive licence: MIT, ISC, BSD-2-Clause, BSD-3-Clause, Apache-2.0, MPL-2.0, 0BSD, Unlicense | refused otherwise |
 | No high or critical advisory from the npm advisory bulk API (`registry.npmjs.org/-/npm/v1/security/advisories/bulk`) | refused |
-| Tarball sha512 matches the registry integrity, size caps per package and per project (`UNTL_PACKAGE_MAX_BYTES`, `UNTL_PACKAGE_MAX_PROJECT_BYTES`) | 80 MB package, 200 MB project |
+| Tarball sha512 matches the registry integrity, size caps per package and per project (`UNTL_PACKAGE_MAX_BYTES`, `UNTL_PACKAGE_MAX_PROJECT_BYTES`); no file is ever written past the cap | 80 MB package, 200 MB project |
+| Nothing bundled: a tarball with a `node_modules/` folder or a `bundleDependencies` list carries code the gate never checked | refused |
+| Dependency names follow the same lowercase npm rule as the sandbox (no path tricks) | refused otherwise |
+| The advisory answer must be readable; a network error or an unreadable answer refuses the package (fail closed) | refused |
 
 4. Approved packages enter the content-addressed cache (`UNTL_PACKAGE_CACHE`, default `.untl/packages`): `tarballs/<sha512 hex>.tgz` and `packages/<sha512 hex>/`. The package is pinned in the project's lockfile (stored with the project source), so another workspace's project never gets it unless it was added there too.
 5. The build sandbox receives the project's pinned packages and links them from the cache only. It still installs nothing and has no network. Imports of approved packages (and of three.js from the kit) are served as separate content-addressed vendor files (see [Build sandbox](sandbox.md)).
 
 A refusal is one line and names an alternative already in the kit where one fits, for example `date-fns is already in the kit.` or `The kit already has SVG charts: BarChart, LineChart, DonutChart, ShareBar and Pace from @/kit/charts.` The build steps show the approval: `Added dayjs@1.11.13 (checked: age, downloads, no install scripts, advisories clean, MIT)`.
+
+## Where it is available
+
+`add_package` is offered only when the build sandbox runs on the same machine as the server and can read its package cache (`UNTL_SANDBOX_CLI`, the default). With the hosted sandbox Lambda (`UNTL_SANDBOX_FUNCTION`), a sandbox container (`UNTL_SANDBOX_URL`) or `UNTL_PACKAGE_BUCKET` set, the builder is told packages are not available here, the tool is not in its list, and a call is refused in one line. Vendor files are split out only when this server also serves the app pages (no `UNTL_GUEST_ORIGIN`); otherwise packages and three.js stay inline in the page. three.js and `Scene3D` are offered only when the sandbox has them: a local sandbox is read from its template, a hosted image says so in `UNTL_SANDBOX_KIT=three` (set only after that image is deployed).
 
 ## Hosted adapter
 

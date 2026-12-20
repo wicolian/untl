@@ -237,12 +237,13 @@ pub async fn rebuild(source: &str) -> Outcome<String> {
     let gone = || Error::bad("This version could not be built again. Choose another version.");
     let source: Source = serde_json::from_str(source).map_err(|_| gone())?;
     let lock = crate::packages::Lockfile::from_value(&source.packages);
-    let reply = sandbox::Sandbox::configured()
+    let sandbox = sandbox::Sandbox::configured();
+    let reply = sandbox
         .build(&source.files, &lock.sandbox_packages())
         .await
         .map_err(|_| Error::bad("The build sandbox is not available. Try again in a moment."))?;
-    if reply.ok && !reply.vendor.is_empty() {
-        crate::vendor::store_all(&reply.vendor).map_err(|_| gone())?;
+    if reply.ok {
+        crate::vendor::store_all(&reply.vendor, &lock, sandbox.vendor_ok()).map_err(|_| gone())?;
     }
     let html = reply.html.filter(|_| reply.ok).ok_or_else(gone)?;
     let settings = source.files.get("src/untl.json").map(String::as_str);

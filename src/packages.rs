@@ -583,6 +583,9 @@ impl Gate {
             .advisories(&Value::Object(bulk))
             .await
             .map_err(|e| Refusal(format!("The advisory check could not run: {e}")))?;
+        if !advisories.is_object() {
+            return Err(Refusal("The advisory check sent an answer the gate could not read, so nothing was added.".into()));
+        }
         for (pkg, r) in &resolved {
             check_advisories(pkg, &r.version, &advisories)?;
         }
@@ -710,6 +713,12 @@ impl Gate {
                 };
                 let Some(deps) = meta["dependencies"].as_object() else { continue };
                 for (dep, range) in deps {
+                    if !dependency_name_ok(dep) {
+                        return Err(Refusal(format!(
+                            "{pkg}@{ver} depends on {dep:?}, which is not a valid npm package name, so the gate refuses it. {}",
+                            suggest(root)
+                        )));
+                    }
                     let range = range.as_str().unwrap_or("*");
                     let depth = depths.get(&pkg).copied().unwrap_or(0) + 1;
                     if depth > self.config.max_depth {
@@ -907,12 +916,34 @@ impl Gate {
                 if count > 20_000 {
                     return Err(Refusal(format!("{pkg}@{version} has more than 20,000 files, over the package limit.")));
                 }
+                // Files a dependency bundles inside its own tarball never went
+                // through the gate (licence, advisories, age), so they are refused.
+                if rel.split('/').any(|p| p == "node_modules") {
+                    return Err(Refusal(format!(
+                        "{pkg}@{version} bundles other packages inside its tarball ({path}), which the gate cannot check. {}",
+                        suggest(pkg)
+                    )));
+                }
                 let target = root.join(rel);
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent).map_err(|_| Refusal("The package could not be unpacked.".into()))?;
                 }
+                let too_big = || {
+                    Refusal(format!(
+                        "{pkg}@{version} unpacks to more than {} MB, over the package limit. {}",
+                        self.config.max_package_bytes / (1024 * 1024),
+                        suggest(pkg)
+                    ))
+                };
+                // Check the declared size first and never write past the cap, so one
+                // highly compressed entry cannot fill the disk before the check runs.
+                let room = (self.config.max_package_bytes as u64).saturating_sub(total);
+                if entry.header().size().unwrap_or(u64::MAX) > room {
+                    return Err(too_big());
+                }
                 let mut out = std::fs::File::create(&target).map_err(|_| Refusal("The package could not be unpacked.".into()))?;
-                let written = std::io::copy(&mut entry, &mut out).map_err(|_| Refusal("The package could not be unpacked.".into()))?;
+                let written = std::io::copy(&mut std::io::Read::take(&mut entry, room + 1), &mut out)
+                    .map_err(|_| Refusal("The package could not be unpacked.".into()))?;
                 total += written;
                 if total > self.config.max_package_bytes as u64 {
                     return Err(Refusal(format!(
@@ -926,6 +957,19 @@ impl Gate {
                 .map_err(|_| Refusal(format!("{pkg}@{version} has no readable package.json in its tarball.")))?;
             let manifest: Value = serde_json::from_str(&manifest_text)
                 .map_err(|_| Refusal(format!("{pkg}@{version} has no readable package.json in its tarball.")))?;
+            for key in ["bundleDependencies", "bundledDependencies"] {
+                let bundles = match &manifest[key] {
+                    Value::Array(list) => !list.is_empty(),
+                    Value::Bool(b) => *b,
+                    _ => false,
+                };
+                if bundles {
+                    return Err(Refusal(format!(
+                        "{pkg}@{version} bundles other packages inside its tarball, which the gate cannot check. {}",
+                        suggest(pkg)
+                    )));
+                }
+            }
             if manifest["name"].as_str() != Some(pkg) || manifest["version"].as_str() != Some(version) {
                 return Err(Refusal(format!(
                     "{pkg}@{version} tarball holds {}@{}, which does not match the registry metadata.",
@@ -1029,15 +1073,26 @@ fn valid_name(name: &str) -> bool {
     if name.starts_with('.') || name.starts_with('_') {
         return false;
     }
-    let rest = match name.strip_prefix('@') {
-        Some(scoped) => match scoped.split_once('/') {
-            Some((scope, pkg)) if !scope.is_empty() && !pkg.is_empty() && !pkg.contains('/') => pkg,
-            _ => return false,
-        },
-        None => name,
+    // Same rule as the sandbox's PACKAGE_NAME: each part starts with a letter or
+    // digit and holds only lowercase letters, digits and - _ . ~
+    let part_ok = |part: &str| {
+        part.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && part.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.' | '~'))
     };
-    rest.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.' | '~'))
-        && !name.contains("..")
+    let ok = match name.strip_prefix('@') {
+        Some(scoped) => match scoped.split_once('/') {
+            Some((scope, pkg)) => part_ok(scope) && part_ok(pkg) && !pkg.contains('/'),
+            None => false,
+        },
+        None => part_ok(name),
+    };
+    ok && !name.contains("..")
+}
+
+/// A dependency name as the sandbox links it (sandbox/run.mjs PACKAGE_NAME):
+/// lowercase npm rules, so no path tricks and nothing the build would refuse later.
+fn dependency_name_ok(name: &str) -> bool {
+    valid_name(name)
 }
 
 fn doc_versions(doc: &Value) -> Vec<String> {
@@ -1583,6 +1638,23 @@ pub(crate) mod tests {
         small.config.max_package_bytes = 1000;
         let err = small.add(&mut lock, "huge-pkg", None, "needed").await.unwrap_err();
         assert!(err.0.contains("unpacks to more than"), "{}", err.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_dependency_that_bundles_unchecked_packages_inside_its_tarball_is_refused() {
+        let (fake, base) = fake_server().await;
+        // A transitive dependency ships its own node_modules: that code never
+        // went through the licence, advisory or age checks.
+        fake.add("left-pad", "1.3.0", old(), 5_000_000, json!({"helper-lib": "^2.0.0"}), None, "MIT", &[]);
+        fake.add("helper-lib", "2.0.0", old(), 20_000, json!({}), None, "ISC",
+            &[("package/node_modules/hidden-gpl/index.js", "module.exports = 1;")]);
+        let dir = std::env::temp_dir().join(format!("untl-cache-{}", crate::model::token()));
+        let gate = gate_for(&base, &dir);
+        let mut lock = Lockfile::default();
+        let refusal = gate.add(&mut lock, "left-pad", None, "pad").await.unwrap_err();
+        assert!(refusal.0.contains("helper-lib@2.0.0 bundles other packages"), "{refusal}");
+        assert!(lock.packages.is_empty(), "nothing is pinned after a refusal");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

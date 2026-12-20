@@ -151,3 +151,6 @@ A function can call a connected HTTP API on the server instead of running QuickJ
 ```
 
 The endpoint name comes from the HTTP connector saved in Connections (or from the API card in the build chat). The page passes the endpoint's parameters by name with `call("fetch_post", { id: 1 })`. The secret stays sealed on the server; egress resolves and pins the host, refuses private addresses and redirects to other hosts. See [connect.md](connect.md).
+
+- An action whose endpoint changes something (POST, PUT, PATCH, DELETE) is not open to anonymous link visitors by default, because the owner's secret signs the call: without `who`, a link guest gets 403. Name `"guest"` (or `"anyone"`) in `who` to open it on purpose.
+- Hosted Untl does not run HTTP actions yet: published apps there are served by the guest runtime, which cannot reach the sealed connection. On a server with `UNTL_GUEST_ORIGIN` the builder never offers the API card or an `http` function, `POST /api/connections/http/quick` is refused, and launching or releasing an app with an `http` function is refused with one plain sentence before anyone uses it. Self-hosted servers without a guest runtime run them as above.

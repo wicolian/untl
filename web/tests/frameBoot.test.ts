@@ -185,3 +185,18 @@ test("a draft preview runs its declared tables and sample loader in memory, not 
   const plain = boot(false);
   assert.equal(plain.untl.tables, undefined);
 });
+
+test("the frame may load scripts only from its own /vendor/ path, never the whole origin", () => {
+  const g = globalThis as unknown as { location?: unknown };
+  const before = g.location;
+  g.location = { protocol: "https:", origin: "https://app.example" };
+  try {
+    const doc = documentFor("<!doctype html><html><body>Hi</body></html>", { data: {}, links: [], state: {}, server: false }, false);
+    const csp = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(doc)?.[1] ?? "";
+    const scriptSrc = /script-src ([^;]*)/.exec(csp)?.[1].trim().split(/\s+/) ?? [];
+    assert.deepEqual(scriptSrc, ["'unsafe-inline'", "https://app.example/vendor/"]);
+    assert.match(csp, /connect-src 'none'/);
+  } finally {
+    g.location = before;
+  }
+});

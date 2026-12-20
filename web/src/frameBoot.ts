@@ -30,9 +30,9 @@ export function documentFor(
   const themeStyle = theme ? `<style>${themeCss(theme)}</style>` : "";
   const previewOn = !!initial.previewTables;
   // Vendor files (vetted packages and heavy kit libraries) are immutable scripts
-  // served from the app's own origin. The frame is opaque-origin, so the origin
-  // is named explicitly; no other script origin is allowed.
-  const vendorOrigin = typeof location !== "undefined" && /^https?:$/.test(location.protocol) ? location.origin : "";
+  // served from the app's own origin under /vendor/. The frame is opaque-origin,
+  // so that path is named explicitly: no other script path or origin is allowed.
+  const vendorOrigin = typeof location !== "undefined" && /^https?:$/.test(location.protocol) ? location.origin + "/vendor/" : "";
   const boot = `<!doctype html><meta charset="utf-8">
  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'${previewOn ? " 'unsafe-eval'" : ""}${vendorOrigin ? " " + vendorOrigin : ""}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">${themeStyle}
  <meta name="referrer" content="no-referrer"><script>

@@ -70,6 +70,9 @@ pub(crate) async fn call(body: Value) -> Outcome<Value> {
     if origin().is_none() {
         return Err(Error::bad("The AWS runtime is offline."));
     }
+    if crate::tables::has_http_action(&body["snapshot"]["functions"]) {
+        return Err(Error::bad(crate::tables::HTTP_ACTIONS_OFF));
+    }
     let reply = invoke("untl-runtime-v1", body).await?;
     unpack(reply)
 }
@@ -247,6 +250,11 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
                 | "lockedContacts"
         )
     });
+    // The guest runtime refuses HTTP actions (501); refuse here so the owner
+    // hears it before publishing, not their users after.
+    if obj.get("functions").is_some_and(crate::tables::has_http_action) {
+        return Err(Error::bad(crate::tables::HTTP_ACTIONS_OFF));
+    }
     obj.insert("server".into(), json!(server));
     if std::env::var("UNTL_VOICE_AVAILABLE").as_deref() == Ok("1") {
         obj.insert("voice".into(), json!(true));

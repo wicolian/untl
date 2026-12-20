@@ -689,3 +689,62 @@ async fn a_named_http_action_calls_the_api_and_keeps_the_secret_off_every_respon
     assert!(!brief.contains("SECRET-API-KEY") && !brief.contains("SECRET-QUICK-KEY"), "{brief}");
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+/// The owner's sealed secret signs every HTTP action. One that changes data in
+/// the outside API (POST, PUT, PATCH, DELETE) is not open to anonymous link
+/// visitors unless the app names them in `who`.
+#[tokio::test]
+async fn a_link_guest_cannot_run_an_http_write_action_the_app_did_not_open_to_guests() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = hits.clone();
+    let api = Router::new().route(
+        "/orders",
+        axum::routing::post(move || {
+            let counter = counter.clone();
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Json(json!({"id": "o-1"}))
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+
+    let path = PathBuf::from("target").join(format!("hands-http-write-{}", token())).join("state.sqlite3");
+    let db = Database::open(path.clone()).unwrap();
+    let api_app = router(db.clone(), path.with_extension("dist"));
+    let owner = signup(&api_app, "owner").await;
+    let (code, saved) = call(
+        &api_app,
+        &owner,
+        "/api/connections/http",
+        json!({"url": url, "header": "X-Api-Key", "secret": "SECRET-API-KEY", "internal": true,
+            "endpoints": [{"name": "place", "method": "POST", "path": "/orders", "params": ["item"]}]}),
+    )
+    .await;
+    assert_eq!(code, 200, "{saved}");
+    let settings = json!({
+        "untl": 1, "title": "Orders",
+        "functions": {
+            "place_order": {"label": "Place order", "http": {"endpoint": "place"}},
+            "guest_order": {"label": "Guest order", "who": ["guest"], "http": {"endpoint": "place"}}
+        }
+    });
+    let file = format!(
+        "<!doctype html><html><head><script type=\"application/json\" id=\"untl-app\">\n{}\n</script><title>Orders</title></head><body></body></html>",
+        serde_json::to_string_pretty(&settings).unwrap()
+    );
+    let (code, app) = call(&api_app, &owner, "/api/apps", json!({"title":"Orders","html":file,"file":file,"selection":[],"deadline":now()+600_000})).await;
+    assert_eq!(code, 200, "{app}");
+    let token = app["token"].as_str().unwrap().to_string();
+
+    let (code, out) = call(&api_app, "", &format!("/api/share/{token}/fn/place_order"), json!({"input": {"item": "x"}})).await;
+    assert_eq!(code, 403, "{out}");
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "a refused write must not reach the API");
+    // Named in who, a guest may run it.
+    let (code, out) = call(&api_app, "", &format!("/api/share/{token}/fn/guest_order"), json!({"input": {"item": "x"}})).await;
+    assert_eq!(code, 200, "{out}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

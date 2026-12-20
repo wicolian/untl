@@ -85,8 +85,48 @@ pub fn store(dir: &FsPath, file: &VendorFile) -> Result<(), String> {
     }
 }
 
-/// Store every vendor file a build returned.
-pub fn store_all(files: &[VendorFile]) -> Result<(), String> {
+/// Heavy kit libraries the sandbox may split into vendor files (sandbox/run.mjs HEAVY_KIT).
+pub const HEAVY_KIT: [&str; 1] = ["three"];
+/// three.js minified is about 0.7 MB; no vendor file is near this.
+const MAX_VENDOR_BYTES: usize = 6 * 1024 * 1024;
+
+/// The file-name stem the sandbox gives a package (`@scope/pkg` becomes `@scope__pkg`).
+fn safe_stem(name: &str) -> String {
+    name.replace('/', "__")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '@' | '-') { c } else { '_' })
+        .collect()
+}
+
+/// Check every vendor file a build returned against what this project may
+/// load, then store them. A file must name a package pinned in the project's
+/// lockfile (at its pinned version) or a heavy kit library, and its name must
+/// be `<name>@<version>-<sha256>.js`. `served` is false when this server does
+/// not serve the app's pages (hosted guest runtime): then the page would point
+/// at files no host serves, so the build is refused instead.
+pub fn store_all(files: &[VendorFile], lock: &crate::packages::Lockfile, served: bool) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    if !served {
+        return Err("This server cannot serve vendor files to published apps yet, so the build sandbox must keep packages inline.".into());
+    }
+    for file in files {
+        let pinned = lock.packages.get(&file.name);
+        let kit = HEAVY_KIT.contains(&file.name.as_str());
+        if pinned.is_none() && !kit {
+            return Err(format!("The build returned a vendor file for {}, which this project has not added.", file.name));
+        }
+        if pinned.is_some_and(|p| p.version != file.version) {
+            return Err(format!("The build returned {}@{}, but this project pins another version.", file.name, file.version));
+        }
+        if !file.file.starts_with(&format!("{}@{}-", safe_stem(&file.name), file.version)) {
+            return Err(format!("The vendor file {} does not match its package name and version.", file.file));
+        }
+        if file.code.len() > MAX_VENDOR_BYTES {
+            return Err(format!("The vendor file for {} is over {} MB.", file.name, MAX_VENDOR_BYTES / (1024 * 1024)));
+        }
+    }
     let dir = dir();
     for file in files {
         store(&dir, file)?;
@@ -156,5 +196,27 @@ mod tests {
         bad_integrity.integrity = "sha384-wrong".into();
         assert!(store(&dir, &bad_integrity).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_build_may_store_vendor_files_only_for_its_own_pinned_packages_and_kit() {
+        let make = |name: &str, version: &str, code: &str| {
+            let (sha256, integrity) = hashes(code);
+            let file = format!("{}@{version}-{sha256}.js", safe_stem(name));
+            VendorFile { name: name.into(), version: version.into(), url: format!("/vendor/{file}"), file, sha256, integrity, code: code.into() }
+        };
+        let mut lock = crate::packages::Lockfile::default();
+        lock.packages.insert("dayjs".into(), crate::packages::Locked {
+            version: "1.11.13".into(), integrity: "sha512-x".into(), key: "k".repeat(128), license: "MIT".into(), direct: true, bytes: 1,
+        });
+        // A file for a package this project never added: any script on the server's origin.
+        let stray = make("evil-lib", "1.0.0", "window.x=1;");
+        assert!(store_all(std::slice::from_ref(&stray), &lock, true).unwrap_err().contains("has not added"));
+        // The pinned package at another version.
+        let other = make("dayjs", "9.9.9", "window.y=1;");
+        assert!(store_all(std::slice::from_ref(&other), &lock, true).unwrap_err().contains("another version"));
+        // Where pages are published by the hosted runtime, no vendor file can be served.
+        let kit = make("three", "0.187.0", "window.z=1;");
+        assert!(store_all(std::slice::from_ref(&kit), &lock, false).is_err());
     }
 }

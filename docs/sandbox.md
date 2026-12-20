@@ -140,7 +140,9 @@ The type check and the bundler run side by side; the bundle is kept only when th
 Vetted packages and heavy kit libraries are built into separate content-addressed scripts, never inlined into the app page:
 
 - The file name is `/vendor/<name>@<version>-<sha256>.js` (a scoped name uses `@scope__name`). The server verifies the sha256 and sha384 integrity from the sandbox reply before storing it, and serves it from the same origin as the app frame with `cache-control: public, max-age=31536000, immutable` and `access-control-allow-origin: *` so an opaque-origin sandboxed frame can verify Subresource Integrity.
-- The page loads each file with `<script src="/vendor/..." integrity="sha384-..." crossorigin="anonymous"></script>` and the frame CSP allows `script-src 'unsafe-inline' <app origin>` only.
+- The page loads each file with `<script src="/vendor/..." integrity="sha384-..." crossorigin="anonymous"></script>` and the frame CSP allows `script-src 'unsafe-inline' <app origin>/vendor/` only: no other path on the app's origin and no other origin.
+- The server stores a returned vendor file only when it names a package pinned in that project's lockfile (at its pinned version) or a heavy kit library, matches `<name>@<version>-<sha256>.js`, and is under 6 MB.
+- Splitting is on only when the caller serves `/vendor/`: `runSandbox(request, { vendor: false })` keeps everything inline. The Lambda entry (`lambda.mjs`) always passes `vendor: false` (the hosted guest runtime has no vendor files yet); the container (`server.mjs`) splits only with `UNTL_SANDBOX_VENDOR=1`; a local server sets `UNTL_SANDBOX_VENDOR=0` for its CLI sandbox when apps are published to a guest runtime. Inline, a minimal three.js scene still fits under the 345 KB hosted app limit.
 - Local servers store vendor files in `UNTL_VENDOR_DIR` (default `.untl/vendor`).
 - Hosted adapter (documented, not wired on this server yet): `s3://<bucket>/vendor/<file>` written when a build returns a file; the runtime image downloads or mounts them at `/opt/untl/vendor` (`UNTL_VENDOR_DIR`) and the runtime answers `GET /vendor/<file>` the same way. `src/vendor.rs` holds the name and hash checks.
 

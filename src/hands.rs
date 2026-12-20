@@ -1785,6 +1785,9 @@ struct QuickHttp {
 /// a one-endpoint HTTP connector. The secret is sealed at once and never returned.
 async fn put_http_quick(State(db): State<Database>, h: HeaderMap, Json(input): Json<QuickHttp>) -> Outcome<Json<Value>> {
     let user = db.transact(move |conn, _| owner(conn, &h)).await?;
+    if !crate::tables::http_actions_available() {
+        return Err(Error::bad(crate::tables::HTTP_ACTIONS_OFF));
+    }
     let method = input.method.as_deref().unwrap_or("GET").trim().to_ascii_uppercase();
     let path = input.path.as_deref().unwrap_or("/").trim().to_owned();
     let path = if path.is_empty() { "/".to_owned() } else { path };
