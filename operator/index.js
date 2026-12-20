@@ -194,21 +194,7 @@ async function reserveNexus(scope, demo, expires, reservation) {
   const items = [];
   const labels = [];
   if (demo) {
-    items.push({
-      Update: {
-        TableName,
-        Key: key("nexus:workspace:" + scope),
-        UpdateExpression: "SET purgeAt = :ttl, #reservation = :one ADD attempts :one",
-        ExpressionAttributeNames: { "#reservation": "run_" + reservation },
-        ConditionExpression:
-          "attribute_not_exists(attempts) OR attempts < :limit",
-        ExpressionAttributeValues: {
-          ":one": { N: "1" },
-          ":limit": { N: String(DEMO_GENERATIONS) },
-          ":ttl": { N: String(expires || now + 86400) },
-        },
-      },
-    });
+    items.push(builds.reserveDemo(scope, reservation, expires || now + 86400, DEMO_GENERATIONS));
     labels.push("workspace");
   } else {
     items.push({
@@ -738,8 +724,12 @@ function invoke(dir, request, mode = "--invoke", nexus = {}) {
         timeout: 119000,
       },
       (e, out, stderr) => {
-        for (const line of (stderr || "").split("\n"))
+        for (const line of (stderr || "").split("\n")) {
           if (/^Nexus HTTP [0-9]{3} (context|quota|access|policy|other)$/.test(line)) console.warn(line);
+          // One fixed-field JSON line per Mobbin lookup (src/oauth/mobbin.rs
+          // log_line): status, time, error kind, card count. No token, no prompt.
+          else if (/^Mobbin search \{[\x20-\x7e]{1,600}\}$/.test(line)) console.log(line);
+        }
         if (e) return reject(Error("Operator invocation failed"));
         try {
           resolve(JSON.parse(out));
@@ -1919,7 +1909,14 @@ async function route(event) {
     const out = { statusCode: response.status,
       headers: response.html ? { ...headers, "content-type": "text/html; charset=utf-8" } : headers,
       body: response.body };
-    if (response.status >= 400) return out;
+    if (response.status >= 400) {
+      // Plan mode searches Mobbin beside the plan model call. When the plan
+      // fails after the Mobbin token was refreshed, the rotated refresh token
+      // must still be kept, or the workspace's grant stops working.
+      if (route === "/api/builder/plan" && meta && !bytes?.equals(changed))
+        await save(scope, meta, changed, expires, []).catch(() => {});
+      return out;
+    }
     if (registering && !mobbinClient) {
       const clientId = new URL(JSON.parse(response.body).url).searchParams.get("client_id");
       if (clientId) await db.send(new PutItemCommand({

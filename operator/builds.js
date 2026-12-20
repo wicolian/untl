@@ -49,6 +49,28 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
   // A build that produced nothing (failed, stopped or cancelled before saving a
   // version) gives that generation back. Signed-up workspaces use a daily call
   // counter instead and are not changed here.
+  //
+  // Each reservation is its own attribute, run_<slot owner>, on the workspace
+  // counter: a plan or another run reserved in between adds its own marker and
+  // never replaces this one, so each run is refunded at most once and only by
+  // its own id. reserveNexus in index.js puts this update in its transaction.
+  function reserveDemo(scope, reservation, ttl, limit) {
+    return {
+      Update: {
+        TableName,
+        Key: key("nexus:workspace:" + scope),
+        UpdateExpression: "SET purgeAt = :ttl, #reservation = :one ADD attempts :one",
+        ExpressionAttributeNames: { "#reservation": "run_" + reservation },
+        ConditionExpression:
+          "attribute_not_exists(attempts) OR attempts < :limit",
+        ExpressionAttributeValues: {
+          ":one": { N: "1" },
+          ":limit": { N: String(limit) },
+          ":ttl": { N: String(ttl) },
+        },
+      },
+    };
+  }
   async function refundDemo(scope, reservation) {
     if (typeof scope !== "string" || !scope.startsWith("demo:")) return;
     try {
@@ -324,5 +346,5 @@ module.exports = ({ db, TableName, key, get, load, save, readNexusKey, releaseBu
     }
   }
 
-  return { TASK, ROUTE, start, show, work, expire, refundDemo };
+  return { TASK, ROUTE, start, show, work, expire, reserveDemo, refundDemo };
 };
