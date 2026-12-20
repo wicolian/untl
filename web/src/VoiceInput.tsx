@@ -16,7 +16,7 @@ import { useVoice } from "./Voice";
 // note that says so. Audio never goes anywhere the owner did not configure.
 
 const SERVER_NOTE =
-  "Audio goes to the voice service this server is set up with. Untl does not keep the sound.";
+  "Your voice service transcribes the clip. Untl keeps no audio.";
 const BROWSER_NOTE =
   "Uses this browser's speech recognition. Audio is not sent to Untl.";
 
@@ -372,7 +372,7 @@ function HoldToTalk({
           </div>
           {held && !error && !sending && (
             <strong role="status">
-              Release to {serverVoice ? "send for transcription" : "add text"}.{" "}
+              Release to {serverVoice ? "send" : "add text"}.{" "}
               {"key" in held ? "Esc" : "Slide away"} to cancel.
             </strong>
           )}

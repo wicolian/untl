@@ -210,8 +210,8 @@
   bottom: calc(100% + 6px);
   left: 0;
   width: 100%;
-  padding: 10px 12px;
-  gap: 6px;
+  padding: 8px 12px;
+  gap: 4px;
   border-radius: 16px;
   box-shadow: var(--soft);
 }
