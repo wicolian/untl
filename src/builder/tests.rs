@@ -484,6 +484,31 @@ fn the_router_picks_a_template_for_ops_and_ticket_prompts() {
     assert_eq!(chosen("Event registration portal for our customer summit").as_deref(), Some("portal"));
 }
 
+#[test]
+fn the_router_picks_a_starter_for_jobs_that_end() {
+    let meta = json!({"datasets": [
+        {"name": "Accounts", "fields": ["account_id", "name", "arr", "renewal_date", "health"], "key": "account_id",
+         "sample": [{"account_id": "a1", "name": "One", "arr": 10, "renewal_date": "2027-01-31", "health": "red"}]},
+        {"name": "Tickets", "fields": ["ticket_id", "account_id", "subject", "priority", "status"], "key": "ticket_id",
+         "sample": [{"ticket_id": "t1", "account_id": "a1", "subject": "Outage", "priority": "high", "status": "open"}]}
+    ]});
+    let cases = [
+        ("Customer onboarding tracker that ends at go-live", "onboarding"),
+        ("Incident war room that ends at resolution", "incident"),
+        ("Quarterly board pack review that ends at the board meeting", "board-pack"),
+        ("Hiring loop scorecard that ends at offer", "hiring"),
+        ("Event check-in desk that ends after the event", "checkin"),
+        ("Renewal risk review that ends at the renewal date", "renewal-risk"),
+    ];
+    for (prompt, id) in cases {
+        let starter = starters::pick(prompt, &meta).unwrap_or_else(|| panic!("no starter for {prompt}"));
+        assert_eq!(starter.id, id, "prompt: {prompt}");
+        assert!(starter.files.contains_key("src/App.tsx"), "{} missing App.tsx", starter.id);
+        assert!(starter.files["src/untl.json"].contains("\"tables\""), "{} missing tables", starter.id);
+        assert!(starter.files["src/map-config.ts"].contains("dataset(\"Accounts\")"), "{} missing map data", starter.id);
+    }
+}
+
 #[tokio::test]
 async fn the_agent_cannot_edit_generated_actions_and_bad_action_names_are_escaped() {
     let (endpoint, seen) = nexus(json!([
