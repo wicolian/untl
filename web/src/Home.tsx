@@ -33,6 +33,7 @@ import type { Run } from "./types";
 import { AppLedger, EmptyLedger, type DraftProject } from "./AppLedger";
 import { useRole } from "./role";
 import { PromptGallery } from "./PromptGallery";
+import { KeepRunningBanner } from "./keepRunning";
 
 export const starterPrompts: {
   label: string;
@@ -497,6 +498,13 @@ export function Home({
         </div>
       </div>
       {below}
+      {apps && (
+        <KeepRunningBanner
+          apps={apps}
+          onChanged={() => void onRefresh()}
+          onOpen={(id) => onOpen("app/" + id)}
+        />
+      )}
       <div className="home-tabs" role="tablist" aria-label="Start">
         {(
           [

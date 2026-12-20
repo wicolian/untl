@@ -8,7 +8,7 @@ import {
   stockFields,
 } from "./Stock";
 import { period } from "./Retention";
-import { BrandMark, PoweredBy, pageBrand } from "./brand";
+import { BrandMark, MadeWith, PoweredBy, madeWith, pageBrand } from "./brand";
 import { siteOrigin } from "./CustomDomain";
 import { LayoutBinder } from "./LayoutTransfer";
 import Rehearsal, { type Candidate } from "./Rehearsal";
@@ -4396,7 +4396,11 @@ export function CustomApp({
               : "It was open for a set time, and that time is over. What people saved stays with the team that sent it."}
           </p>
           <p className="guest-ended-next">Need it again? Ask the person who sent you the link.</p>
-          <PoweredBy brand={pageBrand()} />
+          {madeWith() === true ? (
+            <MadeWith />
+          ) : madeWith() === null ? (
+            <PoweredBy brand={pageBrand()} />
+          ) : null}
         </section>
       </main>
     );
@@ -4679,7 +4683,11 @@ export function CustomApp({
             deadline={app.deadline}
             closedAt={app.closedAt}
           />
-          <PoweredBy brand={pageBrand()} />
+          {madeWith() === true ? (
+            <MadeWith />
+          ) : madeWith() === null ? (
+            <PoweredBy brand={pageBrand()} />
+          ) : null}
         </footer>
       )}
       {voiceListen.sheet}

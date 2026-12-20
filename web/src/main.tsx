@@ -275,6 +275,90 @@ function AccountId({ close }: { close: () => void }) {
     </Dialog>
   );
 }
+function takeTryPrompt() {
+  try {
+    const text = sessionStorage.getItem("untl-try-prompt");
+    if (text) sessionStorage.removeItem("untl-try-prompt");
+    return text || "";
+  } catch {
+    return "";
+  }
+}
+
+function JoinDialog({
+  close,
+  onJoined,
+}: {
+  close: () => void;
+  onJoined: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    const fields = Object.fromEntries(new FormData(e.currentTarget));
+    try {
+      await api<State>("/api/signup", fields);
+      setDone(true);
+      await onJoined();
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (done)
+    return (
+      <>
+        <h2>Account created</h2>
+        <p>Your draft is now in your workspace. You can publish it.</p>
+        <button type="button" className="u-primary" onClick={close}>
+          Continue
+        </button>
+      </>
+    );
+  return (
+    <form className="join-form" onSubmit={submit}>
+      <h2>Create your free account</h2>
+      <p>Keep this app, publish it and invite your team.</p>
+      <label>
+        Your name
+        <input name="name" required maxLength={64} autoComplete="name" />
+      </label>
+      <label>
+        Email
+        <input
+          name="email"
+          type="email"
+          required
+          maxLength={254}
+          autoComplete="email"
+          placeholder="you@company.com"
+        />
+      </label>
+      <label>
+        Password
+        <input
+          name="password"
+          type="password"
+          required
+          minLength={8}
+          autoComplete="new-password"
+          placeholder="At least 8 characters"
+        />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <button className="u-primary" disabled={busy}>
+        {busy ? "Creating account…" : "Create account"}
+      </button>
+    </form>
+  );
+}
+
 function Workspace({
   state,
   refresh,
@@ -285,6 +369,8 @@ function Workspace({
   exit: () => void;
 }) {
   const { user, runs, sources } = state;
+  const [tryPrompt] = useState(takeTryPrompt);
+  const [joinOpen, setJoinOpen] = useState(false);
   const role = useRole();
   const place = useWorkspaceLabel();
   const [page, show] = useState(location.hash.slice(1) || "create");
@@ -321,7 +407,7 @@ function Workspace({
       return !f;
     });
   };
-  const [storedPrompt, preserve] = useState("");
+  const [storedPrompt, preserve] = useState(tryPrompt);
   const [session, changeSession] = useState<{
     key: number;
     seed?: string;
@@ -332,7 +418,7 @@ function Workspace({
     startTemplate?: string;
     startModal?: "layout" | "source";
     autoBuild?: boolean;
-  }>({ key: 0 });
+  }>(() => (tryPrompt ? { key: 1, autoBuild: true } : { key: 0 }));
   // A sidebar visit should return to this tab's draft. New app creates a
   // separate editing session, even when the same owner starts it.
   const draftReturn = useMemo<{ current?: DraftReturn }>(
@@ -851,7 +937,9 @@ function Workspace({
           <span>{firstGlyph(user.name).toUpperCase()}</span>
           <div className="side-label">
             {user.name}
-            <small>{isDemo ? "24-hour demo" : place}</small>
+            <small>
+              {isDemo ? "24-hour demo" : state.sandbox ? "Preview, 24 hours" : place}
+            </small>
           </div>
           <button
             className={"u-icon" + (inSettings ? " active" : "")}
@@ -873,7 +961,11 @@ function Workspace({
             <Menu size={19} />
           </button>
           <span className="u-workspace">
-            {isDemo ? "Demo workspace" : "Workspace"}
+            {isDemo
+              ? "Demo workspace"
+              : state.sandbox
+                ? "Preview workspace"
+                : "Workspace"}
           </span>
           <Theme />
         </header>
@@ -886,6 +978,21 @@ function Workspace({
                 : "stage"
           }
         >
+          {state.sandbox && (
+            <div className="sandbox-bar" role="status">
+              <span>
+                <strong>Preview workspace.</strong> Create a free account to
+                keep this app and publish it.
+              </span>
+              <button
+                type="button"
+                className="u-primary"
+                onClick={() => setJoinOpen(true)}
+              >
+                Create account
+              </button>
+            </div>
+          )}
           <Suspense fallback={<Loading />}>
           {fetchError && (
             <div className="error" role="alert">
@@ -1460,6 +1567,11 @@ function Workspace({
           </Suspense>
         </main>
       </div>
+      {joinOpen && (
+        <Dialog label="Create your account" close={() => setJoinOpen(false)}>
+          <JoinDialog close={() => setJoinOpen(false)} onJoined={refresh} />
+        </Dialog>
+      )}
       {dialog && (
         <Dialog
           label={

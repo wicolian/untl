@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api } from "./api";
+import { optional } from "./optional";
 import { BrandMark, PoweredBy, type PageBrand } from "./brand";
 import "./brandSettings.css";
 
@@ -86,7 +87,14 @@ export function BrandSettings() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [plan, setPlan] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    void optional<{ current: { plan: string } }>("/api/billing").then((r) => {
+      if (r.state === "ok") setPlan(r.data.current.plan);
+      else if (r.state === "missing") setPlan("free");
+    });
+  }, []);
 
   useEffect(() => {
     api<{ brand: Brand | null }>("/api/brand")
@@ -328,6 +336,16 @@ export function BrandSettings() {
               />
               <Label htmlFor="brand-powered">Show “Powered by Untl”</Label>
             </div>
+            {plan === "free" ? (
+              <p className="brand-hint">
+                Made with Untl shows on your apps on the free Pilot plan. A
+                paid plan removes it.
+              </p>
+            ) : plan ? (
+              <p className="brand-hint">
+                Your plan removes the Made with Untl footer from your apps.
+              </p>
+            ) : null}
             {error && (
               <p className="brand-hint is-error" role="alert">
                 {error}

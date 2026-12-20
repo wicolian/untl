@@ -3,6 +3,7 @@ import { Globe, Lock } from "lucide-react";
 import { outputLabel, type StepDef } from "../liveTypes";
 import { Fold, Popover } from "./Popover";
 import { parseLocalInput } from "../time";
+import { PilotUpgradeLine } from "../keepRunning";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -201,6 +202,7 @@ export function PublishPanel({
         {warning}
         {hint && primaryDisabled && <p className="ed-pub-hint">{hint}</p>}
         {error}
+        <PilotUpgradeLine addingApp />
       </div>
       <div className="ed-pub-go">
         <Button

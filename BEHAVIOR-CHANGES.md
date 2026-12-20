@@ -2,6 +2,39 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: growth loops: Made with Untl footer, keep-running prompt, free members, build before signup (branch feat/growth-loops)
+
+**Before:** end-user pages carried no Untl link on the free plan, and the "Powered by Untl" toggle was the only footer
+control. An owner was not reminded when an app was close to its end or when a Pilot workspace was over its active app
+or outside user limits, and plan copy listed a builder count on every tier. Visitors on app.untl.fyi had to create an
+account before trying the builder.
+
+**After:** end-user pages (share links, embeds, own-domain pages, sign-in and guest links) carry a small "Made with
+Untl" footer link to https://untl.fyi?ref=app when the workspace is on Pilot (free) or the server has billing off.
+Paid plans (Design partner, Team, Enterprise) drop the footer; the plan is read by the operator and passed to the Rust
+server and the hosted runtime with the deploy. Settings > Brand says the footer shows on the free plan. When an app's
+deadline is within 48 hours or its CRM deal reaches a late stage (Contract sent, Decision maker bought in, Negotiation
+review), Home and the app's Until popover ask "Keep it running?" with Extend (+7 days, free within plan limits). When
+billing is on and the workspace is on Pilot over its active app or outside user limits, a plain line names the plan
+that fits; the same line appears in Publish when publishing another app would exceed Pilot limits. With billing off,
+only Extend shows. Invite, billing and pricing copy say "Members are always free" and no longer list builder counts.
+On app.untl.fyi a visitor can type a prompt and get an anonymous, 24-hour preview workspace (demo: scope, the demo AI
+allowance, 3 previews per address per hour and 60 a day globally) that can build drafts and plans but cannot publish
+or connect outside sources; signing up in the same browser moves the draft into the new account. On a local or
+self-hosted server the same route exists at POST /api/try with the same limits.
+
+**Who sees it:** guests and prospects of free-plan apps (new footer); owners of free-plan apps (Settings > Brand note);
+owners of apps near their deadline or with a late-stage deal (keep-running prompt); Pilot workspaces over limits (plan
+line, only when billing is on); members invite screens and pricing readers (free members copy); visitors to
+app.untl.fyi (try before signup). Self-hosted servers with no plan keep the footer and can turn off /api/try by closing
+sign-up.
+
+**Why:** product-led growth brief for 20 Dec 2026 (four loops). Boundary tests: `src/brand.rs` (plan to footer flag),
+`src/site.rs` (free link carries the flag), runtime `test.cjs` (flag on link and own-domain pages), `src/demo.rs`
+(anonymous builder cannot publish or connect sources, is rate limited, and its draft moves only for the same session),
+`src/hosted.rs` (draft adoption between databases), `operator/verify-growth.cjs` (hosted sandbox rules).
+
+
 ## 2026-12-20 Clean pass
 
 - Outside callers can no longer delete contacts used by any company rule through another app.

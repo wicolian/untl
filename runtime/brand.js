@@ -101,9 +101,14 @@ function tags(raw) {
   return `<style id="untl-brand">${style}</style><meta name="untl-brand" content="${attr(meta)}">`;
 }
 
-// Add the brand to a served page, before `</head>`.
-function inject(html, raw) {
-  const extra = tags(raw);
+// The "Made with Untl" footer flag the workspace plan decides. Free (Pilot)
+// pages carry "1"; paid plans carry "0" and hide the footer.
+const madeWithTag = show => `<meta name="untl-made-with" content="${show ? '1' : '0'}">`;
+
+// Add the brand and, when the deploy names a plan, the footer flag to a served
+// page, before `</head>`.
+function inject(html, raw, madeWith) {
+  const extra = tags(raw) + (typeof madeWith === 'boolean' ? madeWithTag(madeWith) : '');
   return extra && html.includes('</head>') ? html.replace('</head>', () => extra + '</head>') : html;
 }
 
@@ -116,4 +121,4 @@ function fromName(raw) {
   return name || null;
 }
 
-module.exports = { parse, tags, inject, fromName, contrast, onAccent, FONTS };
+module.exports = { parse, tags, inject, madeWithTag, fromName, contrast, onAccent, FONTS };

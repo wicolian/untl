@@ -57,6 +57,25 @@ export function BrandMark({
   );
 }
 
+/** The footer flag the server wrote: true on free plans, false on paid. */
+export function madeWith(): boolean | null {
+  const value = document
+    .querySelector('meta[name="untl-made-with"]')
+    ?.getAttribute("content");
+  return value === "1" ? true : value === "0" ? false : null;
+}
+
+/** The quiet footer link on free-plan end-user pages. */
+export function MadeWith() {
+  return (
+    <p className="brand-powered made-with">
+      <a href="https://untl.fyi?ref=app" target="_blank" rel="noreferrer">
+        Made with Untl
+      </a>
+    </p>
+  );
+}
+
 export function PoweredBy({ brand }: { brand: PageBrand | null }) {
   if (!brand?.powered) return null;
   return (
