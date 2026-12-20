@@ -476,9 +476,18 @@ pub const IDENTITY_PEOPLE: [&str; 2] = [ANA, BEN];
 /// and the story title. Real workspaces, ended apps and every other app never
 /// qualify.
 pub fn identity_people(conn: &Connection, app: &str, now: i64) -> Outcome<Option<Vec<&'static str>>> {
+    // Tests cannot set the process environment without racing other tests, so
+    // a test-only flag stands in for the demo scope. Production reads the env.
+    #[cfg(test)]
+    if TEST_DEMO_SCOPE.load(std::sync::atomic::Ordering::Relaxed) {
+        return identity_people_in(Some("demo:test"), conn, app, now);
+    }
     let scope = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
     identity_people_in(scope.as_deref(), conn, app, now)
 }
+
+#[cfg(test)]
+static TEST_DEMO_SCOPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The check above with the workspace scope passed in, so tests can prove a
 /// real account's scope and an unscoped server never qualify.
@@ -1651,12 +1660,7 @@ mod story_tests {
     /// the open as a demo person.
     #[tokio::test]
     async fn a_demo_story_link_signs_in_as_a_sample_person_and_ana_sees_only_northwind_rows() {
-        let old = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
-        // Tests share one process environment; demo:test still gives the demo
-        // host what it needs and never qualifies a real account.
-        unsafe {
-            std::env::set_var("UNTL_WORKSPACE_SCOPE", "demo:test");
-        }
+        super::TEST_DEMO_SCOPE.store(true, std::sync::atomic::Ordering::Relaxed);
         let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
         let db = Database::open(path.clone()).unwrap();
         let f = Fixture { app: router(db, path.with_extension("dist")), path };
@@ -1746,21 +1750,12 @@ mod story_tests {
             "{usage}"
         );
 
-        unsafe {
-            match old {
-                Some(value) => std::env::set_var("UNTL_WORKSPACE_SCOPE", value),
-                None => std::env::remove_var("UNTL_WORKSPACE_SCOPE"),
-            }
-        }
+        super::TEST_DEMO_SCOPE.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The scope check itself: only a `demo:` workspace scope can qualify.
     #[tokio::test]
     async fn only_a_demo_workspace_scope_can_offer_the_sample_people() {
-        let old = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
-        unsafe {
-            std::env::set_var("UNTL_WORKSPACE_SCOPE", "demo:test");
-        }
         let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
         let db = Database::open(path.clone()).unwrap();
         let f = Fixture { app: router(db.clone(), path.with_extension("dist")), path };
@@ -1784,12 +1779,6 @@ mod story_tests {
             })
             .await
             .unwrap();
-        unsafe {
-            match old {
-                Some(value) => std::env::set_var("UNTL_WORKSPACE_SCOPE", value),
-                None => std::env::remove_var("UNTL_WORKSPACE_SCOPE"),
-            }
-        }
         assert!(demo_scope, "a demo scope qualifies");
         assert!(!account_scope, "a real workspace scope never qualifies");
         assert!(!none, "an unscoped server never qualifies");
