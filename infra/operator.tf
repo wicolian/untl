@@ -171,6 +171,8 @@ resource "aws_lambda_function" "studio" {
       UNTL_GUEST_ORIGIN     = var.guest_zone_id == null ? aws_apigatewayv2_api.guest.api_endpoint : "https://run.untl.fyi"
       UNTL_NEXUS_ACCOUNTS   = "1"
       UNTL_SANDBOX_FUNCTION = local.sandbox
+      # The deployed sandbox image carries three.js (sandbox/deploy.sh); the builder offers 3D only when this lists it.
+      UNTL_SANDBOX_KIT = "three"
       # Custom site domains map their host onto this API and its default stage.
       UNTL_API_ID = aws_apigatewayv2_api.guest.id
       # New workspaces start with the map as the store (docs/design/map-store.md).
