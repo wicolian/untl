@@ -33,6 +33,7 @@ import type { Run } from "./types";
 import { AppLedger, EmptyLedger, type DraftProject } from "./AppLedger";
 import { jobChips, jobs, useWorkspaceJob } from "./jobs";
 import { useRole } from "./role";
+import { PromptGallery } from "./PromptGallery";
 
 export const starterPrompts: {
   label: string;
@@ -318,6 +319,11 @@ export type HomeProps = {
   // Studio drafts (projects never published), listed with the apps.
   projects?: DraftProject[];
   onOpenProject?: (projectId: string) => void;
+  // Plan mode: a new app gets a plan to approve before it builds.
+  planMode?: boolean;
+  onMode?: (mode: "plan" | "build") => void;
+  // A gallery card picked: open Plan mode with its prompt filled.
+  onPlanPrompt?: (text: string) => void;
 };
 
 export function Home({
@@ -343,6 +349,9 @@ export function Home({
   onMention,
   projects = [],
   onOpenProject,
+  planMode = true,
+  onMode,
+  onPlanPrompt,
 }: HomeProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const job = useWorkspaceJob();
@@ -464,6 +473,24 @@ export function Home({
           </ul>
         )}
         <div className="tools">
+          {onMode && (
+            <div className="mode-switch" role="group" aria-label="Build mode">
+              <button
+                type="button"
+                aria-pressed={planMode}
+                onClick={() => onMode("plan")}
+              >
+                Plan first
+              </button>
+              <button
+                type="button"
+                aria-pressed={!planMode}
+                onClick={() => onMode("build")}
+              >
+                Build now
+              </button>
+            </div>
+          )}
           {tools}
           <button
             disabled={!canBuild || !!busy}
@@ -505,6 +532,9 @@ export function Home({
           </button>
         ))}
       </div>
+      {onPlanPrompt && (
+        <PromptGallery onPick={onPlanPrompt} disabled={!!busy} />
+      )}
       <AgentDrafts
         drafts={drafts}
         onOpen={onOpenDraft}
