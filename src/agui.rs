@@ -156,6 +156,7 @@ struct RunEntry {
 struct RunInner {
     events: Vec<Value>,
     steps: Vec<Value>,
+    preview: Option<(u64, String)>,
     terminal: bool,
     status: &'static str,
     mapper: Mapper,
@@ -173,6 +174,7 @@ impl RunEntry {
             inner: Mutex::new(RunInner {
                 events: Vec::new(),
                 steps: Vec::new(),
+                preview: None,
                 terminal: false,
                 status: "running",
                 mapper: Mapper::default(),
@@ -198,12 +200,18 @@ impl RunEntry {
         }
     }
 
-    fn on_step(&self, step: Value) {
+    fn on_step(&self, mut step: Value) {
         if let Ok(mut inner) = self.inner.lock() {
+            let preview = builder::take_preview(&mut step);
             put_step(&mut inner.steps, step.clone());
             let events = inner.mapper.on_step(&step);
-            for event in events {
-                inner.events.push(event);
+            inner.events.extend(events);
+            if let Some(html) = preview {
+                let id = step["id"].as_u64().unwrap_or_default();
+                inner.preview = Some((id, html));
+                inner.events.push(state_delta(vec![json!({
+                    "op": "add", "path": "/previewUrl", "value": format!("events?preview={id}")
+                })]));
             }
             inner.version += 1;
             let v = inner.version;
@@ -357,6 +365,7 @@ fn lookup(id: &str) -> Option<Arc<RunEntry>> {
 struct Cursor {
     #[serde(default)]
     after: usize,
+    preview: Option<u64>,
 }
 
 /// Who is calling, and may they build? Same session and roles as the builder
@@ -487,7 +496,7 @@ async fn run(
     };
     let headers = h.clone();
     let mut prepared: Prepared = db
-        .transact(move |conn, _| builder::prepare(conn, &headers, start))
+        .transact(move |conn, _| builder::prepare_studio(conn, &headers, start))
         .await?;
 
     // The intent step asks one short question when something essential is
@@ -832,6 +841,10 @@ async fn events(
         return Err(Error::missing());
     }
     let inner = entry.inner.lock().map_err(|_| Error::internal())?;
+    if let Some(id) = cursor.preview {
+        let (_, html) = inner.preview.as_ref().filter(|(n, _)| *n == id).ok_or_else(Error::missing)?;
+        return Ok(Json(json!({"html": html})));
+    }
     let start = cursor.after.min(inner.events.len());
     let events = inner.events[start..].to_vec();
     let next = start + events.len();
@@ -1099,7 +1112,7 @@ impl Mapper {
             out.push(json!({"type": "TOOL_CALL_END", "timestamp": now_ms(), "toolCallId": call_id}));
             let done = state != "run";
             if done {
-                out.push(tool_result(&call_id, state, ms, detail));
+                out.push(tool_result(&call_id, state, ms, detail, text));
             }
             self.calls.insert(
                 id,
@@ -1114,7 +1127,7 @@ impl Mapper {
                 return;
             }
             if !call.done {
-                out.push(tool_result(&call.call_id, state, ms, detail));
+                out.push(tool_result(&call.call_id, state, ms, detail, text));
                 call.done = true;
                 call.detail = detail.to_owned();
             } else {
@@ -1129,7 +1142,7 @@ impl Mapper {
                 }
                 out.push(json!({"type": "TOOL_CALL_ARGS", "timestamp": now_ms(), "toolCallId": call_id, "delta": args.to_string()}));
                 out.push(json!({"type": "TOOL_CALL_END", "timestamp": now_ms(), "toolCallId": call_id}));
-                out.push(tool_result(&call_id, state, ms, detail));
+                out.push(tool_result(&call_id, state, ms, detail, text));
                 call.call_id = call_id;
                 call.tool = tool;
                 call.detail = detail.to_owned();
@@ -1148,7 +1161,7 @@ impl Mapper {
         }
         for call in self.calls.values_mut() {
             if !call.done {
-                out.push(tool_result(&call.call_id, state, 0, &call.detail));
+                out.push(tool_result(&call.call_id, state, 0, &call.detail, ""));
                 call.done = true;
             }
         }
@@ -1169,8 +1182,11 @@ fn delta_text(previous: &str, next: &str) -> String {
     format!(" {next}")
 }
 
-fn tool_result(call_id: &str, state: &str, ms: u64, detail: &str) -> Value {
+fn tool_result(call_id: &str, state: &str, ms: u64, detail: &str, text: &str) -> Value {
     let mut content = json!({"state": state, "ms": ms});
+    if text.starts_with("Build failed: ") {
+        content["text"] = json!(text);
+    }
     if !detail.is_empty() {
         content["detail"] = json!(detail);
     }
@@ -1489,6 +1505,16 @@ mod tests {
         let end_at = events.iter().position(|e| e["type"] == "TEXT_MESSAGE_END").unwrap();
         assert!(start_at < end_at);
         assert_eq!(events[start_at + 1]["type"], "TEXT_MESSAGE_CONTENT");
+        // Preview bytes stay outside the replayable log and belong to this workspace.
+        let preview = events.iter().filter_map(|event| event["delta"].as_array()).flatten()
+            .find(|op| op["path"] == "/previewUrl").unwrap()["value"].as_str().unwrap();
+        let path = format!("/api/agui/runs/{run_id}/{preview}");
+        let (code, bundle, _, _) = f.call(&cookie, "GET", &path, None, None).await;
+        assert_eq!(code, 200);
+        assert!(bundle["html"].as_str().unwrap().contains("One"));
+        assert!(!page.to_string().contains("export default function App"));
+        let other = f.signup("bob").await;
+        assert_eq!(f.call(&other, "GET", &path, None, None).await.0, 404);
         // Cursor paging returns the same events after N.
         let (_, second, _, _) = f
             .call(&cookie, "GET", &format!("/api/agui/runs/{run_id}/events?after=2"), None, None)

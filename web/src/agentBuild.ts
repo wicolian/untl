@@ -15,6 +15,8 @@ export type AgentStep = {
   detail?: string;
   // Small screenshots of the built preview, for the visual review step.
   images?: string[];
+  // Run-relative while checkpointed, resolved only for the active editor.
+  previewUrl?: string;
 };
 
 // A question and its answer saved in the project's chat with no version.

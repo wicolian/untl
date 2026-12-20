@@ -1,173 +1,158 @@
-/* The Thinking block in the build chat. Tokens only, so it follows the theme. */
-.ed-think {
+.ed-stages {
   margin-top: 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--body);
 }
-.ed-think > summary {
-  display: flex;
+.ed-think-hint {
+  margin: 0 0 4px 24px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.ed-stage-log summary,
+.ed-stage-log li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto 16px;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
-  padding: 0 10px;
-  cursor: pointer;
+  min-height: 36px;
+}
+.ed-stage-log summary {
   list-style: none;
-  user-select: none;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 0 4px;
+  margin-inline: -4px;
 }
-.ed-think > summary::-webkit-details-marker {
-  display: none;
-}
-.ed-think > summary::after {
-  content: "";
-  margin-left: 2px;
-  width: 6px;
-  height: 6px;
-  border-right: 1.25px solid var(--quiet);
-  border-bottom: 1.25px solid var(--quiet);
-  transform: rotate(-45deg);
-  transition: transform 150ms ease-out;
-  flex: none;
-}
-.ed-think[open] > summary::after {
-  transform: rotate(45deg);
-}
-.ed-think > summary:hover {
-  background: var(--hover);
-  border-radius: 10px;
-}
-.ed-think > summary:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-  border-radius: 10px;
-}
-.ed-think-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 560;
-  color: var(--ink);
-  flex: none;
-}
-.ed-think-meta {
-  min-width: 0;
+.ed-stage-log summary::-webkit-details-marker { display: none; }
+.ed-stage-log summary:focus-visible { outline: 2px solid var(--focus); }
+.ed-stage-log summary:active { background: var(--well); }
+.ed-stage-log summary > span,
+.ed-stage-log li > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--quiet);
 }
-.ed-think-steps,
-.ed-think-body {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 6px 10px 10px;
-  border-top: 1px solid var(--line);
-  list-style: none;
-}
-.ed-think-body {
-  gap: 0;
-}
-.ed-think-steps li,
-.ed-think-step {
-  display: grid;
-  grid-template-columns: 16px 62px minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
-  padding: 3px 0;
-  line-height: 1.4;
-}
-.ed-think-state {
-  display: inline-grid;
-  place-items: center;
-  height: 17px;
-  color: var(--quiet);
-}
-.ed-think-steps li.is-ok .ed-think-state,
-.ed-think-step.is-ok .ed-think-state {
-  color: var(--green, var(--quiet));
-}
-.ed-think-steps li.is-fail .ed-think-state,
-.ed-think-step.is-fail .ed-think-state {
-  color: var(--danger);
-}
-.ed-think-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.ed-think-phase {
-  color: var(--quiet);
-  font-weight: 520;
-  white-space: nowrap;
-}
-.ed-think-text {
-  min-width: 0;
-  color: var(--body);
-  overflow-wrap: anywhere;
-}
-.ed-think-text a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.ed-think-text small {
-  display: block;
-  margin-top: 1px;
-  color: var(--quiet);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.ed-think-ms {
+.ed-stage-log summary > svg:first-child { color: var(--green); }
+.ed-stage-log summary > svg:last-child { color: var(--quiet); }
+.ed-stage-log[open] summary > svg:last-child { transform: rotate(90deg); }
+.ed-stage-log summary:has(.ed-pulse) { color: var(--ink); font-weight: 550; }
+.ed-stage-log time {
   color: var(--quiet);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  font-weight: 400;
+  font-size: 12px;
 }
-.ed-think-reason {
-  margin: 0;
-  padding: 3px 0;
+.ed-stage-log ul {
+  margin: 0 0 8px 7px;
+  padding: 0 0 0 16px;
+  border-left: 1px solid var(--line);
+}
+.ed-stages .ed-stage-log li {
+  display: grid;
+  min-height: 28px;
   color: var(--quiet);
-  line-height: 1.4;
+  font-size: 12px;
 }
-
-/* Screenshots the visual review looked at, under its step line. */
-.ed-think-shots {
-  display: flex;
-  gap: 6px;
-  margin-top: 5px;
+.ed-stage-log li.is-fail > svg, .ed-stage-log summary > svg.lucide-x { color: var(--danger); }
+.ed-stage-log img { width: 84px; display: block; border-radius: 4px; }
+.ed-stage-log a { color: inherit; text-decoration: underline; }
+.ed-pulse {
+  justify-self: center;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent);
 }
-.ed-think-shots img {
-  width: 84px;
-  height: 52px;
-  object-fit: cover;
-  object-position: top left;
+.ed-progress:has(.ed-stages) { background: var(--panel); }
+.ed-progress:has(.ed-stages) .ed-progress-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ed-skeleton {
+  container-type: inline-size;
+  width: 100%;
+  height: 100%;
+  min-height: 300px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 24px;
+  background: radial-gradient(circle, var(--line) 1px, transparent 1px) center / 20px 20px;
+}
+.ed-wireframe {
+  width: min(68vw, 480px);
+  max-width: 80cqw;
+  aspect-ratio: 1.6;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 16px;
+  overflow: hidden;
   background: var(--panel);
+  display: grid;
+  grid-template-columns: 24% 1fr;
+}
+.ed-wireframe aside, .ed-wireframe section {
+  display: flex;
+  flex-direction: column;
+  gap: 7%;
+  padding: 8%;
+}
+.ed-wireframe aside {
+  padding: 24% 16%;
+  background: color-mix(in srgb, var(--well) 55%, transparent);
+  border-right: 1px solid var(--line);
+}
+.ed-wireframe i {
   display: block;
+  height: 4%;
+  background: var(--line);
+  border-radius: 6px;
 }
-
-.ed-progress .ed-think {
-  margin-top: 12px;
-  border-radius: 12px;
+.ed-wireframe :is(aside, section) > i:first-child { width: 48%; height: 7%; margin-bottom: 4%; }
+.ed-wireframe :is(aside, section) > i:last-child { width: 64%; }
+.ed-wireframe b {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6%;
+  flex: 1;
 }
-.ed-progress .ed-think-title {
-  color: var(--accent);
+.ed-wireframe b i { width: 100%; height: 100%; background: var(--well); }
+.ed-preview-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
 }
-.ed-think-body .ed-think-step {
-  padding-block: 6px;
+.ed-stage > .ed-preview-status {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: max-content;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ed-stage-log summary:hover { background: var(--hover); }
+}
+@media (pointer: coarse) {
+  .ed-stage-log summary { min-height: 48px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ed-log .ask,
-  .ed-progress,
-  .ed-think-step {
+  .ed-pulse { animation: ed-breathe 1.8s ease-in-out infinite alternate; }
+  .ed-wireframe section { animation: ed-breathe 2.4s ease-in-out infinite alternate; }
+  .ed-log .ask, .ed-progress, .ed-stage-log {
     transition: opacity 180ms ease, transform 220ms cubic-bezier(.2, 0, 0, 1);
-    @starting-style {
-      opacity: 0;
-      transform: translateY(4px);
-    }
+    @starting-style { opacity: 0; transform: translateY(4px); }
+  }
+  @keyframes ed-breathe {
+    from { opacity: .55; transform: scale(.985); }
+    to { opacity: 1; transform: scale(1); }
   }
 }

@@ -58,6 +58,7 @@ import { ClosePage, type AppOutcome } from "./ClosePage";
 import { optional } from "../optional";
 import { useSkillActions } from "./skill";
 import { useCodeGuard } from "./codeGuard";
+import { Updating, useBuildPreview } from "./BuildPreview";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
 import { Contract } from "./Contract";
@@ -239,6 +240,7 @@ export function LiveEditor({
     controller: AbortController;
     work?: AgentStep[];
   } | null>(null);
+  const bundle = useBuildPreview(run);
   const [clock, setClock] = useState(() => Date.now());
   const [busy, setBusy] = useState("");
   const [changeError, setChangeError] = useState("");
@@ -1065,6 +1067,13 @@ export function LiveEditor({
           )}
         />
       );
+  else if (tab === "preview" && bundle && previewN === null)
+    stage = (
+      <>
+        <Frame key={bundle.url} scope={app} html={bundle.html} preview={bundle.preview} />
+        <Updating />
+      </>
+    );
   else if (showingOther && previewParsed) {
     const steps = (previewParsed.steps as StepDef[]).length
       ? (previewParsed.steps as StepDef[])

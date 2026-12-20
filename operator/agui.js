@@ -10,6 +10,7 @@ const {
   UpdateItemCommand,
 } = require("@aws-sdk/client-dynamodb");
 
+const { gunzipSync } = require("node:zlib");
 const RUN_ROUTE = /^\/api\/agui\/runs\/([0-9a-f]{64})(\/cancel|\/events)?$/;
 const KEEP_SECONDS = 3600;
 const PROTOCOL = "1.0";
@@ -152,9 +153,10 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash }) => {
       if (next.startsWith(prev)) return next.slice(prev.length);
       return prev ? " " + next : next;
     };
-    const resultEvent = (callId, state, ms, detail) => {
+    const resultEvent = (callId, state, ms, detail, text) => {
       const content = { state, ms: Number(ms) || 0 };
       if (detail) content.detail = detail;
+      if (text?.startsWith("Build failed: ")) content.text = text;
       return {
         type: "TOOL_CALL_RESULT",
         timestamp: now(),
@@ -231,14 +233,19 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash }) => {
         push({ type: "TOOL_CALL_END", timestamp: now(), toolCallId: callId });
         call = { callId, done: false };
         if (state !== "run") {
-          push(resultEvent(callId, state, ms, detail));
+          push(resultEvent(callId, state, ms, detail, text));
           call.done = true;
         }
         track.calls[idKey] = call;
       } else if (!call.done && state !== "run") {
-        push(resultEvent(call.callId, state, ms, detail));
+        push(resultEvent(call.callId, state, ms, detail, text));
         call.done = true;
       }
+    }
+    const preview = row.previewStep?.N;
+    if (!track.closed && preview && preview !== track.preview) {
+      push(stateDelta([{ op: "add", path: "/previewUrl", value: "events?preview=" + preview }]));
+      track.preview = preview;
     }
     const state = row.state?.S === "queued" ? "running" : row.state?.S || "running";
     const terminal = state === "done" || state === "failed" || state === "cancelled";
@@ -403,6 +410,13 @@ module.exports = ({ db, TableName, key, get, builds, nonce, hash }) => {
     if (stop) {
       const reply = await builds.show(id, scope, session, true);
       return reply || { id, cancelled: true };
+    }
+    const preview = new URLSearchParams(rawQuery || "").get("preview");
+    if (preview !== null) {
+      if (preview !== row.previewStep?.N) return null;
+      const bundle = await get("build:" + id + ":preview");
+      if (bundle?.step?.N !== preview) return null;
+      return { html: gunzipSync(bundle.html.B).toString("utf8") };
     }
     const { events, state, terminal, threadId } = await syncBuildEvents(id, await builds.expire(id, row));
     const after = Math.max(0, Math.min(events.length, Number(new URLSearchParams(rawQuery || "").get("after") || 0) || 0));

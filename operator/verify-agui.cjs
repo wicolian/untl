@@ -128,3 +128,29 @@ test("a poll that read an older build row never shrinks the stored events", asyn
   const again = await pollA.show(run, scope, "session", false, "after=" + done.next);
   assert.equal(again.events.length, 0, "terminal events are not repeated");
 });
+
+test("a hosted preview is scoped to the run session and advances once per passing bundle", async () => {
+  const { rows, db } = table();
+  const run = "c".repeat(64);
+  const id = "build:" + run;
+  const row = { scope: { S: "owner" }, session: { S: "alice" }, state: { S: "running" },
+    steps: { S: "[]" }, previewStep: { N: "4" } };
+  rows.set(id, row);
+  rows.set(id + ":preview", { step: { N: "4" }, html: { B: require("node:zlib").gzipSync("<p>draft</p>") } });
+  const runs = makeAgui({ db, key: value => ({ id: { S: value } }), get: async key => rows.get(key),
+    builds: { expire: async (_, value) => value }, hash: value => value });
+  const read = (query, session = "alice", scope = "owner") => runs.show(run, scope, session, false, query);
+  const page = await read("after=0");
+  assert.equal(page.events.at(-1).delta[0].value, "events?preview=4");
+  assert.ok(!JSON.stringify(page).includes("draft"));
+  assert.deepEqual((await read("after=" + page.next)).events, []);
+  assert.deepEqual(await read("preview=4"), { html: "<p>draft</p>" });
+  assert.equal(await read("preview=4", "bob"), null);
+  assert.equal(await read("preview=4", "alice", "other"), null);
+  assert.equal(await read("preview=5"), null);
+  row.previewStep = { N: "7" };
+  const next = await read("after=" + page.next);
+  assert.equal(next.events.length, 1);
+  assert.equal(next.events[0].delta[0].value, "events?preview=7");
+  assert.equal(await read("preview=4"), null);
+});

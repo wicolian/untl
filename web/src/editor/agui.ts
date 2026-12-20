@@ -283,14 +283,23 @@ export class AguiTracker {
         return false;
       }
       case "STATE_DELTA": {
+        let changed = false;
         const ops = Array.isArray(event.delta) ? event.delta : [];
         for (const op of ops as Array<{ op?: string; path?: string; value?: unknown }>) {
           if (!op?.path || !op.path.startsWith("/")) continue;
           const key = op.path.slice(1);
+          if (key === "previewUrl" && op.op === "add" && typeof op.value === "string"
+            && /^events\?preview=\d+$/.test(op.value)) {
+            const build = this.steps.findLast(s => s.kind === "build" && s.state === "ok");
+            if (build) {
+              build.previewUrl = op.value;
+              changed = true;
+            }
+          }
           if (op.op === "remove") delete this.state[key];
           else if (op.op === "add" || op.op === "replace") this.state[key] = op.value;
         }
-        return false;
+        return changed;
       }
       case "REASONING_START": {
         const id = String(event.messageId ?? "");
@@ -363,10 +372,12 @@ export class AguiTracker {
         try {
           const content = JSON.parse(String(event.content ?? "{}")) as {
             state?: string;
+            text?: string;
             ms?: number;
             detail?: string;
           };
           call.step.state = content.state === "ok" ? "ok" : "fail";
+          if (typeof content.text === "string") call.step.text = content.text;
           call.step.ms = typeof content.ms === "number" ? content.ms : 0;
           if (typeof content.detail === "string" && content.detail && !call.step.detail)
             call.step.detail = content.detail;
@@ -380,8 +391,13 @@ export class AguiTracker {
     }
   }
 
-  snapshot(): AgentStep[] {
-    return this.steps.map((step) => ({ ...step }));
+  snapshot(runId?: string): AgentStep[] {
+    return this.steps.map(step => {
+      if (!runId) return { ...step };
+      const url = step.previewUrl;
+      return { ...step, previewUrl: url && /^events\?preview=\d+$/.test(url)
+        ? `/api/agui/runs/${encodeURIComponent(runId)}/${url}` : undefined };
+    });
   }
 }
 
@@ -402,7 +418,7 @@ export async function runAguiToEnd(
   signal.addEventListener("abort", stop, { once: true });
   let outcome: AguiRunResult | null = null;
   try {
-    if (follow?.resume) onSteps(tracker.snapshot());
+    if (follow?.resume) onSteps(tracker.snapshot(runId));
     await runAgui(
       input,
       signal,
@@ -442,7 +458,7 @@ export async function runAguiToEnd(
           };
           return;
         }
-        if (tracker.onEvent(event)) onSteps(tracker.snapshot());
+        if (tracker.onEvent(event)) onSteps(tracker.snapshot(runId));
         if (follow && runId) {
           const steps = tracker.checkpoint();
           if (steps) follow.checkpoint({ runId, after, steps });
