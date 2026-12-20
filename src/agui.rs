@@ -496,7 +496,7 @@ async fn run(
     };
     let headers = h.clone();
     let mut prepared: Prepared = db
-        .transact(move |conn, _| builder::prepare_with_starters(conn, &headers, start, false))
+        .transact(move |conn, _| builder::prepare_studio(conn, &headers, start))
         .await?;
 
     // The intent step asks one short question when something essential is

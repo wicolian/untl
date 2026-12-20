@@ -3064,10 +3064,10 @@ export function Studio({
       state={
         draft
           ? "Draft"
-          : planRun
-            ? "Planning"
-            : buildRun
-              ? "Building"
+          : buildRun
+            ? "Building"
+            : planRun
+              ? "Planning"
               : plan
                 ? "Plan ready"
                 : "Waiting for you"

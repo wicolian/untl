@@ -260,11 +260,18 @@ pub async fn rebuild(source: &str) -> Outcome<String> {
     agent::assemble(&html, settings).map(|(_, file)| file).map_err(|_| gone())
 }
 
-pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> {
-    prepare_with_starters(conn, h, input, true)
+/// Studio opens explicitly chosen templates as existing projects. Neither a
+/// matching keyword nor a model-proposed plan selects a template for the user.
+pub(crate) fn prepare_studio(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> {
+    let mut prepared = prepare(conn, h, input)?;
+    prepared.starter = None;
+    if let Some(plan) = &mut prepared.plan {
+        plan.starter = None;
+    }
+    Ok(prepared)
 }
 
-pub(crate) fn prepare_with_starters(conn: &Connection, h: &HeaderMap, input: Start, allow_starters: bool) -> Outcome<Prepared> {
+pub(crate) fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> {
     let user = owner(conn, h)?;
     let prompt = input.prompt.trim().to_owned();
     if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT {
@@ -367,12 +374,7 @@ pub(crate) fn prepare_with_starters(conn: &Connection, h: &HeaderMap, input: Sta
         }
         None => None,
     };
-    // Studio opens an explicitly chosen template as an existing project.
-    // A free-form Studio prompt stays blank even when its data matches a starter.
-    if !allow_starters && let Some(plan) = &mut approved {
-        plan.starter = None;
-    }
-    let mut starter = if allow_starters && project.is_none() {
+    let mut starter = if project.is_none() {
         let candidate = starters::pick(&prompt, &metadata);
         if let Some(plan) = &mut approved {
             // Respect a blank plan. Never seed a different template, or one
