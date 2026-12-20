@@ -154,7 +154,7 @@ fn future_date(value: &str, today: NaiveDate) -> bool {
 fn suggested_end(prompt: &str, today: NaiveDate) -> NaiveDate {
     let weekend = prompt.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("weekend"));
     // End on Sunday. On a Sunday the next weekend ends seven days later.
-    let days = if weekend { 7 - u64::from(today.weekday().num_days_from_monday()) } else { 30 };
+    let days = if weekend { 7 - u64::from(today.weekday().num_days_from_sunday()) } else { 30 };
     today + Days::new(days)
 }
 
