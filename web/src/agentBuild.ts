@@ -1,6 +1,7 @@
 import { api, ApiError } from "./api";
 import { parseAppFile } from "./appFile";
 import type { StepDef } from "./liveTypes";
+import type { Plan } from "./editor/plan";
 import type { Receipt, Selection, Sketch } from "./v2types";
 
 // One line of what the builder did. `gone` lines never reach the page.
@@ -64,6 +65,10 @@ export async function runAgentBuild(
     fault?: string;
     // Answers from inline asks, passed to the builder as notes.
     asked?: unknown[];
+    // The structured intent from the intent step, when it ran.
+    intent?: unknown;
+    // The plan the person approved in Plan mode; the builder follows it.
+    plan?: Plan;
   },
   signal: AbortSignal,
   onSteps: (steps: AgentStep[]) => void,
@@ -76,6 +81,8 @@ export async function runAgentBuild(
     ...(input.project ? { project: input.project } : {}),
     ...(input.fault ? { fault: input.fault } : {}),
     ...(input.asked?.length ? { asked: input.asked } : {}),
+    ...(input.intent ? { intent: input.intent } : {}),
+    ...(input.plan ? { plan: input.plan } : {}),
   });
   const stop = () => void api(`/api/builds/${id}/cancel`, {}).catch(() => {});
   if (signal.aborted) {

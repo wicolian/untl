@@ -27,7 +27,7 @@ const SHAPES: [Shape; 5] = [
         words: &[
             "dashboard", "usage", "analytics", "metric", "chart", "kpi", "report", "brief", "qbr",
             "health", "risk", "alert", "expansion", "grow", "adoption", "overview", "workspace",
-            "inspection",
+            "inspection", "console", "ops", "active users", "api calls",
         ],
     },
     Shape {
@@ -48,9 +48,16 @@ const SHAPES: [Shape; 5] = [
     Shape {
         id: "tracker",
         title: "Renewal tracker",
-        words: &["tracker", "renewal", "book of accounts", "pipeline", "checklist", "onboarding", "board", "triage", "planner", "track"],
+        words: &[
+            "tracker", "renewal", "book of accounts", "pipeline", "checklist", "onboarding",
+            "board", "triage", "planner", "track", "ticket", "support", "escalation", "filter",
+            "customer success", "status page",
+        ],
     },
 ];
+
+/// The starter ids a plan may name.
+pub const IDS: [&str; 5] = ["dashboard", "approval", "integration", "portal", "tracker"];
 
 /// The starter that fits this prompt and these bound map objects, if any.
 pub fn pick(prompt: &str, metadata: &Value) -> Option<Starter> {
@@ -71,6 +78,16 @@ pub fn pick(prompt: &str, metadata: &Value) -> Option<Starter> {
         }
     }
     let (_, shape) = best?;
+    Some(build(shape, &sets))
+}
+
+/// One named starter for these bound map objects, when the id is known.
+pub fn get(id: &str, metadata: &Value) -> Option<Starter> {
+    let sets = parse_sets(metadata);
+    if sets.is_empty() {
+        return None;
+    }
+    let shape = SHAPES.iter().find(|s| s.id == id)?;
     Some(build(shape, &sets))
 }
 

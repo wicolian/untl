@@ -1130,3 +1130,69 @@ async fn a_demo_guest_opens_on_the_sample_company_and_a_real_account_stays_empty
     assert!(none["datasets"].as_array().unwrap().is_empty());
     assert_eq!(empty["store"]["on"], false);
 }
+
+#[tokio::test]
+async fn released_versions_are_thinned_before_the_project_cap_refuses_a_build() {
+    let f = Fixture::new();
+    let alice = signup(&f.app, "alice").await;
+    let created = ok(
+        &f.app,
+        &alice,
+        "/api/projects",
+        json!({"file": sample_file("Cap", "<h1>Cap</h1>"), "message": "Cap"}),
+    )
+    .await;
+    let id = created["project"]["id"].as_str().unwrap().to_string();
+    let db = Database::open(f.path.clone()).unwrap();
+    let source = json!({
+        "files": {"src/App.tsx": "export default function App() { return null; }"},
+        "page": "", "prompt": "", "summary": "", "answer": "", "plan": [], "needs": [], "cannot": []
+    })
+    .to_string();
+    let (pid, src) = (id.clone(), source.clone());
+    // Ten versions of a ~240 KB built page with sources, all released like a
+    // project previewed in Studio. Together they exceed the 2 MB project cap
+    // unless old released pages are thinned to their sources.
+    db.transact(move |conn, now| {
+        for i in 2..=10 {
+            let file = sample_file("Cap", &format!("<p>{}{i}</p>", "a".repeat(240_000)));
+            crate::projects::insert_built(conn, &pid, &file, Some(&src), "Build", "Nexus", now + i)?;
+            conn.execute(
+                "UPDATE project_versions SET released=1 WHERE project=?1 AND n=?2",
+                rusqlite::params![pid, i],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .expect("old released versions must be thinned instead of refusing the build");
+    let shown = ok(&f.app, &alice, &format!("/api/projects/{id}"), Value::Null).await;
+    let versions = shown["versions"].as_array().unwrap();
+    assert_eq!(versions.len(), 10);
+    let pid2 = id.clone();
+    let db2 = Database::open(f.path.clone()).unwrap();
+    let (built, total, released_thinned): (i64, i64, i64) = db2
+        .transact(move |conn, _| {
+            let built = conn.query_row(
+                "SELECT COUNT(*) FROM project_versions WHERE project=?1 AND file<>''",
+                [&pid2],
+                |r| r.get(0),
+            )?;
+            let total = conn.query_row(
+                "SELECT COALESCE(SUM(size),0) FROM project_versions WHERE project=?1",
+                [&pid2],
+                |r| r.get(0),
+            )?;
+            let released_thinned = conn.query_row(
+                "SELECT COUNT(*) FROM project_versions WHERE project=?1 AND released=1 AND file=''",
+                [&pid2],
+                |r| r.get(0),
+            )?;
+            Ok((built, total, released_thinned))
+        })
+        .await
+        .unwrap();
+    assert!(built <= 4, "built pages kept: {built}");
+    assert!(released_thinned > 0, "released versions were never thinned");
+    assert!(total <= crate::projects::MAX_PROJECT_BYTES, "project bytes {total}");
+}

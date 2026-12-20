@@ -7,12 +7,15 @@ mod asks;
 mod derived;
 pub(crate) mod files;
 mod honest;
+mod intent;
 pub mod kit;
 pub mod hosted;
 mod nexus;
+mod plan;
 pub(crate) mod project_files;
 mod prompt;
 mod sandbox;
+mod skills;
 mod starters;
 #[cfg(test)]
 mod tests;
@@ -58,7 +61,9 @@ pub fn routes() -> Router<Database> {
         .route("/api/builds", post(start))
         .route("/api/builds/{id}", get(show))
         .route("/api/builds/{id}/cancel", post(cancel))
+        .route("/api/builder/plan", post(plan::route))
         .merge(asks::routes())
+        .merge(intent::routes())
         .merge(project_files::routes())
 }
 
@@ -77,6 +82,12 @@ struct Start {
     /// What the person answered in the chat before this build (inline cards).
     #[serde(default)]
     asked: Vec<Value>,
+    /// The intent the intent step understood from the request, when it ran.
+    #[serde(default)]
+    intent: Option<Value>,
+    /// The plan the person approved in Plan mode. The builder follows it.
+    #[serde(default)]
+    plan: Option<Value>,
 }
 
 /// Everything one build needs, so it can run away from the workspace.
@@ -101,6 +112,12 @@ pub struct Prepared {
     /// The starter template a fresh build begins from, when one fits.
     #[serde(default)]
     starter: Option<starters::Starter>,
+    /// The structured intent of this request, when the intent step ran.
+    #[serde(default)]
+    intent: Option<intent::Intent>,
+    /// The approved plan this build must follow.
+    #[serde(default)]
+    plan: Option<plan::Plan>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -298,7 +315,32 @@ fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> 
     }
     notes.push_str(&asks::note(&input.asked));
     notes.push_str(&crate::store::builder_note(conn, user)?);
-    let starter = if project.is_none() { starters::pick(&prompt, &metadata) } else { None };
+    let intent = match input.intent.filter(|v| !v.is_null()) {
+        Some(value) => Some(
+            intent::validate(value)
+                .map_err(|why| Error::bad_text(format!("The intent has a problem: {why}")))?,
+        ),
+        None => None,
+    };
+    // An approved plan is checked again here: it is the contract the builder follows.
+    let approved = match input.plan.filter(|_| project.is_none()) {
+        Some(value) => {
+            let plan: plan::Plan = serde_json::from_value(value)
+                .map_err(|e| Error::bad_text(format!("The plan has a problem: {e}")))?;
+            plan::check(&plan, &metadata)
+                .map_err(|why| Error::bad_text(format!("The plan has a problem: {why}")))?;
+            Some(plan)
+        }
+        None => None,
+    };
+    let starter = if project.is_none() {
+        approved
+            .as_ref()
+            .and_then(|p| plan::starter_for(p, &metadata))
+            .or_else(|| starters::pick(&prompt, &metadata))
+    } else {
+        None
+    };
     let connections = connections_for(conn, user)?;
     let cites = crate::recall::search(conn, user, &prompt, crate::recall::BUILD_PASSAGES)?;
     if !cites.is_empty() {
@@ -318,7 +360,7 @@ fn prepare(conn: &Connection, h: &HeaderMap, input: Start) -> Outcome<Prepared> 
         .filter(|s| **s != "github" && !(**s == "jira" && jira))
         .map(|s| (*s).to_owned())
         .collect();
-    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter })
+    Ok(Prepared { owner: user, prompt, metadata, project, files, past, notes, connections, missing, cites, starter, intent, plan: approved })
 }
 
 /// The schema plus up to 3 sample rows of each selected field, so the builder
@@ -485,6 +527,8 @@ async fn work_at(
         files: prepared.files,
         notes: prepared.notes,
         starter: prepared.starter.clone(),
+        intent: prepared.intent.clone(),
+        plan: prepared.plan.clone(),
     };
     let kind = if fresh { "app" } else { "revision" };
     let nexus = match nexus::Nexus::new(endpoint, key) {

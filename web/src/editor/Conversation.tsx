@@ -21,9 +21,16 @@ type ReadonlyJSONObject = Extract<ThreadMessageLike["content"], readonly unknown
     ? NonNullable<A>
     : never
   : never;
-import { ArrowUp, Check, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
-import { AgentSteps, WorkLog } from "../AgentSteps";
+import { ArrowUp, ChevronDown, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
+import { useState } from "react";
 import type { AgentStep } from "../agentBuild";
+import {
+  BuildStepPart,
+  ReasoningPart,
+  ThinkingBlock,
+  ThinkingGroup,
+  ThinkingMeta,
+} from "./Reasoning";
 import { Markdown } from "./Markdown";
 import { askTools } from "./AskCards";
 import type { Ask, AskAnswer } from "./asks";
@@ -209,7 +216,16 @@ export function Conversation({
       list.push({
         id: "progress",
         role: "assistant",
-        content: [{ type: "reasoning", text: progress.label }],
+        content: [
+          { type: "reasoning", text: progress.label },
+          ...(progress.work ?? []).map((step) => ({
+            type: "tool-call" as const,
+            toolCallId: `progress:${step.id}`,
+            toolName: "build_step",
+            args: { kind: step.kind, text: step.text, detail: step.detail ?? "" },
+            result: { state: step.state, ms: step.ms },
+          })),
+        ],
         status: { type: "running" },
         metadata: { custom: { progress: true } },
       });
@@ -318,8 +334,9 @@ function AssistantMessage() {
 }
 
 // The builder's real step log (tool calls) and the Nexus receipt (a tool
-// result), read from the message parts.
-function BuiltParts({ ms }: { ms?: number }) {
+// result), folded behind one quiet line: "Built in 13 s".
+function BuiltParts({ ms, version }: { ms?: number; version?: number }) {
+  const [open, setOpen] = useState(false);
   const parts = useAuiState((s) => s.message.parts);
   const steps = parts.flatMap((p) =>
     p.type === "tool-call" && p.toolName === "build_step"
@@ -340,23 +357,45 @@ function BuiltParts({ ms }: { ms?: number }) {
       ? (receipt.result as { line?: string } | undefined)?.line
       : undefined;
   const total = steps.reduce((sum, s) => sum + (s.result.ms ?? 0), 0);
+  const seconds = ms ?? (total || undefined);
+  if (!line && steps.length === 0) return null;
+  const label = `${version === 1 ? "Built" : "Changed"} in ${
+    seconds ? Math.max(1, Math.round(seconds / 1000)) + " s" : "a moment"
+  }`;
   return (
-    <>
-      {line && <p className="ed-meta">{line}</p>}
-      {steps.length > 0 && (
-        <WorkLog
-          steps={steps.map((s, i) => ({
-            id: i,
-            kind: s.args.kind ?? "",
-            state: s.result.state ?? "ok",
-            text: s.args.text ?? "",
-            detail: s.args.detail,
-            ms: s.result.ms ?? 0,
-          }))}
-          ms={ms ?? (total || undefined)}
+    <div className="ed-built">
+      <button
+        type="button"
+        className="ed-built-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span>{label}</span>
+        <ChevronDown
+          size={14}
+          aria-hidden="true"
+          className={open ? "is-open" : ""}
         />
+      </button>
+      {open && (
+        <>
+          {steps.length > 0 && (
+            <ThinkingBlock
+              steps={steps.map((s, i) => ({
+                id: i,
+                kind: s.args.kind ?? "",
+                state: s.result.state ?? "ok",
+                text: s.args.text ?? "",
+                detail: s.args.detail,
+                ms: s.result.ms ?? 0,
+              }))}
+              ms={ms ?? (total || undefined)}
+            />
+          )}
+          {line && <p className="ed-meta">{line}</p>}
+        </>
       )}
-    </>
+    </div>
   );
 }
 
@@ -383,22 +422,25 @@ function ProgressMessage() {
                 </button>
               )}
             </div>
-            {progress.work ? (
-              <AgentSteps steps={progress.work} />
-            ) : (
-            <ol>
-              {progress.steps.map((step) => (
-                <li key={step.label} className={"is-" + step.state}>
-                  {step.state === "done" ? (
-                    <Check size={13} aria-hidden="true" />
-                  ) : (
-                    <span className="ed-dot" aria-hidden="true" />
-                  )}
-                  {step.label}
-                </li>
-              ))}
-            </ol>
-            )}
+            <ThinkingMeta.Provider
+              value={{
+                running: true,
+                seconds: progress.seconds,
+                current:
+                  [...(progress.work ?? [])]
+                    .reverse()
+                    .find((s) => s.kind !== "think" && s.text)?.text ??
+                  progress.label,
+              }}
+            >
+              <MessagePrimitive.Parts
+                components={{
+                  Reasoning: ReasoningPart,
+                  ReasoningGroup: ThinkingGroup,
+                  tools: { by_name: { build_step: BuildStepPart } },
+                }}
+              />
+            </ThinkingMeta.Provider>
           </div>
     </MessagePrimitive.Root>
   );
@@ -407,121 +449,160 @@ function ProgressMessage() {
 function TurnAnswer({ turn }: { turn: Turn }) {
   const { viewing, latestId, onView, onRestore, restoreDisabled, onConnect } =
     useConvo();
-          const isQuestion = turn.version === undefined;
-          const isViewed =
-            !isQuestion &&
-            (viewing === turn.id ||
-              (viewing === null && turn.id === latestId));
-          const plan = lines(turn.plan, 5);
-          const cannot = lines(turn.cannot, 3);
-          // Needs matter for the version in use, not for old ones.
-          const needs =
-            turn.id === latestId && Array.isArray(turn.needs)
-              ? turn.needs
-                  .filter((n) => n && typeof n.name === "string" && n.name.trim())
-                  .slice(0, 4)
-              : [];
+  const [more, setMore] = useState(false);
+  const isQuestion = turn.version === undefined;
+  const isViewed =
+    !isQuestion &&
+    (viewing === turn.id || (viewing === null && turn.id === latestId));
+  const plan = lines(turn.plan, 5);
+  const cannot = lines(turn.cannot, 3);
+  // Needs matter for the version in use, not for old ones.
+  const needs =
+    turn.id === latestId && Array.isArray(turn.needs)
+      ? turn.needs
+          .filter((n) => n && typeof n.name === "string" && n.name.trim())
+          .slice(0, 4)
+      : [];
+  const long = turn.answer.length > 120 || turn.answer.includes("\n");
   return (
-            <div className="ed-turn" key={turn.id}>
-              {isQuestion ? (
-                <div className="ed-answer ed-answer-message">
-                  <Markdown text={turn.markdown ?? turn.answer} />
-                  <span className="ed-answer-head">
-                    {turn.meta && <strong>{turn.meta}</strong>}
-                    <span>{clock(turn.at)}</span>
-                  </span>
-                </div>
-              ) : (
-                <>
-                  {turn.markdown && (
-                    <div className="ed-answer ed-answer-message">
-                      <Markdown text={turn.markdown} />
-                    </div>
-                  )}
-                  <div
-                    className={"ed-answer" + (isViewed ? " is-viewed" : "")}
-                  >
-                    <button
-                      type="button"
-                      className="ed-answer-main"
-                      disabled={!onView}
-                      aria-pressed={isViewed}
-                      onClick={() => onView?.(turn.id)}
-                      title={isViewed ? "In the preview" : "Preview this version"}
-                    >
-                      <span className="ed-answer-text">{turn.answer}</span>
-                      {plan.length > 0 ? (
-                        <span className="ed-plan">
-                          {plan.map((line, i) => (
-                            <span key={i}>{line}</span>
-                          ))}
-                        </span>
-                      ) : (
-                        turn.detail && (
-                          <span className="ed-answer-detail">{turn.detail}</span>
-                        )
-                      )}
-                      <span className="ed-answer-head">
-                        <strong>Version {turn.version}</strong>
-                        <span>{clock(turn.at)}</span>
-                        {turn.tag && (
-                          <span
-                            className={"ed-tag" + (turn.tagLive ? " is-live" : "")}
-                          >
-                            {turn.tag}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                    {onRestore && turn.id !== latestId && isViewed && (
-                      <button
-                        type="button"
-                        className="ed-restore"
-                        disabled={restoreDisabled}
-                        onClick={() => onRestore(turn.id)}
-                      >
-                        Restore this version
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-              <BuiltParts ms={turn.workMs} />
-              {cannot.length > 0 && (
-                <div className="ed-cannot">
-                  <CircleSlash size={14} aria-hidden="true" />
-                  <div>
-                    {cannot.map((line, i) => (
-                      <p key={i}>{line}</p>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {needs.map((need) => {
-                const name = serviceName(need.name);
-                return (
-                  <div className="ed-need" key={need.name}>
-                    <Plug size={15} aria-hidden="true" />
-                    <div>
-                      <strong>{name}</strong>
-                      {typeof need.why === "string" && need.why.trim() && (
-                        <p>{need.why}</p>
-                      )}
-                    </div>
-                    {onConnect && (
-                      <button
-                        type="button"
-                        className="studio-tool"
-                        onClick={() => onConnect(need.name)}
-                      >
-                        Connect {name}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+    <div className="ed-turn" key={turn.id}>
+      {isQuestion ? (
+        <div className="ed-answer ed-answer-message">
+          <Markdown text={turn.markdown ?? turn.answer} />
+          <span className="ed-answer-head">
+            <span>{clock(turn.at)}</span>
+          </span>
+        </div>
+      ) : (
+        <>
+          <BuiltParts ms={turn.workMs} version={turn.version} />
+          {turn.markdown && (
+            <div className="ed-answer ed-answer-message">
+              <Markdown text={turn.markdown} />
             </div>
-          );
+          )}
+          <div className={"ed-answer" + (isViewed ? " is-viewed" : "")}>
+            <button
+              type="button"
+              className="ed-answer-main"
+              disabled={!onView}
+              aria-pressed={isViewed}
+              onClick={() => onView?.(turn.id)}
+              title={isViewed ? "In the preview" : "Preview this version"}
+            >
+              <span
+                className={
+                  "ed-answer-text" + (long && !more ? " is-clamped" : "")
+                }
+              >
+                {turn.answer}
+              </span>
+              {long && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="ed-more-text"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setMore((v) => !v);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setMore((v) => !v);
+                    }
+                  }}
+                >
+                  {more ? "Less" : "More"}
+                </span>
+              )}
+              <span className="ed-answer-head">
+                <strong>Version {turn.version}</strong>
+                <span>{clock(turn.at)}</span>
+                {turn.tag && (
+                  <span
+                    className={"ed-tag" + (turn.tagLive ? " is-live" : "")}
+                  >
+                    {turn.tag}
+                  </span>
+                )}
+              </span>
+            </button>
+            {plan.length > 0 && (
+              <details className="ed-changes">
+                <summary>{plan.length} changes</summary>
+                <span className="ed-plan">
+                  {plan.map((line, i) => (
+                    <span key={i}>{line}</span>
+                  ))}
+                </span>
+              </details>
+            )}
+            {plan.length === 0 && turn.detail && (
+              <details className="ed-changes">
+                <summary>1 change</summary>
+                <p className="ed-answer-detail">{turn.detail}</p>
+              </details>
+            )}
+            {onRestore && turn.id !== latestId && (
+              <div className="ed-chip-actions">
+                <button
+                  type="button"
+                  className="ed-restore"
+                  disabled={restoreDisabled}
+                  onClick={() => onView?.(turn.id)}
+                >
+                  Preview
+                </button>
+                <button
+                  type="button"
+                  className="ed-restore"
+                  disabled={restoreDisabled}
+                  onClick={() => onRestore(turn.id)}
+                >
+                  Restore
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+      {cannot.length > 0 && (
+        <div className="ed-cannot">
+          <CircleSlash size={14} aria-hidden="true" />
+          <div>
+            {cannot.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+          </div>
+        </div>
+      )}
+      {needs.map((need) => {
+        const name = serviceName(need.name);
+        return (
+          <div className="ed-need" key={need.name}>
+            <Plug size={15} aria-hidden="true" />
+            <div>
+              <strong>{name}</strong>
+              {typeof need.why === "string" && need.why.trim() && (
+                <p>{need.why}</p>
+              )}
+            </div>
+            {onConnect && (
+              <button
+                type="button"
+                className="studio-tool"
+                onClick={() => onConnect(need.name)}
+              >
+                Connect {name}
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 // One box. Enter sends, Shift+Enter adds a line. The text stays when a change fails.

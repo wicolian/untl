@@ -58,7 +58,9 @@ import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
 import { Contract } from "./Contract";
-import { AppOverview } from "./AppOverview";
+import { AppFacts } from "./AppOverview";
+import { SharePanel } from "./SharePanel";
+import { Button } from "@/components/ui/button";
 
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
 
@@ -157,6 +159,7 @@ export function LiveEditor({
   const serverApp = app.serverEnabled ?? hasServer(app);
   const [published] = useState(() => takePublished(app.id));
   const [share, setShare] = useState(!!published);
+  const [accessSheet, setAccessSheet] = useState(false);
   const [tab, setTab] = useState<ViewTab>(finished ? "outcome" : "preview");
   const [device, setDevice] = useState<Device>("desktop");
   const [showApp, bumpApp] = useState(0);
@@ -511,7 +514,7 @@ export function LiveEditor({
       await loadVersions(project);
       setPreviewN(null);
       setTab("preview");
-      setDone(`Version ${n} is back as the newest version. Update to send it to guests.`);
+      setDone(`Restored version ${n} as a new version. Guests still see version ${liveVersion?.n ?? 1}.`);
     } catch (e) {
       setChangeError((e as Error).message);
     } finally {
@@ -666,9 +669,9 @@ export function LiveEditor({
         : tables.reduce((n, t) => n + t.rows.length, 0);
   const tabs: { id: ViewTab; count?: number }[] = [
     ...(finished ? [{ id: "outcome" as const }] : [{ id: "preview" as const }]),
-    ...(records !== null || finished ? [{ id: "records" as const, count: records ?? undefined }] : []),
     ...(canChange ? [{ id: "code" as const }] : []),
-    { id: "activity" as const },
+    ...(records !== null || finished ? [{ id: "records" as const, count: records ?? undefined }] : []),
+    ...(!finished ? [{ id: "activity" as const }] : []),
     { id: "history" as const },
   ];
 
@@ -684,7 +687,22 @@ export function LiveEditor({
   const linkFacts = (serverApp ? " Its server action decides what is saved." : "") + verified;
 
   // Rare things. Open, Share, Extend and Close are on the page itself.
+  const viewLabels: Record<string, string> = {
+    preview: "Preview",
+    outcome: "Outcome",
+    records: "Records",
+    code: "Code",
+    activity: "Activity",
+    history: "History",
+  };
   const moreItems: MenuItem[] = [
+    ...tabs
+      .filter((t) => (finished ? t.id !== "outcome" : t.id !== "preview"))
+      .map((t): MenuItem => ({
+        label: viewLabels[t.id],
+        onSelect: () => setTab(t.id),
+        phoneOnly: true,
+      })),
     ...(canChange && nexusEnabled
       ? [
           { heading: "Translate" },
@@ -724,62 +742,60 @@ export function LiveEditor({
     ...(!finished ? [{ label: "Close app", icon: Square, onSelect: () => confirmClose(true) }] : []),
   ];
 
-  // Share opens the Access sheet: link, who, rows, where and until.
+  const ends = finished
+    ? "Ended."
+    : assigned
+      ? "Ends when the deal closes."
+      : `Until ${endsLine(app.deadline)}.`;
+  // Share is a small popover: the link, who can open it, Access settings.
   const shareSheet = finished ? null : (
-    <AccessSheet
-      app={app}
-      open={share}
-      onOpenChange={setShare}
-      url={assigned ? undefined : url}
-      justPublished={!!published}
-      autoCopied={published?.copied}
-      linkNote={linkNote + linkFacts}
-      onSaveEnds={assigned ? undefined : changeEnds}
-      embed={
-        !assigned && app.token ? (
-          <>
-            <EmbedLinkSnippet app={app} bare />
-            <EmbedAuth app={app} />
-          </>
-        ) : undefined
-      }
-      domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
-      assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
-      reload={load}
-      loadFields={async () => textFields((await baseFile()).parts.tables)}
-      loadDefaultRule={async () => defaultRuleOf((await baseFile()).parts.html)}
-      onCloseApp={() => {
-        setShare(false);
-        confirmClose(true);
-      }}
-    />
+    <>
+      <SharePanel
+        onClose={() => setShare(false)}
+        title={title}
+        url={assigned ? undefined : url}
+        justPublished={!!published}
+        autoCopied={published?.copied}
+        linkNote={linkNote + linkFacts}
+        ends={ends}
+        ownerLine="Owner: you"
+        onOpenAccess={() => {
+          setShare(false);
+          setAccessSheet(true);
+        }}
+        access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+      />
+      <AccessSheet
+        app={app}
+        open={accessSheet}
+        onOpenChange={setAccessSheet}
+        url={assigned ? undefined : url}
+        justPublished={false}
+        autoCopied={false}
+        linkNote={linkNote + linkFacts}
+        onSaveEnds={assigned ? undefined : changeEnds}
+        embed={
+          !assigned && app.token ? (
+            <>
+              <EmbedLinkSnippet app={app} bare />
+              <EmbedAuth app={app} />
+            </>
+          ) : undefined
+        }
+        domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
+        assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+        reload={load}
+        loadFields={async () => textFields((await baseFile()).parts.tables)}
+        loadDefaultRule={async () => defaultRuleOf((await baseFile()).parts.html)}
+        onCloseApp={() => {
+          setAccessSheet(false);
+          confirmClose(true);
+        }}
+      />
+    </>
   );
 
   const leaveCode = () => tab !== "code" || codeGuard.leave();
-  const overview = (
-    <AppOverview
-      app={app}
-      title={title}
-      onTitle={canChange ? setTitle : undefined}
-      onTitleDone={() => void rename()}
-      back={() => {
-        if (leaveCode()) back?.();
-      }}
-      url={url || undefined}
-      records={records}
-      version={liveVersion?.n ?? (app.release || undefined)}
-      pending={pendingN}
-      onUpdate={() => pendingN !== null && void release(pendingN)}
-      updating={busy === "Updating…" || !!run}
-      onShare={() => setShare(true)}
-      shareOpen={share}
-      onSaveEnds={assigned ? undefined : changeEnds}
-      onClose={() => confirmClose(true)}
-      onAgain={again ? () => again(app) : undefined}
-      more={<MoreMenu items={moreItems} labelled />}
-    />
-  );
-
   const previewParsed = useMemo(() => {
     if (!previewFile) return null;
     try {
@@ -905,7 +921,17 @@ export function LiveEditor({
         onRecords={() => setTab("records")}
       />
     );
-  else if (tab === "activity") stage = <ActivityFeed app={app} versions={versions} />;
+  else if (tab === "activity")
+    stage = (
+      <div className="ed-activity">
+        <AppFacts
+          app={app}
+          records={records}
+          version={liveVersion?.n ?? (app.release || undefined)}
+        />
+        <ActivityFeed app={app} versions={versions} />
+      </div>
+    );
   else if (tab === "records")
     stage = (
       <LiveRecords
@@ -1014,21 +1040,10 @@ export function LiveEditor({
     );
   else stage = liveFrame;
 
-  const composerNote = finished
-    ? "This app is closed. Run it again to change it."
-    : assigned
-      ? "Apps for chosen people cannot change while live. Reuse it to make a changed copy."
-      : !nexusEnabled
-        ? (
-            <>
-              Chat edits are off on this server.{" "}
-              <button type="button" className="u-link" onClick={() => setTab("code")}>
-                Edit the code
-              </button>
-            </>
-          )
-        : "Guests keep the version they have until you click Update.";
-
+  const endsShort = new Date(app.deadline).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
   return (
     <>
       {githubProject && (
@@ -1054,8 +1069,9 @@ export function LiveEditor({
         onTitle={canChange ? setTitle : undefined}
         onTitleDone={() => void rename()}
         titleReadOnly={!canChange}
-        state={finished ? "Closed" : "Live"}
-        overview={overview}
+        state={finished ? "Closed" : `Live, ends ${endsShort}`}
+        onSaveEnds={finished || assigned ? undefined : changeEnds}
+        onCloseApp={finished ? undefined : () => confirmClose(true)}
         contract={
           <Contract
             app={app}
@@ -1082,8 +1098,48 @@ export function LiveEditor({
         }}
         device={device}
         onDevice={setDevice}
-        primary={null}
-        more={null}
+        onReload={() => bumpApp((n) => n + 1)}
+        openHref={finished || !url ? undefined : url}
+        primary={
+          finished ? (
+            again ? (
+              <Button type="button" className="ed-primary" onClick={() => again(app)}>
+                Run again
+              </Button>
+            ) : null
+          ) : pendingN !== null ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                className="ed-primary"
+                aria-expanded={share}
+                onClick={() => setShare(true)}
+              >
+                Share
+              </Button>
+              <Button
+                type="button"
+                className="ed-primary"
+                disabled={busy === "Updating…" || !!run}
+                onClick={() => void release(pendingN)}
+              >
+                {busy === "Updating…" ? "Updating…" : `Update to version ${pendingN}`}
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              className="ed-primary"
+              aria-expanded={share}
+              aria-haspopup="dialog"
+              onClick={() => setShare(true)}
+            >
+              Share
+            </Button>
+          )
+        }
+        more={<MoreMenu items={moreItems} />}
         showApp={showApp}
         banner={banner}
         chat={
@@ -1132,7 +1188,13 @@ export function LiveEditor({
                 )}
               </>
             }
-            suggestions={canChange && nexusEnabled ? suggestFor(app.html) : []}
+            suggestions={
+              canChange && nexusEnabled && !revision.trim()
+                ? suggestFor(app.html).filter(
+                    (s) => !turns.some((t) => t.request === s),
+                  )
+                : []
+            }
             onSuggest={(text) => {
               setRevision(text);
               window.requestAnimationFrame(() => input.current?.focus());
@@ -1152,11 +1214,10 @@ export function LiveEditor({
                   !canChange
                     ? "This app cannot change"
                     : nexusEnabled
-                      ? "Ask a question or request a change…"
+                      ? "Ask for a change…"
                       : "Chat edits are off"
                 }
                 inputRef={input}
-                note={composerNote}
               />
             }
           />

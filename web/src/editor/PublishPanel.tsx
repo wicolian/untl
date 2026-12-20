@@ -11,7 +11,6 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 const HOUR = 3600000;
 const presets = [
   { label: "1 day", ms: 24 * HOUR },
-  { label: "3 days", ms: 72 * HOUR },
   { label: "1 week", ms: 168 * HOUR },
 ];
 
@@ -29,10 +28,11 @@ export const endsLine = (ms: number) =>
     minute: "2-digit",
   });
 
-// Publish opens ready to go: anyone with the link, ends in a day. Rare
-// choices sit in closed sections below the button.
+// Publish is one small popover: who can open it, until when, what it can do,
+// then one Publish button. Rare options sit in closed sections below.
 export function PublishPanel({
   onClose,
+  title,
   hosted,
   assigned,
   deadline,
@@ -49,7 +49,8 @@ export function PublishPanel({
   sites,
   sitesCount,
   access,
-  accessOpen,
+  canDo,
+  onDetails,
   warning,
   hint,
   error,
@@ -61,6 +62,7 @@ export function PublishPanel({
   privateDisabled,
 }: {
   onClose: () => void;
+  title?: string;
   hosted: boolean;
   assigned: boolean;
   deadline: string;
@@ -77,7 +79,8 @@ export function PublishPanel({
   sites?: ReactNode;
   sitesCount?: number;
   access?: ReactNode;
-  accessOpen?: boolean;
+  canDo?: string;
+  onDetails?: () => void;
   warning?: ReactNode;
   // Why Publish is not ready yet, when the reason sits in a closed section.
   hint?: string;
@@ -100,7 +103,11 @@ export function PublishPanel({
   const preset = presets.find((p) => Math.abs(at - opened - p.ms) < 5 * 60000);
   const [picking, setPicking] = useState(!preset);
   return (
-    <Popover label="Publish" onClose={onClose} focus={go}>
+    <Popover
+      label={title ? `Publish ${title}` : "Publish"}
+      onClose={onClose}
+      focus={go}
+    >
       <div className="ed-pub-who">
         {assigned ? <Lock size={16} /> : <Globe size={16} />}
         <div>
@@ -116,8 +123,14 @@ export function PublishPanel({
           </p>
         </div>
       </div>
+      {access && (
+        <div className="ed-pub-access">
+          <span className="ed-pub-label">Who can open it</span>
+          {access}
+        </div>
+      )}
       <div className="ed-pub-row">
-        <span id="ed-ends">Ends in</span>
+        <span id="ed-ends">Until</span>
         <ToggleGroup
           type="single"
           variant="outline"
@@ -139,7 +152,7 @@ export function PublishPanel({
             </ToggleGroupItem>
           ))}
           <ToggleGroupItem value="pick" className="px-3">
-            Pick a time
+            Date…
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
@@ -157,6 +170,19 @@ export function PublishPanel({
         <p className="ed-pub-error" role="alert">
           Pick an end time in the future.
         </p>
+      )}
+      {(canDo || onDetails) && (
+        <div className="ed-pub-row ed-pub-cando">
+          <span>What it can do</span>
+          <span className="ed-pub-cando-text">
+            {canDo}
+            {onDetails && (
+              <button type="button" className="u-link" onClick={onDetails}>
+                Details
+              </button>
+            )}
+          </span>
+        </div>
       )}
       {consent && (
         <label className="ed-pub-consent">
@@ -260,15 +286,6 @@ export function PublishPanel({
             note={sitesCount ? String(sitesCount) : "None"}
           >
             {sites}
-          </Fold>
-        )}
-        {access && (
-          <Fold
-            title="Who can open it"
-            note={assigned ? "Chosen people" : "Anyone with the link"}
-            open={accessOpen}
-          >
-            {access}
           </Fold>
         )}
       </div>

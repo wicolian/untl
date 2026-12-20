@@ -144,14 +144,15 @@ import { useSkillActions } from "./editor/skill";
 import { useCodeGuard } from "./editor/codeGuard";
 import { ModelMenu } from "./editor/ModelMenu";
 import { suggestFor } from "./editor/suggest";
+import { PlanPanel } from "./editor/PlanPanel";
+import { parsePlan, planProblems, type Plan } from "./editor/plan";
+import { PromptGallery } from "./PromptGallery";
 import { describeChanges } from "./versions";
-import { defaultRuleOf } from "./editor/AccessSheet";
 import { copyText, hasServer, markPublished } from "./editor/files";
 import { parseLocalInput } from "./time";
 import { track } from "./analytics";
 import { useRole, VIEWER_NOTE } from "./role";
 import { optional } from "./optional";
-import { textFields } from "./editor/AccessSheet";
 import { AskPageContext } from "./editor/AskCards";
 import {
   askId,
@@ -482,6 +483,7 @@ export function Providers({
 }
 type Props = {
   draftReturn: { current?: DraftReturn };
+  initialProject?: string;
   restoreStored: boolean;
   refresh: () => Promise<void>;
   context: WorkspaceData;
@@ -601,6 +603,7 @@ export function Studio({
   onStartUsed,
   onConnect,
   keyedConfig,
+  initialProject,
 }: Props) {
   const reusedDraft: Sketch | null =
     (reuse ?? again)
@@ -628,6 +631,34 @@ export function Studio({
       : null;
   const [prompt, write] = useState(initialPrompt),
     [revision, edit] = useState("");
+  const [mode, setModeState] = useState<"plan" | "build">(() => {
+    try {
+      return localStorage.getItem("untl.buildMode") === "plan" ? "plan" : "build";
+    } catch {
+      return "build";
+    }
+  });
+  const setMode = (next: "plan" | "build") => {
+    setModeState(next);
+    try {
+      localStorage.setItem("untl.buildMode", next);
+    } catch {
+      /* private mode: the choice lasts for this page only */
+    }
+  };
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [planRequest, setPlanRequest] = useState("");
+  const [planRun, setPlanRun] = useState<{
+    controller: AbortController;
+    startedAt: number;
+  } | null>(null);
+  const [planError, setPlanError] = useState("");
+  const [approvedPlan, setApprovedPlan] = useState<Plan | null>(null);
+  const planController = useRef<AbortController | null>(null);
+  const planObjects = context.datasets.map((d) => ({
+    name: d.name,
+    fields: d.fields,
+  }));
   const [draft, update] = useState<Sketch | null>(() => reusedDraft);
   useEffect(() => {
     const stage = document.querySelector(".studio-stage");
@@ -653,6 +684,24 @@ export function Studio({
   >([]);
   const [projectId, setProjectId] = useState<string | null>(null);
   const projectRef = useRef<string | null>(null);
+  // A draft has its own address from the moment it has a project id.
+  useEffect(() => {
+    if (!projectId && !initialProject) return;
+    const id = projectId || initialProject;
+    if (!id) return;
+    if (location.hash.startsWith("#app/") || location.hash === "#create/" + id) return;
+    history.replaceState(null, "", "#create/" + id);
+    // Let the workspace know this is a work screen (rail folded, full width).
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  }, [projectId, initialProject]);
+  const initialOpened = useRef(false);
+  useEffect(() => {
+    if (initialProject && !initialOpened.current && !projectId && !draft) {
+      initialOpened.current = true;
+      void openTemplateKey("project-" + initialProject);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialProject]);
   const lastProjectFile = useRef<string>("");
   const saveTimer = useRef<number | undefined>(undefined);
   const pendingSave = useRef<{
@@ -841,6 +890,7 @@ export function Studio({
   const [pending, pick] = useState(selection);
   // Why this draft cannot be published here, shown inside the Publish panel.
   const [publishBlock, setPublishBlock] = useState("");
+  const [contractRequest, setContractRequest] = useState(0);
   const [modal, open] = useState<
     "scope" | "publish" | "source" | "layout" | "stock" | null
   >(
@@ -926,6 +976,8 @@ export function Studio({
   const replays = useRef<Record<string, Replay>>({});
   // The answers the next build carries to the builder as notes.
   const asked = useRef<unknown[]>([]);
+  // The intent read from the request before a new app is built, with its text.
+  const intentRef = useRef<{ prompt: string; value: unknown } | null>(null);
   // A build waiting for a page change (new data in the context, a new model
   // config) before it can start again with fresh state.
   const [resume, setResume] = useState<{
@@ -1400,10 +1452,97 @@ export function Studio({
     if (startTemplate || autoBuild || startModal) onStartUsed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Plan mode: one call turns the request into an editable plan. No code yet.
+  async function requestPlan(text: string) {
+    const clean = text.trim();
+    if (!clean || busy || planRun) return;
+    if (!context.enabled) {
+      fail("Plan mode needs Nexus Auto on this workspace. Switch to Build now or add a model key.");
+      return;
+    }
+    setPlanError("");
+    setCancelled("");
+    setLimit("");
+    fail("");
+    const controller = new AbortController();
+    planController.current = controller;
+    setPlanRequest(clean);
+    setPlan(null);
+    setPlanRun({ controller, startedAt: Date.now() });
+    work("Planning your app…");
+    try {
+      let chosen = selection;
+      if (!chosen.some((s) => s.fields.length)) {
+        const check = await optional<{
+          ask: DataAskArgs | null;
+          attach?: Selection[];
+          matched?: string;
+        }>("/api/builds/ask", { prompt: clean, selection });
+        if (controller.signal.aborted) return;
+        if (check.state === "ok" && check.data.attach?.length) {
+          const attach = check.data.attach.filter((a) =>
+            context.datasets.some((d) => d.id === a.id),
+          );
+          if (attach.length) {
+            select(attach);
+            pick(attach);
+            chosen = attach;
+          }
+        }
+      }
+      // The intent step runs first, so the plan is written for the right
+      // person and audience. A plan is editable, so its question is not asked
+      // here; the build that follows reuses this intent.
+      if (intentRef.current?.prompt !== clean) {
+        const read = await optional<{ intent: unknown }>("/api/builder/intent", {
+          prompt: clean,
+          selection: chosen,
+        });
+        if (controller.signal.aborted) return;
+        intentRef.current =
+          read.state === "ok" && read.data.intent ? { prompt: clean, value: read.data.intent } : null;
+      }
+      const intent = intentRef.current?.prompt === clean ? intentRef.current.value : undefined;
+      const reply = await api<{ plan: unknown }>("/api/builder/plan", {
+        prompt: clean,
+        selection: chosen,
+        ...(intent ? { intent } : {}),
+      });
+      if (controller.signal.aborted) return;
+      setPlan(parsePlan(reply.plan));
+      setApprovedPlan(null);
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      const blocked = nexusLimit(e);
+      if (blocked) setLimit(blocked.message);
+      else
+        setPlanError(
+          plainReason(
+            (e as Error).message,
+            e instanceof ApiError ? e.status : 0,
+          ),
+        );
+    } finally {
+      if (planController.current === controller) {
+        planController.current = null;
+        setPlanRun(null);
+        work("");
+      }
+    }
+  }
+  // Approve and build: the approved plan is sent as the contract.
+  function approvePlan() {
+    if (!plan || busy || planRun) return;
+    if (planProblems(plan, planObjects).length) return;
+    setPlanError("");
+    setApprovedPlan(plan);
+    void build(false, undefined, false, plan);
+  }
   async function build(
     repair = false,
     request?: { text: string; nexus?: boolean; label?: string },
     skipAsk = false,
+    approved?: Plan,
   ) {
     // New apps on Nexus, and every change to one, go to the project builder.
     const viaAgent =
@@ -1419,9 +1558,10 @@ export function Studio({
       request?.text ?? (repair ? fault : draft ? revision : prompt)
     ).trim();
     if (!text || busy) return;
+    const planForBuild = approved ?? (draft ? undefined : approvedPlan ?? undefined);
     // A new app whose request names data the map does not hold asks for it
     // in the chat first. A server without the check builds as before.
-    if (!draft && !repair && !skipAsk && !selection.some((s) => s.fields.length)) {
+    if (!draft && !repair && !skipAsk && !planForBuild && !selection.some((s) => s.fields.length)) {
       work("Checking your request…");
       const check = await optional<{
         ask: DataAskArgs | null;
@@ -1442,6 +1582,36 @@ export function Studio({
           pick(attach);
           asked.current = [{ kind: "data", via: "list", name: check.data.matched ?? "" }];
           setResume({ repair, request, datasetId: attach[0].id });
+          return;
+        }
+      }
+    }
+    // The intent step: one fast call reads the request into who, the job,
+    // audience, data and end condition. When something essential is missing
+    // the chat asks one short question in a card.
+    if (!draft && !repair && viaAgent && context.enabled && intentRef.current?.prompt !== text) {
+      work("Reading your request…");
+      const read = await optional<{
+        intent: unknown;
+        question?: string | null;
+      }>("/api/builder/intent", { prompt: text, selection });
+      work("");
+      if (read.state === "ok" && read.data.intent) {
+        intentRef.current = { prompt: text, value: read.data.intent };
+        if (read.data.question) {
+          const info = read.data.intent as { who?: string; job?: string };
+          pushAsk(
+            {
+              tool: "ask_intent",
+              request: text,
+              args: {
+                question: read.data.question,
+                ...(info.who ? { who: info.who } : {}),
+                ...(info.job ? { job: info.job } : {}),
+              },
+            },
+            { repair, request },
+          );
           return;
         }
       }
@@ -1526,6 +1696,7 @@ export function Studio({
                 ? { ...run, work: steps }
                 : run,
             ),
+          planForBuild,
         );
         // A pure question made no version: keep the answer in the chat.
         if (!built.sketch) {
@@ -1544,6 +1715,10 @@ export function Studio({
           return;
         }
         const sketch = built.sketch;
+        setPlan(null);
+        setApprovedPlan(null);
+        setPlanRequest("");
+        setPlanError("");
         acceptSnapshot(snap, selection);
         setTab("preview");
         const verb = repair ? "Fixed" : draft ? "Revised" : "Built";
@@ -1752,6 +1927,7 @@ export function Studio({
     controller: AbortController,
     fault: string | undefined,
     onSteps: (steps: AgentStep[]) => void,
+    plan?: Plan,
   ): Promise<{ sketch?: Sketch; answer?: string }> {
     const file = draft ? draftFileOf(draft) : "";
     const project = draft
@@ -1761,8 +1937,11 @@ export function Studio({
       throw Error("Your app could not be saved. Check your connection and try again.");
     const notes = asked.current;
     asked.current = [];
+    const intent =
+      intentRef.current?.prompt === prompt ? intentRef.current.value : undefined;
+    intentRef.current = null;
     const built = await runAgentBuild(
-      { prompt, selection, project, fault, asked: notes },
+      { prompt, selection, project, fault, asked: notes, intent, ...(plan ? { plan } : {}) },
       controller.signal,
       onSteps,
     );
@@ -2246,7 +2425,8 @@ export function Studio({
   );
   // The editor opens as soon as the first build starts and stays for the draft.
   const waitingAsk = asks.some((a) => !a.result) || !!resume;
-  const editorOpen = isEditorOpen(draft, buildRun) || waitingAsk;
+  const editorOpen =
+    isEditorOpen(draft, buildRun) || waitingAsk || !!plan || !!planRun;
   const skill = useSkillActions(draft, refresh);
   const codeGuard = useCodeGuard();
   const codePreview = (parsed: AppFile) => (
@@ -2361,48 +2541,6 @@ export function Studio({
         signIn: plan,
       });
   }
-  // Publish from the chat: the Access card, then a confirm card. The panel
-  // stays one click away for the options the cards leave out.
-  function startInlinePublish() {
-    if (!draft || busy) return;
-    if (modal === "publish") return open(null);
-    // Stock counts, review layouts, server steps and reused plans have their
-    // own checks and options: the full panel handles them.
-    if (
-      fault ||
-      viewingOlder ||
-      stock ||
-      unpackSpec(draft.html) ||
-      (draft.server?.trim() && context.runtime !== "aws") ||
-      (againPlan && !launchSelection.length) ||
-      requiresTest
-    ) {
-      openPublish();
-      return;
-    }
-    let fields: string[] = [];
-    let defaultRule: { field: string; by: "email" | "domain" | "company" | "list" } | undefined;
-    try {
-      const parsed = draft.file ? parseAppFile(draft.file) : null;
-      fields = textFields(parsed?.tables as Record<string, unknown> | undefined);
-      const rule = defaultRuleOf(parsed?.html ?? draft.html);
-      if (rule?.kind === "match") defaultRule = { field: rule.field, by: rule.by };
-    } catch {
-      fields = [];
-    }
-    const rows = Object.values(snapshot.data ?? {})[0] ?? [];
-    pushAsk({
-      tool: "ask_access",
-      args: {
-        title: draft.title.trim() || "this app",
-        fields,
-        rows: (rows as Record<string, unknown>[]).slice(0, 300),
-        until: parseLocalInput(deadline),
-        signIn: context.runtime === "aws",
-        ...(defaultRule ? { defaultRule } : {}),
-      },
-    });
-  }
   function answerAsk(id: string, result: AskAnswer) {
     setAsks((list) => list.map((a) => (a.id === id ? ({ ...a, result } as Ask) : a)));
     const replay = replays.current[id];
@@ -2439,6 +2577,11 @@ export function Studio({
         return again();
       case "retry":
         return result.again ? again() : closeIfIdle();
+      case "intent": {
+        if ("skip" in result) return again();
+        asked.current = [...asked.current, { kind: "intent", answer: result.answer }];
+        return again();
+      }
       case "access": {
         if ("cancel" in result) return;
         pendingAccess.current = result;
@@ -2716,9 +2859,20 @@ export function Studio({
           : undefined
       }
       titleReadOnly={!draft || viewingOlder}
-      state={draft ? "Draft" : buildRun ? "Building" : "Waiting for you"}
-      tone={draft ? "draft" : buildRun ? "busy" : "draft"}
+      state={
+        draft
+          ? "Draft"
+          : planRun
+            ? "Planning"
+            : plan
+              ? "Plan ready"
+              : buildRun
+                ? "Building"
+                : "Waiting for you"
+      }
+      tone={draft ? "draft" : plan || planRun || buildRun ? "busy" : "draft"}
       contract={
+        draft ? (
         <DraftContract
           reads={selection
             .filter((x) => x.fields.length)
@@ -2753,8 +2907,11 @@ export function Studio({
           })()}
           version={draftVersions.length}
         />
+        ) : undefined
       }
-      tabs={[{ id: "preview" }, { id: "code" }, { id: "history" }]}
+      tabs={
+        draft ? [{ id: "preview" }, { id: "code" }, { id: "history" }] : []
+      }
       tab={tab}
       onTab={(t) => {
         if (tab === "code" && t !== "code" && !codeGuard.leave()) return;
@@ -2763,10 +2920,14 @@ export function Studio({
       }}
       device={device}
       onDevice={setDevice}
-      initialPane={draft ? "app" : "chat"}
+      plan={!draft && !!(plan || planRun)}
+      contractRequest={contractRequest}
+      onReload={() => reset((x) => x + 1)}
+      initialPane={draft || plan || planRun ? "app" : "chat"}
       showApp={showApp}
-      more={<MoreMenu items={draftMore} disabled={!draft} />}
+      more={draft ? <MoreMenu items={draftMore} disabled={!draft} /> : null}
       primary={
+        !draft ? null : (
         <div className="ed-publish">
           <button
             type="button"
@@ -2781,7 +2942,7 @@ export function Studio({
                   ? "Restore this version or go back to the latest first"
                   : undefined
             }
-            onClick={startInlinePublish}
+            onClick={openPublish}
             disabled={
               viewer ||
               !draft ||
@@ -2797,6 +2958,16 @@ export function Studio({
           {modal === "publish" && draft && (
             <PublishPanel
               onClose={() => open(null)}
+              title={draft.title.trim() || "this app"}
+              canDo={
+                hasServer(draft) || (draft.steps?.length ?? 0) > 0
+                  ? "Saves answers to its own tables. Reads nothing from your map."
+                  : "Runs in this browser. Reads nothing from your map."
+              }
+              onDetails={() => {
+                open(null);
+                setContractRequest((n) => n + 1);
+              }}
               hosted={context.runtime === "aws"}
               assigned={hasData && !!access.plan}
               deadline={deadline}
@@ -2853,7 +3024,6 @@ export function Studio({
                 ) : undefined
               }
               sitesCount={launchSites.origins.length}
-              accessOpen={!!stock}
               access={
                 hasData ? (
                   <>
@@ -2984,6 +3154,7 @@ export function Studio({
             />
           )}
         </div>
+        )
       }
       banner={
         viewingOlder ? (
@@ -3010,8 +3181,8 @@ export function Studio({
       chat={
         <AskPageContext.Provider value={{ onMorePublish: openPublish }}>
         <Conversation
-          turns={turns}
-          asks={asks}
+          turns={draft ? turns : []}
+          asks={draft ? asks : []}
           onAnswer={answerAsk}
           onConnect={onConnect}
           viewing={viewing !== null ? (draftVersions[viewing]?.id ?? null) : null}
@@ -3028,7 +3199,11 @@ export function Studio({
             if (index >= 0) keepVersion(index);
           }}
           restoreDisabled={!!busy || autoBusy}
-          pending={buildRun?.request || undefined}
+          pending={
+            draft
+              ? buildRun?.request || undefined
+              : planRequest || undefined
+          }
           progress={
             buildRun
               ? {
@@ -3050,10 +3225,44 @@ export function Studio({
                     };
                   }),
                 }
-              : null
+              : planRun
+                ? {
+                    label: "Making your plan",
+                    seconds: Math.max(
+                      0,
+                      Math.floor((clock - planRun.startedAt) / 1000),
+                    ),
+                    onStop: () => planRun.controller.abort(),
+                    steps: [
+                      { label: "Reading your request", state: "now" as const },
+                      {
+                        label: "Writing a plan from the map",
+                        state: "next" as const,
+                      },
+                    ],
+                  }
+                : null
           }
           notes={
             <>
+              {!draft && plan && !buildRun && (
+                <p className="ed-note is-done" role="status">
+                  <Check size={13} aria-hidden="true" />
+                  Plan ready. Edit it, then approve to build.
+                </p>
+              )}
+              {!draft && planError && !planRun && !plan && (
+                <div className="ed-note is-error" role="alert">
+                  <span>{planError}</span>
+                  <button
+                    className="u-link"
+                    disabled={!!busy}
+                    onClick={() => void requestPlan(planRequest)}
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
               {again && <RunAgainNote app={again} datasets={context.datasets} />}
               {againPlan && !launchSelection.length && (
                 <p className="ed-note is-warn">
@@ -3131,13 +3340,29 @@ export function Studio({
             </>
           }
           suggestions={
-            draft && !stock && !viewingOlder ? suggestFor(shown.html) : []
+            draft && !stock && !viewingOlder && !revision.trim()
+              ? suggestFor(shown.html).filter(
+                  (text) => !draftVersions.some((v) => v.request === text),
+                )
+              : []
           }
           onSuggest={(text) => {
             edit(text);
             window.requestAnimationFrame(() => revisionRef.current?.focus());
           }}
+          empty={
+            !draft && !planRequest && !planRun ? (
+              <PromptGallery
+                compact
+                onPick={(text) => {
+                  setPlanRequest(text);
+                  void requestPlan(text);
+                }}
+              />
+            ) : undefined
+          }
           composer={
+            draft ? (
             <Composer
               value={revision}
               onChange={(value) => {
@@ -3153,7 +3378,7 @@ export function Studio({
                   ? "Stock counts use built-in rules"
                   : viewingOlder
                     ? "Restore this version to change it"
-                    : "Ask a question or request a change…"
+                    : "Ask for a change…"
               }
               inputRef={revisionRef}
               tools={
@@ -3192,15 +3417,106 @@ export function Studio({
                   ? "This count uses the built-in rules. Reviewers see only assigned items."
                   : needsKey
                     ? "Add a model key to change this app by chat."
-                    : `Sends the app, data field names and your request to ${config.provider === "nexus" ? "Nexus Auto" : active}.`
+                    : undefined
               }
             />
+            ) : (
+              <Composer
+                value={planRequest}
+                onChange={(value) => {
+                  setPlanRequest(value);
+                  setPlanError("");
+                }}
+                onSend={() => {
+                  const text = planRequest.trim();
+                  if (!text) return;
+                  setPlanRequest("");
+                  void requestPlan(text);
+                }}
+                onStop={() => planRun?.controller.abort()}
+                busy={!!planRun}
+                disabled={!!planRun || !!busy}
+                placeholder="Describe an app. Type @ to use your map…"
+                tools={
+                  <div
+                    className="mode-switch"
+                    role="group"
+                    aria-label="Build mode"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={mode === "plan"}
+                      title="Get a plan to check before anything is built."
+                      onClick={() => setMode("plan")}
+                    >
+                      Plan
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={mode === "build"}
+                      onClick={() => {
+                        setMode("build");
+                        const text = planRequest.trim();
+                        setPlan(null);
+                        setPlanRequest("");
+                        setPlanError("");
+                        if (text) write(text);
+                        if (text) void build(false, { text });
+                      }}
+                    >
+                      Build
+                    </button>
+                  </div>
+                }
+              />
+            )
           }
         />
         </AskPageContext.Provider>
       }
     >
-      {tab === "code" && draft && !viewingOlder ? (
+      {!draft && (plan || planRun || planError) ? (
+        buildRun ? (
+          <div className="ed-building" role="status">
+            <RefreshCw size={18} className="spin" aria-hidden="true" />
+            <strong>Building your app</strong>
+            <p>It shows here as soon as it is ready.</p>
+          </div>
+        ) : plan ? (
+          <PlanPanel
+            plan={plan}
+            objects={planObjects}
+            onChange={(next) => setPlan(next)}
+            onApprove={approvePlan}
+            onBack={() => {
+              write(planRequest);
+              setPlan(null);
+              setPlanRequest("");
+              setPlanError("");
+            }}
+            busy={!!busy}
+            error={planError}
+          />
+        ) : planRun ? (
+          <div className="ed-building" role="status">
+            <RefreshCw size={18} className="spin" aria-hidden="true" />
+            <strong>Making your plan</strong>
+            <p>Reading your request and the map. It shows here in a few seconds.</p>
+          </div>
+        ) : (
+          <div className="ed-building" role="status">
+            <strong>Plan not ready</strong>
+            <p>{planError || "Try again."}</p>
+            <button
+              className="u-primary"
+              disabled={!!busy}
+              onClick={() => void requestPlan(planRequest)}
+            >
+              Try again
+            </button>
+          </div>
+        )
+      ) : tab === "code" && draft && !viewingOlder ? (
         <ProjectCode
           projectId={projectId}
           refresh={draftVersions.length}
@@ -3326,7 +3642,31 @@ export function Studio({
           write={write}
           busy={busy}
           canBuild={!!prompt.trim()}
-          build={() => void build()}
+          planMode={mode === "plan"}
+          onMode={(next) => {
+            setMode(next);
+            advise(null);
+            setCancelled("");
+          }}
+          onPlanPrompt={(text) => {
+            write(text);
+            setMode("plan");
+            advise(null);
+            setCancelled("");
+            requestAnimationFrame(() =>
+              document
+                .querySelector<HTMLTextAreaElement>(".studio-request")
+                ?.focus(),
+            );
+          }}
+          build={() => {
+            const wantsPlan =
+              mode === "plan" ||
+              selection.some((s) => s.fields.length > 0) ||
+              /(^|\s)@[^\s@]+/.test(prompt);
+            if (wantsPlan) void requestPlan(prompt);
+            else void build();
+          }}
           onPromptChange={() => {
             advise(null);
             setGuideLimit("");
@@ -3444,9 +3784,7 @@ export function Studio({
                   {busy ||
                     (needsKey
                       ? "Add a model key to generate an app, or start with a template."
-                      : config.key
-                        ? `${config.model} uses your ${active} key. Rows stay in Untl.`
-                        : "Only your request and approved schema go to the model. Rows stay here.")}
+                      : "Rows stay in Untl. Only your request and field names go to the model.")}
                 </div>
               )}
               {cancelled && !busy && !draft && !buildRun ? (

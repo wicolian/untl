@@ -130,3 +130,102 @@ The median is the lower middle of 12. Baseline b03 was 64.1 s and b10 overflowed
 An intermediate try is not in the table: feeding sample rows and the new prompt and repair checks without starter templates. On its first three prompts, b01 and b02 hit the 24-call cap (63 s and 61 s) and b03 fell back to the one-page builder, so the run was stopped after 3 of 12. That is why the builder now routes template-shaped prompts to a working starter (dashboard, approval, integration preview, partner portal, tracker) and edits it.
 
 What this does not cover: one run per prompt, one model (Nexus Auto), synthetic sample rows, a phone check at page load (not full interaction), and connector actions are checked as declarations in the source, not executed against a live Jira or database.
+
+## Builder intelligence layer: on and off (20 Dec 2026)
+
+The layer is the skills block in the builder prompt, a design lint on every passing build, a once-only design review at finish, and the intent step (one fast call that reads who, job, audience, data and end condition before a new build). `UNTL_BUILDER_SKILLS=off` turns all four off, so one binary runs both arms. Reasoning summaries are not switched.
+
+Method: two local servers from the same commit with Nexus Auto and `UNTL_PLAN_LIMIT=1000`. `scripts/eval-builder.mjs --intent` calls `POST /api/builder/intent` first and passes the intent to `POST /api/builds`, as Studio does (a question is skipped). Nine prompts in [builder-prompts-skills.json](builder-prompts-skills.json): five template-shaped prompts from the connected-map set and four open ones (event check-in, lunch poll, room booking, standup notes). Three rounds per arm, 27 builds each. Raw results are in [builder-skills/](builder-skills/). "AI-UI tells" counts the review's own tell list in the final source (with its overlay and kit exceptions) plus raw `<table>` and `<button>`, so it shows whether the rule held, not general design quality.
+
+| | layer on | layer off |
+|---|---|---|
+| Builds run | 27 | 27 |
+| Passed all 6 checks | 16 | 14 |
+| One-page fallbacks | 0 | 0 |
+| Median wall time, s (incl. intent) | 30.4 | 18.3 |
+| Median intent step, s | 1.2 | 0.0 |
+| Tokens per build (avg) | 319270.0 | 265994.2 |
+| Model-loop builds per app (avg) | 2.0 | 1.7 |
+| Failed builds per app (avg) | 0.3 | 0.2 |
+| Finish holds per app (avg, repair rounds) | 0.0 | 0.0 |
+| AI-UI tells in final source (total) | 0 | 3 |
+| Apps with any tell | 0 | 3 |
+| Apps that finished with review issues left | 0 | 0 |
+| Reasoning summary steps shown (total) | 201 | 194 |
+| check mapBound | 25/27 | 25/27 |
+| check noDeadButtons | 27/27 | 27/27 |
+| check actionsAndTables | 18/27 | 17/27 |
+| check emptyAndError | 26/27 | 27/27 |
+| check fastBuild | 27/27 | 25/27 |
+| check phoneRenders | 26/27 | 27/27 |
+
+What it shows, honestly:
+
+- Pass rate 16 of 27 with the layer, 14 of 27 without. The whole gap is the event check-in prompt (3 of 3 with, 1 of 3 without: two runs went over 60 s). Every other prompt scored the same in both arms. A small gain, not a proven one.
+- No app with the layer shipped an AI-UI tell; 3 apps without it used a raw HTML table or button instead of the kit components.
+- The layer costs time and tokens: median build 30.4 s against 18.3 s, and 20 % more tokens per build. The intent step is about 1.2 s of that (Nexus Auto served every intent call with a fast model). Most of the rest is the skills block riding on every model call and more rewriting of the starter on template-shaped prompts. Trimming the block for template-shaped prompts is the next lever.
+- The finish review held the agent 0 times in 54 builds: the tells were fixed or never written before finish. It stays as a safety net.
+- The lunch poll, room booking and standup prompts fail `actionsAndTables` in both arms. They save entries with `useRecords`, which the data skill recommends for simple lists, while the check asks for declared tables and actions. The check and the skill need to agree; the layer does not change this.
+
+What this does not cover: three rounds per arm (b01 without the layer ranged from 13 s to 35 s), one model router, synthetic rows, a phone check at page load only, and a tell count that uses the layer's own rule.
+
+## Builder evaluation: 33 prompts, 3 repeats (20 Dec 2026)
+
+Follow-up to the 12-prompt run above. 18 more B2B prompts were added (b13 to b30: sales POCs on other objects, partner and event portals, ops consoles, approval flows, customer pages, internal tools, awkward user wording, single-object and all-four-object binds) and 3 non-template prompts (b31 to b33: check-in desk, field visit log, warehouse return form, which match no starter template). All 33 prompts and the sample rows are in [builder-prompts.json](builder-prompts.json). The six checks are unchanged from the 12-prompt run.
+
+Method: `scripts/eval-builder.mjs` against a local server built from the branch, with Nexus Auto and `UNTL_PLAN_LIMIT=1000`. A fresh workspace account per prompt: the four sample datasets and three links are created through the API for each prompt, because the 3 MB per-workspace project file cap failed every build after the 13th prompt when one account was reused for all 30. Three repeats of 30 prompts ran at the same time (one build per repeat process, at most 3 builds in parallel), then three repeats of the 3 non-template prompts. Each build is `POST /api/builds`, polled until done, source read from the saved version, app launched and opened at 390x844 with agent-browser. p90 is the nearest-rank 90th percentile of build wall time. The pass pattern is the three-run outcome per prompt (111 = passed all three, 000 = failed all three).
+
+Before is commit `bb84666` (`origin/main` at the start). After is commits `b3ab878` (prompt rules, starter routing, eval script) and `6426d2d` (generated-file edits refused, action names escaped). Per-repeat files are `builder-30x3-before-r1..3` and `builder-30x3-after-r1..3` in this folder.
+
+| Run | Passed of 30 | mapBound | noDeadButtons | actionsAndTables | emptyAndError | phoneRenders | fastBuild | Median (s) | P90 (s) | Mean (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before, repeat 1 | 21 | 23 | 30 | 29 | 30 | 27 | 29 | 23.3 | 48.5 | 27.7 |
+| Before, repeat 2 | 22 | 24 | 30 | 29 | 30 | 29 | 28 | 22.9 | 47.7 | 28.8 |
+| Before, repeat 3 | 23 | 24 | 30 | 30 | 30 | 30 | 29 | 18.9 | 42.7 | 24.9 |
+| After, repeat 1 | 30 | 30 | 30 | 30 | 30 | 30 | 30 | 19.6 | 30.8 | 22.0 |
+| After, repeat 2 | 25 | 29 | 29 | 29 | 29 | 27 | 27 | 22.0 | 48.4 | 29.3 |
+| After, repeat 3 | 29 | 30 | 30 | 30 | 30 | 30 | 29 | 26.5 | 45.2 | 29.3 |
+
+Per check over 3 repeats (90 builds each):
+
+| Check | Before | After |
+| --- | --- | --- |
+| mapBound | 71 of 90 (78.9%) | 89 of 90 (98.9%) |
+| noDeadButtons | 90 of 90 (100%) | 89 of 90 (98.9%) |
+| actionsAndTables | 88 of 90 (97.8%) | 89 of 90 (98.9%) |
+| emptyAndError | 90 of 90 (100%) | 89 of 90 (98.9%) |
+| phoneRenders | 86 of 90 (95.6%) | 87 of 90 (96.7%) |
+| fastBuild | 86 of 90 (95.6%) | 86 of 90 (95.6%) |
+
+Overall: before 66 of 90 (73.3%), after 84 of 90 (93.3%). Median build 22.9 s in both; p90 47.4 s before and 45.2 s after; mean 27.1 s before and 26.9 s after. Tokens 25,091,338 before and 22,333,742 after; cost $3.1671 before and $3.0330 after; model loop builds 156 before and 124 after.
+
+Variance between runs: before run totals were 21, 22 and 23; 18 of 30 prompts passed all three runs, 5 failed all three (b03, b14, b18, b26, b29) and 7 were mixed. After run totals were 30, 25 and 29; 24 of 30 prompts passed all three runs, none failed all three, and 6 were mixed: b10, b18, b23, b24 and b28 passed two of three (all failed repeat 2) and b12 passed two of three (failed repeat 3).
+
+What failed after the fixes:
+
+- b10 repeat 2: phone overflow 601 > 364 at 390 px.
+- b12 repeat 3: 61.0 s, over the 60 s limit.
+- b18 repeat 2: 92.8 s.
+- b23 repeat 2: 61.4 s.
+- b24 repeat 2: the app frame did not appear (the browser session dropped during the check; repeats 1 and 3 passed).
+- b28 repeat 2: one-page fallback after 72.8 s; the project builder did not finish and fell back.
+
+The dominant before failure was sample values copied from the sample rows into source: 19 of the 19 mapBound failures named values such as Priya Nair, Acme Robotics, Acme Robotics expansion and deal stage names. Fixes in `src/builder/prompt.rs`: no sample value may appear as a string literal; build filter options, chips and sort orders from the real rows at runtime; match a named company at runtime instead of completing its name from a sample row; call `dataset("Name")` with the literal name; keep a starter's tables and labelled actions; wrap Tabs lists too and use no fixed width wider than the screen. Fixes in `src/builder/starters.rs`: routing words for ops and console prompts to the dashboard starter and for ticket, support, escalation, filter and status page prompts to the tracker starter, so 7 of the 18 new prompts start from a template instead of from scratch. Fixes in `scripts/eval-builder.mjs`: a fresh workspace per prompt and an optional `--dump DIR` to save each prompt's source files.
+
+### Non-template prompts b31 to b33
+
+The 3 non-template prompts were added after a live demo recording showed a check-in app taking 48 to 64 s, with failed build steps and one run looping on a TypeScript error in `src/actions.ts`. Before is `bb84666`, after is `6426d2d`. Per-repeat files are `builder-nontemplate-before-r1..3` and `builder-nontemplate-after-r1..3`.
+
+| Prompt | Before time (s) | Before calls | Before builds | Before pass | After time (s) | After calls | After builds | After pass |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| b31 Check-in desk | 75.1, 55.2, 53.9 | 20, 16, 17 | 3, 3, 3 | 2 of 3 | 36.6, 45.7, 89.3 | 12, 14, 24 | 3, 2, 3 | 2 of 3 |
+| b32 Field visit log | 42.2, 54.5, 35.5 | 11, 21, 11 | 3, 3, 2 | 3 of 3 | 64.5, 47.1, 29.1 | 20, 18, 7 | 2, 2, 2 | 2 of 3 |
+| b33 Return request form | 32.4, 53.6, 41.9 | 10, 17, 16 | 2, 3, 2 | 3 of 3 | 40.7, 58.2, 46.8 | 16, 18, 16 | 3, 2, 3 | 3 of 3 |
+
+Overall: before 8 of 9 passed, median 53.6 s, p90 75.1 s, mean 15.4 calls, max 21 calls, max 3 builds. After 7 of 9 passed, median 46.8 s, p90 89.3 s, mean 16.1 calls, max 24 calls, max 3 builds. The two failures are the 60 s fastBuild check (b31 repeat 1 at 75.1 s before, b31 repeat 3 at 89.3 s and b32 repeat 1 at 64.5 s after).
+
+No `actions.ts` type-error loop happened in these 18 local runs: every run ended in at most 3 builds and 24 model calls, and no build diagnostic pointed at `actions.ts`. The loop cause found by reading the code: Untl regenerates `src/actions.ts` and `src/data/bindings.ts` from `src/untl.json` on every build, and an agent edit to either file was accepted by the write tool and then overwritten on the next build, so the same TypeScript error returned until the 24-call cap. A second cause made a generated `actions.ts` fail to compile on its own: an action name that camel-cases to a JavaScript keyword or an imported name (`call`, `act`, `switch`, `Row`) produced an invalid declaration. Fix in `src/builder/derived.rs` and `src/builder/agent.rs`: agent write, edit and delete calls to a generated `actions.ts` or `bindings.ts` are refused with a message that points to `src/untl.json`; a build diagnostic in either file adds the same note; action names that collide with keywords, imports or TypeScript globals get a trailing underscore. Tests: `derived::tests::action_names_never_clash_with_imports_or_keywords`, `derived::tests::generated_files_cannot_be_edited_by_the_agent`, `builder::tests::the_agent_cannot_edit_generated_actions_and_bad_action_names_are_escaped` and `builder::tests::the_router_picks_a_template_for_ops_and_ticket_prompts`. All four fail on `bb84666`.
+
+These 3 prompts are still slow because they build from scratch with 7 to 24 model calls; the template gap for them remains open.
+
+What this does not cover: one model (Nexus Auto), synthetic sample rows, 3 repeats per prompt (run totals moved by up to 5 of 30), a phone check at page load only, and connector actions are checked as declarations, not executed against a live Jira or database. The 30-prompt after run used commit `b3ab878`; the non-template after run used `6426d2d`.

@@ -1,0 +1,134 @@
+/* The Thinking block in the build chat. Tokens only, so it follows the theme. */
+.ed-think {
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--body);
+}
+.ed-think > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.ed-think > summary::-webkit-details-marker {
+  display: none;
+}
+.ed-think > summary::after {
+  content: "";
+  margin-left: 2px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.25px solid var(--quiet);
+  border-bottom: 1.25px solid var(--quiet);
+  transform: rotate(-45deg);
+  transition: transform 150ms ease-out;
+  flex: none;
+}
+.ed-think[open] > summary::after {
+  transform: rotate(45deg);
+}
+.ed-think > summary:hover {
+  background: var(--hover);
+  border-radius: 10px;
+}
+.ed-think > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+.ed-think-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 560;
+  color: var(--ink);
+  flex: none;
+}
+.ed-think-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--quiet);
+}
+.ed-think-steps,
+.ed-think-body {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 6px 10px 10px;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.ed-think-body {
+  gap: 0;
+}
+.ed-think-steps li,
+.ed-think-step {
+  display: grid;
+  grid-template-columns: 16px 62px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  padding: 3px 0;
+  line-height: 1.4;
+}
+.ed-think-state {
+  display: inline-grid;
+  place-items: center;
+  height: 17px;
+  color: var(--quiet);
+}
+.ed-think-steps li.is-ok .ed-think-state,
+.ed-think-step.is-ok .ed-think-state {
+  color: var(--green, var(--quiet));
+}
+.ed-think-steps li.is-fail .ed-think-state,
+.ed-think-step.is-fail .ed-think-state {
+  color: var(--danger);
+}
+.ed-think-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ed-think-phase {
+  color: var(--quiet);
+  font-weight: 520;
+  white-space: nowrap;
+}
+.ed-think-text {
+  min-width: 0;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.ed-think-text a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ed-think-text small {
+  display: block;
+  margin-top: 1px;
+  color: var(--quiet);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.ed-think-ms {
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ed-think-reason {
+  margin: 0;
+  padding: 3px 0;
+  color: var(--quiet);
+  line-height: 1.4;
+}

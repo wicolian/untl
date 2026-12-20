@@ -1,0 +1,503 @@
+{
+  "script": "scripts/eval-builder.mjs",
+  "name": "after-nt-r2",
+  "checks": {
+    "mapBound": "The built source reads every bound map object with dataset(\"Name\"), uses at least one of its fields, and does not hard-code sample row values.",
+    "noDeadButtons": "The existing source check finds no button without a working handler (honest.rs dead_buttons, ported here).",
+    "actionsAndTables": "src/untl.json declares at least one app table with columns and at least one action with a non-empty label.",
+    "emptyAndError": "The source renders an empty state (Empty from ui/empty) and an error state (ErrorState or role=alert).",
+    "phoneRenders": "At 390x844 the launched app renders text, has no uncaught error and no horizontal overflow in the app frame.",
+    "fastBuild": "The project builder finished in under 60 s without falling back to the one-page builder."
+  },
+  "method": {
+    "base": "http://127.0.0.1:4451",
+    "promptsFile": "docs/eval/builder-prompts.json",
+    "viewport": "390x844",
+    "session": "untl-eval30-na-2"
+  },
+  "startedAt": "2026-12-20T05:06:21.311Z",
+  "updatedAt": "2026-12-20T05:09:29.610Z",
+  "prompts": [
+    {
+      "id": "b01",
+      "group": "wedge",
+      "prompt": "Usage dashboard for Acme's admins, ending when the deal closes",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b02",
+      "group": "wedge",
+      "prompt": "Approval flow for discount requests over 20%",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b03",
+      "group": "wedge",
+      "prompt": "Integration preview showing Acme's tickets flowing into Jira",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b04",
+      "group": "neighbour",
+      "prompt": "Partner portal for our Q1 summit",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b05",
+      "group": "wedge",
+      "prompt": "Renewal tracker for my book of accounts",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b06",
+      "group": "neighbour",
+      "prompt": "Support ticket triage board for our customer success team",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b07",
+      "group": "wedge",
+      "prompt": "Deal inspection workspace for a prospect call with every account and its open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b08",
+      "group": "wedge",
+      "prompt": "Expansion planner showing which accounts have room to grow",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b09",
+      "group": "neighbour",
+      "prompt": "Customer onboarding tracker for new accounts and their open tickets",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b10",
+      "group": "wedge",
+      "prompt": "QBR brief page for one account with usage, deals and open tickets",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b11",
+      "group": "wedge",
+      "prompt": "At-risk account alerts for the renewal team",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b12",
+      "group": "neighbour",
+      "prompt": "Deal registration portal for channel partners",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b13",
+      "group": "wedge",
+      "prompt": "Show a customer success manager every open ticket per account, sorted by priority, and let them add a note on the account",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b14",
+      "group": "wedge",
+      "prompt": "Deal desk console: list deals by stage, flag any over 20% discount, and approve or reject the discount with a reason",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b15",
+      "group": "ops",
+      "prompt": "Ops console to see weekly active users and api calls per account so we can spot accounts going quiet",
+      "objects": [
+        "Accounts",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b16",
+      "group": "neighbour",
+      "prompt": "Partner summit portal where partners register their attendance and pick sessions",
+      "objects": [
+        "Accounts",
+        "Deals"
+      ]
+    },
+    {
+      "id": "b17",
+      "group": "customer",
+      "prompt": "Customer status page for each account showing their open tickets and renewal date",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b18",
+      "group": "ops",
+      "prompt": "Internal tool for support leads to reassign tickets between assignees and close resolved ones",
+      "objects": [
+        "Tickets",
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b19",
+      "group": "wedge",
+      "prompt": "simple page for our sales team to submit discount requests under 15% and see whether they were approved",
+      "objects": [
+        "Deals",
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b20",
+      "group": "wedge",
+      "prompt": "renewal risk review - which accounts are red or amber, what usage did last week, and what deals are closing before renewal",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b21",
+      "group": "wedge",
+      "prompt": "we need a little dashboard for the QBR with Globex Retail",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b22",
+      "group": "ops",
+      "prompt": "Ticket escalation queue where agents mark a ticket escalated and pick who owns it",
+      "objects": [
+        "Tickets",
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b23",
+      "group": "customer",
+      "prompt": "Customer onboarding checklist app for new accounts, each account has steps to complete and the CSM ticks them off",
+      "objects": [
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b24",
+      "group": "wedge",
+      "prompt": "Usage alerts: list accounts where active users dropped two weeks in a row and let me log a follow-up",
+      "objects": [
+        "Accounts",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b25",
+      "group": "wedge",
+      "prompt": "Deal review approval workflow: reps submit deals for review, managers approve or send back",
+      "objects": [
+        "Deals",
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b26",
+      "group": "customer",
+      "prompt": "my accounts tickets in one place with filters by priority and status",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b27",
+      "group": "wedge",
+      "prompt": "integration preview: show how tickets from Northwind Labs will sync to Jira",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b28",
+      "group": "neighbour",
+      "prompt": "Event registration portal for our customer summit with attendee list and session capacity",
+      "objects": [
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b29",
+      "group": "ops",
+      "prompt": "Account health console for ops: health, seats, arr, and open high priority tickets per account",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b30",
+      "group": "wedge",
+      "prompt": "can you make an app where I pick a deal and it shows the account, usage history and related tickets, then I can request a discount review",
+      "objects": [
+        "Accounts",
+        "Deals",
+        "Tickets",
+        "Usage"
+      ]
+    },
+    {
+      "id": "b31",
+      "group": "nontemplate",
+      "prompt": "Check-in desk app for our conference: mark guests as arrived and see who is still missing",
+      "objects": [
+        "Accounts"
+      ]
+    },
+    {
+      "id": "b32",
+      "group": "nontemplate",
+      "prompt": "Field service visit log: technicians pick an account, write what they fixed and whether a follow-up is needed",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ]
+    },
+    {
+      "id": "b33",
+      "group": "nontemplate",
+      "prompt": "Warehouse return request form: pick an order, say what came back and set the condition",
+      "objects": [
+        "Deals",
+        "Accounts"
+      ]
+    }
+  ],
+  "results": [
+    {
+      "id": "b31",
+      "group": "nontemplate",
+      "prompt": "Check-in desk app for our conference: mark guests as arrived and see who is still missing",
+      "objects": [
+        "Accounts"
+      ],
+      "completed": true,
+      "at": "2026-12-20T05:06:21.312Z",
+      "template": "",
+      "title": "Check-in desk",
+      "wallMs": 45694,
+      "onePage": false,
+      "builds": 2,
+      "calls": 14,
+      "tokens": 340029,
+      "costUsd": 0.04530752999999999,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "1 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "45.7 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 1425 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "14 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/GuestDetail.tsx",
+        "src/components/GuestList.tsx",
+        "src/data/bindings.ts",
+        "src/lib/guests.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b32",
+      "group": "nontemplate",
+      "prompt": "Field service visit log: technicians pick an account, write what they fixed and whether a follow-up is needed",
+      "objects": [
+        "Accounts",
+        "Tickets"
+      ],
+      "completed": true,
+      "at": "2026-12-20T05:07:18.457Z",
+      "template": "",
+      "title": "Field service log",
+      "wallMs": 47096,
+      "onePage": false,
+      "builds": 2,
+      "calls": 18,
+      "tokens": 459226,
+      "costUsd": 0.054995999999999996,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "1 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "47.1 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 682 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "18 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/AccountsPanel.tsx",
+        "src/components/TaskApiCard.tsx",
+        "src/components/VisitForm.tsx",
+        "src/components/VisitLog.tsx",
+        "src/data/bindings.ts",
+        "src/lib/visits.ts",
+        "src/untl.json"
+      ]
+    },
+    {
+      "id": "b33",
+      "group": "nontemplate",
+      "prompt": "Warehouse return request form: pick an order, say what came back and set the condition",
+      "objects": [
+        "Deals",
+        "Accounts"
+      ],
+      "completed": true,
+      "at": "2026-12-20T05:08:20.475Z",
+      "template": "",
+      "title": "Warehouse returns",
+      "wallMs": 58181,
+      "onePage": false,
+      "builds": 2,
+      "calls": 18,
+      "tokens": 556007,
+      "costUsd": 0.08710213499999997,
+      "checks": {
+        "mapBound": {
+          "ok": true,
+          "detail": "2 bound objects read"
+        },
+        "noDeadButtons": {
+          "ok": true,
+          "detail": "no dead buttons"
+        },
+        "actionsAndTables": {
+          "ok": true,
+          "detail": "2 table(s), 1 action(s)"
+        },
+        "emptyAndError": {
+          "ok": true,
+          "detail": "empty and error states present"
+        },
+        "fastBuild": {
+          "ok": true,
+          "detail": "58.2 s"
+        },
+        "phoneRenders": {
+          "ok": true,
+          "detail": "renders at 364px, 731 chars"
+        }
+      },
+      "pass": true,
+      "error": null,
+      "note": "18 calls, 2 builds",
+      "source": [
+        "src/App.tsx",
+        "src/actions.ts",
+        "src/components/ReturnForm.tsx",
+        "src/components/ReturnList.tsx",
+        "src/data/bindings.ts",
+        "src/lib/returns.ts",
+        "src/untl.json"
+      ]
+    }
+  ]
+}
