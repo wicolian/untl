@@ -12,6 +12,7 @@ const trust = [
   { term: "Row scoping", line: "Checked on the server, every read and write.", href: "/docs/actions-and-rows/" },
   { term: "Audit log", line: "Every action: who, why, before and after.", href: "/docs/actions-and-rows/" },
   { term: "Sign-in", line: "An email code on your domain. SSO is coming.", href: "/docs/security/" },
+  { term: "Sandbox", line: "AI-built code runs in a box that ends with the job.", href: "/docs/sandbox/" },
   { term: "Self-host", line: "One image in your own cloud, Docker Compose or Helm.", href: "/docs/self-host/" },
   { term: "Open core", line: "Public code, commercial self-host licence.", href: REPO, external: true },
 ];
