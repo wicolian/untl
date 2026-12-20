@@ -2,6 +2,8 @@
 
 **Anyone can generate an app. Untl decides what it may touch, who may use it, and when it ends.**
 
+A working proof of concept on your prospect's data, live before lunch ends: about 1 minute to build a new app (measured on the hosted demo), against 1 to 2 weeks of engineer time (our assumption).
+
 Untl is the governed runtime for disposable software on company data. Sales engineers ship a working POC of a missing feature by the next call, on the prospect's own subdomain, seeing only their rows, open until the deal closes. Any app, from Untl's template-first builder or imported from another AI builder, gets the same three layers: the Business map, scoped actions, and a runtime with end-user sign-in, per-user rows and an end condition.
 
 [Website: untl.fyi](https://untl.fyi/) | [Live demo](https://demo.untl.fyi/) | [Studio](https://app.untl.fyi/) | [Pricing](https://untl.fyi/pricing) | [How Untl uses Fireworks Nexus](docs/nexus.md) | [Evaluation](docs/eval/README.md) | [Developer docs](site/content/docs) | [API reference](site/content/docs/api-reference.md) | [The deal loop](site/content/docs/deal-loop.md) | [Actions and row scoping](site/content/docs/actions-and-rows.md) | [Import and the manifest](site/content/docs/import.md) | [Security and limits](site/content/docs/security.md) | [Self-host](docs/self-host.md) | [Run locally](docs/run-locally.md) | [Agents](docs/agents.md) | [Unit economics](docs/unit-economics.md)
@@ -94,7 +96,7 @@ See [untl.fyi/pricing](https://untl.fyi/pricing) and [docs/unit-economics.md](do
 - **Built with Nexus.** Most of Untl was built by coding agents whose every model call went through Fireworks Nexus Auto, many in parallel. Nexus Auto picked the model per reply, mostly DeepSeek V4.1 Flash ultrafast with some GLM 5.3.
 - **What it cost.** The Nexus Savings page for the account, read on 20 Dec 2026 at 17:11 IST: 4.84 billion tokens in 14 days, $74 of Nexus spend against an estimated $1,872 for the same work on Claude Opus 5.5 ($1,798 saved, 96%), with a 98% cache hit rate.
 - **Runs on Nexus.** Untl's own builder, repairs, summaries and answers call Nexus Auto at run time, so the hosted demo needs no model key. Every call returns a receipt: the model Nexus Auto picked, tokens, wall time and cost.
-- **Measured.** On the builder evaluation, 12 of 12 prompts passed with a median build of 17.6 s ([docs/eval](docs/eval/README.md)).
+- **Measured.** On the connected-map builder set (12 prompts), 12 of 12 passed all six checks with a median build of 17.6 s. On the wider generator evaluation, the shipped instructions passed 52 to 56 of 72 runs (72% to 78%) across the first two rounds, and 115 of 144 runs (80%) in the third round after one save-on-opening rule; re-scored with checker version 5, all 288 third-round runs passed 241 (84%). A new app on the hosted demo takes about 1 minute (a 61 s live build on demo.untl.fyi on 20 Dec 2026). See [docs/eval](docs/eval/README.md).
 
 Details, pull request counts and the run-time receipts are in [docs/nexus.md](docs/nexus.md).
 
