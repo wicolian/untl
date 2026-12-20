@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { optional } from "../optional";
-import { UntilLine } from "../UntilLine";
+import { shortDate } from "../until";
 import type { AppRun } from "../v2types";
 import "./close.css";
 
@@ -122,16 +122,10 @@ export function ClosePage({
   }
   return (
     <div className="close-page">
-      <header className="close-head">
-        <p className="close-kicker">Ended</p>
-        <h2>{app.title}</h2>
-        <UntilLine size="wide" createdAt={app.createdAt} deadline={app.deadline} closedAt={app.closedAt} />
-      </header>
+      <p className="close-meta">
+        {app.closedAt ? `Ended ${shortDate(app.closedAt)}, ran ${ranFor}` : `Ran ${ranFor}`}
+      </p>
       <dl className="close-facts">
-        <div>
-          <dt>Ran for</dt>
-          <dd>{ranFor}</dd>
-        </div>
         <div>
           <dt>Records saved</dt>
           <dd>{rows.toLocaleString()}</dd>
