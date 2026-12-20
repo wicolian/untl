@@ -2,6 +2,12 @@
 
 Changes that alter what an existing user sees or what a stored setting does. Newest first.
 
+## 2026-12-20: Check generated apps before saving a build
+
+- React builds now mount with empty data in a disposable sandbox and try one enabled button. A crash or an empty root goes back to the builder for repair within the same request. WebGL and real data still need a browser check.
+- New code uses UntlRow for data and TableRow for the UI. Existing type imports keep working. Customer onboarding no longer treats the first unrelated list as customers.
+- Deploy the sandbox image before the builder. Local runners also need `npm ci --ignore-scripts` in `sandbox`.
+
 ## 2026-12-20: Demo planning, saved results and Studio previews
 
 - In a hosted demo, planning returns the generation slot that approval needs. The shared daily limit still counts each call. Date-based plans and imports respect the demo expiry.

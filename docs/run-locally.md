@@ -8,6 +8,7 @@ The repository includes `licensing/evaluation.license`, a free evaluation licens
 export UNTL_LICENSE_FILE="$PWD/licensing/evaluation.license"
 (cd web && npm ci && npm run build)
 (cd runtime && npm ci --ignore-scripts)
+(cd sandbox && npm ci --ignore-scripts)
 (cd sandbox/template && npm ci)
 cargo run --locked
 ```

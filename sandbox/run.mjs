@@ -12,7 +12,27 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "n
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pack } from "./pack.mjs";
+import { Worker } from "node:worker_threads";
+import { appModule, pack } from "./pack.mjs";
+
+// Bound startup, JS execution and cleanup independently of the app clock.
+function checkMount(js, vendors, remaining) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./mount.mjs", import.meta.url), {
+      workerData: { js, vendors }, execArgv: [], env: {},
+    });
+    const timer = setTimeout(() => {
+      resolve({ problem: "The preview did not start in time." });
+      void worker.terminate();
+    }, Math.min(2600, remaining));
+    worker.once("message", resolve);
+    worker.once("error", reject);
+    worker.once("exit", () => {
+      clearTimeout(timer);
+      reject(new Error("The preview check stopped unexpectedly."));
+    });
+  });
+}
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -552,6 +572,21 @@ export async function runSandbox(request, options = {}) {
       raw = `<!doctype html>\n<html lang="en">\n<head>\n<title></title>\n<style>${css}</style>\n</head>\n<body>\n<div id="root"></div>\n<script type="module">${js}</script>\n</body>\n</html>\n`;
     } else {
       raw = await readFile(join(work, "dist", "index.html"), "utf8");
+    }
+    const began = performance.now();
+    const previewVendors = vendorFiles.map(v => v.code);
+    if (usedPinned) {
+      const baked = join(here, "vendor", pinnedThree.file);
+      const path = existsSync(baked) ? baked : join(here, "..", "runtime", "vendor", pinnedThree.file);
+      previewVendors.push(await readFile(path, "utf8"));
+    }
+    const { problem, unavailable } = await checkMount(appModule(raw), previewVendors, remaining());
+    log += `\nPreview (${Math.round(performance.now() - began)} ms): ${problem || unavailable || "mounted"}\n`;
+    if (problem) {
+      return reply({
+        diagnostics: [{ file: "src/App.tsx", line: 0, col: 0, message: "Preview failed: " + problem }],
+        log: tail(log),
+      });
     }
     const html = pack(raw, { title: titleOf(files), vendor: vendorScripts });
     const bytes = Buffer.byteLength(html, "utf8");

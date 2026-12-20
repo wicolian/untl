@@ -85,7 +85,7 @@
     "exports": [
       "KanbanBoard"
     ],
-    "use": "Columns with counts and a stack of cards per stage. Pass card contents, including any real stage control.",
+    "use": "Columns with counts and a stack of cards per stage. Pass card contents with a stage control for real rows. Only move a row by its own table id. For read-only deals save a stage override by source key.",
     "props": "columns: {title,cards:ReactNode[]}[]",
     "example": [
       "<KanbanBoard columns={stages.map(title => ({title,",
@@ -248,7 +248,7 @@
     "exports": [
       "FormFlow"
     ],
-    "use": "Full poll, booking or signup form screen beside live results, with pending and retry states.",
+    "use": "Poll, booking or signup beside live results with pending and retry states. Start with positive capacity and deduct confirmed bookings for the selected date and slot.",
     "props": "title, description, submit: string, onSave(FormData): Promise<void>, result: ReactNode, children: named fields",
     "example": [
       "<FormFlow title=\"Friday lunch\" description=\"Choose one place.\" submit=\"Vote\" result={results}",
@@ -1076,7 +1076,7 @@
   },
   "Table": {
     "file": "src/components/ui/table.tsx",
-    "use": "Rows with several columns to compare (products, deals). Right-align numbers with tabular-nums.",
+    "use": "Rows with several columns to compare (products, deals). Right-align numbers with tabular-nums. TableRow is the component. Import type UntlRow from @/lib/untl for data.",
     "props": "Table > TableHeader > TableRow > TableHead; TableBody > TableRow > TableCell; TableCaption",
     "example": [
       "<div className=\"overflow-x-auto rounded-xl border\"><Table><TableHeader><TableRow><TableHead>Product</TableHead><TableHead className=\"text-right\">Stock</TableHead></TableRow></TableHeader>",
@@ -1335,10 +1335,10 @@
     "exports": [
       "OnboardingChecklist"
     ],
-    "use": "First run onboarding tasks with progress.",
+    "use": "First run onboarding tasks with progress. An open task needs action.onClick to be tickable. With controlled done, save and refresh that task for the selected customer.",
     "props": "tasks:{id,title,done?,action?:{label,onClick}}[], onTaskComplete?(id)",
     "example": [
-      "<OnboardingChecklist tasks={[{id:\"1\",title:\"Choose a trail\",done:true},{id:\"2\",title:\"Pack water\",action:{label:\"Packed\",onClick:pack}}]} />"
+      "<OnboardingChecklist tasks={steps.map(step => ({id:step.id,title:step.title,done:step.done,action:{label:\"Mark done\",onClick:async () => {await complete(step.id); await refresh()}}}))} />"
     ],
     "tags": [
       "feedback",

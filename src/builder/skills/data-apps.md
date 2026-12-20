@@ -11,3 +11,5 @@ End conditions: every app has a clear end, a date or a deal stage. Show it in th
 Records and tables: use useRecords for simple lists, polls, sign-ups and one-entry-at-a-time forms. Use tables plus functions for related things and rules (stock never below zero, one booking per seat, approvals). Check limits on the server from the ordered rows, not from a count read earlier on the page.
 
 Keys: keep the bound object's key field in each record that writes about a row (for example {sku, note}), so writes join back to the source object.
+
+For a table UI, import TableRow from "@/components/ui/table" and type UntlRow from "@/lib/untl". Keep the same entity and key from list through action and refresh. A map key is not an app table id. Put changes to read-only rows in a keyed companion table. Examples stay read-only and separate from totals. Try the first real action with zero rows: provide a create path, usable initial capacity for bookings and a checkbox for every editable task.

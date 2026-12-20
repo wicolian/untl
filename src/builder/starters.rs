@@ -136,6 +136,11 @@ pub fn pick(prompt: &str, metadata: &Value) -> Option<Starter> {
         }
     }
     let (_, shape) = best?;
+    // The go-live checklist is keyed to a customer. Falling back to the
+    // first attachment here would create a checklist for each person.
+    if shape.id == "onboarding" && customer_set(&sets).is_none() {
+        return None;
+    }
     Some(build(shape, &sets))
 }
 
@@ -286,6 +291,14 @@ fn js(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_owned())
 }
 
+fn customer_set(sets: &[Set]) -> Option<&Set> {
+    let entity = |word: &str| matches!(word, "customer" | "customers" | "account" | "accounts" | "client" | "clients");
+    sets.iter().find(|set| entity(&set.name.to_lowercase())).or_else(|| {
+        sets.iter().find(|set| set.name.to_lowercase().split(|c: char| !c.is_alphanumeric())
+            .rfind(|word| !word.is_empty()).is_some_and(entity))
+    })
+}
+
 fn focus_set<'a>(shape_id: &str, sets: &'a [Set]) -> &'a Set {
     let prefer = |words: &[&str]| {
         sets.iter().find(|s| {
@@ -294,7 +307,8 @@ fn focus_set<'a>(shape_id: &str, sets: &'a [Set]) -> &'a Set {
         })
     };
     let chosen = match shape_id {
-        "onboarding" | "renewal-risk" => prefer(&["account", "customer", "client"]),
+        "onboarding" => customer_set(sets),
+        "renewal-risk" => prefer(&["account", "customer", "client"]),
         "incident" => prefer(&["ticket", "incident", "issue"]),
         "board-pack" => prefer(&["account", "deal", "usage"]),
         "hiring" => prefer(&["candidate", "applicant", "person", "people", "interview"]),

@@ -31,15 +31,19 @@ export function escapeHtml(text) {
   return text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 }
 
+export function appModule(html) {
+  const scripts = [...html.matchAll(MODULE_SCRIPT)];
+  if (scripts.length !== 1) throw new Error(`Expected one inline module script, found ${scripts.length}.`);
+  return scripts[0][1];
+}
+
 /**
  * @param {string} html the vite-plugin-singlefile output
  * @param {{ title?: string, vendor?: { url: string, integrity: string }[] }} [options]
  * @returns {string} the packed page
  */
 export function pack(html, options = {}) {
-  const scripts = [...html.matchAll(MODULE_SCRIPT)];
-  if (scripts.length !== 1) throw new Error(`Expected one inline module script, found ${scripts.length}.`);
-  const js = scripts[0][1];
+  const js = appModule(html);
   const css = [...html.matchAll(STYLE)].map((m) => m[1]).join("\n");
   const titleMatch = /<title>([\s\S]*?)<\/title>/i.exec(html);
   const title = options.title !== undefined ? escapeHtml(options.title) : titleMatch ? titleMatch[1] : "Untl app";
