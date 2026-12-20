@@ -156,6 +156,7 @@ import { useRole, useWorkspaceId, VIEWER_NOTE } from "./role";
 import { optional } from "./optional";
 import { AskPageContext } from "./editor/AskCards";
 import {
+  addAsk,
   askId,
   plainReason,
   ruleLine,
@@ -994,6 +995,7 @@ export function Studio({
   type Replay =
     | { repair: boolean; request?: { text: string; nexus?: boolean; label?: string } }
     | { publish: { deadline: number; access: Extract<AccessAnswer, { who: string }> } };
+  const checkingData = useRef(false);
   const replays = useRef<Record<string, Replay>>({});
   // The answers the next build carries to the builder as notes.
   const asked = useRef<unknown[]>([]);
@@ -1010,15 +1012,8 @@ export function Studio({
   const pushAsk = (ask: Omit<Ask, "id" | "at">, replay?: Replay) => {
     const id = askId();
     if (replay) replays.current[id] = replay;
-    // An open ask of the same kind is replaced, so the thread never shows two.
-    setAsks((list) => {
-      // The request shows once, on the first card that asked about it.
-      const shown = !!ask.request && list.some((a) => a.request === ask.request);
-      return [
-        ...list.filter((a) => a.result || a.tool !== ask.tool),
-        { ...ask, ...(shown ? { request: undefined } : {}), id, at: Date.now() } as Ask,
-      ];
-    });
+    const next = { ...ask, id, at: Date.now() } as Ask;
+    setAsks((list) => addAsk(list, next));
     return id;
   };
   const [cancelled, setCancelled] = useState("");
@@ -1588,12 +1583,17 @@ export function Studio({
     // A new app whose request names data the map does not hold asks for it
     // in the chat first. A server without the check builds as before.
     if (!draft && !repair && !skipAsk && !planForBuild && !selection.some((s) => s.fields.length)) {
+      // Two submissions can arrive before React commits the busy state.
+      // Only one response may open a card or carry this build on.
+      if (checkingData.current) return;
+      checkingData.current = true;
       work("Checking your request…");
       const check = await optional<{
         ask: (DataAskArgs | ApiAskArgs) | null;
         attach?: Selection[];
         matched?: string;
       }>("/api/builds/ask", { prompt: text, selection });
+      checkingData.current = false;
       work("");
       if (check.state === "ok" && check.data.ask) {
         const ask = check.data.ask;

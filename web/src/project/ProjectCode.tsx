@@ -19,6 +19,7 @@ import {
 import { api, ApiError } from "../api";
 import GitHubSync from "../editor/GitHubSync";
 import { Button } from "@/components/ui/button";
+import { CodeTools } from "./CodeTools";
 import type { Problem } from "./CodeEditor";
 import "./project-code.css";
 
@@ -96,6 +97,7 @@ type Props = {
 };
 
 export default function ProjectCode({ projectId, refresh, fallback, preview, onSaved, onDirty }: Props) {
+  const [wrap, setWrap] = useState(true);
   const [tree, setTree] = useState<Tree | null>(null);
   const [files, setFiles] = useState<Files>({});
   const [saved, setSaved] = useState<Files>({});
@@ -429,6 +431,9 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
           </span>
         </div>
         <div className="pc-actions">
+          {active && activeText !== undefined && (
+            <CodeTools key={active} text={activeText} wrap={wrap} onWrap={setWrap} />
+          )}
           <Button variant="ghost" size="sm" onClick={() => download(`/api/projects/${projectId}/files/${tree.n}/zip`)}>
             <Download data-icon="inline-start" /> Download zip
           </Button>
@@ -533,6 +538,7 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
               <Suspense fallback={<p className="pc-loading">Loading the editor…</p>}>
                 <CodeEditor
                   path={active}
+                  wrap={wrap}
                   value={activeText}
                   readOnly={!editable || lockedPath(active)}
                   problems={activeProblems}

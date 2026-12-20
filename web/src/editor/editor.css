@@ -395,7 +395,7 @@ button.ed-state:hover {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 16px 8px;
+  padding: 44px 16px 8px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -413,8 +413,10 @@ button.ed-state:hover {
 .ed-ask {
   align-self: flex-end;
   max-width: 88%;
-  padding: 8px 12px;
-  border-radius: 12px 12px 4px 12px;
+  margin: 0;
+  padding: 12px 16px;
+  line-height: 1.5;
+  border-radius: 18px 18px 6px 18px;
   background: var(--well);
   color: var(--ink);
   font-size: 14px;
@@ -432,9 +434,9 @@ button.ed-state:hover {
   align-items: flex-start;
   gap: 4px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 12px 16px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--well);
   text-align: left;
   transition: background-color 150ms cubic-bezier(.23, 1, .32, 1),
@@ -554,9 +556,10 @@ button.ed-state:hover {
   background: var(--well);
 }
 .ed-progress {
-  padding: 10px 12px;
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--well) 44%, var(--panel));
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 16px;
 }
 .ed-progress-head {
   display: flex;
@@ -1466,6 +1469,9 @@ button.ed-state:hover {
   }
   .ed-tab.is-quiet .ed-tab-name {
     display: none;
+  }
+  .code-view.is-bare .code-text {
+    height: max(320px, calc(100dvh - 248px));
   }
   /* Code gets the whole width; the Preview tab shows the result. */
   .code-view.is-bare .code-split {

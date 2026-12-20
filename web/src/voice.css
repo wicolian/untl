@@ -162,3 +162,90 @@
   order: 10;
 }
 }
+
+.tools:has(.voice-hold),
+.ed-compose-tools:has(.voice-hold) {
+  position: relative;
+}
+.voice-hold {
+  flex: none;
+}
+.voice-hold .voice-mic {
+  height: 36px;
+  min-width: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  transform: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.voice-hold .voice-mic.is-text {
+  width: 120px;
+}
+.voice-face {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: inherit;
+  background: var(--panel);
+  color: var(--ink);
+  transition: transform 200ms cubic-bezier(.2, 0, 0, 1), background-color 120ms ease;
+}
+.voice-mic[aria-pressed="true"] .voice-face {
+  color: var(--on);
+  background: var(--btn);
+  border-color: transparent;
+  box-shadow: 0 0 0 4px var(--tint);
+}
+.voice-hold .voice-rec {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: 100%;
+  padding: 10px 12px;
+  gap: 6px;
+  border-radius: 16px;
+  box-shadow: var(--soft);
+}
+.voice-hold .voice-row {
+  flex-wrap: nowrap;
+}
+.voice-hold .voice-time {
+  min-width: 0;
+}
+.voice-hold .voice-rec strong {
+  font-weight: 520;
+}
+.voice-hold .voice-error {
+  flex: 1;
+}
+.voice-hold .voice-cancel {
+  padding: 6px;
+}
+@media (pointer: coarse) {
+  .voice-hold .voice-mic {
+    height: 44px;
+    min-width: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-mic[aria-pressed="true"] .voice-face {
+    transform: scale(.95);
+    transition-duration: 100ms;
+  }
+  .voice-hold .voice-rec {
+    transition: opacity 160ms ease, transform 180ms cubic-bezier(.2, 0, 0, 1);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+}

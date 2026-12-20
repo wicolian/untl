@@ -108,6 +108,18 @@ export type Ask =
   | { id: string; at: number; request?: string; tool: "ask_retry"; args: RetryAskArgs; result?: RetryAnswer }
   | { id: string; at: number; request?: string; tool: "ask_intent"; args: IntentAskArgs; result?: IntentAnswer };
 
+export function addAsk(list: Ask[], ask: Ask): Ask[] {
+  // Keep the tool call the person is already answering, including its replay ID.
+  if (
+    ask.tool === "ask_data" &&
+    ask.request &&
+    list.some((a) => a.tool === ask.tool && !a.result && a.request === ask.request)
+  ) return list;
+  const kept = list.filter((a) => a.result || a.tool !== ask.tool);
+  const shown = !!ask.request && kept.some((a) => a.request === ask.request);
+  return [...kept, shown ? { ...ask, request: undefined } : ask];
+}
+
 let seq = 0;
 export const askId = () => `ask-${Date.now().toString(36)}-${(seq++).toString(36)}`;
 

@@ -288,37 +288,8 @@
   background: #3a1f22;
 }
 .code-text {
-  display: flex;
   height: 440px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.55;
-}
-.code-gutter {
-  margin: 0;
-  padding: 10px 8px;
-  min-width: 38px;
-  text-align: right;
-  color: var(--quiet);
-  background: var(--paper);
-  border-right: 1px solid var(--line);
-  overflow: hidden;
-  user-select: none;
-}
-.code-text textarea {
-  flex: 1;
   min-width: 0;
-  border: none;
-  outline: none;
-  resize: none;
-  padding: 10px;
-  background: var(--panel);
-  color: var(--ink);
-  font: inherit;
-  line-height: inherit;
-  white-space: pre;
-  overflow: auto;
-  tab-size: 2;
 }
 .code-preview .studio-frame {
   border: none;
@@ -356,8 +327,12 @@
   .code-preview .studio-frame iframe {
     height: 320px;
   }
+  .code-save {
+    flex: 1 1 100%;
+  }
   .code-save input {
-    width: 120px;
+    width: auto;
+    flex: 1;
   }
 }
 }

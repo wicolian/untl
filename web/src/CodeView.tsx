@@ -1,5 +1,5 @@
 import type { VersionSource } from "./agentBuild";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Download,
@@ -21,7 +21,11 @@ import {
   type AppFile,
   type Theme,
 } from "./appFile";
+import { CodeTools } from "./project/CodeTools";
+import "./project/project-code.css";
 import "./code.css";
+
+const CodeEditor = lazy(() => import("./project/CodeEditor"));
 
 export type ProjectVersion = {
   n: number;
@@ -146,7 +150,7 @@ export default function CodeView({
   } | null>(null);
   const [theme, setTheme] = useState<Theme>(() => pageTheme(initialFile).theme);
   const fileInput = useRef<HTMLInputElement>(null);
-  const gutter = useRef<HTMLPreElement>(null);
+  const [wrap, setWrap] = useState(true);
 
   const [previewValue, setPreviewValue] = useState<AppFile | null>(() => {
     try {
@@ -473,6 +477,7 @@ export default function CodeView({
           )}
         </div>}
         <div className="code-tools">
+          <CodeTools text={text} wrap={wrap} onWrap={setWrap} />
           <button
             className="studio-tool"
             onClick={() => setPanel(panel === "theme" ? null : "theme")}
@@ -774,20 +779,19 @@ export default function CodeView({
             </p>
           )}
           <div className="code-text">
-            <pre className="code-gutter" ref={gutter} aria-hidden="true">
-              {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
-            </pre>
-            <textarea
-              value={text}
-              spellCheck={false}
-              aria-label="App file"
-              onKeyDown={saveKey}
-              onChange={(event) => setText(event.target.value)}
-              onScroll={(event) => {
-                if (gutter.current)
-                  gutter.current.scrollTop = event.currentTarget.scrollTop;
-              }}
-            />
+            <Suspense fallback={<p className="pc-loading">Opening the code…</p>}>
+              <CodeEditor
+                path="app.untl.html"
+                label="App file"
+                wrap={wrap}
+                value={text}
+                readOnly={false}
+                onChange={(_, value) => setText(value)}
+                onSave={() => {
+                  if (!busy) void saveVersion(text, message || "Code edit");
+                }}
+              />
+            </Suspense>
           </div>
         </div>
         <div className="code-preview">
