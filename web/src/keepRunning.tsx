@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { api } from "./api";
+import { api, demoEnd } from "./api";
+import { isDemo } from "./Account";
 import { optional } from "./optional";
 import "./keepRunning.css";
 
@@ -11,7 +12,11 @@ import "./keepRunning.css";
 
 export const DAY = 86_400_000;
 export const SOON_MS = 48 * 3_600_000;
-const EXTEND_MS = 7 * DAY;
+function canExtend(app: KeepApp) {
+  const end = demoEnd();
+  return !app.closedAt && (end == null || app.deadline < end);
+}
+
 const ENTERPRISE =
   "https://github.com/wicolian/untl/issues/new?title=Enterprise%20plan";
 
@@ -198,7 +203,9 @@ export function KeepRunningPrompt({
   deal?: Deal | null;
 }) {
   const billing = useBilling();
-  const live = !app.closedAt;
+  const live = canExtend(app);
+  const expiry = demoEnd();
+  const demo = isDemo || expiry != null;
   const deal = useDeal(app.id, live, givenDeal);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState("");
@@ -221,9 +228,9 @@ export function KeepRunningPrompt({
     setBusy(true);
     setError("");
     try {
-      const next = Math.max(now, app.deadline || 0) + EXTEND_MS;
+      const next = Math.min(expiry ?? Infinity, Math.max(now, app.deadline || 0) + (demo ? DAY : 7 * DAY));
       await onExtend(next);
-      setDone("Extended 7 days.");
+      setDone(demo ? "Ends with the demo." : "Extended 7 days.");
       onChanged?.();
     } catch (e) {
       setError((e as Error).message || "Could not extend the app. Try again.");
@@ -244,7 +251,7 @@ export function KeepRunningPrompt({
             disabled={busy || !!done}
             onClick={() => void extend()}
           >
-            {busy ? "Extending…" : done ? "Extended" : "Extend"}
+            {busy ? "Extending…" : done ? "Extended" : demo ? "Extend up to 1 day" : "Extend 1 week"}
           </Button>
           {onOpen && (
             <button type="button" className="u-link" onClick={onOpen}>
@@ -272,7 +279,7 @@ export function KeepRunningBanner({
   onOpen?: (id: string) => void;
 }) {
   const [deals, setDeals] = useState<Record<string, Deal | null>>({});
-  const live = apps.filter((a) => !a.closedAt);
+  const live = apps.filter(canExtend);
   const ids = live.map((a) => a.id).join(",");
   useEffect(() => {
     let alive = true;
