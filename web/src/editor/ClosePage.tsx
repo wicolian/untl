@@ -98,7 +98,15 @@ export function ClosePage({
     ? outcome.records
     : tables.reduce((n, t) => n + t.rows.length, 0);
   const tablesKept = outcome ? outcome.tablesKept : tables.length;
-  const days = Math.max(1, Math.round(((app.closedAt ?? Date.now()) - app.createdAt) / 86_400_000));
+  const ranMs = Math.max(0, (app.closedAt ?? Date.now()) - app.createdAt);
+  const ranMinutes = Math.floor(ranMs / 60_000);
+  const ranHours = Math.floor(ranMs / 3_600_000);
+  const ranFor =
+    ranMinutes < 60
+      ? `${Math.max(1, ranMinutes)} ${Math.max(1, ranMinutes) === 1 ? "minute" : "minutes"}`
+      : ranHours < 24
+        ? `${ranHours} ${ranHours === 1 ? "hour" : "hours"}`
+        : `${Math.max(1, Math.round(ranMs / 86_400_000))} ${Math.max(1, Math.round(ranMs / 86_400_000)) === 1 ? "day" : "days"}`;
   async function run(step: Step) {
     setSteps((s) => ({ ...s, [step]: { state: "busy" } }));
     const r = await optional(`/api/apps/${encodeURIComponent(app.id)}/${STEPS[step].path}`, {});
@@ -122,9 +130,7 @@ export function ClosePage({
       <dl className="close-facts">
         <div>
           <dt>Ran for</dt>
-          <dd>
-            {days} {days === 1 ? "day" : "days"}
-          </dd>
+          <dd>{ranFor}</dd>
         </div>
         <div>
           <dt>Records saved</dt>

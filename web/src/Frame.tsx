@@ -70,6 +70,8 @@ function DocumentFrame({
   onHeight,
   user,
   height,
+  rowsScoped,
+  signInAt,
 }: {
   onFault?: (info: string, message: string) => void;
   html: string;
@@ -103,6 +105,10 @@ function DocumentFrame({
   // The signed-in person on the app's own subdomain, shown as untl.user.
   user?: { id: string; email: string } | null;
   height?: number;
+  // Plain share link: a row rule hides rows from this signed-out visitor, and
+  // the app's own address where they can sign in, when it has one.
+  rowsScoped?: boolean;
+  signInAt?: string;
 }) {
   const el = useRef<HTMLIFrameElement>(null);
   const save = useRef(onSave);
@@ -148,6 +154,8 @@ function DocumentFrame({
         listen: !!listenCfg.current,
         grow: !!onHeightRef.current,
         user: user || null,
+        rowsScoped: rowsScoped === true,
+        ...(signInAt ? { signInAt } : {}),
       },
       check,
     ),

@@ -23,11 +23,12 @@ People in the story: `ana@northwind.example` (Northwind), `ben@globex.example` (
 1. **Start.** Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**.
    You see **Your apps**: two live apps and one ended app, each with who uses it, how many opens
    and when it ends. A banner says **Globex: approval flow ends today**, with **Add a week**.
-2. **Business map.** Choose **Business map** in the side bar. The list shows the objects every app
-   shares: Account, Contact, Deal, Ticket and Product usage, linked by account, plus the shared
-   **Usage** object the Northwind app reads. Choose **Graph**: a bar says **1 possible match in
-   customer**. Choose **Review matches**: Northwind (Account) and NORTHWIND Inc (Trade show
-   companies) wait side by side, with **Same company** and **Different**.
+2. **Business map.** Choose **Business map** in the side bar. The list shows the sample company
+   objects: Account, Contact, Deal, Ticket and Product usage, linked by account, the shared
+   **Usage** object the Northwind app reads, and the sample Customer and Customers lists. Choose
+   **Graph**: a bar says **1 possible match in customer**. Choose **Review matches**: Northwind
+   (Account) and NORTHWIND Inc (Trade show companies) wait side by side, with **Same company** and
+   **Different**.
 3. **The app.** Open **Northwind: usage dashboard** from the side bar. As the owner you see all 10
    usage rows, Northwind and Globex. The **Contract** panel on the right says in plain words what
    the app reads, who signs in, the row rule and when it ends.
@@ -44,8 +45,10 @@ People in the story: `ana@northwind.example` (Northwind), `ben@globex.example` (
    (Brightline sync pilot, **Closed won**) and that Untl wrote the result on the deal. Under **Next**,
    **Push the result to the CRM** is already done; **Run it again**, **Save as a template** and
    **Promote to a spec** are the next moves.
-8. **Templates.** Choose **Templates**. Filter by **AI apps**, **Forms and lists** or **With your
-   data**. Every template opens with no model call.
+8. **Templates.** Choose **Templates**. Filter by **Sales POCs**, **Partner and events**, **Ops
+   consoles**, **Customer apps**, **Internal tools** or **Other**. Under **Partner and events**
+   are the Hackathon portal and the Buildathon portal (register, submit with proof, run demos and
+   challenges, judge and publish). Every template opens with no model call.
 
 ## What is real and what is staged
 

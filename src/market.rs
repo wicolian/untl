@@ -444,7 +444,7 @@ fn sample_function(sample: &Value) -> Option<(String, Value)> {
         let table_literal = table.replace('\'', "\\'");
         if first {
             code.push_str(&format!(
-                "  if (db.list('{table_literal}', {{limit: 1}}).length) throw new Error('Sample rows are already loaded.');\n"
+                "  if (db.list('{table_literal}', {{limit: 1}}).length) return {{loaded: false}};\n"
             ));
             first = false;
         }

@@ -414,7 +414,7 @@ fn hackathon() -> String {
   return old ? db.update('scores', old.id, {score, note}) : db.insert('scores', {submission: s.id, judge, score, note});
 }"},
         "load_sample": {"label": "Load sample data", "writes": ["scores", "submissions"], "ownerOnly": true, "code": "function (input, db) {
-  if (db.list('submissions', {limit: 1}).length) throw new Error('This portal already has submissions.');
+  if (db.list('submissions', {limit: 1}).length) return {loaded: false};
   const a = db.insert('submissions', {title: 'Shelf scanner', team: 'Team Lumen', link: 'https://example.com/lumen', summary: 'Counts stock from one phone photo.'}).id;
   const b = db.insert('submissions', {title: 'Invoice inbox', team: 'Paperless', link: 'https://example.com/paperless', summary: 'Reads supplier invoices and files them.'}).id;
   const c = db.insert('submissions', {title: 'Clinic queue', team: 'Waitless', summary: 'Tells patients when to leave home.'}).id;
@@ -461,7 +461,7 @@ fn sales_poc(label: &str, cols: &Cols, bind: Option<&str>) -> String {
     });
     if cols.sample {
         functions["load_sample"] = json!({"label": "Load sample data", "writes": ["records"], "ownerOnly": true, "code": "function (input, db) {
-  if (db.list('records', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
+  if (db.list('records', {limit: 1}).length) return {loaded: false};
   [['Northwind', 'Proposal', 42000, '2027-01-20'], ['Brightline', 'Discovery', 18000, '2027-02-10'], ['Kestrel Labs', 'Proposal', 27500, '2027-01-31'], ['Harbor & Co', 'Won', 61000, '2026-12-12'], ['Quill', 'Discovery', 9000, '2027-03-02']]
     .forEach(([account, stage, amount, close_date]) => db.insert('records', {account, stage, amount, close_date}));
   return {loaded: true};
@@ -523,7 +523,7 @@ fn admin_console(label: &str, cols: &Cols, bind: Option<&str>) -> String {
     });
     if cols.sample {
         functions["load_sample"] = json!({"label": "Load sample data", "writes": ["records"], "ownerOnly": true, "code": "function (input, db) {
-  if (db.list('records', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
+  if (db.list('records', {limit: 1}).length) return {loaded: false};
   [['Asha Raman', 'asha@example.com', 'Pro', 'active'], ['Leo Brandt', 'leo@example.com', 'Team', 'active'], ['Maya Ortiz', 'maya@example.com', 'Pro', 'past due'], ['Kenji Sato', 'kenji@example.com', 'Starter', 'cancelled']]
     .forEach(([name, email, plan, status]) => db.insert('records', {name, email, plan, status}));
   return {loaded: true};

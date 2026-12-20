@@ -308,6 +308,38 @@ fn default_rule(html: &str, schema: &crate::tables::Schema) -> Option<crate::row
     crate::rows::parse_rule(&value, schema).ok().flatten()
 }
 
+/// True when a starter or template file carries sample rows for its own
+/// tables only: every table its load_sample function writes is not bound to a
+/// map object, so seeding it at publish never copies rows into the shared store.
+fn own_sample_only(parts: &crate::appfile::Parts) -> bool {
+    let Some(spec) = parts.functions.get("load_sample") else {
+        return false;
+    };
+    let Some(code) = spec["code"].as_str() else {
+        return false;
+    };
+    let Ok(schema) = crate::tables::schema_from(&parts.tables) else {
+        return false;
+    };
+    let mut tables: Vec<String> = spec["writes"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut rest = code;
+    while let Some(at) = rest.find("db.insert('") {
+        let tail = &rest[at + "db.insert('".len()..];
+        let Some(end) = tail.find('\'') else {
+            return false;
+        };
+        tables.push(tail[..end].to_owned());
+        rest = &tail[end + 1..];
+    }
+    !tables.is_empty()
+        && tables
+            .iter()
+            .all(|name| schema.table(name).is_some_and(|t| t.object.is_none()))
+}
+
 /// Launch with a row rule chosen before launch (an import's review). Without
 /// one, the page's default rule applies. The rule is stored with the app and
 /// sent with a hosted deploy, so it holds from the first call.
@@ -359,6 +391,7 @@ pub async fn publish_with(
     }
     let steps_value = crate::steps::steps_to_value(&parsed_steps);
     let remote = crate::cloud::origin().is_some();
+    let auto_sample = file_parts.as_ref().is_some_and(own_sample_only);
     let rule = rule.or_else(|| {
         let schema = file_parts
             .as_ref()
@@ -582,6 +615,36 @@ pub async fn publish_with(
     if saved.is_ok() && remote && crate::hands::push(db, &ident).await.is_err() {
         eprintln!("App tool settings will be sent on the next change.");
     }
+    // A starter opened from a template arrives with sample rows in its own
+    // tables. Seed them once on publish so View as and the share link show the
+    // same rows the draft preview did.
+    if saved.is_ok() && auto_sample {
+        if remote {
+            if crate::cloud::owner_call(json!({
+                "op": "fn", "id": ident, "name": "load_sample", "input": {},
+                "caller": {"role": "owner", "email": null},
+            }))
+            .await
+            .is_err()
+            {
+                eprintln!("Sample rows will load on the first click.");
+            }
+        } else {
+            let key = ident.clone();
+            let _ = db
+                .transact(move |conn, now| {
+                    crate::tables::seed_call(
+                        conn,
+                        &key,
+                        "load_sample",
+                        &json!({}),
+                        &crate::actions::Caller::legacy(true),
+                        now,
+                    )
+                })
+                .await;
+        }
+    }
     if saved.is_ok() && remote && sent_bindings.is_some() {
         let app = ident.clone();
         let stored = db.transact(move |conn, _| crate::store::bindings_of(conn, &app)).await?;
@@ -642,10 +705,16 @@ pub(crate) fn read(conn: &Connection, user: Option<i64>, key: &str) -> Reply {
         return Err(Error::gone());
     }
     let mut value = summary(r)?;
-    if user.is_none()
-        && let Some(at) = crate::guest_data::sign_in_at(conn, &r.get::<_, String>(0)?)?
-    {
-        value["signInAt"] = json!(at);
+    if user.is_none() {
+        let app_id: String = r.get(0)?;
+        if let Some(at) = crate::guest_data::sign_in_at(conn, &app_id)? {
+            value["signInAt"] = json!(at);
+        }
+        // A signed-out link visitor sees no rows when a row rule is set; the
+        // page tells them why instead of saying the data has not arrived.
+        if crate::rows::rule_of(conn, &app_id)?.is_some() {
+            value["rowsScoped"] = json!(true);
+        }
     }
     value["html"] = json!(r.get::<_, String>(6)?);
     let mut snapshot: Value = serde_json::from_str(&r.get::<_, String>(7)?)?;

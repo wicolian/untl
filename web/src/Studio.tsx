@@ -4101,6 +4101,14 @@ export function CustomApp({
           : undefined
       }
       user={site ? app.user : undefined}
+      rowsScoped={
+        guest && !site && !participant && !app.user && app.rowsScoped === true
+          ? true
+          : undefined
+      }
+      signInAt={
+        guest && !site && !participant && !app.user ? app.signInAt : undefined
+      }
       data={
         site
           ? {

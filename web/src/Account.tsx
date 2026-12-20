@@ -6,6 +6,8 @@ import { track } from "./analytics";
 import { jobs, rememberJob, type JobKey } from "./jobs";
 import { CATALOGUE, SUGGESTED, jobLabel } from "./connectData";
 import { optional } from "./optional";
+import type { Dataset, Edge } from "./v2types";
+import { NamingDialog } from "./Connections";
 import "./jobstep.css";
 import SsoSignIn from "./SsoSignIn";
 
@@ -156,7 +158,10 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
               else track("demo_started");
               // The demo opens on the POC story: two live apps and a closed one.
               // A server without the route still opens the plain demo.
-              if (isDemo) await optional("/api/demo/story", {});
+              if (isDemo)
+                await optional("/api/demo/story", {
+                  tzOffset: new Date().getTimezoneOffset(),
+                });
               if (!isDemo && !signing) {
                 working(false);
                 setFresh(s);
@@ -356,6 +361,10 @@ function ConnectStep({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [mapReady, setMapReady] = useState<{
+    datasets: Dataset[];
+    edges: Edge[];
+  } | null>(null);
   const suggested = SUGGESTED[job]
     .map((id) => CATALOGUE.find((c) => c.id === id))
     .filter((c): c is (typeof CATALOGUE)[number] => !!c);
@@ -364,8 +373,11 @@ function ConnectStep({
     setBusy(true);
     setError("");
     try {
-      await api("/api/sources/sample", {});
-      setLoaded(true);
+      const out = await api<{ datasets: Dataset[]; edges: Edge[] }>(
+        "/api/sources/sample",
+        {},
+      );
+      setMapReady(out);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the sample data.");
     } finally {
@@ -436,6 +448,22 @@ function ConnectStep({
           </button>
         )}
       </div>
+      {mapReady && (
+        <NamingDialog
+          datasets={mapReady.datasets}
+          edges={mapReady.edges}
+          busy={false}
+          error=""
+          onConfirm={() => {
+            setMapReady(null);
+            setLoaded(true);
+          }}
+          onClose={() => {
+            setMapReady(null);
+            setLoaded(true);
+          }}
+        />
+      )}
     </form>
   );
 }
