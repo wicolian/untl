@@ -201,6 +201,12 @@ fn same_origin(h: &HeaderMap) -> bool {
         let Some(origin) = header(h, "origin") else {
             return false;
         };
+        // WebKit (every iPhone browser) sends `Origin: null` on same-origin
+        // calls under our no-referrer policy. Sec-Fetch-Site is set by the
+        // browser and cannot be forged by a page.
+        if origin == "null" && header(h, "sec-fetch-site") == Some("same-origin") {
+            return true;
+        }
         let Some(host) = header(h, "host") else {
             return false;
         };

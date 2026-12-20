@@ -323,6 +323,29 @@ async fn idle_sweep_persists_expiry_without_an_http_request() {
 }
 
 #[tokio::test]
+async fn an_iphone_same_origin_call_with_a_null_origin_is_allowed_but_a_cross_site_one_is_not() {
+    let f = Fixture::new();
+    let call = |site: &str| {
+        Request::post("/api/signup")
+            .header("host", "test.ts.net")
+            .header("origin", "null")
+            .header("sec-fetch-site", site)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"Ana","email":"ana@example.com","password":"correct horse battery"}"#))
+            .unwrap()
+    };
+    let same = f.app.clone().oneshot(call("same-origin")).await.unwrap().status();
+    assert_ne!(same, StatusCode::FORBIDDEN, "WebKit sends Origin: null on same-origin calls");
+    for site in ["cross-site", "same-site", "none"] {
+        assert_eq!(
+            f.app.clone().oneshot(call(site)).await.unwrap().status(),
+            StatusCode::FORBIDDEN,
+            "a null origin from {site} stays refused"
+        );
+    }
+}
+
+#[tokio::test]
 async fn reject_cross_origin_and_private_paths() {
     let f = Fixture::new();
     let req = Request::post("/api/signup")

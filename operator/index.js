@@ -1346,7 +1346,11 @@ async function route(event) {
       mode: event.headers?.["sec-fetch-mode"] ?? null, agent: String(event.headers?.["user-agent"] || "").slice(0, 160) }));
     return error(403, "Use your workspace address.");
   };
-  if (!githubReturn && event.headers?.origin && event.headers.origin !== "https://" + host)
+  // WebKit (every iPhone browser) sends `Origin: null` on same-origin calls
+  // under our no-referrer policy. Sec-Fetch-Site is set by the browser and no
+  // page can forge it, so "null" plus "same-origin" is still a same-site call.
+  const nullSameOrigin = event.headers?.origin === "null" && event.headers?.["sec-fetch-site"] === "same-origin";
+  if (!githubReturn && event.headers?.origin && event.headers.origin !== "https://" + host && !nullSameOrigin)
     return refuse("origin");
   // An exact Origin match is the stronger proof of a same-site call; some phone
   // browsers send a wrong Sec-Fetch-Site on same-origin calls. Check it only
