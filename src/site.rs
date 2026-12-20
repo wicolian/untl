@@ -2076,6 +2076,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_free_plan_link_carries_the_made_with_flag() {
+        // A self-hosted server on the free evaluation license keeps the footer.
+        crate::license::mark_evaluation_for_test();
         let (f, _owner) = fixture().await;
         let html = page(&f, "studio.local.test", &format!("/a/{}", "1".repeat(64))).await;
         assert!(

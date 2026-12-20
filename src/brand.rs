@@ -325,10 +325,80 @@ pub fn made_with_for(plan: Option<&str>) -> bool {
     )
 }
 
-/// The workspace plan the operator passed to this request. Local and
-/// self-hosted servers have no plan here, so they keep the footer.
+/// Whether end-user pages carry the footer. A hosted server passes the
+/// workspace plan (Pilot and billing off keep it; paid plans drop it). On a
+/// self-hosted server there is no plan: the free evaluation license keeps the
+/// footer and a commercial license hides it.
+pub fn made_with_value(plan: Option<&str>, evaluation: bool) -> bool {
+    match plan.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(plan) => made_with_for(Some(plan)),
+        None => evaluation,
+    }
+}
+
+/// The workspace plan the operator passed to this request, or on self-host
+/// the license the server started with.
 pub fn made_with() -> bool {
-    made_with_for(std::env::var("UNTL_PLAN").ok().as_deref())
+    let plan = std::env::var("UNTL_PLAN").ok();
+    made_with_value(plan.as_deref(), crate::license::evaluation())
+}
+
+/// Send the current footer flag to every live hosted app of a workspace, or
+/// of every workspace in the database when `owner` is None. Called when a
+/// hosted plan changes, so an upgrade removes the footer from apps already
+/// published.
+pub async fn push_made_with(db: &Database, owner: Option<i64>) -> Outcome<usize> {
+    if crate::cloud::origin().is_none() {
+        return Ok(0);
+    }
+    let show = made_with();
+    let ids = db
+        .transact(move |conn, now| {
+            let out = if let Some(owner) = owner {
+                let mut q = conn.prepare(
+                    "SELECT a.id FROM custom_apps a JOIN deployments d ON d.id=a.id
+                     WHERE a.owner=?1 AND a.closed IS NULL AND a.deadline>?2 AND d.retired=0",
+                )?;
+                q.query_map(params![owner, now], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            } else {
+                let mut q = conn.prepare(
+                    "SELECT a.id FROM custom_apps a JOIN deployments d ON d.id=a.id
+                     WHERE a.closed IS NULL AND a.deadline>?2 AND d.retired=0",
+                )?;
+                q.query_map(params![now], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            Ok(out)
+        })
+        .await?;
+    let mut failures = 0;
+    for id in &ids {
+        let payload = json!({"op": "made-with", "id": id, "madeWith": show});
+        let mut sent = false;
+        for wait in [0u64, 100, 250] {
+            if wait > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            }
+            match crate::cloud::owner_call(payload.clone()).await {
+                Ok(_) => {
+                    sent = true;
+                    break;
+                }
+                Err(e) if matches!(e.status_code(), 401 | 403 | 404 | 410) => break,
+                Err(_) => {}
+            }
+        }
+        if !sent {
+            failures += 1;
+        }
+    }
+    if failures > 0 {
+        return Err(Error::bad_text(format!(
+            "The plan is saved. Hosted apps still missing the footer update: {failures}. Republish them to update."
+        )));
+    }
+    Ok(ids.len())
 }
 
 /// Add the footer flag to a page before `</head>`. The page shows the link
@@ -467,6 +537,22 @@ mod tests {
         // A page without a head is left untouched.
         let bare = b"<p>plain</p>";
         assert_eq!(inject_made_with(bare, true), bare.to_vec());
+    }
+
+    #[test]
+    fn self_host_footer_follows_the_license_and_hosted_follows_the_plan() {
+        // A commercial self-host licence hides the footer; the evaluation licence shows it.
+        assert!(!made_with_value(None, false));
+        assert!(made_with_value(None, true));
+        // Hosted with billing off is Pilot and keeps the footer.
+        assert!(made_with_value(Some("free"), false));
+        // An empty or missing plan means self-host: the licence decides.
+        assert!(!made_with_value(Some(""), false));
+        assert!(made_with_value(Some(" "), true));
+        // A hosted paid plan drops it, whatever licence the operator holds.
+        assert!(!made_with_value(Some("design"), true));
+        assert!(!made_with_value(Some("team"), true));
+        assert!(!made_with_value(Some("enterprise"), true));
     }
 
     #[test]

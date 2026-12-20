@@ -143,7 +143,7 @@ function deployment(app, now) {
   // The workspace plan decides the "Made with Untl" footer on end-user pages.
   if (app.madeWith !== undefined) check(typeof app.madeWith === 'boolean', 400, 'Invalid madeWith.');
   const madeWith = app.madeWith;
-  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), ...(typeof madeWith === 'boolean' ? { madeWith } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}) });
+  const snapshot = JSON.stringify({ title, html: guestHtml(html), createdAt, data, links, server, counting:counting||undefined, ...(brand ? { brand } : {}), customDomain: app.customDomain, embedOrigin: app.embedOrigin, projections: assigned?.projections, ...(tableDecl ? { tables: tableDecl } : {}), ...(functionDecl ? { functions: functionDecl } : {}) });
   if (counting) {
     // Refuse jobs whose completed ledger could not fit, before opening access.
     const full = structuredClone(assigned.state);
@@ -204,10 +204,18 @@ function deployment(app, now) {
     ...(workspace !== undefined ? { workspace, demo } : {}),
     ...(assistant ? { assistant } : {}), ...(embed ? { embed } : {}),
     ...(app.voice === true ? { voice: true } : {}),
+    ...(typeof madeWith === 'boolean' ? { madeWith } : {}),
     ...(app.requireSignIn === true ? { requireSignIn: true } : {}),
     ...(rowRule ? { rowRule } : {}),
     ...(lockedContacts ? { lockedContacts } : {}),
     ...(bindings && Object.keys(bindings.tables).length ? { bindings: JSON.stringify(bindings) } : {}) };
+}
+
+// The footer flag lives on the app so a plan change can update it without a
+// release. Apps deployed before the split keep it in their snapshot.
+function footerOf(app, snapshot) {
+  if (typeof app?.madeWith === 'boolean') return app.madeWith;
+  return snapshot?.madeWith;
 }
 
 // A list of contact object names: at most 50 valid map object names.
@@ -691,7 +699,7 @@ async function shareViewer(app, event, now) {
       const siteSnap = JSON.parse(siteApp.snapshot);
       response.body = brandLib.inject(
         response.body.replace('</head>', '<meta name="untl-site" content="1"></head>'),
-        siteSnap.brand, siteSnap.madeWith);
+        siteSnap.brand, footerOf(siteApp, siteSnap));
       return response;
     }
     if (asset.test(route)) {
@@ -978,6 +986,7 @@ async function shareViewer(app, event, now) {
           functions = event.snapshot.functions;
         }
       }
+      check(event.madeWith === undefined || typeof event.madeWith === 'boolean', 400, 'Invalid madeWith.');
       let steps = [], assistant = null, embed = null;
       if (event.steps !== undefined) steps = live.validateSteps(event.steps);
       if (event.assistant !== undefined && event.assistant !== null) assistant = live.validateAssistant(event.assistant);
@@ -1018,7 +1027,8 @@ async function shareViewer(app, event, now) {
       await noDuplicates(store, bindings);
       const updated = await store.release(app, text, steps, aiLimit, assistant, embed, event.release, clock(),
         usesAi ? { workspace, demo } : undefined,
-        bindings === undefined ? undefined : { text: bindings, owner: workspace || '' });
+        bindings === undefined ? undefined : { text: bindings, owner: workspace || '' },
+        typeof event.madeWith === 'boolean' ? event.madeWith : undefined);
       check(updated, 409, 'This app was updated already. Reload.');
       return { release: event.release };
     }
@@ -1100,6 +1110,14 @@ async function shareViewer(app, event, now) {
       await noDuplicates(store, text);
       const updated = await store.setBindings(app, text, app.workspace || '', clock());
       check(updated, 409, 'This app was updated already. Reload.');
+      return { ok: true };
+    }
+    if (event.op === 'made-with') {
+      // A plan change updates the footer flag on an app already published.
+      check(hex(event.id) && typeof event.madeWith === 'boolean', 400, 'Invalid madeWith.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      check(await store.setMadeWith(app, event.madeWith, clock()), 409, 'This app was updated already. Reload.');
       return { ok: true };
     }
     if (event.op === 'store-count') {
@@ -1298,7 +1316,7 @@ async function shareViewer(app, event, now) {
         const html = response.body;
         response.isBase64Encoded = true;
         response.body = Buffer.from(brandLib.inject(html.replace('</head>',
-          '<meta name="untl-parent" content="' + origin + '"></head>'), snapshot.brand, snapshot.madeWith)).toString('base64');
+          '<meta name="untl-parent" content="' + origin + '"></head>'), snapshot.brand, footerOf(app, snapshot))).toString('base64');
         response.headers['content-security-policy'] = headers['content-security-policy'].replace("frame-ancestors 'none'", 'frame-ancestors ' + origin);
         return response;
       }
@@ -1435,7 +1453,7 @@ async function shareViewer(app, event, now) {
     if (page) {
       const snap = JSON.parse(app.snapshot);
       const brand = snap.brand;
-      const madeWith = typeof snap.madeWith === 'boolean' ? snap.madeWith : undefined;
+      const madeWith = footerOf(app, snap);
       // A branded or footer-flagged page is rewritten, so it is served uncompressed.
       const response = await serve(root, '/index.html', brand || typeof madeWith === 'boolean' ? '' : accept);
       if (brand || typeof madeWith === 'boolean') response.body = brandLib.inject(response.body, brand, madeWith);

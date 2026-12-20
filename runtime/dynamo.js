@@ -393,6 +393,7 @@ function dynamo(TableName) {
         ...(app.assistant ? { assistant: app.assistant } : {}),
         ...(app.embed ? { embed: app.embed } : {}),
         ...(app.voice ? { voice: true } : {}),
+        ...(typeof app.madeWith === 'boolean' ? { madeWith: app.madeWith } : {}),
         ...(app.requireSignIn ? { requireSignIn: true } : {}),
         ...(app.rowRule ? { rowRule: app.rowRule } : {}),
         ...(app.lockedContacts ? { lockedContacts: app.lockedContacts } : {}),
@@ -1116,6 +1117,21 @@ function dynamo(TableName) {
     // source holds the sealed credential and the ids of the rows it brought;
     // a string set on the app's index item names them all, so closing the app
     // deletes every one. Each item also expires at the app's deadline.
+    async setMadeWith(app, value, now) {
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: 'SET madeWith = :madeWith',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall({ ':now': now, ':madeWith': value }),
+        }));
+        return true;
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return false;
+        throw error;
+      }
+    },
     async setGuestData(app, text, now, expected) {
       const values = { ':now': now };
       if (expected) values[':old'] = expected;
@@ -1392,7 +1408,7 @@ function dynamo(TableName) {
       for (const object of objects) counts[object] = (await sharedMeta(store, object)).rows;
       return counts;
     },
-    async release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks, bindings) {
+    async release(app, snapshot, steps, aiLimit, assistant, embed, release, now, marks, bindings, madeWith) {
       const sets = ['#r = :release', 'steps = :steps', 'aiLimit = :aiLimit'];
       const removes = ['#snapshot'];
       const names = { '#closed': 'closedAt', '#deadline': 'deadline', '#snapshot': 'snapshot', '#r': 'release' };
@@ -1400,6 +1416,7 @@ function dynamo(TableName) {
         ':now': now, ':old': Number(app.release) || 0,
         ':release': release, ':steps': steps, ':aiLimit': aiLimit,
       };
+      if (madeWith !== undefined) { sets.push('madeWith = :madeWith'); values[':madeWith'] = madeWith; }
       if (marks) {
         if (marks.workspace !== undefined) {
           names['#ws'] = 'workspace';

@@ -1224,6 +1224,7 @@ async fn release_app(
             "assistant": assistant_value,
             "embed": embed_value,
             "release": release,
+            "madeWith": crate::brand::made_with(),
             "bindings": sent_bindings.clone().unwrap_or(Value::Null),
         });
         if let (Some(Value::Object(marks)), Some(obj)) = (crate::cloud::scope_marks(), body.as_object_mut()) {
