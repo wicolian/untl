@@ -1055,6 +1055,24 @@ function dynamo(TableName) {
         throw error;
       }
     },
+    // The owner changed which sites may frame the app (embed.origins).
+    async setEmbedOrigins(app, embed, now) {
+      const values = { ':now': now };
+      if (embed) values[':embed'] = embed;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: embed ? 'SET embed = :embed' : 'REMOVE embed',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
     // One jti per app is consumed once; the token expiry bounds the entry.
     async embedReplay(appId, jti, expires, now) {
       const id = 'embr:' + appId + ':' + digest(jti);

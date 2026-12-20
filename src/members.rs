@@ -351,6 +351,8 @@ fn builder_denied(path: &str) -> bool {
         // The embed key signs end users into the app: creating, rotating,
         // repointing or revoking it stays with owners.
         || app.contains("/embed-auth")
+        // Sites allowed to frame the app decide who can embed it.
+        || app.ends_with("/embed-origins")
         || path.starts_with("/api/connections/github/install")
         || path.starts_with("/api/connections/github/disconnect")
 }
