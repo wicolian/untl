@@ -170,7 +170,10 @@ export function Empty({
             to see your rows.
           </p>
         ) : (
-          <p>Nothing here is shared with this link.</p>
+          <p>
+            You are not signed in, so you see no rows. Each person sees only
+            their own rows after they sign in.
+          </p>
         )
       ) : manager && onLoad ? (
         <Button onClick={onLoad}>{action}</Button>
