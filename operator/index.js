@@ -2046,9 +2046,10 @@ async function route(event) {
           },
         }),
       );
-    // Intent is an internal step of a generation. The daily call cap still
-    // counts it, but the demo pays only once for the resulting build.
-    if (route !== "/api/builder/intent") refund = false;
+    // Planning still needs a free slot and counts toward the host's daily
+    // ceiling. Return the demo reservation so approval can use that slot.
+    if (!["/api/builder/intent", "/api/builder/plan", "/api/plan"].includes(route))
+      refund = false;
     claimSettled = true;
     if (!demo && !sandboxScope) await afterMembers(out);
     return out;

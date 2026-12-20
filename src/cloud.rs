@@ -282,25 +282,24 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
             let Some((_, _, retired)) = deployment(conn, &ident)? else {
                 return Ok(None);
             };
-            let closed = conn
+            let (closed, snapshot) = conn
                 .query_row(
-                    "SELECT closed IS NOT NULL FROM custom_apps WHERE owner=? AND id=?",
+                    "SELECT closed IS NOT NULL,snapshot FROM custom_apps WHERE owner=? AND id=?",
                     params![user, ident],
-                    |r| r.get::<_, bool>(0),
+                    |r| Ok((r.get::<_, bool>(0)?, r.get::<_, String>(1)?)),
                 )
                 .optional()?
                 .ok_or_else(Error::missing)?;
-            Ok(if retired {
-                None
-            } else if close || closed {
-                Some("close")
-            } else {
-                Some("read")
-            })
+            if retired {
+                return Ok(None);
+            }
+            let snapshot: Value = serde_json::from_str(&snapshot)?;
+            let op = if close || closed { "close" } else { "read" };
+            Ok(Some((op, snapshot["tables"].clone())))
         })
         .await?;
-    let Some(op) = op else { return Ok(()) };
-    let response = call(json!({"op":op,"id":id,"withSaves":true})).await?;
+    let Some((op, tables)) = op else { return Ok(()) };
+    let response = call(json!({"op":op,"id":id,"withSaves":true,"archiveTables":tables})).await?;
     let state = response["state"].as_object().ok_or_else(Error::internal)?;
     let state = serde_json::to_string(state)?;
     let version = response["version"].as_i64().ok_or_else(Error::internal)?;
@@ -339,6 +338,25 @@ pub async fn sync(db: &Database, user: i64, id: &str, close: bool) -> Outcome<()
     };
     let ident = id.to_string();
     db.transact(move |conn, _| {
+        // Save the final app-owned tables in the same transaction as the
+        // retirement flag. A missing table (including an older runtime) must
+        // leave the deployment retryable, never look like an empty archive.
+        if let Some(at) = ended {
+            for table in crate::tables::schema_from(&tables)?.tables {
+                if table.object.is_some() {
+                    continue;
+                }
+                let rows = response["tableRows"][&table.name].as_array().ok_or_else(Error::internal)?;
+                conn.execute("DELETE FROM app_rows WHERE app=?1 AND tbl=?2", params![ident, table.name])?;
+                for (seq, row) in rows.iter().enumerate() {
+                    let id = row["id"].as_str().ok_or_else(Error::internal)?;
+                    conn.execute(
+                        "INSERT INTO app_rows(app,tbl,id,seq,data,updated) VALUES(?1,?2,?3,?4,?5,?6)",
+                        params![ident, table.name, id, seq as i64, row.to_string(), at],
+                    )?;
+                }
+            }
+        }
         apply_sync(
             conn,
             user,

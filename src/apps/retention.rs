@@ -159,6 +159,8 @@ pub fn erase(c: &Connection, user: i64, id: &str, version: i64, now: i64) -> Out
         )?;
     }
     c.execute("DELETE FROM deployments WHERE id=?1", params![id])?;
+    c.execute("DELETE FROM app_rows WHERE app=?1", [id])?;
+    c.execute("DELETE FROM app_table_meta WHERE app=?1", [id])?;
     c.execute("DELETE FROM app_saves WHERE app=?1", params![id])?;
     c.execute("DELETE FROM live_records WHERE app=?1", params![id])?;
     c.execute("DELETE FROM live_pages WHERE app=?1", params![id])?;

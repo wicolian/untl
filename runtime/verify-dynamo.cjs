@@ -404,3 +404,24 @@ test('identity matching on DynamoDB: merged read, scoped parts, split restores, 
   assert.equal(b.result.ok, true, JSON.stringify(b.result));
   assert.deepEqual((await run({ op: 'table', id: b.id, table: 'customer' })).result.rows, []);
 });
+
+test('closing keeps guest app rows for the owner even on a retirement retry', async () => {
+  const { run, id, snapshot } = await openApp();
+  const tables = { teams: { columns: { name: { type: 'text' } } } };
+  const functions = { register: { code: "function (input, db) { return db.insert('teams', input); }" } };
+  const release = await run({ op: 'release', id, release: 1,
+    snapshot: { ...snapshot('Team signup'), tables, functions }, steps: [], aiLimit: 50 });
+  assert.equal(release.ok, true, JSON.stringify(release));
+  const guest = (path, body) => run({ version: '2.0', requestContext: { http: { method: body ? 'POST' : 'GET' } },
+    rawPath: '/api/share/' + '2'.repeat(64) + path, body: JSON.stringify(body) });
+  assert.equal((await guest('/fn/register', { input: { name: 'Judge Pick' } })).statusCode, 200);
+  const live = JSON.parse((await guest('/tables/teams')).body).rows;
+  assert.deepEqual(live.map(row => row.name), ['Judge Pick']);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const closed = await run({ op: 'close', id, archiveTables: tables });
+    assert.equal(closed.ok, true, JSON.stringify(closed));
+    assert.deepEqual(closed.result.tableRows, { teams: live });
+    assert.equal((await guest('/tables/teams')).statusCode, 410);
+    assert.equal((await guest('/fn/register', { input: { name: 'Late' } })).statusCode, 410);
+  }
+});
