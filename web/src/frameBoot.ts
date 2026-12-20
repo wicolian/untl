@@ -1,3 +1,4 @@
+import type { TableSnapshot } from "./previewStore";
 import { threePage } from "./threePage";
 import {
   CHECK_EMPTY_WAIT_MS,
@@ -13,6 +14,8 @@ export const MAX_INPUT = 32000;
 // A draft's declared tables and server functions, run in memory inside the
 // sandboxed frame so a starter's preview shows its sample rows before publish.
 export type PreviewTables = {
+  saved?: TableSnapshot;
+  persist?: boolean;
   tables?: Record<string, unknown>;
   functions?: Record<string, { code?: string; ownerOnly?: boolean }>;
 };
@@ -111,7 +114,7 @@ export function documentFor(
  if(m&&m.push==='records'){recUpdate(m);return}
  if(m&&m.kind==='records'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.report!==undefined?m.report:m.record));return}
  if(m&&m.kind==='table'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(Array.isArray(m.rows)?m.rows:[]));return}
- if(m&&m.kind==='call'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.output===undefined?null:m.output));return}
+ if(m&&(m.kind==='call'||m.kind==='preview-save')){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(freeze(m.output===undefined?null:m.output));return}
  if(m&&m.kind==='assist'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(m);return}
  if(m&&m.kind==='listen'){const req=recPending.get(m.id);if(!req)return;recPending.delete(m.id);if(typeof m.error==='string'){req.reject(untlError(m.error));return}req.resolve(m);return}
  const req=pending.get(m&&m.id); if(!req)return;pending.delete(m.id);
@@ -141,13 +144,18 @@ export function documentFor(
  });
  const previewOn=!!previewCfg;
  const pvClone=(v)=>{try{return v===undefined?undefined:JSON.parse(JSON.stringify(v))}catch{return v}};
- const pvStore={}; let pvSeq=0;
+ const pvStore=Object.assign(Object.create(null),previewCfg?.saved?.rows);
+ let pvSeq=previewCfg?.saved?.seq??0;
+ // The parent owns the key. Only the table snapshot crosses the private port.
+ const pvSave=()=>previewCfg?.persist
+   ? tableCall('preview-save',{bytes:JSON.stringify({rows:pvStore,seq:pvSeq})})
+   : Promise.resolve();
  const pvTable=(name)=>{if(typeof name!=='string'||!name||!Object.prototype.hasOwnProperty.call((previewCfg&&previewCfg.tables)||{},name))throw untlError('Unknown table: '+string(name)); if(!pvStore[name])pvStore[name]=[]; return pvStore[name]};
  const pvDb={list(table,opts){const rows=pvTable(table);const limit=opts&&typeof opts.limit==='number'?opts.limit:rows.length;return rows.slice(0,limit).map(pvClone)},get(table,id){const rows=pvTable(table);const row=rows.find((r)=>r&&r.id===id);return row?pvClone(row):null},insert(table,row){if(!row||typeof row!=='object'||Array.isArray(row))throw untlError('Add takes a plain object.');const rows=pvTable(table);const made=Object.assign({},row,{id:'row_'+(++pvSeq)});rows.push(made);return pvClone(made)},update(table,id,patch){const rows=pvTable(table);const row=rows.find((r)=>r&&r.id===id);if(!row)throw untlError('Record not found.');Object.assign(row,patch||{});return pvClone(row)},delete(table,id){const rows=pvTable(table);const i=rows.findIndex((r)=>r&&r.id===id);if(i>=0)rows.splice(i,1);return {deleted:i>=0}}};
  const pvRun=(fn,input)=>{const fns=(previewCfg&&previewCfg.functions)||{};const spec=fns[fn];if(!spec||typeof spec.code!=='string')throw untlError('Unknown function: '+string(fn));let made;try{made=(new Function('return ('+spec.code+')'))()}catch(e){throw untlError('This server function could not run in preview.')}if(typeof made!=='function')throw untlError('This server function could not run in preview.');return made(input||{},pvDb)};
  // A starter opens with its sample rows loaded, in this frame only.
- if(previewOn&&previewCfg.functions&&previewCfg.functions.load_sample){try{pvRun('load_sample',{})}catch{}}
- const previewTablesApi=previewOn?{read(name){try{return Promise.resolve(pvTable(name).map(pvClone))}catch(e){return Promise.reject(e)}},call(fn,input){try{if(typeof fn!=='string'||!fn)throw untlError('Name the server function to call.');if(!input||typeof input!=='object'||Array.isArray(input))throw untlError('Function input must be a plain object.');const out=pvRun(fn,input);return Promise.resolve(pvClone(out===undefined?null:out))}catch(e){return Promise.reject(e instanceof Error&&e.message?e:untlError('The function failed.'))}}}:undefined;
+ if(previewOn&&!previewCfg.saved&&previewCfg.functions?.load_sample){try{pvRun('load_sample',{});void pvSave().catch(()=>{})}catch{}}
+ const previewTablesApi=previewOn?{read(name){try{return Promise.resolve(pvTable(name).map(pvClone))}catch(e){return Promise.reject(e)}},call(fn,input){try{if(typeof fn!=='string'||!fn)throw untlError('Name the server function to call.');if(!input||typeof input!=='object'||Array.isArray(input))throw untlError('Function input must be a plain object.');const out=pvClone(pvRun(fn,input));return pvSave().then(()=>out===undefined?null:out)}catch(e){return Promise.reject(e instanceof Error&&e.message?e:untlError('The function failed.'))}}}:undefined;
  const tablesApi=tablesOn?{read(name){if(typeof name!=='string'||!name)return Promise.reject(untlError('Name the table to read.'));return tableCall('table',{op:'read',table:name})},call(fn,input,opts){if(typeof fn!=='string'||!fn)return Promise.reject(untlError('Name the server function to call.'));if(!input||typeof input!=='object'||Array.isArray(input))return Promise.reject(untlError('Function input must be a plain object.'));let bytes;try{bytes=JSON.stringify(input)}catch{return Promise.reject(untlError('Function input must be plain JSON.'))}if(!bytes||new TextEncoder().encode(bytes).length>32000)return Promise.reject(untlError('Keep function input under 32 KB.'));const extra={};if(opts&&typeof opts==='object'){if(typeof opts.reason==='string')extra.reason=opts.reason.slice(0,500);if(opts.confirmed===true)extra.confirmed=true}return tableCall('call',Object.assign({op:'call',fn:fn,input:bytes},extra))}}:undefined;
  const tablesObject=previewTablesApi?Object.freeze(previewTablesApi):tablesApi?Object.freeze(tablesApi):undefined;
  const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;

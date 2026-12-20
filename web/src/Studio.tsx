@@ -1,3 +1,4 @@
+import { clearPreview, useDraftPreview } from "./previewStore";
 import { mergeChat, messageTurn, useChat, type PendingBuild } from "./chatStore";
 import { Select } from "@/ui/Select";
 import { ConnectSignInNote } from "./GuestConnect";
@@ -766,6 +767,13 @@ export function Studio({
       actions: file?.actions,
     });
   };
+  function savedPreviewVersion(file: string, n: number) {
+    setDraftVersions(list => {
+      const last = list.at(-1);
+      if (!last || draftFileOf(last.sketch) !== file || last.projectVersion === n) return list;
+      return [...list.slice(0, -1), { ...last, projectVersion: n }];
+    });
+  }
   const saveProjectFile = async (
     file: string,
     message: string,
@@ -781,6 +789,7 @@ export function Studio({
             message: message || "Draft saved",
             author,
           });
+          savedPreviewVersion(file, saved.version.n);
           if (built) chat.recordBuild(saved.version.n, built);
         } catch (e) {
           if (!(e instanceof ApiError && e.status === 404)) throw e;
@@ -793,6 +802,7 @@ export function Studio({
           message: message || "Generated",
           author,
         });
+        savedPreviewVersion(file, created.version.n);
         if (built) chat.recordBuild(created.version.n, built);
         id = created.project.id;
         projectRef.current = id;
@@ -840,11 +850,12 @@ export function Studio({
   const ensureProject = async (file: string): Promise<string | null> => {
     if (projectRef.current) return projectRef.current;
     try {
-      const created = await api<{ project: { id: string } }>("/api/projects", {
+      const created = await api<{ project: { id: string }; version: ProjectVersion }>("/api/projects", {
         file,
         message: "Created",
         author: "You",
       });
+      savedPreviewVersion(file, created.version.n);
       projectRef.current = created.project.id;
       setProjectId(created.project.id);
       lastProjectFile.current = file;
@@ -1337,6 +1348,7 @@ export function Studio({
     label = "Draft",
     keepPrevious = true,
     request?: string,
+    projectVersion?: number,
   ) {
     stopAuto();
     setAiLimit(null);
@@ -1348,7 +1360,7 @@ export function Studio({
     setDraftVersions((prev) =>
       [
         ...prev,
-        { id, sketch: s, label, at: Date.now(), ...(request ? { request } : {}) },
+        { id, projectVersion, sketch: s, label, at: Date.now(), ...(request ? { request } : {}) },
       ].slice(
         -MAX_VERSIONS,
       ),
@@ -1445,6 +1457,8 @@ export function Studio({
         },
         "Opened",
         false,
+        undefined,
+        latest.n,
       );
     } catch (e) {
       fail((e as Error).message);
@@ -1886,6 +1900,7 @@ export function Studio({
             : request?.label
               ? request.label.replace(/^Translating/, "Translate")
               : text,
+          built.version,
         );
         // The app runs once in the preview. If it fails, the builder gets the
         // error and fixes it, one time.
@@ -2082,7 +2097,7 @@ export function Studio({
     onSteps: (steps: AgentStep[]) => void,
     plan?: Plan,
     reconnect?: PendingBuild,
-  ): Promise<{ sketch?: Sketch }> {
+  ): Promise<{ sketch?: Sketch; version?: number }> {
     const file = draft ? draftFileOf(draft) : "";
     // flushSaves can cancel the debounce before a new template or a recent
     // edit has reached the server. The builder reads the saved version.
@@ -2130,7 +2145,7 @@ export function Studio({
     };
     if (sketch.server === (made.server ?? "") && !draft?.embed)
       lastProjectFile.current = draftFileOf(sketch);
-    return { sketch };
+    return { sketch, version: built.version };
   }
   function finalFailure(
     versionId: string,
@@ -2180,7 +2195,7 @@ export function Studio({
           return;
         }
         const sketch = fixed.sketch;
-        const repairedId = start(sketch, "Fixed");
+        const repairedId = start(sketch, "Fixed", true, undefined, fixed.version);
         applyAuto({
           phase: "fixing",
           token: a.token,
@@ -2443,6 +2458,7 @@ export function Studio({
         : "";
     const copied = link ? await copyText(link) : false;
     markPublished(app.id, copied);
+    if (projectRef.current) await clearPreview(workspaceId, projectRef.current);
     await chat.publish(app.id);
     clearSavedDraft();
     launch(app);
@@ -2577,6 +2593,10 @@ export function Studio({
   const shown: Sketch = viewingOlder
     ? (draftVersions[viewing]?.sketch ?? draft!)
     : draft!;
+  const shownVersion = draftVersions[viewingOlder ? viewing! : latestVersion];
+  const previewStore = useDraftPreview(workspaceId, draft ? projectId : null,
+    shownVersion?.projectVersion ?? shownVersion?.id, frame);
+  const previewTables = shown && draftPreview(shown);
   function keepVersion(index: number) {
     const chosen = draftVersions[index];
     if (!chosen || busy || autoBusy) return;
@@ -2641,7 +2661,7 @@ export function Studio({
       live = false;
     };
   }, [tab, projectId, draftVersions.length]);
-  function applyFile(parsed: AppFile, label: string, source?: VersionSource) {
+  function applyFile(parsed: AppFile, label: string, source?: VersionSource, version?: number) {
     if (!draft) return;
     const canonical = writeAppFile(parsed);
     lastProjectFile.current = canonical;
@@ -2669,6 +2689,9 @@ export function Studio({
           : {}),
       },
       label || "Code edit",
+      true,
+      undefined,
+      version,
     );
   }
   async function restoreProject(n: number) {
@@ -2687,6 +2710,7 @@ export function Studio({
         parseAppFile(file.file),
         "Restored version " + n,
         file.source ?? undefined,
+        reply.version.n,
       );
       setTab("preview");
     } catch (e) {
@@ -2868,6 +2892,7 @@ export function Studio({
     open("publish");
   }
   function discardDraft() {
+    if (projectRef.current) void clearPreview(workspaceId, projectRef.current);
     stopAuto();
     chat.reset();
     setLocalChat(newVersionId());
@@ -3123,6 +3148,13 @@ export function Studio({
       plan={!draft && !!(plan || planRun)}
       contractRequest={contractRequest}
       onReload={() => reset((x) => x + 1)}
+      previewData={draft && previewStore.ready ? {
+        saved: previewStore.available,
+        reset: async () => {
+          await previewStore.reset();
+          reset(x => x + 1);
+        },
+      } : undefined}
       chatEnabled={!stock || waitingAsk}
       initialPane={draft || plan || planRun ? "app" : "chat"}
       showApp={showApp}
@@ -3765,7 +3797,7 @@ export function Studio({
           projectId={projectId}
           refresh={draftVersions.length}
           preview={(file) => codePreview(parseAppFile(file))}
-          onSaved={(file, label) => applyFile(parseAppFile(file), label)}
+          onSaved={(file, label, n) => applyFile(parseAppFile(file), label, undefined, n)}
           onDirty={codeGuard.onDirty}
           fallback={
             <CodeView
@@ -3778,7 +3810,7 @@ export function Studio({
                 projectRef.current = pid;
                 setProjectId(pid);
               }}
-              onApply={applyFile}
+              onApply={(parsed, label, n) => applyFile(parsed, label, undefined, n)}
               onClose={() => setTab("preview")}
               bare
               onDirty={codeGuard.onDirty}
@@ -3803,6 +3835,8 @@ export function Studio({
           <strong>Building your app</strong>
           <p>It shows here as soon as it is ready.</p>
         </div>
+      ) : !previewStore.ready ? (
+        <div className="ed-building" role="status">Loading preview…</div>
       ) : (
         <Frame
           onFault={(info, message) => {
@@ -3818,20 +3852,27 @@ export function Studio({
           html={shown.file ? draftFileOf({ ...shown, title: "Preview" }) : shown.html}
           scope={snapshot}
           server={hasServer(shown)}
-          preview={draftPreview(shown)}
+          initial={previewStore.entry?.state}
+          onPreviewState={state => previewStore.save?.({ state }) ?? Promise.resolve()}
+          preview={previewTables && {
+            ...previewTables,
+            saved: previewStore.entry?.tables,
+            persist: !!previewStore.saveTables,
+          }}
+          onPreviewSave={previewStore.saveTables}
           records={
             usesRecords(shown.html, previewSteps(shown)) || shownHands(shown)
               ? {
                   mode: "preview",
                   steps: previewSteps(shown),
+                  initial: previewStore.entry?.records,
+                  saveRows: rows => previewStore.save?.({ records: rows }) ?? Promise.resolve(),
                   preview: (body) => api("/api/steps/preview", body),
                   ...draftHands(shown),
                 }
               : undefined
           }
-          key={
-            frame + ":" + (viewingOlder ? draftVersions[viewing!]?.id : latestId)
-          }
+          key={previewStore.key + ":" + shownVersion?.id}
         />
       )}
     </EditorShell>

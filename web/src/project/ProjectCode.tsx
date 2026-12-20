@@ -95,7 +95,7 @@ type Props = {
   split: boolean;
   onPreview: () => void;
   preview: (file: string) => ReactNode;
-  onSaved: (file: string, message: string) => void;
+  onSaved: (file: string, message: string, version?: number) => void;
   onDirty?: (dirty: boolean) => void;
 };
 
@@ -299,7 +299,7 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
       setSaved(reply.files);
       setMessage("");
       setStatus({ tone: "ok", text: `Saved as version ${reply.version.n}.` });
-      onSaved(reply.file, msg);
+      onSaved(reply.file, msg, reply.version.n);
     } else {
       onPreview();
       setStatus({ tone: "ok", text: "Built. The preview shows your changes. Save to keep them." });
@@ -465,9 +465,9 @@ export default function ProjectCode({ projectId, refresh, fallback, preview, onS
       <GitHubSync
         projectId={projectId}
         refresh={tree.n}
-        onPulled={(file) => {
+        onPulled={(file, n) => {
           void load();
-          if (file) onSaved(file, "Pulled from GitHub");
+          if (file) onSaved(file, "Pulled from GitHub", n);
         }}
       />
       {status && (
