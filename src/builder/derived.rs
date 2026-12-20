@@ -17,6 +17,16 @@ pub fn generated(files: &Files, path: &str) -> bool {
         && files.get(path).is_none_or(|text| text.starts_with(HEADER))
 }
 
+/// Why the agent must not edit `path`, when Untl regenerates it on every build.
+pub fn locked_note(files: &Files, path: &str) -> Option<String> {
+    if (path == BINDINGS || path == ACTIONS) && generated(files, path) {
+        return Some(format!(
+            "{path} is made by Untl from src/untl.json on every build. Change src/untl.json or the code that imports it instead; edits to {path} are replaced."
+        ));
+    }
+    None
+}
+
 /// Write both files over the project, unless the app made its own.
 pub fn add(files: &mut Files) {
     let settings: Value = files
@@ -46,10 +56,17 @@ fn camel(name: &str, upper: bool) -> String {
     if out.is_empty() || out.starts_with(|c: char| c.is_ascii_digit()) {
         out.insert(0, if upper { 'T' } else { '_' });
     }
-    const RESERVED: [&str; 12] = [
-        "delete", "new", "class", "default", "function", "return", "import", "export", "this", "void", "in", "do",
+    const RESERVED: [&str; 45] = [
+        "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do",
+        "else", "enum", "export", "extends", "false", "finally", "for", "function", "if", "implements", "import",
+        "in", "instanceof", "interface", "let", "new", "null", "package", "private", "protected", "public",
+        "return", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while",
+        "with",
     ];
-    if RESERVED.contains(&out.as_str()) {
+    const IMPORTS: [&str; 10] = [
+        "ActionOptions", "Row", "TableRow", "act", "call", "dataset", "readTable", "useTable", "yield", "arguments",
+    ];
+    if RESERVED.contains(&out.as_str()) || IMPORTS.contains(&out.as_str()) {
         out.push('_');
     }
     out
@@ -205,4 +222,39 @@ fn actions(settings: &Value) -> String {
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn action_names_never_clash_with_imports_or_keywords() {
+        let settings = json!({
+            "functions": {
+                "call": {"label": "Call", "writes": ["a"], "code": "function () {}"},
+                "switch": {"label": "Switch", "writes": ["a"], "code": "function () {}"}
+            },
+            "actions": [{"name": "act", "label": "Act"}]
+        });
+        let text = actions(&settings);
+        assert!(text.contains("export function call_<"), "{text}");
+        assert!(text.contains("export function switch_<"), "{text}");
+        assert!(text.contains("export function act_("), "{text}");
+        assert!(!text.contains("export function call<"), "{text}");
+        assert!(!text.contains("export function switch<"), "{text}");
+    }
+
+    #[test]
+    fn generated_files_cannot_be_edited_by_the_agent() {
+        let mut files = Files::new();
+        assert!(locked_note(&files, ACTIONS).is_some());
+        add(&mut files);
+        assert!(files.contains_key(ACTIONS));
+        assert!(locked_note(&files, ACTIONS).unwrap().contains("src/untl.json"));
+        let mut own = Files::new();
+        own.insert(ACTIONS.into(), "export const mine = 1;\n".into());
+        assert!(locked_note(&own, ACTIONS).is_none());
+    }
 }
