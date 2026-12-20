@@ -11,9 +11,9 @@ export default function DocsIndex() {
       <div className="prose">
         <h1>Untl docs</h1>
         <p>
-          Untl turns your connected data into one Business map, and you build short-lived apps on that map. These
-          pages show how to run Untl, how its parts fit together, and how to call its API. Every API detail here comes
-          from the server code.
+          Untl is the governed runtime for disposable software on company data. These pages show how the three layers
+          work, how the sales engineering POC loop runs, how to import an app built elsewhere, and how to call the
+          API. Every API detail here comes from the server code.
         </p>
       </div>
       <ul className="mt-8 grid max-w-[68ch] gap-3 sm:grid-cols-2">

@@ -3,53 +3,90 @@ import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/site-header";
 import { CtaLink } from "@/components/client";
 import { buttonVariants } from "@/components/ui/button";
-import { DEMO, REPO } from "@/lib/links";
+import { DEMO, REPO, STUDIO } from "@/lib/links";
 
 export const metadata: Metadata = {
   title: "Pricing",
   description:
-    "Untl pricing per workspace: Pilot free for 14 days, Team $29 a month, Scale $199 a month. Measured AI cost, AWS cost per workspace and gross margin per plan.",
+    "Untl pricing: Pilot free for 14 days, Design partner $500 a month, Team $1,000 a month or $12,000 a year, Enterprise from $30,000 a year. Metered on active apps and outside users, never credits or seats.",
 };
+
+const ENTERPRISE = `${REPO}/issues/new?title=Enterprise%20plan`;
 
 const plans = [
   {
     name: "Pilot",
     price: "Free",
     per: "for 14 days",
-    builds: "50 AI builds",
-    ceiling: "$1 AI spend ceiling",
-    items: ["Business map from your data", "Templates and saved skills", "Published apps with share links"],
+    lead: "1 builder, 3 active POCs",
+    sub: "Demo dataset",
+    items: ["Business map and templates", "Published apps with share links"],
     cta: { label: "Try the demo", href: DEMO, id: "try_demo" },
   },
   {
+    name: "Design partner",
+    price: "$500",
+    per: "a month, locked 12 months",
+    lead: "5 builders, 20 active apps",
+    sub: "500 outside users a month",
+    items: ["Everything in Pilot", "Price locked for 12 months", "Case study in exchange"],
+    cta: { label: "Open Studio", href: STUDIO, id: "open_studio" },
+  },
+  {
     name: "Team",
-    price: "$29",
-    per: "per workspace / month",
-    builds: "500 AI builds a month",
-    ceiling: "$10 default AI spend ceiling",
-    items: ["Everything in Pilot", "Own subdomain and embeds", "Shared objects across apps"],
-    cta: { label: "Open Studio", href: "https://app.untl.fyi/", id: "open_studio" },
+    price: "$1,000",
+    per: "a month, or $12,000 a year",
+    lead: "10 builders, 50 active apps",
+    sub: "2,000 outside users a month",
+    items: [
+      "Everything in Design partner",
+      "$25 per extra active app",
+      "$2 per extra outside user",
+    ],
+    cta: { label: "Open Studio", href: STUDIO, id: "open_studio" },
     featured: true,
   },
   {
-    name: "Scale",
-    price: "$199",
-    per: "per workspace / month",
-    builds: "2,000 AI builds a month",
-    ceiling: "$40 default AI spend ceiling",
-    items: ["Everything in Team", "Self-host license", "SSO (coming)"],
-    cta: { label: "Read self-host", href: "/docs/self-host/", id: "self_host" },
+    name: "Enterprise",
+    price: "From $30,000",
+    per: "a year",
+    lead: "SSO and audit export",
+    sub: "Self-host licence and support terms",
+    items: ["Everything in Team", "Self-host licence", "Support terms"],
+    cta: { label: "Talk to us", href: ENTERPRISE, id: "enterprise" },
   },
 ];
 
-const margins = [
-  ["Price", "$29.00", "$29.00", "$199.00", "$199.00"],
-  ["AI builds ($0.0126 each)", "$2.52", "$6.30", "$10.08", "$25.20"],
-  ["AI steps in apps", "$0.22", "$0.22", "$0.88", "$0.88"],
-  ["AWS (serverless, us-east-1)", "$1.59", "$1.59", "$6.40", "$6.40"],
-  ["Stripe fees", "$1.34", "$1.34", "$7.46", "$7.46"],
-  ["Cost to serve", "$5.67", "$9.45", "$24.82", "$39.94"],
-  ["Gross margin", "80.4%", "67.4%", "87.5%", "79.9%"],
+const included = [
+  "Business map, templates and starters",
+  "Published apps with share links and your own domain",
+  "Named actions, row rules and an audit log",
+  "Import an app from Claude, Lovable, v0 or Codex",
+  "Publish check: see what an app adds before you ship it",
+  "Monthly AI spend ceiling, or bring your own model key",
+];
+
+const faq = [
+  {
+    q: "What counts as an active app?",
+    a: "A published app that has not ended. An app that closes on its date stops counting the next month, so the bill follows the deal, not the backlog.",
+  },
+  {
+    q: "What is an outside user?",
+    a: "A distinct signed-in end user who opens a published app in a calendar month, counted across every published app in the workspace. Builders, viewers and link visitors are not outside users.",
+  },
+  {
+    q: "What happens at the limit?",
+    a: "On Design partner and Team, nothing stops working: going past the included counts adds $25 per extra active app and $2 per extra outside user a month. Publishing an app shows the overage before you ship it. Pilot runs for 14 days; to keep building after that, move to Design partner or Team.",
+  },
+  {
+    q: "Can we self-host?",
+    a: "Yes. Untl is open core: the code is public, and production self-hosting runs from one image on your own cloud with Docker Compose or Helm and a commercial licence. Enterprise includes a self-host licence and support terms. See the self-host guide.",
+  },
+  {
+    q: "How does the AI spend ceiling work?",
+    a: "Each workspace owner sets a monthly ceiling on host-paid AI. It is a safety control, not a price: every host-paid model call checks it before the model runs, and at the ceiling AI builds stop with a plain message while templates, skills and published apps keep working. Bring your own model key at any time; those calls never count against the ceiling.",
+  },
 ];
 
 export default function Pricing() {
@@ -58,30 +95,32 @@ export default function Pricing() {
       <SiteHeader />
       <main className="mx-auto max-w-[1160px] px-5 py-16">
         <p className="mb-3 font-mono text-xs tracking-wide text-quiet uppercase">Pricing</p>
-        <h1 className="max-w-[22ch] text-4xl font-semibold tracking-tight text-ink">
-          Pay per workspace. The map stays, apps come and go.
+        <h1 className="max-w-[24ch] text-4xl font-semibold tracking-tight text-ink">
+          Pay per active app and outside user.
         </h1>
-        <p className="mt-4 max-w-[62ch] text-[15px] leading-7 text-body">
-          One workspace is one Business map. Guests who fill in your apps never need a seat. An AI build is one model
-          call that plans, guides or builds an app; templates, saved skills and published apps are never counted.
+        <p className="mt-4 max-w-[64ch] text-[15px] leading-7 text-body">
+          No credits, no seats. A plan covers your builders and a set number of active apps and outside users. An app
+          that ends stops counting the next month.
         </p>
 
-        <div className="mt-10 grid gap-4 md:grid-cols-3">
+        <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {plans.map((p) => (
             <div
               key={p.name}
               className={`flex flex-col rounded-ui border bg-panel p-5 ${p.featured ? "border-accent" : "border-line"}`}
             >
-              <div className="flex items-baseline justify-between">
+              <div className="flex items-baseline justify-between gap-2">
                 <h2 className="text-lg font-semibold text-ink">{p.name}</h2>
-                {p.featured ? <span className="font-mono text-[11px] tracking-wide text-accent uppercase">Most teams</span> : null}
+                {p.featured ? (
+                  <span className="font-mono text-[11px] tracking-wide text-accent uppercase">Most teams</span>
+                ) : null}
               </div>
               <p className="mt-3">
-                <span className="text-3xl font-semibold tracking-tight text-ink">{p.price}</span>{" "}
-                <span className="text-sm text-quiet">{p.per}</span>
+                <span className="block text-3xl font-semibold tracking-tight text-ink">{p.price}</span>
+                <span className="mt-1 block text-sm text-quiet">{p.per}</span>
               </p>
-              <p className="mt-3 text-sm text-ink">{p.builds}</p>
-              <p className="text-sm text-quiet">{p.ceiling}</p>
+              <p className="mt-3 text-sm text-ink">{p.lead}</p>
+              <p className="text-sm text-quiet">{p.sub}</p>
               <ul className="mt-4 flex-1 space-y-1.5 text-sm text-body">
                 {p.items.map((i) => (
                   <li key={i}>{i}</li>
@@ -99,56 +138,60 @@ export default function Pricing() {
         </div>
 
         <section className="mt-16">
-          <h2 className="text-2xl font-semibold tracking-tight text-ink">Spend you can predict</h2>
-          <ul className="mt-4 grid max-w-[80ch] gap-3 text-[15px] leading-7 text-body sm:grid-cols-2">
-            <li>Each workspace owner sets a monthly AI spend ceiling. Every AI build checks it before the model is called.</li>
-            <li>At the ceiling, AI builds stop with a plain message. Templates, skills and live apps keep working.</li>
-            <li>An account-wide daily ceiling caps host-paid AI across every workspace in the same atomic write.</li>
-            <li>Bring your own model key at any time: those calls never count against a plan.</li>
+          <h2 className="text-2xl font-semibold tracking-tight text-ink">What is metered</h2>
+          <ul className="mt-4 max-w-[76ch] space-y-2 text-[15px] leading-7 text-body">
+            <li>
+              <strong className="font-medium text-ink">Active apps:</strong> published and not ended. Builds and AI
+              generations are never counted or capped.
+            </li>
+            <li>
+              <strong className="font-medium text-ink">Outside users:</strong> distinct signed-in end users in a calendar
+              month, across every published app.
+            </li>
           </ul>
         </section>
 
         <section className="mt-16">
-          <h2 className="text-2xl font-semibold tracking-tight text-ink">Unit economics</h2>
-          <p className="mt-3 max-w-[72ch] text-[15px] leading-7 text-body">
-            One generated app costs about $0.007 in model calls (measured, 10 runs). A background build is assumed to be
-            5 calls. Expected use is 40% of the included builds; full use is all of them. AWS is estimated from the real
-            serverless stack: Lambda, API Gateway, DynamoDB on demand, SES and logs. There are no customers yet; these are
-            costs, not revenue.
-          </p>
-          <div className="mt-6 overflow-x-auto rounded-ui border border-line">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <thead className="bg-panel text-quiet">
-                <tr>
-                  <th className="px-4 py-2.5 font-medium">Per workspace per month</th>
-                  <th className="px-4 py-2.5 font-medium">Team, expected</th>
-                  <th className="px-4 py-2.5 font-medium">Team, full use</th>
-                  <th className="px-4 py-2.5 font-medium">Scale, expected</th>
-                  <th className="px-4 py-2.5 font-medium">Scale, full use</th>
-                </tr>
-              </thead>
-              <tbody>
-                {margins.map((row, i) => (
-                  <tr key={row[0]} className={`border-t border-line ${i >= margins.length - 2 ? "font-medium text-ink" : "text-body"}`}>
-                    {row.map((cell, j) => (
-                      <td key={j} className="px-4 py-2.5 tabular-nums">
-                        {cell}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-4 max-w-[72ch] text-sm leading-6 text-quiet">
-            Break-even at an assumed $300 a month of fixed cost: 13 Team workspaces or 2 Scale workspaces. A 14-day Pilot
-            costs at most about $1.43. Every assumption and the full math are in{" "}
-            <Link href={`${REPO}/blob/main/docs/unit-economics.md`} className="text-ink underline underline-offset-4">
-              docs/unit-economics.md
-            </Link>
-            .
-          </p>
+          <h2 className="text-2xl font-semibold tracking-tight text-ink">What every plan includes</h2>
+          <ul className="mt-5 grid max-w-[84ch] gap-x-8 gap-y-2.5 border-t border-line pt-5 text-[15px] leading-7 text-body sm:grid-cols-2">
+            {included.map((item) => (
+              <li key={item} className="flex gap-2.5">
+                <span aria-hidden="true" className="mt-[11px] size-1 shrink-0 rounded-full bg-graphite" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
         </section>
+
+        <section className="mt-16">
+          <h2 className="text-2xl font-semibold tracking-tight text-ink">Questions</h2>
+          <dl className="mt-5 max-w-[84ch] border-t border-line">
+            {faq.map((f) => (
+              <div key={f.q} className="grid gap-1 border-b border-line py-5 sm:grid-cols-[minmax(0,240px)_minmax(0,1fr)] sm:gap-8">
+                <dt className="text-[15px] font-medium text-ink">{f.q}</dt>
+                <dd className="text-[15px] leading-7 text-body">{f.a}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section className="mt-16 flex flex-wrap items-center gap-3 border-t border-line pt-8">
+          <CtaLink cta="try_demo" href={DEMO} className={buttonVariants()}>
+            Try the demo
+          </CtaLink>
+          <CtaLink cta="open_studio" href={STUDIO} className={buttonVariants({ variant: "outline" })}>
+            Open Studio
+          </CtaLink>
+          <CtaLink cta="enterprise" href={ENTERPRISE} className={buttonVariants({ variant: "outline" })}>
+            Talk to us
+          </CtaLink>
+        </section>
+
+        <p className="mt-10 text-sm text-quiet">
+          <Link href="/docs/unit-economics/" className="text-body underline underline-offset-4 hover:text-ink">
+            How we price
+          </Link>
+        </p>
       </main>
       <SiteFooter />
     </>

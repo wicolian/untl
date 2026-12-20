@@ -1,0 +1,92 @@
+/* Sign-up, second step: the first job. */
+.job-options {
+  display: grid;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.access form .job-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin: 0;
+  padding: 12px 14px;
+  cursor: pointer;
+  font-weight: 400;
+}
+.access form .job-option + .job-option {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.access .job-option input {
+  width: auto;
+  margin: 3px 0 0;
+  padding: 0;
+  box-shadow: none;
+  accent-color: var(--ink);
+}
+.job-option strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.job-option small {
+  display: block;
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.job-option.is-on {
+  background: var(--well);
+}
+.job-option:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.job-step .switch {
+  text-align: center;
+}
+/* Sign-up, third step: connect a source. */
+.connect-list {
+  display: grid;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.connect-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+}
+.connect-row + .connect-row {
+  border-top: 1px solid var(--line);
+}
+.connect-row strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.connect-row small {
+  display: block;
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.connect-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--destructive);
+}
+/* The map-ready dialog reuses Connections' footer; keep its button inline here. */
+.connect-step .cx-dialog-foot .u-primary {
+  width: auto;
+  flex: none;
+}
+.connect-step .cx-dialog-foot > span {
+  flex: 1 1 auto;
+}

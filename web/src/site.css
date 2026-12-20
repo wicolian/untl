@@ -13,7 +13,6 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--soft);
 }
 .site-card h1 {
   margin: 2px 0 20px;
@@ -25,7 +24,10 @@
 .site-eyebrow {
   margin: 0;
   color: var(--quiet);
-  font-size: 13px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 .site-card form {
   display: grid;
@@ -39,7 +41,7 @@
 }
 .site-label input {
   font: inherit;
-  font-size: 15px;
+  font-size: 16px;
   color: var(--ink);
   background: var(--well);
   border: 1px solid var(--line);

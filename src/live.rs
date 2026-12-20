@@ -226,13 +226,18 @@ fn live_row(conn: &Connection, app: &str, create: bool) -> Outcome<LiveRow> {
 }
 
 fn active_app(conn: &Connection, token: &str, now: i64) -> Outcome<String> {
-    conn.query_row(
-        "SELECT id FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
-        params![token, now],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()?
-    .ok_or_else(Error::gone)
+    let (id, snapshot): (String, String) = conn
+        .query_row(
+            "SELECT id,snapshot FROM custom_apps WHERE access=?1 AND closed IS NULL AND deadline>?2",
+            params![token, now],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .ok_or_else(Error::gone)?;
+    if crate::apps::sign_in_required(&snapshot) {
+        return Err(Error::gone());
+    }
+    Ok(id)
 }
 
 fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, message: &'static str) -> Outcome<()> {
@@ -436,6 +441,7 @@ async fn poll(
         return Err(Error::gone());
     }
     let raw_known = query.known.clone().unwrap_or_default();
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(
         &db,
         &token,
@@ -526,6 +532,7 @@ async fn add(
     let fields_value = fields_body(&body)?;
     let fields = steps::validate_fields(&fields_value)?;
     let size = steps::fields_bytes(&fields_value);
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(
         &db,
         &token,
@@ -579,6 +586,7 @@ async fn update(
     if id.len() < 2 || !id.starts_with('r') || !id[1..].bytes().all(|b| b.is_ascii_digit()) {
         return Err(Error::not_found());
     }
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(
         &db,
         &token,

@@ -1,6 +1,6 @@
 # Getting started
 
-Untl runs as a hosted service, in your own AWS account, or self-hosted on one image. This page shows how to run it on your own machine. To try it with no install, open the [hosted demo](https://demo.untl.fyi/) and follow [the 2-minute tour](/docs/tour/).
+Untl is the governed runtime for disposable software on company data. It runs as a hosted service, in your own AWS account, or self-hosted on one image. This page shows how to run it on your own machine. To try it with no install, open the [hosted demo](https://demo.untl.fyi/) and follow [the 2-minute tour](/docs/tour/).
 
 ## What you need
 
@@ -82,6 +82,8 @@ UNTL_LICENSE_FILE="$PWD/licensing/evaluation.license" node scripts/check-recover
 
 ## Next steps
 
-- Learn the parts of Untl in [Concepts](/docs/concepts/).
+- Learn the three layers in [Concepts](/docs/concepts/).
+- Run the sales engineering POC loop with [The deal loop](/docs/deal-loop/).
+- Bring an app from Claude, Lovable, v0 or Codex with [Import and the manifest](/docs/import/).
 - Run Untl for a team on your own servers with [Self-host](/docs/self-host/).
 - Call the server from your own code with the [API reference](/docs/api-reference/).

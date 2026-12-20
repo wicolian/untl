@@ -19,6 +19,7 @@ type Reply = Outcome<Json<Value>>;
 
 pub fn init(db: &Connection) -> Outcome<()> {
     pairing::init(db)?;
+    crate::slack_front::init(db)?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS slack_requests(
  team TEXT NOT NULL, request TEXT NOT NULL, channel TEXT NOT NULL, actor TEXT NOT NULL, owner INTEGER NOT NULL,
  prompt TEXT NOT NULL, selection TEXT NOT NULL, deadline INTEGER NOT NULL, status TEXT NOT NULL, app TEXT, created INTEGER NOT NULL,
@@ -33,6 +34,7 @@ pub fn routes() -> Router<Database> {
         .route("/api/slack", post(bridge))
         .route("/api/slack/pair", post(pair))
         .route("/api/slack/unlink", post(unlink))
+        .merge(crate::slack_front::routes())
 }
 fn secret() -> Option<String> {
     std::env::var("UNTL_SLACK_BRIDGE_KEY")
@@ -65,11 +67,19 @@ async fn pair(State(db): State<Database>, h: HeaderMap, Json(input): Json<Pair>)
         return Err(Error::bad("Slack is not configured."));
     }
     db.transact(move |conn, now| {
-        let user = owner(conn, &h)?;
+        let access = crate::members::access(conn, &h)?;
         let selection: Vec<Selection> = serde_json::from_value(input.selection.clone())
             .map_err(|_| Error::bad("Check selected fields."))?;
-        context::describe(conn, user, &selection)?;
-        pairing::issue(conn, user, input.selection, now).map(Json)
+        context::describe(conn, access.workspace, &selection)?;
+        let email: String = conn
+            .query_row(
+                "SELECT email FROM owners WHERE id=?1",
+                [access.user],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default();
+        pairing::issue_for(conn, access.workspace, &email, input.selection, now).map(Json)
     })
     .await
 }
@@ -465,6 +475,7 @@ async fn build(
             checks: None,
             retention_days: None,
             access_plan: None,
+            require_sign_in: false,
             embed_origin: None,
             custom_domain: false,
             product_versions: Some(scope.versions),

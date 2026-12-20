@@ -33,7 +33,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 4px;
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--well);
 }
 .assign-switch button {
@@ -100,7 +100,7 @@
   display: block;
   margin: 0;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   font-weight: 420;
   padding: 10px 12px;
   background: var(--paper);

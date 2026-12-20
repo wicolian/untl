@@ -495,8 +495,7 @@
   align-items: flex-start;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--ink);
+  border: 1px solid var(--danger-edge);
   border-radius: 6px;
   background: var(--panel);
   color: var(--ink);

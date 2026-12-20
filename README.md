@@ -1,146 +1,122 @@
 # Untl
 
-**The no-code app layer that already sits on your company's data.** Connect your sources once. Untl turns them into one **Business map**: the business objects in them (Customer, Order, Ticket, Submission), how they link, and which apps use them. The map suggests apps from what it finds. You open a proven starter, change it in plain words with Nexus Auto, and ship it where its users are: embedded in your product in your own theme, on your own subdomain with email sign-in, or handed to your agents. We host and sandbox each app, or you self-host. Apps retire on a date you set or keep running. The data stays on the map for the next app.
+**Anyone can generate an app. Untl decides what it may touch, who may use it, and when it ends.**
 
-[Live demo](https://demo.untl.fyi/) | [Studio](https://app.untl.fyi/) | [Product site](https://untl.fyi/) | [Pricing](https://untl.fyi/pricing) | [Unit economics](docs/unit-economics.md) | [Resilience](docs/resilience.md) | [Developer docs](site/content/docs) | [API reference](site/content/docs/api-reference.md) | [Guides](docs/guides.md) | [Nexus details](docs/nexus.md) | [Evaluation](docs/eval/README.md) | [Security and limits](docs/security.md) | [Run locally](docs/run-locally.md) | [Self-host](docs/self-host.md) | [Agents](docs/agents.md) | [Disclosure](docs/disclosure.md)
+Untl is the governed runtime for disposable software on company data. Sales engineers ship a working POC of a missing feature by the next call, on the prospect's own subdomain, seeing only their rows, open until the deal closes. Any app, from Untl's template-first builder or imported from Claude, Lovable, v0 or Codex, gets the same three layers: the Business map, scoped actions, and a runtime with end-user sign-in, per-user rows and an end condition.
 
-![Untl Studio showing a generated app and its Nexus receipt](docs/studio.png)
+[Live demo](https://demo.untl.fyi/) | [Studio](https://app.untl.fyi/) | [Product site](https://untl.fyi/) | [Pricing](https://untl.fyi/pricing) | [Developer docs](site/content/docs) | [API reference](site/content/docs/api-reference.md) | [The deal loop](site/content/docs/deal-loop.md) | [Actions and row scoping](site/content/docs/actions-and-rows.md) | [Import and the manifest](site/content/docs/import.md) | [Security and limits](site/content/docs/security.md) | [Self-host](docs/self-host.md) | [Run locally](docs/run-locally.md) | [Agents](docs/agents.md) | [Unit economics](docs/unit-economics.md)
+
+![Untl Studio: the app ledger with an Until line for every app](site/public/shots/ledger-light.png)
+
+## The three layers
+
+Every app on Untl runs on the same three layers. The builder is only one way in.
+
+| Layer | What it does | Why a builder cannot skip it |
+| --- | --- | --- |
+| Business map | Connected sources become shared objects (Account, Deal, Ticket) that apps read through, never copy | Apps that copy data create silos and stale numbers. Delete an app and its data stays on the map |
+| Scoped actions | Every write is a named action with a role check, an optional confirm, a required reason and a log entry | Generated code has no raw write path. A write to an undeclared table is refused and undone |
+| Runtime | Hosted sandbox, end-user sign-in, per-user row scoping checked on the server, embed or own subdomain, end condition | Lovable and Claude output has no auth, tenancy or retirement |
+
+The signature is the **Until line**: a thin timeline from created to now to the end condition, shown in the app ledger, the studio header, the Access sheet and the end-user footer. Beside every preview, the **Contract** panel says in plain words what the app may read, which actions it may take, who may sign in and when it ends.
 
 ## Who it is for
 
-**B2B SaaS teams of 20 to 500 people whose product, sales engineering, partnerships, devrel and ops teams need apps on company data faster than the engineering queue can ship them.** The engineers are busy on the core product. These teams have the data and the need, and today they wait weeks, buy one more tool that copies the data somewhere else, or edit production rows by hand.
+**Sales engineers at B2B data and dev-tool companies of 20 to 500 people.** Every active deal needs a working proof of a missing feature by the next call. Untl runs that POC on the vendor's connected product data, with the prospect signed in on the vendor's subdomain, and ends it when the deal closes.
 
-| Use case | Who | The pain today | What Untl does | The result |
-| --- | --- | --- | --- | --- |
-| **Event and partner portals** | Devrel or partnerships at a dev-tools company running a hackathon | A submissions form, a judging sheet and a leaderboard take an engineer 3 to 5 days, or a third-party tool that keeps the entries | The **Hackathon portal** starter: teams submit, judges score 1 to 10, the leaderboard ranks live. Embed it in your event site in your own theme, retire it the day after the event | Live in an hour. Entries and scores stay on the map for your CRM and the next event |
-| **Sales POC on the prospect's data** | A sales engineer before a call | A custom demo on the prospect's data takes 2 to 5 days of engineering, or the call runs on generic sample data | Connect the prospect's data (a read-only Postgres user, a Sheet or a CSV export). The map suggests a **Sales POC** shaped on their object: a records table, a chart and call notes, with one click to copy the rows of the attached list. Put it on a subdomain with sign-in for their team | A working app on their own data for the call, with no change to your core product. It retires when the pilot ends |
-| **Internal admin console** | Ops or support changing customer records | Rows edited by hand in a database console: no confirm step, no record of who changed what or why | The **Admin console** starter, shaped on the object you pick: every change shows before and after, needs a reason, and goes in an audit log | Safe edits in minutes instead of a ticket to engineering, with a trail you can show an auditor |
-| **Embedded dashboards and mini apps** | Product teams with a customer asking for something the roadmap does not have yet | "Next quarter" loses the deal, or an engineer builds a one-off that stays forever | Build the mini app on the map, embed it in your product with one script tag, in your theme | The customer gets it this week. You learn if it belongs in the roadmap before you build it properly |
+The same runtime covers partner and event portals, ops consoles with confirmed writes, customer mini apps and stand-ins (see [Other uses](#other-uses)).
 
-The three starters are real apps with typed tables and server functions. Opening one makes no model call. The map suggests them by fixed rules on your objects and fields (see [Suggested apps](#suggested-apps)).
+## Any builder in
 
-## How it works
+**Untl's template-first builder.** Open a proven starter with no model call, then change it in plain words. Nexus Auto edits the template instead of writing from nothing, and every call has a receipt (model, replies, tokens, wall time). Starters include the three POC starters (custom dashboard, approval flow, integration preview), Sales POC, Admin console and Hackathon portal. Hold to talk voice input works in the prompt box, and Recall cites your Fireflies calls and Slack messages in the build chat.
 
-1. **Connect once.** Postgres, HTTP APIs, Jira, GitHub, Google Sheets, Snowflake, Databricks Genie, CSV, Slack channels and call recordings (Fireflies). Untl reads them and never posts.
-2. **The map is the ontology.** Each object, its fields, its links and every app that reads or writes it, with per-app access the owner sets.
-3. **The map suggests apps.** "Suggested from your map" reads your objects and fields and offers the starter that fits, shaped on that object.
-4. **The harness changes a proven template, it does not start from nothing.** Nexus Auto edits the starter in plain words, a first-seconds check catches a broken app and fixes it, and every model call has a receipt.
-5. **Ship it where the users are.** Embed (one script tag, your theme), your own subdomain with email one-time-code sign-in, or hand it to agents over MCP.
-6. **We host it, or you do.** Hosted apps run in an isolated guest runtime that scales with traffic and stops when idle; builds run in a microVM sandbox with no network. Self-host the same image on your own cloud.
-7. **Retire or keep.** An app can close on a date (events, proofs, pilots) or keep running. Its results come back to the map as a list.
+**Import from Claude, Lovable, v0 or Codex.** Paste a single HTML page or Claude artifact, upload a Lovable or v0 zip export, or point at a public GitHub repository from Codex. Untl reads it, proposes bindings to your map objects and shows them for confirmation. Confirmed, it runs with the same sign-in, rows, actions and end time as any other app. External scripts and requests to outside hosts are left out and listed as warnings; server code is not imported; the only server code an imported app runs is a named Untl action.
 
-**Pricing.** See [untl.fyi/pricing](https://untl.fyi/pricing) and the cost per app in [docs/unit-economics.md](docs/unit-economics.md). **Resilience:** what happens when a model or provider fails is in [docs/resilience.md](docs/resilience.md).
+The contract is the app manifest (`untl.json`):
 
-## Suggested apps
+```json
+{
+  "version": 1,
+  "name": "Deal room",
+  "data": [{ "object": "customer", "fields": ["email", "name"], "access": "read" }],
+  "actions": [{ "name": "log_call", "label": "Log a call", "ownerOnly": false }],
+  "roles": { "signIn": { "mode": "domain", "domain": "acme.test" } },
+  "rowRule": { "mode": "match", "field": "email" },
+  "until": { "kind": "date", "at": 1798761600000 }
+}
+```
 
-The Business map shows a "Suggested from your map" strip. The rules are fixed and run in the browser (`web/src/suggest.ts`); the same map always gives the same suggestions, and no model is called. They read connected lists and shared map objects; app tables count only when there are none.
+`GET /api/apps/{id}/manifest` exports the same file for any existing app. See [site/content/docs/import.md](site/content/docs/import.md).
 
-| Rule | Suggests | Shaped on |
+## The deal loop
+
+1. **Connect.** Connect your demo dataset or product database read-only. Connect HubSpot or Salesforce for the deal and its contacts.
+2. **Build.** Open a POC starter: custom dashboard, approval flow or integration preview. Shape it on the prospect and a map object, or describe the change in plain words.
+3. **Share.** Put it on your subdomain. The prospect signs in with an email code and sees only their rows. View as shows you exactly what they will see before you send it.
+4. **Watch.** The usage feed shows who opened it, what they did and when: opens, saves and actions, per person. A weekly digest endpoint returns the same numbers.
+5. **Close.** The app ends on its date or when the deal stage turns Closed Won or Closed Lost. Push the result and usage to the deal as a HubSpot note or a completed Salesforce task. Promote to spec exports the manifest, a plain spec, the usage and a working reference build for engineering (`untl_promote_spec` in the MCP server's deal mode).
+
+The deal check runs every 5 minutes on a private server. On the hosted service it also runs when someone opens the app after the stage changes. See [site/content/docs/deal-loop.md](site/content/docs/deal-loop.md).
+
+## Other uses
+
+| Use | What Untl gives you | Status |
 | --- | --- | --- |
-| A people-like object (name such as Customers, Members, Teams, or an `email` field) and an event-like object (Submissions, Projects, Events, Registrations) | Hackathon portal | Its own submissions and scores tables |
-| An object with a number field (typed, or named like `amount`, `total`, `price`) and a date or a `status`/`stage` field | Sales POC | That object's fields, up to 8, as the records columns. With the list attached in Studio, one click copies its rows (up to 200) |
-| An object with a `status`, `stage`, `state` or `priority` field, else the object with the most records | Admin console | That object's fields, up to 8 |
+| Partner and event portals | Hackathon portal starter: teams submit, judges score, the leaderboard ranks live. Entries stay on the map | Available |
+| Ops consoles | Admin console starter: each change shows before and after, needs a reason and goes in the audit log. Confirmed writes to Postgres, HTTP APIs, Jira and GitHub exist today | Available. Action-level write-back to source systems is Coming |
+| Customer mini apps | Embed an app in your product with one script tag, inline or as a chat button, in your brand | Available. Pre-authenticated embed for signed-in outside users is Coming |
+| Stand-ins | Cover a broken or missing tool with a gap, a slot, an end condition and a scorecard. The Gallery includes a Code review stand-in | Available |
 
-One click on **Open draft** calls `POST /api/templates/starter` and opens the draft in Studio. Nothing is published until the owner publishes it.
+## Governance and trust
 
-## For judges: 2-minute tour
+- **Row scoping.** One rule per app, written as a sentence: each person sees rows where a field matches their email, their email domain, their company from a CRM contact, or a list you assign. The server applies it to every read and write. With no rule, outside people see no rows. Publishing "Everyone sees all rows" for a sensitive shared object is blocked until the owner confirms. View as previews one person's rows.
+- **Actions and audit.** Every action names who may run it, which tables it may change, and whether it needs a confirm or a reason. Every call is logged with the caller, the changes before and after, and whether it succeeded. A refused call is undone. Per-record history shows every action that changed one shared record.
+- **Sign-in.** Email one-time-code sign-in on your own subdomain: anyone with a code, one email domain, named emails, or contacts on a CRM deal.
+- **Self-host and open core.** One image with Docker Compose or Helm; workspaces, apps and results stay on your servers. The code is public, with a commercial self-host licence for production use. The repository includes an evaluation licence valid until 18 Jan 2027.
+- **Connected sources today:** CSV, Google Sheets, Postgres, Snowflake, Databricks Genie, HTTP API, Jira, GitHub, Slack channels and Fireflies call recordings.
 
-You need no license and no account for this tour. It runs on the hosted demo.
+**Coming:** one-click OAuth for data sources, SSO, identity matching across sources, action-level write-back to source systems, agents calling actions through MCP, pre-authenticated embed for signed-in outside users, and a wider catalogue of 25 connectors. Everything marked Coming is on the roadmap and is not shipped today.
 
-1. Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. No signup. The workspace and its data expire after 24 hours. Demo data is synthetic.
-2. In the sidebar, open **Business map**. It shows sources, objects, links and the apps that use them. If the map is empty, open **Templates** in the sidebar, open **Support surge desk** (no model call), then come back to **Business map**.
-3. Open **New app**, keep **Nexus Auto** as the model and type "Build a writing timer with 5, 15 and 25 minute presets and a field to save my goal." Press Enter or the arrow button (**Generate app**). The chat shows each build step as it happens. A build takes about 10 to 15 seconds and the numbers change from run to run. Read the receipt under the result. It looks like `Nexus Auto → deepseek-v4p1-flash-1214-ultrafast · 4 replies · 65,241 reported tokens · 11.0 s`. The **Nexus** screen lists every receipt and the totals.
-4. Choose **Publish**. Pick an end time (**1 day**, **3 days**, **1 week** or **Pick a time**) and publish. The link shows in the **App link** box. Choose **Open**, save a goal and see it saved.
-5. Choose **Share**, then open **Domain and sign-in**. This is how an owner puts the app on a subdomain such as `support.example.com`, with email one-time-code sign-in and a rule for who may sign in. You do not need to change DNS for the tour: the panel shows the records an owner adds and the status of each.
-6. Optional: **Close app** ends guest access at once. A new visit to the link shows **This link has closed**. The results stay with the owner: **Use as a source**, **Results report**, **Run again**, or **Save as skill** from the app menu to reuse the app with no model call.
+## Pricing
 
-To run Untl on your own machine instead, the repository includes a free evaluation license, so a local run works out of the box. See [Run it locally](#run-it-locally).
+No credits, no seats. A plan covers your builders and a set number of active apps and signed-in external users.
+
+- **Design partner:** $500 a month, locked 12 months. 5 builders, 20 active apps, 500 external users a month.
+- **Team:** $1,000 a month or $12,000 a year. 10 builders, 50 active apps, 2,000 external users a month, with overage per active app and per external user.
+
+See [untl.fyi/pricing](https://untl.fyi/pricing) and [docs/unit-economics.md](docs/unit-economics.md). A self-hosted operator needs a signed commercial licence (see [licensing](licensing/README.md)).
+
+## For judges: 3-minute tour
+
+You need no licence, no account, no CRM and no model key. It runs on the hosted demo with made-up data. The full script, with what is staged, is in [docs/tour.md](docs/tour.md).
+
+A demo workspace opens in the middle of a sales week for Juniper Data, a made-up vendor: two live proofs of concept (POCs) for prospects and one that already closed.
+
+1. Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**. **Your apps** lists **Northwind: usage dashboard** and **Globex: approval flow** (live) and **Brightline: sync preview** (ended), with who uses each, opens and when it ends.
+2. Choose **Business map**. Accounts, contacts, deals, tickets and product usage are linked by account. Choose **Graph**, then **Review matches**: Northwind and NORTHWIND Inc wait for **Same company** or **Different**.
+3. Open **Northwind: usage dashboard**. As the owner you see all 10 usage rows. The **Contract** panel says what the app reads, the row rule and when it ends.
+4. Choose **Change access**. The rule reads "Each person sees rows where domain matches their email domain." **View as** `ana@northwind.example` shows only Northwind's 6 rows; `ben@globex.example` shows only Globex's 4. **Until** is the deal stage: the app ends when the Northwind deal, now in Proposal, closes.
+5. Open the **Activity** tab: opens, people and actions, including Ana's.
+6. Open **Globex: approval flow**, **Change access**, and view as `ben@globex.example`: only the Globex requests.
+7. Open **Brightline: sync preview**. The outcome page shows how long it ran and **The deal**: Brightline sync pilot, **Closed won**, with the result written on the deal. **Next** offers **Run it again**, **Save as a template** and **Promote to a spec**.
+8. Choose **Templates** and filter by **Sales POCs**, **Partner and events**, **Ops consoles**, **Customer apps**, **Internal tools** or **Other**. **Partner and events** includes the Hackathon portal and the Buildathon portal (register, submit with proof, run demos and challenges, judge and publish). Any template opens with no model call. To build your own app with Nexus Auto, type a prompt on the home screen; the receipt names the model, tokens and wall time.
+
+The workspace and its data expire after 24 hours. The CRM in the story is staged: no HubSpot or Salesforce account is connected.
+
+To run Untl on your own machine instead, the repository includes a free evaluation licence, so a local run works out of the box. See [Run it locally](#run-it-locally).
 
 ## Known limits
 
-- **Hosted demo allowance:** 5 Nexus Auto calls per demo workspace, and 300 Nexus Auto calls per UTC day across all hosted workspaces. At a limit, templates, saved skills and Model keys still work.
+- **Hosted demo allowance:** 5 Nexus Auto calls per demo workspace, and 300 Nexus Auto calls per UTC day across all hosted workspaces. At a limit, templates, saved templates and Model keys still work.
 - **Own subdomain:** after the address goes live, DNS can take up to 15 minutes to answer everywhere.
-- **Email sign-in codes** are sent with AWS SES (production access, granted 19 Dec 2026), so a code can reach any address the app owner allows. Limits: 500 code emails per app per day, 20 wrong codes per email per day.
-- **Self-host and local runs need a license.** The free evaluation license in this repository works out of the box until 18 Jan 2027. Production use needs a commercial license.
-- **App tables belong to each app by default:** two apps with a Customer table keep two copies. Connected lists are shared. The owner can turn on **Shared objects** on the Business map (off by default); a table that names a map object (`"object": "customer"`) then reads and writes one shared set of records that stays when apps close, on hosted and self-hosted servers. Each app gets access only when the owner grants it ([design](docs/design/map-store.md)).
-
-## Business case
-
-**Who buys.** A B2B SaaS company of 20 to 500 people. The budget owner is the head of product, sales engineering, partnerships or ops: the teams that need apps on company data and wait on the engineering queue. See [Who it is for](#who-it-is-for) for the four lead use cases.
-
-**What it replaces.** Today such an app costs an engineer a week or two, or one more SaaS tool that copies the data into another place and stays after the job is done. With Untl the data is connected once as lists that every app shares, and each app closes on its own date; its results can come back as a list.
-
-**Pricing.** See [untl.fyi/pricing](https://untl.fyi/pricing) and [docs/unit-economics.md](docs/unit-economics.md). A self-hosted operator needs a signed commercial license (see [licensing](licensing/README.md)).
-
-**Measured benefit.** Every number here comes from a file in this repository.
-
-| What | Measured | Source |
-| --- | --- | --- |
-| Time to build a one-page app with Nexus Auto | median 4.5 to 5.1 s | [docs/eval](docs/eval/README.md), round 3 |
-| Time to build a React project app | about 10 to 15 s in typical runs; capped at 150 s and 24 replies | receipt above; [docs/nexus.md](docs/nexus.md) |
-| Model cost of one generated app | about $0.007 ($0.068 for 10 builds) | [docs/benchmarks.md](docs/benchmarks.md) |
-| Cost to reuse a working app as a saved skill | 0 tokens, $0, no model call | [docs/benchmarks.md](docs/benchmarks.md) |
-| Apps that pass all five browser checks | 127 of 144 (88%) with the corrected checker; 115 of 144 (80%) before the fix | [docs/eval](docs/eval/README.md) |
-| Broken apps found and fixed by the first-seconds check | 10 of 10 found, 9 fixed, median 2.0 s added | [docs/eval](docs/eval/README.md) |
-| Cost of one 36-prompt evaluation run | $0.22 to $0.29 | [docs/eval](docs/eval/README.md) |
-
-**Assumptions.** We assume a small internal app costs an engineer 5 to 10 working days today; this is our estimate, not a measurement. Model cost per app is measured; a person still spends time to describe, check and publish the app, which we did not measure. At the measured rate, 20 one-page apps a month cost about $0.14 in model calls. The build time and the pass rate change from run to run, so we show ranges.
-
-**What one small app costs, with and without Untl.** Assumptions, not measurements: an engineer day costs $400 fully loaded, a small internal app takes 5 to 10 engineer days today, and with Untl a person spends about 30 minutes to describe, check and publish it (we did not measure that time). The model cost is measured.
-
-| | Engineer builds it | With Untl |
-| --- | --- | --- |
-| Time to a working link | 5 to 10 working days | about 30 minutes of a person's time, 5 to 15 s of build |
-| Cost of one app | $2,000 to $4,000 | about $25 of a person's time plus $0.007 of model calls |
-| 20 small apps a month | $40,000 to $80,000 | about $500 plus $0.14 of model calls |
-| When the job ends | the app stays and someone maintains it | the app closes on its date; its results come back as a list |
-
-**Who starts first, and how a pilot starts today.** The first customer we target is a 20 to 500 person B2B SaaS company with a hackathon, a sales pilot or an ops team editing rows by hand this month. A pilot needs no call: sign up at [app.untl.fyi](https://app.untl.fyi/), connect one list (a CSV is enough), build one app and share its link. For data that must stay in-house, run the self-hosted image with the evaluation license. We are not charging yet; pricing will follow the first pilots.
-
-## What Nexus does in each step
-
-Nexus Auto picks the model. Every receipt shows the source, the model Nexus chose, tokens, wall time, whether the model was Ultra-fast, and cost when Fireworks returns it. The **Nexus** screen keeps the last 50 receipts per workspace, with no prompt text and no rows, plus totals. See [Nexus details](docs/nexus.md).
-
-| Step | What is sent | What the receipt shows |
-| --- | --- | --- |
-| Generate app (project builder) | Prompt, approved dataset names, fields, counts, relationships. No rows. Build errors go back until the build passes. | Nexus Auto, model, replies, tokens, wall time, cost if returned. |
-| Revise, Translate, Component layout | App or layout request, attached data structure, change request. | Same fields. |
-| Fix with Nexus, automatic fix after Generate | Error and current source; reply is small exact edits. | Same fields. Both receipts shown when the fix succeeds. |
-| Summarize results, Ask about these results | Title, fields, up to 200 result rows, one question up to 300 characters. | Same fields, saved with the app. |
-| Search past results, Ask about these | Query and the top matching closed-app rows, up to 200. | Same fields; names the apps used. |
-| Agent draft | Prompt from an agent with the drafting permission. | Same fields. |
-
-## Models and configuration
-
-| Setting | Value |
-| --- | --- |
-| Default model | Nexus Auto. Untl sends `model: "auto"` to Fireworks Nexus and the receipt names the model Nexus chose, usually `deepseek-v4p1-flash-1214-ultrafast`. |
-| Model keys (bring your own key) | OpenAI, Anthropic, Google Gemini, OpenRouter, Fireworks or Vercel AI Gateway. The key stays in the open tab and passes through the operator for each model call. Receipts say "Your ... key". |
-| `UNTL_LICENSE_FILE` | Required for a local or self-hosted server. Absolute path to a signed license. |
-| `UNTL_FIREWORKS_KEY` | Optional. Turns on Nexus Auto on a local server. Without it, templates, saved skills, your own HTML and Model keys still work. |
-| `UNTL_PLAN_LIMIT` | Optional. Nexus generation attempts per process, default 20. Resets on restart. Not a dollar limit. |
-| `UNTL_ADDR` | Optional. Listener address, default `127.0.0.1:4317`. Must be a loopback address. |
-| `UNTL_DB` | Optional. SQLite state file, default `.untl/state.sqlite3`. |
-
-## How it fits together
-
-```mermaid
-flowchart LR
-  S[Sources: Postgres, HTTP API, Jira, GitHub, Sheets, Snowflake, Databricks Genie, CSV] --> M[Business map]
-  M -->|suggests| T[Starters: Hackathon portal, Sales POC, Admin console]
-  T --> A[Apps changed with Nexus Auto]
-  A -->|results and confirmed writes| M
-  A --> E[Embed in your product]
-  A --> D[Your own subdomain with email sign-in]
-  A --> G[Agents and Claude]
-  A --> N[Nexus Auto on Fireworks]
-```
-
-The hosted service runs on AWS: a Node Lambda in front of the Rust operator, DynamoDB for state, a guest runtime Lambda for app links, a microVM build sandbox, and the host Nexus key in SSM (never in the browser, Terraform, logs or Git). A local server is the same Rust operator with SQLite.
+- **Email sign-in codes** are sent with AWS SES, so a code can reach any address the app owner allows. Limits: 500 code emails per app per day, 20 wrong codes per email per day.
+- **Deal check on the hosted service:** the stage is checked when someone opens the app after it changes, not at the exact minute.
+- **Self-host and local runs need a licence.** The free evaluation licence in this repository works out of the box until 18 Jan 2027. Production use needs a commercial licence.
+- **App tables belong to each app by default:** two apps with a Customer table keep two copies. Connected lists are shared. The owner can turn on **Shared objects** on the Business map (off by default); a table that names a map object then reads and writes one shared set of records that stays when apps close. Each app gets access only when the owner grants it.
 
 ## Run it locally
 
-You need stable Rust (edition 2024), a C compiler, Node 22.23 or newer with npm, and a checkout that keeps symlinks. The repository includes `licensing/evaluation.license`: a free evaluation license for judges, reviewers and anyone trying Untl, valid until 18 Jan 2027. Production use needs a commercial license; to ask for one, open a GitHub issue on wicolian/untl titled "License request". From the repository root run
+You need stable Rust (edition 2024), a C compiler, Node 22.23 or newer with npm, and a checkout that keeps symlinks. The repository includes `licensing/evaluation.license`: a free evaluation licence for judges, reviewers and anyone trying Untl, valid until 18 Jan 2027. Production use needs a commercial licence; to ask for one, open a GitHub issue on wicolian/untl titled "License request". From the repository root run
 
 ```sh
 export UNTL_LICENSE_FILE="$PWD/licensing/evaluation.license"
@@ -149,7 +125,7 @@ export UNTL_LICENSE_FILE="$PWD/licensing/evaluation.license"
 cargo run --locked
 ```
 
-The first build takes about 2 minutes. Then open `http://127.0.0.1:4317` and create an account. Each local account owns one workspace, with no default user or bundled credentials. Set `UNTL_FIREWORKS_KEY` to use Nexus Auto locally. Without a license the server stops at once with "Set UNTL_LICENSE_FILE to your signed Untl license." On a local server `GET /api/health` returns `{"ok":true}` with no session; the hosted service answers 401 there. Tests, health checks and recovery: [Run locally](docs/run-locally.md).
+The first build takes about 2 minutes. Then open `http://127.0.0.1:4317` and create an account. Each local account owns one workspace, with no default user or bundled credentials. Set `UNTL_FIREWORKS_KEY` to use Nexus Auto locally. Without a licence the server stops at once with "Set UNTL_LICENSE_FILE to your signed Untl license." On a local server `GET /api/health` returns `{"ok":true}` with no session; the hosted service answers 401 there. Tests, health checks and recovery: [Run locally](docs/run-locally.md).
 
 ## Self-host in your own cloud
 
@@ -164,7 +140,7 @@ Kubernetes uses the Helm chart in `deploy/helm/untl`. See [Self-host](docs/self-
 
 ## Agents quick start
 
-Agents can draft apps, read results and push code versions. Drafting is off by default and an agent can never publish. In Studio open **Stand-ins → Connect an agent**, tick **Let this agent draft apps**, create a 24-hour token, and keep it out of prompts, files and version control.
+Agents can draft apps, read results and push code versions. Drafting is off by default and an agent can never publish. In Studio open **Stand-ins**, choose **Connect an agent**, tick **Let this agent draft apps**, create a 24-hour token, and keep it out of prompts, files and version control.
 
 ```sh
 export UNTL_OPERATOR_URL=http://127.0.0.1:4317
@@ -172,7 +148,20 @@ read -rs UNTL_AGENT_TOKEN && export UNTL_AGENT_TOKEN
 node agent/untl.mjs draft '{"prompt":"Build a writing timer that saves each finished session."}'
 ```
 
-MCP: `claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --studio`. More in [agent/README.md](agent/README.md) and [Agents](docs/agents.md).
+MCP: `claude mcp add --transport stdio untl -- node "$PWD/agent/untl.mjs" mcp --studio`. Add `--deal` for `untl_promote_spec`. More in [agent/README.md](agent/README.md) and [Agents](docs/agents.md).
+
+## Measured in this repository
+
+| What | Measured | Source |
+| --- | --- | --- |
+| Time to build a one-page app with Nexus Auto | median 4.5 to 5.1 s | [docs/eval](docs/eval/README.md), round 3 |
+| Time to build a React project app | about 10 to 15 s in typical runs; capped at 150 s and 24 replies | [docs/nexus.md](docs/nexus.md) |
+| Model cost of one generated app | about $0.007 ($0.068 for 10 builds) | [docs/benchmarks.md](docs/benchmarks.md) |
+| Cost to reuse a working app as a saved skill | 0 tokens, $0, no model call | [docs/benchmarks.md](docs/benchmarks.md) |
+| Apps that pass all five browser checks | 127 of 144 (88%) with the corrected checker | [docs/eval](docs/eval/README.md) |
+| Broken apps found and fixed by the first-seconds check | 10 of 10 found, 9 fixed, median 2.0 s added | [docs/eval](docs/eval/README.md) |
+
+Model cost per app is measured; a person still spends time to describe, check and publish the app, which we did not measure. There are no customers yet: no figures here are revenue or usage.
 
 ## Evaluation
 
@@ -181,4 +170,6 @@ The generator evaluation builds each prompt with Nexus Auto on a local server, p
 ## Limits
 
 - **Data:** local state 256 KB; cloud state 64 KB. Preview up to 500 rows and 40 fields; up to 8 datasets per app.
-- **Private server:** keep the listener private. Registration lacks email verification, password recovery, organization membership and public abuse controls. See [Security and limits](docs/security.md) and [Disclosure](docs/disclosure.md).
+- **Private server:** keep the listener private. Registration lacks email verification, password recovery, organization membership and public abuse controls. See [Security and limits](site/content/docs/security.md) and [Disclosure](docs/disclosure.md).
+
+Permanent intelligence, temporary software.

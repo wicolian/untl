@@ -103,7 +103,7 @@ test("billing routes stay off until the setting is enabled", () => {
   assert.equal(billing.enabled({}), false);
   assert.equal(billing.enabled({ UNTL_BILLING: "0" }), false);
   assert.equal(billing.enabled({ UNTL_BILLING: "1" }), true);
-  assert.deepEqual(Object.keys(billing.PLANS), ["free", "team", "scale"]);
+  assert.deepEqual(Object.keys(billing.PLANS), ["free", "design", "team", "enterprise"]);
 });
 
 test("plan tiers, quotas and spend limits are reported per workspace month", async () => {
@@ -121,7 +121,9 @@ test("plan tiers, quotas and spend limits are reported per workspace month", asy
   });
   assert.equal(first.status, 200);
   assert.equal(first.body.current.plan, "free");
-  assert.equal(first.body.current.monthlyCalls, 50);
+  assert.equal(first.body.current.builders, 1);
+  assert.equal(first.body.current.activeApps, 3);
+  assert.equal(first.body.current.externalUsers, 10);
   assert.equal(first.body.stripeMode, "unconfigured");
   assert.equal(await billing.reserve({ scope: "account:a", store, env, now }), null);
   const second = await billing.route({
@@ -202,7 +204,7 @@ test("spend limit stops usage and owner can raise it within bounds", async () =>
   assert.equal(out.status, 400);
 });
 
-test("plan quota stops usage at the monthly call count", async () => {
+test("AI builds are not a plan quota: only the spend ceiling stops them", async () => {
   const store = memoryStore();
   const env = { UNTL_BILLING: "1" };
   const now = Date.UTC(2026, 11, 17, 12);
@@ -211,11 +213,7 @@ test("plan quota stops usage at the monthly call count", async () => {
   for (let i = 0; i < 505; i++) {
     if ((await billing.reserve({ scope: "account:q", store, env, now })) === null) allowed++;
   }
-  assert.equal(allowed, 500);
-  assert.equal(
-    await billing.reserve({ scope: "account:q", store, env, now }),
-    "billing_plan",
-  );
+  assert.equal(allowed, 505);
 });
 
 test("checkout uses Stripe test mode only and refuses live keys or live sessions", async (t) => {
@@ -247,7 +245,8 @@ test("checkout uses Stripe test mode only and refuses live keys or live sessions
   assert.match(out.body.sessionId, /^cs_test_/);
   const sent = new URLSearchParams(seen[0].body);
   assert.equal(sent.get("mode"), "subscription");
-  assert.equal(sent.get("line_items[0][price_data][unit_amount]"), "2900");
+  assert.equal(sent.get("line_items[0][price_data][unit_amount]"), "100000");
+  assert.equal(sent.get("line_items[0][price_data][recurring][interval]"), "month");
   assert.equal(sent.get("metadata[scope]"), "account:alpha");
   // A livemode response is refused even with a test-looking key.
   const live = await fakeStripe(t, { livemode: true });
@@ -272,7 +271,7 @@ test("DynamoDB attribute maps decode to plain plan and usage values", () => {
 });
 
 test("confirm applies a completed test session only to its own workspace", async (t) => {
-  const { api } = await fakeStripe(t, { scope: "account:alpha", plan: "scale" });
+  const { api } = await fakeStripe(t, { scope: "account:alpha", plan: "design" });
   const store = memoryStore();
   const env = envFor(api);
   const confirm = (scope, sessionId) =>
@@ -288,8 +287,8 @@ test("confirm applies a completed test session only to its own workspace", async
   assert.equal((await confirm("account:beta", "cs_test_fake1")).status, 409);
   const ok = await confirm("account:alpha", "cs_test_fake1");
   assert.equal(ok.status, 200);
-  assert.equal(ok.body.plan, "scale");
-  assert.equal((await store.getBilling("account:alpha")).plan, "scale");
+  assert.equal(ok.body.plan, "design");
+  assert.equal((await store.getBilling("account:alpha")).plan, "design");
   assert.equal(await store.getBilling("account:beta"), undefined);
   const unfinished = await fakeStripe(t, { status: "open" });
   const pending = await billing.route({
@@ -414,7 +413,7 @@ test("webhook sets the plan only for a correctly signed test event", async () =>
   const row = await store.getBilling("account:w");
   assert.equal(row.plan, "team");
   assert.equal(row.stripeCustomerId, "cus_test_1");
-  // A portal switch to the seeded Scale price moves the plan.
+  // A portal switch to the seeded Design partner price moves the plan.
   const switched = signed(
     {
       type: "customer.subscription.updated",
@@ -423,7 +422,7 @@ test("webhook sets the plan only for a correctly signed test event", async () =>
         object: {
           id: "sub_test_1",
           status: "active",
-          items: { data: [{ price: { id: "price_test_scale" } }] },
+          items: { data: [{ price: { id: "price_test_design" } }] },
           metadata: { scope: "account:w", plan: "team" },
         },
       },
@@ -431,12 +430,12 @@ test("webhook sets the plan only for a correctly signed test event", async () =>
     secret,
     t,
   );
-  const withPrices = { ...env, UNTL_STRIPE_PRICE_SCALE: "price_test_scale" };
+  const withPrices = { ...env, UNTL_STRIPE_PRICE_DESIGN: "price_test_design" };
   const moved = await billing.webhook({
     rawBody: switched.body, signature: switched.header, store, env: withPrices, now,
   });
-  assert.equal(moved.body.plan, "scale");
-  assert.equal((await store.getBilling("account:w")).plan, "scale");
+  assert.equal(moved.body.plan, "design");
+  assert.equal((await store.getBilling("account:w")).plan, "design");
   // The subscription ending drops the workspace back to Pilot.
   const ended = signed(
     {
@@ -475,6 +474,138 @@ test("checkout uses the seeded Stripe price and the portal needs a paid customer
   assert.equal(state.body.stripeMode, "test");
 });
 
+test("yearly Team checkout, Design partner checkout and Enterprise talk-to-us only", async (t) => {
+  const { api, seen } = await fakeStripe(t);
+  const store = memoryStore();
+  const env = envFor(api);
+  const out = await billing.route({
+    method: "POST", route: "/api/billing/checkout",
+    body: { plan: "team", interval: "year" }, scope: "account:y", store, env,
+  });
+  assert.equal(out.status, 200);
+  let sent = new URLSearchParams(seen[0].body);
+  assert.equal(sent.get("line_items[0][price_data][unit_amount]"), "1200000");
+  assert.equal(sent.get("line_items[0][price_data][recurring][interval]"), "year");
+  const design = await billing.route({
+    method: "POST", route: "/api/billing/checkout",
+    body: { plan: "design" }, scope: "account:y", store, env,
+  });
+  assert.equal(design.status, 200);
+  sent = new URLSearchParams(seen[1].body);
+  assert.equal(sent.get("line_items[0][price_data][unit_amount]"), "50000");
+  assert.equal(sent.get("metadata[plan]"), "design");
+  // Design partner is monthly only; Enterprise has no checkout.
+  const designYear = await billing.route({
+    method: "POST", route: "/api/billing/checkout",
+    body: { plan: "design", interval: "year" }, scope: "account:y", store, env,
+  });
+  assert.equal(designYear.status, 400);
+  const enterprise = await billing.route({
+    method: "POST", route: "/api/billing/checkout",
+    body: { plan: "enterprise" }, scope: "account:y", store, env,
+  });
+  assert.equal(enterprise.status, 400);
+  assert.equal(seen.length, 2);
+});
+
+test("impact shows what publishing an app adds against the plan", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  await store.putBilling("account:i", { plan: "team", spendLimitCents: 1000000 });
+  const meter = (appId) =>
+    appId === "app1"
+      ? {
+          builders: 3,
+          activeApps: 50,
+          externalUsers: 1990,
+          app: { id: "app1", active: false, addsActiveApps: 1, invitedExternalUsers: 20 },
+        }
+      : appId === "app2"
+        ? {
+            builders: 3,
+            activeApps: 50,
+            externalUsers: 1990,
+            app: { id: "app2", active: true, addsActiveApps: 0, invitedExternalUsers: 5 },
+          }
+        : { builders: 3, activeApps: 50, externalUsers: 1990, app: null };
+  const call = (query) =>
+    billing.route({
+      method: "GET", route: "/api/billing/impact", query, body: {},
+      scope: "account:i", store, env, meter,
+    });
+  const out = await call("app=app1");
+  assert.equal(out.status, 200);
+  assert.equal(out.body.planName, "Team");
+  assert.equal(out.body.app.addsActiveApps, 1);
+  assert.equal(out.body.app.invitedExternalUsers, 20);
+  assert.equal(out.body.after.activeApps, 51);
+  assert.equal(out.body.after.externalUsers, 2010);
+  assert.equal(out.body.overage.activeApps, 1);
+  assert.equal(out.body.overage.externalUsers, 10);
+  assert.equal(out.body.overage.monthlyCents, 2500 + 2000);
+  assert.equal(out.body.projectedMonthlyCents, 100000 + 4500);
+  // An app that is already active adds no active app.
+  const active = await call("app=app2");
+  assert.equal(active.body.app.addsActiveApps, 0);
+  assert.equal(active.body.after.activeApps, 50);
+  assert.equal(active.body.overage.activeApps, 0);
+  // Scoping: another workspace is on Pilot and does not see this usage.
+  const other = await billing.route({
+    method: "GET", route: "/api/billing/impact", query: "app=app1", body: {},
+    scope: "account:other", store, env, meter,
+  });
+  assert.equal(other.body.plan, "free");
+  assert.equal(other.body.included.activeApps, 3);
+  assert.equal((await call("")).status, 400);
+  assert.equal((await call("app=nope")).status, 404);
+});
+
+test("snapshot metering counts active apps and distinct external users this month", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { DatabaseSync } = require("node:sqlite");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "untl-meter-test-"));
+  const file = path.join(dir, "account.db");
+  const now = Date.UTC(2026, 11, 17, 12);
+  const monthStart = Date.UTC(2026, 11, 1);
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE custom_apps (id TEXT PRIMARY KEY, closed INTEGER, deadline INTEGER, snapshot TEXT NOT NULL);
+    CREATE TABLE site_users (app TEXT, email TEXT, first INTEGER, last INTEGER);
+    CREATE TABLE site_domains (app TEXT, sign_in TEXT);
+    CREATE TABLE members (workspace INTEGER, user INTEGER, role TEXT);
+  `);
+  const insertApp = db.prepare("INSERT INTO custom_apps VALUES (?,?,?,?)");
+  insertApp.run("app1", null, now + 1000, JSON.stringify({ accessPlan: { assignments: [{}, {}] } }));
+  insertApp.run("app2", null, now - 1000, "{}");
+  insertApp.run("app3", now - 500, now + 500, "{}");
+  const insertUser = db.prepare("INSERT INTO site_users VALUES (?,?,?,?)");
+  insertUser.run("app1", "a@example.test", now - 1000, now - 100);
+  insertUser.run("app2", "a@example.test", monthStart, now);
+  insertUser.run("app1", "b@example.test", monthStart + 10, now - 50);
+  insertUser.run("app1", "old@example.test", monthStart - 100000, monthStart - 1);
+  db.prepare("INSERT INTO site_domains VALUES (?,?)").run(
+    "app1",
+    JSON.stringify({ mode: "emails", emails: ["p@example.test", "q@example.test", "r@example.test"] }),
+  );
+  db.prepare("INSERT INTO members VALUES (?,?,?)").run(1, 2, "builder");
+  db.prepare("INSERT INTO members VALUES (?,?,?)").run(1, 3, "viewer");
+  db.close();
+  const bytes = fs.readFileSync(file);
+  fs.rmSync(dir, { recursive: true, force: true });
+  const all = billing.meterFromSnapshot(bytes, undefined, now);
+  assert.deepEqual(all, { builders: 2, activeApps: 1, externalUsers: 2 });
+  const app1 = billing.meterFromSnapshot(bytes, "app1", now);
+  assert.deepEqual(app1.app, {
+    id: "app1", active: true, addsActiveApps: 0, invitedExternalUsers: 3,
+  });
+  const app2 = billing.meterFromSnapshot(bytes, "app2", now);
+  assert.equal(app2.app.active, false);
+  assert.equal(app2.app.addsActiveApps, 1);
+  assert.equal(billing.meterFromSnapshot(bytes, "missing", now).app, null);
+});
+
 test("a background build spends five call units of the ceiling but one AI build", async () => {
   const store = memoryStore();
   const env = { UNTL_BILLING: "1" };
@@ -486,4 +617,111 @@ test("a background build spends five call units of the ceiling but one AI build"
   // 5 of 9 cents spent: a second build would pass the ceiling, a quick call still fits.
   assert.equal(await billing.reserve({ scope: "account:b5", store, env, now, build: true }), "billing_spend");
   assert.equal(await billing.reserve({ scope: "account:b5", store, env, now }), null);
+});
+
+test("a stored spend limit never lifts the ceiling past the plan's", async () => {
+  const store = memoryStore();
+  const env = { UNTL_BILLING: "1" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  // A row written before the plan ceiling, or by hand, asks for $10,000 on Pilot.
+  await store.putBilling("account:c", { plan: "free", spendLimitCents: 1000000 });
+  assert.equal(billing.limitsFor(await store.getBilling("account:c"), env).spendLimitCents, 100);
+  // The owner may lower the limit, but not raise it past the plan.
+  const route = (spendLimitCents) =>
+    billing.route({ method: "POST", route: "/api/billing/limits", body: { spendLimitCents }, scope: "account:c", store, env, now });
+  assert.equal((await route(101)).status, 400);
+  assert.equal((await route(50)).status, 200);
+  assert.equal(billing.limitsFor(await store.getBilling("account:c"), env).spendLimitCents, 50);
+});
+
+test("a checkout event for a subscription that is no longer live never sets a paid plan", async (t) => {
+  const secret = "whsec_local_fake";
+  const now = Date.UTC(2026, 11, 17, 12);
+  const t0 = Math.floor(now / 1000);
+  const completed = signed(
+    {
+      type: "checkout.session.completed",
+      livemode: false,
+      data: {
+        object: {
+          mode: "subscription",
+          payment_status: "paid",
+          customer: "cus_test_fake",
+          subscription: "sub_test_fake",
+          metadata: { scope: "account:late", plan: "team" },
+        },
+      },
+    },
+    secret,
+    t0,
+  );
+  // Stripe says the subscription was canceled: the event is received, the plan stays.
+  const { api } = await fakeStripe(t, { subscriptionStatus: "canceled" });
+  const store = memoryStore();
+  const env = { ...envFor(api), UNTL_STRIPE_WEBHOOK_SECRET: secret };
+  const out = await billing.webhook({ rawBody: completed.body, signature: completed.header, store, env, now });
+  assert.equal(out.status, 200);
+  assert.equal(await store.getBilling("account:late"), undefined);
+  // Without a key, a replay of the checkout after the subscription ended is refused too.
+  const offline = { UNTL_BILLING: "1", UNTL_STRIPE_WEBHOOK_SECRET: secret };
+  await store.putBilling("account:late", { plan: "team", subscriptionId: "sub_test_fake" });
+  const ended = signed(
+    {
+      type: "customer.subscription.deleted",
+      livemode: false,
+      data: { object: { id: "sub_test_fake", metadata: { scope: "account:late", plan: "team" } } },
+    },
+    secret,
+    t0,
+  );
+  await billing.webhook({ rawBody: ended.body, signature: ended.header, store, env: offline, now });
+  assert.equal((await store.getBilling("account:late")).plan, "free");
+  await billing.webhook({ rawBody: completed.body, signature: completed.header, store, env: offline, now });
+  assert.equal((await store.getBilling("account:late")).plan, "free");
+});
+
+test("a webhook plan change never writes back over a spend limit the owner just lowered", async () => {
+  const base = memoryStore();
+  const secret = "whsec_local_fake";
+  const env = { UNTL_BILLING: "1", UNTL_STRIPE_WEBHOOK_SECRET: secret, UNTL_STRIPE_PRICE_DESIGN: "price_test_design" };
+  const now = Date.UTC(2026, 11, 17, 12);
+  await base.putBilling("account:r", { plan: "team", spendLimitCents: 20000, subscriptionId: "sub_r" });
+  // The owner lowers the limit while the webhook is between its read and its write.
+  let raced = false;
+  const store = {
+    ...base,
+    async getBilling(scope) {
+      const row = await base.getBilling(scope);
+      if (!raced) {
+        raced = true;
+        await billing.route({ method: "POST", route: "/api/billing/limits", body: { spendLimitCents: 500 }, scope, store: base, env, now });
+      }
+      return row;
+    },
+    async updatePlan(scope, fields) {
+      const row = await base.getBilling(scope);
+      await base.putBilling(scope, { ...row, ...fields });
+    },
+  };
+  const switched = signed(
+    {
+      type: "customer.subscription.updated",
+      livemode: false,
+      data: {
+        object: {
+          id: "sub_r",
+          status: "active",
+          items: { data: [{ price: { id: "price_test_design" } }] },
+          metadata: { scope: "account:r", plan: "team" },
+        },
+      },
+    },
+    secret,
+    Math.floor(now / 1000),
+  );
+  const out = await billing.webhook({ rawBody: switched.body, signature: switched.header, store, env, now });
+  assert.equal(out.body.plan, "design");
+  const row = await base.getBilling("account:r");
+  assert.equal(row.plan, "design");
+  assert.equal(billing.limitsFor(row, env).spendLimitCents, 500);
 });

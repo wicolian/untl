@@ -1,59 +1,98 @@
 "use strict";
-// Hosted plans, monthly AI build quotas and spend ceilings. Off unless
-// UNTL_BILLING=1 is set on the operator, so self-hosted operators and tests
-// are unchanged. Checkout runs in Stripe TEST mode only: live keys and
-// livemode responses are refused. Prices are set from docs/unit-economics.md.
+// Hosted plans, metering and the AI spend ceiling. Off unless UNTL_BILLING=1
+// is set on the operator, so self-hosted operators and tests are unchanged.
+// Checkout runs in Stripe TEST mode only: live keys and livemode responses are
+// refused. Prices and the cost math are set from docs/unit-economics.md.
+//
+// Untl never meters AI builds or credits. A workspace is metered on active
+// apps (published and not ended) and external users (distinct signed-in end
+// users a month). The AI spend ceiling is a safety control, not a price, and
+// is reported separately.
 
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
-// One "AI build" is one host-paid Nexus call (guided plan, guide, app
-// generation or background build). The plan id `free` is shown as Pilot.
+// Overage rates: per extra active app and per extra external user a month.
+// Retool charges $8 per external user (up to 250 users); $2 is a quarter of
+// that. $25 per active app is half of the smallest plan's per-app value.
+const OVERAGE = Object.freeze({ activeAppCents: 2500, externalUserCents: 200 });
+
+// Plan ids are stable in Stripe metadata and stored billing rows.
 const PLANS = Object.freeze({
   free: Object.freeze({
     name: "Pilot",
     priceCents: 0,
-    monthlyCalls: 50,
-    spendLimitCents: 100,
     trialDays: 14,
+    builders: 1,
+    activeApps: 3,
+    externalUsers: 10,
+    spendLimitCents: 100,
     features: Object.freeze([
-      "14 days, 50 AI builds",
-      "Business map, templates and skills",
-      "Published apps on untl.fyi links",
+      "Free for 14 days",
+      "1 builder, 3 active POCs",
+      "Demo dataset",
+    ]),
+  }),
+  design: Object.freeze({
+    name: "Design partner",
+    priceCents: 50000,
+    lockMonths: 12,
+    builders: 5,
+    activeApps: 20,
+    externalUsers: 500,
+    overage: OVERAGE,
+    spendLimitCents: 10000,
+    features: Object.freeze([
+      "5 builders, 20 active apps",
+      "500 external users a month",
+      "Price locked for 12 months",
+      "Case study in exchange",
     ]),
   }),
   team: Object.freeze({
     name: "Team",
-    priceCents: 2900,
-    monthlyCalls: 500,
-    spendLimitCents: 1000,
-    trialDays: 0,
+    priceCents: 100000,
+    yearlyCents: 1200000,
+    builders: 10,
+    activeApps: 50,
+    externalUsers: 2000,
+    overage: OVERAGE,
+    spendLimitCents: 20000,
     features: Object.freeze([
-      "500 AI builds a month per workspace",
-      "Own subdomain and embeds",
-      "Shared objects across apps",
+      "10 builders, 50 active apps",
+      "2,000 external users a month",
+      "$25 per extra active app, $2 per extra external user",
     ]),
   }),
-  scale: Object.freeze({
-    name: "Scale",
-    priceCents: 19900,
-    monthlyCalls: 2000,
-    spendLimitCents: 4000,
-    trialDays: 0,
+  enterprise: Object.freeze({
+    name: "Enterprise",
+    priceCents: 0,
+    fromYearlyCents: 3000000,
+    contactOnly: true,
+    builders: null,
+    activeApps: null,
+    externalUsers: null,
+    spendLimitCents: 50000,
     features: Object.freeze([
-      "2,000 AI builds a month per workspace",
-      "Self-host license",
-      "SSO (coming)",
+      "From $30,000 a year",
+      "SSO and audit export",
+      "Self-host licence",
+      "Support terms",
     ]),
   }),
 });
 const CALL_COST_CENTS = 1;
 // A background build runs several model calls (plan, pages, fixes), so it
-// spends this many call units of the ceiling while it counts as one AI build.
+// spends this many call units of the ceiling while it counts as one call.
 const BUILD_UNITS = 5;
 const MAX_SPEND_LIMIT_CENTS = 1_000_000;
 // Account-wide ceiling: host-paid AI spend across every workspace in one UTC
 // day. It protects the operator's model bill from a burst of paid workspaces.
 const DAILY_SPEND_CENTS = 5000;
+// Calls are counted for the spend meter only. There is no monthly build quota.
+const NO_CALL_QUOTA = 1_000_000_000;
 const DAY_MS = 86_400_000;
 // Stripe test secret keys, restricted test keys and claimable-sandbox keys.
 const TEST_KEY = /^(sk|rk|rkcs)_test_[A-Za-z0-9_]+$/;
@@ -90,8 +129,9 @@ function dailyId(day) {
   return "billing_day:" + day;
 }
 
-function priceIdFor(planName, env = process.env) {
-  const value = env["UNTL_STRIPE_PRICE_" + planName.toUpperCase()] || "";
+function priceIdFor(planName, env = process.env, interval = "month") {
+  const base = "UNTL_STRIPE_PRICE_" + planName.toUpperCase();
+  const value = (interval === "year" ? env[base + "_YEARLY"] : env[base]) || "";
   return /^price_[A-Za-z0-9_]+$/.test(value) ? value : "";
 }
 
@@ -113,6 +153,7 @@ function decodeBilling(item) {
     spendLimitCents: Number.isInteger(spend) ? spend : undefined,
     stripeCustomerId: item.stripeCustomerId?.S,
     subscriptionId: item.subscriptionId?.S,
+    ...(item.endedSubscriptionId?.S ? { endedSubscriptionId: item.endedSubscriptionId.S } : {}),
     ...(Number.isInteger(pilot) ? { pilotStartedAt: pilot } : {}),
   };
 }
@@ -130,20 +171,64 @@ function planOf(item) {
   return Object.hasOwn(PLANS, name) ? name : "free";
 }
 
+function planLimits(plan) {
+  return {
+    builders: plan.builders,
+    activeApps: plan.activeApps,
+    externalUsers: plan.externalUsers,
+    overage: plan.overage || null,
+    priceCents: plan.priceCents,
+    ...(plan.yearlyCents ? { yearlyCents: plan.yearlyCents } : {}),
+    ...(plan.fromYearlyCents ? { fromYearlyCents: plan.fromYearlyCents } : {}),
+    ...(plan.contactOnly ? { contactOnly: true } : {}),
+    ...(plan.lockMonths ? { lockMonths: plan.lockMonths } : {}),
+  };
+}
+
 function limitsFor(item, env = process.env) {
   const plan = PLANS[planOf(item)];
   const stored = Number(item?.spendLimitCents);
+  // An owner may lower the AI spend ceiling, never raise it past the plan's.
   const spendLimitCents =
     Number.isInteger(stored) && stored >= 0 && stored <= MAX_SPEND_LIMIT_CENTS
-      ? stored
+      ? Math.min(stored, plan.spendLimitCents)
       : plan.spendLimitCents;
   return {
     plan: planOf(item),
     name: plan.name,
-    priceCents: plan.priceCents,
-    monthlyCalls: plan.monthlyCalls,
+    ...planLimits(plan),
+    trialDays: plan.trialDays || 0,
     spendLimitCents,
     callCostCents: costPerCall(env),
+  };
+}
+
+// Extra active apps and external users beyond the plan, and their price.
+function overageFor(limits, counts) {
+  const rates = limits.overage || { activeAppCents: 0, externalUserCents: 0 };
+  const activeApps =
+    limits.activeApps === null ? 0 : Math.max(0, (counts.activeApps || 0) - limits.activeApps);
+  const externalUsers =
+    limits.externalUsers === null
+      ? 0
+      : Math.max(0, (counts.externalUsers || 0) - limits.externalUsers);
+  const activeAppCents = activeApps * rates.activeAppCents;
+  const externalUserCents = externalUsers * rates.externalUserCents;
+  return {
+    activeApps,
+    externalUsers,
+    activeAppCents,
+    externalUserCents,
+    monthlyCents: activeAppCents + externalUserCents,
+  };
+}
+
+function countsOf(meter) {
+  const value = (n) => (Number.isInteger(n) && n >= 0 ? n : 0);
+  return {
+    builders: value(meter?.builders),
+    activeApps: value(meter?.activeApps),
+    externalUsers: value(meter?.externalUsers),
   };
 }
 
@@ -155,10 +240,11 @@ function pilotEndsAt(item) {
   return started + PLANS.free.trialDays * DAY_MS;
 }
 
-function state({ billing, usage, month, env = process.env, now = Date.now() }) {
+function state({ billing, usage, month, env = process.env, now = Date.now(), counts }) {
   const limits = limitsFor(billing, env);
   const calls = Number(usage?.calls || 0);
   const spendCents = Number(usage?.spendCents || 0);
+  const metered = countsOf(counts);
   return {
     enabled: true,
     month: month || monthKey(now),
@@ -166,9 +252,10 @@ function state({ billing, usage, month, env = process.env, now = Date.now() }) {
     current: limits,
     usage: {
       calls,
-      callsLeft: Math.max(0, limits.monthlyCalls - calls),
       spendCents,
       spendLeftCents: Math.max(0, limits.spendLimitCents - spendCents),
+      ...metered,
+      overage: overageFor(limits, metered),
     },
     pilotEndsAt: pilotEndsAt(billing),
     dailySpendLimitCents: dailySpendLimit(env),
@@ -177,6 +264,94 @@ function state({ billing, usage, month, env = process.env, now = Date.now() }) {
       ? "test"
       : "unconfigured",
   };
+}
+
+// Read a workspace's metering from the SQLite snapshot the operator already
+// loaded. Active apps are published and not ended. External users are distinct
+// signed-in end users (site_users.email) seen in the UTC month. Builders are
+// the owner plus members with the builder role. `appId` also returns the app's
+// own contribution: whether it is already active and how many outside users
+// its access plan or sign-in list invites.
+function meterFromSnapshot(bytes, appId, now = Date.now()) {
+  const empty = { builders: 1, activeApps: 0, externalUsers: 0 };
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+    return appId ? { ...empty, app: null } : empty;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "untl-meter-"));
+  const file = path.join(dir, "account.db");
+  let db;
+  try {
+    fs.writeFileSync(file, bytes, { mode: 0o600 });
+    const { DatabaseSync } = require("node:sqlite");
+    db = new DatabaseSync(file, { readOnly: true });
+    const one = (sql, params = []) => {
+      try {
+        const row = db.prepare(sql).get(...params);
+        const value = row ? Object.values(row)[0] : 0;
+        return Number.isInteger(Number(value)) ? Number(value) : 0;
+      } catch {
+        return 0;
+      }
+    };
+    const monthStart = Date.UTC(
+      Number(monthKey(now).slice(0, 4)),
+      Number(monthKey(now).slice(5, 7)) - 1,
+      1,
+    );
+    const builders = 1 + one("SELECT count(*) AS n FROM members WHERE role = 'builder'");
+    const activeApps = one(
+      "SELECT count(*) AS n FROM custom_apps WHERE closed IS NULL AND deadline > ?",
+      [now],
+    );
+    const externalUsers = one(
+      "SELECT count(DISTINCT email) AS n FROM site_users WHERE last >= ?",
+      [monthStart],
+    );
+    const meter = { builders, activeApps, externalUsers };
+    if (!appId) return meter;
+    let app = null;
+    try {
+      const row = db
+        .prepare("SELECT id, closed, deadline, snapshot FROM custom_apps WHERE id = ?")
+        .get(String(appId));
+      if (row) {
+        const active = row.closed === null && Number(row.deadline) > now;
+        let invited = 0;
+        try {
+          const snapshot = JSON.parse(row.snapshot || "{}");
+          const assignments = snapshot?.accessPlan?.assignments;
+          if (Array.isArray(assignments)) invited = Math.max(invited, assignments.length);
+        } catch {}
+        try {
+          const domain = db
+            .prepare("SELECT sign_in FROM site_domains WHERE app = ?")
+            .get(String(appId));
+          const plan = domain ? JSON.parse(domain.sign_in || "{}") : null;
+          if (plan?.mode === "emails" && Array.isArray(plan.emails)) {
+            invited = Math.max(invited, plan.emails.length);
+          }
+        } catch {}
+        app = {
+          id: row.id,
+          active,
+          addsActiveApps: active ? 0 : 1,
+          invitedExternalUsers: invited,
+        };
+      }
+    } catch {}
+    return { ...meter, app };
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function meterReader(meter, store, scope) {
+  if (typeof meter === "function") return (appId) => meter(appId);
+  if (store && typeof store.meter === "function") return (appId) => store.meter(scope, appId);
+  return null;
 }
 
 async function stripeCall(fetchImpl, env, method, path, form) {
@@ -213,30 +388,104 @@ function sessionUrl(url) {
   return typeof url === "string" && /^https?:\/\/[^\s]+$/.test(url) ? url : "";
 }
 
-async function route({ method, route, body, scope, store, env = process.env, fetchImpl = fetch, now = Date.now() }) {
+function payable(planName) {
+  return (
+    typeof planName === "string" &&
+    Object.hasOwn(PLANS, planName) &&
+    PLANS[planName].priceCents > 0 &&
+    !PLANS[planName].contactOnly
+  );
+}
+
+async function route({
+  method,
+  route,
+  query = "",
+  body,
+  scope,
+  store,
+  env = process.env,
+  fetchImpl = fetch,
+  now = Date.now(),
+  meter,
+}) {
   const reply = (status, payload) => ({ status, body: payload });
+  const readMeter = meterReader(meter, store, scope);
   if (method === "GET" && route === "/api/billing") {
     const month = monthKey(now);
     const billing = await store.getBilling(scope);
     const usage = await store.getUsage(scope, month);
-    return reply(200, state({ billing, usage, month, env, now }));
+    const counts = readMeter ? await readMeter() : undefined;
+    return reply(200, state({ billing, usage, month, env, now, counts }));
+  }
+  if (method === "GET" && route === "/api/billing/impact") {
+    const appId = new URLSearchParams(query || "").get("app") || body?.app;
+    if (typeof appId !== "string" || !appId) {
+      return reply(400, { error: "Add ?app=<id> to see the price impact." });
+    }
+    if (!readMeter) {
+      return reply(503, { error: "Usage metering is not configured on this server." });
+    }
+    const billing = await store.getBilling(scope);
+    const limits = limitsFor(billing, env);
+    const metered = await readMeter(appId);
+    if (!metered || (metered.app !== undefined && metered.app === null)) {
+      return reply(404, { error: "This app was not found." });
+    }
+    const current = countsOf(metered);
+    const app = metered.app || { id: appId, active: false, addsActiveApps: 1, invitedExternalUsers: 0 };
+    const after = {
+      builders: current.builders,
+      activeApps: current.activeApps + (app.addsActiveApps ? 1 : 0),
+      externalUsers: current.externalUsers + (app.invitedExternalUsers || 0),
+    };
+    const overage = overageFor(limits, after);
+    return reply(200, {
+      plan: limits.plan,
+      planName: limits.name,
+      month: monthKey(now),
+      app: {
+        id: app.id,
+        active: Boolean(app.active),
+        addsActiveApps: app.addsActiveApps ? 1 : 0,
+        invitedExternalUsers: app.invitedExternalUsers || 0,
+      },
+      current,
+      after,
+      included: {
+        builders: limits.builders,
+        activeApps: limits.activeApps,
+        externalUsers: limits.externalUsers,
+      },
+      overage,
+      priceCents: limits.priceCents,
+      projectedMonthlyCents: limits.priceCents + overage.monthlyCents,
+    });
   }
   if (method === "POST" && route === "/api/billing/checkout") {
     const planName = body.plan;
-    if (typeof planName !== "string" || !Object.hasOwn(PLANS, planName) || PLANS[planName].priceCents <= 0) {
-      return reply(400, { error: "Choose a paid plan: team or scale." });
+    if (!payable(planName)) {
+      return reply(400, { error: "Choose a paid plan: design or team. Enterprise is a conversation: talk to us." });
+    }
+    const interval = body.interval === undefined ? "month" : body.interval;
+    if (interval !== "month" && interval !== "year") {
+      return reply(400, { error: "Choose monthly or yearly billing." });
     }
     const plan = PLANS[planName];
+    const amount = interval === "year" ? plan.yearlyCents : plan.priceCents;
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return reply(400, { error: "That plan is billed monthly only." });
+    }
     const appUrl = (env.UNTL_APP_URL || "https://app.untl.fyi").replace(/\/+$/, "");
     // A seeded Stripe price (scripts/stripe-seed.mjs) is used when its ID is
     // set; otherwise the same amount is sent inline.
-    const priceId = priceIdFor(planName, env);
+    const priceId = priceIdFor(planName, env, interval);
     const line = priceId
       ? { "line_items[0][price]": priceId }
       : {
           "line_items[0][price_data][currency]": "usd",
-          "line_items[0][price_data][unit_amount]": String(plan.priceCents),
-          "line_items[0][price_data][recurring][interval]": "month",
+          "line_items[0][price_data][unit_amount]": String(amount),
+          "line_items[0][price_data][recurring][interval]": interval,
           "line_items[0][price_data][product_data][name]": "Untl " + plan.name,
         };
     const current = await store.getBilling(scope);
@@ -249,8 +498,10 @@ async function route({ method, route, body, scope, store, env = process.env, fet
       ...(current?.stripeCustomerId ? { customer: current.stripeCustomerId } : {}),
       "metadata[scope]": scope,
       "metadata[plan]": planName,
+      "metadata[interval]": interval,
       "subscription_data[metadata][scope]": scope,
       "subscription_data[metadata][plan]": planName,
+      "subscription_data[metadata][interval]": interval,
     });
     if (result.error) return reply(result.error[0], { error: result.error[1] });
     const session = result.json;
@@ -289,9 +540,7 @@ async function route({ method, route, body, scope, store, env = process.env, fet
       session.status !== "complete" ||
       session.payment_status !== "paid" ||
       session.metadata?.scope !== scope ||
-      typeof planName !== "string" ||
-      !Object.hasOwn(PLANS, planName) ||
-      PLANS[planName].priceCents <= 0
+      !payable(planName)
     ) {
       return reply(409, { error: "This test checkout is not complete for this workspace." });
     }
@@ -346,20 +595,29 @@ async function route({ method, route, body, scope, store, env = process.env, fet
       });
     }
     const current = await store.getBilling(scope);
-    await store.putBilling(scope, {
-      ...current,
-      plan: planOf(current),
-      spendLimitCents: value,
-    });
+    const ceiling = PLANS[planOf(current)].spendLimitCents;
+    if (value > ceiling) {
+      return reply(400, {
+        error: `Your plan allows a monthly spend limit up to ${ceiling} cents.`,
+      });
+    }
+    // Change only the limit, so a plan change from a webhook at the same
+    // moment is never written back over.
+    if (typeof store.setSpendLimit === "function") {
+      await store.setSpendLimit(scope, value);
+    } else {
+      await store.putBilling(scope, { ...current, plan: planOf(current), spendLimitCents: value });
+    }
     return reply(200, { spendLimitCents: value });
   }
   return reply(404, { error: "Unknown route." });
 }
 
-// Count one reserved Nexus call against the month's plan quota, the
-// workspace's monthly spend ceiling and the account-wide daily spend ceiling,
-// all in one atomic store write. Returns null when allowed, or the limit that
-// stopped it. Called before every host-paid model call.
+// Count one reserved Nexus call against the workspace's monthly AI spend
+// ceiling and the account-wide daily spend ceiling, all in one atomic store
+// write. Returns null when allowed, or the limit that stopped it. Called
+// before every host-paid model call. AI builds and credits are not a plan
+// quota: only the spend ceiling stops a runaway loop.
 async function reserve({ scope, store, env = process.env, now = Date.now(), build = false }) {
   const month = monthKey(now);
   const billing = await store.getBilling(scope);
@@ -368,7 +626,7 @@ async function reserve({ scope, store, env = process.env, now = Date.now(), buil
   const limits = limitsFor(billing, env);
   const outcome = await store.addUsage(scope, month, {
     callCostCents: limits.callCostCents * (build ? buildUnits(env) : 1),
-    callLimit: limits.monthlyCalls,
+    callLimit: NO_CALL_QUOTA,
     spendLimitCents: limits.spendLimitCents,
     day: dayKey(now),
     dailyLimitCents: dailySpendLimit(env),
@@ -405,10 +663,18 @@ function verifySignature(rawBody, header, secret, now = Date.now()) {
   });
 }
 
+// A webhook writes only the plan and Stripe fields it changes, never the
+// whole row: a spend limit the owner lowered a moment ago stays as it is.
+// The effective limit is always capped by the plan (limitsFor).
+async function writePlan(store, scope, current, fields) {
+  if (typeof store.updatePlan === "function") return store.updatePlan(scope, fields);
+  return store.putBilling(scope, { ...(current || {}), ...fields });
+}
+
 // Stripe webhook. Needs no session: the signature is the only trust. Sets the
 // workspace plan from a completed test checkout and drops it back to Pilot
 // when the subscription ends.
-async function webhook({ rawBody, signature, store, env = process.env, now = Date.now() }) {
+async function webhook({ rawBody, signature, store, env = process.env, now = Date.now(), fetchImpl = fetch }) {
   const secret = env.UNTL_STRIPE_WEBHOOK_SECRET || "";
   if (!/^whsec_[A-Za-z0-9_]+$/.test(secret)) {
     return { status: 503, body: { error: "Stripe webhooks are not configured on this server." } };
@@ -434,18 +700,29 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
     if (
       object.mode !== "subscription" ||
       object.payment_status !== "paid" ||
-      typeof planName !== "string" ||
-      !Object.hasOwn(PLANS, planName) ||
-      PLANS[planName].priceCents <= 0
+      !payable(planName)
     ) {
       return { status: 200, body: { received: true } };
     }
-    await store.putBilling(scope, {
-      ...current,
+    // A late or replayed event for a subscription that already ended never
+    // brings the paid plan back.
+    const subscription = typeof object.subscription === "string" ? object.subscription : null;
+    if (subscription && subscription === current?.endedSubscriptionId) {
+      return { status: 200, body: { received: true } };
+    }
+    // With a key, ask Stripe that the subscription is still live.
+    if (TEST_KEY.test(env.UNTL_STRIPE_SECRET_KEY || "")) {
+      if (!subscription) return { status: 200, body: { received: true } };
+      const sub = await stripeCall(fetchImpl, env, "GET", "/v1/subscriptions/" + encodeURIComponent(subscription));
+      if (sub.error) return { status: 503, body: { error: "Could not check the subscription. Stripe will retry." } };
+      if (!["active", "trialing"].includes(sub.json?.status)) {
+        return { status: 200, body: { received: true } };
+      }
+    }
+    await writePlan(store, scope, current, {
       plan: planName,
-      spendLimitCents: PLANS[planName].spendLimitCents,
-      stripeCustomerId: typeof object.customer === "string" ? object.customer : current?.stripeCustomerId,
-      subscriptionId: typeof object.subscription === "string" ? object.subscription : current?.subscriptionId,
+      ...(typeof object.customer === "string" ? { stripeCustomerId: object.customer } : {}),
+      ...(typeof object.subscription === "string" ? { subscriptionId: object.subscription } : {}),
     });
     return { status: 200, body: { received: true, plan: planName } };
   }
@@ -459,14 +736,13 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
   ) {
     const priceId = object.items?.data?.[0]?.price?.id;
     const next = Object.keys(PLANS).find(
-      (id) => PLANS[id].priceCents > 0 && priceId && priceIdFor(id, env) === priceId,
+      (id) =>
+        payable(id) &&
+        priceId &&
+        (priceIdFor(id, env, "month") === priceId || priceIdFor(id, env, "year") === priceId),
     );
     if (next && next !== current.plan) {
-      await store.putBilling(scope, {
-        ...current,
-        plan: next,
-        spendLimitCents: PLANS[next].spendLimitCents,
-      });
+      await writePlan(store, scope, current, { plan: next });
       return { status: 200, body: { received: true, plan: next } };
     }
     return { status: 200, body: { received: true } };
@@ -476,11 +752,10 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
     (event.type === "customer.subscription.updated" &&
       ["canceled", "unpaid", "incomplete_expired"].includes(object.status));
   if (ended && current && object.id === current.subscriptionId) {
-    await store.putBilling(scope, {
-      ...current,
+    await writePlan(store, scope, current, {
       plan: "free",
-      spendLimitCents: PLANS.free.spendLimitCents,
-      pilotStartedAt: current.pilotStartedAt || now,
+      endedSubscriptionId: current.subscriptionId,
+      ...(current.pilotStartedAt ? {} : { pilotStartedAt: now }),
     });
     return { status: 200, body: { received: true, plan: "free" } };
   }
@@ -489,6 +764,7 @@ async function webhook({ rawBody, signature, store, env = process.env, now = Dat
 
 module.exports = {
   PLANS,
+  OVERAGE,
   enabled,
   monthKey,
   dayKey,
@@ -501,6 +777,8 @@ module.exports = {
   webhook,
   costPerCall,
   limitsFor,
+  overageFor,
+  meterFromSnapshot,
   billingId,
   usageId,
   decodeBilling,

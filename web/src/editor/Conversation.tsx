@@ -16,10 +16,17 @@ import {
   type AppendMessage,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
+type ReadonlyJSONObject = Extract<ThreadMessageLike["content"], readonly unknown[]>[number] extends infer P
+  ? P extends { type: "tool-call"; args?: infer A }
+    ? NonNullable<A>
+    : never
+  : never;
 import { ArrowUp, Check, CircleSlash, LoaderCircle, Plug, Square } from "lucide-react";
 import { AgentSteps, WorkLog } from "../AgentSteps";
 import type { AgentStep } from "../agentBuild";
 import { Markdown } from "./Markdown";
+import { askTools } from "./AskCards";
+import type { Ask, AskAnswer } from "./asks";
 
 export type Turn = {
   id: string;
@@ -93,6 +100,8 @@ export function Conversation({
   composer,
   empty,
   onConnect,
+  asks = [],
+  onAnswer,
 }: {
   turns: Turn[];
   viewing: string | null;
@@ -110,6 +119,9 @@ export function Conversation({
   empty?: ReactNode;
   // A need card's button. Without it the card still says what is missing.
   onConnect?: (name: string) => void;
+  // Inline asks: tool calls the person answers in a card (human in the loop).
+  asks?: Ask[];
+  onAnswer?: (id: string, result: AskAnswer) => void;
 }) {
   const turnById = useMemo(
     () => new Map(turns.map((turn) => [turn.id, turn])),
@@ -120,7 +132,40 @@ export function Conversation({
   // as a running reasoning part, and the Nexus receipt as a tool result.
   const messages = useMemo(() => {
     const list: ThreadMessageLike[] = [];
-    for (const turn of turns) {
+    // Turns and asks in the order they happened; an ask waits as a tool call
+    // with no result until its card adds one.
+    const timeline = [
+      ...turns.map((turn) => ({ at: turn.at, turn, ask: undefined })),
+      ...asks.map((ask) => ({ at: ask.at, turn: undefined, ask })),
+    ].sort((a, b) => a.at - b.at);
+    for (const { turn, ask } of timeline) {
+      if (ask) {
+        if (ask.request)
+          list.push({
+            id: ask.id + ":ask",
+            role: "user",
+            content: [{ type: "text", text: ask.request }],
+          });
+        list.push({
+          id: ask.id,
+          role: "assistant",
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: ask.id,
+              toolName: ask.tool,
+              args: ask.args as unknown as ReadonlyJSONObject,
+              ...(ask.result ? { result: ask.result } : {}),
+            },
+          ],
+          status: ask.result
+            ? { type: "complete", reason: "stop" }
+            : { type: "requires-action", reason: "tool-calls" },
+          metadata: { custom: { ask: ask.id } },
+        });
+        continue;
+      }
+      if (!turn) continue;
       if (turn.request)
         list.push({
           id: turn.id + ":ask",
@@ -136,7 +181,7 @@ export function Conversation({
             type: "tool-call" as const,
             toolCallId: `${turn.id}:${step.id}`,
             toolName: "build_step",
-            args: { kind: step.kind, text: step.text },
+            args: { kind: step.kind, text: step.text, detail: step.detail ?? "" },
             result: { state: step.state, ms: step.ms },
           })),
           ...(turn.meta
@@ -169,7 +214,7 @@ export function Conversation({
         metadata: { custom: { progress: true } },
       });
     return list;
-  }, [turns, pending, progress]);
+  }, [turns, asks, pending, progress]);
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     isRunning: !!progress,
@@ -181,6 +226,10 @@ export function Conversation({
       if (part?.type === "text" && part.text.trim()) onSuggest(part.text);
     },
     onCancel: async () => progress?.onStop?.(),
+    // A card's answer: Studio records it and carries the build on.
+    onAddToolResult: (options) => {
+      onAnswer?.(options.toolCallId, options.result as unknown as AskAnswer);
+    },
   });
   const view: ConvoView = {
     turnById,
@@ -197,7 +246,7 @@ export function Conversation({
       <ConvoContext.Provider value={view}>
         <ThreadPrimitive.Root className="ed-convo">
           <ThreadPrimitive.Viewport className="ed-log" aria-live="polite">
-            {turns.length === 0 && !pending && empty}
+            {turns.length === 0 && asks.length === 0 && !pending && empty}
             <ThreadPrimitive.Messages>
               {({ message }) =>
                 message.role === "user" ? <UserMessage /> : <AssistantMessage />
@@ -249,10 +298,16 @@ function UserMessage() {
 
 function AssistantMessage() {
   const custom = useAuiState(
-    (s) => s.message.metadata.custom as { turn?: string; progress?: boolean },
+    (s) => s.message.metadata.custom as { turn?: string; progress?: boolean; ask?: string },
   );
   const convo = useConvo();
   if (custom?.progress) return <ProgressMessage />;
+  if (custom?.ask)
+    return (
+      <MessagePrimitive.Root className="ed-turn">
+        <MessagePrimitive.Parts components={{ tools: { by_name: askTools } }} />
+      </MessagePrimitive.Root>
+    );
   const turn = custom?.turn ? convo.turnById.get(custom.turn) : undefined;
   if (!turn) return null;
   return (
@@ -271,7 +326,7 @@ function BuiltParts({ ms }: { ms?: number }) {
       ? [
           {
             id: p.toolCallId,
-            args: p.args as { text?: string },
+            args: p.args as { kind?: string; text?: string; detail?: string },
             result: (p.result ?? {}) as { state?: AgentStep["state"]; ms?: number },
           },
         ]
@@ -292,9 +347,10 @@ function BuiltParts({ ms }: { ms?: number }) {
         <WorkLog
           steps={steps.map((s, i) => ({
             id: i,
-            kind: "",
+            kind: s.args.kind ?? "",
             state: s.result.state ?? "ok",
             text: s.args.text ?? "",
+            detail: s.args.detail,
             ms: s.result.ms ?? 0,
           }))}
           ms={ms ?? (total || undefined)}

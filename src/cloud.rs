@@ -169,7 +169,13 @@ pub async fn call_function(function: &str, body: Value, wait: Duration) -> Outco
 /// act on, so they pass through as they are.
 fn map_refusal(reply: &Value) -> Option<Error> {
     let message = reply["error"].as_str()?;
-    const PLAIN: [&str; 6] = [
+    const PLAIN: [&str; 11] = [
+        // Named actions (actions.rs, runtime/tables.js): who may run it and what it may change.
+        "Only the app's owner can do this.",
+        "You cannot run this action.",
+        "This action may not change ",
+        "This action needs a reason.",
+        "Confirm this action, then try again.",
         "This app uses a shared map object",
         "This app may ",
         "This map object belongs to another workspace.",
@@ -236,6 +242,9 @@ pub async fn deploy(mut app: Value, server: &str) -> Outcome<String> {
                 | "tables"
                 | "functions"
                 | "bindings"
+                | "requireSignIn"
+                | "rowRule"
+                | "lockedContacts"
         )
     });
     obj.insert("server".into(), json!(server));

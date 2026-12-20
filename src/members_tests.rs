@@ -284,3 +284,40 @@ fn a_viewer_cannot_run_the_session_previews_that_make_paid_model_calls() {
     // Token routes under the same prefixes stay open to the token holder.
     assert!(permitted(Role::Viewer, &Method::POST, "/api/assist/abc/run"));
 }
+
+#[tokio::test]
+async fn builder_cannot_create_rotate_repoint_or_revoke_an_app_embed_key() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let builder = join(&fx.app, &owner, "builder", "builder").await;
+    let app = "a".repeat(64);
+    for (path, body) in [
+        (format!("/api/apps/{app}/embed-auth/secret"), json!({})),
+        (format!("/api/apps/{app}/embed-auth/jwks"), json!({"url": "https://keys.example.test/jwks"})),
+        (format!("/api/apps/{app}/embed-auth/revoke"), json!({})),
+    ] {
+        let (code, out) = call(&fx.app, &builder, &path, body.clone()).await;
+        assert!(refused(code, &out), "{path}: {code} {out}");
+        let (code, out) = call(&fx.app, &owner, &path, body).await;
+        assert!(!refused(code, &out), "{path}: owner refused");
+    }
+}
+
+#[tokio::test]
+async fn builder_cannot_connect_or_disconnect_the_workspace_crm_by_oauth() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let builder = join(&fx.app, &owner, "builder", "builder").await;
+    for provider in ["hubspot", "salesforce"] {
+        for step in ["start", "disconnect"] {
+            let path = format!("/api/oauth/{provider}/{step}");
+            let (code, out) = call(&fx.app, &builder, &path, json!({})).await;
+            assert!(refused(code, &out), "{path}: {code} {out}");
+            let (code, out) = call(&fx.app, &owner, &path, json!({})).await;
+            assert!(!refused(code, &out), "{path}: owner refused");
+        }
+    }
+    // A builder may still read sheets through Google.
+    let (code, out) = call(&fx.app, &builder, "/api/oauth/google/disconnect", json!({})).await;
+    assert!(!refused(code, &out), "google: {code} {out}");
+}

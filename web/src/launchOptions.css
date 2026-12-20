@@ -24,7 +24,7 @@
 .lo-sites {
   margin: 14px 0;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 10px 12px;
   background: var(--panel);
 }
@@ -51,7 +51,7 @@
   height: 36px;
   margin-bottom: 1px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--paper);
   color: var(--body);
 }

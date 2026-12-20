@@ -24,19 +24,20 @@ import {
   FileSpreadsheet,
   Hourglass,
   Layers,
-  KeyRound,
   LayoutGrid,
   Menu,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
   Paperclip,
+  Plug,
   Plus,
   ScanLine,
   Settings as SettingsIcon,
   Sparkles,
   LayoutTemplate,
   Trophy,
+  Upload,
   UsersRound,
   Workflow as Flow,
   X,
@@ -45,10 +46,8 @@ import { api, ApiError } from "./api";
 import { brandMode, pageBrand } from "./brand";
 import {
   AppsPage,
-  SettingsPage,
   TemplatesPage,
   templateByKey,
-  type SettingsSection,
 } from "./Home";
 import { clipUnits, firstGlyph } from "./text";
 import { NexusLimit, nexusLimit, withoutKeyStep } from "./NexusLimit";
@@ -70,6 +69,8 @@ import { copyText } from "./clipboard";
 import { closeDialog, openDialog } from "./dialog";
 import { trackPages } from "./analytics";
 import InviteAccept from "./InviteAccept";
+import { setRole, useRole, useWorkspaceLabel } from "./role";
+import { SettingsPage, isSettingsPage, settingsSectionFor } from "./Settings";
 
 const approvalRoute = /^#authorize-embed\/([a-f0-9]{64})$/;
 const RetentionSettings = lazy(() =>
@@ -81,8 +82,13 @@ const EmbedGate = lazy(() =>
 const AuthorizeEmbed = lazy(() =>
   import("./Embed").then((m) => ({ default: m.AuthorizeEmbed })),
 );
+const SharedEmbed = lazy(() =>
+  import("./EmbedAuth").then((m) => ({ default: m.SharedEmbed })),
+);
 const ImportSource = lazy(() => import("./ImportSource"));
+const ImportPage = lazy(() => import("./Import"));
 const LoadTemplate = lazy(() => import("./LoadTemplate"));
+const Gallery = lazy(() => import("./Gallery"));
 const Room = lazy(() => import("./Room"));
 const GuestView = lazy(() => import("./Guest"));
 const LimitedView = lazy(() => import("./LimitedView"));
@@ -108,7 +114,6 @@ const Providers = lazy(() =>
 const ResultsReport = lazy(() => import("./ResultsReport"));
 const ResultsSearch = lazy(() => import("./ResultsSearch"));
 const Recurring = lazy(() => import("./Recurring"));
-const Nexus = lazy(() => import("./Nexus"));
 const Evidence = lazy(() => import("./Evidence"));
 const BusinessMap = lazy(() => import("./BusinessMap"));
 const Loading = ({ label = "Opening…" }: { label?: string }) => (
@@ -280,8 +285,13 @@ function Workspace({
   exit: () => void;
 }) {
   const { user, runs, sources } = state;
+  const role = useRole();
+  const place = useWorkspaceLabel();
   const [page, show] = useState(location.hash.slice(1) || "create");
   const [extra, setExtra] = useState<WorkspaceData>();
+  const [projects, setProjects] = useState<
+    { id: string; title: string; updated: number }[]
+  >([]);
   const [config, setConfig] = useState<ProviderConfig>({
     provider: "nexus",
     model: "",
@@ -345,6 +355,17 @@ function Workspace({
   }, []);
   useEffect(() => {
     void reloadContext().catch(() => {});
+    api<{ projects: { id: string; title: string; updated: number; app: string | null; versions?: number }[] }>(
+      "/api/projects",
+    )
+      .then((r) =>
+        setProjects(
+          (r.projects ?? [])
+            .filter((p) => !p.app && (p.versions ?? 0) > 0)
+            .map((p) => ({ id: p.id, title: p.title, updated: p.updated })),
+        ),
+      )
+      .catch(() => {});
   }, [reloadContext, page]);
   useEffect(() => {
     const onFocus = () => {
@@ -387,6 +408,22 @@ function Workspace({
       go("new");
       return;
     }
+    if (t?.kind === "standin") {
+      go("settings/advanced");
+      return;
+    }
+    if (t?.kind === "starter") {
+      // The server builds the starter as a draft project; Studio opens it.
+      working("Opening " + t.title + "…");
+      fail("");
+      api<{ project: string }>("/api/templates/starter", {
+        id: key.slice("starter-".length),
+      })
+        .then((r) => openTemplate("project-" + r.project))
+        .catch((e: Error) => fail(e.message))
+        .finally(() => working(""));
+      return;
+    }
     changeSession((prev) => ({ key: prev.key + 1, startTemplate: key }));
     go("create");
   }
@@ -400,21 +437,8 @@ function Workspace({
     changeSession((prev) => ({ key: prev.key + 1, startModal: which }));
     go("create");
   }
-  const settingsSections: Record<string, SettingsSection | undefined> = {
-    data: "connections",
-    nexus: "nexus",
-    standins: "standins",
-  };
-  const inSettings =
-    page === "data" ||
-    page === "nexus" ||
-    page === "standins" ||
-    page === "settings" ||
-    page.startsWith("settings/");
-  const settingsSection: SettingsSection | undefined = settingsSections[page] ??
-    (page.startsWith("settings/")
-      ? (page.slice(9).split("?")[0] as SettingsSection)
-      : undefined);
+  const inSettings = isSettingsPage(page);
+  const settingsSection = settingsSectionFor(page);
   const custom = page.startsWith("app/") ? page.slice(4) : "";
   // Work screens (the map, an app editor) give the canvas the width: the
   // sidebar shows as an icon rail there unless the owner opens it.
@@ -472,6 +496,10 @@ function Workspace({
   const live = runs.filter((r) => r.status === "live");
   const guestCount =
     plan?.kind === "awards" ? plan.topN : plan?.reviewers.length;
+  // A viewer cannot build, so the start page opens on the app list.
+  useEffect(() => {
+    if (role === "viewer" && page === "create") go("apps");
+  });
   function go(next: string) {
     location.hash = next;
     show(next);
@@ -736,15 +764,17 @@ function Workspace({
             {rail ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </button>
         </div>
-        <button
-          className="u-primary add"
-          onClick={() => studio()}
-          aria-label="New app"
-          title="New app"
-        >
-          <Plus size={18} />
-          <span className="side-label">New app</span>
-        </button>
+        {role !== "viewer" && (
+          <button
+            className="u-primary add"
+            onClick={() => studio()}
+            aria-label="New app"
+            title="New app"
+          >
+            <Plus size={18} />
+            <span className="side-label">New app</span>
+          </button>
+        )}
         <nav>
           <button
             className={page === "apps" || custom || report || room ? "active" : ""}
@@ -758,12 +788,20 @@ function Workspace({
             )}
           </button>
           <button
-            className={page === "templates" ? "active" : ""}
+            className={page.split("?")[0] === "templates" ? "active" : ""}
             onClick={() => go("templates")}
             title="Templates"
           >
             <LayoutTemplate />
             <span className="side-label">Templates</span>
+          </button>
+          <button
+            className={page === "gallery" ? "active" : ""}
+            onClick={() => go("gallery")}
+            title="Gallery"
+          >
+            <Layers />
+            <span className="side-label">Gallery</span>
           </button>
           <button
             className={page === "map" || page.startsWith("map/") ? "active" : ""}
@@ -772,6 +810,22 @@ function Workspace({
           >
             <Network />
             <span className="side-label">Business map</span>
+          </button>
+          <button
+            className={page === "import" ? "active" : ""}
+            onClick={() => go("import")}
+            title="Import an app"
+          >
+            <Upload />
+            <span className="side-label">Import</span>
+          </button>
+          <button
+            className={page === "settings/data" ? "active" : ""}
+            onClick={() => go("settings/data")}
+            title="Connections"
+          >
+            <Plug />
+            <span className="side-label">Connections</span>
           </button>
         </nav>
         {recent.length > 0 && (
@@ -795,7 +849,7 @@ function Workspace({
           <span>{firstGlyph(user.name).toUpperCase()}</span>
           <div className="side-label">
             {user.name}
-            <small>{isDemo ? "24-hour demo" : "Personal workspace"}</small>
+            <small>{isDemo ? "24-hour demo" : place}</small>
           </div>
           <button
             className={"u-icon" + (inSettings ? " active" : "")}
@@ -880,10 +934,11 @@ function Workspace({
           {inSettings ? (
             <SettingsPage
               section={settingsSection}
+              onSection={(id) => go("settings/" + id)}
               user={state.user}
               demo={isDemo}
               runtime={extra?.runtime}
-              hasKey={!!config.key}
+              nexusEnabled={!!extra?.enabled}
               slackLinked={extra?.slack?.linked}
               busy={busy}
               connections={
@@ -898,7 +953,6 @@ function Workspace({
                   <p>Opening connections…</p>
                 )
               }
-              nexus={<Nexus />}
               keys={
                 extra ? (
                   <Providers
@@ -921,20 +975,14 @@ function Workspace({
                   <Slack
                     context={extra}
                     refresh={reloadContext}
-                    connect={() => go("data")}
+                    connect={() => go("settings/data")}
                   />
                 ) : (
                   <p>Opening Slack…</p>
                 )
               }
-              standins={
-                <>
-                  <Standins />
-                  <button className="studio-tool" onClick={() => showAgent(true)}>
-                    <KeyRound /> Connect an agent
-                  </button>
-                </>
-              }
+              standins={<Standins />}
+              onAgent={() => showAgent(true)}
               onWorkflows={() => go("new")}
               onSources={() => go("sources")}
               onAccountId={() => showIdentity(true)}
@@ -956,12 +1004,12 @@ function Workspace({
                 config={config}
                 configure={(keep) => {
                   if (typeof keep === "string") preserve(keep);
-                  go("settings/keys");
+                  go("settings/workspace");
                 }}
                 initialPrompt={storedPrompt}
                 connect={(text) => {
                   preserve(text);
-                  go("data");
+                  go("settings/data");
                 }}
                 legacy={() => go("new")}
                 applyConfig={configure}
@@ -969,13 +1017,15 @@ function Workspace({
                 launch={(a) => go("app/" + a.id)}
                 owner={state.user.email}
                 recent={recent}
+                projects={projects}
+                onOpenProject={(id) => openTemplate("project-" + id)}
                 openApp={(id) => go(id)}
                 onAllApps={() => go("apps")}
                 onAllTemplates={() => go("templates")}
                 startTemplate={session.startTemplate}
                 startModal={session.startModal}
                 autoBuild={session.autoBuild}
-                onConnect={() => go("data")}
+                onConnect={() => go("settings/data")}
                 onStartUsed={() =>
                   // Same key: the screen stays, only the one-time options go.
                   changeSession(
@@ -1062,9 +1112,17 @@ function Workspace({
               onOpenApp={(id) => go("app/" + id)}
               onOpenDraft={(id) => openTemplate("project-" + id)}
               onBuild={() => studio()}
-              onAddData={() => go("data")}
+              onAddData={() => go("settings/data")}
             />
-          ) : page === "templates" ? (
+          ) : page === "import" ? (
+            <ImportPage onOpen={(id) => go("app/" + id)} onMap={() => go("map")} />
+          ) : page === "gallery" ? (
+            <Gallery
+              apps={extra?.apps ?? []}
+              onOpenDraft={(id) => openTemplate("project-" + id)}
+              refresh={reloadContext}
+            />
+          ) : page.split("?")[0] === "templates" ? (
             <TemplatesPage
               onOpen={openTemplate}
               onImportLayout={() => openStudioModal("layout")}
@@ -1078,6 +1136,8 @@ function Workspace({
             <AppsPage
               runs={runs}
               apps={extra?.apps ?? []}
+              projects={projects}
+              onOpenDraft={(id) => openTemplate("project-" + id)}
               onOpen={(id) => go(id)}
               onNew={() => studio()}
               onStartPrompt={startPrompt}
@@ -1581,6 +1641,7 @@ function Root() {
     try {
       const s = await api<State>("/api/state");
       if (n === version.current) {
+        setRole(s.role, s.workspace);
         set(s);
         fail("");
       }
@@ -1617,6 +1678,7 @@ function Root() {
     return <main className="zero">Opening workspace…</main>;
   const change = (s: State | null) => {
     version.current++;
+    setRole(s?.role, s?.workspace);
     set(s);
     if (
       !s ||
@@ -1717,7 +1779,9 @@ createRoot(document.getElementById("root")!).render(
           )}
         </EmbedGate>
       ) : shared ? (
-        <CustomApp guest id={shared} />
+        <SharedEmbed id={shared}>
+          <CustomApp guest id={shared} />
+        </SharedEmbed>
       ) : limited ? (
         <LimitedView token={limited} />
       ) : ownRecord ? (

@@ -180,6 +180,10 @@ pub struct SiteChange {
     hostname: String,
     #[serde(default)]
     sign_in: Option<Value>,
+    /// The owner confirms that everyone who signs in sees every row of a
+    /// sensitive shared object (rows::publish_check).
+    #[serde(default)]
+    confirm_exposure: bool,
 }
 
 /// What Studio shows for an address on an own server: the TXT record to add,
@@ -470,7 +474,9 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         _ => Value::Null,
     };
     let local = !hosted_runtime();
+    let chosen = plan.clone();
     let (method, key, wanted) = (change.method.clone(), id.clone(), host.clone());
+    let confirmed = change.confirm_exposure;
     // Owner, app and limits first. Nothing is created when any check fails.
     // The answer says whether this is a new address for the app, which
     // counts toward the daily connect limit once it succeeds.
@@ -493,6 +499,12 @@ pub async fn change(db: &Database, h: HeaderMap, id: String, change: SiteChange)
         let Some((access, snapshot, closed, deadline)) = row else {
             return Err(Error::missing());
         };
+        // Publishing to outside people: blocked while the row rule would show
+        // every row of a sensitive shared object, unless the owner confirms.
+        if matches!(method.as_str(), "attach" | "signin") {
+            crate::rows::require_publishable(conn, &key, confirmed)?;
+            crate::import::sign_in_within(conn, user, &key, &chosen)?;
+        }
         if method == "detach" {
             // Detach again is allowed, so a removal that AWS left half done
             // can be finished. Another app's address is never this app's.
@@ -969,11 +981,30 @@ fn live_access(conn: &Connection, app: &str, now: i64) -> Outcome<String> {
     .ok_or_else(Error::gone)
 }
 
+/// The same fixed-window limiter, with the counters in the database, for
+/// servers that share Postgres storage: every server sees the same counts.
+fn shared_allow(conn: &Connection, bucket: &str, now: i64, limit: i64, window_ms: i64) -> rusqlite::Result<bool> {
+    let window = now / window_ms;
+    conn.execute("DELETE FROM shared_rates WHERE until<=?1", [now])?;
+    let n: i64 = conn.query_row(
+        "INSERT INTO shared_rates(bucket,win,n,until) VALUES(?1,?2,1,?3)
+         ON CONFLICT(bucket) DO UPDATE SET n=CASE WHEN win=excluded.win THEN n+1 ELSE 1 END,
+           win=excluded.win, until=excluded.until
+         RETURNING n",
+        params![bucket, window, (window + 1) * window_ms],
+        |r| r.get(0),
+    )?;
+    Ok(n <= limit)
+}
+
 // A fixed-window limiter for the own server. The hosted runtime keeps its
 // counters in DynamoDB.
 static RATES: LazyLock<Mutex<HashMap<String, (i64, i64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-fn allow(bucket: String, now: i64, limit: i64, window_ms: i64) -> bool {
+fn allow(conn: &Connection, bucket: String, now: i64, limit: i64, window_ms: i64) -> bool {
+    if crate::pgstore::shared() {
+        return shared_allow(conn, &bucket, now, limit, window_ms).unwrap_or(false);
+    }
     let window = now / window_ms;
     let Ok(mut rates) = RATES.lock() else {
         return false;
@@ -990,8 +1021,20 @@ fn allow(bucket: String, now: i64, limit: i64, window_ms: i64) -> bool {
 }
 
 /// How many uses a bucket has had in this window, without spending one.
-fn used(bucket: &str, now: i64, window_ms: i64) -> i64 {
+fn used(conn: &Connection, bucket: &str, now: i64, window_ms: i64) -> i64 {
     let window = now / window_ms;
+    if crate::pgstore::shared() {
+        return conn
+            .query_row(
+                "SELECT n FROM shared_rates WHERE bucket=?1 AND win=?2",
+                params![bucket, window],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+    }
     RATES
         .lock()
         .ok()
@@ -1024,6 +1067,19 @@ fn code_hash(app: &str, email: &str, salt: &str, code: &str) -> String {
     )
 }
 
+/// The app, person id and email of the signed-in person on this connected
+/// host. Refuses when no host maps here, the app has ended, or nobody is signed in.
+pub fn site_person(
+    conn: &Connection,
+    h: &HeaderMap,
+    now: i64,
+) -> Outcome<(String, String, String)> {
+    let site = here(conn, h)?;
+    let (id, email) = signed_in(conn, h, &site, now)?;
+    live_access(conn, &site.app, now)?;
+    Ok((site.app, id, email))
+}
+
 pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/site/me", get(me))
@@ -1033,7 +1089,37 @@ pub fn routes() -> Router<Database> {
         .route("/api/site/app", get(open).post(save))
         .route("/api/site/app/status", get(status))
         .route("/api/site/app/action", post(action))
+        .route("/api/site/tables/{name}", get(site_table))
+        .route("/api/site/fn/{name}", post(site_fn))
         .route("/api/site/{kind}/{name}", get(nothing).post(nothing))
+}
+
+/// App tables for the signed-in person, through the app's row rule.
+async fn site_table(State(db): State<Database>, h: HeaderMap, Path(name): Path<String>) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let site = here(conn, &h)?;
+        let (_, email) = signed_in(conn, &h, &site, now)?;
+        live_access(conn, &site.app, now)?;
+        Ok(Json(crate::tables::person_rows(conn, &site.app, &email, &name, now)?))
+    })
+    .await
+}
+
+async fn site_fn(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Path(name): Path<String>,
+    Json(body): Json<Value>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let site = here(conn, &h)?;
+        let (_, email) = signed_in(conn, &h, &site, now)?;
+        live_access(conn, &site.app, now)?;
+        // A refused or failed action still commits its audit entry.
+        Ok(crate::tables::person_call(conn, &site.app, &email, &name, &body, now))
+    })
+    .await?
+    .map(Json)
 }
 
 async fn me(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
@@ -1071,8 +1157,8 @@ async fn start(
         let site = here(conn, &h)?;
         live_access(conn, &site.app, now)?;
         let email = email_address(&body.email).ok_or_else(|| Error::bad("Enter a valid email address."))?;
-        if !allow(format!("start-ip:{}:{}", site.host, client_ip(&h)), now, 30, 3_600_000)
-            || !allow(format!("start-mail:{}:{email}", site.app), now, 5, CODE_MS)
+        if !allow(conn, format!("start-ip:{}:{}", site.host, client_ip(&h)), now, 30, 3_600_000)
+            || !allow(conn, format!("start-mail:{}:{email}", site.app), now, 5, CODE_MS)
         {
             return Err(Error::throttled());
         }
@@ -1084,8 +1170,8 @@ async fn start(
         }
         // The daily caps count only people who may sign in, so strangers
         // cannot use them up. At the cap nothing is sent, same answer.
-        if !allow(format!("start-app:{}", site.app), now, DAILY_STARTS, DAY_MS)
-            || !allow(format!("start-host:{}", site.host), now, DAILY_STARTS, DAY_MS)
+        if !allow(conn, format!("start-app:{}", site.app), now, DAILY_STARTS, DAY_MS)
+            || !allow(conn, format!("start-host:{}", site.host), now, DAILY_STARTS, DAY_MS)
         {
             eprintln!("untl site {}: daily sign-in limit reached, no code sent", site.host);
             return Ok(Json(json!({"sent":true})));
@@ -1163,7 +1249,7 @@ async fn check(
         .transact(move |conn, now| {
             let site = here(conn, &headers)?;
             live_access(conn, &site.app, now)?;
-            if !allow(format!("check-ip:{}:{}", site.host, client_ip(&headers)), now, 60, 3_600_000) {
+            if !allow(conn, format!("check-ip:{}:{}", site.host, client_ip(&headers)), now, 60, 3_600_000) {
                 return Err(Error::throttled());
             }
             let email = email_address(&body.email);
@@ -1173,11 +1259,11 @@ async fn check(
                 return Ok(None);
             };
             let fails = format!("check-fail:{}:{email}", site.app);
-            if used(&fails, now, DAY_MS) >= DAILY_FAILS {
+            if used(conn, &fails, now, DAY_MS) >= DAILY_FAILS {
                 return Ok(None);
             }
             if !use_code(conn, &site.app, &email, code, now)? || !sign_in_allows(&site.plan, &email) {
-                allow(fails, now, DAILY_FAILS, DAY_MS);
+                allow(conn, fails, now, DAILY_FAILS, DAY_MS);
                 return Ok(None);
             }
             let id: String = conn
@@ -1250,6 +1336,7 @@ async fn open(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> 
             object.remove("token");
         }
         value["serverEnabled"] = json!(false);
+        crate::usage::record(conn, &site.app, &email, crate::usage::Kind::Open, "", now)?;
         value["user"] = json!({"id":id,"email":email});
         Ok(Json(value))
     })
@@ -1291,8 +1378,9 @@ async fn save(
     }
     db.transact(move |conn, now| {
         let site = here(conn, &h)?;
-        signed_in(conn, &h, &site, now)?;
+        let (_, email) = signed_in(conn, &h, &site, now)?;
         live_access(conn, &site.app, now)?;
+        crate::usage::record(conn, &site.app, &email, crate::usage::Kind::Save, "", now)?;
         let changed = conn.execute(
             "UPDATE custom_apps SET state=?1,version=version+1 WHERE id=?2 AND closed IS NULL AND version=?3",
             params![data, site.app, body.version],
@@ -1983,5 +2071,177 @@ mod tests {
             html.contains("Acme Ops") && !html.contains("Beta Co"),
             "{html}"
         );
+    }
+
+
+    /// Give app `a` a deals table and functions, then add two people's rows as the owner.
+    async fn deals_app(f: &Fixture, owner: &str, a: &str) -> (String, String) {
+        let tables = crate::tables::parse_tables(Some(&json!({
+            "deals": {"columns": {"name": {"type": "text"}, "email": {"type": "text"}}}
+        })))
+        .unwrap();
+        let functions = crate::tables::parse_functions(Some(&json!({
+            "add": {"code": "function (input, db) { return db.insert('deals', input); }"},
+            "one": {"code": "function (input, db) { return db.get('deals', input.id); }"},
+            "rename": {"code": "function (input, db) { return db.update('deals', input.id, {name: input.name}); }"}
+        })))
+        .unwrap();
+        let snapshot = json!({"tables": tables, "functions": functions}).to_string();
+        let id = a.to_owned();
+        f.db.transact(move |conn, _| {
+            conn.execute("UPDATE custom_apps SET snapshot=?1 WHERE id=?2", params![snapshot, id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let mut ids = Vec::new();
+        for (name, email) in [("Ana deal", "ana@acme.test"), ("Bob deal", "bob@beta.test")] {
+            let (code, out, _) = call(
+                f,
+                "studio.local.test",
+                "POST",
+                &format!("/api/apps/{a}/fn/add"),
+                owner,
+                Some(json!({"input": {"name": name, "email": email}})),
+            )
+            .await;
+            assert_eq!(code, 200, "{out}");
+            ids.push(out["output"]["id"].as_str().unwrap().to_owned());
+        }
+        (ids[0].clone(), ids[1].clone())
+    }
+
+    #[tokio::test]
+    async fn a_signed_in_person_reads_and_changes_only_their_own_rows() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let host = "deals.example.test";
+        connect(&f, &owner, &a, host, json!({"mode":"open"})).await;
+        let (_ana_row, bob_row) = deals_app(&f, &owner, &a).await;
+        let ana = sign_in(&f, host, &a, "ana@acme.test").await;
+
+        // No rule yet: a signed-in person sees no rows; only the owner does.
+        let (code, out, _) = call(&f, host, "GET", "/api/site/tables/deals", &ana, None).await;
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(out["rows"], json!([]));
+
+        let rule = json!({"rule": {"kind": "match", "field": "email", "by": "email"}});
+        let path = format!("/api/apps/{a}/rows");
+        let (code, out, _) = call(&f, "studio.local.test", "POST", &path, &owner, Some(rule)).await;
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(out["sentence"], "Each person sees rows where email matches their email.");
+
+        let (_, mine, _) = call(&f, host, "GET", "/api/site/tables/deals", &ana, None).await;
+        let names: Vec<&str> = mine["rows"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["Ana deal"]);
+
+        // Another person's row: a get reads nothing, an update is 404 and changes nothing.
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/one", &ana, Some(json!({"input": {"id": bob_row}}))).await;
+        assert_eq!((code, &out["output"]), (200, &Value::Null), "{out}");
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/rename", &ana,
+            Some(json!({"input": {"id": bob_row, "name": "taken"}}))).await;
+        assert_eq!(code, 404, "{out}");
+        // A row added for someone else is refused; an empty field becomes the person's own.
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/add", &ana,
+            Some(json!({"input": {"name": "sneak", "email": "bob@beta.test"}}))).await;
+        assert_eq!(code, 403, "{out}");
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/add", &ana,
+            Some(json!({"input": {"name": "Ana two"}}))).await;
+        assert_eq!((code, out["output"]["email"].as_str()), (200, Some("ana@acme.test")), "{out}");
+
+        let (_, all, _) = call(&f, "studio.local.test", "GET", &format!("/api/apps/{a}/tables/deals"), &owner, None).await;
+        let bob = all["rows"].as_array().unwrap().iter().find(|r| r["id"] == json!(bob_row)).unwrap().clone();
+        assert_eq!(bob["name"], "Bob deal");
+
+        // View-as shows the owner exactly what Ana gets.
+        let (_, mine, _) = call(&f, host, "GET", "/api/site/tables/deals", &ana, None).await;
+        let (code, seen, _) = call(&f, "studio.local.test", "POST", &format!("/api/apps/{a}/view-as"), &owner,
+            Some(json!({"email": "Ana@Acme.test"}))).await;
+        assert_eq!(code, 200, "{seen}");
+        assert_eq!(seen["tables"]["deals"]["rows"], mine["rows"]);
+        assert_eq!(mine["rows"].as_array().unwrap().len(), 2);
+    }
+
+
+    #[tokio::test]
+    async fn a_signed_in_person_is_refused_an_owner_only_action_and_the_refusal_is_logged() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let host = "deals.example.test";
+        connect(&f, &owner, &a, host, json!({"mode":"open"})).await;
+        let tables = crate::tables::parse_tables(Some(&json!({
+            "deals": {"columns": {"name": {"type": "text"}, "risk": {"type": "yesno"}}}
+        })))
+        .unwrap();
+        let functions = crate::tables::parse_functions(Some(&json!({
+            "add": {"label": "Add deal", "who": "anyone", "writes": ["deals"],
+                "code": "function (input, db) { return db.insert('deals', {name: input.name}); }"},
+            "mark": {"label": "Mark churn risk", "who": ["owner"], "writes": ["deals"],
+                "code": "function (input, db) { return db.update('deals', input.id, {risk: true}); }"},
+            "who": {"code": "function (input, db, ctx) { return ctx.user; }"}
+        })))
+        .unwrap();
+        let snapshot = json!({"tables": tables, "functions": functions}).to_string();
+        let id = a.clone();
+        f.db.transact(move |conn, _| {
+            conn.execute("UPDATE custom_apps SET snapshot=?1 WHERE id=?2", params![snapshot, id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let rule = json!({"rule": {"kind": "all", "confirm": true}});
+        let (code, out, _) = call(&f, "studio.local.test", "POST", &format!("/api/apps/{a}/rows"), &owner, Some(rule)).await;
+        assert_eq!(code, 200, "{out}");
+        let ana = sign_in(&f, host, &a, "ana@acme.test").await;
+        let (code, added, _) = call(&f, host, "POST", "/api/site/fn/add", &ana, Some(json!({"input": {"name": "Acme"}}))).await;
+        assert_eq!(code, 200, "{added}");
+        let row = added["output"]["id"].as_str().unwrap().to_owned();
+        let (code, out, _) = call(&f, host, "POST", "/api/site/fn/mark", &ana, Some(json!({"input": {"id": row}}))).await;
+        assert_eq!(code, 403, "{out}");
+        let (_, seen, _) = call(&f, host, "GET", "/api/site/tables/deals", &ana, None).await;
+        assert_eq!(seen["rows"][0]["risk"], Value::Null);
+        // ctx.user is the session's person, whatever the input says.
+        let (_, who, _) = call(&f, host, "POST", "/api/site/fn/who", &ana,
+            Some(json!({"input": {"user": {"email": "boss@acme.test", "role": "owner"}}}))).await;
+        assert_eq!(who["output"], json!({"email": "ana@acme.test", "role": "user"}));
+        // The person cannot read the log; the owner sees both calls with Ana's email.
+        let (code, _, _) = call(&f, host, "GET", &format!("/api/apps/{a}/activity"), &ana, None).await;
+        assert_ne!(code, 200);
+        let (code, log, _) = call(&f, "studio.local.test", "GET", &format!("/api/apps/{a}/activity"), &owner, None).await;
+        assert_eq!(code, 200, "{log}");
+        let entries: Vec<(&str, &str, bool)> = log["entries"].as_array().unwrap().iter()
+            .map(|e| (e["action"].as_str().unwrap(), e["caller"].as_str().unwrap(), e["ok"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(entries, vec![("who", "ana@acme.test", true), ("mark", "ana@acme.test", false), ("add", "ana@acme.test", true)]);
+    }
+
+    #[tokio::test]
+    async fn publishing_everyone_all_customer_rows_needs_a_confirm() {
+        let (f, owner) = fixture().await;
+        let a = "a".repeat(32);
+        let tables = crate::tables::parse_tables(Some(&json!({
+            "customers": {"object": "customer", "columns": {"name": {"type": "text"}, "email": {"type": "text"}}}
+        })))
+        .unwrap();
+        let snapshot = json!({"tables": tables}).to_string();
+        let id = a.clone();
+        f.db.transact(move |conn, _| {
+            conn.execute("UPDATE custom_apps SET snapshot=?1 WHERE id=?2", params![snapshot, id])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let path = format!("/api/apps/{a}/rows");
+        let everyone = json!({"rule": {"kind": "all", "confirm": true}});
+        let (code, out, _) = call(&f, "studio.local.test", "POST", &path, &owner, Some(everyone)).await;
+        assert_eq!(code, 200, "{out}");
+        assert_eq!(out["check"]["blocked"], true, "{out}");
+        let attach = json!({"method":"attach","hostname":"crm.example.test","signIn":{"mode":"open"}});
+        let (code, out) = domain(&f, &owner, &a, attach.clone()).await;
+        assert_eq!(code, 403, "{out}");
+        let mut confirmed = attach;
+        confirmed["confirmExposure"] = json!(true);
+        let (code, out) = domain(&f, &owner, &a, confirmed).await;
+        assert_eq!(code, 200, "{out}");
     }
 }

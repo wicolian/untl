@@ -39,11 +39,11 @@ const SHIM = `(function () {
   };
 })()`;
 
-const DRIVER = `(function (fn, input, db) {
+const DRIVER = `(function (fn, input, db, ctx) {
   const stringify = JSON.stringify;
   let value;
   try {
-    value = fn(input, db);
+    value = fn(input, db, ctx);
   } catch (e) {
     let message = 'The function failed.';
     try {
@@ -98,7 +98,22 @@ function setup(scope, module, host) {
   return { runtime, vm, deadline, evaluate };
 }
 
-async function runFunction({ code, input, host }) {
+// The caller as the server resolved it, frozen so the function cannot change it.
+// Never taken from input: ctx.user is who the server says called.
+function ctxLiteral(ctx) {
+  const value = ctx && typeof ctx === 'object' ? ctx : {};
+  const user = value.user && typeof value.user === 'object' ? value.user : {};
+  const app = value.app && typeof value.app === 'object' ? value.app : {};
+  const plain = {
+    user: { email: typeof user.email === 'string' ? user.email : null, role: typeof user.role === 'string' ? user.role : 'guest' },
+    app: { id: typeof app.id === 'string' ? app.id : null },
+    action: typeof value.action === 'string' ? value.action : null,
+    reason: typeof value.reason === 'string' ? value.reason : null,
+  };
+  return JSON.stringify(JSON.stringify(plain)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+}
+
+async function runFunction({ code, input, host, ctx }) {
   const module = await load();
   return Scope.withScope(scope => {
     const { runtime, vm, deadline, evaluate } = setup(scope, module, host);
@@ -127,7 +142,14 @@ async function runFunction({ code, input, host }) {
     } catch {
       return { ok: false, kind: 'internal', error: 'Invalid function input.' };
     }
-    const result = vm.callFunction(driver, vm.undefined, fn, inputHandle, db);
+    let ctxHandle;
+    try {
+      ctxHandle = evaluate('(function (o) { Object.freeze(o.user); Object.freeze(o.app); return Object.freeze(o); })(JSON.parse(' +
+        ctxLiteral(ctx) + '))');
+    } catch {
+      return { ok: false, kind: 'internal', error: 'Could not start the function.' };
+    }
+    const result = vm.callFunction(driver, vm.undefined, fn, inputHandle, db, ctxHandle);
     if (result.error) {
       result.error.dispose();
       return {

@@ -153,7 +153,7 @@
 }
 .gv-lede {
   color: var(--body);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.5;
 }
 
@@ -265,7 +265,7 @@
   width: 100%;
   padding: 0;
   margin-bottom: 12px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 550;
 }
 .gv-crit legend .gv-quiet {
@@ -378,7 +378,7 @@
 }
 .gv-queue-title,
 .gv-row-title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 500;
   color: var(--ink);
   overflow: hidden;
@@ -431,7 +431,7 @@
   border-radius: 8px;
   background: var(--panel);
   color: var(--ink);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 550;
   white-space: nowrap;
   transition:
@@ -472,16 +472,16 @@
   align-items: flex-start;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, #d92d20 40%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line));
   border-radius: 8px;
-  background: color-mix(in srgb, #d92d20 8%, var(--panel));
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
   color: var(--ink);
   font-size: 13px;
   line-height: 1.45;
 }
 .gv-error svg {
   margin-top: 2px;
-  color: #d92d20;
+  color: var(--danger);
 }
 :root[data-mode="dark"] .gv-error svg {
   color: #ff8a80;
@@ -626,7 +626,7 @@
   animation: gv-rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .gv-sheet h2 {
-  font-size: 22px;
+  font-size: 24px;
   line-height: 1.2;
   font-weight: 600;
   letter-spacing: -0.035em;
@@ -681,7 +681,7 @@
   color: var(--accent);
 }
 .gv-notice h1 {
-  font-size: 26px;
+  font-size: 28px;
   line-height: 1.15;
   font-weight: 600;
   letter-spacing: -0.04em;
@@ -692,7 +692,7 @@
   flex-direction: column;
   gap: 8px;
   color: var(--body);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.55;
   max-width: 46ch;
 }
@@ -836,7 +836,7 @@
   text-wrap: balance;
 }
 .gv-cert-for {
-  font-size: 15px;
+  font-size: 16px;
   color: #515762;
   overflow-wrap: anywhere;
 }
@@ -863,7 +863,7 @@
   text-align: right;
 }
 .gv-cert-label {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: #626b78;
@@ -889,7 +889,7 @@
     padding: 0 24px;
   }
   .gv-intro h1 {
-    font-size: 34px;
+    font-size: 32px;
   }
   .gv-card-head {
     padding: 24px 24px 20px;

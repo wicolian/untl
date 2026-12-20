@@ -14,6 +14,7 @@ access or own-domain sign-in, and never see Studio.
 | Create, edit, publish, close apps; builds and drafts | yes | yes | no | no |
 | Connect lists and connections; link on the map | yes | yes | no | no |
 | Templates, skills, plans, stand-ins, evidence | yes | yes | no | no |
+| Save and open gallery templates; publish, unpublish or remove a template | save and open: yes; publish: yes | save and open: yes; publish: no | no | no |
 | Delete an app | yes | no | no | no |
 | Own domain for an app (`/api/apps/{id}/domain`) | yes | no | no | no |
 | Shared objects: turn the map store on, bind or cap objects | yes | no | no | no |
@@ -53,27 +54,73 @@ Rules that always hold:
 - Routes that use their own token instead of the session (guest links, shared
   apps, own-domain sites, webhooks, agent bearer tokens) are not changed.
 
-## Where roles are off
+## Hosted sharing
 
-- **Hosted (`UNTL_WORKSPACE_SCOPE` set):** each hosted account is its own
-  SQLite database. The operator maps a session to one scope with the record
-  `sid:<hash(session)> -> scope`, where `scope` is `account:<hash(email)>` for
-  the account that signed in (`operator/index.js`, `route()`). A member's own
-  sign-in therefore lands in their own database, never in the shared one. Until
-  the operator can map a member's session to the shared scope (see below), the
-  member routes answer 404 `MEMBERS_UNAVAILABLE` and hosted workspaces stay
-  single-owner, exactly as before. Billing on hosted is answered by the
-  operator for the session's own scope, so only that account's owner reaches it.
-- **Demo workspaces:** single-owner. The member routes answer 404.
+Each hosted account is its own SQLite database, loaded and saved by the
+operator (`operator/index.js`, helpers in `operator/members.js`). Sharing a
+hosted workspace works through operator records, never by opening a second
+database:
 
-## Hosted next step (not built)
+| Record | Points at | Written when |
+|---|---|---|
+| `invite:<hash(token)>` | shared scope, invited email, expiry | the owner invites |
+| `sid:<hash(session)>` | shared scope, member flag, role | the member accepts or switches |
+| `mem:<scope>:<hash(email)>` | role, name, the member's session ids | accept, role change |
+| `memberof:<own scope>` | the shared scopes the account belongs to | accept, removal |
 
-To share a hosted workspace, the operator needs: an `invite:<hash(token)>`
-record pointing at the shared scope (like `link:` for guest links), an accept
-route that checks the signed-in scope equals `account:<hash(invited email)>`,
-and on accept a new `sid:` record for the member's session pointing at the
-shared scope, with the members row written inside the shared database. The
-Rust side (members table, policy, `access`) is already the same code.
+- **Invite.** The owner invites in the shared database as on self-host. The
+  operator stores the `invite:` record and emails the link through the same SES
+  path as the sign-in code (subject and sender use the workspace brand). Mail is
+  limited to 20 invites per workspace per day; the copy-link fallback always
+  stays. Without `UNTL_INVITE_FROM` (or `UNTL_SITE_FROM`) no mail is sent and the
+  owner copies the link.
+- **Accept.** The person signs in to their own account first. The operator
+  accepts only when their own scope is `account:<hash(invited email)>`, deletes
+  the `invite:` record (single use), and passes the verified email to the Rust
+  binary as `member`. Rust then treats it as the `HostedMember` request
+  extension, which only the operator input can set. A wrong email is 403, a
+  used or expired invite is 410.
+- **Session.** In the shared database the member is a guest row (no password)
+  with a session row for their own session cookie. The `sid:` record maps that
+  session to the shared scope, so the member reaches that one database and
+  nothing else. `members::check` enforces their role there, the same code as
+  self-host. A guest row with no membership resolves to signed out.
+- **Remove.** Removing a member or changing a role returns a `roster` to the
+  operator, which deletes or rewrites every `sid:` record of that member at once.
+  Their next request lands in their own workspace.
+- **Switch.** `GET /api/workspaces` lists the own workspace (`id: "own"`) and the
+  shared scopes from `memberof:`. Switching to a shared scope maps the session
+  again after Rust confirms the membership (`POST /api/workspaces/attach`).
+- **Billing** is always the session's own account. A member session in a shared
+  scope gets 403 `ROLE_FORBIDDEN` on `/api/billing/*`.
+- **Demo workspaces** stay single-owner. The member routes answer 404.
+
+The operator needs `ses:SendEmail` and a sender address for invite mail; both
+are infrastructure settings, not code.
+
+## Your own name
+
+`GET /api/state` and sign-in return `user` (the signed-in person's own name and
+email), `role` and `workspace` (`{id, name, shared}`). The sidebar and the
+Account section show the member and whose workspace they work in, never the
+owner as if it were them. A viewer starts on Apps, does not see New app, and
+Publish is off with the reason on hover. In Settings, Connections, Brand, Model
+keys, Slack, Stand-ins and Workflows show one read-only line for a viewer.
+Billing shows for owners only. The server refuses these writes either way; the
+screens only stop people from meeting a refusal.
+
+## Audit log
+
+Every workspace keeps an audit log for 366 days: invites, joins, role changes,
+removals, cancelled invites, sign-ins (password or SSO) and SSO setting
+changes. The owner downloads it from Settings > Members as CSV or JSON for a
+date range of up to 400 days (`POST /api/members/audit {from, to}`, times in
+milliseconds). CSV cells that start with `=`, `+`, `-` or `@` get a leading
+quote so a spreadsheet does not run them. Other roles get 403.
+
+## Single sign-on
+
+See [sso.md](sso.md).
 
 ## API
 
@@ -88,3 +135,7 @@ Rust side (members table, policy, `access`) is already the same code.
 | `POST /api/invites/{token}/accept` | signed in with the invited email | Joins and switches to the workspace |
 | `GET /api/workspaces` | signed in | Own workspace and the ones you belong to |
 | `POST /api/workspaces/switch` `{workspace}` | signed in | Act on another workspace you belong to |
+| `POST /api/workspaces/attach` | hosted operator only | Maps a member session to a shared workspace |
+| `POST /api/members/audit` `{from, to}` | owner | Audit events as JSON and CSV |
+| `GET/POST /api/sso`, `POST /api/sso/remove` | owner, self-host | SSO settings |
+| `POST /api/sso/start` `{email}`, `GET /api/sso/callback` | anyone | SSO sign-in |

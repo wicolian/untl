@@ -80,7 +80,7 @@
   font: inherit;
   font-weight: 450;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 12px;
   min-width: 0;
   width: 100%;
@@ -91,7 +91,7 @@
   margin-top: 16px;
   padding: 14px;
   background: var(--well);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 .archive-impact svg {
   flex: none;

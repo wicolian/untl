@@ -15,6 +15,8 @@ const billing = require("./billing.js");
 const voice = require("./voice.js");
 const github = require("./github.js");
 const domains = require("./domains.js");
+const guestPull = require("./guestpull.js")({ readConnectorsKey: (...a) => readConnectorsKey(...a) });
+const members = require("./members.js");
 const { gzipSync, gunzipSync } = require("node:zlib");
 const { execFile } = require("node:child_process");
 const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
@@ -408,9 +410,57 @@ const billingStore = {
       item.stripeCustomerId = { S: fields.stripeCustomerId };
     if (typeof fields.subscriptionId === "string")
       item.subscriptionId = { S: fields.subscriptionId };
+    if (typeof fields.endedSubscriptionId === "string")
+      item.endedSubscriptionId = { S: fields.endedSubscriptionId };
     if (Number.isInteger(fields.pilotStartedAt))
       item.pilotStartedAt = { N: String(fields.pilotStartedAt) };
     await db.send(new PutItemCommand({ TableName, Item: item }));
+  },
+  // Sets only the plan and Stripe fields a webhook names: a spend limit the
+  // owner set a moment ago is never written back over.
+  async updatePlan(scope, fields) {
+    const names = { "#scope": "scope", "#updated": "updated" };
+    const values = {
+      ":scope": { S: scope },
+      ":now": { N: String(Math.floor(Date.now() / 1000)) },
+    };
+    const sets = ["#scope = :scope", "#updated = :now"];
+    const add = (field, value) => {
+      names["#" + field] = field;
+      values[":" + field] = value;
+      sets.push(`#${field} = :${field}`);
+    };
+    if (typeof fields.plan === "string") add("plan", { S: fields.plan });
+    if (typeof fields.stripeCustomerId === "string") add("stripeCustomerId", { S: fields.stripeCustomerId });
+    if (typeof fields.subscriptionId === "string") add("subscriptionId", { S: fields.subscriptionId });
+    if (typeof fields.endedSubscriptionId === "string") add("endedSubscriptionId", { S: fields.endedSubscriptionId });
+    if (Number.isInteger(fields.pilotStartedAt)) add("pilotStartedAt", { N: String(fields.pilotStartedAt) });
+    await db.send(
+      new UpdateItemCommand({
+        TableName,
+        Key: key(billing.billingId(scope)),
+        UpdateExpression: "SET " + sets.join(", "),
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: values,
+      }),
+    );
+  },
+  // Sets only the spend limit: the plan and Stripe ids on the row stay as
+  // they are, even if a webhook changed them a moment ago.
+  async setSpendLimit(scope, cents) {
+    await db.send(
+      new UpdateItemCommand({
+        TableName,
+        Key: key(billing.billingId(scope)),
+        UpdateExpression: "SET spendLimitCents = :cents, #scope = :scope, #updated = :now",
+        ExpressionAttributeNames: { "#scope": "scope", "#updated": "updated" },
+        ExpressionAttributeValues: {
+          ":cents": { N: String(cents) },
+          ":scope": { S: scope },
+          ":now": { N: String(Math.floor(Date.now() / 1000)) },
+        },
+      }),
+    );
   },
   async startPilot(scope, now) {
     try {
@@ -1021,9 +1071,12 @@ async function voiceRoute(event, host) {
     begin: (token) => invokeRuntime({ op: "voice-begin", token }),
     owner: async (session) => {
       if (!valid(session)) return null;
-      const scope = (await get("sid:" + hash(session)))?.scope.S;
+      const sid = await get("sid:" + hash(session));
+      const scope = sid?.scope.S;
       const prefix = host === "demo.untl.fyi" ? "demo:" : "account:";
       if (!scope?.startsWith(prefix)) return null;
+      // A viewer of a shared workspace changes nothing, so spends no voice.
+      if (sid?.member?.BOOL === true && sid?.role?.S === "viewer") return null;
       const { meta } = await load(scope);
       if (!meta) return null;
       return { mark: hash(scope), demo: scope.startsWith("demo:") };
@@ -1351,6 +1404,17 @@ async function route(event) {
   const signup = route === "/api/signup" && method === "POST";
   const login = route === "/api/login" && method === "POST";
   const guest = route.match(/^\/api\/guest\/([0-9a-f]{64})$/);
+  // Hosted team workspaces (members.js): an invite link reaches the shared
+  // scope it was made in; the workspace list and switch are answered here.
+  const invited = demo ? null : route.match(members.INVITE);
+  const hostedSpaces = !demo && method === "GET" && route === "/api/workspaces";
+  const hostedSwitch = !demo && method === "POST" && route === "/api/workspaces/switch";
+  const mstore = members.dynamoStore(db, TableName, key, { GetItemCommand, PutItemCommand, DeleteItemCommand, UpdateItemCommand });
+  let sessionRecord = null,
+    inviteInfo = null,
+    memberEmail = "",
+    joinOwn = "",
+    attaching = null;
   let scope,
     expires = 0;
   const binding = pilot ? "bot:" + hash(pilot.team + ":" + pilot.user) : "";
@@ -1398,6 +1462,20 @@ async function route(event) {
   } else if (guest) {
     scope = (await get("link:" + hash(guest[1])))?.scope.S;
     if (!scope?.startsWith(prefix)) return error(410, "This link has closed.");
+  } else if (invited && (invited[2] ? method === "POST" : method === "GET")) {
+    inviteInfo = await members.inviteTarget(mstore, invited[1]);
+    if (!invited[2]) {
+      if (!inviteInfo) return error(410, "This invite link has closed.");
+    } else {
+      if (!valid(session)) return error(401, "Sign in to continue.");
+      const sid = await get("sid:" + hash(session));
+      sessionRecord = { scope: sid?.scope.S, own: sid?.own?.S, member: sid?.member?.BOOL === true };
+      const checked = members.acceptCheck(sessionRecord, inviteInfo);
+      if (checked.refuse) return error(...checked.refuse);
+      joinOwn = checked.own;
+      memberEmail = inviteInfo.email;
+    }
+    scope = inviteInfo.scope;
   } else {
     // A GitHub install started on github.com comes back with no Untl session:
     // send the person to Studio with a plain message, not a JSON error.
@@ -1406,8 +1484,26 @@ async function route(event) {
           body: '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/?github=signin"><title>GitHub</title><a href="/?github=signin">Back to Untl</a>' }
       : error(401, "Sign in to continue.");
     if (!valid(session)) return signin();
-    scope = (await get("sid:" + hash(session)))?.scope.S;
+    const sid = await get("sid:" + hash(session));
+    scope = sid?.scope.S;
     if (!scope?.startsWith(prefix)) return signin();
+    sessionRecord = { scope, own: sid?.own?.S, member: sid?.member?.BOOL === true, role: sid?.role?.S };
+    if (hostedSpaces)
+      return { statusCode: 200, headers, body: JSON.stringify({ workspaces: await members.listWorkspaces(mstore, sessionRecord) }) };
+    if (hostedSwitch) {
+      const target = await members.switchTarget(mstore, sessionRecord, body.workspace);
+      if (!target) return error(404, "This workspace was not found.");
+      if (target.kind === "own") {
+        await members.switchOwn(mstore, session, target.scope);
+        const workspaces = await members.listWorkspaces(mstore, { ...sessionRecord, scope: target.scope });
+        return { statusCode: 200, headers, body: JSON.stringify({ workspaces }) };
+      }
+      // The shared database makes a session row for this member; then the
+      // session is mapped to it below.
+      attaching = target;
+      scope = target.scope;
+      memberEmail = target.email;
+    }
   }
   const build = builds.ROUTE.exec(route);
   if (build && !guest && !agent && !product) {
@@ -1424,6 +1520,8 @@ async function route(event) {
     );
   if (meta && (start || signup))
     return error(409, "This email is already registered.");
+  if (!demo && route.startsWith("/api/billing") && members.memberSession(sessionRecord))
+    return error(403, "Billing is managed by the person who created this workspace.", "ROLE_FORBIDDEN");
   if (!demo && route.startsWith("/api/billing")) {
     if (!billing.enabled()) return error(404, "Unknown route.");
     const out = await billing.route({
@@ -1432,6 +1530,8 @@ async function route(event) {
       body,
       scope,
       store: billingStore,
+      query: event.rawQueryString || "",
+      meter: (appId) => billing.meterFromSnapshot(bytes, appId, Date.now()),
     });
     if (out.status >= 400) return error(out.status, out.body.error, out.body.code);
     return { statusCode: out.status, headers, body: JSON.stringify(out.body) };
@@ -1549,6 +1649,37 @@ async function route(event) {
   const building = route === "/api/builds" && method === "POST";
   if (building && !nexusAllowed)
     return error(400, "AI generation is disabled on this server.");
+  // Hosted team records, after the shared database has saved the change.
+  let lastRoster = null;
+  const afterMembers = async (out) => {
+    let reply = null;
+    try { reply = JSON.parse(out.body); } catch { reply = null; }
+    if (!reply) return;
+    const current = { session, record: sessionRecord };
+    if (method === "POST" && route === "/api/members/invite" && typeof reply.token === "string") {
+      await members.recordInvite(mstore, { token: reply.token, scope, email: reply.email, expires: reply.expires });
+      let emailed = false;
+      if (await limit("invite-mail:" + hash(scope), 20, 86400)) {
+        try {
+          emailed = await members.sendInvite(members.inviteEmail({ to: reply.email, url: "https://" + host + reply.link,
+            workspace: reply.workspace, brand: reply.brand, role: reply.role }));
+        } catch (e) {
+          console.warn("Untl invite email failed", e?.name);
+        }
+      }
+      out.body = JSON.stringify({ ...reply, emailed });
+    }
+    if (invited?.[2] && joinOwn)
+      await members.recordJoin(mstore, { session, scope, own: joinOwn, email: memberEmail, role: reply.role,
+        name: reply.workspace?.name, token: invited[1] });
+    if (attaching) {
+      await members.mapSession(mstore, { session, scope, own: sessionRecord.own || sessionRecord.scope,
+        email: attaching.email, role: reply.role || attaching.role, name: reply.workspace?.name || attaching.name });
+      const workspaces = await members.listWorkspaces(mstore, { ...sessionRecord, scope });
+      out.body = JSON.stringify({ workspaces });
+    }
+    if (lastRoster) await members.applyRoster(mstore, scope, lastRoster, current, reply.workspace?.name);
+  };
   let dir = null;
   let claimSettled = !draftClaim?.owned;
   try {
@@ -1576,10 +1707,12 @@ async function route(event) {
         method,
         pilot: pilot || null,
         agent: product || agent,
-        path: start ? "/api/signup" : route + (query ? "?" + query : ""),
+        path: attaching ? "/api/workspaces/attach" : start ? "/api/signup" : route + (query ? "?" + query : ""),
         host,
         cookie: valid(session) && !guest ? "untl_session=" + session : "",
-        body: method === "POST" ? JSON.stringify(body) : "",
+        body: attaching ? "{}" : method === "POST" ? JSON.stringify(body) : "",
+        // Verified above: the session's own account is this email's account.
+        member: memberEmail || null,
       },
       "--invoke",
       {
@@ -1593,6 +1726,7 @@ async function route(event) {
         connectors: connectorsKey,
       },
     );
+    lastRoster = response.roster || null;
     const changed = await readFile(path.join(dir, "account.db"));
     const out = { statusCode: response.status,
       headers: response.html ? { ...headers, "content-type": "text/html; charset=utf-8" } : headers,
@@ -1685,6 +1819,7 @@ async function route(event) {
         }),
       );
     claimSettled = true;
+    if (!demo) await afterMembers(out);
     return out;
   } finally {
     if (!claimSettled) await releaseDraftClaim();
@@ -1703,6 +1838,16 @@ function workspaceRetry(event) {
   );
 }
 exports.handler = async (event, context) => {
+  // The guest-pull function (infra/guestpull.tf) runs this package for one
+  // task only and refuses everything else, web requests included.
+  if (process.env.UNTL_ONLY_TASK) {
+    if (!Object.hasOwn(event, "requestContext") && event.task === process.env.UNTL_ONLY_TASK && event.task === guestPull.TASK)
+      return guestPull.work(event);
+    return { ok: false, error: "This function only reads prospect sources." };
+  }
+  // The guest runtime asks for one prospect source read (operator/guestpull.js).
+  if (!Object.hasOwn(event, "requestContext") && event.task === guestPull.TASK)
+    return guestPull.work(event);
   if (
     !Object.hasOwn(event, "requestContext") &&
     event.task === "untl.retire.v1"

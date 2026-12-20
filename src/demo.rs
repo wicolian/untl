@@ -7,9 +7,17 @@
 //! guest links Orders.customer to Customers.email on the map. Fixed files and
 //! rows only: no model call. Real accounts never get any of it.
 use crate::{
-    api::Outcome,
-    appfile, context, projects,
+    api::{Error, Outcome, owner},
+    appfile, context,
+    db::Database,
+    projects,
     store::{self, Mode},
+};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, header},
+    routing::post,
 };
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -23,17 +31,32 @@ const ORIGIN: &str = "Sample company";
 /// A demo guest: the operator creates it on demo.untl.fyi with a reserved
 /// `.invalid` address that no person can own.
 pub fn wanted(host: &str, email: &str) -> bool {
-    email.ends_with("@demo.invalid")
-        && (host == "demo.untl.fyi"
-            || std::env::var("UNTL_WORKSPACE_SCOPE").is_ok_and(|s| s.starts_with("demo:")))
+    let scope = std::env::var("UNTL_WORKSPACE_SCOPE").ok();
+    let hosted = std::env::var("UNTL_NEXUS_HOSTED").as_deref() == Ok("1");
+    wanted_in(scope.as_deref(), hosted, host, email)
+}
+
+/// The server decides, not the request: the operator gives each hosted
+/// workspace its scope (`demo:` only for demo.untl.fyi), so a request to an
+/// account sending `Host: demo.untl.fyi` gets nothing. Only a server the
+/// operator does not run (a self-host or a local Studio, no scope) still goes
+/// by the demo host name.
+fn wanted_in(scope: Option<&str>, hosted: bool, host: &str, email: &str) -> bool {
+    if !email.ends_with("@demo.invalid") {
+        return false;
+    }
+    match scope.filter(|s| !s.is_empty()) {
+        Some(scope) => scope.starts_with("demo:"),
+        None => !hosted && host == "demo.untl.fyi",
+    }
 }
 
 /// True when this owner's workspace holds the seeded sample apps.
 pub fn seeded(conn: &Connection, owner: i64) -> Outcome<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM project_versions v JOIN projects p ON p.id=v.project
-          WHERE p.owner=?1 AND v.author=?2)",
-        params![owner, AUTHOR],
+          WHERE p.owner=?1 AND v.author IN (?2, ?3))",
+        params![owner, AUTHOR, STORY],
         |r| r.get(0),
     )?)
 }
@@ -92,7 +115,7 @@ fn customers_list() -> Value {
         .collect();
     json!({
         "name": "Customers", "provider": "csv", "key": "email",
-        "description": "Sample customers of Juniper Supply, a made-up coffee gear shop.",
+        "description": "Sample customers of Juniper Data, a made-up data pipeline tool.",
         "origin": ORIGIN, "fields": ["name", "email", "plan", "city"], "rows": rows,
     })
 }
@@ -117,7 +140,7 @@ fn orders_list() -> Value {
         .collect();
     json!({
         "name": "Orders", "provider": "csv", "key": "number",
-        "description": "Sample orders of Juniper Supply. Each customer is a Customers email.",
+        "description": "Sample orders of Juniper Data plans. Each customer is a Customers email.",
         "origin": ORIGIN, "fields": ["number", "customer", "total", "placed"], "rows": rows,
     })
 }
@@ -143,7 +166,7 @@ fn people_tables() -> Value {
 fn load_people() -> String {
     let people: Vec<String> = CUSTOMERS.iter().map(|(name, email, ..)| format!("['{name}','{email}']")).collect();
     format!(
-        "if (db.list('orders', {{limit: 1}}).length) throw new Error('Sample rows are already loaded.');
+        "if (db.list('orders', {{limit: 1}}).length) return {{loaded: false}};
   const known = db.list('customers', {{limit: 500}});
   const people = [{}];
   const c = people.map(([name, email]) => (known.find((k) => k.email === email) || db.insert('customers', {{name, email}})).id);
@@ -185,9 +208,9 @@ fn support_desk() -> String {
         "add_customer": {"code": ADD_CUSTOMER},
         "load_sample": {"ownerOnly": true, "code": format!("function (input, db) {{
   {}
-  db.insert('tickets', {{subject: 'Grinder arrived with a cracked hopper', customer: c[0], order: o[0], status: 'open', priority: 'high'}});
-  db.insert('tickets', {{subject: 'Change delivery address for JS-1042', customer: c[1], order: o[1], status: 'open', priority: 'normal'}});
-  db.insert('tickets', {{subject: 'How do I descale the kettle?', customer: c[2], status: 'closed', priority: 'low'}});
+  db.insert('tickets', {{subject: 'Nightly sync failed after a schema change', customer: c[0], order: o[0], status: 'open', priority: 'high'}});
+  db.insert('tickets', {{subject: 'Change the billing address for JS-1042', customer: c[1], order: o[1], status: 'open', priority: 'normal'}});
+  db.insert('tickets', {{subject: 'How do I rotate an API key?', customer: c[2], status: 'closed', priority: 'low'}});
   return {{loaded: true}};
 }}", load_people())},
     });
@@ -197,7 +220,7 @@ fn support_desk() -> String {
     }]);
     file(
         "Support desk",
-        "Customer tickets for Juniper Supply, linked to the customer and the order.",
+        "Customer tickets for Juniper Data, linked to the customer and the order.",
         "tickets",
         tables,
         functions,
@@ -230,14 +253,14 @@ fn refunds() -> String {
         "add_customer": {"code": ADD_CUSTOMER},
         "load_sample": {"ownerOnly": true, "code": format!("function (input, db) {{
   {}
-  db.insert('refunds', {{order: o[0], customer: c[0], amount: 84, reason: 'Cracked hopper on arrival', status: 'requested'}});
-  db.insert('refunds', {{order: o[2], customer: c[2], amount: 12, reason: 'Late delivery credit', status: 'approved'}});
+  db.insert('refunds', {{order: o[0], customer: c[0], amount: 84, reason: 'Charged twice at renewal', status: 'requested'}});
+  db.insert('refunds', {{order: o[2], customer: c[2], amount: 12, reason: 'Credit for a sync outage', status: 'approved'}});
   return {{loaded: true}};
 }}", load_people())},
     });
     file(
         "Refunds",
-        "Refund requests for Juniper Supply orders, approved by the owner.",
+        "Refund requests for Juniper Data orders, approved by the owner.",
         "refunds",
         tables,
         functions,
@@ -400,3 +423,686 @@ select{appearance:none;padding-right:32px;background-image:url("data:image/svg+x
 </body>
 </html>
 "#;
+
+// ---------------------------------------------------------------- the POC story
+//
+// `POST /api/demo/story` turns a new demo workspace into the sales engineer's
+// week, with no model call: the sample SaaS map (accounts, contacts, deals,
+// tickets, product usage) with two prospects added, two live POCs from the POC
+// starters with row rules, a closed POC whose result went to the CRM, usage
+// and audit rows, and one identity match waiting for review. The web client
+// calls it once, right after `/api/demo` starts the workspace. It runs only in
+// a demo workspace, and only once.
+//
+// It goes through the same publish path as Studio (`apps::publish`), so on the
+// hosted service each app deploys to the runtime, its rule is pushed there,
+// and its rows are added by the app's own owner functions.
+
+/// The author of the story's drafts. A second call finds them and stops.
+pub const STORY: &str = "Untl sample story";
+pub const ANA: &str = "ana@northwind.example";
+pub const BEN: &str = "ben@globex.example";
+const KAI: &str = "kai@brightline.example";
+const DAY: i64 = 86_400_000;
+const HOUR: i64 = 3_600_000;
+/// The map object of the vendor's product usage, read by the Northwind POC.
+pub const USAGE: &str = "usage";
+const USAGE_FIELDS: &[(&str, &str)] = &[
+    ("account", "text"),
+    ("domain", "text"),
+    ("feature", "text"),
+    ("events", "number"),
+    ("active_users", "number"),
+    ("week", "date"),
+];
+/// The deal the Northwind POC runs until. It is a seeded record: the demo
+/// has no CRM, so Untl never calls one for it.
+const NORTHWIND_DEAL: (&str, &str, &str) = ("hubspot:4021", "Northwind usage pilot", "Proposal");
+const BRIGHTLINE_DEAL: (&str, &str, &str) = ("hubspot:4007", "Brightline sync pilot", "Closed won");
+
+/// The usage rows of the two prospects: (account, domain, feature, events, active users, week).
+const USAGE_ROWS: &[(&str, &str, &str, i64, i64, &str)] = &[
+    ("Northwind", "northwind.example", "Pipelines", 420, 38, "2026-12-07"),
+    ("Northwind", "northwind.example", "Alerts", 160, 21, "2026-12-07"),
+    ("Northwind", "northwind.example", "Exports", 95, 12, "2026-12-07"),
+    ("Northwind", "northwind.example", "Pipelines", 510, 41, "2026-12-14"),
+    ("Northwind", "northwind.example", "Alerts", 188, 24, "2026-12-14"),
+    ("Northwind", "northwind.example", "Exports", 131, 15, "2026-12-14"),
+    ("Globex", "globex.example", "Pipelines", 300, 25, "2026-12-07"),
+    ("Globex", "globex.example", "Alerts", 80, 9, "2026-12-07"),
+    ("Globex", "globex.example", "Pipelines", 344, 27, "2026-12-14"),
+    ("Globex", "globex.example", "Approvals", 62, 7, "2026-12-14"),
+];
+
+pub fn routes() -> Router<Database> {
+    Router::new().route("/api/demo/story", post(story))
+}
+
+/// One app of the story, planned in the first transaction and launched after.
+struct Planned {
+    project: String,
+    title: String,
+    file: String,
+    deadline: i64,
+}
+
+struct Plan {
+    user: i64,
+    dashboard: Planned,
+    approval: Planned,
+    closed: Planned,
+}
+
+/// True when the story was already added to this workspace.
+fn storied(conn: &Connection, owner: i64) -> Outcome<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_versions v JOIN projects p ON p.id=v.project
+          WHERE p.owner=?1 AND v.author=?2)",
+        params![owner, STORY],
+        |r| r.get(0),
+    )?)
+}
+
+/// The story's running and closed apps, by title.
+fn story_apps(conn: &Connection, owner: i64) -> Outcome<Value> {
+    let mut q = conn.prepare(
+        "SELECT DISTINCT a.id, a.title, a.closed IS NOT NULL FROM custom_apps a
+          JOIN project_versions v ON v.project=a.project
+         WHERE a.owner=?1 AND v.author=?2 ORDER BY a.created",
+    )?;
+    let apps = q
+        .query_map(params![owner, STORY], |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "closed": r.get::<_, bool>(2)?}))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!({"ready": true, "apps": apps}))
+}
+
+async fn story(State(db): State<Database>, h: HeaderMap, Json(body): Json<Value>) -> Outcome<Json<Value>> {
+    let host = h
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    // The viewer's clock decides what "today" means for the app that ends today.
+    let tz_offset = body.get("tzOffset").and_then(Value::as_i64).unwrap_or(0);
+    let planned = db
+        .transact(move |conn, now| {
+            let user = owner(conn, &h)?;
+            let email: String = conn.query_row("SELECT email FROM owners WHERE id=?1", [user], |r| r.get(0))?;
+            // Real accounts never get the story, and never learn the route exists.
+            if !wanted(&host, &email) {
+                return Err(Error::missing());
+            }
+            if storied(conn, user)? {
+                return Ok(Err(story_apps(conn, user)?));
+            }
+            Ok(Ok(plan(conn, user, now, tz_offset)?))
+        })
+        .await?;
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(ready) => return Ok(Json(ready)),
+    };
+    let user = plan.user;
+    let remote = crate::cloud::origin().is_some();
+
+    // Northwind: the usage dashboard on the product usage object.
+    let dashboard = launch(&db, user, &plan.dashboard).await?;
+    if remote {
+        // Hosted map records live in the runtime: the app's own owner function adds them.
+        run(&db, user, &dashboard, "load_sample", json!({}), None).await?;
+    }
+    set_rule(&db, user, &dashboard, json!({"kind": "match", "field": "domain", "by": "domain"})).await?;
+    // Ana opens it twice and runs one action.
+    run(&db, user, &dashboard, "view", json!({}), Some(ANA)).await?;
+
+    // Globex: the approval flow, with requests from Globex people.
+    let approval = launch(&db, user, &plan.approval).await?;
+    run(&db, user, &approval, "load_sample", json!({}), None).await?;
+    set_rule(&db, user, &approval, json!({"kind": "match", "field": "requester", "by": "domain"})).await?;
+    run(
+        &db,
+        user,
+        &approval,
+        "submit_request",
+        json!({"title": "Audit log export for security review", "requester": BEN, "detail": "Our security team needs a CSV of every approval.", "amount": 0, "at": "2026-12-19T10:20"}),
+        Some(BEN),
+    )
+    .await?;
+    if let Some(id) = first_row(&db, user, &approval, "requests", "title", "Sandbox workspace for QA").await? {
+        run(
+            &db,
+            user,
+            &approval,
+            "approve_request",
+            json!({"request": id, "by": "Dana Reyes", "at": "2026-12-19T11:05"}),
+            None,
+        )
+        .await?;
+    }
+
+    // Brightline: a POC that ran its course and closed when the deal was won.
+    let closed = launch(&db, user, &plan.closed).await?;
+    run(&db, user, &closed, "load_sample", json!({}), None).await?;
+    run(&db, user, &closed, "run_preview", json!({"at": "2026-12-11T15:40"}), None).await?;
+
+    let ids = (dashboard.clone(), approval.clone(), closed.clone());
+    db.transact(move |conn, now| backfill(conn, user, &ids, now)).await?;
+    crate::apps::status(&db, user, closed.clone(), true).await?;
+    let key = closed.clone();
+    db.transact(move |conn, now| {
+        // The close is a day ago in the story, after eight days of use.
+        conn.execute(
+            "UPDATE custom_apps SET closed=?1 WHERE id=?2 AND owner=?3",
+            params![now - DAY, key, user],
+        )?;
+        let usage = crate::usage::summary(conn, &key)?;
+        let title: String = conn.query_row("SELECT title FROM custom_apps WHERE id=?1", [&key], |r| r.get(0))?;
+        let (deal, name, stage) = BRIGHTLINE_DEAL;
+        conn.execute(
+            "INSERT INTO crm_app_deals(app,owner,deal,name,stage,checked,outcome,ended) VALUES(?1,?2,?3,?4,?5,?6,'won',?7)
+             ON CONFLICT(app) DO NOTHING",
+            params![key, user, deal, name, stage, now - DAY, now - DAY],
+        )?;
+        let note = crate::crm::note_text(&title, false, &usage, Some("Brightline signed for the sync add-on."));
+        conn.execute(
+            "INSERT INTO crm_results(owner,app,title,deal,name,stage,outcome,usage,pushed,at) VALUES(?1,?2,?3,?4,?5,?6,'won',?7,?8,?9)",
+            params![user, key, title, deal, name, stage, usage.to_string(), note, now - DAY + HOUR],
+        )?;
+        story_apps(conn, user)
+    })
+    .await
+    .map(Json)
+}
+
+/// The first transaction: lists, the usage object, the identity review and
+/// the three drafts. Nothing here calls out.
+fn plan(conn: &Connection, user: i64, now: i64, tz_offset: i64) -> Outcome<Plan> {
+    let remote = crate::cloud::origin().is_some();
+    // The story replaces the sample company's two drafts so Your apps lists
+    // only the three apps of the tour.
+    let seeded: Vec<String> = conn
+        .prepare(
+            "SELECT DISTINCT p.id FROM projects p JOIN project_versions v ON v.project=p.id
+             WHERE p.owner=?1 AND p.app IS NULL AND v.author=?2",
+        )?
+        .query_map(params![user, AUTHOR], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for project in seeded {
+        conn.execute("DELETE FROM project_versions WHERE project=?1", [&project])?;
+        conn.execute("DELETE FROM project_messages WHERE project=?1", [&project])?;
+        conn.execute("DELETE FROM map_caps WHERE app=?1 AND owner=?2", params![project, user])?;
+        conn.execute("DELETE FROM projects WHERE id=?1 AND owner=?2", params![project, user])?;
+    }
+    saas_map(conn, user, now)?;
+    store::set_enabled(conn, user, true, now)?;
+    let columns: serde_json::Map<String, Value> = USAGE_FIELDS
+        .iter()
+        .map(|(f, t)| ((*f).to_owned(), json!({"type": t})))
+        .collect();
+    let rows: Vec<Value> = if remote {
+        Vec::new()
+    } else {
+        USAGE_ROWS.iter().map(usage_row).collect()
+    };
+    store::seed_object(conn, user, USAGE, &columns, &rows, now)?;
+    match_review(conn, user, now)?;
+
+    let (title, file) = crate::templates::poc_file("poc-dashboard", Some((USAGE, USAGE_FIELDS)), None)?;
+    let file = retitle(&file, &title, "Northwind: usage dashboard", |parts| {
+        if remote {
+            // On the hosted service the object's records start in the runtime,
+            // added once by this owner function.
+            parts.tables["records"]["access"] = json!("write");
+            parts.functions["load_sample"] = json!({"ownerOnly": true, "code": usage_loader()});
+        }
+    })?;
+    let dashboard = draft(conn, user, "Northwind: usage dashboard", &file, now, now + 23 * HOUR)?;
+    store::grant_draft(conn, user, &dashboard.project, USAGE, if remote { Mode::Write } else { Mode::Read }, now)?;
+
+    let (title, file) = crate::templates::poc_file("poc-approval", None, Some("Globex"))?;
+    let file = retitle(&file, &title, "Globex: approval flow", |parts| {
+        parts.functions["load_sample"] = json!({"ownerOnly": true, "code": GLOBEX_REQUESTS});
+    })?;
+    let approval = draft(conn, user, "Globex: approval flow", &file, now + 1, end_of_local_day(now, tz_offset))?;
+
+    let (title, file) = crate::templates::poc_file("poc-integration", None, Some("Brightline"))?;
+    let file = retitle(&file, &title, "Brightline: sync preview", |_| {})?;
+    let closed = draft(conn, user, "Brightline: sync preview", &file, now + 2, now + 23 * HOUR)?;
+    Ok(Plan { user, dashboard, approval, closed })
+}
+
+/// A time later today in the viewer's day, a few minutes before local midnight.
+/// Near midnight it falls back to a moment just before the day turns.
+fn end_of_local_day(now: i64, offset_minutes: i64) -> i64 {
+    let offset = offset_minutes.clamp(-14 * 60, 14 * 60) * 60_000;
+    let local = now - offset;
+    let midnight = (local.div_euclid(DAY) + 1) * DAY + offset;
+    let room = midnight - now;
+    if room > 60_000 {
+        (midnight - 5 * 60_000).max(now + 60_000)
+    } else {
+        now + (room / 2).max(1_000)
+    }
+}
+
+fn draft(conn: &Connection, user: i64, title: &str, file: &str, at: i64, deadline: i64) -> Outcome<Planned> {
+    let (project, _) = projects::new_project(conn, user, title, file, "Opened from a POC starter", STORY, at)?;
+    Ok(Planned { project, title: title.into(), file: file.into(), deadline })
+}
+
+/// A starter file with its own title, and any change the story needs.
+fn retitle(file: &str, from: &str, to: &str, change: impl FnOnce(&mut appfile::Parts)) -> Outcome<String> {
+    let mut parts = appfile::parse(file)?;
+    parts.title = to.into();
+    parts.html = parts.html.replace(from, to);
+    change(&mut parts);
+    let out = appfile::write(&parts);
+    appfile::parse(&out)?;
+    Ok(out)
+}
+
+fn usage_row(r: &(&str, &str, &str, i64, i64, &str)) -> Value {
+    let (account, domain, feature, events, active_users, week) = *r;
+    json!({"account": account, "domain": domain, "feature": feature, "events": events, "active_users": active_users, "week": week})
+}
+
+/// Server code that adds the usage rows to the bound object once.
+fn usage_loader() -> String {
+    let rows: Vec<String> = USAGE_ROWS.iter().map(|r| usage_row(r).to_string()).collect();
+    format!(
+        "function (input, db) {{
+  if (db.list('records', {{limit: 1}}).length) return {{loaded: false}};
+  [{}].forEach((r) => db.insert('records', r));
+  return {{loaded: true}};
+}}",
+        rows.join(",")
+    )
+}
+
+/// Requests from Globex people (and one from Northwind, which Globex never sees).
+const GLOBEX_REQUESTS: &str = "function (input, db) {
+  if (db.list('requests', {limit: 1}).length) return {loaded: false};
+  [['Single sign-on for 40 analysts', 'ben@globex.example', 'Okta sign-in before the January rollout.', 0, '2026-12-17T09:30'],
+   ['Raise the export limit to 5 GB', 'ben@globex.example', 'The finance export stops at 2 GB.', 300, '2026-12-17T14:10'],
+   ['Sandbox workspace for QA', 'mia@globex.example', 'A copy of the pilot data for testing.', 0, '2026-12-18T11:00'],
+   ['Weekly digest for the ops team', 'ana@northwind.example', 'A Monday email with last week\\'s runs.', 0, '2026-12-18T16:45']]
+    .forEach(([title, requester, detail, amount, created]) => db.insert('requests', {title, requester, detail, amount, status: 'pending', created}));
+  return {loaded: true};
+}";
+
+/// The sample SaaS map with the story's prospects added, linked by account.
+fn saas_map(conn: &Connection, user: i64, now: i64) -> Outcome<()> {
+    let mut lists = crate::sources::sample_lists();
+    let add = |list: &mut Value, rows: Vec<Value>| {
+        if let Some(all) = list["rows"].as_array_mut() {
+            all.extend(rows);
+        }
+    };
+    for list in lists.iter_mut() {
+        match list["name"].as_str() {
+            Some("Account") => add(list, vec![
+                json!({"id": "ACC-1009", "name": "Northwind", "industry": "Wholesale", "region": "East", "employees": 420, "owner": "Dana Reyes", "arr_usd": 0, "health": "Prospect"}),
+                json!({"id": "ACC-1010", "name": "Globex", "industry": "Energy", "region": "South", "employees": 1600, "owner": "Dana Reyes", "arr_usd": 0, "health": "Prospect"}),
+                json!({"id": "ACC-1011", "name": "Brightline", "industry": "Software", "region": "West", "employees": 140, "owner": "Dana Reyes", "arr_usd": 36000, "health": "Good"}),
+            ]),
+            Some("Contact") => add(list, vec![
+                json!({"id": "CON-2017", "account_id": "ACC-1009", "name": "Ana Silva", "title": "Head of Data", "email": ANA, "phone": "+1-555-0410", "last_touch": "2026-12-18"}),
+                json!({"id": "CON-2018", "account_id": "ACC-1010", "name": "Ben Okoro", "title": "IT Manager", "email": BEN, "phone": "+1-555-0420", "last_touch": "2026-12-17"}),
+                json!({"id": "CON-2019", "account_id": "ACC-1011", "name": "Kai Lindqvist", "title": "CTO", "email": KAI, "phone": "+1-555-0430", "last_touch": "2026-12-12"}),
+            ]),
+            Some("Deal") => add(list, vec![
+                json!({"id": "DEAL-3013", "account_id": "ACC-1009", "name": NORTHWIND_DEAL.1, "stage": NORTHWIND_DEAL.2, "amount_usd": 54000, "close_date": "2027-01-20", "owner": "Dana Reyes", "created_at": "2026-12-01"}),
+                json!({"id": "DEAL-3014", "account_id": "ACC-1010", "name": "Globex approvals pilot", "stage": "Discovery", "amount_usd": 88000, "close_date": "2027-02-12", "owner": "Dana Reyes", "created_at": "2026-12-09"}),
+                json!({"id": "DEAL-3015", "account_id": "ACC-1011", "name": BRIGHTLINE_DEAL.1, "stage": BRIGHTLINE_DEAL.2, "amount_usd": 36000, "close_date": "2026-12-19", "owner": "Dana Reyes", "created_at": "2026-11-28"}),
+            ]),
+            Some("Product usage") => add(list, vec![
+                json!({"id": "USG-5025", "account_id": "ACC-1009", "week": "2026-12-14", "active_users": 41, "sessions": 260, "events": 829, "storage_gb": 3.2}),
+                json!({"id": "USG-5026", "account_id": "ACC-1010", "week": "2026-12-14", "active_users": 27, "sessions": 150, "events": 406, "storage_gb": 1.4}),
+            ]),
+            _ => {}
+        }
+    }
+    let mut ids: Vec<(String, String)> = Vec::new();
+    for list in lists {
+        let name = list["name"].as_str().unwrap_or_default().to_owned();
+        let saved = context::save_dataset(conn, user, list, now, None)?;
+        ids.push((name, saved["id"].as_str().unwrap_or_default().to_owned()));
+    }
+    let id = |name: &str| ids.iter().find(|(n, _)| n == name).map(|(_, i)| i.clone()).unwrap_or_default();
+    let accounts = id("Account");
+    for from in ["Contact", "Deal", "Ticket", "Product usage"] {
+        context::link(
+            conn,
+            user,
+            json!({"fromId": id(from), "fromField": "account_id", "toId": accounts, "toField": "id", "label": "belongs to"}),
+        )?;
+    }
+    // A second list of companies, from a trade show, so the map has one match
+    // to review: "NORTHWIND Inc" there is "Northwind" in Account.
+    context::save_dataset(
+        conn,
+        user,
+        json!({
+            "name": "Trade show companies", "provider": "csv", "key": "badge",
+            "description": "Sample data. Companies that visited the booth at a trade show.",
+            "origin": ORIGIN, "fields": ["badge", "name", "city", "visited"],
+            "rows": [
+                {"badge": "TS-01", "name": "NORTHWIND Inc", "city": "Boston", "visited": "2026-11-12"},
+                {"badge": "TS-02", "name": "Pinecrest Labs", "city": "Denver", "visited": "2026-11-12"},
+                {"badge": "TS-03", "name": "Halvard Robotics", "city": "Austin", "visited": "2026-11-13"},
+            ],
+        }),
+        now,
+        None,
+    )?;
+    Ok(())
+}
+
+/// Accept the matches the sample company already holds (the same customer in
+/// its Customers list and its customer object), so the review opens on the
+/// one pair a person must decide: Northwind and NORTHWIND Inc.
+fn match_review(conn: &Connection, user: i64, now: i64) -> Outcome<()> {
+    let object = "customer";
+    let known: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM map_objects WHERE owner=?1 AND name=?2)",
+        params![user, object],
+        |r| r.get(0),
+    )?;
+    if !known {
+        return Ok(());
+    }
+    for pair in crate::identity::candidates(conn, user, object)? {
+        let (a, b) = (&pair["a"], &pair["b"]);
+        let same = a["name"].is_string() && a["name"] == b["name"];
+        let sample = [a, b].iter().all(|r| matches!(r["label"].as_str(), Some("customer" | "Customers")));
+        if !(same && sample) {
+            continue;
+        }
+        let r = |v: &Value| crate::identity::Ref {
+            source: v["source"].as_str().unwrap_or_default().to_owned(),
+            id: v["id"].as_str().unwrap_or_default().to_owned(),
+        };
+        // A pair joined by an earlier accept in this loop is already one record.
+        let _ = crate::identity::accept(conn, user, object, &r(a), &r(b), "Untl sample", now);
+    }
+    Ok(())
+}
+
+async fn launch(db: &Database, user: i64, p: &Planned) -> Outcome<String> {
+    let input: crate::apps::Launch = serde_json::from_value(json!({
+        "title": p.title, "html": p.file, "file": p.file, "selection": [],
+        "deadline": p.deadline, "project": p.project,
+    }))
+    .map_err(|_| Error::internal())?;
+    let out = crate::apps::publish(db, user, input).await?;
+    out["id"].as_str().map(str::to_owned).ok_or_else(Error::internal)
+}
+
+/// Run one function of a story app: as the owner, or as a signed-in outside
+/// person. On the hosted service the runtime runs it; the runtime takes only
+/// workspace callers from the server, so there a person's call runs as the
+/// owner and the usage feed still names the person.
+async fn run(db: &Database, user: i64, app: &str, name: &str, input: Value, person: Option<&str>) -> Outcome<()> {
+    if crate::cloud::origin().is_some() {
+        crate::cloud::owner_call(json!({
+            "op": "fn", "id": app, "name": name, "input": input,
+            "caller": {"role": "owner", "email": null},
+        }))
+        .await?;
+        return Ok(());
+    }
+    let (app, name, person) = (app.to_owned(), name.to_owned(), person.map(str::to_owned));
+    db.transact(move |conn, now| {
+        match person {
+            Some(email) => {
+                crate::tables::person_call(conn, &app, &email, &name, &json!({"input": input}), now)?;
+            }
+            None => {
+                crate::tables::seed_call(conn, &app, &name, &input, &crate::actions::Caller::legacy(true), now)?;
+            }
+        }
+        let _ = user;
+        Ok(())
+    })
+    .await
+}
+
+/// The id of the first row of `table` whose `field` is `value`.
+async fn first_row(db: &Database, user: i64, app: &str, table: &str, field: &str, value: &str) -> Outcome<Option<String>> {
+    let rows: Value = if crate::cloud::origin().is_some() {
+        crate::cloud::owner_call(json!({"op": "table", "id": app, "table": table})).await?["rows"].take()
+    } else {
+        let (app, table) = (app.to_owned(), table.to_owned());
+        db.transact(move |conn, _| {
+            let snapshot: String = conn.query_row(
+                "SELECT snapshot FROM custom_apps WHERE id=?1 AND owner=?2",
+                params![app, user],
+                |r| r.get(0),
+            )?;
+            let snapshot: Value = serde_json::from_str(&snapshot).unwrap_or(Value::Null);
+            let schema = crate::tables::schema_from(&snapshot["tables"])?;
+            let scope = store::scope(conn, &app)?;
+            Ok(json!(crate::tables::table_rows(conn, &scope, &schema, &table)?))
+        })
+        .await?
+    };
+    Ok(rows
+        .as_array()
+        .and_then(|list| list.iter().find(|r| r[field] == value))
+        .and_then(|r| r["id"].as_str())
+        .map(str::to_owned))
+}
+
+/// Save one app's row rule, as the Access sheet does, and send it to the
+/// hosted runtime when the app runs there.
+async fn set_rule(db: &Database, user: i64, app: &str, rule: Value) -> Outcome<()> {
+    let key = app.to_owned();
+    let pushed = db
+        .transact(move |conn, now| {
+            let snapshot: String = conn.query_row(
+                "SELECT snapshot FROM custom_apps WHERE id=?1 AND owner=?2",
+                params![key, user],
+                |r| r.get(0),
+            )?;
+            let snapshot: Value = serde_json::from_str(&snapshot).unwrap_or(Value::Null);
+            let schema = crate::tables::schema_from(&snapshot["tables"])?;
+            let parsed = crate::rows::parse_rule(&rule, &schema)?.ok_or_else(Error::internal)?;
+            conn.execute(
+                "INSERT INTO row_rules(app,owner,rule,updated) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(app) DO UPDATE SET rule=?3, updated=?4",
+                params![key, user, crate::rows::rule_json(&parsed).to_string(), now],
+            )?;
+            crate::rows::hosted_rule(conn, &key)
+        })
+        .await?;
+    crate::rows::push(app, pushed).await
+}
+
+/// Give the story its days: when each app started, who opened it, what they
+/// did, and the deal the Northwind POC runs until.
+fn backfill(conn: &Connection, user: i64, ids: &(String, String, String), now: i64) -> Outcome<()> {
+    use crate::usage::{Kind, record};
+    let (dashboard, approval, closed) = ids;
+    let started = [(dashboard, now - 2 * DAY), (approval, now - 2 * DAY + HOUR), (closed, now - 9 * DAY)];
+    for (app, at) in started {
+        conn.execute("UPDATE custom_apps SET created=?1 WHERE id=?2 AND owner=?3", params![at, app, user])?;
+    }
+    // Every audit line of the seed moves to the story's time, oldest first.
+    let mut q = conn.prepare("SELECT id, app FROM app_activity WHERE app IN (?1,?2,?3) ORDER BY id")?;
+    let lines = q
+        .query_map(params![dashboard, approval, closed], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (n, (id, app)) in lines.iter().enumerate() {
+        let base = if app == closed { now - 8 * DAY } else { now - DAY };
+        let at = base + n as i64 * 7 * 60_000;
+        conn.execute(
+            "UPDATE app_activity SET at=?1, entry=json_set(entry, '$.at', ?1) WHERE id=?2",
+            params![at, id],
+        )?;
+    }
+    let events: [(&str, &str, Kind, &str, i64); 11] = [
+        (dashboard, ANA, Kind::Open, "", now - DAY - 2 * HOUR),
+        (dashboard, ANA, Kind::Action, "view", now - DAY - 2 * HOUR + 4 * 60_000),
+        (dashboard, ANA, Kind::Open, "", now - 3 * HOUR),
+        (approval, BEN, Kind::Open, "", now - DAY + HOUR),
+        (approval, BEN, Kind::Action, "submit_request", now - DAY + HOUR + 6 * 60_000),
+        (closed, KAI, Kind::Open, "", now - 8 * DAY),
+        (closed, KAI, Kind::Action, "run_preview", now - 8 * DAY + 10 * 60_000),
+        (closed, KAI, Kind::Open, "", now - 6 * DAY),
+        (closed, crate::usage::LINK_VISITOR, Kind::Open, "", now - 5 * DAY),
+        (closed, KAI, Kind::Open, "", now - 3 * DAY),
+        (closed, KAI, Kind::Action, "add_record", now - 3 * DAY + 5 * 60_000),
+    ];
+    for (app, who, kind, label, at) in events {
+        record(conn, app, who, kind, label, at)?;
+    }
+    let (deal, name, stage) = NORTHWIND_DEAL;
+    // Checked "now" for the whole demo day: the seeded deal is never sent to a CRM.
+    conn.execute(
+        "INSERT INTO crm_app_deals(app,owner,deal,name,stage,checked) VALUES(?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(app) DO NOTHING",
+        params![dashboard, user, deal, name, stage, now + DAY],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod story_tests {
+    use crate::{api::router, db::Database, model::token};
+    use axum::{
+        Router,
+        body::{Body, to_bytes},
+        http::{Request, header},
+    };
+    use serde_json::{Value, json};
+    use std::path::PathBuf;
+    use tower::ServiceExt;
+
+    struct Fixture {
+        path: PathBuf,
+        app: Router,
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.path.parent().unwrap());
+        }
+    }
+
+    async fn call(app: &Router, host: &str, cookie: &str, path: &str, body: Value) -> (u16, Value, Option<String>) {
+        let req = if body.is_null() { Request::get(path) } else { Request::post(path) }
+            .header("host", host)
+            .header("origin", format!("https://{host}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::COOKIE, cookie);
+        let res = app.clone().oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let code = res.status().as_u16();
+        let set = res.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().split(';').next().unwrap().to_owned());
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null), set)
+    }
+
+    /// The server's scope decides, never the Host header: an account server
+    /// that is sent `Host: demo.untl.fyi` gives no demo seed or story.
+    #[test]
+    fn an_account_server_ignores_a_demo_host_header() {
+        let guest = "a1b2c3@demo.invalid";
+        assert!(!super::wanted_in(Some("account:abc"), true, "demo.untl.fyi", guest));
+        assert!(!super::wanted_in(None, true, "demo.untl.fyi", guest));
+        assert!(super::wanted_in(Some("demo:abc"), true, "app.untl.fyi", guest));
+        assert!(!super::wanted_in(Some("demo:abc"), true, "demo.untl.fyi", "owner@example.test"));
+    }
+
+    async fn signup(app: &Router, host: &str, email: &str) -> String {
+        let (code, out, cookie) =
+            call(app, host, "", "/api/signup", json!({"name": "Guest", "email": email, "password": "test-password"})).await;
+        assert_eq!(code, 200, "{out}");
+        cookie.unwrap()
+    }
+
+    fn rows<'a>(out: &'a Value, table: &str) -> &'a Vec<Value> {
+        out["tables"][table]["rows"].as_array().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_new_demo_workspace_tells_the_poc_story_and_each_prospect_sees_only_their_rows() {
+        let path = PathBuf::from("target").join(format!("test-{}", token())).join("state.sqlite3");
+        let db = Database::open(path.clone()).unwrap();
+        let f = Fixture { app: router(db, path.with_extension("dist")), path };
+        let demo = "demo.untl.fyi";
+        let guest = signup(&f.app, demo, "s7t8u9@demo.invalid").await;
+        let (code, out, _) = call(&f.app, demo, &guest, "/api/demo/story", json!({})).await;
+        assert_eq!(code, 200, "{out}");
+        let apps = out["apps"].as_array().unwrap();
+        let id = |title: &str| {
+            apps.iter().find(|a| a["title"] == title).unwrap_or_else(|| panic!("{title} in {out}"))["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let (dashboard, approval, closed) =
+            (id("Northwind: usage dashboard"), id("Globex: approval flow"), id("Brightline: sync preview"));
+        assert!(apps.iter().any(|a| a["title"] == "Brightline: sync preview" && a["closed"] == true));
+
+        // Both POCs run, with their rules.
+        let (_, rule, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}/rows"), Value::Null).await;
+        assert_eq!((rule["rule"]["field"].as_str(), rule["rule"]["by"].as_str()), (Some("domain"), Some("domain")), "{rule}");
+        let (_, rule, _) = call(&f.app, demo, &guest, &format!("/api/apps/{approval}/rows"), Value::Null).await;
+        assert_eq!((rule["rule"]["field"].as_str(), rule["rule"]["by"].as_str()), (Some("requester"), Some("domain")), "{rule}");
+
+        // View as: Ana sees only Northwind usage, Ben only Globex usage.
+        let view = |app: String, email: &'static str| {
+            let app_router = f.app.clone();
+            let guest = guest.clone();
+            async move { call(&app_router, demo, &guest, &format!("/api/apps/{app}/view-as"), json!({"email": email})).await }
+        };
+        let (code, ana, _) = view(dashboard.clone(), super::ANA).await;
+        assert_eq!(code, 200, "{ana}");
+        let ana_rows = rows(&ana, "records");
+        assert_eq!(ana_rows.len(), 6, "{ana}");
+        assert!(ana_rows.iter().all(|r| r["account"] == "Northwind"), "{ana}");
+        let (_, ben, _) = view(dashboard.clone(), super::BEN).await;
+        let ben_rows = rows(&ben, "records");
+        assert_eq!(ben_rows.len(), 4, "{ben}");
+        assert!(ben_rows.iter().all(|r| r["account"] == "Globex"), "{ben}");
+        // In the approval flow Ben sees Globex requests, never Ana's.
+        let (_, ben, _) = view(approval.clone(), super::BEN).await;
+        let requests = rows(&ben, "requests");
+        assert!(!requests.is_empty() && requests.iter().all(|r| r["requester"].as_str().unwrap().ends_with("@globex.example")), "{ben}");
+        let (_, ana, _) = view(approval.clone(), super::ANA).await;
+        assert!(rows(&ana, "requests").iter().all(|r| r["requester"] == super::ANA), "{ana}");
+
+        // The feed and the audit are not empty, the closed POC kept its result.
+        let (_, usage, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}/usage"), Value::Null).await;
+        assert!(usage.to_string().contains(super::ANA), "{usage}");
+        let (_, activity, _) = call(&f.app, demo, &guest, &format!("/api/apps/{dashboard}/activity"), Value::Null).await;
+        assert!(!activity["entries"].as_array().unwrap().is_empty(), "{activity}");
+        let (_, results, _) = call(&f.app, demo, &guest, "/api/crm/results", Value::Null).await;
+        let result = &results["results"][0];
+        assert_eq!((result["app"].as_str(), result["outcome"].as_str(), result["pushed"].as_bool()), (Some(closed.as_str()), Some("won"), Some(true)), "{results}");
+
+        // One identity match waits: Northwind and NORTHWIND Inc.
+        let (_, matches, _) = call(&f.app, demo, &guest, "/api/matches/customer", Value::Null).await;
+        let pending: Vec<(String, String)> = matches["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["a"]["name"].as_str().unwrap_or("").to_owned(), c["b"]["name"].as_str().unwrap_or("").to_owned()))
+            .collect();
+        assert!(
+            pending.iter().any(|(a, b)| [a.as_str(), b.as_str()].contains(&"Northwind") && [a.as_str(), b.as_str()].contains(&"NORTHWIND Inc")),
+            "{pending:?}"
+        );
+
+        // A second call adds nothing.
+        let (code, again, _) = call(&f.app, demo, &guest, "/api/demo/story", json!({})).await;
+        assert_eq!(code, 200, "{again}");
+        assert_eq!(again["apps"].as_array().unwrap().len(), 3, "{again}");
+
+        // A real account never gets the story.
+        let real = signup(&f.app, "test.ts.net", "owner@example.test").await;
+        let (code, _, _) = call(&f.app, "test.ts.net", &real, "/api/demo/story", json!({})).await;
+        assert_eq!(code, 404);
+    }
+}

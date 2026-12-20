@@ -6,17 +6,39 @@
 //! never a secret. Rows of a hosted app live in the guest runtime, but their
 //! definitions are in the app file and the launch snapshot, both stored here.
 use crate::{
-    api::{Outcome, owner},
+    api::{Error, Outcome, owner},
     appfile,
     db::Database,
 };
-use axum::{Json, Router, extract::State, http::HeaderMap, routing::get};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::HeaderMap,
+    routing::{get, post},
+};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+
+const MAX_LAYOUT_NODES: usize = 500;
+const MAX_POSITION: f64 = 10_000.0;
+
+pub fn init(conn: &Connection) -> Outcome<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS map_layout(
+            owner INTEGER PRIMARY KEY REFERENCES owners(id),
+            body TEXT NOT NULL, updated INTEGER NOT NULL);",
+    )?;
+    Ok(())
+}
 
 pub fn routes() -> Router<Database> {
-    Router::new().route("/api/map", get(map))
+    Router::new()
+        .route("/api/map", get(map))
+        .route("/api/map/layout", post(save_layout))
+        .route("/api/map/rename", post(rename))
+        .route("/api/map/link/preview", post(preview_link))
 }
 
 async fn map(State(db): State<Database>, h: HeaderMap) -> Outcome<Json<Value>> {
@@ -352,10 +374,14 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
                 map.iter()
                     .map(|(name, spec)| {
                         let (reads, writes) = touches(spec["code"].as_str().unwrap_or(""));
+                        // A named action's declared tables win over what its code mentions.
+                        let writes = spec.get("writes").filter(|w| w.is_array()).cloned().unwrap_or_else(|| json!(writes));
                         json!({
                             "name": name,
                             "ownerOnly": spec["ownerOnly"].as_bool().unwrap_or(false),
                             "reads": reads, "writes": writes,
+                            "label": spec.get("label").cloned().unwrap_or(Value::Null),
+                            "who": spec.get("who").cloned().unwrap_or(Value::Null),
                         })
                     })
                     .collect()
@@ -372,6 +398,10 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
             "appId": launch.as_ref().and(app.clone()),
             "objects": names, "uses": uses, "functions": functions, "feeds": feeds, "actions": actions, "reads": reads,
         }));
+        // Who sees which rows of a launched app, as one sentence.
+        if let (Some(entry), Some(launched)) = (apps.last_mut(), app.as_deref().filter(|_| launch.is_some())) {
+            entry["rows"] = crate::rows::summary(conn, launched)?;
+        }
     }
 
     objects.extend(crate::store::objects(conn, user)?);
@@ -393,6 +423,19 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
         match list["provider"].as_str() {
             Some("fireflies") => object["entity"] = json!("Call"),
             Some("slack") => object["entity"] = json!("Slack message"),
+            Some("hubspot") => object["entity"] = json!("HubSpot record"),
+            Some("salesforce") => object["entity"] = json!("Salesforce record"),
+            Some("zendesk") => object["entity"] = json!("Ticket"),
+            Some("intercom") => object["entity"] = json!("Conversation"),
+            Some("stripe") => object["entity"] = json!("Stripe record"),
+            Some("linear") => object["entity"] = json!("Issue"),
+            Some("notion") => object["entity"] = json!("Notion page"),
+            Some("airtable") => object["entity"] = json!("Airtable record"),
+            Some("mysql" | "sqlserver" | "redshift" | "motherduck") => object["entity"] = json!("Database row"),
+            Some("snowflake_sql" | "databricks_sql" | "clickhouse" | "trino") => object["entity"] = json!("Warehouse row"),
+            Some("bigquery") => object["entity"] = json!("Query row"),
+            Some("posthog") => object["entity"] = json!("Event summary"),
+            Some("gong") => object["entity"] = json!("Call"),
             _ => {}
         }
         objects.push(object);
@@ -457,8 +500,206 @@ pub fn build(conn: &Connection, user: i64, now: i64) -> Outcome<Value> {
     Ok(json!({
         "apps": apps, "objects": objects, "links": links, "shared": shared,
         "sources": sources, "otherApps": quiet,
+        "layout": layout(conn, user)?,
         "store": {"on": crate::store::enabled(conn, user)?},
         "sample": crate::demo::seeded(conn, user)?,
     }))
+}
+
+/// Saved node positions for the graph view of one workspace: node id to x, y.
+pub fn layout(conn: &Connection, owner: i64) -> Outcome<Value> {
+    let body: Option<String> = conn
+        .query_row("SELECT body FROM map_layout WHERE owner=?1", [owner], |r| r.get(0))
+        .optional()?;
+    let parsed: Value = body
+        .and_then(|b| serde_json::from_str(&b).ok())
+        .unwrap_or(Value::Null);
+    Ok(if parsed.is_object() { parsed } else { json!({}) })
+}
+
+/// Save where the owner dragged the graph nodes. Positions belong to the
+/// workspace, so every member opens the map the same way.
+async fn save_layout(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(input): Json<Value>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        let raw = input.get("positions").unwrap_or(&Value::Null);
+        let map = raw
+            .as_object()
+            .ok_or_else(|| Error::bad("Send positions for the map nodes."))?;
+        if map.len() > MAX_LAYOUT_NODES {
+            return Err(Error::bad("Too many saved positions."));
+        }
+        let mut clean = serde_json::Map::new();
+        for (id, pos) in map {
+            if id.is_empty() || id.len() > 200 {
+                return Err(Error::bad("A node id is not valid."));
+            }
+            let x = pos.get("x").and_then(Value::as_f64);
+            let y = pos.get("y").and_then(Value::as_f64);
+            let (Some(x), Some(y)) = (x, y) else {
+                return Err(Error::bad("Each saved position needs x and y numbers."));
+            };
+            if !x.is_finite() || !y.is_finite() || x.abs() > MAX_POSITION || y.abs() > MAX_POSITION
+            {
+                return Err(Error::bad("A saved position is out of range."));
+            }
+            clean.insert(id.clone(), json!({"x": x.round(), "y": y.round()}));
+        }
+        let body = Value::Object(clean);
+        conn.execute(
+            "INSERT INTO map_layout(owner, body, updated) VALUES(?1, ?2, ?3)
+             ON CONFLICT(owner) DO UPDATE SET body=excluded.body, updated=excluded.updated",
+            params![user, body.to_string(), now],
+        )?;
+        Ok(Json(body))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rename {
+    id: String,
+    name: String,
+}
+
+/// Rename a connected list. App tables and shared map objects take their name
+/// from the app file that declares them, so only lists are renamed here.
+async fn rename(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(input): Json<Rename>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, now| {
+        let user = owner(conn, &h)?;
+        let Some(dataset_id) = input.id.strip_prefix("list/") else {
+            return Err(Error::bad(
+                "Only connected lists can be renamed here. App tables and shared objects take their name from the app file.",
+            ));
+        };
+        let name = input.name.trim().to_string();
+        if name.is_empty() || name.chars().count() > 80 {
+            return Err(Error::bad("Name the list with 1 to 80 characters."));
+        }
+        crate::context::safe_name(&name)?;
+        let body: Option<String> = conn
+            .query_row(
+                "SELECT body FROM datasets WHERE owner=?1 AND id=?2",
+                params![user, dataset_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(body) = body else {
+            return Err(Error::missing());
+        };
+        let mut set: Value = serde_json::from_str(&body).map_err(|_| Error::internal())?;
+        let taken: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM datasets WHERE owner=?1 AND name=?2 AND id<>?3)",
+            params![user, name, dataset_id],
+            |r| r.get(0),
+        )?;
+        if taken {
+            return Err(Error::conflict("Another list already has this name."));
+        }
+        set["name"] = json!(&name);
+        conn.execute(
+            "UPDATE datasets SET name=?3, body=?4 WHERE owner=?1 AND id=?2",
+            params![user, dataset_id, name, set.to_string()],
+        )?;
+        Ok(Json(json!({"id": input.id, "name": name, "updated": now})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PreviewLink {
+    from_id: String,
+    from_field: String,
+    to_id: String,
+    to_field: String,
+}
+
+fn text_of(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                i.to_string()
+            } else if let Some(f) = n.as_f64() {
+                if f.fract() == 0.0 {
+                    format!("{f:.0}")
+                } else {
+                    f.to_string()
+                }
+            } else {
+                n.to_string()
+            }
+        }
+        other => other.to_string(),
+    }
+}
+
+fn blank(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        _ => false,
+    }
+}
+
+/// How many records of `from` find a record in `to` through these fields.
+/// The same rule the map's one-click link shows on the client (links.ts).
+pub fn match_line(from: &Value, from_field: &str, to: &Value, to_field: &str) -> (usize, usize) {
+    let targets: HashSet<String> = to["rows"]
+        .as_array()
+        .map(|rows| rows.iter().map(|r| text_of(&r[to_field])).collect())
+        .unwrap_or_default();
+    let rows = from["rows"].as_array().cloned().unwrap_or_default();
+    let filled: Vec<&Value> = rows
+        .iter()
+        .filter(|r| !blank(r.get(from_field).unwrap_or(&Value::Null)))
+        .collect();
+    let hit = filled
+        .iter()
+        .filter(|r| targets.contains(&text_of(r.get(from_field).unwrap_or(&Value::Null))))
+        .count();
+    (hit, rows.len())
+}
+
+/// The live preview while the owner draws a link or picks a field mapping:
+/// the same count the one-click link shows before it saves through /api/edges.
+async fn preview_link(
+    State(db): State<Database>,
+    h: HeaderMap,
+    Json(input): Json<PreviewLink>,
+) -> Outcome<Json<Value>> {
+    db.transact(move |conn, _| {
+        let user = owner(conn, &h)?;
+        let from = crate::context::owned(conn, user, &input.from_id)?.ok_or_else(Error::missing)?;
+        let to = crate::context::owned(conn, user, &input.to_id)?.ok_or_else(Error::missing)?;
+        let has = |set: &Value, f: &str| {
+            set["fields"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|x| x == f))
+        };
+        if !has(&from, &input.from_field) {
+            return Err(Error::bad("Pick a field from the first dataset."));
+        }
+        if !has(&to, &input.to_field) || to["key"].as_str() != Some(input.to_field.as_str()) {
+            return Err(Error::bad("Link to the unique key of the second dataset."));
+        }
+        let (hits, total) = match_line(&from, &input.from_field, &to, &input.to_field);
+        Ok(Json(
+            json!({"match": hits, "total": total, "line": format!("{hits} of {total} match")}),
+        ))
+    })
+    .await
 }
 

@@ -9,10 +9,17 @@ import type { SharedState, Snapshot } from "./v2types";
 export const MAX_STATE = 256000;
 export const MAX_INPUT = 32000;
 
+// A draft's declared tables and server functions, run in memory inside the
+// sandboxed frame so a starter's preview shows its sample rows before publish.
+export type PreviewTables = {
+  tables?: Record<string, unknown>;
+  functions?: Record<string, { code?: string; ownerOnly?: boolean }>;
+};
+
 // Only pass an explicit data projection into the frame. No cookies, links, keys or host requests.
 export function documentFor(
   html: string,
-  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; tables?: boolean; assist?: boolean; listen?: boolean; grow?: boolean; user?: { id: string; email: string } | null },
+  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; tables?: boolean; assist?: boolean; listen?: boolean; grow?: boolean; user?: { id: string; email: string } | null; previewTables?: PreviewTables | null; rowsScoped?: boolean; signInAt?: string },
   check: boolean,
 ) {
   const encoded = JSON.stringify(JSON.stringify({ ...initial, check })).replaceAll(
@@ -21,11 +28,12 @@ export function documentFor(
   );
   const theme = readTheme(html);
   const themeStyle = theme ? `<style>${themeCss(theme)}</style>` : "";
+  const previewOn = !!initial.previewTables;
   const boot = `<!doctype html><meta charset="utf-8">
- <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">${themeStyle}
+ <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'${previewOn ? " 'unsafe-eval'" : ""}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'">${themeStyle}
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
- const {data,links,state,server,check,records:recordsOn,tables:tablesOn,assist:assistOn,listen:listenOn,grow,user}=JSON.parse(${encoded});
+ const {data,links,state,server,check,records:recordsOn,tables:tablesOn,assist:assistOn,listen:listenOn,grow,user,previewTables:previewCfg,rowsScoped:scopedOn,signInAt}=JSON.parse(${encoded});
  const from=Array.from, string=String, later=setTimeout;
  function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v)}return v}
  let current=state;
@@ -99,13 +107,24 @@ export function documentFor(
   post(Object.assign({id:id,kind:kind},payload));
   later(()=>{if(recPending.delete(id))reject(untlError('The server did not answer. Try again.'))},20000);
  });
- const tablesApi=tablesOn?{read(name){if(typeof name!=='string'||!name)return Promise.reject(untlError('Name the table to read.'));return tableCall('table',{op:'read',table:name})},call(fn,input){if(typeof fn!=='string'||!fn)return Promise.reject(untlError('Name the server function to call.'));if(!input||typeof input!=='object'||Array.isArray(input))return Promise.reject(untlError('Function input must be a plain object.'));let bytes;try{bytes=JSON.stringify(input)}catch{return Promise.reject(untlError('Function input must be plain JSON.'))}if(!bytes||new TextEncoder().encode(bytes).length>32000)return Promise.reject(untlError('Keep function input under 32 KB.'));return tableCall('call',{op:'call',fn:fn,input:bytes})}}:undefined;
- const tablesObject=tablesApi?Object.freeze(tablesApi):undefined;
+ const previewOn=!!previewCfg;
+ const pvClone=(v)=>{try{return v===undefined?undefined:JSON.parse(JSON.stringify(v))}catch{return v}};
+ const pvStore={}; let pvSeq=0;
+ const pvTable=(name)=>{if(typeof name!=='string'||!name||!Object.prototype.hasOwnProperty.call((previewCfg&&previewCfg.tables)||{},name))throw untlError('Unknown table: '+string(name)); if(!pvStore[name])pvStore[name]=[]; return pvStore[name]};
+ const pvDb={list(table,opts){const rows=pvTable(table);const limit=opts&&typeof opts.limit==='number'?opts.limit:rows.length;return rows.slice(0,limit).map(pvClone)},get(table,id){const rows=pvTable(table);const row=rows.find((r)=>r&&r.id===id);return row?pvClone(row):null},insert(table,row){if(!row||typeof row!=='object'||Array.isArray(row))throw untlError('Add takes a plain object.');const rows=pvTable(table);const made=Object.assign({},row,{id:'row_'+(++pvSeq)});rows.push(made);return pvClone(made)},update(table,id,patch){const rows=pvTable(table);const row=rows.find((r)=>r&&r.id===id);if(!row)throw untlError('Record not found.');Object.assign(row,patch||{});return pvClone(row)},delete(table,id){const rows=pvTable(table);const i=rows.findIndex((r)=>r&&r.id===id);if(i>=0)rows.splice(i,1);return {deleted:i>=0}}};
+ const pvRun=(fn,input)=>{const fns=(previewCfg&&previewCfg.functions)||{};const spec=fns[fn];if(!spec||typeof spec.code!=='string')throw untlError('Unknown function: '+string(fn));let made;try{made=(new Function('return ('+spec.code+')'))()}catch(e){throw untlError('This server function could not run in preview.')}if(typeof made!=='function')throw untlError('This server function could not run in preview.');return made(input||{},pvDb)};
+ // A starter opens with its sample rows loaded, in this frame only.
+ if(previewOn&&previewCfg.functions&&previewCfg.functions.load_sample){try{pvRun('load_sample',{})}catch{}}
+ const previewTablesApi=previewOn?{read(name){try{return Promise.resolve(pvTable(name).map(pvClone))}catch(e){return Promise.reject(e)}},call(fn,input){try{if(typeof fn!=='string'||!fn)throw untlError('Name the server function to call.');if(!input||typeof input!=='object'||Array.isArray(input))throw untlError('Function input must be a plain object.');const out=pvRun(fn,input);return Promise.resolve(pvClone(out===undefined?null:out))}catch(e){return Promise.reject(e instanceof Error&&e.message?e:untlError('The function failed.'))}}}:undefined;
+ const tablesApi=tablesOn?{read(name){if(typeof name!=='string'||!name)return Promise.reject(untlError('Name the table to read.'));return tableCall('table',{op:'read',table:name})},call(fn,input,opts){if(typeof fn!=='string'||!fn)return Promise.reject(untlError('Name the server function to call.'));if(!input||typeof input!=='object'||Array.isArray(input))return Promise.reject(untlError('Function input must be a plain object.'));let bytes;try{bytes=JSON.stringify(input)}catch{return Promise.reject(untlError('Function input must be plain JSON.'))}if(!bytes||new TextEncoder().encode(bytes).length>32000)return Promise.reject(untlError('Keep function input under 32 KB.'));const extra={};if(opts&&typeof opts==='object'){if(typeof opts.reason==='string')extra.reason=opts.reason.slice(0,500);if(opts.confirmed===true)extra.confirmed=true}return tableCall('call',Object.assign({op:'call',fn:fn,input:bytes},extra))}}:undefined;
+ const tablesObject=previewTablesApi?Object.freeze(previewTablesApi):tablesApi?Object.freeze(tablesApi):undefined;
  const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;
  const bridgeObj={data:freeze(data),links:freeze(links),get state(){return current},server,save,run};
  if(user&&typeof user==='object')bridgeObj.user=freeze({id:String(user.id),email:String(user.email)});
+ if(scopedOn===true)bridgeObj.rowsScoped=true;
+ if(typeof signInAt==='string'&&signInAt)bridgeObj.signInAt=string(signInAt);
  if(recordsApi)Object.defineProperty(bridgeObj,'records',{enumerable:true,get(){touchRecords();return recordsObject}});
- if(tablesApi)Object.defineProperty(bridgeObj,'tables',{enumerable:true,get(){return tablesObject}});
+ if(tablesApi||previewTablesApi)Object.defineProperty(bridgeObj,'tables',{enumerable:true,get(){return tablesObject}});
  if(recordsOn){
   bridgeObj.act=function(action,id){if(typeof action!=='string'||!action)return Promise.reject(untlError('Name the action to run.'));if(typeof id!=='string'||!id)return Promise.reject(untlError('Choose a record for this action.'));touchRecords();return recCall({op:'act',action:action,rid:id})};
   Object.defineProperty(bridgeObj,'connections',{enumerable:true,get(){touchRecords();return recConnections}});

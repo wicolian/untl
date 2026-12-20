@@ -31,10 +31,14 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import MapGraph, { MapLegend } from "./MapGraph";
+import MatchReview from "./MatchReview";
 import MapLink from "./MapLink";
+import MapConnect from "./MapConnect";
 import "./map.css";
 import { track } from "./analytics";
 import { suggestApps, type Suggestion } from "./suggest";
+import { MapList, MapListLoading } from "./MapList";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 type FieldType = "text" | "number" | "yesno" | "date" | "ref" | "field";
 type MapField = {
@@ -127,6 +131,8 @@ export type BusinessMapData = {
   sample?: boolean;
   /** The shared map store: off until the owner turns it on. */
   store?: { on: boolean };
+  /** Saved node positions of the graph view, per workspace. */
+  layout?: Record<string, { x: number; y: number }>;
 };
 
 const SOURCE_NAMES: Record<string, string> = {
@@ -434,7 +440,7 @@ export default function BusinessMap({
   onOpenApp: (appId: string) => void;
   onOpenDraft?: (projectId: string) => void;
   onBuild: () => void;
-  /** Go to Connections to add a list. */
+  /** Go to Settings > Connections, for product views and other sources. */
   onAddData?: () => void;
 }) {
   const [data, setData] = useState<BusinessMapData | null>(null);
@@ -450,6 +456,27 @@ export default function BusinessMap({
   const [linking, setLinking] = useState<{ from: string; edge?: string } | null>(null);
   const [fresh, setFresh] = useState("");
   const [said, say] = useState("");
+  // The add-a-source sheet, and the source to focus once it is on the map.
+  const [adding, setAdding] = useState(false);
+  const [focus, setFocus] = useState("");
+  const connect = adding && (
+    <MapConnect
+      onClose={() => setAdding(false)}
+      onMore={
+        onAddData &&
+        (() => {
+          setAdding(false);
+          onAddData();
+        })
+      }
+      onSaved={(d) => {
+        setAdding(false);
+        setFocus("list/" + d.id);
+        load();
+        say(`${d.name} added. It is on the map now.`);
+      }}
+    />
+  );
   const openLink = useCallback(
     (listId: string, edge?: string) =>
       setLinking({ from: listId.replace(/^list\//, ""), edge }),
@@ -492,7 +519,12 @@ export default function BusinessMap({
   if (!data)
     return (
       <section className="bm" aria-busy="true">
-        <p className="bm-quiet">Opening the business map…</p>
+        <header className="bm-head is-list">
+          <div>
+            <h1>Business map</h1>
+          </div>
+        </header>
+        <MapListLoading />
       </section>
     );
   if (data.objects.length === 0 && data.apps.length === 0)
@@ -504,12 +536,15 @@ export default function BusinessMap({
           </span>
           <h1>Business map</h1>
           <p>
-            When you build an app with tables, its objects, links and access
-            rules show here.
+            Nothing is on your map yet. Add a source, such as a CSV of
+            customers, and every app you build can use its records.
           </p>
-          <button className="u-primary" onClick={onBuild}>
-            Build an app
-            <ArrowRight size={15} />
+          <button className="u-primary" onClick={() => setAdding(true)}>
+            <Plus size={15} />
+            Add a source
+          </button>
+          <button className="u-link bm-empty-alt" onClick={onBuild}>
+            Or build an app first
           </button>
           <StoreSwitch
             on={!!data.store?.on}
@@ -520,6 +555,7 @@ export default function BusinessMap({
             }}
           />
         </div>
+        {connect}
         {live}
       </section>
     );
@@ -568,11 +604,30 @@ export default function BusinessMap({
         onLink={openLink}
         onChanged={changed}
         fresh={fresh}
+        onAdd={() => setAdding(true)}
+        focus={focus}
+        onFocused={() => setFocus("")}
       />
       {linkDialog}
+      {connect}
       {live}
     </>
   );
+}
+
+function useNarrow() {
+  const query = "(max-width: 720px)";
+  const read = () =>
+    typeof window !== "undefined" && !!window.matchMedia?.(query).matches;
+  const [narrow, setNarrow] = useState(read);
+  useEffect(() => {
+    const m = window.matchMedia?.(query);
+    if (!m) return;
+    const on = () => setNarrow(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
 }
 
 function useDark() {
@@ -594,9 +649,11 @@ function Workspace({
   onPick,
   onOpenApp,
   onOpenDraft,
-  onLink,
   onChanged,
   fresh,
+  onAdd,
+  focus,
+  onFocused,
 }: {
   data: BusinessMapData;
   onPick: (id: string) => void;
@@ -605,24 +662,48 @@ function Workspace({
   onLink: (listId: string, edge?: string) => void;
   onChanged: (message: string) => void;
   fresh: string;
+  onAdd: () => void;
+  focus: string;
+  onFocused: () => void;
 }) {
   const dark = useDark();
+  const narrow = useNarrow();
   const shared = data.objects.filter((o) => o.kind === "object").length;
+  // The map opens as a list; the node graph is one click away and remembered.
+  const [view, setView] = useState<"list" | "graph">(() => {
+    try {
+      return localStorage.getItem("untl-map-view") === "graph" ? "graph" : "list";
+    } catch {
+      return "list";
+    }
+  });
+  const pickView = (v: string) => {
+    if (v !== "list" && v !== "graph") return;
+    setView(v);
+    try {
+      localStorage.setItem("untl-map-view", v);
+    } catch {
+      // The choice lasts for this visit only.
+    }
+  };
+  // Under 720px the graph has no room: the map reads as a list.
+  const shown = narrow ? "list" : view;
   return (
     <section className="bm">
-      <header className="bm-head">
+      <header className={"bm-head" + (shown === "list" ? " is-list" : "")}>
         <div>
           <h1>Business map</h1>
           <p>
-            Connected lists are shared by every app. App tables belong to their
-            app. Results come back as lists. Apps are temporary; the lists stay.
+            Sources are shared by every app. Each app keeps its own tables.
+            Apps close; the sources and results stay.
           </p>
           {data.sample && (
             <p className="bm-sample">
               <span className="bm-chip keep">Sample company</span>
-              Juniper Supply is made-up data: two lists you can link, and two
-              draft apps that share one Customer record set. You control each
-              app&apos;s access on the map.
+              Juniper Data is a made-up vendor: its customers, accounts, deals,
+              tickets and product usage, linked here. Apps that name a map
+              object share its records. You control each app&apos;s access on
+              the map.
             </p>
           )}
           <StoreSwitch
@@ -631,26 +712,58 @@ function Workspace({
             onChanged={onChanged}
           />
         </div>
-        <MapLegend />
+        <div className="bm-view">
+          {!narrow && (
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={view}
+            onValueChange={pickView}
+            aria-label="Show the map as"
+          >
+            <ToggleGroupItem value="list">
+              <List size={15} /> List
+            </ToggleGroupItem>
+            <ToggleGroupItem value="graph">
+              <Network size={15} /> Graph
+            </ToggleGroupItem>
+          </ToggleGroup>
+          )}
+          {shown === "list" && (
+            <button type="button" className="bm-add" onClick={onAdd}>
+              <Plus size={15} aria-hidden="true" />
+              Add a source
+            </button>
+          )}
+          {shown === "graph" && <MapLegend />}
+        </div>
       </header>
-      {onOpenDraft && (
-        <Suggested data={data} onOpenDraft={onOpenDraft} />
+      {shown === "list" ? (
+        <MapList
+          data={data}
+          onPick={onPick}
+          onOpenApp={onOpenApp}
+          suggested={onOpenDraft && <Suggested data={data} onOpenDraft={onOpenDraft} limit={3} />}
+        />
+      ) : (
+        <>
+          <MapGraph
+            data={data}
+            onPick={onPick}
+            onOpenApp={onOpenApp}
+            onOpenDraft={onOpenDraft}
+            onAdd={onAdd}
+            onChanged={onChanged}
+            fresh={fresh}
+            focus={focus}
+            onFocused={onFocused}
+            dark={dark}
+          />
+          {onOpenDraft && <Suggested data={data} onOpenDraft={onOpenDraft} />}
+          <MatchReview onChanged={onChanged} />
+        </>
       )}
-      <MapGraph
-        data={data}
-        onPick={onPick}
-        onOpenApp={onOpenApp}
-        onOpenDraft={onOpenDraft}
-        onLinkList={(id) => onLink(id)}
-        onOpenLink={(edge, from) => onLink(from, edge)}
-        fresh={fresh}
-        dark={dark}
-      />
-      <p className="bm-foot">
-        Choose a business object to see its properties, links, actions and who
-        can see or change it. Use Link on a connected list to point it to
-        another list. Drag the canvas to move, scroll to zoom.
-      </p>
     </section>
   );
 }
@@ -660,11 +773,16 @@ function Workspace({
 function Suggested({
   data,
   onOpenDraft,
+  limit,
 }: {
   data: BusinessMapData;
   onOpenDraft: (projectId: string) => void;
+  limit?: number;
 }) {
-  const list = useMemo(() => suggestApps(data.objects), [data.objects]);
+  const list = useMemo(
+    () => suggestApps(data.objects).slice(0, limit ?? Infinity),
+    [data.objects, limit],
+  );
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   if (list.length === 0) return null;
@@ -707,6 +825,7 @@ function Suggested({
               className="bm-suggest-open"
               disabled={!!busy}
               aria-busy={busy === s.starter}
+              aria-label={`Open draft: ${s.title}`}
               onClick={() => open(s)}
             >
               {busy === s.starter ? "Opening…" : "Open draft"}
@@ -1209,25 +1328,25 @@ function StoreSwitch({
         <>
           <span>
             Shared objects are on. An app that names a map object, such as
-            customer, reads and writes one set of records here.
+            customer, reads and writes one set of records here.{" "}
+            <button
+              className="u-link"
+              disabled={busy}
+              onClick={() => (shared ? setAsking(true) : set(false))}
+            >
+              Turn off
+            </button>
           </span>
-          <button
-            className="u-link"
-            disabled={busy}
-            onClick={() => (shared ? setAsking(true) : set(false))}
-          >
-            Turn off
-          </button>
         </>
       ) : (
         <>
           <span>
             Shared objects are off. Turn them on so apps can share one set of
-            records, such as customers, that stays when apps close.
+            records, such as customers, that stays when apps close.{" "}
+            <button className="u-link" disabled={busy} onClick={() => set(true)}>
+              Turn on
+            </button>
           </span>
-          <button className="u-link" disabled={busy} onClick={() => set(true)}>
-            Turn on
-          </button>
         </>
       )}
       {error && (

@@ -21,77 +21,103 @@
   font-display: swap;
 }
 
+/*
+ * Deal-room tokens, copied from Studio's web/src/theme.css (y27/design) so the
+ * site and Studio read as one product. Paper and ink for everything, graphite
+ * for structure, amber (--until) only for things with an end, ledger green
+ * (--verified) only for things checked, red only for expiring or broken.
+ * Depth is borders only: --soft is off and --lift is a hairline ring.
+ */
 :root {
-  --paper: #f8f9fb;
-  --ink: #12151b;
-  --body: #4d5460;
-  --quiet: #646c7a;
-  --line: #e2e5ea;
-  --line-strong: #cfd4dc;
-  --panel: #fff;
-  --accent: #254fff;
-  --tint: #eef2ff;
-  --well: #f2f4f7;
-  --hover: #eef0f4;
-  --btn: #12151b;
-  --on: #fff;
-  --focus: #244ed9;
-  --danger: #ae3036;
-  --danger-tint: #fdf0f0;
-  --green: #067954;
-  --positive: #e5f7ef;
-  --soft: 0 1px 2px #1a213012, 0 4px 12px -2px #1a21300d;
-  --lift: 0 2px 4px #1a213010, 0 16px 40px -12px #1a213029;
-  --radius: 12px;
+  --paper: #f6f5f1;
+  --panel: #fcfbf8;
+  --ink: #17181b;
+  --body: #44464b;
+  --quiet: #66686d;
+  --graphite: #8c8d91;
+  --line: #e2e0da;
+  --line-strong: #ccc9c1;
+  --accent: #263b5e;
+  /* The logo mark: the same blue the product mark and favicon use. */
+  --mark: #254fff;
+  --tint: #eaecf0;
+  --well: #efede8;
+  --hover: #ebe9e3;
+  --btn: #17181b;
+  --on: #fcfbf8;
+  --focus: #263b5e;
+  --until: #a15c07;
+  --until-line: #d48a1e;
+  --until-tint: #faf0de;
+  --verified: #2e6b4b;
+  --verified-tint: #e5efe8;
+  --danger: #b0281c;
+  --danger-tint: #fbeae7;
+  --green: var(--verified);
+  --positive: var(--verified-tint);
+  --soft: 0 0 #0000;
+  --lift: 0 0 0 1px var(--line-strong), 0 12px 32px -16px #17181b2e;
+  --radius: 8px;
   color-scheme: light;
 }
 
-
 :root.dark {
   color-scheme: dark;
-  --paper: #0f1116;
-  --ink: #eff1f6;
-  --body: #b9bfcb;
-  --quiet: #a0a7b6;
-  --line: #2a2e37;
-  --line-strong: #3a3f4a;
-  --panel: #16191f;
-  --accent: #97aeff;
-  --tint: #1f2a47;
-  --well: #21252d;
-  --hover: #252a33;
-  --btn: #eff1f6;
-  --on: #12151b;
-  --focus: #9cb0fc;
-  --danger: #ff9997;
-  --danger-tint: #3a1f22;
-  --green: #79dbbb;
-  --positive: #19332c;
-  --soft: 0 1px 2px #0000004d, 0 4px 12px -2px #00000040;
-  --lift: 0 2px 4px #00000059, 0 16px 40px -12px #00000080;
+  --paper: #121211;
+  --panel: #181816;
+  --ink: #edece8;
+  --body: #c0beb7;
+  --quiet: #9c9a93;
+  --graphite: #77766f;
+  --line: #2b2a27;
+  --line-strong: #3c3b37;
+  --accent: #aebfdd;
+  --mark: #7d96ff;
+  --tint: #1f2530;
+  --well: #1f1f1c;
+  --hover: #252522;
+  --btn: #edece8;
+  --on: #121211;
+  --focus: #aebfdd;
+  --until: #eda947;
+  --until-line: #c98a2c;
+  --until-tint: #2e2210;
+  --verified: #82c6a0;
+  --verified-tint: #162920;
+  --danger: #f28b7d;
+  --danger-tint: #361b18;
+  --soft: 0 0 #0000;
+  --lift: 0 0 0 1px var(--line-strong), 0 16px 40px -16px #00000099;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not(.light):not(.dark) {
     color-scheme: dark;
-    --paper: #0f1116;
-    --ink: #eff1f6;
-    --body: #b9bfcb;
-    --quiet: #a0a7b6;
-    --line: #2a2e37;
-    --line-strong: #3a3f4a;
-    --panel: #16191f;
-    --accent: #97aeff;
-    --tint: #1f2a47;
-    --well: #21252d;
-    --hover: #252a33;
-    --btn: #eff1f6;
-    --on: #12151b;
-    --focus: #9cb0fc;
-    --green: #79dbbb;
-    --positive: #19332c;
-    --soft: 0 1px 2px #0000004d, 0 4px 12px -2px #00000040;
-    --lift: 0 2px 4px #00000059, 0 16px 40px -12px #00000080;
+    --paper: #121211;
+    --panel: #181816;
+    --ink: #edece8;
+    --body: #c0beb7;
+    --quiet: #9c9a93;
+    --graphite: #77766f;
+    --line: #2b2a27;
+    --line-strong: #3c3b37;
+    --accent: #aebfdd;
+    --mark: #7d96ff;
+    --tint: #1f2530;
+    --well: #1f1f1c;
+    --hover: #252522;
+    --btn: #edece8;
+    --on: #121211;
+    --focus: #aebfdd;
+    --until: #eda947;
+    --until-line: #c98a2c;
+    --until-tint: #2e2210;
+    --verified: #82c6a0;
+    --verified-tint: #162920;
+    --danger: #f28b7d;
+    --danger-tint: #361b18;
+    --soft: 0 0 #0000;
+    --lift: 0 0 0 1px var(--line-strong), 0 16px 40px -16px #00000099;
   }
 }
 
@@ -100,18 +126,27 @@
   --color-ink: var(--ink);
   --color-body: var(--body);
   --color-quiet: var(--quiet);
+  --color-graphite: var(--graphite);
   --color-line: var(--line);
   --color-line-strong: var(--line-strong);
   --color-panel: var(--panel);
   --color-accent: var(--accent);
+  --color-mark: var(--mark);
   --color-tint: var(--tint);
   --color-well: var(--well);
   --color-hover: var(--hover);
   --color-btn: var(--btn);
   --color-on: var(--on);
   --color-focus: var(--focus);
+  --color-until: var(--until);
+  --color-until-line: var(--until-line);
+  --color-until-tint: var(--until-tint);
+  --color-verified: var(--verified);
+  --color-verified-tint: var(--verified-tint);
   --color-green: var(--green);
   --color-positive: var(--positive);
+  --color-danger: var(--danger);
+  --color-danger-tint: var(--danger-tint);
   --shadow-soft: var(--soft);
   --shadow-lift: var(--lift);
   --radius-ui: var(--radius);
@@ -203,6 +238,47 @@ body {
 .code-wrap .code-block pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The Until line: a thin timeline from created, through today, to an end. */
+.until {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.until-track {
+  position: relative;
+  height: 1px;
+  flex: 1;
+  background: var(--line-strong);
+}
+.until-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -3px;
+  width: 1px;
+  height: 7px;
+  background: var(--graphite);
+}
+.until-diamond {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  transform: rotate(45deg);
+  border: 1px solid var(--until-line);
+  background: var(--paper);
+}
+.until-diamond.is-done {
+  background: var(--until-line);
+}
+.until-label {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--until);
+  white-space: nowrap;
 }
 
 /* Docs prose: one readable measure, a clear type scale. */
@@ -387,4 +463,195 @@ body {
 .prose h3,
 .prose h4 {
   scroll-margin-top: 72px;
+}
+
+/*
+ * Landing motion. One set of curves, transform and opacity only. Reveals wait
+ * for the js class (set before paint) so the page reads fine without scripts.
+ * Reduced motion keeps the final state and drops movement.
+ */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-arrive: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --ease-io: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.arrive {
+  animation: arrive 580ms var(--ease-arrive) backwards;
+}
+.arrive-2 {
+  animation-delay: 90ms;
+}
+.arrive-3 {
+  animation-delay: 170ms;
+}
+.arrive-4 {
+  animation: arrive 700ms var(--ease-arrive) 260ms backwards;
+}
+
+.js .reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 700ms var(--ease-arrive),
+    transform 700ms var(--ease-arrive);
+}
+.js .reveal[data-in] {
+  opacity: 1;
+  transform: none;
+}
+.js .view-as .row-in {
+  opacity: 0;
+  transform: translateY(6px);
+  transition:
+    opacity 360ms var(--ease-out),
+    transform 360ms var(--ease-out);
+}
+.js .view-as[data-in] .row-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* Small swaps: a stage chip, a caption, a toast. */
+@keyframes swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+    filter: blur(2px);
+  }
+}
+.swap-in {
+  animation: swap-in 320ms var(--ease-out) both;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+.toast-in {
+  animation: toast-in 420ms var(--ease-out) both;
+}
+
+/* Deal loop stage. */
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+.stage-in {
+  animation: stage-in 480ms var(--ease-out) both;
+}
+@keyframes stage-item {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.stage-item {
+  animation: stage-item 420ms var(--ease-out) backwards;
+}
+@keyframes step-timer {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+.step-timer {
+  animation: step-timer linear both;
+}
+
+/* Layers diagram scenes. */
+.log-line {
+  transform: translateX(-4px);
+  filter: grayscale(1);
+  transition:
+    filter 400ms var(--ease-out),
+    transform 400ms var(--ease-out);
+}
+.log-line.is-on {
+  transform: none;
+  filter: none;
+}
+.code-digit {
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+.code-digit.is-on {
+  opacity: 1;
+}
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+.flow-dash {
+  stroke-dasharray: 3 5;
+  animation: flow-dash 1.2s linear infinite;
+}
+
+/* Builders: a short amber dash runs along each wire. */
+@keyframes wire-dash {
+  from {
+    stroke-dashoffset: 140;
+  }
+  to {
+    stroke-dashoffset: -140;
+  }
+}
+.wire-dash {
+  stroke-dasharray: 14 140;
+  animation: wire-dash 2.6s var(--ease-io) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrive,
+  .arrive-4,
+  .swap-in,
+  .toast-in,
+  .stage-in,
+  .stage-item,
+  .step-timer {
+    animation: none;
+  }
+  .js .reveal,
+  .js .view-as .row-in,
+  .log-line {
+    transform: none;
+    transition: opacity 200ms ease;
+  }
+  .flow-dash,
+  .wire-dash {
+    animation: none;
+  }
+  .wire-dash {
+    stroke-dasharray: none;
+    opacity: 0;
+  }
+}
+
+/* The manifest card in the builders diagram: code only, no head. */
+.manifest .code-block {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.manifest .code-head {
+  display: none;
+}
+.manifest pre {
+  padding: 16px 18px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

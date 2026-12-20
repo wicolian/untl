@@ -97,7 +97,9 @@ resource "aws_iam_role_policy" "runtime" {
       { Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Effect = "Allow", Resource = "${aws_cloudwatch_log_group.runtime.arn}:*" },
       # End-user sign-in codes on an owner's own subdomain leave by email,
       # only from the one verified sending identity.
-      { Action = ["ses:SendEmail"], Effect = "Allow", Resource = "arn:aws:ses:us-east-1:${var.account}:identity/${var.site_email_identity}" }
+      { Action = ["ses:SendEmail"], Effect = "Allow", Resource = "arn:aws:ses:us-east-1:${var.account}:identity/${var.site_email_identity}" },
+      # Prospect data: the runtime may start only the guest-pull function (infra/guestpull.tf).
+      { Action = ["lambda:InvokeFunction"], Effect = "Allow", Resource = "arn:aws:lambda:us-east-1:${var.account}:function:untl-guestpull-v1" }
     ]
   })
 }
@@ -113,8 +115,9 @@ resource "aws_lambda_function" "runtime" {
   memory_size                    = 1024
   reserved_concurrent_executions = 100
   environment { variables = {
-    UNTL_TABLE     = aws_dynamodb_table.apps.name
-    UNTL_SITE_FROM = var.site_from
+    UNTL_TABLE           = aws_dynamodb_table.apps.name
+    UNTL_SITE_FROM       = var.site_from
+    UNTL_STUDIO_FUNCTION = "untl-guestpull-v1"
   } }
   depends_on = [aws_iam_role_policy.runtime]
 }

@@ -51,3 +51,16 @@ A second run on 17 Dec 2026, 3 repeats each way, against a local Untl server wit
 Totals over the 3 repeats: generated 20,612 tokens (7,467 prompt and 13,145 completion) and $0.020798; reused 0 tokens and $0; 3 participant actions in each arm. Saving the skill once took 14 ms and no model call. All 3 generations succeeded (0 retried, model `deepseek-v4p1-flash-1214-ultrafast`), all 3 reused apps launched, and all 6 guest submissions succeeded. The run made 3 model calls in total.
 
 Method: `node scripts/benchmark-reuse.mjs --base http://127.0.0.1:4422 --out docs/eval/reuse-benchmark-3 --repeats 3`. Time is wall time around the HTTP calls that produce a launched app link and one guest submission: generate, launch and submit for generated; fetch skill, launch and submit for reused. Closing each app is outside the timed window. Per-repeat rows are in `docs/eval/reuse-benchmark-3.json`. The limits in "What these numbers do not show" above apply here too.
+
+## Builder: template-first starters against from-scratch (20 Dec 2026)
+
+Twelve connected-map POC prompts (Accounts, Deals, Tickets, Usage) built through `/api/builds` on a local server with Nexus Auto, then launched and opened at 390x844 with agent-browser. Full method, checks and per-prompt rows are in [docs/eval/README.md](eval/README.md) and `docs/eval/builder-before.json` / `builder-after.json`.
+
+| Version | Commit | Prompts passing all six checks | Median build (s) | Model calls | Tokens | Cost (USD) |
+| --- | --- | --- | --- | --- | --- | --- |
+| From scratch (baseline) | `2d49de5` | 0 of 12 | 36.3 | 153 | 3,723,513 | $0.6609 |
+| Template-first + map samples + repair checks | `347e82f` | 12 of 12 | 17.6 | 93 | 2,358,403 | $0.2822 |
+
+The six checks per prompt: bound map objects used and no invented rows; no dead buttons; app table and labelled action declared; empty and error states; renders at phone width with no overflow; builds in under 60 s. Before the change, every prompt failed the actions-and-tables check and b10 overflowed on a phone; after, all 12 passed.
+
+What this does not show: one run per prompt and one model. It does not measure design quality or human review time, and it does not execute Jira or database actions against a live connection.

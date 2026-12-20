@@ -7,7 +7,6 @@ use crate::{
     api::{Error, Outcome, owner},
     appfile,
     db::Database,
-    model::now,
     projects,
 };
 use axum::{
@@ -30,7 +29,16 @@ pub struct Starter {
     pub job: &'static str,
 }
 
-pub const STARTERS: [Starter; 3] = [
+mod buildathon;
+mod poc;
+pub use poc::label as action_label;
+
+pub const STARTERS: [Starter; 7] = [
+    Starter {
+        id: "buildathon",
+        title: "Buildathon portal",
+        job: "Register builders, review applications and proof, run community demos and challenges, judge on a weighted rubric and publish results.",
+    },
     Starter {
         id: "hackathon",
         title: "Hackathon portal",
@@ -45,6 +53,21 @@ pub const STARTERS: [Starter; 3] = [
         id: "admin-console",
         title: "Admin console",
         job: "Change records with a confirm step that shows before and after. Every change goes in an audit log.",
+    },
+    Starter {
+        id: "poc-dashboard",
+        title: "POC: custom dashboard",
+        job: "Key numbers, a chart and a table on your product data, filtered to one prospect.",
+    },
+    Starter {
+        id: "poc-approval",
+        title: "POC: approval flow",
+        job: "The prospect asks, your team approves or rejects with a reason, and everyone sees the status.",
+    },
+    Starter {
+        id: "poc-integration",
+        title: "POC: integration preview",
+        job: "The prospect's records flow through a preview of the integration step, with a log of every record.",
     },
 ];
 
@@ -69,6 +92,9 @@ struct Open {
     /// The map object to shape the records table on: its name and fields.
     #[serde(default)]
     object: Option<Picked>,
+    /// The prospect a POC starter is for: its name filters the data and titles the app.
+    #[serde(default)]
+    prospect: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -91,31 +117,168 @@ async fn open(
     h: HeaderMap,
     Json(input): Json<Open>,
 ) -> Outcome<Json<Value>> {
-    db.transact(move |c, _| {
+    db.transact(move |c, now| {
         let user = owner(c, &h)?;
-        let (title, file) = build(&input.id, input.object.as_ref())?;
-        let (project, _) = projects::new_project(c, user, &title, &file, "Opened from a starter", AUTHOR, now())?;
-        Ok(Json(json!({"project": project, "title": title})))
+        // A picked object that lives on the map: the records table binds to it,
+        // so the draft reads and writes the map's rows instead of a copy. A
+        // display name such as "Deal" or "Product usage" resolves to the stored
+        // key, and a connected list of that name is seeded into the store once.
+        let stored = match &input.object {
+            Some(p) => crate::store::resolve_object(c, user, &p.name, now)?,
+            None => None,
+        };
+        let (title, file, bound) = if input.id == "buildathon" {
+            // The portal's participants and submissions tables bind to map
+            // objects of the same name when the workspace already has them.
+            let objects = crate::store::bindable(c, user)?;
+            let mut parts: Option<String> = None;
+            let mut subs: Option<String> = None;
+            for (name, fields) in &objects {
+                if name == "participants" && buildathon::compatible("participants", fields) {
+                    parts = Some(name.clone());
+                }
+                if name == "submissions" && buildathon::compatible("submissions", fields) {
+                    subs = Some(name.clone());
+                }
+            }
+            if let Some((name, fields)) = &stored {
+                if name == "participants" && parts.is_none() && buildathon::compatible("participants", fields) {
+                    parts = Some(name.clone());
+                }
+                if name == "submissions" && subs.is_none() && buildathon::compatible("submissions", fields) {
+                    subs = Some(name.clone());
+                }
+            }
+            let file = buildathon::buildathon(parts.as_deref(), subs.as_deref());
+            appfile::parse(&file)?;
+            let bound = parts.clone().or(subs.clone());
+            ("Buildathon portal".to_owned(), file, bound)
+        } else {
+            let label = input
+                .object
+                .as_ref()
+                .map(|p| p.name.trim().to_owned())
+                .filter(|n| !n.is_empty());
+            let (title, file) = match &stored {
+                Some((name, columns)) => build_bound(
+                    &input.id,
+                    name,
+                    label.as_deref().unwrap_or(name),
+                    columns,
+                    input.prospect.as_deref(),
+                )?,
+                None => build_for(&input.id, input.object.as_ref(), input.prospect.as_deref())?,
+            };
+            let bound = stored.map(|(name, _)| name);
+            (title, file, bound)
+        };
+        let (project, _) = projects::new_project(c, user, &title, &file, "Opened from a starter", AUTHOR, now)?;
+        Ok(Json(json!({"project": project, "title": title, "object": bound})))
     })
     .await
 }
 
+/// Creates a draft project from a starter for a Slack `/untl` request. The
+/// same starter files Studio opens, saved as a project the member edits there.
+pub(crate) fn draft_project(
+    conn: &rusqlite::Connection,
+    user: i64,
+    id: &str,
+    now: i64,
+) -> Outcome<(String, String)> {
+    let (title, file) = build_for(id, None, None)?;
+    let (project, _) = projects::new_project(
+        conn,
+        user,
+        &title,
+        &file,
+        "Drafted from Slack",
+        AUTHOR,
+        now,
+    )?;
+    Ok((project, title))
+}
+
+/// A POC starter's title and app file for the hosted demo seed: the same file
+/// Studio opens, with the records table bound to a map object when one is given.
+pub(crate) fn poc_file(id: &str, object: Option<(&str, &[(&str, &str)])>, prospect: Option<&str>) -> Outcome<(String, String)> {
+    match object {
+        Some((name, fields)) => {
+            let columns: Map<String, Value> = fields.iter().map(|(f, t)| ((*f).to_owned(), json!({"type": t}))).collect();
+            build_bound(id, name, name, &columns, prospect)
+        }
+        None => build_for(id, None, prospect),
+    }
+}
+
 /// The title and app file for a starter, checked by the app file parser.
+#[cfg(test)]
 fn build(id: &str, object: Option<&Picked>) -> Outcome<(String, String)> {
+    build_with(id, object, None, None)
+}
+
+/// `build`, plus the prospect a POC starter is for.
+fn build_for(id: &str, object: Option<&Picked>, prospect: Option<&str>) -> Outcome<(String, String)> {
+    build_with(id, object, None, prospect)
+}
+
+/// A starter whose records table binds to a stored map object: the object's
+/// own field names, so the app adds no copy and no renamed field.
+fn build_bound(id: &str, name: &str, label: &str, columns: &Map<String, Value>, prospect: Option<&str>) -> Outcome<(String, String)> {
+    let picked = Picked {
+        name: label.to_owned(),
+        fields: columns
+            .iter()
+            // A ref or other kind has no starter form field; leave it on the object.
+            .filter(|(_, spec)| matches!(spec["type"].as_str(), Some("text" | "number" | "date" | "yesno") | None))
+            .map(|(f, spec)| PickedField { name: f.clone(), kind: spec["type"].as_str().unwrap_or("text").to_owned() })
+            .collect(),
+    };
+    build_with(id, Some(&picked), Some(name), prospect)
+}
+
+fn build_with(id: &str, object: Option<&Picked>, bind: Option<&str>, prospect: Option<&str>) -> Outcome<(String, String)> {
+    let named = |base: &str| match prospect.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => format!("{base}: {}", p.chars().take(60).collect::<String>()),
+        None => base.to_owned(),
+    };
     let (title, file) = match id {
+        "poc-dashboard" => {
+            let title = named("POC: custom dashboard");
+            let file = poc::dashboard(&title, object, bind, prospect);
+            (title, file)
+        }
+        "poc-approval" => {
+            let title = named("POC: approval flow");
+            let file = poc::approval(&title, prospect);
+            (title, file)
+        }
+        "poc-integration" => {
+            let title = named("POC: integration preview");
+            let file = poc::integration(&title, object, bind, prospect);
+            (title, file)
+        }
+        "buildathon" => ("Buildathon portal".to_owned(), buildathon::buildathon(None, None)),
         "hackathon" => ("Hackathon portal".to_owned(), hackathon()),
         "sales-poc" => {
             let (label, cols) = columns(object, SALES_DEFAULT);
-            (format!("Sales POC: {label}"), sales_poc(&label, &cols))
+            (format!("Sales POC: {label}"), sales_poc(&label, &cols, bind))
         }
         "admin-console" => {
             let (label, cols) = columns(object, ADMIN_DEFAULT);
-            (format!("Admin console: {label}"), admin_console(&label, &cols))
+            (format!("Admin console: {label}"), admin_console(&label, &cols, bind))
         }
-        _ => return Err(Error::bad("Choose a starter: hackathon, sales-poc or admin-console.")),
+        _ => return Err(Error::bad("Choose a starter: buildathon, hackathon, sales-poc, admin-console, poc-dashboard, poc-approval or poc-integration.")),
     };
     appfile::parse(&file)?;
     Ok((title, file))
+}
+
+/// Every starter page asks once whether its viewer is the workspace side, so
+/// only the owner sees controls that would refuse a guest.
+fn with_manager(mut functions: Value) -> Value {
+    functions["can_manage"] = json!({"ownerOnly": true, "code": "function (input, db) { return {owner: true}; }"});
+    functions
 }
 
 const SALES_DEFAULT: (&str, &[(&str, &str)]) = (
@@ -231,7 +394,7 @@ fn hackathon() -> String {
         }},
     });
     let functions = json!({
-        "submit": {"code": "function (input, db) {
+        "submit": {"label": "Submit project", "writes": ["submissions"], "code": "function (input, db) {
   const title = String(input.title || '').trim().slice(0, 120);
   const team = String(input.team || '').trim().slice(0, 120);
   if (!title || !team) throw new Error('Write a project title and a team name.');
@@ -239,7 +402,7 @@ fn hackathon() -> String {
   if (link && !/^https:\\/\\//.test(link)) throw new Error('The link must start with https://');
   return db.insert('submissions', {title, team, link, summary: String(input.summary || '').trim().slice(0, 1000)});
 }"},
-        "score": {"ownerOnly": true, "code": "function (input, db) {
+        "score": {"label": "Score project", "writes": ["scores"], "ownerOnly": true, "code": "function (input, db) {
   const s = db.get('submissions', input.submission);
   if (!s) throw new Error('Choose a project.');
   const judge = String(input.judge || '').trim().slice(0, 80);
@@ -250,8 +413,8 @@ fn hackathon() -> String {
   const old = db.list('scores', {limit: 500}).find((r) => r.submission === s.id && r.judge.toLowerCase() === judge.toLowerCase());
   return old ? db.update('scores', old.id, {score, note}) : db.insert('scores', {submission: s.id, judge, score, note});
 }"},
-        "load_sample": {"ownerOnly": true, "code": "function (input, db) {
-  if (db.list('submissions', {limit: 1}).length) throw new Error('This portal already has submissions.');
+        "load_sample": {"label": "Load sample data", "writes": ["scores", "submissions"], "ownerOnly": true, "code": "function (input, db) {
+  if (db.list('submissions', {limit: 1}).length) return {loaded: false};
   const a = db.insert('submissions', {title: 'Shelf scanner', team: 'Team Lumen', link: 'https://example.com/lumen', summary: 'Counts stock from one phone photo.'}).id;
   const b = db.insert('submissions', {title: 'Invoice inbox', team: 'Paperless', link: 'https://example.com/paperless', summary: 'Reads supplier invoices and files them.'}).id;
   const c = db.insert('submissions', {title: 'Clinic queue', team: 'Waitless', summary: 'Tells patients when to leave home.'}).id;
@@ -266,13 +429,13 @@ fn hackathon() -> String {
         json!({}),
         HACKATHON_JS,
         tables,
-        functions,
+        with_manager(functions),
     )
 }
 
-fn sales_poc(label: &str, cols: &Cols) -> String {
+fn sales_poc(label: &str, cols: &Cols, bind: Option<&str>) -> String {
     let mut tables = Map::new();
-    tables.insert("records".into(), json!({"columns": cols.table()}));
+    tables.insert("records".into(), records_table(cols, bind));
     tables.insert(
         "notes".into(),
         json!({"columns": {
@@ -283,13 +446,13 @@ fn sales_poc(label: &str, cols: &Cols) -> String {
     let coerce = coerce(cols);
     let first = &cols.list[0].0;
     let mut functions = json!({
-        "add_record": {"code": format!("function (input, db) {{
+        "add_record": {"label": "Add record", "writes": ["records"], "code": format!("function (input, db) {{
   {coerce}
   const row = clean(input);
   if (!row['{first}']) throw new Error('Write the {first}.');
   return db.insert('records', row);
 }}")},
-        "add_note": {"code": "function (input, db) {
+        "add_note": {"label": "Add note", "writes": ["notes"], "code": "function (input, db) {
   if (!db.get('records', input.record)) throw new Error('Choose a record.');
   const body = String(input.body || '').trim().slice(0, 1000);
   if (!body) throw new Error('Write the note.');
@@ -297,8 +460,8 @@ fn sales_poc(label: &str, cols: &Cols) -> String {
 }"},
     });
     if cols.sample {
-        functions["load_sample"] = json!({"ownerOnly": true, "code": "function (input, db) {
-  if (db.list('records', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
+        functions["load_sample"] = json!({"label": "Load sample data", "writes": ["records"], "ownerOnly": true, "code": "function (input, db) {
+  if (db.list('records', {limit: 1}).length) return {loaded: false};
   [['Northwind', 'Proposal', 42000, '2027-01-20'], ['Brightline', 'Discovery', 18000, '2027-02-10'], ['Kestrel Labs', 'Proposal', 27500, '2027-01-31'], ['Harbor & Co', 'Won', 61000, '2026-12-12'], ['Quill', 'Discovery', 9000, '2027-03-02']]
     .forEach(([account, stage, amount, close_date]) => db.insert('records', {account, stage, amount, close_date}));
   return {loaded: true};
@@ -310,13 +473,13 @@ fn sales_poc(label: &str, cols: &Cols) -> String {
         json!({"cols": cols.config(), "label": label, "sample": cols.sample}),
         SALES_JS,
         Value::Object(tables),
-        functions,
+        with_manager(functions),
     )
 }
 
-fn admin_console(label: &str, cols: &Cols) -> String {
+fn admin_console(label: &str, cols: &Cols, bind: Option<&str>) -> String {
     let mut tables = Map::new();
-    tables.insert("records".into(), json!({"columns": cols.table()}));
+    tables.insert("records".into(), records_table(cols, bind));
     tables.insert(
         "audit".into(),
         json!({"columns": {
@@ -332,7 +495,7 @@ fn admin_console(label: &str, cols: &Cols) -> String {
     let coerce = coerce(cols);
     let first = &cols.list[0].0;
     let mut functions = json!({
-        "edit_record": {"ownerOnly": true, "code": format!("function (input, db) {{
+        "edit_record": {"label": "Change a field", "writes": ["audit", "records"], "ownerOnly": true, "code": format!("function (input, db) {{
   {coerce}
   const r = db.get('records', input.id);
   if (!r) throw new Error('Record not found.');
@@ -348,7 +511,7 @@ fn admin_console(label: &str, cols: &Cols) -> String {
   db.insert('audit', {{action: 'edit', record: String(r['{first}'] ?? r.id), field, before: String(r[field] ?? ''), after: String(after ?? ''), reason, at: when(input.at)}});
   return {{changed: true}};
 }}")},
-        "add_record": {"ownerOnly": true, "code": format!("function (input, db) {{
+        "add_record": {"label": "Add record", "writes": ["audit", "records"], "ownerOnly": true, "code": format!("function (input, db) {{
   {coerce}
   const row = clean(input);
   if (!row['{first}']) throw new Error('Write the {first}.');
@@ -359,8 +522,8 @@ fn admin_console(label: &str, cols: &Cols) -> String {
 }}")},
     });
     if cols.sample {
-        functions["load_sample"] = json!({"ownerOnly": true, "code": "function (input, db) {
-  if (db.list('records', {limit: 1}).length) throw new Error('Sample rows are already loaded.');
+        functions["load_sample"] = json!({"label": "Load sample data", "writes": ["records"], "ownerOnly": true, "code": "function (input, db) {
+  if (db.list('records', {limit: 1}).length) return {loaded: false};
   [['Asha Raman', 'asha@example.com', 'Pro', 'active'], ['Leo Brandt', 'leo@example.com', 'Team', 'active'], ['Maya Ortiz', 'maya@example.com', 'Pro', 'past due'], ['Kenji Sato', 'kenji@example.com', 'Starter', 'cancelled']]
     .forEach(([name, email, plan, status]) => db.insert('records', {name, email, plan, status}));
   return {loaded: true};
@@ -372,8 +535,17 @@ fn admin_console(label: &str, cols: &Cols) -> String {
         json!({"cols": cols.config(), "label": label, "sample": cols.sample}),
         ADMIN_JS,
         Value::Object(tables),
-        functions,
+        with_manager(functions),
     )
+}
+
+/// The records table, bound to a map object when one was picked from the map.
+fn records_table(cols: &Cols, bind: Option<&str>) -> Value {
+    let mut table = json!({"columns": cols.table()});
+    if let (Some(object), false) = (bind, cols.sample) {
+        table["object"] = json!(object);
+    }
+    table
 }
 
 fn file(title: &str, intro: &str, config: Value, script: &str, tables: Value, functions: Value) -> String {
@@ -418,7 +590,7 @@ h2{font-size:15px;line-height:1.3;font-weight:600;margin:0 0 12px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:20px;box-shadow:0 1px 2px rgb(0 0 0 / .04)}
 .tabs{display:flex;gap:4px;padding:4px;background:var(--muted);border-radius:var(--radius-md);width:max-content;max-width:100%;overflow-x:auto}
 .tabs button{border:0;background:transparent;height:32px}
-.tabs button[aria-selected=true]{background:var(--card);box-shadow:0 1px 2px rgb(0 0 0 / .08)}
+.tabs button[aria-selected=true]{background:var(--card);box-shadow:0 0 0 1px var(--border),0 1px 2px rgb(0 0 0 / .08)}
 .wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius-md)}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:0 12px;border-bottom:1px solid var(--border);vertical-align:middle;white-space:nowrap}
@@ -488,9 +660,10 @@ textarea{height:72px;padding:8px 12px;resize:vertical}
 </html>
 "#;
 
-const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'board', note = '', judgeName = '';
+const HACKATHON_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let data = {submissions: [], scores: []}, tab = 'board', note = '', judgeName = '';
   async function load() {
-    try { const [s, r] = await Promise.all([t.read('submissions'), t.read('scores')]); data = {submissions: s, scores: r}; draw(''); }
+    try { manager = await probe; const [s, r] = await Promise.all([t.read('submissions'), t.read('scores')]); data = {submissions: s, scores: r}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   async function call(fn, input, done) {
@@ -504,7 +677,7 @@ const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'b
     }).sort((a, b) => (b.avg ?? -1) - (a.avg ?? -1) || b.n - a.n);
   }
   function draw(error) {
-    const tabs = [['board', 'Leaderboard'], ['submit', 'Submit a project'], ['judge', 'Judge']];
+    const tabs = [['board', 'Leaderboard'], ['submit', 'Submit a project']].concat(manager ? [['judge', 'Judge']] : []);
     let html = '<div class="tabs" role="tablist">' + tabs.map(([k, l]) => '<button role="tab" aria-selected="' + (tab === k) + '" data-tab="' + k + '">' + l + '</button>').join('') + '</div><div class="gap">';
     if (error) html += '<p class="err" role="alert">' + esc(error) + '</p>';
     else if (note) html += '<p class="ok" role="status">' + esc(note) + '</p>';
@@ -517,7 +690,7 @@ const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'b
             (x.s.link ? '<a href="' + esc(x.s.link) + '" target="_blank" rel="noopener">' + esc(x.s.title) + '</a>' : esc(x.s.title)) +
             '<div class="muted">' + esc(x.s.summary) + '</div></td><td>' + esc(x.s.team) + '</td><td class="n">' + x.n + '</td><td class="n">' + (x.avg == null ? '<span class="muted">Not scored</span>' : x.avg.toFixed(1)) + '</td></tr>').join('') +
           '</tbody></table></div>'
-        : '<div class="empty"><p>No projects yet.</p><p class="muted">Share the link so teams can submit, or load three sample projects to see the ranking.</p><button class="primary" id="sample">Load sample projects</button></div>';
+        : '<div class="empty"><p>No projects yet.</p><p class="muted">Share the link so teams can submit' + (manager ? ', or load three sample projects to see the ranking.' : '.') + '</p>' + (manager ? '<button class="primary" id="sample">Load sample projects</button>' : '') + '</div>';
     } else if (tab === 'submit') {
       html += '<form id="submit"><label>Project title<input name="title" required maxlength="120"></label><label>Team<input name="team" required maxlength="120"></label><label class="full">Link to a demo or repo<input name="link" type="url" placeholder="https://"></label><label class="full">What it does<textarea name="summary" maxlength="1000"></textarea></label><button class="primary" type="submit">Submit project</button></form>';
     } else {
@@ -534,11 +707,12 @@ const HACKATHON_JS: &str = r#"let data = {submissions: [], scores: []}, tab = 'b
   }
   load();"#;
 
-const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note = '';
+const SALES_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let data = {records: [], notes: []}, open = null, note = '';
   const cols = cfg.cols, key = cols[0].name;
   const num = cols.find((c) => c.type === 'number'), group = cols.find((c, i) => i > 0 && c.type === 'text') || cols[0];
   async function load() {
-    try { const [r, n] = await Promise.all([t.read('records'), t.read('notes')]); data = {records: r, notes: n}; draw(''); }
+    try { manager = await probe; const [r, n] = await Promise.all([t.read('records'), t.read('notes')]); data = {records: r, notes: n}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   async function call(fn, input, done) {
@@ -558,7 +732,7 @@ const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note
     note = '';
     const inputs = cols.map((c) => '<label>' + esc(c.name.replace(/_/g, ' ')) + '<input name="' + c.name + '" type="' + (c.type === 'number' ? 'number' : c.type === 'date' ? 'date' : 'text') + '" step="any"' + (c.name === key ? ' required' : '') + '></label>').join('');
     if (!data.records.length) {
-      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample ? 'Load five sample accounts, or add the first record below.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample accounts</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
+      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' yet.</p><p class="muted">' + (cfg.sample && manager ? 'Load five sample accounts, or add the first record below.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample accounts</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
     } else {
       html += chart() + '<h2 class="gap">' + esc(cfg.label) + '</h2><div class="wrap"><table><thead><tr>' + cols.map((c) => '<th' + (c.type === 'number' ? ' class="n"' : '') + '>' + esc(c.name.replace(/_/g, ' ')) + '</th>').join('') + '<th class="n">Notes</th><th></th></tr></thead><tbody>' +
         data.records.map((r) => '<tr>' + cols.map((c) => '<td' + (c.type === 'number' ? ' class="n"' : '') + '>' + fmt(r[c.name]) + '</td>').join('') + '<td class="n">' + data.notes.filter((n) => n.record === r.id).length + '</td><td class="a"><button class="sm" data-open="' + r.id + '">Notes</button></td></tr>').join('') + '</tbody></table></div>';
@@ -576,11 +750,12 @@ const SALES_JS: &str = r#"let data = {records: [], notes: []}, open = null, note
   }
   load();"#;
 
-const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, review = null, note = '';
+const ADMIN_JS: &str = r#"const probe = t.call('can_manage', {}).then(() => true, () => false); let manager = false;
+  let data = {records: [], audit: []}, editing = null, review = null, note = '';
   const cols = cfg.cols, key = cols[0].name;
   const label = (n) => n.replace(/_/g, ' ');
   async function load() {
-    try { const [r, a] = await Promise.all([t.read('records'), t.read('audit')]); data = {records: r, audit: a}; draw(''); }
+    try { manager = await probe; const [r, a] = await Promise.all([t.read('records'), t.read('audit')]); data = {records: r, audit: a}; draw(''); }
     catch (e) { root.innerHTML = '<p class="err">' + esc(e.message) + '</p>'; }
   }
   async function call(fn, input, done) {
@@ -590,19 +765,19 @@ const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, r
     let html = error ? '<p class="err" role="alert">' + esc(error) + '</p>' : note ? '<p class="ok" role="status">' + esc(note) + '</p>' : '';
     note = '';
     if (!data.records.length) {
-      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' records yet.</p><p class="muted">' + (cfg.sample ? 'Load four sample customers to try a confirmed change.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample ? '<button class="primary" id="sample">Load sample customers</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
+      html += '<div class="empty"><p>No ' + esc(cfg.label) + ' records yet.</p><p class="muted">' + (cfg.sample && manager ? 'Load four sample customers to try a confirmed change.' : listRows().length ? 'Copy the rows of the connected list, or add a record below.' : 'Add a record below, or attach the ' + esc(cfg.label) + ' list in Studio to copy its rows. The columns come from your map.') + '</p>' + (cfg.sample && manager ? '<button class="primary" id="sample">Load sample customers</button>' : (listRows().length ? '<button class="primary" id="copy">Copy ' + listRows().length + ' rows from the ' + esc(cfg.label) + ' list</button>' : '')) + '</div>';
     } else {
       html += '<div class="wrap"><table><thead><tr>' + cols.map((c) => '<th>' + esc(label(c.name)) + '</th>').join('') + '<th></th></tr></thead><tbody>' +
-        data.records.map((r) => '<tr>' + cols.map((c) => '<td>' + esc(r[c.name]) + '</td>').join('') + '<td class="a"><button class="sm" data-edit="' + r.id + '">Change</button></td></tr>').join('') + '</tbody></table></div>';
+        data.records.map((r) => '<tr>' + cols.map((c) => '<td>' + esc(r[c.name]) + '</td>').join('') + (manager ? '<td class="a"><button class="sm" data-edit="' + r.id + '">Change</button></td>' : '') + '</tr>').join('') + '</tbody></table></div>';
     }
-    const r = data.records.find((x) => x.id === editing);
+    const r = manager ? data.records.find((x) => x.id === editing) : null;
     if (r && !review) {
       html += '<h2 class="gap">Change ' + esc(r[key]) + '</h2><form id="edit"><label>Field<select name="field">' + cols.map((c) => '<option value="' + c.name + '">' + esc(label(c.name)) + '</option>').join('') + '</select></label><label>New value<input name="value"></label><label class="full">Why<input name="reason" required maxlength="300" placeholder="Customer asked by email, ticket 4182"></label><div class="row"><button class="primary" type="submit">Review change</button><button type="button" id="cancel">Cancel</button></div></form>';
     }
     if (r && review) {
       html += '<h2 class="gap">Confirm this change</h2><div class="diff"><span class="muted">Record</span><span>' + esc(r[key]) + '</span><span class="muted">' + esc(label(review.field)) + '</span><span><del>' + esc(r[review.field] ?? 'empty') + '</del> to <ins>' + esc(review.value || 'empty') + '</ins></span><span class="muted">Why</span><span>' + esc(review.reason) + '</span></div><div class="row"><button class="primary" id="confirm">Confirm change</button><button id="back">Back</button></div>';
     }
-    html += '<h2 class="gap">Add a record</h2><form id="add">' + cols.map((c) => '<label>' + esc(label(c.name)) + '<input name="' + c.name + '"' + (c.name === key ? ' required' : '') + '></label>').join('') + '<button type="submit">Add record</button></form>';
+    if (manager) html += '<h2 class="gap">Add a record</h2><form id="add">' + cols.map((c) => '<label>' + esc(label(c.name)) + '<input name="' + c.name + '"' + (c.name === key ? ' required' : '') + '></label>').join('') + '<button type="submit">Add record</button></form>';
     const log = data.audit.slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
     html += '<h2 class="gap">Audit log</h2>' + (log.length
       ? '<div class="wrap"><table><thead><tr><th>When</th><th>Change</th><th>Record</th><th>Before</th><th>After</th><th>Why</th></tr></thead><tbody>' +
@@ -616,7 +791,7 @@ const ADMIN_JS: &str = r#"let data = {records: [], audit: []}, editing = null, r
     const c = root.querySelector('#cancel'); if (c) c.onclick = () => { editing = null; draw(''); };
     const bk = root.querySelector('#back'); if (bk) bk.onclick = () => { review = null; draw(''); };
     const ok = root.querySelector('#confirm'); if (ok) ok.onclick = () => call('edit_record', {id: editing, ...review, at: new Date().toISOString()}, 'Change saved and added to the audit log.');
-    root.querySelector('#add').onsubmit = (e) => { e.preventDefault(); call('add_record', {...form(e.target), at: new Date().toISOString()}, 'Record added and logged.'); };
+    const add = root.querySelector('#add'); if (add) add.onsubmit = (e) => { e.preventDefault(); call('add_record', {...form(e.target), at: new Date().toISOString()}, 'Record added and logged.'); };
   }
   load();"#;
 

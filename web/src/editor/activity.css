@@ -1,0 +1,138 @@
+/* Activity: four counts, then a ruled timeline, newest first. */
+.act {
+  display: grid;
+  gap: 20px;
+  width: min(948px, 100%);
+  margin: 0 auto;
+  padding: 28px 24px 48px;
+  font-size: 13px;
+  color: var(--body);
+}
+.act-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.act-tiles > div {
+  padding: 12px 14px;
+}
+.act-tiles > div + div {
+  border-left: 1px solid var(--line);
+}
+.act-tiles dt {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--graphite);
+}
+.act-tiles dd {
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.act-tiles dd.is-none {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.act-note {
+  padding-left: 10px;
+  border-left: 2px solid var(--line-strong);
+  color: var(--quiet);
+  font-size: 12px;
+}
+.act-feed {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line-strong);
+}
+.act-feed li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px 128px minmax(0, 1fr) 64px;
+  gap: 12px;
+  align-items: baseline;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.act-mark {
+  width: 7px;
+  height: 7px;
+  align-self: center;
+  border-radius: 50%;
+  background: var(--graphite);
+}
+.is-action .act-mark,
+.is-version .act-mark {
+  background: var(--ink);
+}
+.is-open .act-mark {
+  background: var(--verified);
+}
+.is-error .act-mark {
+  background: var(--danger);
+}
+.is-start .act-mark,
+.is-end .act-mark {
+  border-radius: 0;
+  transform: rotate(45deg);
+  background: var(--until-line);
+}
+.act-when {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.act-text strong {
+  font-weight: 560;
+  color: var(--ink);
+}
+.act-text small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.is-error .act-text small {
+  color: var(--danger);
+}
+.act-cost {
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+.act-wait {
+  color: var(--quiet);
+}
+@media (max-width: 720px) {
+  .act-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .act-tiles > div:nth-child(3) {
+    border-left: 0;
+  }
+  .act-tiles > div:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .act-feed li {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+  .act-when {
+    grid-column: 2;
+  }
+  .act-text {
+    grid-column: 2;
+  }
+  .act-cost {
+    display: none;
+  }
+}

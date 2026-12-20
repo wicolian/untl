@@ -10,7 +10,7 @@ import {
   readCheckResult,
   type CheckResult,
 } from "./appcheck";
-import { documentFor, MAX_INPUT, MAX_STATE } from "./frameBoot";
+import { documentFor, MAX_INPUT, MAX_STATE, type PreviewTables } from "./frameBoot";
 import { RecordsController, type FrameRecords } from "./liveRecords";
 import "./check.css";
 import type { SharedState, Snapshot } from "./v2types";
@@ -20,8 +20,11 @@ export const RUN_IN_PREVIEW = "Launch to run this server action.";
 /** Live tables and server functions for the frame. Missing in the editor preview. */
 export type FrameData = {
   read(table: string): Promise<readonly Record<string, unknown>[]>;
-  call(fn: string, input: Record<string, unknown>): Promise<unknown>;
+  call(fn: string, input: Record<string, unknown>, extras?: ActionExtras): Promise<unknown>;
 };
+
+/** What a named action may ask for besides its input: a reason and a confirm mark. */
+export type ActionExtras = { reason?: string; confirmed?: boolean };
 
 function plainObject(bytes: string, limit: number, label: string) {
   if (utf8Size(bytes) > limit) throw Error(label + " is too large.");
@@ -63,9 +66,12 @@ function DocumentFrame({
   onAsk,
   onListen,
   assist,
+  preview,
   onHeight,
   user,
   height,
+  rowsScoped,
+  signInAt,
 }: {
   onFault?: (info: string, message: string) => void;
   html: string;
@@ -86,6 +92,9 @@ function DocumentFrame({
   records?: FrameRecords;
   // App tables and server functions. Missing in preview and for apps without them.
   data?: FrameData;
+  // A draft's declared tables and functions, run in memory inside this frame
+  // so its preview shows sample rows without publishing.
+  preview?: PreviewTables;
   // The app's assistant, called from window.untl.ask inside the sandbox.
   onAsk?: (question: string) => Promise<{ answer: string; actions: unknown[] }>;
   // Voice input, called from window.untl.listen inside the sandbox.
@@ -96,6 +105,10 @@ function DocumentFrame({
   // The signed-in person on the app's own subdomain, shown as untl.user.
   user?: { id: string; email: string } | null;
   height?: number;
+  // Plain share link: a row rule hides rows from this signed-out visitor, and
+  // the app's own address where they can sign in, when it has one.
+  rowsScoped?: boolean;
+  signInAt?: string;
 }) {
   const el = useRef<HTMLIFrameElement>(null);
   const save = useRef(onSave);
@@ -110,6 +123,8 @@ function DocumentFrame({
   recordsCfg.current = records;
   const dataCfg = useRef(data);
   dataCfg.current = data;
+  const previewCfg = useRef(preview);
+  previewCfg.current = preview;
   const askCfg = useRef(onAsk);
   askCfg.current = onAsk;
   const listenCfg = useRef(onListen);
@@ -134,10 +149,13 @@ function DocumentFrame({
         server,
         records: !!recordsCfg.current,
         tables: !!dataCfg.current,
+        previewTables: dataCfg.current ? null : (previewCfg.current ?? null),
         assist: !!assistOn.current,
         listen: !!listenCfg.current,
         grow: !!onHeightRef.current,
         user: user || null,
+        rowsScoped: rowsScoped === true,
+        ...(signInAt ? { signInAt } : {}),
       },
       check,
     ),
@@ -222,9 +240,13 @@ function DocumentFrame({
               }
               if (!input || typeof input !== "object" || Array.isArray(input))
                 throw Error("Function input must be a plain object.");
+              const extras: ActionExtras = {};
+              if (typeof m.reason === "string") extras.reason = m.reason;
+              if (m.confirmed === true) extras.confirmed = true;
               const output = await dataCfg.current.call(
                 m.fn,
                 input as Record<string, unknown>,
+                extras,
               );
               reply(undefined, { output: output === undefined ? null : output });
             }
@@ -381,7 +403,19 @@ function DocumentFrame({
     <div className={"studio-frame" + (check ? " is-checking" : "")}>
       {error && (
         <div className="studio-warning" role="alert">
-          {error}
+          {error.startsWith("App error. ") ? (
+            <>
+              <strong>The preview stopped working.</strong> Something in the app
+              failed while it ran. Describe what you see in the chat and ask for a
+              fix.
+              <details>
+                <summary>What failed</summary>
+                {error.slice(11)}
+              </details>
+            </>
+          ) : (
+            error
+          )}
         </div>
       )}
       <iframe

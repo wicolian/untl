@@ -11,7 +11,7 @@
   align-items: center;
   gap: 6px;
   margin: 0 0 4px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--ink);
 }
@@ -107,7 +107,7 @@
   margin-bottom: 14px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel);
   font-size: 13px;
   color: var(--body);

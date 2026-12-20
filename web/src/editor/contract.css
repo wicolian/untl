@@ -1,0 +1,289 @@
+/* The Contract panel: a ruled sheet beside the preview. */
+.ct {
+  display: grid;
+  align-content: start;
+  gap: 0;
+  padding: 18px 18px 28px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--body);
+}
+.ct-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.ct-head h2 {
+  font-size: 14px;
+  font-weight: 580;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.ct-head p {
+  margin-top: 2px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ct-sec {
+  display: grid;
+  gap: 6px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ct-sec h3 {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--graphite);
+}
+.ct-sec ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ct-sec li {
+  position: relative;
+  padding-left: 12px;
+  color: var(--ink);
+}
+.ct-sec li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.65em;
+  width: 4px;
+  height: 1px;
+  background: var(--graphite);
+}
+.ct-sec .u-link {
+  justify-self: start;
+  font-size: 12px;
+}
+.ct-quiet {
+  color: var(--quiet);
+  font-size: 12px;
+}
+/* Amber is for ends only; a wide row rule is said in ink, not in colour. */
+.ct-warn {
+  color: var(--ink);
+  font-weight: 520;
+}
+.ct-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--quiet);
+}
+.ed-contract {
+  min-width: 0;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+}
+.ed-body.has-contract {
+  grid-template-columns: 340px minmax(0, 1fr) 300px;
+}
+.ed.is-chat-hidden .ed-body.has-contract {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+.ed-body.has-contract.is-contract-hidden {
+  grid-template-columns: 340px minmax(0, 1fr);
+}
+.ed.is-chat-hidden .ed-body.has-contract.is-contract-hidden {
+  grid-template-columns: minmax(0, 1fr);
+}
+.is-contract-hidden > .ed-contract {
+  display: none;
+}
+.ed-until {
+  display: inline-flex;
+  width: 220px;
+  margin-left: 4px;
+}
+@media (max-width: 1180px) {
+  .ed-body.has-contract,
+  .ed.is-chat-hidden .ed-body.has-contract {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+  .ed.is-chat-hidden .ed-body.has-contract {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ed-body.has-contract:not(.is-contract-hidden) > .ed-contract {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 4;
+    width: min(320px, 90vw);
+    box-shadow: var(--lift);
+  }
+  .ed-until {
+    display: none;
+  }
+}
+.ed-body.has-contract {
+  position: relative;
+}
+/* Phone: one pane at a time, so one column, Contract or not. */
+@media (max-width: 760px) {
+  .ed-body.has-contract,
+  .ed-body.has-contract.is-contract-hidden,
+  .ed.is-chat-hidden .ed-body.has-contract,
+  .ed.is-chat-hidden .ed-body.has-contract.is-contract-hidden {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Flow view: one app as a Scratch-style column of blocks, read only. */
+.ct-flow-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+}
+.ct-flow-open:hover {
+  background: var(--well);
+}
+.ct-flow-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.fv {
+  width: min(560px, calc(100% - 28px));
+}
+.fv h2 {
+  margin-bottom: 4px;
+}
+.fv-lede {
+  margin: 0 0 18px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.fv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 62dvh;
+  margin: 0;
+  padding: 0 0 8px;
+  list-style: none;
+  overflow: auto;
+}
+/* Each step is a quiet panel; the kind colour lives on its small label
+   only, and a thin line joins one step to the next. */
+.fv-block {
+  --fv-fg: var(--body);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 14px 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--body);
+}
+.fv-block:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 20px;
+  bottom: -15px;
+  width: 1px;
+  height: 14px;
+  background: var(--line-strong);
+}
+.fv-block.is-event,
+.fv-block.is-until {
+  --fv-fg: var(--until);
+}
+.fv-block.is-read,
+.fv-block.is-feed,
+.fv-block.is-write {
+  --fv-fg: var(--verified);
+}
+.fv-block.is-action,
+.fv-block.is-function {
+  --fv-fg: var(--accent);
+}
+.fv-block.is-rule,
+.fv-block.is-show {
+  --fv-fg: var(--quiet);
+}
+.fv-icon {
+  color: var(--fv-fg);
+}
+.fv-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fv-icon {
+  display: grid;
+  place-items: center;
+}
+.fv-label {
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--fv-fg);
+}
+.fv-tag {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--quiet);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+.fv-title {
+  font-size: 14px;
+  font-weight: 570;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.fv-sub {
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.fv-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+  text-decoration: none;
+}
+.fv-link:hover {
+  text-decoration: underline;
+}
+.fv-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}

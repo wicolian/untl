@@ -43,6 +43,9 @@ export type Run = {
 };
 export type State = {
   user: { name: string; email: string };
+  /** The signed-in person's role here, and the workspace they act on. */
+  role?: "owner" | "builder" | "viewer";
+  workspace?: { id: number; name: string; shared: boolean };
   sources: Source[];
   runs: Run[];
 };

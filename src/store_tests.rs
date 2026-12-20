@@ -886,3 +886,388 @@ async fn a_draft_grant_is_used_once_and_never_reaches_a_later_app() {
     crate::store::sync(&conn, owner_id, "app-b", Some("proj-1"), &tables, t + 1).unwrap();
     assert_eq!(mode("app-b"), "none");
 }
+
+/// Make `owner` a new workspace on a server whose default turns shared objects on.
+async fn new_workspace(f: &Fixture, email: &str, setting: Option<&'static str>) {
+    let db = Database::open(f.path.clone()).unwrap();
+    let email = email.to_owned();
+    db.transact(move |conn, now| {
+        let id: i64 = conn.query_row("SELECT id FROM owners WHERE email=?1", [&email], |r| r.get(0))?;
+        crate::store::start_workspace_with(conn, id, now, setting)
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_new_workspace_starts_on_and_its_map_rows_outlive_a_deleted_app() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "fresh").await;
+    new_workspace(&f, "fresh@example.test", Some("on")).await;
+    let desk = file(
+        "Support desk",
+        customers(None, json!({"name": {"type": "text"}})),
+        "customer",
+    );
+    // No switch was touched: the app binds the object and launches.
+    let (code, a) = launch(&f.app, &owner, &desk).await;
+    assert_eq!(code, 200, "{a}");
+    grant(&f.app, &owner, &a, "customer", "write").await;
+    let a_id = a["id"].as_str().unwrap().to_owned();
+    ok(&f.app, &owner, &format!("/api/apps/{a_id}/fn/add"), json!({"input": {"name": "Ada"}})).await;
+    let closed = ok(&f.app, &owner, &format!("/api/apps/{a_id}/close"), json!({})).await;
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{a_id}/delete"),
+        json!({"version": closed["version"], "confirm": "DELETE"}),
+    )
+    .await;
+    let map = ok(&f.app, &owner, "/api/map", Value::Null).await;
+    let object = map["objects"].as_array().unwrap().iter().find(|o| o["id"] == "map/customer").cloned();
+    assert_eq!(object.map(|o| o["records"].clone()), Some(json!(1)), "{map}");
+
+    // A workspace that already has a switch keeps it, whatever the default.
+    let old = signup(&f.app, "older").await;
+    ok(&f.app, &old, "/api/map/store", json!({"on": false})).await;
+    new_workspace(&f, "older@example.test", Some("on")).await;
+    let off = ok(&f.app, &old, "/api/map", Value::Null).await;
+    assert_eq!(off["store"]["on"], false);
+}
+
+#[tokio::test]
+async fn a_starter_on_a_map_object_binds_it_and_adds_no_copy() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "starter").await;
+    new_workspace(&f, "starter@example.test", Some("on")).await;
+    let desk = file("Support desk", customers(None, json!({"name": {"type": "text"}})), "customer");
+    let (code, a) = launch(&f.app, &owner, &desk).await;
+    assert_eq!(code, 200, "{a}");
+    grant(&f.app, &owner, &a, "customer", "write").await;
+    let a_id = a["id"].as_str().unwrap().to_owned();
+    ok(&f.app, &owner, &format!("/api/apps/{a_id}/fn/add"), json!({"input": {"name": "Ada"}})).await;
+
+    let picked = json!({"id": "admin-console", "object": {"name": "customer", "fields": [{"name": "name", "type": "text"}]}});
+    let opened = ok(&f.app, &owner, "/api/templates/starter", picked).await;
+    assert_eq!(opened["object"], "customer", "{opened}");
+    let project = opened["project"]["id"].as_str().or(opened["project"].as_str()).unwrap().to_owned();
+    let v1 = ok(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    let starter = v1["version"]["file"].as_str().or(v1["file"].as_str()).unwrap().to_owned();
+    let b = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({"title": "Admin", "html": starter, "file": starter, "selection": [], "deadline": now() + 600_000, "project": project}),
+    )
+    .await;
+    grant(&f.app, &owner, &b, "records", "write").await;
+    let b_id = b["id"].as_str().unwrap().to_owned();
+    // The starter reads the map's row and its new row lands on the map.
+    let seen = ok(&f.app, &owner, &format!("/api/apps/{b_id}/tables/records"), Value::Null).await;
+    assert_eq!(seen["rows"].as_array().map(Vec::len), Some(1), "{seen}");
+    ok(
+        &f.app,
+        &owner,
+        &format!("/api/apps/{b_id}/fn/add_record"),
+        json!({"input": {"name": "Grace", "at": "2026-12-20T01:00:00Z"}}),
+    )
+    .await;
+    let map = ok(&f.app, &owner, "/api/map", Value::Null).await;
+    let object = map["objects"].as_array().unwrap().iter().find(|o| o["id"] == "map/customer").cloned();
+    assert_eq!(object.map(|o| o["records"].clone()), Some(json!(2)), "{map}");
+}
+
+#[tokio::test]
+async fn a_starter_opened_on_a_display_named_list_binds_by_key_and_shows_its_rows() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "display").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    ok(
+        &f.app,
+        &owner,
+        "/api/datasets",
+        json!({
+            "name": "Deal",
+            "provider": "csv",
+            "description": "Sample deals.",
+            "fields": ["id", "account_id", "name", "stage", "amount_usd", "close_date"],
+            "key": "id",
+            "rows": [
+                {"id": "D-1", "account_id": "A-1", "name": "Arbor renewal", "stage": "Proposal", "amount_usd": 42000, "close_date": "2027-01-20"},
+                {"id": "D-2", "account_id": "A-2", "name": "Bluepeak module", "stage": "Negotiation", "amount_usd": 86000, "close_date": "2027-01-15"}
+            ]
+        }),
+    )
+    .await;
+    ok(
+        &f.app,
+        &owner,
+        "/api/datasets",
+        json!({
+            "name": "Product usage",
+            "provider": "csv",
+            "description": "Sample usage.",
+            "fields": ["id", "account_id", "week", "active_users"],
+            "key": "id",
+            "rows": [
+                {"id": "U-1", "account_id": "A-1", "week": "2026-12-07", "active_users": 52},
+                {"id": "U-2", "account_id": "A-2", "week": "2026-12-07", "active_users": 226}
+            ]
+        }),
+    )
+    .await;
+    let picked = json!({"id": "sales-poc", "object": {"name": "Deal", "fields": [
+        {"name": "id", "type": "text"}, {"name": "account_id", "type": "text"},
+        {"name": "name", "type": "text"}, {"name": "stage", "type": "text"},
+        {"name": "amount_usd", "type": "number"}, {"name": "close_date", "type": "date"}
+    ]}});
+    let opened = ok(&f.app, &owner, "/api/templates/starter", picked).await;
+    assert_eq!(opened["object"], "deal", "{opened}");
+    assert_eq!(opened["title"], "Sales POC: Deal", "{opened}");
+    let project = opened["project"].as_str().or(opened["project"]["id"].as_str()).unwrap().to_owned();
+    let v1 = ok(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    let starter = v1["version"]["file"].as_str().or(v1["file"].as_str()).unwrap().to_owned();
+    let parts = appfile::parse(&starter).unwrap();
+    assert_eq!(parts.tables["records"]["object"], "deal", "{starter}");
+    // The map shows the bound object with its rows, and the draft's contract reads it.
+    let map = ok(&f.app, &owner, "/api/map", Value::Null).await;
+    let object = map["objects"].as_array().unwrap().iter().find(|o| o["id"] == "map/deal").cloned();
+    assert_eq!(object.as_ref().map(|o| o["records"].clone()), Some(json!(2)), "{map}");
+    let draft = map["apps"].as_array().unwrap().iter().find(|a| a["id"] == project.as_str()).cloned();
+    let draft = draft.unwrap_or_else(|| panic!("draft missing from map: {map}"));
+    assert!(
+        draft["uses"].as_array().unwrap().iter().any(|u| u["object"] == "map/deal" && u["table"] == "records"),
+        "{draft}"
+    );
+    // Launched and granted, the starter reads the list's rows from the store.
+    let launched = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({"title": opened["title"], "html": starter, "file": starter, "selection": [], "deadline": now() + 600_000, "project": project}),
+    )
+    .await;
+    grant(&f.app, &owner, &launched, "records", "read").await;
+    let app_id = launched["id"].as_str().unwrap().to_owned();
+    let seen = ok(&f.app, &owner, &format!("/api/apps/{app_id}/tables/records"), Value::Null).await;
+    assert_eq!(seen["rows"].as_array().map(Vec::len), Some(2), "{seen}");
+
+    // "Product usage" maps to the stored key product_usage for a POC starter.
+    let dashboard = ok(
+        &f.app,
+        &owner,
+        "/api/templates/starter",
+        json!({"id": "poc-dashboard", "object": {"name": "Product usage", "fields": [
+            {"name": "id", "type": "text"}, {"name": "account_id", "type": "text"},
+            {"name": "week", "type": "date"}, {"name": "active_users", "type": "number"}
+        ]}}),
+    )
+    .await;
+    assert_eq!(dashboard["object"], "product_usage", "{dashboard}");
+    let d_project = dashboard["project"].as_str().or(dashboard["project"]["id"].as_str()).unwrap();
+    let d_v1 = ok(&f.app, &owner, &format!("/api/projects/{d_project}/versions/1"), Value::Null).await;
+    let d_file = d_v1["version"]["file"].as_str().or(d_v1["file"].as_str()).unwrap().to_owned();
+    assert_eq!(appfile::parse(&d_file).unwrap().tables["records"]["object"], "product_usage");
+}
+
+#[tokio::test]
+async fn the_close_page_routes_save_a_template_count_rows_and_promote_a_spec() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "closer").await;
+    let notes = file("Notes", json!({"notes": {"columns": {"body": {"type": "text", "required": true}}}}), "notes");
+    let (code, a) = launch(&f.app, &owner, &notes).await;
+    assert_eq!(code, 200, "{a}");
+    let id = a["id"].as_str().unwrap().to_owned();
+    for body in ["first", "second"] {
+        ok(&f.app, &owner, &format!("/api/apps/{id}/fn/add"), json!({"input": {"body": body}})).await;
+    }
+    let closed = ok(&f.app, &owner, &format!("/api/apps/{id}/close"), json!({})).await;
+    assert!(closed["closedAt"].is_i64(), "{closed}");
+
+    // The app read carries the same outcome for the Close page.
+    let app_read = ok(&f.app, &owner, &format!("/api/apps/{id}"), Value::Null).await;
+    assert_eq!(app_read["outcome"]["records"], 2, "{app_read}");
+    assert_eq!(app_read["outcome"]["tablesKept"], 1, "{app_read}");
+
+    // The outcome summary counts the rows saved in the app's tables.
+    let outcome = ok(&f.app, &owner, &format!("/api/apps/{id}/outcome"), Value::Null).await;
+    assert_eq!(outcome["records"], 2, "{outcome}");
+    assert_eq!(outcome["tablesKept"], 1, "{outcome}");
+    assert_eq!(outcome["tables"][0]["name"], "notes");
+    assert_eq!(outcome["tables"][0]["count"], 2);
+    assert_eq!(outcome["tables"][0]["rows"].as_array().map(Vec::len), Some(2));
+
+    // Save as a template with an empty body uses the app's own title.
+    let saved = ok(&f.app, &owner, &format!("/api/apps/{id}/template"), json!({})).await;
+    assert_eq!(saved["template"]["title"], "Notes", "{saved}");
+    assert!(saved["template"]["description"].as_str().unwrap().contains("Saved from Notes"), "{saved}");
+
+    // Promote to a spec returns the bundle.
+    let promoted = ok(&f.app, &owner, &format!("/api/apps/{id}/promote"), json!({})).await;
+    assert_eq!(promoted["format"], "untl/spec-v1", "{promoted}");
+    assert_eq!(promoted["app"]["id"], id);
+    assert!(promoted["spec"].as_str().unwrap().contains("Notes"), "{promoted}");
+}
+
+#[tokio::test]
+async fn a_link_viewer_of_a_bound_poc_dashboard_cannot_read_another_prospects_rows() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "seller").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    ok(
+        &f.app,
+        &owner,
+        "/api/datasets",
+        json!({
+            "name": "Product usage",
+            "provider": "csv",
+            "description": "Usage of every customer.",
+            "fields": ["id", "account", "account_domain", "events"],
+            "key": "id",
+            "rows": [
+                {"id": "U-1", "account": "Northwind", "account_domain": "northwind.example", "events": 420},
+                {"id": "U-2", "account": "Globex", "account_domain": "globex.example", "events": 300}
+            ]
+        }),
+    )
+    .await;
+    let opened = ok(
+        &f.app,
+        &owner,
+        "/api/templates/starter",
+        json!({"id": "poc-dashboard", "prospect": "Northwind", "object": {"name": "Product usage", "fields": [
+            {"name": "id", "type": "text"}, {"name": "account", "type": "text"},
+            {"name": "account_domain", "type": "text"}, {"name": "events", "type": "number"}
+        ]}}),
+    )
+    .await;
+    let project = opened["project"].as_str().or(opened["project"]["id"].as_str()).unwrap().to_owned();
+    let v1 = ok(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    let file = v1["version"]["file"].as_str().or(v1["file"].as_str()).unwrap().to_owned();
+    let launched = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({"title": opened["title"], "html": file, "file": file, "selection": [], "deadline": now() + 600_000, "project": project}),
+    )
+    .await;
+    grant(&f.app, &owner, &launched, "records", "read").await;
+    let id = launched["id"].as_str().unwrap().to_owned();
+    let token = launched["token"].as_str().unwrap().to_owned();
+    // The owner reads both customers' usage.
+    let mine = ok(&f.app, &owner, &format!("/api/apps/{id}/tables/records"), Value::Null).await;
+    assert_eq!(mine["rows"].as_array().map(Vec::len), Some(2), "{mine}");
+    // The starter's default rule is the app's rule from launch, so the link
+    // reads no customer's rows through the tables route, Globex's included.
+    let rule = ok(&f.app, &owner, &format!("/api/apps/{id}/rows"), Value::Null).await;
+    assert_eq!(rule["rule"], json!({"kind": "match", "field": "account_domain", "by": "domain"}), "{rule}");
+    let seen = ok(&f.app, "", &format!("/api/share/{token}/tables/records"), Value::Null).await;
+    assert!(
+        !seen["rows"].as_array().unwrap().iter().any(|r| r["account"] == "Globex"),
+        "a link viewer read another prospect's rows: {seen}"
+    );
+}
+
+#[tokio::test]
+async fn a_bound_poc_dashboard_with_no_domain_or_email_field_shows_a_link_viewer_no_rows() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "seller").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    ok(
+        &f.app,
+        &owner,
+        "/api/datasets",
+        json!({
+            "name": "Product usage",
+            "provider": "csv",
+            "description": "Usage of every customer.",
+            "fields": ["id", "account", "events"],
+            "key": "id",
+            "rows": [
+                {"id": "U-1", "account": "Northwind", "events": 420},
+                {"id": "U-2", "account": "Globex", "events": 300}
+            ]
+        }),
+    )
+    .await;
+    let opened = ok(
+        &f.app,
+        &owner,
+        "/api/templates/starter",
+        json!({"id": "poc-dashboard", "prospect": "Northwind", "object": {"name": "Product usage", "fields": [
+            {"name": "id", "type": "text"}, {"name": "account", "type": "text"}, {"name": "events", "type": "number"}
+        ]}}),
+    )
+    .await;
+    let project = opened["project"].as_str().or(opened["project"]["id"].as_str()).unwrap().to_owned();
+    let v1 = ok(&f.app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+    let file = v1["version"]["file"].as_str().or(v1["file"].as_str()).unwrap().to_owned();
+    let launched = ok(
+        &f.app,
+        &owner,
+        "/api/apps",
+        json!({"title": opened["title"], "html": file, "file": file, "selection": [], "deadline": now() + 600_000, "project": project}),
+    )
+    .await;
+    grant(&f.app, &owner, &launched, "records", "read").await;
+    let id = launched["id"].as_str().unwrap().to_owned();
+    let token = launched["token"].as_str().unwrap().to_owned();
+    let mine = ok(&f.app, &owner, &format!("/api/apps/{id}/tables/records"), Value::Null).await;
+    assert_eq!(mine["rows"].as_array().map(Vec::len), Some(2), "{mine}");
+    // No usable rule field: the rule fails closed, so the link reads no rows at all.
+    let seen = ok(&f.app, "", &format!("/api/share/{token}/tables/records"), Value::Null).await;
+    assert_eq!(seen["rows"].as_array().map(Vec::len), Some(0), "a link viewer read rows: {seen}");
+}
+
+#[tokio::test]
+async fn a_release_that_binds_a_table_gets_the_pages_default_rule() {
+    let f = Fixture::new();
+    let owner = signup(&f.app, "seller").await;
+    ok(&f.app, &owner, "/api/map/store", json!({"on": true})).await;
+    ok(
+        &f.app,
+        &owner,
+        "/api/datasets",
+        json!({
+            "name": "Product usage",
+            "provider": "csv",
+            "description": "Usage of every customer.",
+            "fields": ["id", "account", "account_domain", "events"],
+            "key": "id",
+            "rows": [
+                {"id": "U-1", "account": "Northwind", "account_domain": "northwind.example", "events": 420},
+                {"id": "U-2", "account": "Globex", "account_domain": "globex.example", "events": 300}
+            ]
+        }),
+    )
+    .await;
+    let file_of = |opened: Value| {
+        let app = f.app.clone();
+        let owner = owner.clone();
+        async move {
+            let project = opened["project"].as_str().or(opened["project"]["id"].as_str()).unwrap().to_owned();
+            let v1 = ok(&app, &owner, &format!("/api/projects/{project}/versions/1"), Value::Null).await;
+            v1["version"]["file"].as_str().or(v1["file"].as_str()).unwrap().to_owned()
+        }
+    };
+    // Version 1 has only the app's own sample rows: no rule at launch.
+    let plain = ok(&f.app, &owner, "/api/templates/starter", json!({"id": "poc-dashboard", "prospect": "Northwind"})).await;
+    let (project, id) = launch_project(&f.app, &owner, &file_of(plain).await).await;
+    let rule = ok(&f.app, &owner, &format!("/api/apps/{id}/rows"), Value::Null).await;
+    assert_eq!(rule["rule"], Value::Null, "{rule}");
+    // Version 2 binds the table to the map object: its default rule applies.
+    let bound = ok(
+        &f.app,
+        &owner,
+        "/api/templates/starter",
+        json!({"id": "poc-dashboard", "prospect": "Northwind", "object": {"name": "Product usage", "fields": [
+            {"name": "id", "type": "text"}, {"name": "account", "type": "text"},
+            {"name": "account_domain", "type": "text"}, {"name": "events", "type": "number"}
+        ]}}),
+    )
+    .await;
+    let (code, out) = release(&f.app, &owner, &project, &id, &file_of(bound).await).await;
+    assert_eq!(code, 200, "{out}");
+    let rule = ok(&f.app, &owner, &format!("/api/apps/{id}/rows"), Value::Null).await;
+    assert_eq!(rule["rule"], json!({"kind": "match", "field": "account_domain", "by": "domain"}), "{rule}");
+}

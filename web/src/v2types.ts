@@ -7,7 +7,21 @@ export type Provider =
   | "result"
   | "product"
   | "fireflies"
-  | "slack";
+  | "slack"
+  | "openapi"
+  | "mcp"
+  | "hubspot"
+  | "salesforce"
+  | "zendesk"
+  | "intercom"
+  | "stripe"
+  | "linear"
+  | "notion"
+  | "airtable"
+  | "mysql"
+  | "bigquery"
+  | "posthog"
+  | "gong";
 export type DataRow = Record<string, string | number | boolean | null>;
 export type Dataset = {
   id: string;
@@ -175,6 +189,10 @@ export type AppQuestionNote = {
 };
 export type AppRun = AppSummary &
   Snapshot & {
+    // Plain share link only: the app's own address, where a person signs in to connect their own data.
+    signInAt?: string;
+    // Plain share link only: the app has a row rule, so a signed-out visitor sees no rows.
+    rowsScoped?: boolean;
     firstSave?: number;
     lastSave?: number;
     summary?: AppSummaryNote;
@@ -208,6 +226,19 @@ export type AppRun = AppSummary &
     serverEnabled?: boolean;
     // Public origin that serves /a/:token when the runtime is not this server.
     guestOrigin?: string;
+    // The end condition last saved in Access (date, deal, goal or manual).
+    end?: {
+      kind: "date" | "deal" | "goal" | "manual";
+      label?: string;
+      deal?: string | null;
+      updatedAt?: number;
+    };
+    // Rows kept in the app's own tables when it closed (owner read, local server).
+    outcome?: {
+      tables: { name: string; rows: Record<string, unknown>[]; count: number }[];
+      tablesKept: number;
+      records: number;
+    };
     steps?: import("./liveTypes").StepDef[];
     aiLimit?: number;
     assistant?: import("./assistTypes").AssistantConfig;

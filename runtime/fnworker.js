@@ -12,9 +12,10 @@ async function main() {
     parentPort.postMessage(await fnvm.preflight(workerData.preflight));
     return;
   }
-  const engine = new tables.Engine(workerData.schema, workerData.rows, workerData.seq, workerData.bound);
+  const engine = new tables.Engine(workerData.schema, workerData.rows, workerData.seq, workerData.bound, workerData.writes,
+    workerData.scope);
   // A map object refusal keeps its 403 when the function lets it end the call.
-  let refused = null;
+  let refused = null, missing = null;
   const host = (op, argsText) => {
     let args;
     try {
@@ -30,16 +31,20 @@ async function main() {
         ? error.message.slice(0, 300)
         : 'Invalid database request.';
       if (Number(error?.status) === 403 && !refused) refused = message;
+      if (Number(error?.status) === 404 && !missing) missing = message;
       return JSON.stringify({ ok: false, error: message });
     }
   };
-  const result = await fnvm.runFunction({ code: workerData.code, input: workerData.input, host });
+  const result = await fnvm.runFunction({ code: workerData.code, input: workerData.input, host, ctx: workerData.ctx });
   if (result.ok) {
-    parentPort.postMessage({ ok: true, value: result.value, rows: engine.rows, seq: engine.seq, seqs: engine.seqs });
+    parentPort.postMessage({ ok: true, value: result.value, rows: engine.rows, seq: engine.seq, seqs: engine.seqs,
+      changes: engine.changes });
   } else {
     parentPort.postMessage(refused && result.kind === 'user' && result.error === refused
       ? { ok: false, kind: 'refused', error: refused }
-      : { ok: false, kind: result.kind, error: result.error });
+      : missing && result.kind === 'user' && result.error === missing
+        ? { ok: false, kind: 'missing', error: missing }
+        : { ok: false, kind: result.kind, error: result.error });
   }
 }
 

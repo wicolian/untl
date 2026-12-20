@@ -81,6 +81,13 @@ pub struct Function {
     pub name: String,
     pub code: String,
     pub owner_only: bool,
+    /// Named-action keys (see `actions.rs`): all optional, so a plain function
+    /// keeps today's rule.
+    pub label: Option<String>,
+    pub writes: Option<Vec<String>>,
+    pub who: Option<Vec<String>>,
+    pub confirm: Option<String>,
+    pub reason: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -108,6 +115,10 @@ fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+pub(crate) fn name_ok(name: &str) -> bool {
+    valid_name(name)
 }
 
 fn allowed_keys<'a>(value: &'a Value, key: &str, allowed: &str) -> Outcome<&'a Map<String, Value>> {
@@ -416,7 +427,11 @@ pub fn parse_functions(value: Option<&Value>) -> Outcome<Value> {
                 "Function name \"{name}\" must be lowercase letters, digits or _ and at most {MAX_NAME} characters."
             )));
         }
-        let body = allowed_keys(&map[&name], &format!("functions.{name}"), "code, ownerOnly")?;
+        let body = allowed_keys(
+            &map[&name],
+            &format!("functions.{name}"),
+            "code, ownerOnly, label, writes, who, confirm, reason",
+        )?;
         let Some(code) = body.get("code").and_then(Value::as_str) else {
             return Err(bad(format!("functions.{name}.code is required.")));
         };
@@ -443,6 +458,7 @@ pub fn parse_functions(value: Option<&Value>) -> Outcome<Value> {
                 )));
             }
         }
+        crate::actions::parse_action_keys(&name, body, &mut spec)?;
         out.insert(name, Value::Object(spec));
     }
     Ok(Value::Object(out))
@@ -458,16 +474,27 @@ pub fn functions_from(value: &Value) -> Outcome<Functions> {
     names.sort();
     for name in names {
         let spec = &map[&name];
+        let texts = |key: &str| -> Option<Vec<String>> {
+            spec.get(key)?
+                .as_array()
+                .map(|l| l.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+        };
         functions.items.push(Function {
-            name,
             code: spec["code"].as_str().unwrap_or_default().to_owned(),
             owner_only: spec["ownerOnly"].as_bool().unwrap_or(false),
+            label: spec.get("label").and_then(Value::as_str).map(str::to_owned),
+            writes: texts("writes"),
+            who: texts("who"),
+            confirm: spec.get("confirm").and_then(Value::as_str).map(str::to_owned),
+            reason: spec["reason"].as_bool().unwrap_or(false),
+            name,
         });
     }
     Ok(functions)
 }
 
 pub fn init(conn: &Connection) -> Outcome<()> {
+    crate::actions::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS app_table_meta(
             app TEXT PRIMARY KEY, seq INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0);
@@ -554,6 +581,41 @@ fn row_exists(conn: &Connection, place: &Place, id: &str) -> Outcome<bool> {
         )
         .optional()?
         .is_some())
+}
+
+// --- Row scoping (docs/row-scoping.md): what this scope's viewer may touch. ---
+
+/// The rows of a place that the viewer of `scope` may see.
+fn visible_rows(conn: &Connection, scope: &Scope, table: &Table, place: &Place) -> Outcome<Vec<StoredRow>> {
+    let filter = crate::rows::scope_filter(scope, table);
+    let rows = rows_of(conn, place)?;
+    if let Some(merged) = crate::identity::read_through(conn, place, &rows, &filter)? {
+        return Ok(merged);
+    }
+    if !filter.restricted() {
+        return Ok(rows);
+    }
+    Ok(rows.into_iter().filter(|r| filter.allows(&r.2)).collect())
+}
+
+/// One row the viewer may see. A row that is someone else's reads as missing.
+fn visible_row(conn: &Connection, scope: &Scope, table: &Table, place: &Place, id: &str) -> Outcome<Option<Map<String, Value>>> {
+    let filter = crate::rows::scope_filter(scope, table);
+    if let Some(merged) = crate::identity::read_one(conn, place, id, &filter)? {
+        return Ok(merged);
+    }
+    Ok(stored_row(conn, place, id)?.filter(|data| filter.allows(data)))
+}
+
+/// The answer for a row id that is missing or not the viewer's: the same text
+/// either way, and 404 for a scoped viewer, so neither tells the other apart.
+fn no_row(scope: &Scope, table: &Table, id: &str) -> Error {
+    let text = format!("No row with id \"{id}\" in \"{}\".", table.name);
+    if crate::rows::scope_filter(scope, table).restricted() {
+        Error::missing_text(text)
+    } else {
+        bad(text)
+    }
 }
 
 fn date_ok(text: &str) -> bool {
@@ -672,6 +734,9 @@ fn unique_problem(
             .and_then(|t| serde_json::from_str(&t).ok()),
         _ => None,
     };
+    // A scoped viewer (a signed-in outside person) is checked only against
+    // rows they can see: another person's rows are not theirs to collide with.
+    let filter = crate::rows::scope_filter(scope, table);
     for col in table.columns.iter().filter(|c| c.unique || shared.contains(&c.name)) {
         let Some(value) = data.get(&col.name) else { continue };
         if value.is_null() {
@@ -682,6 +747,9 @@ fn unique_problem(
         }
         for (id, _, existing) in rows_of(conn, place)? {
             if row_id == Some(id.as_str()) {
+                continue;
+            }
+            if filter.restricted() && !filter.allows(&existing) {
                 continue;
             }
             if existing.get(&col.name) == Some(value) {
@@ -713,7 +781,13 @@ fn ref_problem(
             Some(target_table) => scope.place(target_table, false)?,
             None => Place { key: scope.app.clone(), tbl: target.clone() },
         };
-        if !row_exists(conn, &place, id)? {
+        let seen = match schema.table(target) {
+            Some(target_table) if crate::rows::scope_filter(scope, target_table).restricted() => {
+                visible_row(conn, scope, target_table, &place, id)?.is_some()
+            }
+            _ => row_exists(conn, &place, id)?,
+        };
+        if !seen {
             return Err(bad(format!(
                 "{}.{} points to a row that is not in \"{target}\".",
                 table.name, col.name
@@ -794,7 +868,7 @@ fn full(place: &Place, app: &'static str, store: &'static str) -> Error {
 pub fn table_rows(conn: &Connection, scope: &Scope, schema: &Schema, table_name: &str) -> Outcome<Vec<Value>> {
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, false)?;
-    Ok(rows_of(conn, &place)?
+    Ok(visible_rows(conn, scope, table, &place)?
         .into_iter()
         .map(|(id, _, data)| present(table, &id, &data))
         .collect())
@@ -802,7 +876,7 @@ pub fn table_rows(conn: &Connection, scope: &Scope, schema: &Schema, table_name:
 
 pub fn db_get(conn: &Connection, scope: &Scope, schema: &Schema, table_name: &str, id: &str) -> Outcome<Value> {
     let table = check_table(schema, table_name)?;
-    match stored_row(conn, &scope.place(table, false)?, id)? {
+    match visible_row(conn, scope, table, &scope.place(table, false)?, id)? {
         Some(data) => Ok(present(table, id, &data)),
         None => Ok(Value::Null),
     }
@@ -866,7 +940,7 @@ pub fn db_list(
             )));
         }
     }
-    let mut rows = rows_of(conn, &place)?;
+    let mut rows = visible_rows(conn, scope, table, &place)?;
     if let Some(where_value) = opts.get("where").filter(|v| !v.is_null()) {
         let Some(filters) = where_value.as_object() else {
             return Err(bad("list where must be an object of column values."));
@@ -950,7 +1024,11 @@ pub fn db_insert(
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, true)?;
     let app = place.key.as_str();
-    let data = clean_insert(table, values)?;
+    let mut data = clean_insert(table, values)?;
+    crate::rows::check_write(&scope.view, table)?;
+    let filter = crate::rows::scope_filter(scope, table);
+    filter.fill(&mut data)?;
+    crate::rows::check_stamp(&scope.view, &filter, &data)?;
     let (seq, bytes) = meta(conn, app)?;
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM app_rows WHERE app=?1",
@@ -996,10 +1074,22 @@ pub fn db_update(
 ) -> Outcome<Value> {
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, true)?;
-    let Some(existing) = stored_row(conn, &place, id)? else {
-        return Err(bad(format!("No row with id \"{id}\" in \"{}\".", table.name)));
+    crate::rows::check_write(&scope.view, table)?;
+    let Some(existing) = visible_row(conn, scope, table, &place, id)? else {
+        return Err(no_row(scope, table, id));
     };
     let data = clean_update(table, &existing, patch)?;
+    if !crate::rows::scope_filter(scope, table).allows(&data) {
+        return Err(Error::forbidden(crate::rows::NOT_YOURS_CHANGE));
+    }
+    // A matched record: the check above ran on the merged row; the write goes to
+    // this store row's own values, so a split gives each source back unchanged.
+    if crate::identity::matched(conn, &place, id)? {
+        let own = stored_row(conn, &place, id)?.unwrap_or_default();
+        store_row(conn, scope, &place, schema, table, id, &clean_update(table, &own, patch)?, now)?;
+        let merged = visible_row(conn, scope, table, &place, id)?.unwrap_or_default();
+        return Ok(present(table, id, &merged));
+    }
     store_row(conn, scope, &place, schema, table, id, &data, now)
 }
 
@@ -1013,9 +1103,12 @@ pub fn db_delete(
     let table = check_table(schema, table_name)?;
     let place = scope.place(table, true)?;
     let app = place.key.as_str();
-    let Some(data) = stored_row(conn, &place, id)? else {
-        return Err(bad(format!("No row with id \"{id}\" in \"{}\".", table.name)));
+    let Some(data) = visible_row(conn, scope, table, &place, id)? else {
+        return Err(no_row(scope, table, id));
     };
+    if crate::identity::matched(conn, &place, id)? {
+        return Err(bad(crate::identity::MATCHED_DELETE));
+    }
     for other in &schema.tables {
         for col in &other.columns {
             if let ColType::Ref(target) = &col.kind
@@ -1044,15 +1137,61 @@ pub fn db_delete(
     Ok(true)
 }
 
+/// One write an action asks for: refused unless the action declared the
+/// table, and recorded for the audit log with the row before and after.
+#[allow(clippy::too_many_arguments)]
+fn action_write(
+    conn: &Connection,
+    scope: &Scope,
+    schema: &Schema,
+    function: &Function,
+    changes: &mut Vec<crate::actions::Change>,
+    op: &'static str,
+    args: &[Value],
+    now: i64,
+) -> Outcome<Value> {
+    let name = args.first().and_then(Value::as_str).ok_or_else(|| bad("Invalid database request."))?;
+    let table = check_table(schema, name)?;
+    crate::actions::check_write(function, name)?;
+    let place = scope.place(table, true)?;
+    let id_arg = || args.get(1).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| bad("Invalid database request."));
+    let (id, before, after) = match op {
+        "insert" => {
+            let after = db_insert(conn, scope, schema, name, &args.get(1).cloned().unwrap_or(Value::Null), now)?;
+            (after["id"].as_str().unwrap_or_default().to_owned(), Value::Null, after)
+        }
+        "update" => {
+            let id = id_arg()?;
+            let before = db_get(conn, scope, schema, name, &id)?;
+            let after = db_update(conn, scope, schema, name, &id, &args.get(2).cloned().unwrap_or(Value::Null), now)?;
+            (id, before, after)
+        }
+        _ => {
+            let id = id_arg()?;
+            let before = db_get(conn, scope, schema, name, &id)?;
+            db_delete(conn, scope, schema, name, &id)?;
+            (id, before, Value::Null)
+        }
+    };
+    changes.push(crate::actions::Change::new(op, table, &place.key, &id, &before, &after));
+    Ok(if op == "delete" { Value::Bool(true) } else { after })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_op(
     conn: &Connection,
     scope: &Scope,
     schema: &Schema,
+    function: &Function,
+    changes: &mut Vec<crate::actions::Change>,
     op: &str,
     args: &Value,
     now: i64,
 ) -> Outcome<Value> {
     let args = args.as_array().cloned().unwrap_or_default();
+    if let Some(write) = ["insert", "update", "delete"].into_iter().find(|w| *w == op) {
+        return action_write(conn, scope, schema, function, changes, write, &args, now);
+    }
     let text_arg = |index: usize| -> Outcome<String> {
         args.get(index)
             .and_then(Value::as_str)
@@ -1065,22 +1204,6 @@ fn apply_op(
             let table = text_arg(0)?;
             let options = args.get(1).cloned().unwrap_or_else(|| json!({}));
             Ok(Value::Array(db_list(conn, scope, schema, &table, &options)?))
-        }
-        "insert" => {
-            let table = text_arg(0)?;
-            let values = args.get(1).cloned().unwrap_or(Value::Null);
-            db_insert(conn, scope, schema, &table, &values, now)
-        }
-        "update" => {
-            let table = text_arg(0)?;
-            let id = text_arg(1)?;
-            let values = args.get(2).cloned().unwrap_or(Value::Null);
-            db_update(conn, scope, schema, &table, &id, &values, now)
-        }
-        "delete" => {
-            let table = text_arg(0)?;
-            let id = text_arg(1)?;
-            Ok(Value::Bool(db_delete(conn, scope, schema, &table, &id)?))
         }
         _ => Err(bad("Invalid database request.")),
     }
@@ -1231,6 +1354,9 @@ fn rate(conn: &Connection, app: &str, bucket: &str, limit: i64, now: i64, messag
 /// Run one server function inside the caller's SQLite transaction. Every db
 /// call it makes runs on this app's rows only; an error rolls back all writes.
 /// Bound tables go to the workspace's map store; with `Scope::own` they are refused.
+/// The old entry point, kept for its tests: `owner` is the Studio session,
+/// anything else a link guest. Routes call `call_action` with the resolved caller.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn call_function(
     conn: &Connection,
@@ -1242,25 +1368,44 @@ pub fn call_function(
     owner: bool,
     now: i64,
 ) -> Outcome<Value> {
+    let caller = crate::actions::Caller::legacy(owner);
+    if functions.get(name).is_some() {
+        rate_calls(conn, &scope.app, now)?;
+    }
+    call_action(conn, scope, schema, functions, name, input, &caller, &Default::default(), now).map(|run| run.0)
+}
+
+/// Run one action as `caller`: the role check, the reason and confirm checks,
+/// then the function with a read-only `ctx`. Returns its value and the rows it changed.
+#[allow(clippy::too_many_arguments)]
+pub fn call_action(
+    conn: &Connection,
+    scope: &Scope,
+    schema: &Schema,
+    functions: &Functions,
+    name: &str,
+    input: &Value,
+    caller: &crate::actions::Caller,
+    extras: &crate::actions::Extras,
+    now: i64,
+) -> Outcome<(Value, Vec<crate::actions::Change>)> {
     let app = scope.app.as_str();
     let Some(function) = functions.get(name) else {
         return Err(bad(format!("This app has no server function \"{name}\".")));
     };
-    if function.owner_only && !owner {
-        return Err(Error::forbidden("Only the app's owner can do this."));
-    }
+    crate::actions::check_caller(function, caller)?;
+    let reason = crate::actions::check_extras(function, extras)?;
     check_input(input)?;
-    rate(
-        conn,
-        app,
-        "fn",
-        FUNCTION_RATE,
-        now,
-        "Too many function calls. Wait a few seconds and try again.",
-    )?;
-    let (mut child, rx, stdin) = spawn_node(&json!({"code": function.code, "input": input}))?;
+    let ctx = caller.ctx(app, name, reason.as_deref());
+    let (mut child, rx, stdin) = spawn_node(&json!({"code": function.code, "input": input, "ctx": ctx}))?;
+    let mut changes = Vec::new();
+    // A write the action may not make keeps its 403 when it ends the call.
+    let mut refused: Option<String> = None;
     let deadline = std::time::Instant::now() + FUNCTION_WAIT;
     let mut stdin = Some(stdin);
+    // A scoped viewer asking for a row that is not theirs gets 404 when the
+    // function lets that error end the call.
+    let mut missing: Option<String> = None;
     let finish = |child: &mut std::process::Child, stdin: &mut Option<std::process::ChildStdin>| {
         stdin.take();
         let _ = child.kill();
@@ -1289,16 +1434,33 @@ pub fn call_function(
                 if value.to_string().len() > MAX_OUTPUT_BYTES {
                     return Err(bad("The server function returned too much data."));
                 }
-                return Ok(value);
+                return Ok((value, changes));
             }
             let text = message["error"].as_str().unwrap_or("The function failed.");
-            return Err(bad(text.chars().take(300).collect::<String>()));
+            let text: String = text.chars().take(300).collect();
+            if missing.as_deref() == Some(text.as_str()) {
+                return Err(Error::missing_text(text));
+            }
+            if refused.as_deref() == Some(text.as_str())
+                || (crate::rows::refusal(&text) && scope.view.viewer != crate::rows::Viewer::Owner)
+            {
+                return Err(Error::forbidden_text(text));
+            }
+            return Err(bad(text));
         }
         let op = message["op"].as_str().unwrap_or_default().to_owned();
         let args = message.get("args").cloned().unwrap_or(Value::Null);
-        let reply = match apply_op(conn, scope, schema, &op, &args, now) {
+        let reply = match apply_op(conn, scope, schema, function, &mut changes, &op, &args, now) {
             Ok(value) => json!({"ok": true, "value": value}),
-            Err(error) => json!({"ok": false, "error": error.message()}),
+            Err(error) => {
+                if error.is_missing() && missing.is_none() {
+                    missing = Some(error.message().chars().take(300).collect());
+                }
+                if error.status() == axum::http::StatusCode::FORBIDDEN && refused.is_none() {
+                    refused = Some(error.message().chars().take(300).collect());
+                }
+                json!({"ok": false, "error": error.message()})
+            }
         };
         let mut out = reply.to_string();
         out.push('\n');
@@ -1335,6 +1497,9 @@ fn app_data(conn: &Connection, key: &str, now: i64) -> Outcome<AppData> {
         )
         .optional()?
         .ok_or_else(Error::gone)?;
+    if crate::apps::sign_in_required(&row.1) {
+        return Err(Error::gone());
+    }
     let (schema, functions) = load_app(&row.1)?;
     Ok(AppData {
         id: row.0,
@@ -1370,28 +1535,24 @@ fn hosted_app(conn: &Connection, id: &str, user: i64) -> Outcome<bool> {
     Ok(deployed.is_some())
 }
 
-fn input_body(body: &Value) -> Outcome<Value> {
-    let map = body
-        .as_object()
-        .filter(|m| m.len() == 1 && m.contains_key("input"))
-        .ok_or_else(|| bad("Send an object with one key: input."))?;
-    Ok(map["input"].clone())
-}
-
 async fn guest_table(
     State(db): State<Database>,
+    h: HeaderMap,
     Path((token, table)): Path<(String, String)>,
 ) -> Outcome<Json<Value>> {
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
     }
+    crate::apps::link_open(&db, &token).await?;
     if let Some(reply) = crate::cloud::proxy(&db, &token, &format!("/tables/{table}"), None).await? {
         return Ok(Json(reply));
     }
     db.transact(move |conn, now| {
         let data = app_data(conn, &token, now)?;
         rate(conn, &data.id, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
-        let scope = crate::store::scope(conn, &data.id)?;
+        let viewer = crate::embed_token::session_viewer(conn, &data.id, &h, now)?
+            .unwrap_or(crate::rows::Viewer::Link);
+        let scope = crate::rows::scope_as(conn, &data.id, viewer)?;
         let rows = table_rows(conn, &scope, &data.schema, &table)?;
         Ok(Json(json!({"rows": rows})))
     })
@@ -1400,23 +1561,87 @@ async fn guest_table(
 
 async fn guest_fn(
     State(db): State<Database>,
+    h: HeaderMap,
     Path((token, name)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
     }
-    let input = input_body(&body)?;
-    if let Some(reply) = crate::cloud::proxy(&db, &token, &format!("/fn/{name}"), Some(json!({"input": input}))).await? {
+    let (input, extras) = crate::actions::action_body(&body)?;
+    let mut forward = json!({"input": input});
+    if let Some(reason) = &extras.reason {
+        forward["reason"] = json!(reason);
+    }
+    if extras.confirmed {
+        forward["confirmed"] = json!(true);
+    }
+    crate::apps::link_open(&db, &token).await?;
+    if let Some(reply) = crate::cloud::proxy(&db, &token, &format!("/fn/{name}"), Some(forward)).await? {
+        crate::usage::by_key(&db, &token, crate::usage::Kind::Action, &name).await;
         return Ok(Json(reply));
     }
     db.transact(move |conn, now| {
         let data = app_data(conn, &token, now)?;
-        let scope = crate::store::scope(conn, &data.id)?;
-        let output = call_function(conn, &scope, &data.schema, &data.functions, &name, &input, false, now)?;
-        Ok(Json(json!({"output": output})))
+        let viewer = crate::embed_token::session_viewer(conn, &data.id, &h, now)?;
+        let (caller, who) = match &viewer {
+            Some(crate::rows::Viewer::Embed { email, .. }) => (crate::actions::Caller::user(email), email.clone()),
+            _ => (crate::actions::Caller::guest(), crate::usage::LINK_VISITOR.to_owned()),
+        };
+        let scope = crate::rows::scope_as(conn, &data.id, viewer.unwrap_or(crate::rows::Viewer::Link))?;
+        let result = audited_call(conn, &scope, &data.schema, &data.functions, &name, &input, &caller, &extras, now);
+        if result.is_ok() {
+            crate::usage::record(conn, &data.id, &who, crate::usage::Kind::Action, &name, now)?;
+        }
+        Ok(result)
     })
-    .await
+    .await?
+    .map(|output| Json(json!({"output": output})))
+}
+
+fn rate_calls(conn: &Connection, app: &str, now: i64) -> Outcome<()> {
+    rate(conn, app, "fn", FUNCTION_RATE, now, "Too many function calls. Wait a few seconds and try again.")
+}
+
+/// Run an action in its own savepoint and append its audit entry either way:
+/// a refused or failed call undoes its writes but keeps its log line.
+#[allow(clippy::too_many_arguments)]
+fn audited_call(
+    conn: &Connection,
+    scope: &Scope,
+    schema: &Schema,
+    functions: &Functions,
+    name: &str,
+    input: &Value,
+    caller: &crate::actions::Caller,
+    extras: &crate::actions::Extras,
+    now: i64,
+) -> Outcome<Value> {
+    // Counted outside the savepoint: a refused call still uses up the rate,
+    // so refusals cannot flood the audit log.
+    if functions.get(name).is_some() {
+        rate_calls(conn, &scope.app, now)?;
+    }
+    conn.execute_batch("SAVEPOINT untl_action")?;
+    let result = call_action(conn, scope, schema, functions, name, input, caller, extras, now);
+    if result.is_ok() {
+        conn.execute_batch("RELEASE untl_action")?;
+    } else {
+        conn.execute_batch("ROLLBACK TO untl_action; RELEASE untl_action")?;
+    }
+    let Some(function) = functions.get(name) else {
+        return result.map(|run| run.0);
+    };
+    let reason = extras.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let (changes, error) = match &result {
+        Ok((_, changes)) => (changes.as_slice(), None),
+        Err(error) => (&[][..], Some(error.message())),
+    };
+    let entry = crate::actions::Entry {
+        app: scope.app.as_str(), action: name, function, caller, reason, changes, error,
+    };
+    crate::actions::append(conn, &entry, now)?;
+    result.map(|run| run.0)
 }
 
 async fn owner_table(
@@ -1453,30 +1678,150 @@ async fn owner_fn(
     Path((id, name)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Outcome<Json<Value>> {
-    let input = input_body(&body)?;
-    let user = db
+    let (input, extras) = crate::actions::action_body(&body)?;
+    let (user, caller) = db
         .transact({
             let h = h.clone();
-            move |conn, _| owner(conn, &h)
+            move |conn, _| Ok((owner(conn, &h)?, crate::actions::Caller::studio(conn, &h)?))
         })
         .await?;
     let ident = id.clone();
     let hosted = db.transact(move |conn, _| hosted_app(conn, &ident, user)).await?;
     if hosted {
-        let reply = crate::cloud::owner_call(json!({
-            "op": "fn", "id": id, "name": name, "input": input
-        }))
-        .await?;
+        let mut call = json!({
+            "op": "fn", "id": id, "name": name, "input": input,
+            "caller": {"role": caller.role, "email": caller.email},
+        });
+        if let Some(reason) = &extras.reason {
+            call["reason"] = json!(reason);
+        }
+        if extras.confirmed {
+            call["confirmed"] = json!(true);
+        }
+        let reply = crate::cloud::owner_call(call).await?;
         return Ok(Json(reply));
     }
     db.transact(move |conn, now| {
         let row = owned_app(conn, &id, user, now)?.ok_or_else(Error::gone)?;
         let (schema, functions) = load_app(&row.1)?;
         let scope = crate::store::scope(conn, &row.0)?;
-        let output = call_function(conn, &scope, &schema, &functions, &name, &input, true, now)?;
-        Ok(Json(json!({"output": output})))
+        Ok(audited_call(conn, &scope, &schema, &functions, &name, &input, &caller, &extras, now))
     })
-    .await
+    .await?
+    .map(|output| Json(json!({"output": output})))
+}
+
+/// Run one function of a running app from server code (the hosted demo seed),
+/// audited like a Studio call by `caller`.
+pub(crate) fn seed_call(conn: &Connection, app: &str, name: &str, input: &Value, caller: &crate::actions::Caller, now: i64) -> Outcome<Value> {
+    let (schema, functions) = live_app(conn, app, now)?;
+    let scope = crate::store::scope(conn, app)?;
+    audited_call(conn, &scope, &schema, &functions, name, input, caller, &Default::default(), now)
+}
+
+fn live_app(conn: &Connection, id: &str, now: i64) -> Outcome<(Schema, Functions)> {
+    let snapshot: String = conn
+        .query_row(
+            "SELECT snapshot FROM custom_apps WHERE id=?1 AND closed IS NULL AND deadline>?2",
+            params![id, now],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(Error::gone)?;
+    load_app(&snapshot)
+}
+
+/// The rows of one table that a signed-in person on the app's own domain may
+/// see. The email comes from the site session, never from the request.
+pub fn person_rows(conn: &Connection, app: &str, email: &str, table: &str, now: i64) -> Outcome<Value> {
+    let (schema, _) = live_app(conn, app, now)?;
+    rate(conn, app, "table", TABLE_RATE, now, "Too many table reads. Wait a few seconds and try again.")?;
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    Ok(json!({"rows": table_rows(conn, &scope, &schema, table)?}))
+}
+
+/// Run a function for a signed-in person on the app's own domain: every db
+/// call it makes sees and changes only that person's rows.
+/// The caller is that person (`user` with their email), checked against the
+/// action's `who`, and logged.
+pub fn person_call(conn: &Connection, app: &str, email: &str, name: &str, body: &Value, now: i64) -> Outcome<Value> {
+    let (input, extras) = crate::actions::action_body(body)?;
+    let (schema, functions) = live_app(conn, app, now)?;
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    let caller = crate::actions::Caller::user(email);
+    let output = audited_call(conn, &scope, &schema, &functions, name, &input, &caller, &extras, now)?;
+    Ok(json!({"output": output}))
+}
+
+/// Replace the rows a signed-in outside person brought from one source: the
+/// old row ids are removed, then each new row is added under their row rule.
+/// Only the app's own table (never a shared map object) can take these rows.
+#[allow(clippy::too_many_arguments)]
+pub fn replace_person_rows(
+    conn: &Connection,
+    app: &str,
+    email: &str,
+    table_name: &str,
+    field: &str,
+    old_ids: &[String],
+    rows: &[Map<String, Value>],
+    now: i64,
+) -> Outcome<Vec<String>> {
+    let (schema, _) = live_app(conn, app, now)?;
+    let table = check_table(&schema, table_name)?;
+    if table.object.is_some() {
+        return Err(Error::bad(
+            "Prospect data goes into a table that keeps its own rows, not a shared map object.",
+        ));
+    }
+    if !table
+        .columns
+        .iter()
+        .any(|c| c.name == field && c.kind == ColType::Text)
+    {
+        return Err(Error::bad_text(format!(
+            "Table \"{table_name}\" has no text column \"{field}\" for the row rule."
+        )));
+    }
+    let scope = crate::rows::scope_as(conn, app, crate::rows::Viewer::Person(email.to_owned()))?;
+    let place = scope.place(table, true)?;
+    let key = place.key.as_str();
+    for id in old_ids {
+        let old: Option<String> = conn
+            .query_row(
+                "SELECT data FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
+                params![key, place.tbl, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(text) = old {
+            conn.execute(
+                "DELETE FROM app_rows WHERE app=?1 AND tbl=?2 AND id=?3",
+                params![key, place.tbl, id],
+            )?;
+            conn.execute(
+                "UPDATE app_table_meta SET bytes=bytes-?1 WHERE app=?2",
+                params![text.len() as i64, key],
+            )?;
+        }
+    }
+    let mut ids = Vec::with_capacity(rows.len());
+    for values in rows {
+        let saved = db_insert(
+            conn,
+            &scope,
+            &schema,
+            table_name,
+            &Value::Object(values.clone()),
+            now,
+        )?;
+        if let Some(id) = saved["id"].as_str()
+            && !id.is_empty()
+        {
+            ids.push(id.to_owned());
+        }
+    }
+    Ok(ids)
 }
 
 pub fn routes() -> Router<Database> {
@@ -1646,6 +1991,119 @@ mod tests {
         )
         .unwrap();
         assert_eq!(done["stock"], 9);
+    }
+
+    #[tokio::test]
+    async fn under_the_company_rule_a_person_cannot_join_a_company_or_stamp_its_rows() {
+        let path = std::path::PathBuf::from("target").join(format!("company-{}", crate::model::token()));
+        std::fs::create_dir_all(&path).unwrap();
+        let db = crate::db::Database::open(path.join("state.sqlite3")).unwrap();
+        let schema = schema(json!({
+            "people": {"object": "contact", "columns": {"email": {"type": "text"}, "company": {"type": "text"}}},
+            "deals": {"columns": {"name": {"type": "text"}, "account": {"type": "text"}}}
+        }));
+        db.transact(move |conn, now| {
+            conn.execute("INSERT INTO owners(email,name,hash) VALUES('owner@example.test','Owner','x')", [])?;
+            conn.execute(
+                "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline) VALUES('app-c',1,'Deals','<p></p>','{}',?1,?2)",
+                params![now, now + 86_400_000],
+            )?;
+            conn.execute("INSERT INTO map_store(owner,enabled,store_id,updated) VALUES(1,1,'s1',?1)", [now])?;
+            conn.execute(
+                "INSERT INTO map_objects(owner,name,columns,created,updated) VALUES(1,'contact','{}',?1,?1)",
+                [now],
+            )?;
+            conn.execute(
+                "INSERT INTO map_bindings(app,tbl,owner,object,asked,cap,updated) VALUES('app-c','people',1,'contact','write','write',?1)",
+                [now],
+            )?;
+            conn.execute(
+                "INSERT INTO row_rules(app,owner,rule,updated) VALUES('app-c',1,?1,?2)",
+                params![json!({"kind": "match", "field": "account", "by": "company",
+                    "contacts": {"object": "contact", "email": "email", "company": "company"}}).to_string(), now],
+            )?;
+            let person = crate::rows::Viewer::Person("eve@evil.test".into());
+            let scope = crate::rows::scope_as(conn, "app-c", person.clone())?;
+            // Adding herself as a contact of Acme would show her Acme's rows.
+            let err = db_insert(conn, &scope, &schema, "people", &json!({"email": "eve@evil.test", "company": "Acme"}), now)
+                .unwrap_err();
+            assert_eq!(err.message(), crate::rows::CONTACTS_LOCKED);
+            // With no company she sees no deals, and may not stamp one as Acme's.
+            let err = db_insert(conn, &scope, &schema, "deals", &json!({"name": "x", "account": "Acme"}), now).unwrap_err();
+            assert_eq!(err.message(), crate::rows::NOT_YOURS_ADD);
+            assert!(db_insert(conn, &scope, &schema, "deals", &json!({"name": "x"}), now).is_ok());
+            // The contact list stays as the workspace wrote it.
+            let after = crate::rows::scope_as(conn, "app-c", person)?;
+            assert!(after.view.companies.is_empty());
+            // The workspace itself still adds contacts.
+            let owner = crate::store::scope(conn, "app-c")?;
+            assert!(db_insert(conn, &owner, &schema, "people", &json!({"email": "eve@evil.test", "company": "Acme"}), now).is_ok());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        std::fs::remove_dir_all(path).ok();
+    }
+
+    #[tokio::test]
+    async fn a_contact_object_read_by_any_company_rule_is_locked_through_every_app() {
+        let path = std::path::PathBuf::from("target").join(format!("company-lock-{}", crate::model::token()));
+        std::fs::create_dir_all(&path).unwrap();
+        let db = crate::db::Database::open(path.join("state.sqlite3")).unwrap();
+        let people = schema(json!({
+            "people": {"object": "contact", "columns": {"email": {"type": "text"}, "company": {"type": "text"}}}
+        }));
+        let deals = schema(json!({
+            "people": {"object": "contact", "columns": {"email": {"type": "text"}, "company": {"type": "text"}}},
+            "deals": {"columns": {"name": {"type": "text"}, "account": {"type": "text"}}}
+        }));
+        db.transact(move |conn, now| {
+            conn.execute("INSERT INTO owners(email,name,hash) VALUES('owner@example.test','Owner','x')", [])?;
+            for app in ["app-c", "app-b"] {
+                conn.execute(
+                    "INSERT INTO custom_apps(id,owner,title,html,snapshot,created,deadline) VALUES(?1,1,'App','<p></p>','{}',?2,?3)",
+                    params![app, now, now + 86_400_000],
+                )?;
+                conn.execute(
+                    "INSERT INTO map_bindings(app,tbl,owner,object,asked,cap,updated) VALUES(?1,'people',1,'contact','write','write',?2)",
+                    params![app, now],
+                )?;
+            }
+            conn.execute("INSERT INTO map_store(owner,enabled,store_id,updated) VALUES(1,1,'s1',?1)", [now])?;
+            conn.execute(
+                "INSERT INTO map_objects(owner,name,columns,created,updated) VALUES(1,'contact','{}',?1,?1)",
+                [now],
+            )?;
+            // App C reads `contact` under the company rule; app B matches people by email.
+            conn.execute(
+                "INSERT INTO row_rules(app,owner,rule,updated) VALUES('app-c',1,?1,?2)",
+                params![json!({"kind": "match", "field": "account", "by": "company",
+                    "contacts": {"object": "contact", "email": "email", "company": "company"}}).to_string(), now],
+            )?;
+            conn.execute(
+                "INSERT INTO row_rules(app,owner,rule,updated) VALUES('app-b',1,?1,?2)",
+                params![json!({"kind": "match", "field": "email", "by": "email"}).to_string(), now],
+            )?;
+            let eve = crate::rows::Viewer::Person("eve@evil.test".into());
+            // Through app B, Eve may not add herself as an Acme contact, nor a link guest.
+            for viewer in [eve.clone(), crate::rows::Viewer::Link] {
+                let scope = crate::rows::scope_as(conn, "app-b", viewer)?;
+                let err = db_insert(conn, &scope, &people, "people", &json!({"email": "eve@evil.test", "company": "Acme"}), now)
+                    .unwrap_err();
+                assert_eq!(err.message(), crate::rows::CONTACTS_LOCKED);
+            }
+            // So app C still finds no company for her.
+            let in_c = crate::rows::scope_as(conn, "app-c", eve.clone())?;
+            assert!(in_c.view.companies.is_empty());
+            assert_eq!(crate::rows::scope_filter(&in_c, deals.tables.iter().find(|t| t.name == "deals").unwrap()), crate::rows::Filter::Nothing);
+            // The workspace itself still adds contacts through app B.
+            let owner = crate::store::scope(conn, "app-b")?;
+            assert!(db_insert(conn, &owner, &people, "people", &json!({"email": "ann@acme.test", "company": "Acme"}), now).is_ok());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        std::fs::remove_dir_all(path).ok();
     }
 
     #[test]

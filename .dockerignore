@@ -24,4 +24,5 @@ agent
 sdk
 scripts
 templates
+!templates/ops-console.html
 deploy/helm

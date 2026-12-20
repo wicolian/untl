@@ -71,14 +71,27 @@ impl Error {
     pub fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "Record not found.", None)
     }
+    /// The HTTP status, for a reply that leaves this process as JSON.
+    pub fn status_code(&self) -> u16 {
+        self.0.as_u16()
+    }
     pub fn message(&self) -> &str {
         &self.1
+    }
+    pub fn status(&self) -> StatusCode {
+        self.0
     }
     pub(crate) fn forbidden(message: &'static str) -> Self {
         Self::new(StatusCode::FORBIDDEN, message, None)
     }
     pub(crate) fn forbidden_text(message: String) -> Self {
         Self(StatusCode::FORBIDDEN, std::borrow::Cow::Owned(message), None)
+    }
+    pub(crate) fn missing_text(message: String) -> Self {
+        Self(StatusCode::NOT_FOUND, std::borrow::Cow::Owned(message), None)
+    }
+    pub(crate) fn is_missing(&self) -> bool {
+        self.0 == StatusCode::NOT_FOUND
     }
     pub(crate) fn conflict_text(message: String) -> Self {
         Self(StatusCode::CONFLICT, std::borrow::Cow::Owned(message), None)
@@ -120,8 +133,12 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
     Router::new()
         .merge(crate::agent::routes())
         .merge(crate::agent_apps::routes())
+        .merge(crate::writeback::routes())
         .merge(crate::standins::routes())
         .merge(crate::apps::routes())
+        .merge(crate::rows::routes())
+        .merge(crate::guest_data::routes())
+        .merge(crate::embed_token::routes())
         .merge(crate::products::routes())
         .merge(crate::slack::routes())
         .route("/api/guide", post(crate::guide::plan))
@@ -131,6 +148,7 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::builder::routes())
         .merge(crate::assist::routes())
         .merge(crate::voice::routes())
+        .merge(crate::recall::routes())
         .merge(crate::hands::routes())
         .merge(crate::templates::routes())
         .merge(crate::checks::routes())
@@ -139,13 +157,25 @@ pub fn router(database: Database, dist: PathBuf) -> Router {
         .merge(crate::forward::routes())
         .merge(crate::records::routes())
         .merge(crate::tables::routes())
+        .merge(crate::actions::routes())
         .merge(crate::map::routes())
+        .merge(crate::market::routes())
         .merge(crate::inbound::routes())
         .merge(crate::store::routes())
+        .merge(crate::identity::routes())
         .merge(crate::referral::routes())
         .merge(crate::site::routes())
         .merge(crate::members::routes())
+        .merge(crate::oauth::routes())
+        .merge(crate::sources::routes())
+        .merge(crate::sso::routes())
         .merge(crate::brand::routes())
+        .merge(crate::manifest::routes())
+        .merge(crate::import::routes())
+        .merge(crate::crm::routes())
+        .merge(crate::demo::routes())
+        .merge(crate::usage::routes())
+        .merge(crate::spec::routes())
         .route("/api/signup", post(signup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -239,6 +269,9 @@ async fn guard(State(db): State<Database>, req: Request, next: Next) -> Response
     } else if api
         // GitHub sends the person back here by a top-level link; the route checks its own state.
         && !(path == "/api/connections/github/callback" && req.method() == axum::http::Method::GET)
+        && !(path.starts_with("/api/oauth/") && path.ends_with("/callback") && req.method() == axum::http::Method::GET)
+        // The identity provider sends the person back by a top-level link; the route checks its one-time state.
+        && !(path == "/api/sso/callback" && req.method() == axum::http::Method::GET)
         && !same_origin(req.headers())
     {
         Error::new(StatusCode::FORBIDDEN, "Use this site's own address.", None).into_response()
@@ -377,8 +410,17 @@ async fn spa(uri: Uri, dist: PathBuf) -> Outcome<Response> {
 }
 
 const SESSION_SECONDS: i64 = 7 * 24 * 3600;
+/// Session lifetime in the milliseconds the sessions table stores.
+pub(crate) const SESSION_MS: i64 = SESSION_SECONDS * 1000;
+/// A sign-in response that sets the session cookie, for other sign-in routes (SSO).
+pub(crate) fn sign_in_cookie(h: &HeaderMap, key: &str, body: Value) -> Response {
+    cookie(h, key, body)
+}
 fn digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
+}
+pub(crate) fn session_digest(h: &HeaderMap) -> Option<Vec<u8>> {
+    session(h)
 }
 fn session(h: &HeaderMap) -> Option<Vec<u8>> {
     header(h, "cookie")?
@@ -518,7 +560,8 @@ async fn authenticate(
         let _permit = permit;
         let argon = Argon2::default();
         if let Some((id, hash)) = existing {
-            let parsed = PasswordHash::new(&hash).map_err(|_| Error::internal())?;
+            // SSO-only and hosted guest accounts store no password hash.
+            let parsed = PasswordHash::new(&hash).map_err(|_| Error::credentials())?;
             argon
                 .verify_password(password.as_bytes(), &parsed)
                 .map_err(|_| Error::credentials())?;
@@ -561,6 +604,7 @@ async fn authenticate(
                     return Err(Error::conflict("This email is already registered."));
                 }
                 let owner = db.last_insert_rowid();
+                crate::store::start_workspace(db, owner, time)?;
                 if sample {
                     crate::demo::seed(db, owner, time)?;
                 }
@@ -580,7 +624,9 @@ async fn authenticate(
                 "INSERT INTO sessions(digest,owner,expires,workspace) VALUES(?1,?2,?3,?4)",
                 params![session_id, owner, time + SESSION_SECONDS * 1000, joined],
             )?;
+            crate::members::record_signin(db, owner, joined.unwrap_or(owner), time, "Password")?;
             db::state(db, joined.unwrap_or(owner))
+                .and_then(|out| crate::members::personal(db, owner, joined.unwrap_or(owner), out))
         })
         .await?;
     Ok(cookie(&h, &key, body))
@@ -599,7 +645,10 @@ async fn logout(
     Ok(cookie(&h, "", json!({})))
 }
 async fn state(State(db): State<Database>, h: HeaderMap) -> Reply {
-    db.transact(move |db, _| db::state(db, owner(db, &h)?).map(Json))
+    db.transact(move |db, _| {
+        let a = crate::members::access(db, &h)?;
+        crate::members::personal(db, a.user, a.workspace, db::state(db, a.workspace)?).map(Json)
+    })
         .await
 }
 // Plain health check for local supervisors and the recovery script. It needs

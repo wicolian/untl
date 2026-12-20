@@ -26,7 +26,13 @@ export function AgentSteps({ steps }: { steps: AgentStep[] }) {
           ) : (
             <span className="ed-dot" aria-hidden="true" />
           )}
-          <span>{step.text}</span>
+          {step.kind === "cite" && step.detail?.startsWith("https://") ? (
+            <a href={step.detail} target="_blank" rel="noreferrer">
+              {step.text}
+            </a>
+          ) : (
+            <span>{step.text}</span>
+          )}
         </li>
       ))}
     </ol>

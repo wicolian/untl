@@ -15,11 +15,18 @@ const MAX_EDGES: i64 = 400;
 const MAX_TEXT: usize = 10_000;
 const MAX_DESCRIPTION: usize = 2_000;
 const MAX_ORIGIN: usize = 512;
-const PROVIDERS: [&str; 8] = [
+const PROVIDERS: [&str; 29] = [
     "genie", "sheets", "snowflake", "csv", "json", "result", "fireflies", "slack",
+    "hubspot", "salesforce", "zendesk", "intercom", "stripe", "linear", "notion", "airtable",
+    "mysql", "bigquery", "posthog", "gong", "openapi", "mcp", "sqlserver", "snowflake_sql", "databricks_sql",
+    "clickhouse", "redshift", "motherduck", "trino",
 ];
 /// Providers whose lists the owner can refresh from a stored, encrypted credential.
-pub const LIVE_PROVIDERS: [&str; 2] = ["fireflies", "slack"];
+pub const LIVE_PROVIDERS: [&str; 21] = [
+    "fireflies", "slack", "hubspot", "salesforce", "zendesk", "intercom", "stripe", "linear",
+    "notion", "airtable", "mysql", "bigquery", "posthog", "gong", "sqlserver", "snowflake_sql",
+    "databricks_sql", "clickhouse", "redshift", "motherduck", "trino",
+];
 // Names that would shadow or poison Object.prototype / thenables once used as JS keys in the app.
 const RESERVED: [&str; 13] = [
     "prototype",
@@ -174,6 +181,7 @@ pub(crate) fn save_dataset(
         ON CONFLICT(owner,id) DO UPDATE SET created=excluded.created,body=excluded.body",
         params![owner, id, name, now, dataset.to_string()],
     )?;
+    crate::recall::reindex(db, owner)?;
     Ok(dataset)
 }
 
@@ -265,6 +273,7 @@ pub(crate) fn refresh_rows(
         "UPDATE datasets SET body=?3 WHERE owner=?1 AND id=?2",
         params![owner, id, set.to_string()],
     )?;
+    crate::recall::reindex(db, owner)?;
     Ok(set)
 }
 
@@ -339,6 +348,7 @@ pub fn remove(db: &Connection, owner: i64, id: &str, is_edge: bool) -> Outcome<V
                 "DELETE FROM edges WHERE owner=?1 AND (from_id=?2 OR to_id=?2)",
                 params![owner, id],
             )?;
+            crate::recall::reindex(db, owner)?;
         }
         n
     };

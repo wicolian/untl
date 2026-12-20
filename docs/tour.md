@@ -1,0 +1,68 @@
+# Judge tour: one sales POC, start to close
+
+Time: under 3 minutes. You need no account, no licence, no CRM and no model key. Every step below
+runs on [demo.untl.fyi](https://demo.untl.fyi/) with made-up data.
+
+## The story
+
+Juniper Data is a made-up data pipeline tool. Its sales engineer runs proofs of concept (POCs) for
+prospects. A POC is a small app the prospect uses for a few days, on Juniper's own data, until the
+deal is decided. Your demo workspace opens in the middle of that week:
+
+| App | Prospect | State | Rule |
+| --- | --- | --- | --- |
+| Northwind: usage dashboard | Northwind, deal "Northwind usage pilot" in Proposal | Live | Each person sees rows where the domain matches their email domain. Ends when the deal closes. |
+| Globex: approval flow | Globex | Live, ends today | Each person sees requests where the requester matches their email domain. |
+| Brightline: sync preview | Brightline | Ended | The deal closed won. The result was written on the deal. |
+
+People in the story: `ana@northwind.example` (Northwind), `ben@globex.example` (Globex),
+`kai@brightline.example` (Brightline). All emails use `.example` and reach no one.
+
+## The clicks
+
+1. **Start.** Open [demo.untl.fyi](https://demo.untl.fyi/) and choose **Start a demo workspace**.
+   You see **Your apps**: two live apps and one ended app, each with who uses it, how many opens
+   and when it ends. A banner says **Globex: approval flow ends today**, with **Add a week**.
+2. **Business map.** Choose **Business map** in the side bar. The list shows the sample company
+   objects: Account, Contact, Deal, Ticket and Product usage, linked by account, the shared
+   **Usage** object the Northwind app reads, and the sample Customer and Customers lists. Choose
+   **Graph**: a bar says **1 possible match in customer**. Choose **Review matches**: Northwind
+   (Account) and NORTHWIND Inc (Trade show companies) wait side by side, with **Same company** and
+   **Different**.
+3. **The app.** Open **Northwind: usage dashboard** from the side bar. As the owner you see all 10
+   usage rows, Northwind and Globex. The **Contract** panel on the right says in plain words what
+   the app reads, who signs in, the row rule and when it ends.
+4. **Access and View as.** In the Contract panel choose **Change access**. Under **Rows** the rule
+   reads "Each person sees rows where domain matches their email domain." Under **View as** type
+   `ana@northwind.example` and choose **View as**: she sees 6 rows, all Northwind. Type
+   `ben@globex.example`: he sees 4 rows, all Globex. Under **Until**, **Deal stage** is on: the app
+   ends when Northwind usage pilot closes, won or lost. Now it is in Proposal.
+5. **Activity.** Close the sheet and open the **Activity** tab. You see opens, people and actions,
+   and `ana@northwind.example` running the dashboard.
+6. **A second prospect.** Open **Globex: approval flow**, then **Change access**, and view as
+   `ben@globex.example`: he sees only the four requests from Globex, not the one from Northwind.
+7. **Close.** Open **Brightline: sync preview**. The outcome page shows how long it ran, **The deal**
+   (Brightline sync pilot, **Closed won**) and that Untl wrote the result on the deal. Under **Next**,
+   **Push the result to the CRM** is already done; **Run it again**, **Save as a template** and
+   **Promote to a spec** are the next moves.
+8. **Templates.** Choose **Templates**. Filter by **Sales POCs**, **Partner and events**, **Ops
+   consoles**, **Customer apps**, **Internal tools** or **Other**. Under **Partner and events**
+   are the Hackathon portal and the Buildathon portal (register, submit with proof, run demos and
+   challenges, judge and publish). Every template opens with no model call.
+
+## What is real and what is staged
+
+- The three apps are made with the same POC starters and the same launch path as any app.
+  The row rules, View as, the usage feed and the audit log are the real ones.
+- The CRM is staged: no HubSpot or Salesforce account is connected. The Northwind deal and the
+  Brightline result are rows Untl keeps for each app. With a CRM connected, Untl reads the stage
+  and writes the result itself.
+- The opens and actions by Ana, Ben and Kai are recorded for the story; nobody outside used the
+  apps.
+- The workspace and its data are deleted after 24 hours.
+
+## Run the same story on your machine
+
+On a local server the story is offered only to demo workspaces. Start the server with
+`UNTL_WORKSPACE_SCOPE=demo:local`, sign up with any email that ends in `@demo.invalid`, then
+`POST /api/demo/story` once. The call is safe to repeat: a second call changes nothing.

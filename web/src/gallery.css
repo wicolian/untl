@@ -1,0 +1,208 @@
+/* Gallery: workspace templates, public gallery, save an app as a template. */
+.gallery-page .tpl-filters {
+  margin-top: 16px;
+}
+.gal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.gal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  min-width: 0;
+}
+.gal-card strong {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gal-card p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--body);
+  line-height: 1.45;
+}
+.gal-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gal-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.gal-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  color: var(--body);
+  font-size: 12px;
+  font-weight: 500;
+}
+.gal-kind[data-kind="standin"] {
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--body);
+}
+.gal-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+/* Facts stack label over value: a 270px card has no room for a label
+   column, and a squeezed value column wraps every line. */
+.gal-facts {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--body);
+}
+.gal-facts > div {
+  display: grid;
+  gap: 1px;
+}
+.gal-facts dt {
+  color: var(--quiet);
+}
+.gal-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.gal-facts-flat {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--body);
+}
+.gal-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 4px;
+}
+.gal-ask,
+.gal-save {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  max-width: 620px;
+}
+.gal-ask h3,
+.gal-save h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.gal-ask p,
+.gal-save p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--body);
+  line-height: 1.5;
+}
+.gal-ask label,
+.gal-save label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.gal-ask input,
+.gal-ask select,
+.gal-ask textarea,
+.gal-save input,
+.gal-save select,
+.gal-save textarea {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.gal-ask textarea,
+.gal-save textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+.gal-json {
+  font-family: Mono, ui-monospace, monospace;
+  font-size: 12px;
+  min-height: 96px;
+}
+.gal-check {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400 !important;
+}
+.gal-check input {
+  width: 16px !important;
+  min-height: 16px !important;
+  padding: 0 !important;
+}
+.gal-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 13px;
+}
+.gal-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--positive);
+  color: var(--green);
+  font-size: 13px;
+}
+.gal-removed {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.gal-removed ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+@media (max-width: 720px) {
+  .gal-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

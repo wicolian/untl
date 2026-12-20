@@ -7,6 +7,7 @@ const {
 const { createHash, randomBytes } = require('node:crypto');
 const live = require('./live');
 const tablesLib = require('./tables');
+const guestdata = require('./guestdata');
 
 const { marshall, unmarshall } = require('@aws-sdk/util-dynamodb');
 const key = id => ({ id: { S: id } });
@@ -71,6 +72,51 @@ function dynamo(TableName) {
   const tableMetaKey = appId => 'tblmeta:' + appId;
   const tableIndexKey = (appId, table) => 'tblidx:' + appId + ':' + table;
   const tableRowKey = (appId, table, id) => 'row:' + appId + ':' + table + ':' + id;
+  const guestConnKey = (appId, email, source) => 'gconn:' + appId + ':' + digest(email) + ':' + source;
+  const guestIndexKey = appId => 'gconns:' + appId;
+  const guestEventsKey = appId => 'gevents:' + appId;
+  const guestConnOf = item => guestConnValue(item ? unmarshall(item) : null);
+  function guestConnValue(value) {
+    if (!value) return null;
+    let rowIds = [];
+    try { rowIds = JSON.parse(value.rowIds || '[]'); } catch { rowIds = []; }
+    return { cid: value.cid, app: value.app, email: value.email, source: value.source, table: value.table || '',
+      label: value.label || '',
+      sealed: value.sealed || '', rows: Number(value.rows) || 0, rowIds, created: Number(value.created) || 0,
+      updated: Number(value.updated) || 0 };
+  }
+  // At most 25 writes a request; ask again for what DynamoDB left unprocessed.
+  // Many single puts and deletes, a few at a time. Single calls, not
+  // BatchWriteItem, so the runtime role needs no new permission.
+  async function batchWrite(requests) {
+    let next = 0;
+    const one = async () => {
+      while (next < requests.length) {
+        const request = requests[next++];
+        if (request.PutRequest) await client.send(new PutItemCommand({ TableName, Item: request.PutRequest.Item }));
+        else await client.send(new DeleteItemCommand({ TableName, Key: request.DeleteRequest.Key }));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(32, requests.length) }, one));
+  }
+  const appLive = (appId, now) => ({ ConditionCheck: {
+    TableName, Key: key(appId),
+    ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+    ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+    ExpressionAttributeValues: marshall({ ':now': now }),
+  } });
+  function metaWrite(appId, meta, seq, bytes, purgeAt) {
+    return meta.exists
+      ? { Update: {
+        TableName, Key: key(tableMetaKey(appId)), ConditionExpression: '#v = :v',
+        UpdateExpression: 'SET seq = :seq, bytes = :bytes, #v = :nextv, purgeAt = :purge',
+        ExpressionAttributeNames: { '#v': 'v' },
+        ExpressionAttributeValues: marshall({ ':v': meta.v, ':seq': seq, ':bytes': bytes, ':nextv': meta.v + 1,
+          ':purge': purgeAt }),
+      } }
+      : { Put: { TableName, Item: marshall({ id: tableMetaKey(appId), seq, bytes, v: 1, purgeAt }),
+        ConditionExpression: 'attribute_not_exists(id)' } };
+  }
   async function tableMeta(appId) {
     const item = await get(tableMetaKey(appId));
     if (!item) return { seq: 0, bytes: 0, v: 0, exists: false };
@@ -80,6 +126,54 @@ function dynamo(TableName) {
   // Shared map objects: one meta, one index and one item per row for each object
   // of a workspace store. Keyed by store and object, never by app, and never given
   // a purge date, so closing, deleting or expiring an app leaves them.
+  // Action audit log, in the same key style as the app's rows: a counter per
+  // app, one item per entry, and per shared record the entries that touched it.
+  const actMetaKey = appId => 'actmeta:' + appId;
+  const actKey = (appId, n) => 'act:' + appId + ':' + n;
+  const recordRefsKey = (store, object, id) => 'srefs:' + store + ':' + object + ':' + id;
+  const AUDIT_KEEP_SECONDS = 365 * 86400;
+  async function actMeta(appId) {
+    const item = await get(actMetaKey(appId));
+    return item ? Number(unmarshall(item).n) || 0 : 0;
+  }
+  // The two writes that append entry n: the counter moves only from n - 1.
+  function activityItems(entry, n, now) {
+    return [
+      { Update: {
+        TableName, Key: key(actMetaKey(entry.app)),
+        ConditionExpression: n === 1 ? 'attribute_not_exists(id)' : '#n = :prev',
+        UpdateExpression: 'SET #n = :n',
+        ExpressionAttributeNames: { '#n': 'n' },
+        ExpressionAttributeValues: marshall(n === 1 ? { ':n': n } : { ':n': n, ':prev': n - 1 }),
+      } },
+      { Put: {
+        TableName, ConditionExpression: 'attribute_not_exists(id)',
+        Item: marshall({ id: actKey(entry.app, n), app: entry.app, n, at: entry.at,
+          entry: JSON.stringify({ ...entry, n }), purgeAt: Math.ceil(now / 1000) + AUDIT_KEEP_SECONDS }),
+      } },
+    ];
+  }
+  async function batchGet(names) {
+    const found = new Map();
+    for (let i = 0; i < names.length; i += 100) {
+      let pending = names.slice(i, i + 100).map(name => key(name));
+      for (let round = 0; pending.length && round < 5; round++) {
+        const reply = await client.send(new BatchGetItemCommand({
+          RequestItems: { [TableName]: { Keys: pending, ConsistentRead: true } },
+        }));
+        for (const item of (reply.Responses?.[TableName] || [])) {
+          const value = unmarshall(item);
+          found.set(value.id, value);
+        }
+        pending = reply.UnprocessedKeys?.[TableName]?.Keys || [];
+        if (pending.length) await new Promise(done => setTimeout(done, 20 * (round + 1)));
+      }
+    }
+    return found;
+  }
+  function entryOf(item) {
+    try { return item ? JSON.parse(item.entry) : null; } catch { return null; }
+  }
   const sharedMetaKey = (store, object) => 'smeta:' + store + ':' + object;
   const sharedIndexKey = (store, object) => 'sidx:' + store + ':' + object;
   const sharedRowKey = (store, object, id) => 'srow:' + store + ':' + object + ':' + id;
@@ -170,7 +264,7 @@ function dynamo(TableName) {
   // touched object's meta carry a version check, so a call that read old rows
   // (and so may have passed a unique check that no longer holds) changes nothing.
   async function saveTableRows(app, schema, oldRows, newRows, nextSeq, now, meta, readable = {}, sharedMetas = {},
-    sharedSeqs = {}) {
+    sharedSeqs = {}, audit = null) {
     const before = new Map(), after = new Map();
     for (const [table, list] of Object.entries(oldRows || {})) {
       for (const row of list) before.set(table + ':' + row.id, { table, row });
@@ -272,6 +366,8 @@ function dynamo(TableName) {
         ? { id: sharedIndexKey(shared.store, shared.object), ids: JSON.stringify(ids) }
         : { id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } });
     }
+    // The audit entry commits with the rows: a call that changed rows always has its entry.
+    if (audit) items.push(...activityItems(audit.entry, audit.n, now));
     try {
       await transact(items);
     } catch (error) {
@@ -297,6 +393,9 @@ function dynamo(TableName) {
         ...(app.assistant ? { assistant: app.assistant } : {}),
         ...(app.embed ? { embed: app.embed } : {}),
         ...(app.voice ? { voice: true } : {}),
+        ...(app.requireSignIn ? { requireSignIn: true } : {}),
+        ...(app.rowRule ? { rowRule: app.rowRule } : {}),
+        ...(app.lockedContacts ? { lockedContacts: app.lockedContacts } : {}),
         ...(app.bindings ? { bindings: app.bindings } : {}),
       });
       const code = marshall({ id: pageKey(app), code: app.snapshot, purgeAt });
@@ -885,20 +984,318 @@ function dynamo(TableName) {
       };
     },
 
-    async tableList(app, schema, table, now) {
+    // Row scoping: one filter per table for this caller (docs/row-scoping.md).
+    // The caller comes from the route, never from the request body.
+    async scopeFor(app, schema, viewer) {
+      if (viewer === 'owner') return null;
+      if (viewer !== 'link' && !(viewer && typeof viewer.email === 'string')) throw live.fail(500, 'Could not complete this request.');
+      const rule = tablesLib.parseRule(app.rowRule);
+      let companies = [];
+      if (rule && rule.by === 'company' && rule.contacts?.store && viewer.email && app.workspace) {
+        // Contacts come only from this app's own workspace store.
+        const pin = await get(storeOwnerKey(rule.contacts.store));
+        if (pin && unmarshall(pin).owner === app.workspace) {
+          companies = tablesLib.companiesOf(rule, viewer.email, await this.sharedRows(rule.contacts.store, rule.contacts.object));
+        }
+      }
+      if (rule && rule.by === 'company' && viewer && typeof viewer.company === 'string' &&
+          viewer.company.trim() && !companies.some(c => c.toLowerCase() === viewer.company.trim().toLowerCase())) {
+        companies = [...companies, viewer.company.trim()];
+      }
+      return tablesLib.scopeFilters(rule, viewer, schema, companies, tablesLib.parseLocked(app.lockedContacts));
+    },
+    async setEmbedAuth(app, text, now) {
+      const values = { ':now': now };
+      if (text) values[':auth'] = text;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: text ? 'SET embedAuth = :auth' : 'REMOVE embedAuth',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
+    // One jti per app is consumed once; the token expiry bounds the entry.
+    async embedReplay(appId, jti, expires, now) {
+      const id = 'embr:' + appId + ':' + digest(jti);
+      try {
+        await client.send(new PutItemCommand({
+          TableName,
+          Item: marshall({ id, expires, purgeAt: expires + 86400 }),
+          ConditionExpression: 'attribute_not_exists(id)',
+        }));
+        return true;
+      } catch (error) {
+        if (conditional(error)) return false;
+        throw error;
+      }
+    },
+    async embedSessionPut(appId, digestHex, data, expires, now) {
+      await client.send(new PutItemCommand({
+        TableName,
+        Item: marshall({
+          id: 'embs:' + digestHex, app: appId, data: JSON.stringify(data), expires,
+          purgeAt: Math.ceil(expires / 1000) + 86400,
+        }),
+      }));
+    },
+    async embedSessionGet(appId, digestHex, now) {
+      const item = await get('embs:' + digestHex);
+      if (!item) return null;
+      const value = unmarshall(item);
+      if (value.app !== appId || Number(value.expires) <= now) return null;
+      try { return JSON.parse(value.data); } catch { return null; }
+    },
+    async setRowRule(app, text, now) {
+      const values = { ':now': now };
+      if (text) values[':rule'] = text;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: text ? 'SET rowRule = :rule' : 'REMOVE rowRule',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return false;
+        throw error;
+      }
+    },
+    async setLocked(app, text, now) {
+      const values = { ':now': now };
+      if (text) values[':locked'] = text;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: text ? 'SET lockedContacts = :locked' : 'REMOVE lockedContacts',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return false;
+        throw error;
+      }
+    },
+    // Prospect data (docs/bring-your-data.md). One item per app, person and
+    // source holds the sealed credential and the ids of the rows it brought;
+    // a string set on the app's index item names them all, so closing the app
+    // deletes every one. Each item also expires at the app's deadline.
+    async setGuestData(app, text, now) {
+      const values = { ':now': now };
+      if (text) values[':g'] = text;
+      try {
+        await client.send(new UpdateItemCommand({
+          TableName, Key: key(app.id),
+          ConditionExpression: 'attribute_exists(id) AND attribute_not_exists(#closed) AND #deadline > :now',
+          UpdateExpression: text ? 'SET guestData = :g' : 'REMOVE guestData',
+          ExpressionAttributeNames: { '#closed': 'closedAt', '#deadline': 'deadline' },
+          ExpressionAttributeValues: marshall(values),
+        }));
+        return true;
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') return false;
+        throw error;
+      }
+    },
+    async guestList(appId, email) {
+      const prefix = 'gconn:' + appId + ':' + digest(email) + ':';
+      const index = await get(guestIndexKey(appId));
+      const names = (index?.ks?.SS || []).filter(name => name.startsWith(prefix));
+      const found = await batchGet(names);
+      return names.map(name => guestConnValue(found.get(name))).filter(Boolean).sort((a, b) => a.created - b.created);
+    },
+    async guestReplace(app, schema, table, email, source, entry, data, kind, now) {
+      const name = guestConnKey(app.id, email, source);
+      const purgeAt = app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const meta = await tableMeta(app.id);
+        const rows = await loadTableRows(app, schema);
+        const existing = guestConnOf(await get(name));
+        if (kind === 'refreshed' && (!existing || existing.cid !== entry.cid)) throw live.fail(404, 'Record not found.');
+        const done = guestdata.replaced(rows[table] || [], existing?.rowIds || [], data, meta.seq);
+        rows[table] = done.rows;
+        const bytes = guestdata.bytesOf(rows);
+        if (bytes > tablesLib.LIMITS.bytes) throw live.fail(429, 'This app has reached its 3 MB row limit.');
+        // New rows first: no index names them until the transaction below commits.
+        await batchWrite(done.added.map(row => ({ PutRequest: { Item: marshall({
+          id: tableRowKey(app.id, table, row.id), tbl: table, rowid: row.id, seq: row.seq,
+          data: JSON.stringify(row.data), updated: now, purgeAt }) } })));
+        const ids = {};
+        for (const row of done.rows) ids[row.id] = row.seq;
+        const conn = { cid: existing?.cid || entry.cid, app: app.id, email, source, table, label: entry.label,
+          sealed: entry.sealed, rows: data.length, rowIds: done.added.map(row => row.id),
+          created: existing?.created || now, updated: now };
+        try {
+          await transact([
+            appLive(app.id, now),
+            metaWrite(app.id, meta, done.seq, bytes, purgeAt),
+            { Put: { TableName, Item: marshall({ id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } },
+            { Put: { TableName, Item: marshall({ id: name, ...conn, rowIds: JSON.stringify(conn.rowIds),
+              purgeAt: Math.ceil(app.deadline / 1000) }) } },
+            { Update: { TableName, Key: key(guestIndexKey(app.id)), UpdateExpression: 'ADD ks :k SET purgeAt = :p',
+              ExpressionAttributeValues: { ':k': { SS: [name] }, ':p': { N: String(purgeAt) } } } },
+          ]);
+        } catch (error) {
+          await batchWrite(done.added.map(row => ({ DeleteRequest: { Key: key(tableRowKey(app.id, table, row.id)) } })))
+            .catch(() => {});
+          if (cancelled(error) && reason(error, 0)) throw live.fail(410, 'This app has closed.');
+          if (cancelled(error) && (error.CancellationReasons || []).some(r => r?.Code === 'ConditionalCheckFailed')) continue;
+          throw error;
+        }
+        const gone = (existing?.rowIds || []).map(id => ({ DeleteRequest: { Key: key(tableRowKey(app.id, table, id)) } }));
+        await batchWrite(gone).catch(() => {});
+        return conn;
+      }
+      throw live.fail(409, 'The app changed. Try again.');
+    },
+    async guestDrop(app, schema, email, cid, now) {
+      const conn = (await this.guestList(app.id, email)).find(c => c.cid === cid);
+      if (!conn) return null;
+      const name = guestConnKey(app.id, email, conn.source);
+      const table = conn.table;
+      const purgeAt = app.purgeAt || Math.ceil(app.deadline / 1000) + 30 * 86400;
+      const own = table && schema.tables[table] && !schema.tables[table].object;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const items = [
+          { Delete: { TableName, Key: key(name) } },
+          { Update: { TableName, Key: key(guestIndexKey(app.id)), UpdateExpression: 'DELETE ks :k',
+            ExpressionAttributeValues: { ':k': { SS: [name] } } } },
+        ];
+        if (own) {
+          const meta = await tableMeta(app.id);
+          const rows = await loadTableRows(app, schema);
+          const drop = new Set(conn.rowIds);
+          rows[table] = (rows[table] || []).filter(row => !drop.has(row.id));
+          const ids = {};
+          for (const row of rows[table]) ids[row.id] = row.seq;
+          items.push(metaWrite(app.id, meta, meta.seq, guestdata.bytesOf(rows), purgeAt),
+            { Put: { TableName, Item: marshall({ id: tableIndexKey(app.id, table), ids: JSON.stringify(ids), purgeAt }) } });
+        }
+        try {
+          await transact(items);
+        } catch (error) {
+          if (cancelled(error) && (error.CancellationReasons || []).some(r => r?.Code === 'ConditionalCheckFailed')) continue;
+          throw error;
+        }
+        if (own) {
+          await batchWrite(conn.rowIds.map(id => ({ DeleteRequest: { Key: key(tableRowKey(app.id, table, id)) } })))
+            .catch(() => {});
+        }
+        return conn;
+      }
+      throw live.fail(409, 'The app changed. Try again.');
+    },
+    async guestEvent(appId, event) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const item = await get(guestEventsKey(appId));
+        const v = item ? Number(item.v?.N) || 0 : 0;
+        let list = [];
+        try { list = JSON.parse(item?.list?.S || '[]'); } catch { list = []; }
+        list = list.concat([event]).slice(-200);
+        try {
+          await client.send(new PutItemCommand({ TableName,
+            Item: marshall({ id: guestEventsKey(appId), list: JSON.stringify(list), v: v + 1,
+              purgeAt: Math.ceil(Date.now() / 1000) + 60 * 86400 }),
+            ConditionExpression: v ? '#v = :v' : 'attribute_not_exists(id)',
+            ...(v ? { ExpressionAttributeNames: { '#v': 'v' }, ExpressionAttributeValues: marshall({ ':v': v }) } : {}) }));
+          return;
+        } catch (error) {
+          if (!conditional(error)) return;
+        }
+      }
+    },
+    async guestEvents(appId) {
+      const item = await get(guestEventsKey(appId));
+      try { return JSON.parse(item?.list?.S || '[]').reverse(); } catch { return []; }
+    },
+    async guestPurge(appId) {
+      const index = await get(guestIndexKey(appId));
+      const names = index?.ks?.SS || [];
+      await batchWrite(names.concat([guestIndexKey(appId)]).map(name => ({ DeleteRequest: { Key: key(name) } })));
+    },
+    async tableList(app, schema, table, now, viewer) {
       await this.liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
       const bindings = tablesLib.appBindings(app, schema);
       if (Object.hasOwn(schema.tables, table)) tablesLib.bindingFor(schema, bindings, table, false);
       // Load only the rows of the table asked for: its own rows, or its object's.
       const readable = tablesLib.readableBindings(schema, bindings);
+      const scope = await this.scopeFor(app, schema, viewer);
       const rows = await loadTableRows(app, schema, Object.hasOwn(readable, table) ? { [table]: readable[table] } : {},
         table);
-      return tablesLib.presentRows(schema, table, rows);
+      return tablesLib.presentRows(schema, table, tablesLib.scopedRows(schema, table, rows, scope?.[table]));
     },
-    async tableFn(app, schema, functions, name, input, owner, now) {
+    async tableFn(app, schema, functions, name, input, owner, now, opts = {}) {
       await this.liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
+      const caller = tablesLib.cleanCaller(opts.caller, owner);
+      const fn = Object.hasOwn(functions, name) ? functions[name] : null;
+      const why = typeof opts.reason === 'string' ? opts.reason.trim() : null;
+      const entry = (changes, error) => tablesLib.auditEntry({ app: app.id, name, fn, caller, reason: why,
+        changes, error, at: now });
+      let done;
+      try {
+        done = await this.tableFnRun(app, schema, functions, name, input, owner, now, caller, opts,
+          fn ? entry : null);
+      } catch (error) {
+        if (fn) await this.appendActivity(entry([], error?.message || 'The function failed.'), now);
+        throw error;
+      }
+      // Best effort: the record's own timeline. The app's log already holds the entry.
+      for (const ref of done.refs.slice(0, 20)) {
+        try {
+          await client.send(new UpdateItemCommand({
+            TableName, Key: key(recordRefsKey(ref.store, ref.object, ref.id)),
+            UpdateExpression: 'SET refs = list_append(if_not_exists(refs, :none), :ref)',
+            ExpressionAttributeValues: marshall({ ':none': [], ':ref': [app.id + ':' + done.n] }),
+          }));
+        } catch { /* the app's log still has it */ }
+      }
+      return done.value;
+    },
+    // An entry for a call that changed nothing (refused or failed). Retries a
+    // counter race; never hides the call's own error.
+    async appendActivity(entry, now) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const n = await actMeta(entry.app) + 1;
+        try {
+          await transact(activityItems(entry, n, now));
+          return n;
+        } catch (error) {
+          if (!cancelled(error)) return 0;
+        }
+      }
+      return 0;
+    },
+    async activity(appId, limit = 100) {
+      const n = await actMeta(appId);
+      const names = [];
+      for (let i = n; i > 0 && names.length < Math.min(limit, 200); i--) names.push(actKey(appId, i));
+      const found = await batchGet(names);
+      return names.map(name => entryOf(found.get(name))).filter(Boolean);
+    },
+    async recordHistory(storeId, object, id, limit = 100) {
+      const item = await get(recordRefsKey(storeId, object, id));
+      const refs = item ? (unmarshall(item).refs || []).slice(-Math.min(limit, 200)).reverse() : [];
+      const names = refs.map(ref => {
+        const at = String(ref).lastIndexOf(':');
+        return actKey(String(ref).slice(0, at), String(ref).slice(at + 1));
+      });
+      const found = await batchGet(names);
+      return names.map(name => entryOf(found.get(name))).filter(Boolean);
+    },
+    async tableFnRun(app, schema, functions, name, input, owner, now, caller, opts, entry) {
       const bindings = tablesLib.appBindings(app, schema);
       const readable = tablesLib.readableBindings(schema, bindings);
+      const scope = await this.scopeFor(app, schema, opts.viewer);
       for (let attempt = 0; attempt < 3; attempt++) {
         const meta = await tableMeta(app.id);
         const sharedMetas = {};
@@ -910,10 +1307,16 @@ function dynamo(TableName) {
         for (const [table, binding] of Object.entries(readable)) {
           bound.tables[table] = { ...binding, seq: sharedMetas[table].seq };
         }
-        const result = await tablesLib.callFunction({ schema, functions, name, input, rows, seq: meta.seq, owner, bound });
+        const result = await tablesLib.callFunction({ schema, functions, name, input, rows, seq: meta.seq, owner, bound,
+          caller, app: app.id, reason: opts.reason, confirmed: opts.confirmed, scope });
+        const n = entry ? await actMeta(app.id) + 1 : 0;
+        const audit = entry ? { entry: entry(result.changes, null), n } : null;
         try {
-          await saveTableRows(app, schema, rows, result.rows, result.seq, now, meta, readable, sharedMetas, result.seqs);
-          return result.value;
+          await saveTableRows(app, schema, rows, result.rows, result.seq, now, meta, readable, sharedMetas, result.seqs,
+            audit);
+          const refs = result.changes.filter(change => readable[change.table])
+            .map(change => ({ store: readable[change.table].store, object: readable[change.table].object, id: change.id }));
+          return { value: result.value, n, refs };
         } catch (error) {
           if (attempt < 2 && Number(error?.status) === 409) continue;
           throw error;

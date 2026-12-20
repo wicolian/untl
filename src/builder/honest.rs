@@ -20,7 +20,7 @@ const UNFINISHED: [&str; 5] = ["coming soon", "not implemented", "todo:", "lorem
 const EMPTY: [&str; 6] = ["=>{}}", "=>undefined}", "=>null}", "=>void0}", "=>console.log(", "=>alert("];
 const PRESSED: [&str; 4] = ["button", "Button", "DropdownMenuItem", "SidebarMenuButton"];
 
-pub fn problems(files: &Files, steps: &Value) -> Vec<String> {
+pub fn problems(files: &Files, steps: &Value, bound: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let code: Vec<(&String, &String)> = files
         .iter()
@@ -61,6 +61,43 @@ pub fn problems(files: &Files, steps: &Value) -> Vec<String> {
             .any(|w| all.contains(w) && !all.contains("ai.used"))
     {
         out.push("The page reads AI results but src/untl.json has no steps. Add the step there.".into());
+    }
+    if !bound.is_empty() {
+        for name in bound {
+            let double = format!("dataset(\"{name}\")");
+            let single = format!("dataset('{name}')");
+            if !all.contains(&double) && !all.contains(&single) {
+                out.push(format!(
+                    "The app is bound to the map object \"{name}\", but no file reads it with dataset(\"{name}\"). Show its real rows instead of inventing data."
+                ));
+            }
+        }
+        if !all.contains("@/components/ui/empty") && !all.contains("<Empty") {
+            out.push("The page has no empty state. Use Empty from @/components/ui/empty for the case with no rows.".into());
+        }
+        if !all.contains("ErrorState") && !all.contains("role=\"alert\"") {
+            out.push("The page has no error state. Use ErrorState from @/kit/states, or a role=\"alert\" message next to the action.".into());
+        }
+        let settings: Option<Value> = files.get("src/untl.json").and_then(|t| serde_json::from_str(t).ok());
+        let tables_ok = settings.as_ref().is_some_and(|s| {
+            s["tables"].as_object().is_some_and(|tables| {
+                !tables.is_empty()
+                    && tables.values().all(|t| t["columns"].as_object().is_some_and(|c| !c.is_empty()))
+            })
+        });
+        if !tables_ok {
+            out.push("src/untl.json declares no app table with columns. Add at least one table in tables and the server function that writes it.".into());
+        }
+        let actions_ok = settings.as_ref().and_then(|s| s["actions"].as_array()).is_some_and(|list| {
+            !list.is_empty()
+                && list.iter().all(|a| {
+                    a["name"].as_str().is_some_and(|s| !s.trim().is_empty())
+                        && a["label"].as_str().is_some_and(|s| !s.trim().is_empty())
+                })
+        });
+        if !actions_ok {
+            out.push("src/untl.json declares no write action with a label. Add at least one labelled action in actions.".into());
+        }
     }
     out.truncate(12);
     out

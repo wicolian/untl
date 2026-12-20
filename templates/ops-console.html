@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ops console</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --surface: #f7f7f5;
+        --line: #e4e4e0;
+        --text: #1b1a17;
+        --muted: #5d5b55;
+        --accent: #1c5a43;
+        --danger: #a12a1e;
+        --ok: #1c5a43;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #141413;
+          --surface: #1d1d1b;
+          --line: #33332f;
+          --text: #ecebe6;
+          --muted: #a3a19a;
+          --accent: #7fc9a9;
+          --danger: #f08a7c;
+          --ok: #7fc9a9;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: clamp(16px, 3vw, 32px);
+        display: grid;
+        gap: 16px;
+      }
+      h1 { font-size: 20px; margin: 0; }
+      h2 { font-size: 14px; margin: 0 0 8px; }
+      p { margin: 0; color: var(--muted); }
+      section {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 16px;
+        background: var(--bg);
+      }
+      .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+      label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+      select, input[type="text"], textarea {
+        font: inherit;
+        color: var(--text);
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 7px 9px;
+        min-width: 0;
+      }
+      button {
+        font: inherit;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--text);
+        padding: 7px 12px;
+        cursor: pointer;
+      }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      @media (prefers-color-scheme: dark) { button.primary { color: #101410; } }
+      button:disabled { opacity: 0.55; cursor: default; }
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+      th { color: var(--muted); font-weight: 500; }
+      tbody tr { cursor: pointer; }
+      tbody tr:hover { background: var(--surface); }
+      .table-wrap { overflow-x: auto; margin-top: 12px; }
+      .edit { display: grid; gap: 10px; margin-top: 12px; }
+      .fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+      .note { font-size: 13px; }
+      .ok { color: var(--ok); }
+      .bad { color: var(--danger); }
+      .pill {
+        display: inline-block;
+        font-size: 11px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 1px 7px;
+        color: var(--muted);
+        margin-right: 4px;
+      }
+      .pending { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+      pre { white-space: pre-wrap; margin: 0; font-size: 12px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header class="edit">
+        <h1>Ops console</h1>
+        <p>Pick a table, edit one row with a reason and confirm. The change lands in the map and, when write-back is on for that connection, in the source system. Every change is audited.</p>
+      </header>
+
+      <section>
+        <div class="row">
+          <label>
+            Table
+            <select id="table"></select>
+          </label>
+          <button id="refresh" type="button">Refresh rows</button>
+        </div>
+        <div class="table-wrap" id="rows"></div>
+      </section>
+
+      <section id="editor" hidden>
+        <h2 id="editor-title">Edit row</h2>
+        <div class="edit">
+          <div class="fields" id="fields"></div>
+          <label>
+            Reason
+            <textarea id="reason" rows="2" maxlength="500" placeholder="Why this change is needed"></textarea>
+          </label>
+          <label class="row">
+            <input type="checkbox" id="confirm" />
+            <span>I confirm this change goes to the source system too.</span>
+          </label>
+          <div class="row">
+            <button class="primary" id="save" type="button">Save change</button>
+            <button id="cancel" type="button">Cancel</button>
+          </div>
+          <div id="result" class="note" role="status"></div>
+        </div>
+      </section>
+
+      <section id="confirmations" hidden>
+        <h2>Waiting for your confirmation</h2>
+        <p class="note">Actions an agent asked to run. Approve to run the exact input once.</p>
+        <div id="confirm-list"></div>
+      </section>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      let current = null;
+      let tables = [];
+
+      async function api(path, body) {
+        const res = await fetch(path, {
+          method: body === undefined ? "GET" : "POST",
+          headers: body === undefined ? {} : { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "The request failed.");
+        return data;
+      }
+
+      function cell(value) {
+        if (value === null || value === undefined) return "";
+        if (typeof value === "object") return JSON.stringify(value);
+        return String(value);
+      }
+
+      async function loadTables() {
+        const data = await api("/api/writeback/ops/tables");
+        tables = data.tables || [];
+        const select = $("table");
+        select.innerHTML = "";
+        for (const t of tables) {
+          const opt = document.createElement("option");
+          opt.value = t.name;
+          const sources = (t.writeback || []).join(", ");
+          opt.textContent = t.name + " (" + (t.records || 0) + " rows)" + (sources ? " - write-back: " + sources : " - map only");
+          select.appendChild(opt);
+        }
+        if (tables.length) await loadRows();
+      }
+
+      async function loadRows() {
+        const name = $("table").value;
+        if (!name) return;
+        const data = await api("/api/writeback/ops/rows?object=" + encodeURIComponent(name));
+        const columns = Object.keys(data.columns || {}).sort();
+        const wrap = $("rows");
+        wrap.innerHTML = "";
+        if (!data.rows.length) {
+          const p = document.createElement("p");
+          p.className = "note";
+          p.textContent = "No rows in this table yet.";
+          wrap.appendChild(p);
+          return;
+        }
+        const table = document.createElement("table");
+        const head = document.createElement("thead");
+        const hr = document.createElement("tr");
+        for (const col of ["id", ...columns]) {
+          const th = document.createElement("th");
+          th.textContent = col;
+          hr.appendChild(th);
+        }
+        head.appendChild(hr);
+        table.appendChild(head);
+        const body = document.createElement("tbody");
+        for (const row of data.rows) {
+          const tr = document.createElement("tr");
+          tr.tabIndex = 0;
+          for (const col of ["id", ...columns]) {
+            const td = document.createElement("td");
+            td.textContent = cell(row[col]);
+            tr.appendChild(td);
+          }
+          const open = () => openEditor(name, row, columns);
+          tr.addEventListener("click", open);
+          tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+          body.appendChild(tr);
+        }
+        table.appendChild(body);
+        wrap.appendChild(table);
+      }
+
+      function openEditor(object, row, columns) {
+        current = { object, id: row.id };
+        $("editor-title").textContent = "Edit " + object + " / " + row.id;
+        const fields = $("fields");
+        fields.innerHTML = "";
+        for (const col of columns) {
+          const label = document.createElement("label");
+          label.textContent = col;
+          const input = document.createElement("input");
+          input.type = "text";
+          input.dataset.column = col;
+          const value = row[col];
+          input.value = value === null || value === undefined ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+          label.appendChild(input);
+          fields.appendChild(label);
+        }
+        $("reason").value = "";
+        $("confirm").checked = false;
+        $("result").textContent = "";
+        $("editor").hidden = false;
+        $("editor").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+
+      function typed(original, raw) {
+        if (original === null || original === undefined) return raw === "" ? null : raw;
+        if (typeof original === "number") return raw === "" ? null : Number(raw);
+        if (typeof original === "boolean") return raw === "true" || raw === "yes" || raw === "1";
+        if (raw === "" && original === null) return null;
+        return raw;
+      }
+
+      async function save() {
+        if (!current) return;
+        const reason = $("reason").value.trim();
+        if (!reason) {
+          $("result").textContent = "Add a reason for this change.";
+          $("result").className = "note bad";
+          return;
+        }
+        if (!$("confirm").checked) {
+          $("result").textContent = "Tick the confirm box first.";
+          $("result").className = "note bad";
+          return;
+        }
+        const fields = {};
+        for (const input of $("fields").querySelectorAll("input")) {
+          fields[input.dataset.column] = input.value;
+        }
+        $("save").disabled = true;
+        try {
+          const out = await api("/api/writeback/ops/edit", {
+            object: current.object,
+            id: current.id,
+            fields,
+            reason,
+            confirm: true,
+          });
+          const wb = out.writeback || [];
+          if (!wb.length) {
+            $("result").textContent = "Saved to the map. Audit " + out.auditId + ". Write-back is off for this table.";
+            $("result").className = "note ok";
+          } else {
+            const failed = wb.filter((w) => w.status !== "done");
+            const lines = wb.map((w) => w.source + ": " + w.status + (w.error ? " (" + w.error + ")" : ""));
+            $("result").textContent = "Saved to the map. Audit " + out.auditId + ". " + lines.join("; ") + (failed.length ? " Retry from write-back jobs." : "");
+            $("result").className = "note " + (failed.length ? "bad" : "ok");
+          }
+          await loadRows();
+        } catch (e) {
+          $("result").textContent = e.message;
+          $("result").className = "note bad";
+        } finally {
+          $("save").disabled = false;
+        }
+      }
+
+      async function loadConfirmations() {
+        const data = await api("/api/confirmations");
+        const pending = (data.items || []).filter((c) => c.status === "pending");
+        const section = $("confirmations");
+        const list = $("confirm-list");
+        list.innerHTML = "";
+        section.hidden = pending.length === 0;
+        for (const c of pending) {
+          const div = document.createElement("div");
+          div.className = "pending";
+          const title = document.createElement("div");
+          title.textContent = c.caller + " wants to run " + c.action + (c.reason ? " (reason: " + c.reason + ")" : "");
+          const pre = document.createElement("pre");
+          pre.textContent = JSON.stringify(c.input);
+          const row = document.createElement("div");
+          row.className = "row";
+          const approve = document.createElement("button");
+          approve.className = "primary";
+          approve.textContent = "Approve and run";
+          approve.onclick = async () => {
+            approve.disabled = true;
+            try {
+              await api("/api/confirmations/" + encodeURIComponent(c.id) + "/approve", {});
+            } catch (e) {
+              alert(e.message);
+            }
+            await loadConfirmations();
+            await loadRows();
+          };
+          const reject = document.createElement("button");
+          reject.textContent = "Reject";
+          reject.onclick = async () => {
+            reject.disabled = true;
+            try {
+              await api("/api/confirmations/" + encodeURIComponent(c.id) + "/reject", {});
+            } catch (e) {
+              alert(e.message);
+            }
+            await loadConfirmations();
+          };
+          row.appendChild(approve);
+          row.appendChild(reject);
+          div.appendChild(title);
+          div.appendChild(pre);
+          div.appendChild(row);
+          list.appendChild(div);
+        }
+      }
+
+      $("table").addEventListener("change", loadRows);
+      $("refresh").addEventListener("click", loadRows);
+      $("cancel").addEventListener("click", () => { $("editor").hidden = true; current = null; });
+      $("save").addEventListener("click", save);
+      loadTables().catch((e) => { $("rows").textContent = e.message; });
+      loadConfirmations().catch(() => {});
+    </script>
+  </body>
+</html>

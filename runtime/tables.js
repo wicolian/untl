@@ -212,6 +212,203 @@ function readableBindings(schema, bindings) {
   return out;
 }
 
+// Row scoping (docs/row-scoping.md). The operator pushes one rule per app; the
+// runtime turns it, with the caller, into one filter per table. The caller is
+// set here only: 'owner' for operator calls, 'link' for a share token, or
+// { email } from a verified site session. Never from a request field.
+const RULE_BY = ['email', 'domain', 'company', 'list'];
+function parseRule(value) {
+  if (value === undefined || value === null || value === '') return null;
+  let rule = value;
+  if (typeof value === 'string') {
+    try { rule = JSON.parse(value); } catch { return { kind: 'broken' }; }
+  }
+  if (!isObject(rule)) return { kind: 'broken' };
+  if (rule.kind === 'all') return { kind: 'all' };
+  if (rule.kind !== 'match' || !validName(rule.field) || !RULE_BY.includes(rule.by)) return { kind: 'broken' };
+  const out = { kind: 'match', field: rule.field, by: rule.by };
+  if (rule.by === 'company') {
+    const c = isObject(rule.contacts) ? rule.contacts : {};
+    out.contacts = {
+      store: storeId(c.store) ? c.store : null,
+      object: validName(c.object) ? c.object : 'contact',
+      email: validName(c.email) ? c.email : 'email',
+      company: validName(c.company) ? c.company : 'company',
+    };
+  }
+  if (rule.by === 'list') {
+    out.assign = {};
+    if (isObject(rule.assign)) {
+      for (const [email, values] of Object.entries(rule.assign)) {
+        if (Array.isArray(values)) out.assign[email.toLowerCase()] = values.filter(v => typeof v === 'string');
+      }
+    }
+  }
+  return out;
+}
+
+const ALL = Object.freeze({ kind: 'all' }), NOTHING = Object.freeze({ kind: 'nothing' });
+// The same list as FREE_MAIL in src/identity.rs.
+const FREE_MAIL = Object.freeze([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com',
+  'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'yandex.com', 'zoho.com', 'mail.com',
+]);
+// The one scope check: which rows of `tableName` this caller may touch.
+// `companies` is the person's companies from the CRM contact object, if any.
+function scopeFilter(rule, viewer, schema, tableName, companies = []) {
+  if (viewer === 'owner') return ALL;
+  if (rule && rule.kind === 'all') return ALL;
+  if (viewer === 'link') return rule ? NOTHING : ALL;
+  const email = isObject(viewer) && typeof viewer.email === 'string' ? viewer.email.toLowerCase() : null;
+  if (!email || !rule || rule.kind !== 'match') return NOTHING;
+  const spec = schema.tables[tableName]?.columns?.[rule.field];
+  if (!spec || spec.type !== 'text') return NOTHING;
+  let values = [], domain = false;
+  if (rule.by === 'email') values = [email];
+  else if (rule.by === 'domain') {
+    // A personal mail domain is not a company: everyone at gmail.com would see each other's rows.
+    const at = email.includes('@') ? email.split('@').pop() : '';
+    values = at && !FREE_MAIL.includes(at) ? [at] : [];
+    domain = true;
+  }
+  else if (rule.by === 'company') values = companies;
+  else if (rule.by === 'list') values = rule.assign?.[email] || [];
+  if (!values.length) return NOTHING;
+  return { kind: 'match', column: rule.field, values, domain };
+}
+
+// The map objects the workspace's company rules read as contacts, as the
+// operator sends them with the deploy and with each rule change.
+function parseLocked(value) {
+  let list = value;
+  if (typeof value === 'string') {
+    try { list = JSON.parse(value); } catch { return []; }
+  }
+  return Array.isArray(list) ? list.filter(validName) : [];
+}
+
+// `locked` names the map objects any app of the workspace reads as its
+// company-rule contacts. The contact rows live in the shared workspace store,
+// so no outside caller of any app may write them, whatever this app's rule is.
+function scopeFilters(rule, viewer, schema, companies = [], locked = []) {
+  const out = {};
+  for (const name of Object.keys(schema.tables)) {
+    let filter = scopeFilter(rule, viewer, schema, name, companies);
+    if (viewer !== 'owner') {
+      const extra = {};
+      const object = schema.tables[name]?.object;
+      if (rule && rule.kind === 'match') {
+        // A caller who sees no rows may still add one, but never with a value in
+        // the rule field: it could claim rows for someone else.
+        if (filter.kind === 'nothing') extra.stamp = rule.field;
+        // Under the company rule the contact object decides who belongs to which
+        // company, so only the workspace may change it.
+        if (rule.by === 'company' && rule.contacts && object === rule.contacts.object) extra.contacts = true;
+      }
+      if (object && locked.includes(object)) extra.contacts = true;
+      if (Object.keys(extra).length) filter = Object.freeze({ ...filter, ...extra });
+    }
+    out[name] = filter;
+  }
+  return out;
+}
+
+function scopeAllows(filter, data) {
+  if (!filter || filter.kind === 'all') return true;
+  if (filter.kind !== 'match') return false;
+  const raw = data?.[filter.column];
+  if (typeof raw !== 'string') return false;
+  const value = raw.trim().toLowerCase();
+  if (!value) return false;
+  return filter.values.some(v => {
+    const want = String(v).toLowerCase();
+    return value === want || (filter.domain && value.includes('@') && value.split('@').pop() === want);
+  });
+}
+
+const NOT_YOURS_ADD = 'You can only add rows that belong to you.';
+const NOT_YOURS_CHANGE = 'You can only change rows so they stay yours.';
+const CONTACTS_LOCKED = "Only a workspace owner can change the contacts this app's rule reads.";
+// A new row of a scoped person takes their one value when the field is empty,
+// then must be a row they may see.
+// A new row. NOTHING sees no rows but may still add one, like a form; who may
+// call the action at all is the action's own check.
+function scopeFill(filter, data) {
+  if (filter && filter.contacts) throw fail(403, CONTACTS_LOCKED);
+  if (filter && filter.kind === 'nothing') {
+    const stamped = filter.stamp ? data[filter.stamp] : null;
+    if (typeof stamped === 'string' && stamped.trim()) throw fail(403, NOT_YOURS_ADD);
+    return;
+  }
+  if (filter && filter.kind === 'match') {
+    const value = data[filter.column];
+    if ((value === null || value === undefined || (typeof value === 'string' && !value.trim())) &&
+        filter.values.length === 1) data[filter.column] = filter.values[0];
+  }
+  if (!scopeAllows(filter, data)) throw fail(403, NOT_YOURS_ADD);
+}
+
+// The companies of one person in the CRM contact rows.
+function companiesOf(rule, email, contactRows) {
+  if (!rule || rule.by !== 'company' || !rule.contacts || typeof email !== 'string') return [];
+  const out = [];
+  for (const row of contactRows || []) {
+    const data = row?.data || {};
+    const company = typeof data[rule.contacts.company] === 'string' ? data[rule.contacts.company].trim() : '';
+    if (typeof data[rule.contacts.email] === 'string' &&
+        data[rule.contacts.email].trim().toLowerCase() === email.toLowerCase() &&
+        company && !out.some(c => c.toLowerCase() === company.toLowerCase())) out.push(company);
+  }
+  return out;
+}
+
+// Rows of one table a caller may see, for table reads and view-as.
+function scopedRows(schema, tableName, rows, filter) {
+  if (!filter || filter.kind === 'all') return rows;
+  const list = Array.isArray(rows?.[tableName]) ? rows[tableName] : [];
+  return { ...rows, [tableName]: list.filter(row => scopeAllows(filter, row.data)) };
+}
+
+// Named actions. A function is an action: it may carry a plain label, the
+// tables it may change, who may call it, a confirm prompt and a required
+// reason. A function with none of these keeps today's rule (ownerOnly means
+// Studio callers; otherwise anyone who can open the app) and may change any table.
+const ROLES = ['owner', 'builder', 'viewer', 'user', 'guest'];
+const ACTION_KEYS = ['code', 'ownerOnly', 'label', 'writes', 'who', 'confirm', 'reason'];
+
+function parseActionKeys(name, spec, out) {
+  if (spec.label !== undefined) {
+    if (typeof spec.label !== 'string' || !spec.label.trim() || spec.label.length > 80) {
+      throw fail(400, `functions.${name}.label must be text up to 80 characters.`);
+    }
+    out.label = spec.label.trim();
+  }
+  if (spec.writes !== undefined) {
+    if (!Array.isArray(spec.writes) || spec.writes.length > LIMITS.tables || !spec.writes.every(validName)) {
+      throw fail(400, `functions.${name}.writes must be a list of table names.`);
+    }
+    out.writes = [...new Set(spec.writes)].sort();
+  }
+  if (spec.who !== undefined) {
+    const list = typeof spec.who === 'string' ? [spec.who] : spec.who;
+    if (!Array.isArray(list) || !list.length || !list.every(role => role === 'anyone' || ROLES.includes(role))) {
+      throw fail(400, `functions.${name}.who must be anyone, or a list of: ${ROLES.join(', ')}.`);
+    }
+    if (spec.ownerOnly !== undefined) throw fail(400, `functions.${name} uses who, so leave out ownerOnly.`);
+    out.who = list.includes('anyone') ? ['anyone'] : [...new Set(list)].sort();
+  }
+  if (spec.confirm !== undefined) {
+    if (typeof spec.confirm !== 'string' || !spec.confirm.trim() || spec.confirm.length > 200) {
+      throw fail(400, `functions.${name}.confirm must be text up to 200 characters.`);
+    }
+    out.confirm = spec.confirm.trim();
+  }
+  if (spec.reason !== undefined) {
+    if (typeof spec.reason !== 'boolean') throw fail(400, `functions.${name}.reason must be true or false.`);
+    if (spec.reason) out.reason = true;
+  }
+}
+
 function parseFunctions(value) {
   const functions = {};
   if (value === undefined || value === null) return functions;
@@ -224,10 +421,10 @@ function parseFunctions(value) {
       throw fail(400, `Function name "${name}" must be lowercase letters, digits or _ and at most ${LIMITS.name} characters.`);
     }
     const spec = value[name];
-    if (!isObject(spec)) throw fail(400, `functions.${name} must be an object with these keys: code, ownerOnly.`);
+    if (!isObject(spec)) throw fail(400, `functions.${name} must be an object with these keys: ${ACTION_KEYS.join(', ')}.`);
     for (const key of Object.keys(spec)) {
-      if (key !== 'code' && key !== 'ownerOnly') {
-        throw fail(400, `Unknown key "functions.${name}.${key}". Allowed keys: code, ownerOnly.`);
+      if (!ACTION_KEYS.includes(key)) {
+        throw fail(400, `Unknown key "functions.${name}.${key}". Allowed keys: ${ACTION_KEYS.join(', ')}.`);
       }
     }
     if (typeof spec.code !== 'string' || !spec.code.trim()) {
@@ -240,8 +437,69 @@ function parseFunctions(value) {
       throw fail(400, `functions.${name}.ownerOnly must be true or false.`);
     }
     functions[name] = { code: spec.code, ownerOnly: spec.ownerOnly === true };
+    parseActionKeys(name, spec, functions[name]);
   }
   return functions;
+}
+
+// Who may call an action. The owner always may. ownerOnly is today's rule:
+// a Studio session (owner or builder) and never a link guest or end user.
+function actionWho(fn) {
+  if (Array.isArray(fn.who)) return fn.who;
+  return fn.ownerOnly ? ['builder', 'owner'] : ['anyone'];
+}
+
+function callerAllowed(fn, caller) {
+  const who = actionWho(fn);
+  return caller.role === 'owner' || who.includes('anyone') || who.includes(caller.role);
+}
+
+// The caller from the server's own checks. Anything else is a link guest.
+function cleanCaller(caller, owner) {
+  if (!isObject(caller)) return { role: owner ? 'owner' : 'guest', email: null };
+  const role = ROLES.includes(caller.role) ? caller.role : 'guest';
+  const email = typeof caller.email === 'string' && caller.email.length <= 254 ? caller.email.toLowerCase() : null;
+  return { role, email };
+}
+
+// One audit row: who called which action, what it touched, and how it ended.
+// Values are capped so a large row never makes a large log.
+const AUDIT = Object.freeze({ changes: 20, text: 200, error: 300 });
+function capValue(value) {
+  if (typeof value === 'string' && value.length > AUDIT.text) return value.slice(0, AUDIT.text) + '...';
+  return value;
+}
+function capFields(fields) {
+  if (!isObject(fields)) return null;
+  const out = {};
+  for (const [key, value] of Object.entries(fields)) out[key] = capValue(value);
+  return out;
+}
+function auditEntry({ app, name, fn, caller, reason, changes, error, at }) {
+  const list = Array.isArray(changes) ? changes : [];
+  return {
+    at, app, action: name, label: fn?.label || null,
+    caller: caller.email || (caller.role === 'guest' ? 'link guest' : caller.role),
+    role: caller.role,
+    reason: typeof reason === 'string' && reason ? reason.slice(0, 500) : null,
+    changes: list.slice(0, AUDIT.changes).map(change => ({
+      op: change.op, table: change.table, object: change.object || null, id: change.id,
+      ...(change.before ? { before: capFields(change.before) } : {}),
+      ...(change.after ? { after: capFields(change.after) } : {}),
+    })),
+    ...(list.length > AUDIT.changes ? { more: list.length - AUDIT.changes } : {}),
+    ok: !error,
+    ...(error ? { error: String(error).slice(0, AUDIT.error) } : {}),
+  };
+}
+
+// What one body may carry with the input: a reason and a confirm mark.
+function actionExtras(fn, body) {
+  const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  if (fn?.reason && !reason) throw fail(400, 'This action needs a reason. Add one and try again.');
+  if (reason.length > 500) throw fail(400, 'Keep the reason under 500 characters.');
+  if (fn?.confirm && body?.confirmed !== true) throw fail(400, 'Confirm this action, then try again.');
+  return { reason: reason || null };
 }
 
 function dateOk(text) {
@@ -308,8 +566,13 @@ function matches(value, filter) {
 class Engine {
   // `shared` maps each readable bound table to { mode, unique, seq }; `on` is the
   // workspace switch. Without them every bound table is refused.
-  constructor(schema, rows, seq, bound) {
+  constructor(schema, rows, seq, bound, writes, scope) {
     this.schema = schema;
+    // The tables this action declared it may change; null keeps today's rule.
+    this.writes = Array.isArray(writes) ? new Set(writes) : null;
+    this.changes = [];
+    // One row filter per table for this caller; none means the owner.
+    this.scope = isObject(scope) ? scope : null;
     this.bound = { on: bound?.on === true, tables: { ...(bound?.tables || {}) } };
     this.seqs = {};
     for (const [name, b] of Object.entries(this.bound.tables)) {
@@ -334,12 +597,46 @@ class Engine {
   // Refuse a bound table this call may not read or write.
   guard(name, write) {
     const table = this.table(name);
+    if (write && this.writes && !this.writes.has(name)) {
+      throw fail(403, `This action may not change "${name}". Add it to the action's writes.`);
+    }
     if (table.object) bindingFor(this.schema, this.bound, name, write);
     return table;
   }
 
+  // What one write changed, for the audit log: only the fields that differ.
+  record(op, tableName, id, before, after) {
+    const table = this.schema.tables[tableName];
+    const change = { op, table: tableName, object: table?.object || null, id };
+    if (op === 'update') {
+      const b = {}, a = {};
+      for (const col of Object.keys(table.columns)) {
+        const was = before?.[col] === undefined ? null : before[col];
+        const now = after?.[col] === undefined ? null : after[col];
+        if (JSON.stringify(was) !== JSON.stringify(now)) { b[col] = was; a[col] = now; }
+      }
+      change.before = b; change.after = a;
+    } else if (op === 'insert') change.after = { ...after };
+    else change.before = { ...before };
+    this.changes.push(change);
+  }
+
   shared(name) {
     return !!this.schema.tables[name]?.object;
+  }
+
+  filter(name) {
+    return this.scope ? (this.scope[name] || NOTHING) : ALL;
+  }
+
+  // A row the caller may see, or null: someone else's row reads as missing.
+  visible(name, id) {
+    const row = this.list(name).find(item => item.id === id);
+    return row && scopeAllows(this.filter(name), row.data) ? row : null;
+  }
+
+  noRow(name, id) {
+    return fail(this.filter(name).kind === 'all' ? 400 : 404, `No row with id "${id}" in "${name}".`);
   }
 
   list(tableName) {
@@ -431,7 +728,7 @@ class Engine {
       if (spec.type !== 'ref') continue;
       const value = data[col];
       if (value === null || value === undefined) continue;
-      if (!this.list(spec.table).some(row => row.id === value)) {
+      if (!this.visible(spec.table, value)) {
         throw fail(400, `${tableName}.${col} points to a row that is not in "${spec.table}".`);
       }
     }
@@ -440,7 +737,7 @@ class Engine {
   get(tableName, id) {
     this.guard(tableName, false);
     if (typeof id !== 'string') return null;
-    const row = this.list(tableName).find(item => item.id === id);
+    const row = this.visible(tableName, id);
     return row ? this.present(tableName, row) : null;
   }
 
@@ -453,7 +750,8 @@ class Engine {
         throw fail(400, `Unknown list option "${key}". Use where, sort, limit or offset.`);
       }
     }
-    let rows = [...this.list(tableName)];
+    const filter = this.filter(tableName);
+    let rows = this.list(tableName).filter(row => scopeAllows(filter, row.data));
     if (opts.where !== undefined && opts.where !== null) {
       if (!isObject(opts.where)) throw fail(400, 'list where must be an object of column values.');
       for (const col of Object.keys(opts.where)) {
@@ -497,6 +795,7 @@ class Engine {
     this.guard(tableName, true);
     const shared = this.shared(tableName);
     const data = this.cleanInsert(tableName, values);
+    scopeFill(this.filter(tableName), data);
     if (this.totalRows(tableName) >= LIMITS.rows) {
       throw fail(429, shared ? 'Shared objects have reached their 2,000 row limit.' : 'This app has reached its 2,000 row limit.');
     }
@@ -513,15 +812,17 @@ class Engine {
     if (shared) this.seqs[tableName] = next; else this.seq = next;
     const row = { id, seq: next, data };
     this.list(tableName).push(row);
+    this.record('insert', tableName, id, null, data);
     return this.present(tableName, row);
   }
 
   update(tableName, id, patch) {
     this.guard(tableName, true);
-    const rows = this.list(tableName);
-    const row = rows.find(item => item.id === id);
-    if (!row) throw fail(400, `No row with id "${id}" in "${tableName}".`);
+    const row = this.visible(tableName, id);
+    if (!row) throw this.noRow(tableName, id);
+    if (this.filter(tableName).contacts) throw fail(403, CONTACTS_LOCKED);
     const data = this.cleanUpdate(tableName, row.data, patch);
+    if (!scopeAllows(this.filter(tableName), data)) throw fail(403, NOT_YOURS_CHANGE);
     const size = Buffer.byteLength(JSON.stringify(data));
     if (size > LIMITS.rowBytes) throw fail(429, 'A row can hold at most 8 KB. Split long text across rows or shorten it.');
     const delta = size - Buffer.byteLength(JSON.stringify(row.data));
@@ -530,6 +831,7 @@ class Engine {
     }
     this.checkUnique(tableName, id, data, row.data);
     this.checkRefs(tableName, data);
+    this.record('update', tableName, id, row.data, data);
     row.data = data;
     return this.present(tableName, row);
   }
@@ -537,8 +839,8 @@ class Engine {
   delete(tableName, id) {
     this.guard(tableName, true);
     const rows = this.list(tableName);
-    const index = rows.findIndex(item => item.id === id);
-    if (index < 0) throw fail(400, `No row with id "${id}" in "${tableName}".`);
+    const index = this.visible(tableName, id) ? rows.findIndex(item => item.id === id) : -1;
+    if (index < 0) throw this.noRow(tableName, id);
     for (const [otherName, other] of Object.entries(this.schema.tables)) {
       for (const [col, spec] of Object.entries(other.columns)) {
         if (spec.type !== 'ref' || spec.table !== tableName) continue;
@@ -547,6 +849,7 @@ class Engine {
         }
       }
     }
+    this.record('delete', tableName, id, rows[index].data, null);
     rows.splice(index, 1);
     return true;
   }
@@ -629,19 +932,39 @@ function runWorker(payload) {
   });
 }
 
-async function callFunction({ schema, functions, name, input, rows, seq, owner, bound }) {
+// Run one action. The role check and the declared tables are enforced here,
+// on the server, for every hosted path; ctx is built from the caller the
+// server resolved, never from input.
+async function callFunction({ schema, functions, name, input, rows, seq, owner, caller, app, reason, confirmed, bound, scope }) {
   const fn = Object.hasOwn(functions, name) ? functions[name] : null;
   if (!fn) throw fail(400, `This app has no server function "${name}".`);
-  if (fn.ownerOnly && !owner) throw fail(403, "Only the app's owner can do this.");
+  const who = cleanCaller(caller, owner);
+  if (!callerAllowed(fn, who)) {
+    throw fail(403, fn.ownerOnly || (fn.who || []).every(role => role === 'owner')
+      ? "Only the app's owner can do this." : 'You cannot run this action.');
+  }
+  const extras = actionExtras(fn, { reason, confirmed });
   validateInput(input);
-  const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0, bound: bound || null });
+  const ctx = { user: who, app: { id: typeof app === 'string' ? app : null }, action: name, reason: extras.reason };
+  const result = await runWorker({ code: fn.code, input, schema, rows: rows || {}, seq: seq || 0, bound: bound || null,
+    writes: fn.writes || null, ctx, scope: scope || null });
   if (!result || result.ok !== true) {
-    throw fail(result && result.kind === 'refused' ? 403 : result && result.kind === 'user' ? 400 : 422,
+    throw fail(result && result.kind === 'missing' ? 404 : result && result.kind === 'refused' ? 403
+      : result && result.kind === 'user' ? 400 : 422,
       (result && typeof result.error === 'string' && result.error.slice(0, 300)) || 'The function failed.');
+  }
+  // Last line: an action that declared its tables changes no other table.
+  if (fn.writes) {
+    for (const table of new Set([...Object.keys(rows || {}), ...Object.keys(result.rows || {})])) {
+      if (fn.writes.includes(table)) continue;
+      if (JSON.stringify((rows || {})[table] || []) !== JSON.stringify((result.rows || {})[table] || [])) {
+        throw fail(403, `This action may not change "${table}". Add it to the action's writes.`);
+      }
+    }
   }
   return {
     value: result.value === undefined ? null : result.value, rows: result.rows || {}, seq: result.seq || 0,
-    seqs: result.seqs || {},
+    seqs: result.seqs || {}, changes: Array.isArray(result.changes) ? result.changes : [],
   };
 }
 
@@ -663,5 +986,6 @@ module.exports = {
   LIMITS, fail, parseSchema, parseFunctions, Engine, presentRows,
   validateInput, callFunction, preflightFunctions,
   parseBindings, appBindings, bindingFor, bindingStore, readableBindings, NO_BINDINGS, NO_WORKSPACE, storeId,
-  validName,
+  validName, ROLES, actionWho, callerAllowed, cleanCaller, auditEntry, actionExtras,
+  parseRule, parseLocked, scopeFilter, scopeFilters, scopeAllows, scopeFill, scopedRows, companiesOf,
 };

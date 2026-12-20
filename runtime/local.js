@@ -4,10 +4,13 @@
 const { randomBytes } = require('node:crypto');
 const live = require('./live');
 const tables = require('./tables');
+const guestdata = require('./guestdata');
 function memoryStore() {
   const apps = new Map(), grants = new Map(), rates = new Map();
   const liveHeads = new Map(), livePages = new Map(), liveRates = new Map();
   const tableRows = new Map(), tableSeqs = new Map(), tableVersions = new Map();
+  // Prospect connections (docs/bring-your-data.md): one per app, person and source.
+  const guestConns = new Map(), guestEvents = new Map();
   // Shared map objects, keyed by store and object, never by app. Nothing here
   // is dropped when an app closes or is purged.
   const sharedRows = new Map(), sharedSeqs = new Map(), sharedVersions = new Map(), storeOwners = new Map();
@@ -37,7 +40,21 @@ function memoryStore() {
     }
     return rows;
   }
+  // Action audit log: entries per app, and per shared record the entries that
+  // touched it, so a record's history reads across apps.
+  const activity = new Map(), recordRefs = new Map();
+  function appendActivity(entry, refs) {
+    const list = activity.get(entry.app) || [];
+    const n = list.length + 1;
+    list.push({ ...entry, n });
+    activity.set(entry.app, list);
+    for (const ref of refs) {
+      const k = ref.store + ':' + ref.object + ':' + ref.id;
+      recordRefs.set(k, [...(recordRefs.get(k) || []), { app: entry.app, n }]);
+    }
+  }
   const hands = new Map(), handWrites = new Map();
+  const embedReplays = new Map(), embedSessions = new Map();
   const siteHosts = new Map(), siteCodes = new Map(), siteUsers = new Map(), siteSessions = new Map(),
     siteRates = new Map();
   function activeApp(appId, grant, now) {
@@ -295,20 +312,159 @@ function memoryStore() {
         },
       };
     },
-    async tableList(app, schema, table, now) {
+    // Row scoping, the same shape as DynamoDB (docs/row-scoping.md).
+    scopeFor(app, schema, viewer) {
+      if (viewer === 'owner') return null;
+      if (viewer !== 'link' && !(viewer && typeof viewer.email === 'string')) throw live.fail(500, 'Could not complete this request.');
+      const rule = tables.parseRule(app.rowRule);
+      let companies = [];
+      if (rule && rule.by === 'company' && rule.contacts?.store && viewer.email && app.workspace &&
+          storeOwners.get(rule.contacts.store) === app.workspace) {
+        companies = tables.companiesOf(rule, viewer.email, sharedRows.get(rule.contacts.store + ':' + rule.contacts.object));
+      }
+      if (rule && rule.by === 'company' && viewer && typeof viewer.company === 'string' &&
+          viewer.company.trim() && !companies.some(c => c.toLowerCase() === viewer.company.trim().toLowerCase())) {
+        companies = [...companies, viewer.company.trim()];
+      }
+      return tables.scopeFilters(rule, viewer, schema, companies, tables.parseLocked(app.lockedContacts));
+    },
+    setEmbedAuth(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.embedAuth = text; else delete next.embedAuth;
+      apps.set(app.id, next);
+      return true;
+    },
+    embedReplay(appId, jti, expires, now) {
+      for (const [key, until] of embedReplays) {
+        if (until <= now) embedReplays.delete(key);
+      }
+      const key = appId + ':' + jti;
+      if (embedReplays.has(key)) return false;
+      embedReplays.set(key, expires * 1000);
+      return true;
+    },
+    embedSessionPut(appId, digestHex, data, expires, now) {
+      for (const [key, session] of embedSessions) {
+        if (session.expires <= now) embedSessions.delete(key);
+      }
+      embedSessions.set(digestHex, { app: appId, data, expires });
+    },
+    embedSessionGet(appId, digestHex, now) {
+      const session = embedSessions.get(digestHex);
+      if (!session || session.app !== appId || session.expires <= now) return null;
+      return session.data;
+    },
+    setRowRule(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.rowRule = text; else delete next.rowRule;
+      apps.set(app.id, next);
+      return true;
+    },
+    setLocked(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.lockedContacts = text; else delete next.lockedContacts;
+      apps.set(app.id, next);
+      return true;
+    },
+    setGuestData(app, text, now) {
+      const current = apps.get(app.id);
+      if (!current || current.closedAt !== null || current.deadline <= now) return false;
+      const next = { ...current };
+      if (text) next.guestData = text; else delete next.guestData;
+      apps.set(app.id, next);
+      return true;
+    },
+    async guestList(appId, email) {
+      return [...guestConns.values()].filter(c => c.app === appId && c.email === email)
+        .sort((a, b) => a.created - b.created).map(c => ({ ...c }));
+    },
+    async guestReplace(app, schema, table, email, source, entry, data, kind, now) {
+      activeApp(app.id, app.grant, now);
+      const k = app.id + ':' + email + ':' + source;
+      const existing = guestConns.get(k);
+      if (kind === 'refreshed' && (!existing || existing.cid !== entry.cid)) throw guestdata.fail(404, 'Record not found.');
+      const own = { ...(tableRows.get(app.id) || {}) };
+      const done = guestdata.replaced(own[table] || [], existing?.rowIds || [], data, tableSeqs.get(app.id) || 0);
+      own[table] = done.rows;
+      if (guestdata.bytesOf(own) > tables.LIMITS.bytes) throw guestdata.fail(429, 'This app has reached its 3 MB row limit.');
+      tableRows.set(app.id, own);
+      tableSeqs.set(app.id, done.seq);
+      tableVersions.set(app.id, (tableVersions.get(app.id) || 0) + 1);
+      const conn = { cid: existing?.cid || entry.cid, app: app.id, email, source, table, label: entry.label,
+        sealed: entry.sealed, rows: data.length, rowIds: done.added.map(r => r.id),
+        created: existing?.created || now, updated: now };
+      guestConns.set(k, conn);
+      return { ...conn };
+    },
+    async guestDrop(app, schema, email, cid, now) {
+      activeApp(app.id, app.grant, now);
+      const found = [...guestConns.entries()].find(([, c]) => c.app === app.id && c.email === email && c.cid === cid);
+      if (!found) return null;
+      const [k, conn] = found;
+      const table = conn.table;
+      const own = { ...(tableRows.get(app.id) || {}) };
+      if (table && own[table] && !schema.tables[table]?.object) {
+        const drop = new Set(conn.rowIds);
+        own[table] = own[table].filter(row => !drop.has(row.id));
+        tableRows.set(app.id, own);
+        tableVersions.set(app.id, (tableVersions.get(app.id) || 0) + 1);
+      }
+      guestConns.delete(k);
+      return { ...conn };
+    },
+    async guestEvent(appId, event) {
+      const list = guestEvents.get(appId) || [];
+      list.push(event);
+      guestEvents.set(appId, list.slice(-200));
+    },
+    async guestEvents(appId) {
+      return [...(guestEvents.get(appId) || [])].reverse();
+    },
+    async guestPurge(appId) {
+      for (const [k, c] of guestConns) if (c.app === appId) guestConns.delete(k);
+    },
+    // Test view only: every stored connection with its sealed value.
+    guestStored() {
+      return [...guestConns.values()].map(c => ({ ...c }));
+    },
+    async tableList(app, schema, table, now, viewer) {
       activeApp(app.id, app.grant, now);
       liveRate('table', app.id, 300, now, 'Too many table reads. Wait a few seconds and try again.');
       const bindings = tables.appBindings(app, schema);
       if (Object.hasOwn(schema.tables, table)) tables.bindingFor(schema, bindings, table, false);
       const readable = tables.readableBindings(schema, bindings);
       const only = Object.hasOwn(readable, table) ? { [table]: readable[table] } : {};
-      return tables.presentRows(schema, table, loadRows(app, schema, only));
+      const scope = this.scopeFor(app, schema, viewer);
+      return tables.presentRows(schema, table, tables.scopedRows(schema, table, loadRows(app, schema, only), scope?.[table]));
     },
-    async tableFn(app, schema, functions, name, input, owner, now) {
+    async tableFn(app, schema, functions, name, input, owner, now, opts = {}) {
       activeApp(app.id, app.grant, now);
       liveRate('fn', app.id, 120, now, 'Too many function calls. Wait a few seconds and try again.');
+      const caller = tables.cleanCaller(opts.caller, owner);
+      const fn = Object.hasOwn(functions, name) ? functions[name] : null;
+      const why = typeof opts.reason === 'string' ? opts.reason.trim() : null;
+      const audit = (changes, error, refs = []) => {
+        if (fn) appendActivity(tables.auditEntry({ app: app.id, name, fn, caller, reason: why, changes, error, at: now }), refs);
+      };
+      try {
+        const done = await this.tableFnRun(app, schema, functions, name, input, owner, now, caller, opts);
+        audit(done.changes, null, done.refs);
+        return done.value;
+      } catch (error) {
+        audit([], error?.message || 'The function failed.');
+        throw error;
+      }
+    },
+    async tableFnRun(app, schema, functions, name, input, owner, now, caller, opts) {
       const bindings = tables.appBindings(app, schema);
       const readable = tables.readableBindings(schema, bindings);
+      const scope = this.scopeFor(app, schema, opts.viewer);
       // Same shape as DynamoDB: read versions, run, and write only if no other
       // call changed the app's rows or a touched object in between.
       for (let attempt = 0; attempt < 3; attempt++) {
@@ -321,7 +477,8 @@ function memoryStore() {
         }
         const rows = loadRows(app, schema, readable);
         const seq = tableSeqs.get(app.id) || 0;
-        const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner, bound });
+        const result = await tables.callFunction({ schema, functions, name, input, rows, seq, owner, bound, caller,
+          app: app.id, reason: opts.reason, confirmed: opts.confirmed, scope });
         const touched = Object.keys(readable).filter(table =>
           JSON.stringify(rows[table] || []) !== JSON.stringify(result.rows[table] || []));
         for (const table of touched) {
@@ -346,9 +503,25 @@ function memoryStore() {
           sharedSeqs.set(k, Math.max(sharedSeqs.get(k) || 0, result.seqs?.[table] || 0));
           sharedVersions.set(k, versions[table] + 1);
         }
-        return result.value;
+        const refs = result.changes.filter(change => readable[change.table])
+          .map(change => ({ store: readable[change.table].store, object: readable[change.table].object, id: change.id }));
+        return { value: result.value, changes: result.changes, refs };
       }
       throw live.fail(409, 'The app changed. Try again.');
+    },
+    // Newest first. Never more than 200 per read.
+    async activity(appId, limit = 100) {
+      return [...(activity.get(appId) || [])].reverse().slice(0, Math.min(limit, 200));
+    },
+    async recordHistory(storeId, object, id, limit = 100) {
+      const refs = recordRefs.get(storeId + ':' + object + ':' + id) || [];
+      const out = [];
+      for (const ref of [...refs].reverse()) {
+        const entry = (activity.get(ref.app) || [])[ref.n - 1];
+        if (entry) out.push(entry);
+        if (out.length >= Math.min(limit, 200)) break;
+      }
+      return out;
     },
     setBindings(app, text, owner, now) {
       const current = apps.get(app.id);

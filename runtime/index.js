@@ -6,6 +6,7 @@ const path = require('node:path');
 const { dynamo } = require('./dynamo');
 const { rehearse } = require('./rehearse');
 const lease = require('./embed');
+const embedToken = require('./embed_token');
 const stock = require('./stock');
 const domain = require('./domain');
 const { reduce, preflight } = require('./sandbox');
@@ -14,6 +15,8 @@ const { guestHtml } = require('./appfile');
 const tablesLib = require('./tables');
 const siteLib = require('./site');
 const brandLib = require('./brand');
+const guestdata = require('./guestdata');
+const studio = require('./studio');
 
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value);
 const identity = value => hex(value) && value === value.toLowerCase();
@@ -49,6 +52,12 @@ function check(valid, status = 400, message = 'Invalid request.') {
 function active(app, grant, now) {
   check(app && app.grant === grant && app.closedAt === null && app.deadline > now,
     410, 'This app has closed.');
+}
+// An app that chose sign-in (an import whose review picked it) never answers an
+// anonymous share-link call: only its own-domain sign-in opens it. Same answer
+// as a closed link, so the link tells a guest nothing more.
+function linkOpen(app) {
+  check(!app.requireSignIn, 410, 'This app has closed.');
 }
 function json(statusCode, value, cookie) {
   return { statusCode, headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
@@ -166,6 +175,24 @@ function deployment(app, now) {
     demo = app.demo === true;
   }
   if (bindings && Object.keys(bindings.tables).length) check(!!workspace, 400, tablesLib.NO_WORKSPACE);
+  // Sign-in and the row rule come with the deploy, so a link guest is refused
+  // and rows are scoped from the first call.
+  check(app.requireSignIn === undefined || app.requireSignIn === true, 400, 'Invalid sign-in setting.');
+  let rowRule;
+  if (app.rowRule !== undefined && app.rowRule !== null) {
+    check(object(app.rowRule), 400, 'Invalid rule.');
+    const parsed = tablesLib.parseRule(app.rowRule);
+    check(parsed && parsed.kind !== 'broken', 400, 'Invalid rule.');
+    rowRule = JSON.stringify(app.rowRule);
+    check(rowRule.length <= 60000, 413, 'The rule is too large.');
+  }
+  // The contact objects the workspace's company rules read: no outside caller
+  // may write them through this app.
+  let lockedContacts;
+  if (app.lockedContacts !== undefined && app.lockedContacts !== null) {
+    check(lockedList(app.lockedContacts), 400, 'Invalid contact lock.');
+    if (app.lockedContacts.length) lockedContacts = JSON.stringify(app.lockedContacts);
+  }
   // Private grants can never match the public grant: digest, even with the original token.
   const grant = (assigned ? 'private:' : '') + grantKey(app.token);
   return { id, deadline, grant, snapshot,
@@ -174,7 +201,16 @@ function deployment(app, now) {
     ...(workspace !== undefined ? { workspace, demo } : {}),
     ...(assistant ? { assistant } : {}), ...(embed ? { embed } : {}),
     ...(app.voice === true ? { voice: true } : {}),
+    ...(app.requireSignIn === true ? { requireSignIn: true } : {}),
+    ...(rowRule ? { rowRule } : {}),
+    ...(lockedContacts ? { lockedContacts } : {}),
     ...(bindings && Object.keys(bindings.tables).length ? { bindings: JSON.stringify(bindings) } : {}) };
+}
+
+// A list of contact object names: at most 50 valid map object names.
+function lockedList(value) {
+  return Array.isArray(value) && value.length <= 50 &&
+    value.every(v => tablesLib.parseLocked([v]).length === 1);
 }
 
 // The store an app's saved bindings name; '' when they cannot be read, which
@@ -247,7 +283,9 @@ function liveBody(event) {
   return body;
 }
 
-function fnBody(event) {
+// An action call: the input, plus a reason and a confirm mark when the action
+// asks for them. The caller is never read from here.
+function actionBody(event) {
   check(typeof event.body === 'string');
   check(event.body.length <= 180_000, 413, 'Request too large.');
   const bytes = Buffer.from(event.body, event.isBase64Encoded ? 'base64' : 'utf8');
@@ -258,11 +296,15 @@ function fnBody(event) {
   } catch {
     throw new Failure(400, 'Invalid JSON.');
   }
-  check(object(body) && Object.keys(body).length === 1 && Object.hasOwn(body, 'input') && object(body.input),
-    400, 'Send an object with one key: input.');
+  check(object(body) && Object.hasOwn(body, 'input') && object(body.input) &&
+    Object.keys(body).every(k => ['input', 'reason', 'confirmed'].includes(k)) &&
+    (body.reason === undefined || typeof body.reason === 'string') &&
+    (body.confirmed === undefined || typeof body.confirmed === 'boolean'),
+  400, 'Send an object with input, and reason or confirmed when the action asks for them.');
   tablesLib.validateInput(body.input);
-  return body.input;
+  return body;
 }
+
 
 function validateBody(body, field) {
   check(object(body) && Object.keys(body).length === 2 && object(body[field]) && epoch(body.version));
@@ -370,12 +412,26 @@ function defaultMail(message) {
   }
   return require('./ses').sendCode(message);
 }
+defaultMail.notice = message => require('./ses').sendNotice(message);
 defaultMail.ready = () => (process.env.UNTL_SITE_PRINT === '1' && !process.env.AWS_LAMBDA_FUNCTION_NAME) ||
   require('./ses').ready();
 
 function createHandler(store, clock = Date.now, root = path.join(__dirname, 'static'), lookup = domain.lookup,
-  mail = defaultMail, pad = siteLib.START_PAD_MS) {
+  mail = defaultMail, pad = siteLib.START_PAD_MS, pull = studio.pull) {
   const people = siteLib.createSite({ store, clock, mail, pad });
+// A share-link call is a plain link viewer unless it carries a valid embed
+// session, which makes it the signed-in end user (docs/embed-auth.md).
+async function shareViewer(app, event, now) {
+  const auth = event.headers?.authorization || event.headers?.Authorization;
+  if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) return 'link';
+  const raw = auth.slice(7).trim();
+  const digest = createHash('sha256').update(raw).digest('hex');
+  const session = await store.embedSessionGet(app.id, digest, now);
+  const config = embedToken.parseConfig(app.embedAuth);
+  check(session && config && config.epoch === session.epoch, 401,
+    'Your embed session has ended. Reload the app.');
+  return { email: session.email, company: session.company || undefined };
+}
   async function proofFor(host) {
     try {
       return await lookup(host);
@@ -512,6 +568,76 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
   }
   const reply = result => json(result.status, result.body, result.cookie);
 
+  // Prospect data (docs/bring-your-data.md): the signed-in person connects
+  // their own source into the table the owner allowed. The address proved who
+  // they are; the rows always carry that email in the rule field.
+  // A plain share link has no verified person, so it cannot connect data. When
+  // the owner allows it and the app's own address is live, the link names that
+  // address so the person can sign in there.
+  async function guestSignInAt(app, tables) {
+    if (!app.guestData) return null;
+    const target = guestdata.liveTarget(app, tablesLib.parseSchema(tables));
+    if (!target || !target.host) return null;
+    const entry = await store.siteHostGet(target.host);
+    return entry && entry.app === app.id && entry.active ? 'https://' + target.host : null;
+  }
+  async function guestConnect(app, snapshot, user, method, route, connectMatch, event) {
+    const schema = tablesLib.parseSchema(snapshot.tables);
+    const target = guestdata.liveTarget(app, schema);
+    const email = user.email;
+    if (route === '/api/site/connect' && method === 'GET') {
+      if (!target) return { enabled: false, sources: [], connections: [] };
+      const list = await store.guestList(app.id, email);
+      return { enabled: true, table: target.table, sources: target.sources, connections: list.map(guestdata.view) };
+    }
+    check(method === 'POST', 405, 'Method not allowed.');
+    const now = clock();
+    const list = await store.guestList(app.id, email);
+    if (connectMatch && connectMatch[2] === 'disconnect') {
+      check(list.some(c => c.cid === connectMatch[1]), 404, 'Record not found.');
+      const gone = await store.guestDrop(app, schema, email, connectMatch[1], now);
+      check(gone, 404, 'Record not found.');
+      await store.guestEvent(app.id, guestdata.eventOf('disconnected', email, gone.source, 0, now));
+      return { removed: true };
+    }
+    check(target, 403, 'The app owner has not allowed connecting your own data.');
+    let source, existing, request;
+    if (connectMatch) {
+      existing = list.find(c => c.cid === connectMatch[1]);
+      check(existing, 404, 'Record not found.');
+      source = existing.source;
+      check(existing.sealed !== '', 400, 'Upload the file again to update CSV data.');
+    } else {
+      const body = siteBody(event);
+      source = body.source;
+      check(guestdata.SOURCES.includes(source), 400, 'Choose CSV, Google Sheets, Postgres, MySQL or HubSpot.');
+      existing = list.find(c => c.source === source);
+      check(existing || list.length < guestdata.MAX_CONNECTIONS, 429,
+        'You have connected 8 sources. Disconnect one to add another.');
+      const { source: _drop, ...rest } = body;
+      request = rest;
+    }
+    check(target.sources.includes(source), 403,
+      `The app owner has not allowed ${guestdata.TITLES[source]} as a source. Choose one of the allowed sources.`);
+    check(await store.siteRate('gpull:' + app.id + ':' + email, 30, 3600_000, now), 429,
+      'Too many connects and refreshes. Wait a while and try again.');
+    const reply = await pull({
+      op: connectMatch ? 'refresh' : 'connect', app: app.id, email, source,
+      ...(connectMatch ? { sealed: existing.sealed } : { body: request }),
+      tables: snapshot.tables, table: target.table, field: target.field,
+    });
+    check(reply && reply.ok === true, Number(reply?.status) || 502,
+      typeof reply?.error === 'string' ? reply.error : 'The source could not be read. Try again in a moment.');
+    const data = guestdata.cleanRows(target.spec, target.field, email, reply.rows);
+    const kind = connectMatch ? 'refreshed' : 'connected';
+    const conn = await store.guestReplace(app, schema, target.table, email, source, {
+      cid: existing?.cid || randomBytes(16).toString('hex'),
+      label: guestdata.cleanLabel(reply.label, source), sealed: guestdata.cleanSealed(reply.sealed),
+    }, data, kind, clock());
+    await store.guestEvent(app.id, guestdata.eventOf(kind, email, source, data.length, clock()));
+    return { connection: guestdata.view(conn) };
+  }
+
   // Everything a connected host serves: its page and assets, sign-in, and the
   // app API for signed-in people. Any other path on the host is a 404, so the
   // owner API and other apps are never reachable from it.
@@ -542,9 +668,10 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       return serve(root, route, accept);
     }
     const tableMatch = /^\/api\/site\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
+    const connectMatch = /^\/api\/site\/connect\/([0-9a-f]{32})\/(refresh|disconnect)$/.exec(route);
     const known = ['/api/site/me', '/api/site/signin/start', '/api/site/signin/check', '/api/site/signout',
-      '/api/site/app', '/api/site/app/status', '/api/site/app/action'];
-    check(known.includes(route) || tableMatch, 404, 'Route not found.');
+      '/api/site/app', '/api/site/app/status', '/api/site/app/action', '/api/site/connect'];
+    check(known.includes(route) || tableMatch || connectMatch, 404, 'Route not found.');
     // Every API call checks DNS again: once the TXT record stops naming this
     // app and connection, the host stops answering for it.
     check(matches(await proofFor(host)), 404, 'Route not found.');
@@ -566,14 +693,23 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const user = await people.viewer(event, entry);
     check(user, 401, 'Sign in to continue.');
     const grant = app.grant + ':site:' + user.id;
+    if (route === '/api/site/connect' || connectMatch) {
+      return json(200, await guestConnect(app, snapshot, user, method, route, connectMatch, event));
+    }
     if (tableMatch) {
       const [, kind, name] = tableMatch;
       check(kind === 'tables' ? method === 'GET' : method === 'POST', 405, 'Method not allowed.');
       const schema = tablesLib.parseSchema(snapshot.tables);
-      if (kind === 'tables') return json(200, { rows: await store.tableList(app, schema, name, clock()) });
-      const input = withUser(fnBody(event), user);
+      // Every table call on a site runs as the signed-in person: the app's row rule applies.
+      const viewer = { email: user.email };
+      if (kind === 'tables') return json(200, { rows: await store.tableList(app, schema, name, clock(), viewer) });
+      const body = actionBody(event);
+      const input = withUser(body.input, user);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      return json(200, { output: await store.tableFn(app, schema, functions, name, input, false, clock()) });
+      // A signed-in end user: the address proved who they are.
+      const caller = { role: 'user', email: user.email };
+      return json(200, { output: await store.tableFn(app, schema, functions, name, input, false, clock(),
+        { caller, reason: body.reason, confirmed: body.confirmed, viewer }) });
     }
     const { title, html, createdAt, data, links, server } = snapshot;
     const current = JSON.parse(app.state);
@@ -607,6 +743,14 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
 
   async function control(event) {
     check(object(event));
+    if (event.op === 'notify') {
+      check(typeof event.to === 'string' && /^[^\s@<>]+@[^\s@<>]+$/.test(event.to) &&
+        typeof event.subject === 'string' && event.subject.length >= 3 && event.subject.length <= 200 &&
+        typeof event.text === 'string' && event.text.length >= 1 && event.text.length <= 10_000,
+        400, 'Invalid notice.');
+      const notice = mail.notice || (message => require('./ses').sendNotice(message));
+      return notice({ to: event.to, subject: event.subject, text: event.text });
+    }
     if (event.op === 'rehearse') {
       return rehearse(event, { check, Failure, deployment, preflight, update, encodeState, clock });
     }
@@ -617,6 +761,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       const mark = randomBytes(16).toString('hex');
       const begun = await store.liveStepBegin(app, event.step, event.id ?? null, clock(), mark);
       // A step with read tools gets the record and the owner's private settings.
@@ -684,18 +829,97 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
-      const rows = await store.tableList(app, schema, event.table, clock());
+      const rows = await store.tableList(app, schema, event.table, clock(), 'owner');
       return { rows };
     }
     if (event.op === 'fn') {
       check(hex(event.id) && typeof event.name === 'string' && object(event.input), 400, 'Invalid request.');
+      // The operator resolved the Studio session; an older operator sends no caller and means the owner.
+      check(event.caller === undefined || (object(event.caller) && ['owner', 'builder', 'viewer'].includes(event.caller.role) &&
+        (event.caller.email === undefined || event.caller.email === null || typeof event.caller.email === 'string')),
+      400, 'Invalid request.');
       const app = await store.read(event.id);
       check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      const output = await store.tableFn(app, schema, functions, event.name, event.input, true, clock());
+      check((event.reason === undefined || typeof event.reason === 'string') &&
+        (event.confirmed === undefined || typeof event.confirmed === 'boolean'), 400, 'Invalid request.');
+      const caller = event.caller || { role: 'owner', email: null };
+      const output = await store.tableFn(app, schema, functions, event.name, event.input, true, clock(),
+        { caller, reason: event.reason, confirmed: event.confirmed, viewer: 'owner' });
       return { output };
+    }
+    if (event.op === 'activity') {
+      // Studio reads an app's action log; guests have no route to it.
+      check(hex(event.id), 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      check(app, 404, 'App not found.');
+      return { entries: await store.activity(app.id, 100) };
+    }
+    if (event.op === 'history') {
+      check(tablesLib.storeId(event.store) && typeof event.object === 'string' && tablesLib.validName(event.object) &&
+        typeof event.record === 'string' && /^r\d{1,12}$/.test(event.record), 400, 'Invalid request.');
+      return { entries: await store.recordHistory(event.store, event.object, event.record, 100) };
+    }
+    if (event.op === 'embed-auth') {
+      // The owner set, rotated or turned off embed sign-in (docs/embed-auth.md).
+      check(hex(event.id) && (event.config === null || object(event.config)), 400, 'Invalid embed setting.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const text = event.config ? JSON.stringify(event.config) : '';
+      check(text.length <= 4096, 413, 'The embed setting is too large.');
+      check(await store.setEmbedAuth(app, text, clock()), 409, 'This app was updated already. Reload.');
+      return { ok: true };
+    }
+    if (event.op === 'rows') {
+      // The owner set or cleared the app's row rule (docs/row-scoping.md).
+      check(hex(event.id) && (event.rule === null || object(event.rule)), 400, 'Invalid rule.');
+      const parsed = tablesLib.parseRule(event.rule);
+      check(!parsed || parsed.kind !== 'broken', 400, 'Invalid rule.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const text = event.rule ? JSON.stringify(event.rule) : '';
+      check(text.length <= 60000, 413, 'The rule is too large.');
+      check(event.locked === undefined || lockedList(event.locked), 400, 'Invalid contact lock.');
+      check(await store.setRowRule(app, text, clock()), 409, 'This app was updated already. Reload.');
+      if (event.locked !== undefined) {
+        const lockedText = event.locked.length ? JSON.stringify(event.locked) : '';
+        check(await store.setLocked(app, lockedText, clock()), 409, 'This app was updated already. Reload.');
+      }
+      return { ok: true };
+    }
+    if (event.op === 'guest-data') {
+      // The owner allowed or stopped prospect data for this app (docs/bring-your-data.md).
+      check(hex(event.id) && (event.config === null || object(event.config)), 400, 'Invalid setting.');
+      const text = guestdata.checkConfig(event.config);
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      check(await store.setGuestData(app, text, clock()), 409, 'This app was updated already. Reload.');
+      return { ok: true };
+    }
+    if (event.op === 'guest-events') {
+      check(hex(event.id), 400, 'Invalid request.');
+      return { events: await store.guestEvents(event.id) };
+    }
+    if (event.op === 'view-as') {
+      // Exactly the rows one person would get, for the owner's Access sheet.
+      check(hex(event.id) && typeof event.email === 'string' && event.email.includes('@') &&
+        event.email.length <= 254, 400, 'Invalid request.');
+      const app = await store.read(event.id);
+      check(app && app.closedAt === null && app.deadline > clock(), 410, 'This app has closed.');
+      const schema = tablesLib.parseSchema(JSON.parse(app.snapshot).tables);
+      const viewer = { email: event.email.toLowerCase() };
+      const out = {};
+      for (const name of Object.keys(schema.tables)) {
+        try {
+          out[name] = { rows: await store.tableList(app, schema, name, clock(), viewer) };
+        } catch (error) {
+          if (!(error instanceof Failure) && !Number(error?.status)) throw error;
+          out[name] = { rows: [], error: error.message };
+        }
+      }
+      return { tables: out };
     }
     if (event.op === 'release') {
       check(hex(event.id) && Number.isInteger(event.release) && event.release > 0 &&
@@ -775,6 +999,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       return store.liveAssistBegin(app, question, turns, clock());
     }
     if (event.op === 'assist-end') {
@@ -787,6 +1012,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       return { appId: app.id, workspace: app.workspace || null, demo: app.demo === true };
     }
     if (event.op === 'deploy') {
@@ -871,6 +1097,8 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (event.op === 'close' && app.closedAt === null) {
       app = await store.close(app.id, Math.min(clock(), app.deadline));
     }
+    // An ended app keeps no prospect credentials, whether it closed now or before.
+    if (event.op === 'close' && app.closedAt !== null) await store.guestPurge(app.id);
     return ownerResult(app, event.withSaves === true);
   }
 
@@ -1063,6 +1291,40 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     if (route === '/' && method === 'GET' && event.requestContext.domainName === 'run.untl.fyi') {
       return { statusCode: 302, headers: { ...headers, location: 'https://untl.fyi/' }, body: '' };
     }
+    const embedSession = /^\/api\/share\/([0-9a-f]{64})\/embed\/session$/.exec(route);
+    if (embedSession) {
+      check(method === 'POST', 405, 'Method not allowed.');
+      const token = embedSession[1];
+      const grant = grantKey(token);
+      const id = await store.resolve(grant);
+      const app = id && await store.read(id);
+      active(app, grant, clock());
+      const config = embedToken.parseConfig(app.embedAuth);
+      check(config, 403, 'Embed sign-in is turned off for this app.');
+      let payload = {};
+      try { payload = event.body ? JSON.parse(event.body) : {}; } catch { check(false, 400, 'Invalid request.'); }
+      const auth = event.headers?.authorization || event.headers?.Authorization;
+      const jwt = (object(payload) && typeof payload.token === 'string' && payload.token) ||
+        (typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
+      check(jwt, 400, 'Send the sign-in token.');
+      let jwks = null;
+      if (config.mode === 'rs256') {
+        try { jwks = await embedToken.fetchJwks(config.jwksUrl); }
+        catch { throw new Failure(400, 'Could not reach your key address. Try again in a moment.'); }
+      }
+      const now = clock();
+      const verified = embedToken.verifyToken(config.mode, config.secret, jwks, jwt, app.id, Math.floor(now / 1000));
+      check(verified, 401, embedToken.INVALID);
+      check(await store.embedReplay(app.id, verified.jti, verified.exp, now), 401,
+        'This sign-in token was already used.');
+      const session = randomBytes(32).toString('hex');
+      const digest = createHash('sha256').update(session).digest('hex');
+      const expires = Math.min(verified.exp * 1000, now + 3600_000);
+      await store.embedSessionPut(app.id, digest, {
+        email: verified.email, company: verified.company || '', sub: verified.sub, epoch: config.epoch,
+      }, expires, now);
+      return json(200, { session, email: verified.email, company: verified.company, expires });
+    }
     const tableMatch = /^\/api\/share\/([0-9a-f]{64})\/(tables|fn)\/([a-z][a-z0-9_]*)$/.exec(route);
     if (tableMatch) {
       const [, token, kind, name] = tableMatch;
@@ -1071,14 +1333,18 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       const snapshot = JSON.parse(app.snapshot);
       const schema = tablesLib.parseSchema(snapshot.tables);
+      const viewer = await shareViewer(app, event, clock());
       if (kind === 'tables') {
-        return json(200, { rows: await store.tableList(app, schema, name, clock()) });
+        return json(200, { rows: await store.tableList(app, schema, name, clock(), viewer) });
       }
-      const input = withUser(fnBody(event), null);
+      const body = actionBody(event);
+      const input = withUser(body.input, null);
       const functions = tablesLib.parseFunctions(snapshot.functions);
-      const output = await store.tableFn(app, schema, functions, name, input, false, clock());
+      const output = await store.tableFn(app, schema, functions, name, input, false, clock(),
+        { caller: { role: 'guest', email: null }, reason: body.reason, confirmed: body.confirmed, viewer });
       return json(200, { output });
     }
     const liveMatch = /^\/api\/share\/([0-9a-f]{64})\/records(?:\/([^/]+))?$/.exec(route);
@@ -1090,6 +1356,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
       const id = await store.resolve(grant);
       const app = id && await store.read(id);
       active(app, grant, clock());
+      linkOpen(app);
       if (method === 'GET') {
         const known = live.parseKnown(new URLSearchParams(event.rawQueryString || '').get('known') || '');
         const head = await store.liveHead(id) || live.emptyHead();
@@ -1133,6 +1400,7 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
     const id = await store.resolve(grant);
     const app = id && await store.read(id);
     active(app, grant, clock());
+    linkOpen(app);
     if (page) {
       const brand = JSON.parse(app.snapshot).brand;
       // A branded page is rewritten, so it is served uncompressed.
@@ -1153,10 +1421,13 @@ function createHandler(store, clock = Date.now, root = path.join(__dirname, 'sta
         ...(app.release ? { release: app.release } : {}) });
     }
 
-    const { title, html, createdAt, data, links, server } = JSON.parse(app.snapshot);
+    const { title, html, createdAt, data, links, server, tables } = JSON.parse(app.snapshot);
     const current = JSON.parse(app.state);
     if (method === 'GET') {
+      const signInAt = await guestSignInAt(app, tables);
       return json(200, { id, title, html, createdAt, data, links, state: current, deadline: app.deadline,
+        ...(signInAt ? { signInAt } : {}),
+        ...(app.rowRule ? { rowsScoped: true } : {}),
         version: app.version, closedAt: null, serverEnabled: !!server,
         ...(app.release ? { release: app.release } : {}),
         ...(app.assistant ? { assistant: live.assistantPublic(app.assistant) } : {}),

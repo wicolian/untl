@@ -5,7 +5,7 @@ pub fn system(metadata: &serde_json::Value) -> String {
 SUPPORT ANYTHING expressible as an interactive local web app: dashboards, calculators, forms, checklists, timers, charts, filters, sortable tables, planners, trackers, editors, quizzes, visualizers, reference tools, ambient utilities. If the request does not need data, build it anyway (ambient tools are welcome). No fixed app types.
 
 SANDBOX CONTRACT (the page runs in a sandboxed iframe with a provided bridge). Do not overwrite, replace, wrap, or delete `window.untl` or any of its properties, and do not send messages via postMessage. Before your own script runs at page load, `window.untl` is already present:
-- `untl.data` — frozen object keyed by dataset NAME. Each value is an array of plain record objects containing only selected columns. Rows are read-only. Real rows are NOT in the metadata below; only dataset names, fields, descriptions and link structure are. Never fabricate rows. Datasets may be missing or empty — handle zero rows gracefully.
+- `untl.data` — frozen object keyed by dataset NAME. Each value is an array of plain record objects containing only selected columns. Rows are read-only. The metadata below has dataset names, fields, descriptions, link structure and up to 3 sample rows that show the shape of values. Read real rows at runtime from `untl.data` and never hard-code or copy the sample rows. Never fabricate rows. Use every attached dataset and its listed fields. Datasets may be missing or empty — handle zero rows gracefully with an empty state, and show an error state when a save fails.
 - `untl.links` — array of `{from, fromField, to, toField, label}` where `from` and `to` are dataset names. Use them for relationships.
 - `untl.state` — a JSON object shared across all viewers of this app, initially `{}`. Read it synchronously at load. It is read-only: never assign to `untl.state`, `window.untl.state`, `window.untl` or `untl.data`. An app WITHOUT a server action saves with `await untl.save(next)` where `next` is the whole next state object (it resolves with the saved object or rejects on failure; catch errors and surface a small non-blocking notice). An app WITH a server action changes state only through `await window.untl.run(input)`, which updates `untl.state` from the action result, and never calls `untl.save`.
 - Nothing else exists: no fetch, no network, no storage APIs you can rely on, no files, no permissions, no sign-in, no clipboard guarantee, no external navigation. Explicitly forbid external calls, remote scripts/fonts/images, `<iframe>`, navigation/`location` changes, and app-level authentication. Everything must work offline from the single file.
@@ -60,7 +60,7 @@ SERVER ACTIONS (only when the host explicitly asks for one; the local host never
 
 THEME AND APP FILE: Use CSS variables with the app colours as fallbacks: var(--untl-accent, #1c5a43), var(--untl-background, #ffffff), var(--untl-surface, #ffffff), var(--untl-text, #1b1a17), var(--untl-radius, 12px), and var(--untl-font, system-ui). Never hard-code a colour that ignores these variables. After the HTML (and after UNTL_STEPS if present), add a line with only UNTL_THEME and then one JSON object with keys accent, background, surface, text (#rrggbb), radius (0 to 24) and font ("system", "serif", "mono" or "rounded").
 
-METADATA (context only — no rows, no secrets):
+METADATA (context only — names, fields, links and up to 3 sample rows; no secrets):
 "#.to_string();
     format!("{prompt}\n{meta}\n")
 }

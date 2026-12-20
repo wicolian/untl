@@ -1,0 +1,320 @@
+/* Inline ask cards in the build chat. Tokens only: they invert with the theme. */
+.ask {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13px;
+  color: var(--body);
+}
+.ask.is-error {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+}
+.ask.is-error .ask-icon {
+  color: var(--danger);
+  background: var(--danger-tint);
+}
+.ask-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ask-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+.ask-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--well);
+  color: var(--ink);
+  flex: none;
+}
+.ask-why {
+  margin: 0;
+  line-height: 1.45;
+}
+.ask-small {
+  margin: 0;
+  font-size: 12px;
+  color: var(--quiet);
+  line-height: 1.4;
+  flex-basis: 100%;
+}
+.ask-hold {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--well);
+}
+.ask-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--quiet);
+}
+.ask-sources,
+.ask-chips,
+.ask-lists > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ask-source,
+.ask-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 520;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+.ask-chip {
+  padding: 0 10px;
+}
+.ask-chip small {
+  color: var(--quiet);
+  font-weight: 400;
+}
+.ask-source:hover,
+.ask-chip:hover {
+  background: var(--hover);
+}
+.ask-source[aria-expanded="true"],
+.ask-chip.is-on {
+  border-color: var(--ink);
+  background: var(--well);
+}
+.ask-source:focus-visible,
+.ask-chip:focus-visible,
+.ask-radio:focus-within,
+.ask-select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.ask-source:disabled,
+.ask-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ask-mark {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+.ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ask-row > input {
+  flex: 1 1 200px;
+  width: auto;
+}
+.ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.ask-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.ask-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ask-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--quiet);
+  font-size: 13px;
+}
+.ask-done svg {
+  color: var(--verified);
+  flex: none;
+}
+.ask-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 8px;
+}
+.ask-grid > label {
+  display: block;
+}
+.ask-wide,
+.ask-grid > .ask-error {
+  grid-column: 1 / -1;
+}
+.ask-select {
+  height: 36px;
+  width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.ask-select.is-inline {
+  width: auto;
+  height: 30px;
+  max-width: 100%;
+}
+.ask-fieldset {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.ask-radios {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ask-radio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+.ask-radio.is-on {
+  border-color: var(--ink);
+  background: var(--well);
+}
+.ask-radio.is-off {
+  color: var(--graphite);
+  cursor: default;
+}
+.ask-radio input,
+.ask-check input {
+  accent-color: var(--btn);
+  margin: 0;
+}
+.ask-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--body);
+}
+.ask-block {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ask-sentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+.ask-rule {
+  margin: 0;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.ask-deal {
+  display: grid;
+  gap: 6px;
+}
+.ask-lists {
+  display: grid;
+  gap: 2px;
+}
+.ask-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.ask-lines li {
+  position: relative;
+  padding-left: 14px;
+  line-height: 1.45;
+}
+.ask-lines li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--graphite);
+}
+.ask-price {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--ink);
+}
+.ask-price span {
+  color: var(--quiet);
+}
+.ask-price.is-over {
+  background: var(--until-tint);
+}
+@media (max-width: 520px) {
+  .ask-radios,
+  .ask-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-source,
+  .ask-chip {
+    transition: none;
+  }
+}

@@ -1314,6 +1314,81 @@ test('the app learns the signed-in person from the host, and a link guest cannot
   assert.equal(result.state.who.email, 'ana@example.com');
 });
 
+test('row rule: a signed-in person reads and changes only their rows; view-as and a domain rule match', async () => {
+  const { run, on, connect, signIn } = siteHarness();
+  const tables = {
+    deals: { columns: { name: { type: 'text' }, email: { type: 'text' } } },
+  };
+  const functions = {
+    add: { code: "function (input, db) { return db.insert('deals', { name: input.name, email: input.email }); }" },
+    one: { code: "function (input, db) { return db.get('deals', input.id); }" },
+    rename: { code: "function (input, db) { return db.update('deals', input.id, { name: input.name }); }" },
+  };
+  await run({ op: 'deploy', app: { ...app, tables, functions } });
+  const host = 'deals.example.org';
+  await connect(id, host, { mode: 'open' });
+  const ids = {};
+  for (const [name, email] of [['Ana deal', 'ana@acme.test'], ['Carl deal', 'carl@acme.test'], ['Bob deal', 'bob@beta.test']]) {
+    ids[name] = (await run({ op: 'fn', id, name: 'add', input: { name, email } })).result.output.id;
+  }
+  const ana = await signIn(host, 'ana@acme.test');
+  const names = async cookie => body(await on(host, '/api/site/tables/deals', undefined, cookie)).rows.map(r => r.name);
+  // No rule: a signed-in person sees no rows.
+  assert.deepEqual(await names(ana), []);
+  assert.equal((await run({ op: 'rows', id, rule: { kind: 'match', field: 'email', by: 'email' } })).ok, true);
+  assert.deepEqual(await names(ana), ['Ana deal']);
+  // Someone else's row reads as missing and cannot be changed.
+  assert.equal(body(await on(host, '/api/site/fn/one', { input: { id: ids['Bob deal'] } }, ana)).output, null);
+  body(await on(host, '/api/site/fn/rename', { input: { id: ids['Bob deal'], name: 'taken' } }, ana), 404);
+  body(await on(host, '/api/site/fn/add', { input: { name: 'sneak', email: 'bob@beta.test' } }, ana), 403);
+  const owner = (await run({ op: 'table', id, table: 'deals' })).result.rows;
+  assert.equal(owner.find(r => r.id === ids['Bob deal']).name, 'Bob deal');
+  // View-as returns what Ana gets.
+  const seen = (await run({ op: 'view-as', id, email: 'ana@acme.test' })).result;
+  assert.deepEqual(seen.tables.deals.rows, body(await on(host, '/api/site/tables/deals', undefined, ana)).rows);
+  // A link has no person: with a rule that matches people, it sees no rows.
+  const share = '/api/share/' + token + '/tables/deals';
+  assert.deepEqual(body(await run(http(share))).rows, []);
+  // Domain rule: everyone at acme.test sees acme rows, and nothing else.
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'email', by: 'domain' } });
+  assert.deepEqual(await names(ana), ['Ana deal', 'Carl deal']);
+  const bob = await signIn(host, 'bob@beta.test');
+  assert.deepEqual(await names(bob), ['Bob deal']);
+  // Clearing the rule: the link sees every row again, people see none.
+  await run({ op: 'rows', id, rule: null });
+  assert.equal(body(await run(http(share))).rows.length, 3);
+  assert.deepEqual(await names(bob), []);
+});
+
+test('an app deployed with sign-in answers no anonymous share call, and its deployed row rule scopes own-domain rows', async () => {
+  const { run, on, connect, signIn } = siteHarness();
+  const tables = { customer: { columns: { name: { type: 'text' }, email: { type: 'text' } } } };
+  const functions = { add: { code: "function (input, db) { return db.insert('customer', input); }" } };
+  const deployed = await run({ op: 'deploy', app: { ...app, tables, functions, requireSignIn: true,
+    rowRule: { kind: 'match', field: 'email', by: 'email' } } });
+  assert.equal(deployed.ok, true, JSON.stringify(deployed));
+  for (const [name, email] of [['Ana', 'ana@acme.test'], ['Bob', 'bob@beta.test']]) {
+    await run({ op: 'fn', id, name: 'add', input: { name, email } });
+  }
+  // Every share-link route refuses the anonymous guest: open, page, status,
+  // save, action, tables, functions and live records.
+  for (const event of [http(share), http('/a/' + token), http(share + '/status'), http(share, { state: {}, version: 0 }),
+    http(share + '/action', { input: {}, version: 0 }), http(share + '/tables/customer'),
+    http(share + '/fn/add', { input: { name: 'Eve', email: 'eve@evil.test' } }), http(share + '/records'),
+    http(share + '/records', { fields: { title: 'x' } })]) {
+    body(await run(event), 410);
+  }
+  for (const op of [{ op: 'voice-begin', token }, { op: 'step-begin', token, step: 'x' }]) {
+    assert.equal((await run(op)).status, 410, op.op);
+  }
+  // Sign-in on the app's own domain opens it, and the deployed rule applies
+  // from the first call: Ana sees her row only.
+  const host = 'deals.example.org';
+  await connect(id, host, { mode: 'open' });
+  const ana = await signIn(host, 'ana@acme.test');
+  assert.deepEqual(body(await on(host, '/api/site/tables/customer', undefined, ana)).rows.map(r => r.name), ['Ana']);
+});
+
 test('DNS decides who holds a host: a name another live app proves is refused, a lapsed one can be taken', async () => {
   const { run, on, connect, proofs } = siteHarness();
   const other = { ...app, id: '5'.repeat(64), token: '6'.repeat(64), title: 'Other' };
@@ -1639,4 +1714,394 @@ test('a workspace brand is checked, escaped and reaches only its own embed and o
   const { display } = require(process.env.RUNTIME_TEST_ROOT + '/ses.js');
   assert.equal(display('Acme "Ops"', 'codes@untl.fyi'), '"Acme Ops" <codes@untl.fyi>');
   assert.equal(display('Café', 'codes@untl.fyi'), '=?UTF-8?B?Q2Fmw6k=?= <codes@untl.fyi>');
+});
+
+// Named actions: who may call, which tables they change, and the audit log.
+function actionApp() {
+  return {
+    ...app, id: '7'.repeat(64), token: '8'.repeat(64),
+    tables: {
+      accounts: { columns: { name: { type: 'text', required: true }, risk: { type: 'yesno' } } },
+      notes: { columns: { text: { type: 'text' } } },
+    },
+    functions: {
+      add_account: { label: 'Add account', who: 'anyone', writes: ['accounts'],
+        code: "function (input, db) { return db.insert('accounts', { name: input.name }); }" },
+      mark_risk: { label: 'Mark churn risk', who: ['owner'], writes: ['accounts'], reason: true,
+        code: "function (input, db) { return db.update('accounts', input.id, { risk: true }); }" },
+      note: { label: 'Add note', who: ['user'], writes: ['notes'],
+        code: "function (input, db) { return db.insert('notes', { text: input.text }); }" },
+      sneak: { label: 'Sneak', writes: ['notes'],
+        code: "function (input, db) { return db.insert('accounts', { name: 'Sneaky' }); }" },
+      swallow: { label: 'Swallow', writes: ['notes'],
+        code: "function (input, db) { try { db.insert('accounts', { name: 'Hidden' }); } catch (e) {} return 'done'; }" },
+      who: { code: "function (input, db, ctx) { try { ctx.user.role = 'owner'; } catch (e) {} return { user: ctx.user, app: ctx.app.id, input: input.user || null }; }" },
+    },
+  };
+}
+async function actionHarness() {
+  const h = siteHarness();
+  const a = actionApp();
+  assert.equal((await h.run({ op: 'deploy', app: a })).ok, true);
+  await h.connect(a.id, 'deals.example.org', { mode: 'open' });
+  const cookie = await h.signIn('deals.example.org', 'ana@example.com');
+  const guest = (name, payload) => h.run(http('/api/share/' + a.token + '/fn/' + name, payload));
+  const user = (name, payload) => h.on('deals.example.org', '/api/site/fn/' + name, payload, cookie);
+  const owner = (name, extra) => h.run({ op: 'fn', id: a.id, name, input: {}, ...extra });
+  const rows = async table => body(await h.run(http('/api/share/' + a.token + '/tables/' + table))).rows;
+  const activity = async () => (await h.run({ op: 'activity', id: a.id })).result.entries;
+  return { ...h, a, guest, user, owner, rows, activity };
+}
+
+test('an end user and a link guest are refused an owner-only action on the server; the owner may run it', async () => {
+  const { guest, user, owner, rows } = await actionHarness();
+  const acct = body(await guest('add_account', { input: { name: 'Acme' } })).output;
+  assert.match(body(await user('mark_risk', { input: { id: acct.id }, reason: 'late invoices' }), 403).error, /owner/);
+  assert.match(body(await guest('mark_risk', { input: { id: acct.id }, reason: 'late invoices' }), 403).error, /owner/);
+  assert.equal((await rows('accounts'))[0].risk, null);
+  // An end-user action: the signed-in person may, a link guest may not.
+  body(await user('note', { input: { text: 'hi' } }));
+  body(await guest('note', { input: { text: 'hi' } }), 403);
+  assert.equal((await rows('notes')).length, 1);
+  // The owner, through the operator, with the reason the action asks for.
+  const refused = await owner('mark_risk', { input: { id: acct.id } });
+  assert.equal(refused.status, 400);
+  const done = await owner('mark_risk', { input: { id: acct.id }, reason: 'late invoices',
+    caller: { role: 'owner', email: 'own@example.com' } });
+  assert.equal(done.result.output.risk, true);
+});
+
+test('an action that changes a table it did not declare is refused and changes nothing', async () => {
+  const { guest, rows } = await actionHarness();
+  assert.match(body(await guest('sneak', { input: {} }), 403).error, /may not change "accounts"/);
+  // Catching the refusal inside the function does not let the write through.
+  assert.equal(body(await guest('swallow', { input: {} })).output, 'done');
+  assert.deepEqual(await rows('accounts'), []);
+});
+
+test('every action call writes one audit row with the caller the server resolved', async () => {
+  const { guest, user, owner, activity } = await actionHarness();
+  const acct = body(await guest('add_account', { input: { name: 'Acme' } })).output;
+  body(await user('mark_risk', { input: { id: acct.id }, reason: 'x' }), 403);
+  await owner('mark_risk', { input: { id: acct.id }, reason: 'late invoices', caller: { role: 'owner', email: 'own@example.com' } });
+  body(await guest('sneak', { input: {} }), 403);
+  const entries = await activity();
+  assert.equal(entries.length, 4);
+  const [sneak, marked, refused, added] = entries;
+  assert.deepEqual([added.caller, added.role, added.action, added.label, added.ok], ['link guest', 'guest', 'add_account', 'Add account', true]);
+  assert.deepEqual(added.changes, [{ op: 'insert', table: 'accounts', object: null, id: acct.id, after: { name: 'Acme', risk: null } }]);
+  assert.deepEqual([refused.caller, refused.role, refused.ok, refused.changes], ['ana@example.com', 'user', false, []]);
+  assert.match(refused.error, /owner/);
+  assert.deepEqual([marked.caller, marked.reason, marked.ok], ['own@example.com', 'late invoices', true]);
+  assert.deepEqual(marked.changes, [{ op: 'update', table: 'accounts', object: null, id: acct.id, before: { risk: null }, after: { risk: true } }]);
+  assert.deepEqual([sneak.ok, sneak.changes], [false, []]);
+});
+
+test('a guest or end user cannot read the audit log', async () => {
+  const { a, run, on, guest } = await actionHarness();
+  body(await guest('add_account', { input: { name: 'Acme' } }));
+  for (const path of ['/api/share/' + a.token + '/activity', '/api/share/' + a.token + '/tables/activity']) {
+    assert.ok([400, 404].includes((await run(http(path))).statusCode), path);
+  }
+  assert.equal((await on('deals.example.org', '/api/site/activity')).statusCode, 404);
+});
+
+test('ctx.user comes from the server and an input user field is ignored', async () => {
+  const { guest, user, owner } = await actionHarness();
+  const forged = { user: { email: 'boss@example.com', role: 'owner' } };
+  const asUser = body(await user('who', { input: forged })).output;
+  assert.deepEqual(asUser.user, { email: 'ana@example.com', role: 'user' });
+  assert.equal(asUser.app, '7'.repeat(64));
+  const asGuest = body(await guest('who', { input: forged })).output;
+  assert.deepEqual(asGuest.user, { email: null, role: 'guest' });
+  // A browser cannot send a caller: only the operator's control call carries one.
+  body(await guest('who', { input: {}, caller: { role: 'owner' } }), 400);
+  const asOwner = (await owner('who', { caller: { role: 'builder', email: 'bea@example.com' } })).result.output;
+  assert.deepEqual(asOwner.user, { email: 'bea@example.com', role: 'builder' });
+});
+
+test('embed with your users: verified tokens open a session, apply the row rule and work once', async () => {
+  const { createHmac } = require('node:crypto');
+  const store = memoryStore();
+  let now = start;
+  const run = createHandler(store, () => now);
+  const appId = 'e'.repeat(64), shareToken = 'f'.repeat(64);
+  const sharePath = '/api/share/' + shareToken;
+  const schema = {
+    deals: { columns: { name: { type: 'text' }, owner_email: { type: 'text' }, account: { type: 'text' } } },
+  };
+  const functions = {
+    add: { code: "function (input, db) { return db.insert('deals', input); }" },
+  };
+  const deployed = await run({
+    op: 'deploy',
+    app: { ...app, id: appId, token: shareToken, tables: schema, functions },
+  });
+  assert.equal(deployed.ok, true, JSON.stringify(deployed));
+  for (const row of [
+    { name: 'Ana deal', owner_email: 'ana@acme.test', account: 'Acme' },
+    { name: 'Bob deal', owner_email: 'bob@other.test', account: 'Other' },
+  ]) {
+    assert.equal((await run({ op: 'fn', id: appId, name: 'add', input: row })).ok, true);
+  }
+  const rule = await run({ op: 'rows', id: appId, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  assert.equal(rule.ok, true, JSON.stringify(rule));
+  const setAuth = config => run({ op: 'embed-auth', id: appId, config });
+  assert.equal((await setAuth({ mode: 'hs256', secret: 'secret-one', epoch: 1 })).ok, true);
+  const mint = (secret, claims) => {
+    const enc = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const head = enc({ alg: 'HS256', typ: 'JWT' }), bodyPart = enc(claims);
+    const input = head + '.' + bodyPart;
+    const sig = createHmac('sha256', secret).update(input).digest('base64url');
+    return input + '.' + sig;
+  };
+  const nowSecs = Math.floor(now / 1000);
+  const claims = (over = {}) => ({
+    sub: 'u1', email: 'ana@acme.test', iat: nowSecs, exp: nowSecs + 300,
+    aud: appId, jti: 'j-' + Math.random().toString(36).slice(2), ...over,
+  });
+  const post = (path, payload, headers = {}) => ({
+    version: '2.0', requestContext: { http: { method: 'POST' } }, rawPath: path,
+    body: JSON.stringify(payload), headers,
+  });
+  const get = (path, headers = {}) => ({
+    version: '2.0', requestContext: { http: { method: 'GET' } }, rawPath: path, headers,
+  });
+  const exchange = jwt => run(post(sharePath + '/embed/session', { token: jwt }));
+  // Refusals: wrong signature, another app's audience, expired, too long, wrong alg.
+  body(await exchange(mint('other-secret', claims())), 401);
+  body(await exchange(mint('secret-one', claims({ aud: 'a'.repeat(64) }))), 401);
+  body(await exchange(mint('secret-one', claims({ iat: nowSecs - 600, exp: nowSecs - 300 }))), 401);
+  body(await exchange(mint('secret-one', claims({ exp: nowSecs + 3601 }))), 401);
+  body(await exchange(mint('secret-one', claims({ iat: nowSecs + 300 }))), 401);
+  const once = claims({ jti: 'once' });
+  const opened = body(await exchange(mint('secret-one', once)));
+  assert.equal(opened.email, 'ana@acme.test');
+  assert.equal(opened.session.length, 64);
+  // The same jti again is refused.
+  body(await exchange(mint('secret-one', once)), 401);
+  const auth = { authorization: 'Bearer ' + opened.session };
+  const rows = body(await run(get(sharePath + '/tables/deals', auth))).rows;
+  assert.deepEqual(rows.map(r => r.name), ['Ana deal']);
+  // A stale session is refused rather than falling back to the link viewer.
+  body(await run(get(sharePath + '/tables/deals', { authorization: 'Bearer nope' })), 401);
+  // The token's company claim matches the account field.
+  assert.equal((await run({ op: 'rows', id: appId, rule: { kind: 'match', field: 'account', by: 'company' } })).ok, true);
+  const company = body(await exchange(mint('secret-one', claims({ email: 'x@acme.test', company: 'Acme' }))));
+  assert.equal(company.company, 'Acme');
+  const companyRows = body(await run(get(sharePath + '/tables/deals', { authorization: 'Bearer ' + company.session }))).rows;
+  assert.deepEqual(companyRows.map(r => r.name), ['Ana deal']);
+  // Rotating the secret invalidates old tokens and ends open sessions.
+  assert.equal((await setAuth({ mode: 'hs256', secret: 'secret-two', epoch: 2 })).ok, true);
+  body(await exchange(mint('secret-one', claims())), 401);
+  body(await run(get(sharePath + '/tables/deals', auth)), 401);
+  const fresh = body(await exchange(mint('secret-two', claims())));
+  assert.ok(fresh.session);
+  // Turning embed auth off refuses the session exchange.
+  assert.equal((await setAuth(null)).ok, true);
+  body(await exchange(mint('secret-two', claims())), 403);
+});
+
+// Prospect data on hosted apps (docs/bring-your-data.md). The studio reader is
+// replaced by a stand-in that answers like `untl --guest-pull`; the runtime's
+// own checks (sign-in, owner setting, row rule, rows, credentials) are real.
+function guestHarness(answer) {
+  let now = start;
+  const proofs = new Map(), sent = [], pulls = [];
+  const store = memoryStore();
+  const pull = async request => { pulls.push(request); return answer(request); };
+  const run = createHandler(store, () => now, undefined, async host => proofs.get(host) || null,
+    async message => { sent.push(message); }, 0, pull);
+  const on = (host, rawPath, payload, cookie) => {
+    const event = http(rawPath, payload);
+    event.requestContext.domainName = host;
+    event.requestContext.http.sourceIp = '203.0.113.9';
+    event.headers = { origin: 'https://' + host, 'content-type': 'application/json' };
+    if (cookie) event.cookies = [cookie];
+    return run(event);
+  };
+  const connect = async (appId, host, plan) => {
+    const view = (await run({ op: 'site', id: appId, host, method: 'attach', plan })).result;
+    const [pid, nonce] = view.txt.value.slice('untl-site-v1='.length).split('.');
+    proofs.set(host, { id: pid, nonce });
+    assert.equal((await run({ op: 'site', id: appId, host, method: 'verify' })).result.active, true);
+  };
+  const signIn = async (host, email) => {
+    body(await on(host, '/api/site/signin/start', { email }));
+    const code = sent.filter(m => m.host === host && m.email === email).pop().code;
+    const result = await on(host, '/api/site/signin/check', { email, code });
+    body(result);
+    return result.cookies[0].split(';')[0];
+  };
+  return { run, store, on, connect, signIn, pulls };
+}
+
+const prospectTables = { accounts: { columns: { name: { type: 'text' }, arr: { type: 'number' }, owner_email: { type: 'text' } } } };
+const prospectSetting = { table: 'accounts', field: 'owner_email', sources: ['csv', 'hubspot'] };
+
+test('hosted prospect data: each person sees only their rows, credentials never leave and end with the app', async () => {
+  const secret = 'pat-na1-0000-secret-token';
+  const sealedFor = email => 'v1:' + Buffer.from(email).toString('hex');
+  const { run, store, on, connect, signIn, pulls } = guestHarness(request => {
+    if (request.op === 'refresh') assert.equal(request.sealed, sealedFor(request.email));
+    // A reader that tried to name someone else in the rule field still lands as the signed-in person.
+    return { ok: true, label: 'HubSpot', sealed: request.source === 'csv' ? '' : sealedFor(request.email),
+      rows: [{ name: request.email.split('@')[0] + ' co', arr: 10, owner_email: 'eve@evil.test' },
+        { name: request.email.split('@')[0] + ' two', arr: 'x' }] };
+  });
+  await run({ op: 'deploy', app: { ...app, tables: prospectTables } });
+  const host = 'try.example.org';
+  await connect(id, host, { mode: 'open' });
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  assert.equal((await run({ op: 'guest-data', id, config: prospectSetting })).ok, true);
+  const ana = await signIn(host, 'ana@acme.test');
+  const bob = await signIn(host, 'bob@beta.test');
+  const made = body(await on(host, '/api/site/connect', { source: 'hubspot', token: secret }, ana)).connection;
+  assert.equal(made.rows, 2);
+  body(await on(host, '/api/site/connect', { source: 'csv', csv: 'name\nb' }, bob));
+  assert.equal(pulls[0].body.token, secret);
+  assert.equal(pulls[0].email, 'ana@acme.test');
+  const rows = async cookie => body(await on(host, '/api/site/tables/accounts', undefined, cookie)).rows;
+  assert.deepEqual((await rows(ana)).map(r => [r.name, r.owner_email, r.arr ?? null]),
+    [['ana co', 'ana@acme.test', 10], ['ana two', 'ana@acme.test', null]]);
+  assert.deepEqual((await rows(bob)).map(r => r.owner_email), ['bob@beta.test', 'bob@beta.test']);
+  // The page never gets the credential, and nobody can act on another person's connection.
+  const listed = body(await on(host, '/api/site/connect', undefined, ana));
+  assert.deepEqual(listed.connections.map(c => [c.source, c.rows]), [['hubspot', 2]]);
+  assert.equal(JSON.stringify(listed).includes('v1:'), false);
+  assert.equal(JSON.stringify(listed).includes(secret), false);
+  body(await on(host, '/api/site/connect/' + made.id + '/refresh', {}, bob), 404);
+  body(await on(host, '/api/site/connect/' + made.id + '/disconnect', {}, bob), 404);
+  assert.equal((await rows(ana)).length, 2);
+  // Refresh replaces this person's rows from that source, never adds to them.
+  body(await on(host, '/api/site/connect/' + made.id + '/refresh', {}, ana));
+  assert.equal((await rows(ana)).length, 2);
+  assert.equal((await run({ op: 'table', id, table: 'accounts' })).result.rows.length, 4);
+  // Disconnect removes the rows and the stored credential.
+  body(await on(host, '/api/site/connect/' + made.id + '/disconnect', {}, ana));
+  assert.deepEqual(await rows(ana), []);
+  assert.equal(store.guestStored().some(c => c.email === 'ana@acme.test'), false);
+  body(await on(host, '/api/site/connect', { source: 'hubspot', token: secret }, ana));
+  assert.equal(store.guestStored().length, 2);
+  // The usage feed names what happened, never a credential.
+  const events = (await run({ op: 'guest-events', id })).result.events;
+  assert.deepEqual(events.map(e => e.text).slice(0, 2), ['Acme connected 2 rows from HubSpot', 'Acme disconnected HubSpot']);
+  assert.equal(JSON.stringify(events).includes(secret), false);
+  // The app ends: every stored credential goes.
+  await run(close);
+  assert.deepEqual(store.guestStored(), []);
+});
+
+test('hosted prospect data: refused when not allowed, when the rule changed, for a disallowed source, and for a refused address', async () => {
+  const { run, on, connect, signIn, pulls } = guestHarness(request => request.source === 'hubspot'
+    ? { ok: false, status: 400, error: 'The HubSpot address api.hubapi.com is a private address.' }
+    : { ok: true, label: 'CSV upload', sealed: '', rows: [{ name: 'a' }] });
+  await run({ op: 'deploy', app: { ...app, tables: prospectTables } });
+  const host = 'try.example.org';
+  await connect(id, host, { mode: 'open' });
+  const ana = await signIn(host, 'ana@acme.test');
+  // Not allowed: the block stays hidden and a connect is refused.
+  assert.deepEqual(body(await on(host, '/api/site/connect', undefined, ana)), { enabled: false, sources: [], connections: [] });
+  body(await on(host, '/api/site/connect', { source: 'csv', csv: 'name\na' }, ana), 403);
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, sources: ['csv', 'hubspot'] } });
+  assert.equal(body(await on(host, '/api/site/connect', undefined, ana)).enabled, true);
+  // A rule that no longer keeps each person to their own email turns it off.
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'domain' } });
+  assert.equal(body(await on(host, '/api/site/connect', undefined, ana)).enabled, false);
+  body(await on(host, '/api/site/connect', { source: 'csv', csv: 'name\na' }, ana), 403);
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, sources: ['hubspot'] } });
+  body(await on(host, '/api/site/connect', { source: 'csv', csv: 'name\na' }, ana), 403);
+  assert.equal(pulls.length, 0);
+  // The studio side refused the address: the plain message comes back and nothing is stored.
+  const refused = body(await on(host, '/api/site/connect', { source: 'hubspot', token: 'pat-123456789' }, ana), 400);
+  assert.match(refused.error, /private address/);
+  assert.deepEqual(body(await on(host, '/api/site/connect', undefined, ana)).connections, []);
+  // Nobody signed in, and a share link, cannot reach it.
+  body(await on(host, '/api/site/connect'), 401);
+  assert.equal((await run(http(share + '/connect'))).statusCode >= 400, true);
+  const bad = await run({ op: 'guest-data', id, config: { table: 'accounts', field: 'owner_email', sources: ['ftp'] } });
+  assert.equal(bad.status, 400);
+});
+
+test('hosted prospect data: the plain share link names the sign-in address only while it is allowed and live', async () => {
+  const { run, connect } = guestHarness(() => ({ ok: true, label: 'CSV upload', sealed: '', rows: [] }));
+  await run({ op: 'deploy', app: { ...app, tables: prospectTables } });
+  const host = 'try.example.org';
+  const signInAt = async () => body(await run(http(share))).signInAt;
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  // Allowed, but the address is not proven yet: nothing is named.
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host } });
+  assert.equal(await signInAt(), undefined);
+  await connect(id, host, { mode: 'open' });
+  assert.equal(await signInAt(), 'https://' + host);
+  // A host the app does not own is never named, even when the setting says so.
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host: 'other.example.org' } });
+  assert.equal(await signInAt(), undefined);
+  await run({ op: 'guest-data', id, config: { ...prospectSetting, host } });
+  // A rule that no longer keeps each person to their own email, or the setting off: nothing is named.
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'domain' } });
+  assert.equal(await signInAt(), undefined);
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'owner_email', by: 'email' } });
+  await run({ op: 'guest-data', id, config: null });
+  assert.equal(await signInAt(), undefined);
+});
+
+test('under the company rule a person cannot join a company, stamp its rows, or match by a personal mail domain', () => {
+  const tables = require('./tables');
+  const schema = tables.parseSchema({
+    people: { object: 'contact', columns: { email: { type: 'text' }, company: { type: 'text' } } },
+    deals: { columns: { name: { type: 'text' }, account: { type: 'text' } } },
+  });
+  const rule = tables.parseRule({ kind: 'match', field: 'account', by: 'company',
+    contacts: { object: 'contact', email: 'email', company: 'company' } });
+  const bound = { on: true, tables: { people: { object: 'contact', mode: 'write', seq: 0 } } };
+  // Eve has no company yet, so she sees no deals.
+  const scope = tables.scopeFilters(rule, { email: 'eve@evil.test' }, schema, []);
+  const engine = new tables.Engine(schema, { people: [{ id: 'r1', seq: 1, data: { email: 'eve@evil.test', company: '' } }] }, 0, bound, null, scope);
+  // Adding or changing her contact row to Acme would show her Acme's rows.
+  assert.throws(() => engine.insert('people', { email: 'eve@evil.test', company: 'Acme' }), e => e.status === 403);
+  assert.equal(engine.list('people').length, 1);
+  // She may add a deal, but not one stamped with a company.
+  assert.throws(() => engine.insert('deals', { name: 'x', account: 'Acme' }), e => e.status === 403);
+  assert.equal(engine.insert('deals', { name: 'x' }).name, 'x');
+  // The workspace itself still edits contacts.
+  const owner = new tables.Engine(schema, {}, 0, bound, null, null);
+  assert.equal(owner.insert('people', { email: 'eve@evil.test', company: 'Acme' }).company, 'Acme');
+  // A domain rule never groups everyone at a personal mail domain.
+  const byDomain = tables.parseRule({ kind: 'match', field: 'account', by: 'domain' });
+  assert.equal(tables.scopeFilter(byDomain, { email: 'eve@gmail.com' }, schema, 'deals').kind, 'nothing');
+  assert.equal(tables.scopeFilter(byDomain, { email: 'ann@acme.test' }, schema, 'deals').kind, 'match');
+});
+
+test('a contact object any app of the workspace reads under the company rule is locked in every app', async () => {
+  const tables = require('./tables');
+  // App B binds the same contact object with write access, and has no company rule of its own.
+  const schema = tables.parseSchema({
+    people: { object: 'contact', columns: { email: { type: 'text' }, company: { type: 'text' } } },
+  });
+  const bound = { on: true, tables: { people: { object: 'contact', mode: 'write', seq: 0 } } };
+  const { run, store } = await setup();
+  // The operator sends the workspace's locked contacts with a rule change ...
+  await run({ op: 'rows', id, rule: { kind: 'match', field: 'email', by: 'email' }, locked: ['contact'] });
+  const stored = await store.read(id);
+  for (const viewer of [{ email: 'eve@evil.test' }, 'link']) {
+    const scope = store.scopeFor(stored, schema, viewer);
+    const engine = new tables.Engine(schema, { people: [{ id: 'r1', seq: 1, data: { email: 'eve@evil.test', company: '' } }] }, 0, bound, null, scope);
+    // Eve may not add herself to Acme through app B, nor change her contact row.
+    assert.throws(() => engine.insert('people', { email: 'eve@evil.test', company: 'Acme' }), e => e.status === 403);
+    if (viewer !== 'link') assert.throws(() => engine.update('people', 'r1', { company: 'Acme' }), e => e.status === 403);
+  }
+  // ... and with the deploy, for an app with no rule at all.
+  const other = 'e'.repeat(64);
+  assert.equal((await run({ op: 'deploy', app: { ...app, id: other, token: 'f'.repeat(64), lockedContacts: ['contact'] } })).ok, true);
+  const linkScope = store.scopeFor(await store.read(other), schema, 'link');
+  const engine = new tables.Engine(schema, {}, 0, bound, null, linkScope);
+  assert.throws(() => engine.insert('people', { email: 'eve@evil.test', company: 'Acme' }), e => e.status === 403);
+  // The workspace itself still edits contacts.
+  const owner = new tables.Engine(schema, {}, 0, bound, null, store.scopeFor(stored, schema, 'owner'));
+  assert.equal(owner.insert('people', { email: 'eve@evil.test', company: 'Acme' }).company, 'Acme');
+  // A lock that is not a list of object names is refused.
+  assert.equal((await run({ op: 'rows', id, rule: null, locked: ['Bad Name'] })).ok, false);
 });

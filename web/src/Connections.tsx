@@ -24,6 +24,7 @@ import {
   Plug,
   RefreshCw,
   Plus,
+  Search,
   Snowflake,
   Sparkles,
   Trash,
@@ -35,8 +36,31 @@ import { addLink, isLinked, linkTargets, matchLine, removeLink } from "./links";
 import type { ContextData, DataRow, Dataset, Edge, Provider } from "./v2types";
 import "./connections.css";
 import ProductViews from "./ProductViews";
-import LiveConnect from "./LiveSources";
+import LiveConnect, { isLiveSource } from "./LiveSources";
 import { closeDialog, openDialog } from "./dialog";
+import { copyText } from "./clipboard";
+import {
+  CATALOGUE,
+  ENGINES,
+  JOBS,
+  SUGGESTED,
+  connectionString,
+  generatePassword,
+  jobLabel,
+  pluralName,
+  proposeName,
+  readOnlySnippet,
+  type Engine,
+  type FlowKind,
+  type SourceEntry,
+} from "./connectData";
+import {
+  HealthDot,
+  healthLabel,
+  useSourceHealth,
+} from "./SourceHealth";
+import SourceLogo from "./SourceLogo";
+import type { Suggestion } from "./suggestLinks";
 
 type Cell = string | number | boolean | null;
 type Source =
@@ -46,7 +70,21 @@ type Source =
   | "csv"
   | "json"
   | "fireflies"
-  | "slack";
+  | "slack"
+  | "openapi"
+  | "mcp"
+  | "hubspot"
+  | "salesforce"
+  | "zendesk"
+  | "intercom"
+  | "stripe"
+  | "linear"
+  | "notion"
+  | "airtable"
+  | "mysql"
+  | "bigquery"
+  | "posthog"
+  | "gong";
 type Remote = "genie" | "snowflake" | "sheets";
 type Sample = {
   provider: Source;
@@ -77,6 +115,20 @@ const PROVIDER_LABEL: Record<Provider, string> = {
   product: "Product snapshot",
   fireflies: "Fireflies call recordings",
   slack: "Slack messages",
+  openapi: "OpenAPI endpoint",
+  mcp: "MCP tool",
+  hubspot: "HubSpot records",
+  salesforce: "Salesforce records",
+  zendesk: "Zendesk tickets",
+  intercom: "Intercom conversations",
+  stripe: "Stripe records",
+  linear: "Linear issues",
+  notion: "Notion pages",
+  airtable: "Airtable records",
+  mysql: "MySQL rows",
+  bigquery: "BigQuery rows",
+  posthog: "PostHog events",
+  gong: "Gong calls",
 };
 
 const SOURCES: {
@@ -311,6 +363,16 @@ export default function Connections({
   const [error, setError] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
   const [hot, setHot] = useState<string | null>(null);
+  const health = useSourceHealth();
+  const [flow, setFlow] = useState<"database" | "openapi" | "mcp" | null>(null);
+  const [addPreset, setAddPreset] = useState<Source | null>(null);
+  const [naming, setNaming] = useState<{
+    datasets: Dataset[];
+    edges?: Edge[];
+    suggestions?: Suggestion[];
+  } | null>(null);
+  const [namingBusy, setNamingBusy] = useState(false);
+  const [namingError, setNamingError] = useState("");
 
   const byId = useMemo(
     () => new Map(datasets.map((d) => [d.id, d])),
@@ -373,6 +435,78 @@ export default function Connections({
       setFresh(regs.id);
     });
 
+  function openFlow(kind: FlowKind) {
+    if (kind === "database" || kind === "openapi" || kind === "mcp") {
+      setFlow(kind);
+      return;
+    }
+    setAddPreset(kind as Source);
+    setAdding(true);
+  }
+
+  async function loadSample() {
+    setBusy("sample");
+    setError("");
+    try {
+      const out = await api<{ datasets: Dataset[]; edges: Edge[] }>(
+        "/api/sources/sample",
+        {},
+      );
+      await onRefresh();
+      setNaming({ datasets: out.datasets, edges: out.edges });
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not load the sample data.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function afterSave(saved: Dataset) {
+    setFlow(null);
+    await onRefresh();
+    const all = [...datasets.filter((d) => d.id !== saved.id), saved];
+    const proposals = suggestLinks(all, edges).filter(
+      (s) => s.fromId === saved.id || s.toId === saved.id,
+    );
+    if (proposals.length > 0) setNaming({ datasets: all, suggestions: proposals });
+    else setFresh(saved.id);
+  }
+
+  async function confirmNaming() {
+    if (!naming) return;
+    if (!naming.suggestions) {
+      setNaming(null);
+      return;
+    }
+    setNamingBusy(true);
+    setNamingError("");
+    try {
+      for (const s of naming.suggestions) {
+        await addLink({
+          fromId: s.fromId,
+          fromField: s.fromField,
+          toId: s.toId,
+          toField: s.toField,
+          label: "belongs to",
+        });
+      }
+      await onRefresh();
+      setNaming(null);
+    } catch (e) {
+      setNamingError(
+        e instanceof Error ? e.message : "Could not save the links.",
+      );
+    } finally {
+      setNamingBusy(false);
+    }
+  }
+
+  const takenNames = [...snapshots, ...products].map((d) =>
+    d.name.toLowerCase(),
+  );
+
   return (
     <div className="cx">
       <header className="cx-head">
@@ -389,6 +523,13 @@ export default function Connections({
           </button>
         )}
       </header>
+
+      <ConnectHome
+        onOpen={openFlow}
+        onSample={loadSample}
+        sampleBusy={busy === "sample"}
+        health={health}
+      />
 
       <ProductViews
         products={products}
@@ -499,8 +640,7 @@ export default function Connections({
                         />
                         {isOpen ? "Hide" : "Inspect"}
                       </button>
-                      {(d.provider === "fireflies" ||
-                        d.provider === "slack") && (
+                      {isLiveSource(d.provider) && (
                         <button
                           className="cx-btn"
                           disabled={busy === `refresh-${d.id}`}
@@ -775,13 +915,60 @@ export default function Connections({
 
       {adding && (
         <AddDialog
-          taken={[...snapshots, ...products].map((d) => d.name.toLowerCase())}
-          onClose={() => setAdding(false)}
+          taken={takenNames}
+          initial={addPreset}
+          onClose={() => {
+            setAdding(false);
+            setAddPreset(null);
+          }}
           onSaved={async (d) => {
             await onRefresh();
             setFresh(d.id);
             setAdding(false);
+            setAddPreset(null);
           }}
+        />
+      )}
+
+      {flow === "database" && (
+        <Dialog label="Connect a database" onClose={() => setFlow(null)}>
+          <DatabaseFlow
+            onClose={() => setFlow(null)}
+            onDone={() => {
+              setFlow(null);
+              void onRefresh();
+              void health.refresh();
+            }}
+          />
+        </Dialog>
+      )}
+      {flow === "openapi" && (
+        <Dialog label="Connect an OpenAPI source" onClose={() => setFlow(null)}>
+          <OpenApiFlow
+            taken={takenNames}
+            onBack={() => setFlow(null)}
+            onSaved={afterSave}
+          />
+        </Dialog>
+      )}
+      {flow === "mcp" && (
+        <Dialog label="Connect an MCP server" onClose={() => setFlow(null)}>
+          <McpFlow
+            taken={takenNames}
+            onBack={() => setFlow(null)}
+            onSaved={afterSave}
+          />
+        </Dialog>
+      )}
+      {naming && (
+        <NamingDialog
+          datasets={naming.datasets}
+          edges={naming.edges}
+          suggestions={naming.suggestions}
+          busy={namingBusy}
+          error={namingError}
+          onConfirm={() => void confirmNaming()}
+          onClose={() => setNaming(null)}
         />
       )}
     </div>
@@ -1247,18 +1434,50 @@ function Dialog({
 
 function AddDialog({
   taken,
+  initial,
   onClose,
   onSaved,
 }: {
   taken: string[];
+  initial?: Source | null;
   onClose: () => void;
   onSaved: (d: Dataset) => Promise<void>;
 }) {
-  const [source, setSource] = useState<Source | null>(null);
+  return (
+    <Dialog label="Add data" onClose={onClose}>
+      <AddDataSteps taken={taken} initial={initial} onSaved={onSaved} />
+    </Dialog>
+  );
+}
+
+/**
+ * The add-data steps without a frame: choose a source, read or fetch a
+ * sample, approve fields, save. Settings > Connections shows it in a dialog;
+ * the business map shows it in a sheet over the canvas.
+ */
+export function AddDataSteps({
+  taken,
+  initial,
+  onSaved,
+  title = "Add data",
+  sub = "Choose where it comes from. Next you approve the fields apps may read.",
+  footer,
+}: {
+  /** Names already in use, lowercase. */
+  taken: string[];
+  /** A source to open on, when a card picked one. */
+  initial?: Source | null;
+  onSaved: (d: Dataset) => Promise<void>;
+  title?: string;
+  sub?: string;
+  /** Shown under the source list on the first step only. */
+  footer?: ReactNode;
+}) {
+  const [source, setSource] = useState<Source | null>(initial ?? null);
   const [sample, setSample] = useState<Sample | null>(null);
 
   return (
-    <Dialog label="Add data" onClose={onClose}>
+    <>
       {sample ? (
         <Review
           sample={sample}
@@ -1274,7 +1493,7 @@ function AddDialog({
           onBack={() => setSource(null)}
           onFetched={setSample}
         />
-      ) : source === "fireflies" || source === "slack" ? (
+      ) : source && isLiveSource(source) ? (
         <LiveConnect
           provider={source}
           onBack={() => setSource(null)}
@@ -1296,10 +1515,7 @@ function AddDialog({
         />
       ) : (
         <div className="cx-step">
-          <DialogHead
-            title="Add data"
-            sub="Choose where it comes from. Next you approve the fields apps may read."
-          />
+          <DialogHead title={title} sub={sub} />
           <div className="cx-sources">
             {SOURCES.map((s) => (
               <button
@@ -1316,9 +1532,10 @@ function AddDialog({
               </button>
             ))}
           </div>
+          {footer}
         </div>
       )}
-    </Dialog>
+    </>
   );
 }
 
@@ -1626,7 +1843,9 @@ function FileStep({
         rows,
         description: "",
         origin,
-        name: slug(origin === "Pasted" ? "" : origin),
+        // Files name the dataset from the file name; pasted rows from their
+        // first column, so the default is never just "data".
+        name: slug(origin === "Pasted" ? (fields[0] ?? "") : origin),
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not read this data.");
@@ -1735,7 +1954,15 @@ function Review({
   onSaved: (d: Dataset) => Promise<void>;
 }) {
   const uid = useId();
-  const [name, setName] = useState(sample.name);
+  const [name, setName] = useState(() => {
+    const base = sample.name;
+    if (!taken.includes(base.toLowerCase())) return base;
+    for (let i = 2; i < 100; i++) {
+      const next = `${base}_${i}`;
+      if (!taken.includes(next.toLowerCase())) return next;
+    }
+    return base;
+  });
   const [meaning, setMeaning] = useState(sample.description);
   const [picked, setPicked] = useState<string[]>([]);
   const [key, setKey] = useState("");
@@ -1784,12 +2011,21 @@ function Review({
         ? "A dataset with this name exists. Choose another."
         : "";
   const tooMany = fields.length > MAX_FIELDS;
-  const ready =
-    !nameError &&
-    meaning.trim() !== "" &&
-    fields.length > 0 &&
-    !tooMany &&
-    rows.length > 0;
+  const missing =
+    !cleanName
+      ? "Add a name apps can refer to."
+      : nameError
+        ? nameError
+        : meaning.trim() === ""
+          ? "Add what this data means."
+          : fields.length === 0
+            ? "Approve at least one field."
+            : tooMany
+              ? `Pick at most ${MAX_FIELDS} fields.`
+              : rows.length === 0
+                ? "Approve a field with values in at least one record."
+                : "";
+  const ready = !missing;
 
   function toggle(f: string) {
     setPicked((p) => (p.includes(f) ? p.filter((x) => x !== f) : [...p, f]));
@@ -1959,15 +2195,1283 @@ function Review({
         </p>
       )}
       <footer className="cx-dialog-foot">
-        <span className="cx-quiet">
-          {fields.length === 0
-            ? "Approve at least one field."
-            : `Saves ${plural(rows.length, "record")} with ${plural(fields.length, "field")}${dropped ? `. ${plural(dropped, "empty record")} skipped` : ""}.`}
-        </span>
+        {ready ? (
+          <span className="cx-quiet">
+            {`Saves ${plural(rows.length, "record")} with ${plural(fields.length, "field")}${dropped ? `. ${plural(dropped, "empty record")} skipped` : ""}.`}
+          </span>
+        ) : (
+          <span className="cx-hint-warn" role="status">
+            {missing}
+          </span>
+        )}
         <button className="u-primary" type="submit" disabled={!ready || busy}>
           {busy ? "Saving…" : "Save dataset"}
         </button>
       </footer>
     </form>
+  );
+}
+
+
+/* ---------- connect flow: job, suggested sources, catalogue, health ---------- */
+
+function ConnectHome({
+  onOpen,
+  onSample,
+  sampleBusy,
+  health,
+}: {
+  onOpen: (kind: FlowKind) => void;
+  onSample: () => Promise<void>;
+  sampleBusy: boolean;
+  health: ReturnType<typeof useSourceHealth>;
+}) {
+  const [job, setJob] = useState<string | null | undefined>(undefined);
+  const [showJobs, setShowJobs] = useState(false);
+  const [search, setSearch] = useState("");
+  const [requested, setRequested] = useState<
+    Record<string, "busy" | "done" | "error">
+  >({});
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api<{ job: string | null }>("/api/workspace/job")
+      .then((r) => setJob(r.job))
+      .catch(() => setJob(null));
+  }, []);
+
+  async function pick(id: string) {
+    setError("");
+    try {
+      const r = await api<{ job: string }>("/api/workspace/job", { job: id });
+      setJob(r.job);
+      setShowJobs(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save your choice.");
+    }
+  }
+
+  async function request(entry: SourceEntry) {
+    setRequested((r) => ({ ...r, [entry.id]: "busy" }));
+    try {
+      await api("/api/sources/request", { name: entry.title });
+      setRequested((r) => ({ ...r, [entry.id]: "done" }));
+    } catch {
+      setRequested((r) => ({ ...r, [entry.id]: "error" }));
+    }
+  }
+
+  const suggested = SUGGESTED[job ?? "other"]
+    .map((id) => CATALOGUE.find((c) => c.id === id))
+    .filter((c): c is SourceEntry => !!c);
+  const query = search.trim().toLowerCase();
+  const results = query
+    ? CATALOGUE.filter((c) =>
+        `${c.title} ${c.line} ${c.category}`.toLowerCase().includes(query),
+      )
+    : CATALOGUE;
+  const categories = [...new Set(results.map((c) => c.category))];
+
+  const action = (entry: SourceEntry) => {
+    const state = requested[entry.id];
+    if (!entry.flow) {
+      if (state === "done")
+        return (
+          <span className="cf-done" title="We will email you when it is ready.">
+            <Check size={14} /> Requested
+          </span>
+        );
+      return (
+        <button
+          type="button"
+          className="cx-btn"
+          disabled={state === "busy"}
+          onClick={() => void request(entry)}
+        >
+          {state === "busy"
+            ? "Requesting…"
+            : state === "error"
+              ? "Try again"
+              : "Request"}
+        </button>
+      );
+    }
+    const h = health.byId(entry.health);
+    const connected = h && h.status !== "missing";
+    return (
+      <>
+        {connected && h && (
+          <span className="cf-done">
+            <HealthDot status={h.status} />
+            {healthLabel(h.status)}
+          </span>
+        )}
+        <button
+          type="button"
+          className="cx-btn"
+          onClick={() => onOpen(entry.flow!)}
+        >
+          {connected ? "Open" : "Connect"}
+        </button>
+      </>
+    );
+  };
+
+  return (
+    <div className="cf">
+      {job === null && (
+        <section className="cx-section" aria-labelledby="cf-job">
+          <div className="cx-section-head">
+            <h2 id="cf-job">What will you build first?</h2>
+          </div>
+          <p className="cx-quiet">
+            Pick one. Untl puts the six most likely sources first.
+          </p>
+          <div className="cf-jobs">
+            {JOBS.map((j) => (
+              <button
+                key={j.id}
+                type="button"
+                className="cf-job"
+                onClick={() => void pick(j.id)}
+              >
+                <strong>{j.label}</strong>
+                <span>{j.hint}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="cx-section" aria-labelledby="cf-suggested">
+        <div className="cx-section-head">
+          <h2 id="cf-suggested">Suggested for {jobLabel(job)}</h2>
+          {job && (
+            <button
+              type="button"
+              className="u-link"
+              onClick={() => setShowJobs((v) => !v)}
+            >
+              {showJobs ? "Close" : "Change job"}
+            </button>
+          )}
+        </div>
+        {showJobs && job && (
+          <div className="cf-jobs">
+            {JOBS.map((j) => (
+              <button
+                key={j.id}
+                type="button"
+                className="cf-job"
+                onClick={() => void pick(j.id)}
+              >
+                <strong>{j.label}</strong>
+                <span>{j.hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="cf-grid">
+          {suggested.map((entry) => (
+            <article className="cf-card" key={entry.id}>
+              <div className="cf-card-name">
+                <SourceLogo id={entry.id} fallback={entry.flow === "csv" ? <FileSpreadsheet size={16} /> : undefined} />
+                <strong>{entry.title}</strong>
+              </div>
+              <p className="cf-card-line">{entry.line}</p>
+              <div className="cf-card-actions">{action(entry)}</div>
+            </article>
+          ))}
+        </div>
+        <div className="cf-sample">
+          <span className="cf-sample-icon" aria-hidden="true">
+            <Sparkles size={15} />
+          </span>
+          <p>
+            <strong>No data yet? Try a sample SaaS dataset.</strong>
+            <span>Accounts, contacts, deals, tickets and product usage, linked. Made-up rows.</span>
+          </p>
+          <button
+            type="button"
+            className="cx-btn"
+            onClick={() => void onSample()}
+            disabled={sampleBusy}
+          >
+            {sampleBusy ? "Loading…" : "Load sample"}
+          </button>
+        </div>
+      </section>
+
+      <section className="cx-section" aria-labelledby="cf-all">
+        <div className="cx-section-head">
+          <h2 id="cf-all">All sources</h2>
+          <span className="cx-count">{results.length}</span>
+        </div>
+        <div className="cf-search">
+          <Search size={15} className="cx-quiet-icon" />
+          <input
+            className="cx-input"
+            aria-label="Search sources"
+            placeholder="Search sources, such as HubSpot or Snowflake"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <p className="cx-quiet">
+          A source with Request cannot be connected by Untl yet. Requesting
+          tells us which one to build next.
+        </p>
+        {categories.map((cat) => (
+          <div className="cf-cat" key={cat}>
+            <div className="cf-cat-head">{cat}</div>
+            {results
+              .filter((c) => c.category === cat)
+              .map((entry) => (
+                <div className="cf-row" key={entry.id}>
+                  <SourceLogo id={entry.id} fallback={entry.flow === "csv" ? <FileSpreadsheet size={16} /> : undefined} />
+                  <div className="cf-row-text">
+                    <strong>{entry.title}</strong>
+                    <span>{entry.line}</span>
+                  </div>
+                  <div className="cf-row-actions">{action(entry)}</div>
+                </div>
+              ))}
+          </div>
+        ))}
+        {error && (
+          <p className="cx-error" role="alert">
+            <AlertTriangle size={15} /> {error}
+          </p>
+        )}
+      </section>
+
+      <SourceHealthStrip health={health} />
+    </div>
+  );
+}
+
+function SourceHealthStrip({
+  health,
+}: {
+  health: ReturnType<typeof useSourceHealth>;
+}) {
+  const connected = (health.sources ?? []).filter(
+    (s) => s.status !== "missing",
+  );
+  return (
+    <div className="cf-health" aria-label="Source health">
+      <strong className="cx-label">Source health</strong>
+      {health.sources === null && !health.error ? (
+        <span className="cx-quiet">Checking sources…</span>
+      ) : connected.length === 0 ? (
+        <span className="cx-quiet">No sources connected yet.</span>
+      ) : (
+        connected.map((s) => (
+          <span className="cf-health-item" key={s.id}>
+            <SourceLogo id={s.id} />
+            <HealthDot status={s.status} />
+            <span>{s.name}</span>
+            {s.label && <span className="cf-quiet">{s.label}</span>}
+            <span className="cx-quiet">
+              {healthLabel(s.status)}
+              {s.detail ? `: ${s.detail}` : ""}
+            </span>
+          </span>
+        ))
+      )}
+      <button
+        type="button"
+        className="cx-btn"
+        onClick={() => void health.refresh()}
+        disabled={health.busy}
+      >
+        <RefreshCw size={14} />
+        {health.busy ? "Checking…" : "Check again"}
+      </button>
+      {health.error && <span className="cx-error">{health.error}</span>}
+    </div>
+  );
+}
+
+/* ---------- connect flow: database ---------- */
+
+function plainDbError(message: string): string {
+  if (
+    /private address|cloud metadata|only public addresses|link-local|shared|reserved|localhost/i.test(
+      message,
+    )
+  ) {
+    return `${message} A private address is inside your own network, such as 10.x, 192.168.x or localhost. Untl's server can reach only public addresses. Use a public endpoint, allow this server's address through your firewall, or connect through an OpenAPI URL or an MCP server.`;
+  }
+  return message;
+}
+
+function DatabaseFlow({
+  onClose,
+  onDone,
+}: {
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const uid = useId();
+  const [engine, setEngine] = useState<Engine>("postgres");
+  const [mode, setMode] = useState<"string" | "snippet">("snippet");
+  const [password, setPassword] = useState(() => generatePassword());
+  const [copied, setCopied] = useState<"" | "snippet" | "password">("");
+  const [url, setUrl] = useState("");
+  const [host, setHost] = useState("");
+  const [user, setUser] = useState("");
+  const [dbPassword, setDbPassword] = useState("");
+  const [database, setDatabase] = useState("");
+  const [warehouse, setWarehouse] = useState("");
+  const [role, setRole] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<{ label: string; tables: number } | null>(
+    null,
+  );
+  const snippet = readOnlySnippet(engine, password);
+  const info = ENGINES.find((e) => e.id === engine)!;
+
+  async function copy(what: "snippet" | "password", text: string) {
+    if (await copyText(text)) {
+      setCopied(what);
+      window.setTimeout(() => setCopied(""), 1800);
+    }
+  }
+
+  async function test(ev: FormEvent) {
+    ev.preventDefault();
+    if (busy || !info.liveTest) return;
+    setBusy(true);
+    setError("");
+    setResult(null);
+    try {
+      if (engine === "postgres") {
+        const out = await api<{ label: string; tables: number }>(
+          "/api/connections/postgres",
+          { url: url.trim() },
+        );
+        setResult({ label: out.label, tables: out.tables });
+      } else if (engine === "snowflake") {
+        const out = await api<{ label: string; tables: number }>(
+          "/api/connections/snowflake",
+          {
+            host: host.trim(),
+            user: user.trim(),
+            password: dbPassword,
+            database: database.trim(),
+            warehouse: warehouse.trim(),
+            role: role.trim(),
+          },
+        );
+        setResult({ label: out.label, tables: out.tables });
+      }
+    } catch (e) {
+      setError(
+        plainDbError(
+          e instanceof Error ? e.message : "Could not connect to the database.",
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const ready =
+    engine === "postgres"
+      ? url.trim() !== ""
+      : engine === "snowflake"
+        ? host.trim() !== "" &&
+          user.trim() !== "" &&
+          dbPassword !== "" &&
+          database.trim() !== ""
+        : false;
+
+  return (
+    <form className="cx-step" onSubmit={test} autoComplete="off">
+      <DialogHead
+        title="Connect a database"
+        sub="Untl only reads. The connection stays encrypted on the server and never reaches a page."
+        onBack={onClose}
+      />
+      <div className="cf-tabs" role="group" aria-label="Database engine">
+        {ENGINES_MAP(engine, setEngine, setResult, setError)}
+      </div>
+      <div className="cf-tabs" role="group" aria-label="Connection method">
+        <button
+          type="button"
+          className="cf-tab"
+          aria-pressed={mode === "snippet"}
+          onClick={() => setMode("snippet")}
+        >
+          Make me a read-only user
+        </button>
+        <button
+          type="button"
+          className="cf-tab"
+          aria-pressed={mode === "string"}
+          onClick={() => setMode("string")}
+        >
+          Paste a connection string
+        </button>
+      </div>
+
+      {mode === "snippet" ? (
+        <div className="cf-snippet">
+          <p className="cx-hint">
+            Run this once as a database admin. It creates a user that can only
+            read. The password was generated in this browser. Use it as is, or
+            change it here and in the snippet.
+          </p>
+          <div className="cx-field">
+            <label className="cx-label" htmlFor={`${uid}-pw`}>
+              Password
+            </label>
+            <div className="cx-secret">
+              <KeyRound size={15} className="cx-quiet-icon" />
+              <input
+                id={`${uid}-pw`}
+                className="cx-input cx-secret-input"
+                value={password}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) =>
+                  setPassword(e.target.value.replace(/['\\]/g, ""))
+                }
+              />
+              <button
+                type="button"
+                className="u-icon"
+                aria-label="New password"
+                onClick={() => setPassword(generatePassword())}
+              >
+                <RefreshCw size={15} />
+              </button>
+              <button
+                type="button"
+                className="u-icon"
+                aria-label="Copy password"
+                onClick={() => void copy("password", password)}
+              >
+                {copied === "password" ? (
+                  <Check size={15} />
+                ) : (
+                  <KeyRound size={15} />
+                )}
+              </button>
+            </div>
+          </div>
+          <pre className="cf-code" aria-label="Read-only user SQL">
+            {snippet}
+          </pre>
+          <div className="cf-card-actions">
+            <button
+              type="button"
+              className="cx-btn"
+              onClick={() => void copy("snippet", snippet)}
+            >
+              {copied === "snippet" ? (
+                <>
+                  <Check size={15} /> Copied
+                </>
+              ) : (
+                "Copy SQL"
+              )}
+            </button>
+            <span className="cx-quiet">
+              Then switch to Paste a connection string and fill in your host,
+              database and this password.
+            </span>
+          </div>
+        </div>
+      ) : (
+        <>
+          {engine === "postgres" && (
+            <div className="cx-field">
+              <label className="cx-label" htmlFor={`${uid}-url`}>
+                Connection string
+              </label>
+              <input
+                id={`${uid}-url`}
+                className="cx-input"
+                value={url}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={connectionString("postgres", "your-password")}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+              <p className="cx-hint">
+                Untl tests it live and scans the schema. Only public addresses
+                can be reached.
+              </p>
+            </div>
+          )}
+          {engine === "snowflake" && (
+            <>
+              <div className="cx-field">
+                <label className="cx-label" htmlFor={`${uid}-host`}>
+                  Account host
+                </label>
+                <input
+                  id={`${uid}-host`}
+                  className="cx-input"
+                  value={host}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="org-account.snowflakecomputing.com"
+                  onChange={(e) => setHost(e.target.value)}
+                />
+              </div>
+              <div className="cx-two">
+                <div className="cx-field">
+                  <label className="cx-label" htmlFor={`${uid}-user`}>
+                    User
+                  </label>
+                  <input
+                    id={`${uid}-user`}
+                    className="cx-input"
+                    value={user}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="untl_reader"
+                    onChange={(e) => setUser(e.target.value)}
+                  />
+                </div>
+                <div className="cx-field">
+                  <label className="cx-label" htmlFor={`${uid}-dbpw`}>
+                    Password
+                  </label>
+                  <input
+                    id={`${uid}-dbpw`}
+                    className="cx-input"
+                    type="password"
+                    value={dbPassword}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(e) => setDbPassword(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="cx-two">
+                <div className="cx-field">
+                  <label className="cx-label" htmlFor={`${uid}-db`}>
+                    Database
+                  </label>
+                  <input
+                    id={`${uid}-db`}
+                    className="cx-input"
+                    value={database}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="yourdb"
+                    onChange={(e) => setDatabase(e.target.value)}
+                  />
+                </div>
+                <div className="cx-field">
+                  <label className="cx-label" htmlFor={`${uid}-wh`}>
+                    Warehouse (optional)
+                  </label>
+                  <input
+                    id={`${uid}-wh`}
+                    className="cx-input"
+                    value={warehouse}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="COMPUTE_WH"
+                    onChange={(e) => setWarehouse(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="cx-field">
+                <label className="cx-label" htmlFor={`${uid}-role`}>
+                  Role (optional)
+                </label>
+                <input
+                  id={`${uid}-role`}
+                  className="cx-input"
+                  value={role}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="UNTL_READER"
+                  onChange={(e) => setRole(e.target.value)}
+                />
+              </div>
+            </>
+          )}
+          {engine === "mysql" && (
+            <p className="cx-hint">
+              Live test for MySQL is not ready yet. Copy the read-only user
+              snippet, or connect through an OpenAPI URL or an MCP server.{" "}
+              <button
+                type="button"
+                className="u-link"
+                onClick={() => setMode("snippet")}
+              >
+                Show the snippet
+              </button>
+            </p>
+          )}
+        </>
+      )}
+
+      {result && (
+        <p className="cf-result" role="status">
+          <Check size={15} /> Connected to {result.label}.{" "}
+          {plural(result.tables, "table")} found.
+        </p>
+      )}
+      {error && (
+        <p className="cx-error" role="alert">
+          <AlertTriangle size={15} /> {error}
+        </p>
+      )}
+      <footer className="cx-dialog-foot">
+        <span className="cx-quiet">Read only. Untl never writes to it.</span>
+        {result ? (
+          <button type="button" className="u-primary" onClick={onDone}>
+            Done
+          </button>
+        ) : !info.liveTest ? (
+          <button type="button" className="u-primary" disabled>
+            Test connection
+          </button>
+        ) : (
+          <button type="submit" className="u-primary" disabled={!ready || busy}>
+            {busy ? "Testing and scanning…" : "Test connection"}
+          </button>
+        )}
+      </footer>
+    </form>
+  );
+}
+
+function ENGINES_MAP(
+  active: Engine,
+  set: (e: Engine) => void,
+  clearResult: (r: null) => void,
+  clearError: (e: string) => void,
+) {
+  return ENGINES.map((e) => (
+    <button
+      type="button"
+      key={e.id}
+      className="cf-tab"
+      aria-pressed={active === e.id}
+      onClick={() => {
+        set(e.id);
+        clearResult(null);
+        clearError("");
+      }}
+    >
+      {e.label}
+    </button>
+  ));
+}
+
+/* ---------- connect flow: OpenAPI ---------- */
+
+type EndpointInfo = {
+  method: string;
+  path: string;
+  summary: string;
+  fields: { name: string; type: string }[];
+  query: string[];
+};
+
+type PreviewReply = {
+  fields: string[];
+  rows: DataRow[];
+  description: string;
+  origin: string;
+  name: string;
+};
+
+function OpenApiFlow({
+  taken,
+  onBack,
+  onSaved,
+}: {
+  taken: string[];
+  onBack: () => void;
+  onSaved: (d: Dataset) => Promise<void>;
+}) {
+  const uid = useId();
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [endpoints, setEndpoints] = useState<EndpointInfo[] | null>(null);
+  const [picked, setPicked] = useState("");
+  const [sample, setSample] = useState<Sample | null>(null);
+
+  useEffect(() => () => setToken(""), []);
+
+  async function connect(ev: FormEvent) {
+    ev.preventDefault();
+    if (busy || !url.trim()) return;
+    setBusy("connect");
+    setError("");
+    try {
+      const secret = token.trim();
+      setToken("");
+      setShow(false);
+      const out = await api<{ label: string; endpoints: EndpointInfo[] }>(
+        "/api/sources/openapi",
+        { url: url.trim(), token: secret || undefined },
+      );
+      setEndpoints(out.endpoints);
+      setPicked(out.endpoints[0]?.path ?? "");
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not read the OpenAPI document.",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function fetchSample(ev: FormEvent) {
+    ev.preventDefault();
+    if (!picked || busy) return;
+    setBusy("preview");
+    setError("");
+    try {
+      const out = await api<PreviewReply>("/api/sources/openapi/preview", {
+        path: picked,
+      });
+      checkSize(out.fields, out.rows);
+      const endpoint = endpoints?.find((e) => e.path === picked);
+      const raw = out.name || picked.split("/").filter(Boolean).pop() || "";
+      setSample({
+        provider: "openapi",
+        fields: out.fields,
+        rows: out.rows,
+        description: out.description || endpoint?.summary || "",
+        origin: out.origin,
+        name: proposeName(raw),
+      });
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not fetch a sample from this endpoint.",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (sample)
+    return (
+      <Review
+        sample={sample}
+        taken={taken}
+        onBack={() => setSample(null)}
+        onSaved={onSaved}
+      />
+    );
+
+  if (!endpoints) {
+    return (
+      <form className="cx-step" onSubmit={connect} autoComplete="off">
+        <DialogHead
+          title="Connect your product API"
+          sub="Paste the address of an OpenAPI 3 JSON document. Untl lists the GET endpoints that return records."
+          onBack={onBack}
+          step="Step 1 of 2"
+        />
+        <div className="cx-field">
+          <label className="cx-label" htmlFor={`${uid}-url`}>
+            OpenAPI URL
+          </label>
+          <input
+            id={`${uid}-url`}
+            className="cx-input"
+            value={url}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="https://api.example.com/openapi.json"
+            onChange={(e) => setUrl(e.target.value)}
+          />
+          <p className="cx-hint">
+            https only. Private and cloud metadata addresses are refused, and
+            redirects are not followed.
+          </p>
+        </div>
+        <div className="cx-field">
+          <label className="cx-label" htmlFor={`${uid}-token`}>
+            Bearer token (optional)
+          </label>
+          <div className="cx-secret">
+            <KeyRound size={15} className="cx-quiet-icon" />
+            <input
+              id={`${uid}-token`}
+              className="cx-input cx-secret-input"
+              type={show ? "text" : "password"}
+              value={token}
+              spellCheck={false}
+              autoComplete="off"
+              data-1p-ignore
+              data-lpignore="true"
+              onChange={(e) => setToken(e.target.value)}
+            />
+            <button
+              type="button"
+              className="u-icon"
+              aria-label={show ? "Hide token" : "Show token"}
+              onClick={() => setShow(!show)}
+            >
+              {show ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
+          <p className="cx-hint">
+            Sent as Authorization: Bearer. Untl stores it encrypted on the
+            server and never shows it again.
+          </p>
+        </div>
+        {error && (
+          <p className="cx-error" role="alert">
+            <AlertTriangle size={15} /> {error}
+          </p>
+        )}
+        <footer className="cx-dialog-foot">
+          <span className="cx-quiet">Only GET endpoints are read.</span>
+          <button
+            className="u-primary"
+            type="submit"
+            disabled={!url.trim() || !!busy}
+          >
+            {busy === "connect" ? "Reading document…" : "Read endpoints"}
+          </button>
+        </footer>
+      </form>
+    );
+  }
+
+  return (
+    <form className="cx-step" onSubmit={fetchSample}>
+      <DialogHead
+        title="Pick a list endpoint"
+        sub="These GET endpoints return an array of records. Pick one to turn into a list."
+        onBack={() => {
+          setEndpoints(null);
+          setError("");
+        }}
+        step="Step 2 of 2"
+      />
+      <div className="cf-endpoints" role="radiogroup" aria-label="Endpoints">
+        {endpoints.map((e) => (
+          <button
+            type="button"
+            key={e.path}
+            className="cf-endpoint"
+            role="radio"
+            aria-checked={picked === e.path}
+            aria-pressed={picked === e.path}
+            onClick={() => setPicked(e.path)}
+          >
+            <span className="cf-endpoint-path">GET {e.path}</span>
+            <span className="cf-endpoint-text">
+              <span>
+                {e.summary || "No summary"}
+                {e.fields.length > 0
+                  ? `, ${plural(e.fields.length, "field")}`
+                  : ""}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {error && (
+        <p className="cx-error" role="alert">
+          <AlertTriangle size={15} /> {error}
+        </p>
+      )}
+      <footer className="cx-dialog-foot">
+        <span className="cx-quiet">
+          {picked ? `GET ${picked}` : "Pick an endpoint."}
+        </span>
+        <button className="u-primary" type="submit" disabled={!picked || !!busy}>
+          {busy === "preview" ? "Fetching sample…" : "Fetch sample"}
+        </button>
+      </footer>
+    </form>
+  );
+}
+
+/* ---------- connect flow: MCP ---------- */
+
+type McpTool = {
+  name: string;
+  description: string;
+  args: { name: string; type: string; required: boolean; description: string }[];
+};
+
+type McpResource = { uri: string; name: string; description: string };
+
+function McpFlow({
+  taken,
+  onBack,
+  onSaved,
+}: {
+  taken: string[];
+  onBack: () => void;
+  onSaved: (d: Dataset) => Promise<void>;
+}) {
+  const uid = useId();
+  const [url, setUrl] = useState("");
+  const [token, setToken] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [tools, setTools] = useState<McpTool[] | null>(null);
+  const [resources, setResources] = useState<McpResource[]>([]);
+  const [picked, setPicked] = useState("");
+  const [args, setArgs] = useState<Record<string, string>>({});
+  const [sample, setSample] = useState<Sample | null>(null);
+
+  useEffect(() => () => setToken(""), []);
+
+  async function connect(ev: FormEvent) {
+    ev.preventDefault();
+    if (busy || !url.trim()) return;
+    setBusy("connect");
+    setError("");
+    try {
+      const secret = token.trim();
+      setToken("");
+      setShow(false);
+      const out = await api<{
+        label: string;
+        tools: McpTool[];
+        resources: McpResource[];
+      }>("/api/sources/mcp", { url: url.trim(), token: secret || undefined });
+      setTools(out.tools);
+      setResources(out.resources);
+      setPicked(out.tools[0]?.name ?? "");
+      setArgs({});
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not reach the MCP server.",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const tool = tools?.find((t) => t.name === picked);
+
+  async function fetchSample(ev: FormEvent) {
+    ev.preventDefault();
+    if (!picked || !tool || busy) return;
+    const filled: Record<string, string | number | boolean> = {};
+    for (const arg of tool.args) {
+      const raw = (args[arg.name] ?? "").trim();
+      if (raw === "") {
+        if (arg.required) {
+          setError(`Fill in ${arg.name}.`);
+          return;
+        }
+        continue;
+      }
+      if (arg.type === "number") {
+        const n = Number(raw);
+        if (!Number.isFinite(n)) {
+          setError(`${arg.name} must be a number.`);
+          return;
+        }
+        filled[arg.name] = n;
+      } else if (arg.type === "boolean") {
+        if (raw !== "true" && raw !== "false") {
+          setError(`${arg.name} must be true or false.`);
+          return;
+        }
+        filled[arg.name] = raw === "true";
+      } else {
+        filled[arg.name] = raw;
+      }
+    }
+    setBusy("preview");
+    setError("");
+    try {
+      const out = await api<PreviewReply>("/api/sources/mcp/preview", {
+        tool: picked,
+        args: filled,
+      });
+      checkSize(out.fields, out.rows);
+      setSample({
+        provider: "mcp",
+        fields: out.fields,
+        rows: out.rows,
+        description: out.description || tool.description || "",
+        origin: out.origin,
+        name: proposeName(out.name || picked),
+      });
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not fetch a sample from this tool.",
+      );
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (sample)
+    return (
+      <Review
+        sample={sample}
+        taken={taken}
+        onBack={() => setSample(null)}
+        onSaved={onSaved}
+      />
+    );
+
+  if (!tools) {
+    return (
+      <form className="cx-step" onSubmit={connect} autoComplete="off">
+        <DialogHead
+          title="Connect an MCP server"
+          sub="Paste the address of a remote MCP server (streamable HTTP). Untl lists its read tools and resources."
+          onBack={onBack}
+          step="Step 1 of 2"
+        />
+        <div className="cx-field">
+          <label className="cx-label" htmlFor={`${uid}-url`}>
+            MCP server URL
+          </label>
+          <input
+            id={`${uid}-url`}
+            className="cx-input"
+            value={url}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="https://mcp.example.com/mcp"
+            onChange={(e) => setUrl(e.target.value)}
+          />
+          <p className="cx-hint">
+            https only. Private and cloud metadata addresses are refused, and
+            redirects are not followed.
+          </p>
+        </div>
+        <div className="cx-field">
+          <label className="cx-label" htmlFor={`${uid}-token`}>
+            Bearer token (optional)
+          </label>
+          <div className="cx-secret">
+            <KeyRound size={15} className="cx-quiet-icon" />
+            <input
+              id={`${uid}-token`}
+              className="cx-input cx-secret-input"
+              type={show ? "text" : "password"}
+              value={token}
+              spellCheck={false}
+              autoComplete="off"
+              data-1p-ignore
+              data-lpignore="true"
+              onChange={(e) => setToken(e.target.value)}
+            />
+            <button
+              type="button"
+              className="u-icon"
+              aria-label={show ? "Hide token" : "Show token"}
+              onClick={() => setShow(!show)}
+            >
+              {show ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
+          <p className="cx-hint">
+            Sent as Authorization: Bearer. Untl stores it encrypted on the
+            server and never shows it again.
+          </p>
+        </div>
+        {error && (
+          <p className="cx-error" role="alert">
+            <AlertTriangle size={15} /> {error}
+          </p>
+        )}
+        <footer className="cx-dialog-foot">
+          <span className="cx-quiet">Read tools only. Write tools are not listed.</span>
+          <button
+            className="u-primary"
+            type="submit"
+            disabled={!url.trim() || !!busy}
+          >
+            {busy === "connect" ? "Connecting…" : "List tools"}
+          </button>
+        </footer>
+      </form>
+    );
+  }
+
+  return (
+    <form className="cx-step" onSubmit={fetchSample}>
+      <DialogHead
+        title="Pick a read tool"
+        sub="The tool's JSON result becomes a list. Tools that need no arguments, or only fixed values, are listed."
+        onBack={() => {
+          setTools(null);
+          setError("");
+        }}
+        step="Step 2 of 2"
+      />
+      <div className="cf-endpoints" role="radiogroup" aria-label="Read tools">
+        {tools.map((t) => (
+          <button
+            type="button"
+            key={t.name}
+            className="cf-endpoint"
+            role="radio"
+            aria-checked={picked === t.name}
+            aria-pressed={picked === t.name}
+            onClick={() => {
+              setPicked(t.name);
+              setArgs({});
+              setError("");
+            }}
+          >
+            <span className="cf-endpoint-path">{t.name}</span>
+            <span className="cf-endpoint-text">
+              <span>{t.description || "No description"}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {resources.length > 0 && (
+        <div className="cx-field">
+          <span className="cx-label">Resources on this server</span>
+          <ul className="cf-sentences">
+            {resources.map((r) => (
+              <li className="cf-sentence" key={r.uri}>
+                <strong>{r.name || r.uri}</strong>
+                <span className="cx-quiet">{r.description || r.uri}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {tool && tool.args.length > 0 && (
+        <div className="cf-args">
+          <span className="cx-label">Fixed values for this tool</span>
+          {tool.args.map((arg) => (
+            <div className="cx-field" key={arg.name}>
+              <label className="cx-label" htmlFor={`${uid}-${arg.name}`}>
+                {arg.name}
+                {arg.required ? " (required)" : ""}
+                <span className="cx-quiet"> {arg.type}</span>
+              </label>
+              <input
+                id={`${uid}-${arg.name}`}
+                className="cx-input"
+                value={args[arg.name] ?? ""}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={arg.description}
+                onChange={(e) =>
+                  setArgs((a) => ({ ...a, [arg.name]: e.target.value }))
+                }
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p className="cx-error" role="alert">
+          <AlertTriangle size={15} /> {error}
+        </p>
+      )}
+      <footer className="cx-dialog-foot">
+        <span className="cx-quiet">
+          {picked ? `Tool ${picked}` : "Pick a tool."}
+        </span>
+        <button className="u-primary" type="submit" disabled={!picked || !!busy}>
+          {busy === "preview" ? "Calling tool…" : "Fetch sample"}
+        </button>
+      </footer>
+    </form>
+  );
+}
+
+/* ---------- connect flow: map naming in 30 seconds ---------- */
+
+export function NamingDialog({
+  datasets,
+  edges,
+  suggestions,
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  datasets: Dataset[];
+  edges?: Edge[];
+  suggestions?: Suggestion[];
+  busy: boolean;
+  error: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const byId = new Map(datasets.map((d) => [d.id, d]));
+  const sentences: { key: string; text: string }[] = suggestions
+    ? suggestions.flatMap((s) => {
+        const from = byId.get(s.fromId);
+        const to = byId.get(s.toId);
+        if (!from || !to) return [];
+        return [
+          {
+            key: `${s.fromId}:${s.fromField}:${s.toId}`,
+            text: `${to.name} has many ${pluralName(from.name)}`,
+          },
+        ];
+      })
+    : (edges ?? []).flatMap((e) => {
+        const from = byId.get(e.fromId);
+        const to = byId.get(e.toId);
+        if (!from || !to) return [];
+        return [
+          {
+            key: e.id,
+            text: `${to.name} has many ${pluralName(from.name)}`,
+          },
+        ];
+      });
+
+  return (
+    <Dialog label="Your map is ready" onClose={onClose}>
+      <div className="cx-step">
+        <DialogHead
+          title="Your map is ready"
+          sub="Untl named the objects and proposed the links. One click confirms them. You can edit any link later on Connections."
+        />
+        {sentences.length === 0 ? (
+          <p className="cx-quiet">
+            Untl named the objects. Add links later on Connections.
+          </p>
+        ) : (
+          <ul className="cf-sentences" aria-label="Proposed links">
+            {sentences.map((s) => (
+              <li className="cf-sentence" key={s.key}>
+                <Link size={14} className="cx-quiet-icon" /> {s.text}
+              </li>
+            ))}
+          </ul>
+        )}
+        {error && (
+          <p className="cx-error" role="alert">
+            <AlertTriangle size={15} /> {error}
+          </p>
+        )}
+        <footer className="cx-dialog-foot">
+          <span className="cx-quiet">Edits come later on this page.</span>
+          <button
+            type="button"
+            className="u-primary"
+            onClick={onConfirm}
+            disabled={busy}
+          >
+            {busy ? "Saving…" : "Looks right"}
+          </button>
+        </footer>
+      </div>
+    </Dialog>
   );
 }

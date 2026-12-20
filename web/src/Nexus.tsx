@@ -30,7 +30,8 @@ const when = (ms: number) =>
     minute: "2-digit",
   });
 
-export default function Nexus() {
+// bare: only the list of calls, for the AI model group in Settings.
+export default function Nexus({ bare = false }: { bare?: boolean } = {}) {
   const [data, setData] = useState<ReceiptsData | null>(null);
   const [error, fail] = useState("");
   const [busy, work] = useState(false);
@@ -56,24 +57,26 @@ export default function Nexus() {
     );
   return (
     <section className="nx">
-      <div className="u-row nx-head">
-        <div>
-          <h1>Nexus</h1>
-          <p>
-            Totals cover the latest 50 receipts in this workspace. A build can
-            include several replies. Receipts contain no prompts or rows.
-          </p>
+      {!bare && (
+        <div className="u-row nx-head">
+          <div>
+            <h1>Nexus</h1>
+            <p>
+              Totals cover the latest 50 receipts in this workspace. A build can
+              include several replies. Receipts contain no prompts or rows.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="u-link"
+            disabled={busy}
+            onClick={() => void load()}
+          >
+            <RefreshCw size={14} />
+            {busy ? "Refreshing…" : "Refresh"}
+          </button>
         </div>
-        <button
-          type="button"
-          className="u-link"
-          disabled={busy}
-          onClick={() => void load()}
-        >
-          <RefreshCw size={14} />
-          {busy ? "Refreshing…" : "Refresh"}
-        </button>
-      </div>
+      )}
       {error && (
         <div role="alert" className="error">
           <span>{error}</span>
@@ -82,7 +85,7 @@ export default function Nexus() {
           </button>
         </div>
       )}
-      {data?.nexus?.state === "open" && (
+      {!bare && data?.nexus?.state === "open" && (
         <p role="status" className="nx-meta nx-breaker">
           {data.nexus.text ??
             "Nexus Auto is slow or down. Builds use the backup model until it recovers."}
@@ -91,61 +94,63 @@ export default function Nexus() {
       )}
       {data && (
         <>
-          <div className="nx-totals">
-            <div>
-              <small>Receipts</small>
-              <strong>{data.receipts.length}</strong>
-            </div>
-            <div>
-              <small>Reported tokens</small>
-              <strong>{data.totals.tokens.toLocaleString("en-US")}</strong>
-              <span className="nx-split">
-                {data.totals.promptTokens.toLocaleString("en-US")} prompt ·{" "}
-                {data.totals.completionTokens.toLocaleString("en-US")}{" "}
-                completion
-              </span>
-            </div>
-            {data.receipts.some((r) => r.costUsd != null) && (
+          {!bare && (
+            <div className="nx-totals">
               <div>
-                <small>Reported cost</small>
-                <strong>
-                  {formatCost(
-                    data.totals.costUsd ??
-                      data.receipts.reduce(
-                        (sum, r) => sum + (r.costUsd ?? 0),
-                        0,
-                      ),
-                  )}
-                </strong>
+                <small>Receipts</small>
+                <strong>{data.receipts.length}</strong>
+              </div>
+              <div>
+                <small>Reported tokens</small>
+                <strong>{data.totals.tokens.toLocaleString("en-US")}</strong>
                 <span className="nx-split">
-                  {data.receipts.filter((r) => r.costUsd != null).length} of{" "}
-                  {plural(data.receipts.length, "receipt")} priced
+                  {data.totals.promptTokens.toLocaleString("en-US")} prompt ·{" "}
+                  {data.totals.completionTokens.toLocaleString("en-US")}{" "}
+                  completion
                 </span>
               </div>
-            )}
-            <div className="nx-models-tile">
-              <small>Receipts by final model</small>
-              {data.totals.models.length ? (
-                <ul className="nx-models">
-                  {data.totals.models.map((m) => (
-                    <li key={m.source + ":" + m.model}>
-                      <span>{receiptModel(m.source, m.model)}</span>
-                      <span>
-                        {plural(m.calls, "receipt")}
-                        {m.source === "byok"
-                          ? " · your key"
-                          : m.source === "operator"
-                            ? " · operator key"
-                            : " · Nexus"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <strong>None yet</strong>
+              {data.receipts.some((r) => r.costUsd != null) && (
+                <div>
+                  <small>Reported cost</small>
+                  <strong>
+                    {formatCost(
+                      data.totals.costUsd ??
+                        data.receipts.reduce(
+                          (sum, r) => sum + (r.costUsd ?? 0),
+                          0,
+                        ),
+                    )}
+                  </strong>
+                  <span className="nx-split">
+                    {data.receipts.filter((r) => r.costUsd != null).length} of{" "}
+                    {plural(data.receipts.length, "receipt")} priced
+                  </span>
+                </div>
               )}
+              <div className="nx-models-tile">
+                <small>Receipts by final model</small>
+                {data.totals.models.length ? (
+                  <ul className="nx-models">
+                    {data.totals.models.map((m) => (
+                      <li key={m.source + ":" + m.model}>
+                        <span>{receiptModel(m.source, m.model)}</span>
+                        <span>
+                          {plural(m.calls, "receipt")}
+                          {m.source === "byok"
+                            ? " · your key"
+                            : m.source === "operator"
+                              ? " · operator key"
+                              : " · Nexus"}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <strong>None yet</strong>
+                )}
+              </div>
             </div>
-          </div>
+          )}
           {data.receipts.length ? (
             <div className="nx-list">
               {data.receipts.map((r, i) => (
@@ -173,7 +178,10 @@ export default function Nexus() {
                   {!!r.priorModels?.length && (
                     <p className="nx-meta">
                       Earlier {r.priorModels.length === 1 ? "reply" : "replies"}{" "}
-                      from {r.priorModels.map((m) => receiptModel(r.source, m)).join(", ")}
+                      from{" "}
+                      {r.priorModels
+                        .map((m) => receiptModel(r.source, m))
+                        .join(", ")}
                     </p>
                   )}
                   <p className="nx-meta">

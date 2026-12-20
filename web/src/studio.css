@@ -90,7 +90,7 @@
 .studio-modal label input,
 .studio-revise input {
   display: block;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   width: 100%;
   min-width: 0;
@@ -159,7 +159,7 @@
   padding: 16px 28px;
   background: var(--panel);
   border-top: 1px solid var(--line);
-  border-radius: 0 0 18px 18px;
+  border-radius: 0 0 16px 16px;
 }
 @media (max-width: 760px) {
   .studio-modal > .studio-footer {
@@ -192,7 +192,7 @@
   background: transparent;
 }
 .studio-title {
-  border-radius: 7px;
+  border-radius: 6px;
   padding: 6px 8px;
 }
 .studio-title:hover {
@@ -209,7 +209,7 @@
   gap: 6px;
 }
 .studio-frame {
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--line);
   box-shadow: var(--soft);
@@ -248,7 +248,7 @@
   padding: 10px 12px;
   margin: 0 0 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel);
   color: var(--accent);
   font-size: 13px;
@@ -264,7 +264,7 @@
   outline-offset: 2px;
 }
 .studio-progress:focus-visible {
-  border-radius: 10px;
+  border-radius: 12px;
 }
 .studio:focus {
   outline: none;
@@ -306,7 +306,7 @@
   padding: 10px 12px;
   margin: 0 0 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--paper);
 }
 .studio-versions-bar {
@@ -481,7 +481,7 @@
 .studio-ask-row input {
   flex: 1;
   min-width: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--paper);
   padding: 9px 11px;
@@ -551,7 +551,7 @@
 }
 .scope-item {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   margin: 8px 0;
 }
 .scope-row,
@@ -669,7 +669,7 @@
     padding: 14px 10px;
   }
   .studio-shared h1 {
-    font-size: 17px;
+    font-size: 16px;
   }
   .studio-title {
     font-size: 16px;

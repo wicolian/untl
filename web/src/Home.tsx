@@ -1,6 +1,4 @@
-import { Billing } from "./Billing";
 import {
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -27,13 +25,14 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
-import { BrandSettings } from "./BrandSettings";
 import CustomList from "./CustomList";
 import { aiApps } from "./skills/aiApps";
 import { readyMade } from "./skills/readyMade";
 import type { AgentDraftSummary, AppSummary } from "./v2types";
-import type { Run, State } from "./types";
-import Members from "./Members";
+import type { Run } from "./types";
+import { AppLedger, EmptyLedger, type DraftProject } from "./AppLedger";
+import { jobChips, jobs, useWorkspaceJob } from "./jobs";
+import { useRole } from "./role";
 
 export const starterPrompts: {
   label: string;
@@ -64,65 +63,150 @@ export const starterPrompts: {
   },
 ];
 
-export type TemplateCategory = "ai" | "forms" | "data";
+export type TemplateCategory =
+  | "sales"
+  | "partner"
+  | "ops"
+  | "customer"
+  | "internal"
+  | "other";
 export type TemplateMeta = {
   key: string;
   title: string;
   detail: string;
   category: TemplateCategory;
   icon: typeof Sparkles;
-  kind: "ai" | "skill" | "ready" | "guided";
+  kind: "ai" | "skill" | "ready" | "guided" | "starter" | "standin";
 };
 
+// Where each built-in template sits. Business starters first; samples made
+// for a single team or a cause sit under Other.
+const placed: Record<string, TemplateCategory> = {
+  "ai-0": "other", // Relief desk
+  "ai-1": "ops", // Bid room
+  "ai-2": "ops", // Support surge desk
+  "ready-0": "partner", // Event check-in
+  "ready-1": "other", // Team poll
+  "ready-2": "internal", // Stock count follow-up
+  "ready-3": "internal", // Shift swap
+  "ready-4": "customer", // Customer feedback
+  "ready-5": "internal", // Equipment loan
+  "ready-6": "partner", // Training sign-up
+  "ready-7": "ops", // Incident log
+};
+
+// The starters the server builds (src/templates/starters.rs). Each opens as
+// a draft with sample rows; nothing goes out until the owner shares it.
+const starterMeta: TemplateMeta[] = [
+  {
+    key: "starter-sales-poc",
+    title: "Sales POC",
+    detail: "The prospect's records, a chart and call notes, ready for the call",
+    category: "sales",
+    icon: Sparkles,
+    kind: "starter",
+  },
+  {
+    key: "starter-poc-dashboard",
+    title: "Custom dashboard",
+    detail: "Key numbers, a chart and a table on product data, for one prospect",
+    category: "sales",
+    icon: Sparkles,
+    kind: "starter",
+  },
+  {
+    key: "starter-poc-approval",
+    title: "Approval flow",
+    detail: "The prospect asks, your team approves or rejects with a reason",
+    category: "sales",
+    icon: CircleCheck,
+    kind: "starter",
+  },
+  {
+    key: "starter-poc-integration",
+    title: "Integration preview",
+    detail: "Run the prospect's records through your integration, with a log",
+    category: "sales",
+    icon: RefreshCw,
+    kind: "starter",
+  },
+  {
+    key: "starter-hackathon",
+    title: "Hackathon portal",
+    detail: "Teams submit, judges score, a leaderboard ranks them",
+    category: "partner",
+    icon: Vote,
+    kind: "starter",
+  },
+  {
+    key: "starter-buildathon",
+    title: "Buildathon portal",
+    detail: "Register, submit with proof, run demos and challenges, judge and publish",
+    category: "partner",
+    icon: Sparkles,
+    kind: "starter",
+  },
+  {
+    key: "starter-admin-console",
+    title: "Admin console",
+    detail: "Change customer records with before and after, and an audit log",
+    category: "ops",
+    icon: Database,
+    kind: "starter",
+  },
+];
+
 const skillMeta: TemplateMeta[] = [
+  {
+    key: "skill-1",
+    title: "Review changes",
+    detail: "Approve suggested data corrections before they are saved",
+    category: "ops",
+    icon: Database,
+    kind: "skill",
+  },
   {
     key: "stock",
     title: "Stock count",
     detail: "Recount only the differences",
-    category: "data",
+    category: "ops",
     icon: PackageCheck,
+    kind: "skill",
+  },
+  {
+    key: "skill-3",
+    title: "Customer lifecycle",
+    detail: "Prepare onboarding steps and reply drafts for each customer",
+    category: "customer",
+    icon: MessageSquareText,
+    kind: "skill",
+  },
+  {
+    key: "skill-2",
+    title: "Campaign studio",
+    detail: "Edit, preview and archive customer newsletters",
+    category: "customer",
+    icon: Mail,
     kind: "skill",
   },
   {
     key: "skill-0",
     title: "Seat booking",
     detail: "Sessions with real seat limits",
-    category: "forms",
+    category: "partner",
     icon: CalendarCheck,
-    kind: "skill",
-  },
-  {
-    key: "skill-1",
-    title: "Review changes",
-    detail: "Approve suggested data corrections",
-    category: "data",
-    icon: Database,
-    kind: "skill",
-  },
-  {
-    key: "skill-2",
-    title: "Campaign studio",
-    detail: "Edit, preview and archive newsletters",
-    category: "data",
-    icon: Mail,
-    kind: "skill",
-  },
-  {
-    key: "skill-3",
-    title: "Customer lifecycle",
-    detail: "Prepare onboarding and reply drafts",
-    category: "forms",
-    icon: MessageSquareText,
     kind: "skill",
   },
 ];
 
 export const templateCatalog: TemplateMeta[] = [
+  ...starterMeta,
+  ...skillMeta,
   ...aiApps.map((s, i) => ({
     key: "ai-" + i,
     title: s.title,
     detail: s.detail,
-    category: "ai" as TemplateCategory,
+    category: placed["ai-" + i] ?? "other",
     icon: s.icon as typeof Sparkles,
     kind: "ai" as const,
   })),
@@ -130,17 +214,23 @@ export const templateCatalog: TemplateMeta[] = [
     key: "ready-" + i,
     title: s.title,
     detail: s.detail,
-    category: "forms" as TemplateCategory,
+    category: placed["ready-" + i] ?? "other",
     icon: s.icon as typeof Sparkles,
     kind: "ready" as const,
   })),
-  ...skillMeta.filter((s) => s.category === "forms"),
-  ...skillMeta.filter((s) => s.category === "data"),
+  {
+    key: "standin",
+    title: "Stand-in",
+    detail: "Keep a job moving while its usual tool is down",
+    category: "internal",
+    icon: Hourglass,
+    kind: "standin",
+  },
   {
     key: "guided",
     title: "Guided workflows",
-    detail: "Review, check-in and awards from your list",
-    category: "data",
+    detail: "Review, check-in and awards from a saved list",
+    category: "internal",
     icon: Workflow as typeof Sparkles,
     kind: "guided",
   },
@@ -150,12 +240,12 @@ export const templateByKey = (key: string) =>
   templateCatalog.find((t) => t.key === key);
 
 const homeTemplateKeys = [
-  "ai-0",
-  "ai-1",
+  "starter-sales-poc",
+  "starter-poc-approval",
+  "starter-admin-console",
+  "starter-hackathon",
   "ai-2",
   "ready-0",
-  "skill-0",
-  "ready-1",
 ];
 
 // Real captures of each template running on its own sample data.
@@ -219,6 +309,15 @@ export type HomeProps = {
   onAllTemplates: () => void;
   onOpenTemplate: (key: string) => void;
   onExample: (prompt: string) => void;
+  // The ledger: every app with its Until line. Without it Home shows the
+  // short recent list.
+  apps?: AppSummary[];
+  // Map objects the prompt can @-mention; picking one attaches it as data.
+  mentions?: { id: string; name: string; detail: string }[];
+  onMention?: (id: string) => void;
+  // Studio drafts (projects never published), listed with the apps.
+  projects?: DraftProject[];
+  onOpenProject?: (projectId: string) => void;
 };
 
 export function Home({
@@ -239,17 +338,55 @@ export function Home({
   onAllTemplates,
   onOpenTemplate,
   onExample,
+  apps,
+  mentions = [],
+  onMention,
+  projects = [],
+  onOpenProject,
 }: HomeProps) {
   const input = useRef<HTMLTextAreaElement>(null);
+  const job = useWorkspaceJob();
+  const chips =
+    job && job !== "other"
+      ? jobChips[job].map((c) => ({ label: c.label, prompt: c.prompt, icon: Sparkles }))
+      : starterPrompts;
+  const jobLabel = jobs.find((j) => j.key === job)?.label;
+  const [mention, setMention] = useState<{ query: string; at: number } | null>(null);
+  const [active, setActive] = useState(0);
+  const matches = mention
+    ? mentions
+        .filter((m) => m.name.toLowerCase().includes(mention.query.toLowerCase()))
+        .slice(0, 6)
+    : [];
+  function readMention(el: HTMLTextAreaElement) {
+    const before = el.value.slice(0, el.selectionStart ?? el.value.length);
+    const m = /(^|\s)@([^\s@]{0,40})$/.exec(before);
+    if (m && mentions.length) {
+      setMention({ query: m[2], at: before.length - m[2].length - 1 });
+      setActive(0);
+    } else setMention(null);
+  }
+  function pickMention(item: { id: string; name: string }) {
+    if (!mention) return;
+    const el = input.current;
+    const end = el?.selectionStart ?? prompt.length;
+    const next = prompt.slice(0, mention.at) + "@" + item.name + " " + prompt.slice(end);
+    write(next);
+    onPromptChange();
+    onMention?.(item.id);
+    setMention(null);
+    const caret = mention.at + item.name.length + 2;
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(caret, caret);
+    });
+  }
   const cards = homeTemplateKeys
     .map(templateByKey)
     .filter((t): t is TemplateMeta => !!t);
   return (
     <section className="home">
       <div className="hero">
-        <span className="signature">
-          <img src="/mark.svg" alt="" />
-        </span>
         <h1>What do you want to build?</h1>
         <p>Describe an app. Connect data if you need it.</p>
       </div>
@@ -264,10 +401,39 @@ export function Home({
           onChange={(e) => {
             write(e.target.value);
             onPromptChange();
+            readMention(e.target);
           }}
+          onBlur={() => setTimeout(() => setMention(null), 120)}
           disabled={!!busy}
-          placeholder="Build a launch countdown with a checklist for the team…"
+          placeholder={
+            mentions.length
+              ? "Build a usage dashboard for @Accounts, ending when the deal closes…"
+              : "Build a launch countdown with a checklist for the team…"
+          }
+          role="combobox"
+          aria-expanded={matches.length > 0}
+          aria-controls="mention-list"
+          aria-autocomplete="list"
+          aria-activedescendant={matches.length ? "mention-" + active : undefined}
           onKeyDown={(e) => {
+            if (matches.length) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const step = e.key === "ArrowDown" ? 1 : -1;
+                setActive((i) => (i + step + matches.length) % matches.length);
+                return;
+              }
+              if (e.key === "Enter" || e.key === "Tab") {
+                e.preventDefault();
+                pickMention(matches[active]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMention(null);
+                return;
+              }
+            }
             // Enter sends, Shift+Enter adds a line, as in the editor chat.
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -275,6 +441,28 @@ export function Home({
             }
           }}
         />
+        {matches.length > 0 && (
+          <ul className="mention-list" id="mention-list" role="listbox" aria-label="Map objects">
+            {matches.map((m, i) => (
+              <li
+                key={m.id}
+                id={"mention-" + i}
+                role="option"
+                aria-selected={i === active}
+                className={i === active ? "is-active" : ""}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pickMention(m);
+                }}
+                onMouseEnter={() => setActive(i)}
+              >
+                <Database size={14} strokeWidth={1.5} />
+                <strong>{m.name}</strong>
+                <small>{m.detail}</small>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="tools">
           {tools}
           <button
@@ -292,8 +480,17 @@ export function Home({
         </div>
       </div>
       {below}
-      <div className="home-examples" aria-label="Example requests">
-        {starterPrompts.map((p) => (
+      {mentions.length > 0 && (
+        <p className="composehint">
+          Type @ to use an object from your map.
+        </p>
+      )}
+      <div
+        className="home-examples"
+        aria-label={jobLabel ? "Apps for a " + jobLabel : "Example requests"}
+      >
+        {jobLabel && <span className="home-job">{jobLabel}</span>}
+        {chips.map((p) => (
           <button
             key={p.label}
             type="button"
@@ -313,7 +510,21 @@ export function Home({
         onOpen={onOpenDraft}
         onRefresh={onRefresh}
       />
-      {recent.length > 0 && (
+      {apps &&
+        (apps.length || (onOpenProject && projects.length) ? (
+          <AppLedger
+            apps={apps}
+            drafts={onOpenProject ? projects : []}
+            onOpen={onOpen}
+            onOpenDraft={onOpenProject}
+            onAll={onAllApps}
+            limit={6}
+            onChanged={() => void onRefresh()}
+          />
+        ) : (
+          <EmptyLedger first={recent.length === 0} />
+        ))}
+      {!apps && recent.length > 0 && (
         <section className="home-section">
           <div className="u-row">
             <h2>Your apps</h2>
@@ -445,11 +656,37 @@ export function AgentDrafts({
   );
 }
 
-const filters: { id: "all" | TemplateCategory; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "ai", label: "AI apps" },
-  { id: "forms", label: "Forms and lists" },
-  { id: "data", label: "With your data" },
+export const templateCategories: {
+  id: TemplateCategory;
+  label: string;
+  lede: string;
+}[] = [
+  {
+    id: "sales",
+    label: "Sales POCs",
+    lede: "Show a prospect your product on their own data, then close it when the deal is decided.",
+  },
+  {
+    id: "partner",
+    label: "Partner and events",
+    lede: "Portals for partners, hackathons and events, open for as long as they run.",
+  },
+  {
+    id: "ops",
+    label: "Ops consoles",
+    lede: "Approve, fix and triage live records, with a log of who changed what.",
+  },
+  {
+    id: "customer",
+    label: "Customer apps",
+    lede: "Things your customers fill in or read: onboarding, feedback, newsletters.",
+  },
+  {
+    id: "internal",
+    label: "Internal tools",
+    lede: "Small tools for your own team, from equipment loans to stand-ins.",
+  },
+  { id: "other", label: "Other", lede: "Samples that show what a short-lived app can do." },
 ];
 
 export function TemplatesPage({
@@ -470,7 +707,14 @@ export function TemplatesPage({
   refresh: () => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | TemplateCategory>("all");
+  const [filter, setFilter] = useState<"all" | TemplateCategory>(() => {
+    const want = new URLSearchParams(location.hash.split("?")[1] ?? "").get("c");
+    return templateCategories.some((c) => c.id === want) ? (want as TemplateCategory) : "all";
+  });
+  const pick = (id: "all" | TemplateCategory) => {
+    setFilter(id);
+    history.replaceState(null, "", "#templates" + (id === "all" ? "" : "?c=" + id));
+  };
   const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -503,7 +747,38 @@ export function TemplatesPage({
       <div className="u-row tpl-head">
         <div>
           <h1>Templates</h1>
-          <p>Open one with no model call. Edit it before you launch.</p>
+          <p>Each opens as a draft with sample rows and no model call. Nothing goes out until you share it.</p>
+        </div>
+      </div>
+      <div className="tpl-controls">
+        <label className="tpl-search">
+          <Search size={15} />
+          <input
+            type="search"
+            aria-label="Search templates"
+            placeholder="Search templates"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <div className="tpl-filters" role="group" aria-label="Show templates for">
+          {[{ id: "all" as const, label: "All" }, ...templateCategories].map((f) => {
+            const count = templateCatalog.filter(
+              (t) => f.id === "all" || t.category === f.id,
+            ).length;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={filter === f.id}
+                className={filter === f.id ? "active" : ""}
+                onClick={() => pick(f.id)}
+              >
+                {f.label}
+                <span className="tpl-count">{count}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="tpl-import">
           <button
@@ -524,47 +799,38 @@ export function TemplatesPage({
           </button>
         </div>
       </div>
-      <div className="tpl-controls">
-        <label className="tpl-search">
-          <Search size={15} />
-          <input
-            type="search"
-            aria-label="Search templates"
-            placeholder="Search templates"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        <div className="tpl-filters" role="group" aria-label="Filter templates">
-          {filters.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              aria-pressed={filter === f.id}
-              className={filter === f.id ? "active" : ""}
-              onClick={() => setFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-      </div>
       {shown.length ? (
-        <div className="tpl-grid tpl-grid-all">
-          {shown.map((item) => (
-            <TemplateCard key={item.key} item={item} onOpen={onOpen} />
-          ))}
-        </div>
+        templateCategories
+          .filter((c) => shown.some((t) => t.category === c.id))
+          .map((c) => (
+            <section
+              key={c.id}
+              className="tpl-group"
+              aria-labelledby={"tpl-group-" + c.id}
+            >
+              <div className="tpl-group-head">
+                <h2 id={"tpl-group-" + c.id}>{c.label}</h2>
+                <p>{c.lede}</p>
+              </div>
+              <div className="tpl-grid tpl-grid-all">
+                {shown
+                  .filter((t) => t.category === c.id)
+                  .map((item) => (
+                    <TemplateCard key={item.key} item={item} onOpen={onOpen} />
+                  ))}
+              </div>
+            </section>
+          ))
       ) : (
         <div className="zero">
           <Search />
           <h3>No templates match</h3>
-          <p>Try a shorter word or another filter.</p>
+          <p>Try a shorter word or another group.</p>
           <button
             className="u-link"
             onClick={() => {
               setQuery("");
-              setFilter("all");
+              pick("all");
             }}
           >
             Clear search
@@ -630,29 +896,48 @@ export function TemplatesPage({
 export function AppsPage({
   runs,
   apps,
+  projects = [],
   onOpen,
+  onOpenDraft,
   onNew,
   onStartPrompt,
   tools,
 }: {
   runs: Run[];
   apps: AppSummary[];
+  projects?: DraftProject[];
   onOpen: (id: string) => void;
+  onOpenDraft?: (projectId: string) => void;
   onNew: () => void;
   onStartPrompt: (text: string) => void;
   tools?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [prompt, setPrompt] = useState("");
-  const total = runs.length + apps.length;
+  const viewer = useRole() === "viewer";
+  const drafts = onOpenDraft ? projects : [];
+  const total = runs.length + apps.length + drafts.length;
+  if (!total && viewer)
+    return (
+      <section className="library apps-page">
+        <div className="u-row">
+          <h1>Apps</h1>
+        </div>
+        <div className="apps-empty">
+          <p>No apps yet. Owners and builders make apps here, and you will see them when they do.</p>
+        </div>
+      </section>
+    );
   if (!total)
     return (
       <section className="library apps-page">
         <div className="u-row">
           <h1>Apps</h1>
-          <button className="u-primary" onClick={onNew}>
-            New app
-          </button>
+          {!viewer && (
+            <button className="u-primary" onClick={onNew}>
+              New app
+            </button>
+          )}
         </div>
         <div className="apps-empty">
           <p>No apps yet. Describe the one you need.</p>
@@ -684,7 +969,7 @@ export function AppsPage({
         </div>
         {tools && (
           <details className="apps-more">
-            <summary>More</summary>
+            <summary>Results, retention and repeats</summary>
             {tools}
           </details>
         )}
@@ -694,9 +979,11 @@ export function AppsPage({
     <section className="library apps-page">
       <div className="u-row">
         <h1>Apps</h1>
-        <button className="u-primary" onClick={onNew}>
-          New app
-        </button>
+        {!viewer && (
+          <button className="u-primary" onClick={onNew}>
+            New app
+          </button>
+        )}
       </div>
       {total > 6 && (
         <label className="tpl-search apps-search">
@@ -710,191 +997,27 @@ export function AppsPage({
           />
         </label>
       )}
-      <CustomList runs={runs} apps={apps} query={query} open={onOpen} />
+      {(apps.length > 0 || drafts.length > 0) && (
+        <AppLedger
+          apps={apps.filter((a) =>
+            a.title.toLowerCase().includes(query.trim().toLowerCase()),
+          )}
+          drafts={drafts.filter((d) =>
+            d.title.toLowerCase().includes(query.trim().toLowerCase()),
+          )}
+          onOpen={onOpen}
+          onOpenDraft={onOpenDraft}
+        />
+      )}
+      {runs.length > 0 && (
+        <CustomList runs={runs} apps={[]} query={query} open={onOpen} />
+      )}
       {tools && (
         <details className="apps-more">
-          <summary>More</summary>
+          <summary>Results, retention and repeats</summary>
           {tools}
         </details>
       )}
-    </section>
-  );
-}
-
-export type SettingsSection =
-  | "connections"
-  | "brand"
-  | "nexus"
-  | "keys"
-  | "slack"
-  | "standins"
-  | "workflows"
-  | "plan"
-  | "members"
-  | "account";
-
-const sectionList: { id: SettingsSection; label: string }[] = [
-  { id: "connections", label: "Connections" },
-  { id: "brand", label: "Brand" },
-  { id: "nexus", label: "Nexus usage" },
-  { id: "keys", label: "Model keys" },
-  { id: "slack", label: "Slack" },
-  { id: "standins", label: "Stand-ins" },
-  { id: "workflows", label: "Workflows" },
-  { id: "members", label: "Members" },
-  { id: "account", label: "Account" },
-];
-
-export function SettingsPage({
-  section,
-  user,
-  demo,
-  runtime,
-  hasKey,
-  slackLinked,
-  connections,
-  nexus,
-  keys,
-  slack,
-  standins,
-  onWorkflows,
-  onSources,
-  onAccountId,
-  onSignOut,
-  busy,
-}: {
-  section?: SettingsSection;
-  user: State["user"];
-  demo: boolean;
-  runtime?: string;
-  hasKey: boolean;
-  slackLinked?: boolean;
-  connections: ReactNode;
-  nexus: ReactNode;
-  keys: ReactNode;
-  slack: ReactNode;
-  standins: ReactNode;
-  onWorkflows: () => void;
-  onSources: () => void;
-  onAccountId: () => void;
-  onSignOut: () => void;
-  busy: string;
-}) {
-  useEffect(() => {
-    if (!section) return;
-    const el = document.getElementById("settings-" + section);
-    el?.scrollIntoView({ block: "start" });
-  }, [section]);
-  return (
-    <section className="library settings-page">
-      <h1>Settings</h1>
-      <nav className="settings-nav" aria-label="Settings sections">
-        {sectionList.map((s) => (
-          <button
-            key={s.id}
-            className={section === s.id ? "active" : ""}
-            onClick={() =>
-              document
-                .getElementById("settings-" + s.id)
-                ?.scrollIntoView({ behavior: "smooth", block: "start" })
-            }
-          >
-            {s.label}
-            {s.id === "keys" && hasKey && <span>BYOK</span>}
-            {s.id === "slack" && slackLinked && <span>Linked</span>}
-          </button>
-        ))}
-      </nav>
-      <div className="settings-body">
-        <section id="settings-connections" className="settings-section">
-          <h2>Connections</h2>
-          <p className="settings-lede">
-            Choose what apps can read from your product or a saved list.
-          </p>
-          {connections}
-        </section>
-        <BrandSettings />
-        <section id="settings-nexus" className="settings-section">
-          <h2>Nexus usage</h2>
-          <p className="settings-lede">
-            Model calls this workspace made and what they used.
-          </p>
-          {nexus}
-        </section>
-        <section id="settings-keys" className="settings-section">
-          <h2>Model keys</h2>
-          <p className="settings-lede">
-            Choose the model that builds and edits your apps.
-          </p>
-          {keys}
-        </section>
-        <section id="settings-slack" className="settings-section">
-          <h2>Slack</h2>
-          <p className="settings-lede">
-            Ask for an app in Slack, then review the plan before it goes out.
-          </p>
-          {slack}
-        </section>
-        <section id="settings-standins" className="settings-section">
-          <h2>Stand-ins</h2>
-          <p className="settings-lede">
-            Cover a job until its usual tool is back.
-          </p>
-          {standins}
-        </section>
-        <section id="settings-workflows" className="settings-section">
-          <h2>Workflows</h2>
-          <p className="settings-lede">
-            Guided reviews, check-in and awards that run from your list.
-          </p>
-          <div className="settings-links">
-            <button className="u-primary" onClick={onWorkflows}>
-              Open guided workflows
-              <ArrowRight size={15} />
-            </button>
-            <button className="studio-tool" onClick={onSources}>
-              Manage lists
-            </button>
-          </div>
-        </section>
-        {!demo && <Billing />}
-        <section id="settings-members" className="settings-section">
-          <h2>Members</h2>
-          <p className="settings-lede">
-            Who works in this workspace and what each person may change.
-          </p>
-          {demo ? (
-            <p className="settings-note">Demo workspaces have one owner.</p>
-          ) : (
-            <Members />
-          )}
-        </section>
-        <section id="settings-account" className="settings-section">
-          <h2>Account</h2>
-          <p className="settings-lede">
-            {user.name} · {user.email}
-          </p>
-          <p className="settings-note">
-            {demo
-              ? "Demo workspace, kept for 24 hours."
-              : "Personal workspace."}
-          </p>
-          <div className="settings-links">
-            {runtime === "aws" && (
-              <button className="studio-tool" onClick={onAccountId}>
-                Show account ID
-              </button>
-            )}
-            <button
-              className="studio-tool"
-              disabled={!!busy}
-              onClick={onSignOut}
-            >
-              {busy || "Sign out"}
-            </button>
-          </div>
-        </section>
-      </div>
     </section>
   );
 }

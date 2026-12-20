@@ -1,0 +1,92 @@
+{
+  "map": {
+    "Accounts": {
+      "description": "Customer accounts on the SaaS product",
+      "key": "account_id",
+      "fields": ["account_id", "name", "industry", "owner", "plan", "seats", "arr", "renewal_date", "health", "region"],
+      "rows": [
+        {"account_id": "acc_1001", "name": "Acme Robotics", "industry": "Manufacturing", "owner": "Priya Nair", "plan": "Scale", "seats": 180, "arr": 84000, "renewal_date": "2027-03-31", "health": "green", "region": "APAC"},
+        {"account_id": "acc_1002", "name": "Northwind Labs", "industry": "Healthcare", "owner": "Daniel Okafor", "plan": "Growth", "seats": 90, "arr": 36000, "renewal_date": "2027-01-15", "health": "amber", "region": "EMEA"},
+        {"account_id": "acc_1003", "name": "Globex Retail", "industry": "Retail", "owner": "Priya Nair", "plan": "Scale", "seats": 240, "arr": 96000, "renewal_date": "2027-06-30", "health": "green", "region": "AMER"},
+        {"account_id": "acc_1004", "name": "Initech Logistics", "industry": "Logistics", "owner": "Mara Silva", "plan": "Starter", "seats": 35, "arr": 12600, "renewal_date": "2026-12-31", "health": "red", "region": "AMER"},
+        {"account_id": "acc_1005", "name": "Umbrella Health", "industry": "Healthcare", "owner": "Daniel Okafor", "plan": "Growth", "seats": 120, "arr": 48000, "renewal_date": "2027-02-28", "health": "amber", "region": "EMEA"},
+        {"account_id": "acc_1006", "name": "Soylent Foods", "industry": "Food", "owner": "Mara Silva", "plan": "Scale", "seats": 150, "arr": 60000, "renewal_date": "2027-05-31", "health": "green", "region": "APAC"},
+        {"account_id": "acc_1007", "name": "Hooli Cloud", "industry": "Software", "owner": "Priya Nair", "plan": "Growth", "seats": 75, "arr": 30000, "renewal_date": "2027-01-31", "health": "green", "region": "AMER"},
+        {"account_id": "acc_1008", "name": "Vandelay Imports", "industry": "Retail", "owner": "Mara Silva", "plan": "Starter", "seats": 20, "arr": 7200, "renewal_date": "2027-04-30", "health": "amber", "region": "EMEA"}
+      ]
+    },
+    "Deals": {
+      "description": "Open and closed sales deals",
+      "key": "deal_id",
+      "fields": ["deal_id", "account_id", "name", "stage", "amount", "close_date", "owner", "discount_pct", "status"],
+      "rows": [
+        {"deal_id": "d_2001", "account_id": "acc_1001", "name": "Acme Robotics expansion", "stage": "Proposal", "amount": 42000, "close_date": "2027-01-20", "owner": "Priya Nair", "discount_pct": 10, "status": "open"},
+        {"deal_id": "d_2002", "account_id": "acc_1002", "name": "Northwind Labs renewal", "stage": "Negotiation", "amount": 36000, "close_date": "2027-01-10", "owner": "Daniel Okafor", "discount_pct": 25, "status": "open"},
+        {"deal_id": "d_2003", "account_id": "acc_1003", "name": "Globex Retail new regions", "stage": "Qualification", "amount": 55000, "close_date": "2027-02-15", "owner": "Priya Nair", "discount_pct": 5, "status": "open"},
+        {"deal_id": "d_2004", "account_id": "acc_1004", "name": "Initech Logistics renewal", "stage": "Negotiation", "amount": 12600, "close_date": "2026-12-20", "owner": "Mara Silva", "discount_pct": 30, "status": "open"},
+        {"deal_id": "d_2005", "account_id": "acc_1005", "name": "Umbrella Health add-on", "stage": "Proposal", "amount": 18000, "close_date": "2027-01-28", "owner": "Daniel Okafor", "discount_pct": 22, "status": "open"},
+        {"deal_id": "d_2006", "account_id": "acc_1006", "name": "Soylent Foods renewal", "stage": "Closed Won", "amount": 60000, "close_date": "2026-11-30", "owner": "Mara Silva", "discount_pct": 8, "status": "won"},
+        {"deal_id": "d_2007", "account_id": "acc_1007", "name": "Hooli Cloud upgrade", "stage": "Qualification", "amount": 22000, "close_date": "2027-02-28", "owner": "Priya Nair", "discount_pct": 15, "status": "open"},
+        {"deal_id": "d_2008", "account_id": "acc_1008", "name": "Vandelay Imports renewal", "stage": "Proposal", "amount": 7200, "close_date": "2027-01-12", "owner": "Mara Silva", "discount_pct": 28, "status": "open"},
+        {"deal_id": "d_2009", "account_id": "acc_1001", "name": "Acme Robotics training", "stage": "Closed Lost", "amount": 9000, "close_date": "2026-10-15", "owner": "Priya Nair", "discount_pct": 0, "status": "lost"},
+        {"deal_id": "d_2010", "account_id": "acc_1003", "name": "Globex Retail analytics add-on", "stage": "Proposal", "amount": 15000, "close_date": "2027-03-10", "owner": "Priya Nair", "discount_pct": 18, "status": "open"}
+      ]
+    },
+    "Tickets": {
+      "description": "Support tickets raised by accounts",
+      "key": "ticket_id",
+      "fields": ["ticket_id", "account_id", "subject", "priority", "status", "assignee", "created", "updated"],
+      "rows": [
+        {"ticket_id": "t_3001", "account_id": "acc_1001", "subject": "SSO login loop after SCIM sync", "priority": "high", "status": "open", "assignee": "Aravind K", "created": "2026-12-01", "updated": "2026-12-03"},
+        {"ticket_id": "t_3002", "account_id": "acc_1001", "subject": "Usage export times out on large workspaces", "priority": "medium", "status": "in_progress", "assignee": "Meera S", "created": "2026-12-05", "updated": "2026-12-09"},
+        {"ticket_id": "t_3003", "account_id": "acc_1002", "subject": "Webhook retries stop after 24 hours", "priority": "high", "status": "open", "assignee": "Aravind K", "created": "2026-12-02", "updated": "2026-12-04"},
+        {"ticket_id": "t_3004", "account_id": "acc_1003", "subject": "Add SAML metadata refresh button", "priority": "low", "status": "waiting", "assignee": "Meera S", "created": "2026-11-25", "updated": "2026-12-02"},
+        {"ticket_id": "t_3005", "account_id": "acc_1004", "subject": "Billing invoice missing PO number", "priority": "medium", "status": "open", "assignee": "Dev P", "created": "2026-12-06", "updated": "2026-12-08"},
+        {"ticket_id": "t_3006", "account_id": "acc_1005", "subject": "API rate limit errors during nightly import", "priority": "high", "status": "in_progress", "assignee": "Aravind K", "created": "2026-12-03", "updated": "2026-12-07"},
+        {"ticket_id": "t_3007", "account_id": "acc_1006", "subject": "Audit log page shows duplicate rows", "priority": "low", "status": "closed", "assignee": "Meera S", "created": "2026-11-20", "updated": "2026-11-29"},
+        {"ticket_id": "t_3008", "account_id": "acc_1007", "subject": "Cannot invite guests with plus addresses", "priority": "medium", "status": "open", "assignee": "Dev P", "created": "2026-12-07", "updated": "2026-12-09"},
+        {"ticket_id": "t_3009", "account_id": "acc_1008", "subject": "Dashboard charts blank on Safari 18", "priority": "medium", "status": "waiting", "assignee": "Meera S", "created": "2026-12-04", "updated": "2026-12-05"},
+        {"ticket_id": "t_3010", "account_id": "acc_1003", "subject": "SSO group mapping ignores nested teams", "priority": "high", "status": "open", "assignee": "Dev P", "created": "2026-12-08", "updated": "2026-12-10"}
+      ]
+    },
+    "Usage": {
+      "description": "Weekly product usage per account",
+      "key": "usage_id",
+      "fields": ["usage_id", "account_id", "week", "active_users", "api_calls", "feature", "health_score"],
+      "rows": [
+        {"usage_id": "u_4001", "account_id": "acc_1001", "week": "2026-11-16", "active_users": 112, "api_calls": 18400, "feature": "reports", "health_score": 78},
+        {"usage_id": "u_4002", "account_id": "acc_1001", "week": "2026-11-23", "active_users": 118, "api_calls": 19200, "feature": "reports", "health_score": 80},
+        {"usage_id": "u_4003", "account_id": "acc_1001", "week": "2026-11-30", "active_users": 121, "api_calls": 20100, "feature": "automation", "health_score": 82},
+        {"usage_id": "u_4004", "account_id": "acc_1002", "week": "2026-11-23", "active_users": 54, "api_calls": 9100, "feature": "reports", "health_score": 61},
+        {"usage_id": "u_4005", "account_id": "acc_1002", "week": "2026-11-30", "active_users": 49, "api_calls": 8400, "feature": "reports", "health_score": 58},
+        {"usage_id": "u_4006", "account_id": "acc_1003", "week": "2026-11-23", "active_users": 190, "api_calls": 32000, "feature": "automation", "health_score": 88},
+        {"usage_id": "u_4007", "account_id": "acc_1003", "week": "2026-11-30", "active_users": 198, "api_calls": 33500, "feature": "automation", "health_score": 90},
+        {"usage_id": "u_4008", "account_id": "acc_1004", "week": "2026-11-23", "active_users": 18, "api_calls": 2100, "feature": "reports", "health_score": 34},
+        {"usage_id": "u_4009", "account_id": "acc_1004", "week": "2026-11-30", "active_users": 14, "api_calls": 1600, "feature": "reports", "health_score": 29},
+        {"usage_id": "u_4010", "account_id": "acc_1005", "week": "2026-11-30", "active_users": 71, "api_calls": 12400, "feature": "automation", "health_score": 63},
+        {"usage_id": "u_4011", "account_id": "acc_1006", "week": "2026-11-30", "active_users": 132, "api_calls": 21800, "feature": "reports", "health_score": 85},
+        {"usage_id": "u_4012", "account_id": "acc_1007", "week": "2026-11-30", "active_users": 58, "api_calls": 9800, "feature": "automation", "health_score": 72},
+        {"usage_id": "u_4013", "account_id": "acc_1008", "week": "2026-11-30", "active_users": 11, "api_calls": 1200, "feature": "reports", "health_score": 41}
+      ]
+    }
+  },
+  "links": [
+    {"from": "Deals", "fromField": "account_id", "to": "Accounts", "toField": "account_id", "label": "for account"},
+    {"from": "Tickets", "fromField": "account_id", "to": "Accounts", "toField": "account_id", "label": "raised by account"},
+    {"from": "Usage", "fromField": "account_id", "to": "Accounts", "toField": "account_id", "label": "measured for account"}
+  ],
+  "prompts": [
+    {"id": "b01", "group": "wedge", "name": "Usage dashboard", "prompt": "Usage dashboard for Acme's admins, ending when the deal closes", "objects": ["Accounts", "Deals", "Usage"]},
+    {"id": "b02", "group": "wedge", "name": "Discount approval", "prompt": "Approval flow for discount requests over 20%", "objects": ["Accounts", "Deals"]},
+    {"id": "b03", "group": "wedge", "name": "Integration preview", "prompt": "Integration preview showing Acme's tickets flowing into Jira", "objects": ["Accounts", "Tickets"]},
+    {"id": "b04", "group": "neighbour", "name": "Partner portal", "prompt": "Partner portal for our Q1 summit", "objects": ["Accounts", "Deals"]},
+    {"id": "b05", "group": "wedge", "name": "Renewal tracker", "prompt": "Renewal tracker for my book of accounts", "objects": ["Accounts", "Deals", "Usage"]},
+    {"id": "b06", "group": "neighbour", "name": "Ticket triage", "prompt": "Support ticket triage board for our customer success team", "objects": ["Accounts", "Tickets"]},
+    {"id": "b07", "group": "wedge", "name": "Deal inspection", "prompt": "Deal inspection workspace for a prospect call with every account and its open tickets", "objects": ["Accounts", "Deals", "Tickets", "Usage"]},
+    {"id": "b08", "group": "wedge", "name": "Expansion planner", "prompt": "Expansion planner showing which accounts have room to grow", "objects": ["Accounts", "Deals", "Usage"]},
+    {"id": "b09", "group": "neighbour", "name": "Onboarding tracker", "prompt": "Customer onboarding tracker for new accounts and their open tickets", "objects": ["Accounts", "Tickets"]},
+    {"id": "b10", "group": "wedge", "name": "QBR brief", "prompt": "QBR brief page for one account with usage, deals and open tickets", "objects": ["Accounts", "Deals", "Tickets", "Usage"]},
+    {"id": "b11", "group": "wedge", "name": "Risk alerts", "prompt": "At-risk account alerts for the renewal team", "objects": ["Accounts", "Deals", "Usage"]},
+    {"id": "b12", "group": "neighbour", "name": "Deal registration", "prompt": "Deal registration portal for channel partners", "objects": ["Accounts", "Deals"]}
+  ]
+}

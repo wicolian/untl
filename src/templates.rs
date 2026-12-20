@@ -17,11 +17,23 @@ const ROLES: [&str; 4] = ["key", "key-label", "label", "detail"];
 const BAD: &str = "Use an Untl layout template with only its format, blocks, theme and field roles.";
 
 mod starters;
+pub use starters::action_label;
+pub(crate) use starters::poc_file;
 
 pub fn routes() -> Router<Database> {
     Router::new()
         .route("/api/templates/import", post(check_import))
         .merge(starters::routes())
+}
+
+/// A starter draft project for a Slack request.
+pub(crate) fn draft_starter(
+    conn: &rusqlite::Connection,
+    user: i64,
+    id: &str,
+    now: i64,
+) -> Outcome<(String, String)> {
+    starters::draft_project(conn, user, id, now)
 }
 
 #[derive(Deserialize)]

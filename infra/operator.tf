@@ -83,6 +83,8 @@ resource "aws_iam_role_policy" "studio" {
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = ["arn:aws:ssm:us-east-1:${var.account}:parameter/untl/nexus-key", "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/voice-key"] },
       # Seals workspace connection secrets (Postgres, HTTP APIs, Jira). A SecureString made outside Terraform, like the keys above.
       { Action = ["ssm:GetParameter"], Effect = "Allow", Resource = "arn:aws:ssm:us-east-1:${var.account}:parameter/untl/connectors-key" },
+      # Member invite emails, from the one verified sending identity.
+      { Action = ["ses:SendEmail"], Effect = "Allow", Resource = "arn:aws:ses:us-east-1:${var.account}:identity/${var.site_email_identity}" },
       # An owner's own subdomain: one DNS-validated certificate per host.
       # Everything this flow creates carries the tag untl:site=<host>, and it
       # may delete only what carries that tag. RequestCertificate has no
@@ -171,6 +173,10 @@ resource "aws_lambda_function" "studio" {
       UNTL_SANDBOX_FUNCTION = local.sandbox
       # Custom site domains map their host onto this API and its default stage.
       UNTL_API_ID = aws_apigatewayv2_api.guest.id
+      # New workspaces start with the map as the store (docs/design/map-store.md).
+      UNTL_SHARED_OBJECTS = "on"
+      # Member invites leave from the same verified sender as sign-in codes.
+      UNTL_SITE_FROM = var.site_from
     }
   }
   depends_on = [aws_iam_role_policy.studio]

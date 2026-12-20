@@ -5,7 +5,7 @@
   max-width: none;
   max-height: none;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 16px;
   padding: 0;
   background: var(--panel);
   color: var(--ink);
@@ -56,13 +56,13 @@
   white-space: nowrap;
 }
 .verify-dialog h3 {
-  font-size: 15px;
+  font-size: 16px;
 }
 .verify-devices {
   padding: 3px;
   gap: 0;
   background: var(--well);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 .verify-devices button {
   display: grid;
@@ -164,7 +164,7 @@
     monospace;
   background: var(--well);
   width: 100%;
-  border-radius: 9px;
+  border-radius: 8px;
   overflow: auto;
   max-height: 190px;
   padding: 10px;
@@ -220,7 +220,7 @@
     gap: 10px;
   }
   .verify-header h2 {
-    font-size: 15px;
+    font-size: 16px;
   }
   .verify-devices {
     display: none;
@@ -254,7 +254,7 @@
 .verify-grid select {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 9px 12px;
   box-shadow: var(--soft);
   font: inherit;
@@ -265,7 +265,7 @@
 .verify-scope > div {
   padding: 8px 12px;
   background: var(--well);
-  border-radius: 9px;
+  border-radius: 8px;
   margin: 5px 0;
   font-size: 13px;
 }

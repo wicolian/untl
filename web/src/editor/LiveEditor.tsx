@@ -9,21 +9,19 @@ import {
   type SetStateAction,
 } from "react";
 import {
-  Code2,
   ExternalLink,
   FileText,
-  History,
   Languages,
   Layers3,
-  RefreshCw,
-  Rows3,
   Square,
 } from "lucide-react";
 import { api, ApiError } from "../api";
 import { AccessManager } from "../Assignments";
 import { postBuild, type BuildStage } from "../build";
+import ProjectCode from "../project/ProjectCode";
 import CodeView, { type ProjectVersion } from "../CodeView";
 import { EmbedLinkSnippet } from "../EmbedLinkSnippet";
+import { EmbedAuth } from "../EmbedAuth";
 import { SiteDomain } from "../CustomDomain";
 import Frame from "../Frame";
 import { fileFromParts, parseAppFile, writeAppFile, type AppFile } from "../appFile";
@@ -42,17 +40,22 @@ import type { OwnerRecordsData } from "../RecordsReport";
 import { clipUnits } from "../text";
 import type { AppRun, Sketch } from "../v2types";
 import { Composer, Conversation, type Progress, type Turn } from "./Conversation";
+import { askId, plainReason, type Ask, type AskAnswer } from "./asks";
 import { EditorShell, type Device, type ViewTab } from "./EditorShell";
 import { hasServer, takePublished } from "./files";
 import { HistoryView } from "./HistoryView";
 import { LiveRecords } from "./LiveRecords";
 import { Modal } from "./Modal";
 import { MoreMenu, type MenuItem } from "./MoreMenu";
-import { SharePanel } from "./SharePanel";
+import { AccessSheet, defaultRuleOf, textFields } from "./AccessSheet";
+import { ActivityFeed } from "./Activity";
+import { ClosePage } from "./ClosePage";
 import { useSkillActions } from "./skill";
 import { useCodeGuard } from "./codeGuard";
 import { suggestFor } from "./suggest";
 import { endsLine } from "./PublishPanel";
+import { Contract } from "./Contract";
+import { AppOverview } from "./AppOverview";
 
 type Request = <T>(path: string, body?: unknown) => Promise<T>;
 
@@ -151,7 +154,7 @@ export function LiveEditor({
   const serverApp = app.serverEnabled ?? hasServer(app);
   const [published] = useState(() => takePublished(app.id));
   const [share, setShare] = useState(!!published);
-  const [tab, setTab] = useState<ViewTab>(finished ? "records" : "preview");
+  const [tab, setTab] = useState<ViewTab>(finished ? "outcome" : "preview");
   const [device, setDevice] = useState<Device>("desktop");
   const [showApp, bumpApp] = useState(0);
   const [closing, confirmClose] = useState(false);
@@ -182,6 +185,10 @@ export function LiveEditor({
   const [clock, setClock] = useState(() => Date.now());
   const [busy, setBusy] = useState("");
   const [changeError, setChangeError] = useState("");
+  // The last change that failed, so its retry card can run it again.
+  const [failed, setFailed] = useState<{ text: string; label: string } | null>(null);
+  // Inline cards in the chat. A failed change waits here as a retry card.
+  const [asks, setAsks] = useState<Ask[]>([]);
   const [limit, setLimit] = useState("");
   const [refused, setRefused] = useState<number | null>(null);
   const [done, setDone] = useState("");
@@ -329,7 +336,7 @@ export function LiveEditor({
     if (!ask || run || !canChange) return;
     if (!nexusEnabled) {
       setChangeError(
-        "Changing a live app by chat uses Nexus Auto, which is off on this server. Open Code to edit it by hand.",
+        "Chat edits are off on this server. Open Code to change the app by hand.",
       );
       return;
     }
@@ -339,6 +346,7 @@ export function LiveEditor({
     setChangeError("");
     setLimit("");
     setDone("");
+    setFailed(null);
     setRun({ label, request: ask, step: "sending", startedAt, controller });
     try {
       const base = await baseFile();
@@ -422,7 +430,17 @@ export function LiveEditor({
       else {
         const blocked = nexusLimit(e);
         if (blocked) setLimit(blocked.message);
-        else setChangeError((e as Error).message + " Your request is still here.");
+        else {
+          // The failure is a card in the chat: the reason in plain words and
+          // one button to run the same change again. An open retry card for an
+          // older failure is replaced, so only one waits at a time.
+          const reason = plainReason((e as Error).message, e instanceof ApiError ? e.status : 0);
+          setAsks((list) => [
+            ...list.filter((a) => a.result || a.tool !== "ask_retry"),
+            { id: askId(), at: Date.now(), request: ask, tool: "ask_retry", args: { reason, request: ask } },
+          ]);
+          setFailed({ text: ask, label });
+        }
       }
     } finally {
       setRun((r) => (r?.controller === controller ? null : r));
@@ -481,6 +499,17 @@ export function LiveEditor({
       setChangeError((e as Error).message);
       setTitle(app.title);
     }
+  }
+
+  // A card in the chat was answered. Try again runs the same change; Dismiss
+  // keeps the request in the box.
+  function answerAsk(id: string, result: AskAnswer) {
+    const ask = asks.find((a) => a.id === id);
+    setAsks((list) => list.map((a) => (a.id === id ? ({ ...a, result } as Ask) : a)));
+    if (ask?.tool !== "ask_retry" || result.kind !== "retry") return;
+    const same = failed?.text === ask.args.request ? failed : null;
+    setFailed(null);
+    if (result.again) void change(ask.args.request, same?.label);
   }
 
   async function changeEnds(next: number) {
@@ -590,9 +619,10 @@ export function LiveEditor({
       ? ownerRecords.records.length
       : tables.reduce((n, t) => n + t.rows.length, 0);
   const tabs: { id: ViewTab; count?: number }[] = [
-    ...(finished ? [] : [{ id: "preview" as const }]),
+    ...(finished ? [{ id: "outcome" as const }] : [{ id: "preview" as const }]),
     ...(records !== null || finished ? [{ id: "records" as const, count: records ?? 0 }] : []),
     ...(canChange ? [{ id: "code" as const }] : []),
+    { id: "activity" as const },
     { id: "history" as const },
   ];
 
@@ -604,21 +634,11 @@ export function LiveEditor({
   const verified = app.verification
     ? ` ${app.verification.checks.length} ${app.verification.checks.length === 1 ? "view" : "views"} reviewed before launch${app.verification.checks.every((c) => c.compared) ? ", replay matched" : ""}.`
     : "";
-  const endsText = finished
-    ? `Closed ${endsLine(app.closedAt!)}.`
-    : `Ends ${endsLine(app.deadline)}.${serverApp ? " Its server action decides what is saved." : ""}${verified}`;
+  // Facts the old share panel gave beside the end date; they stay next to the link.
+  const linkFacts = (serverApp ? " Its server action decides what is saved." : "") + verified;
 
-  const phoneTab = (id: ViewTab) => () => {
-    if (tab === "code" && id !== "code" && !codeGuard.leave()) return;
-    setTab(id);
-    bumpApp((n) => n + 1);
-  };
+  // Rare things. Open, Share, Extend and Close are on the page itself.
   const moreItems: MenuItem[] = [
-    ...(records !== null || finished
-      ? [{ label: "Records", icon: Rows3, onSelect: phoneTab("records"), phoneOnly: true }]
-      : []),
-    ...(canChange ? [{ label: "Code", icon: Code2, onSelect: phoneTab("code"), phoneOnly: true }] : []),
-    { label: "History", icon: History, onSelect: phoneTab("history"), phoneOnly: true },
     ...(canChange && nexusEnabled
       ? [
           { heading: "Translate" },
@@ -636,61 +656,69 @@ export function LiveEditor({
         ]
       : []),
     ...(reuse ? [{ label: "Reuse as a new app", icon: Layers3, onSelect: () => reuse(app) }] : []),
-    ...(finished && again ? [{ label: "Run again", icon: RefreshCw, onSelect: () => again(app) }] : []),
     ...skill.items,
     { label: "Results report", icon: FileText, onSelect: () => window.open("#report/" + app.id, "_blank", "noopener") },
     ...(finished && app.version > 0
       ? [{ label: "Send to Sheets", icon: ExternalLink, onSelect: () => showSheets(true) }]
       : []),
     ...(evidence ? [{ label: "Evidence and charges", icon: FileText, onSelect: evidence }] : []),
-    ...(!finished ? [{ label: "Close app", icon: Square, danger: true, onSelect: () => confirmClose(true) }] : []),
+    ...(!finished ? [{ label: "Close app", icon: Square, onSelect: () => confirmClose(true) }] : []),
   ];
 
-  const primary = finished ? (
-    again ? (
-      <button type="button" className="u-primary ed-primary" onClick={() => again(app)}>
-        Run again
-      </button>
-    ) : null
-  ) : pendingN !== null ? (
-    <button
-      type="button"
-      className="u-primary ed-primary"
-      disabled={!!busy || !!run}
-      onClick={() => void release(pendingN)}
-    >
-      {busy === "Updating…" ? "Updating…" : "Update"}
-    </button>
-  ) : (
-    <div className="ed-publish">
-      <button
-        type="button"
-        className="u-primary ed-primary"
-        aria-expanded={share}
-        onClick={() => setShare((v) => !v)}
-      >
-        Share
-      </button>
-      {share && (
-        <SharePanel
-          onClose={() => setShare(false)}
-          url={assigned ? undefined : url}
-          justPublished={!!published}
-          autoCopied={published?.copied}
-          linkNote={linkNote}
-          ends={endsText}
-          deadline={app.deadline}
-          onSaveEnds={assigned ? undefined : changeEnds}
-          embed={!assigned && app.token ? <EmbedLinkSnippet app={app} bare /> : undefined}
-          domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
-          access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
-          onCloseApp={() => {
-            setShare(false);
-            confirmClose(true);
-          }}
-        />
-      )}
-    </div>
+  // Share opens the Access sheet: link, who, rows, where and until.
+  const shareSheet = finished ? null : (
+    <AccessSheet
+      app={app}
+      open={share}
+      onOpenChange={setShare}
+      url={assigned ? undefined : url}
+      justPublished={!!published}
+      autoCopied={published?.copied}
+      linkNote={linkNote + linkFacts}
+      onSaveEnds={assigned ? undefined : changeEnds}
+      embed={
+        !assigned && app.token ? (
+          <>
+            <EmbedLinkSnippet app={app} bare />
+            <EmbedAuth app={app} />
+          </>
+        ) : undefined
+      }
+      domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
+      assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+      reload={load}
+      loadFields={async () => textFields((await baseFile()).parts.tables)}
+      loadDefaultRule={async () => defaultRuleOf((await baseFile()).parts.html)}
+      onCloseApp={() => {
+        setShare(false);
+        confirmClose(true);
+      }}
+    />
+  );
+
+  const leaveCode = () => tab !== "code" || codeGuard.leave();
+  const overview = (
+    <AppOverview
+      app={app}
+      title={title}
+      onTitle={canChange ? setTitle : undefined}
+      onTitleDone={() => void rename()}
+      back={() => {
+        if (leaveCode()) back?.();
+      }}
+      url={url || undefined}
+      records={records}
+      version={liveVersion?.n ?? (app.release || undefined)}
+      pending={pendingN}
+      onUpdate={() => pendingN !== null && void release(pendingN)}
+      updating={busy === "Updating…" || !!run}
+      onShare={() => setShare(true)}
+      shareOpen={share}
+      onSaveEnds={assigned ? undefined : changeEnds}
+      onClose={() => confirmClose(true)}
+      onAgain={again ? () => again(app) : undefined}
+      more={<MoreMenu items={moreItems} labelled />}
+    />
   );
 
   const previewParsed = useMemo(() => {
@@ -708,9 +736,11 @@ export function LiveEditor({
       {changeError && (
         <div className="ed-bar is-error" role="alert">
           <span>{changeError}</span>
-          <button className="u-link" onClick={() => setChangeError("")}>
-            Dismiss
-          </button>
+          <span className="ed-bar-actions">
+            <button className="u-link" onClick={() => setChangeError("")}>
+              Dismiss
+            </button>
+          </span>
         </div>
       )}
       {error && (
@@ -780,8 +810,43 @@ export function LiveEditor({
     </>
   );
 
+  const appPreview = (parsed: AppFile) => {
+    const steps = (parsed.steps as StepDef[]).length
+      ? (parsed.steps as StepDef[])
+      : extractSteps(writeAppFile(parsed));
+    return (
+      <Frame
+        key={writeAppFile(parsed)}
+        scope={app}
+        initial={app.state}
+        html={writeAppFile(parsed)}
+        server={parsed.server.trim().length > 0}
+        records={
+          usesRecords(parsed.html, steps)
+            ? {
+                mode: "preview",
+                initial: (ownerRecords?.records ?? []).slice(0, 50),
+                steps,
+                preview: (body) => api("/api/steps/preview", body),
+              }
+            : undefined
+        }
+      />
+    );
+  };
   let stage: ReactNode;
-  if (tab === "records")
+  if (tab === "outcome")
+    stage = (
+      <ClosePage
+        app={app}
+        tables={tables}
+        again={again}
+        reuse={reuse}
+        onRecords={() => setTab("records")}
+      />
+    );
+  else if (tab === "activity") stage = <ActivityFeed app={app} versions={versions} />;
+  else if (tab === "records")
     stage = (
       <LiveRecords
         app={app}
@@ -827,48 +892,34 @@ export function LiveEditor({
           <strong>Opening the code…</strong>
         </div>
       ) : (
-        <CodeView
-          mode="app"
+        <ProjectCode
           projectId={project}
-          appId={app.id}
-          appRelease={app.release}
-          initialFile={codeFile}
-          preview={(parsed) => {
-            const steps = (parsed.steps as StepDef[]).length
-              ? (parsed.steps as StepDef[])
-              : extractSteps(writeAppFile(parsed));
-            return (
-              <Frame
-                key={writeAppFile(parsed)}
-                scope={app}
-                initial={app.state}
-                html={writeAppFile(parsed)}
-                server={parsed.server.trim().length > 0}
-                records={
-                  usesRecords(parsed.html, steps)
-                    ? {
-                        mode: "preview",
-                        initial: (ownerRecords?.records ?? []).slice(0, 50),
-                        steps,
-                        preview: (body) => api("/api/steps/preview", body),
-                      }
-                    : undefined
-                }
-              />
-            );
-          }}
-          onProject={(id) => setProject(id)}
-          onApply={() => void loadVersions(project)}
-          onReleased={async () => {
-            await load();
-            await loadVersions(project);
-          }}
-          onClose={() => {
-            setTab("preview");
-            void loadVersions(project);
-          }}
-          bare
+          refresh={versions.length}
+          preview={(file) => appPreview(parseAppFile(file))}
+          onSaved={() => void loadVersions(project)}
           onDirty={codeGuard.onDirty}
+          fallback={
+            <CodeView
+              mode="app"
+              projectId={project}
+              appId={app.id}
+              appRelease={app.release}
+              initialFile={codeFile}
+              preview={appPreview}
+              onProject={(id) => setProject(id)}
+              onApply={() => void loadVersions(project)}
+              onReleased={async () => {
+                await load();
+                await loadVersions(project);
+              }}
+              onClose={() => {
+                setTab("preview");
+                void loadVersions(project);
+              }}
+              bare
+              onDirty={codeGuard.onDirty}
+            />
+          }
         />
       );
   else if (showingOther && previewParsed) {
@@ -907,7 +958,14 @@ export function LiveEditor({
     : assigned
       ? "Apps for chosen people cannot change while live. Reuse it to make a changed copy."
       : !nexusEnabled
-        ? "Chat changes use Nexus Auto, which is off here. Use Code to edit by hand."
+        ? (
+            <>
+              Chat edits are off on this server.{" "}
+              <button type="button" className="u-link" onClick={() => setTab("code")}>
+                Edit the code
+              </button>
+            </>
+          )
         : "Guests keep the version they have until you click Update.";
 
   return (
@@ -923,7 +981,23 @@ export function LiveEditor({
         onTitle={canChange ? setTitle : undefined}
         onTitleDone={() => void rename()}
         titleReadOnly={!canChange}
-        state={finished ? "Closed" : "Live, " + endsIn(app.deadline, clock)}
+        state={finished ? "Closed" : "Live"}
+        overview={overview}
+        contract={
+          <Contract
+            app={app}
+            version={liveVersion?.n}
+            versions={versions.length}
+            onAccess={finished ? undefined : () => setShare(true)}
+            onHistory={() => {
+              if (leaveCode()) setTab("history");
+            }}
+            onCode={() => setTab("code")}
+            onPreview={() => {
+              if (leaveCode()) setTab("preview");
+            }}
+          />
+        }
         tone={finished ? "closed" : "live"}
         initialPane="app"
         tabs={tabs}
@@ -935,14 +1009,15 @@ export function LiveEditor({
         }}
         device={device}
         onDevice={setDevice}
-        openHref={!finished && !assigned && url ? url : undefined}
-        primary={primary}
-        more={<MoreMenu items={moreItems} />}
+        primary={null}
+        more={null}
         showApp={showApp}
         banner={banner}
         chat={
           <Conversation
             turns={turns}
+            asks={asks}
+            onAnswer={answerAsk}
             viewing={previewN !== null ? String(previewN) : pendingN !== null ? String(pendingN) : null}
             latestId={latestVersionId}
             onView={
@@ -1001,7 +1076,11 @@ export function LiveEditor({
                 busy={!!run}
                 disabled={!canChange || !nexusEnabled}
                 placeholder={
-                  canChange ? "Ask a question or request a change…" : "This app cannot change"
+                  !canChange
+                    ? "This app cannot change"
+                    : nexusEnabled
+                      ? "Ask a question or request a change…"
+                      : "Chat edits are off"
                 }
                 inputRef={input}
                 note={composerNote}
@@ -1012,6 +1091,7 @@ export function LiveEditor({
       >
         {stage}
       </EditorShell>
+      {shareSheet}
       {skill.modal}
       {voiceSheet}
       {closing && (
@@ -1028,14 +1108,14 @@ export function LiveEditor({
               Cancel
             </button>
             <button
-              className="u-primary"
+              className="ed-confirm-danger"
               disabled={closingBusy}
               onClick={async () => {
                 setClosingBusy(true);
                 try {
                   const closed = await api<AppRun>(path + "/close", {});
                   setApp(closed);
-                  setTab("records");
+                  setTab("outcome");
                   await refresh?.();
                 } catch (e) {
                   fail((e as Error).message);

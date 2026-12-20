@@ -4,7 +4,12 @@ kind: Ingress
 metadata:
   name: {{ include "untl.fullname" . }}
   labels: {{- include "untl.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+  {{- $annotations := deepCopy (.Values.ingress.annotations | default dict) }}
+  {{- if and (include "untl.ha" .) (gt (int .Values.server.replicas) 1) .Values.server.stickySessions }}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/affinity" (get $annotations "nginx.ingress.kubernetes.io/affinity" | default "cookie") }}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/session-cookie-name" (get $annotations "nginx.ingress.kubernetes.io/session-cookie-name" | default "untl-server") }}
+  {{- end }}
+  {{- with $annotations }}
   annotations: {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:

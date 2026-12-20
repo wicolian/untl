@@ -13,7 +13,7 @@
   max-width: 100%;
   background: var(--paper);
   padding: 11px;
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--ink);
   border: 1px solid var(--line);
 }
@@ -54,7 +54,7 @@
 .stock-heading {
   justify-content: space-between;
   flex-wrap: wrap;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 550;
   letter-spacing: -0.015em;
 }
@@ -63,7 +63,7 @@
   padding: 9px 13px;
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 500;
   min-height: 40px;
@@ -88,7 +88,7 @@
   min-width: 0;
   block-size: 5px;
   overflow: hidden;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 0;
   color: var(--accent);
   background: var(--line);
@@ -125,7 +125,7 @@
   margin: 10px 0 22px;
 }
 .stock-counter h3 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 500;
   letter-spacing: -0.01em;
   margin: 0;
@@ -173,8 +173,8 @@
   background: var(--btn);
   color: var(--on);
   min-height: 50px;
-  font-size: 15px;
-  border-radius: 11px;
+  font-size: 16px;
+  border-radius: 12px;
   padding: 10px;
   font-weight: 540;
 }
@@ -192,11 +192,11 @@
 }
 .stock-done h2 {
   margin: 12px 0 6px;
-  font-size: 22px;
+  font-size: 24px;
 }
 .stock-report {
   background: var(--panel);
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 22px;
   border: 1px solid var(--line);
   margin: 18px 0;
@@ -327,7 +327,7 @@
   padding: 9px 13px;
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 500;
   min-height: 40px;
@@ -349,7 +349,7 @@
 }
 .stock-supplier h3 {
   margin: 0 0 8px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 550;
 }
 .stock-question {
@@ -376,7 +376,7 @@
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 0 14px;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 550;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -386,7 +386,7 @@
   padding: 9px 13px;
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 500;
   min-height: 40px;

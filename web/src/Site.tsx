@@ -1,6 +1,7 @@
 import { lazy, useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { BrandMark, PoweredBy, pageBrand } from "./brand";
+import GuestConnect from "./GuestConnect";
 import "./site.css";
 
 // An app on its owner's own subdomain. People sign in with a code sent to
@@ -63,6 +64,7 @@ export function SitePage() {
           Sign out
         </button>
       </header>
+      <GuestConnect />
       <CustomApp id="site" guest site />
     </>
   );
