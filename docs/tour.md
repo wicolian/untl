@@ -55,6 +55,7 @@ People in the story: `ana@northwind.example` (Northwind), `ben@globex.example` (
    **Other**. Under **Partner and events** are the Hackathon portal and the Buildathon portal
    (register, submit with proof, run demos and challenges, judge and publish). Every template opens
    with no model call.
+10. **Play Auroral Basin: voxel world** in [Apps](auroral-basin/apps-1440.webp), or open a [fresh copy](auroral-basin/draft-390.webp) from [Templates → Other](auroral-basin/templates-1440.webp). Click to look around, walk with WASD and left-click to mine. Press 8, right-click to place a lamp, then press N for [night](auroral-basin/lamps-1440.webp) or tap [Night on a phone](auroral-basin/night-390.webp). The live world [keeps your edits](auroral-basin/reload-1440.webp) until the demo ends.
 
 ## What is real and what is staged
 
