@@ -63,6 +63,12 @@ The [build sandbox](../docs/sandbox.md) is a separate Terraform root, `infra/san
 
 With Docker, Terraform and the account's profile in your shell, `sandbox/deploy.sh` builds the image from `sandbox/`, pushes it, shows the plan and asks before applying. A code change should show only `aws_lambda_function.sandbox[0]` updated in place. The first run creates the repository before the function. Test against the AWS Emulator with `TF_VAR_emulator` as for the main stack; the emulator takes the ECR and Lambda resources but does not run image functions, so run the image itself with Docker (see [docs/sandbox.md](../docs/sandbox.md#how-to-call-it)).
 
+## Screenshot renderer
+
+The hosted builder's visual review renders the built app at 1440x900 and 390x844 and looks at the screenshots. The operator zip has no room for a browser, so the render runs in its own Lambda container image, `untl-vision-v1` (arm64, Node 22, 2048 MB, 45 s). Like the build sandbox it has its own Terraform root, `infra/vision`, and its own state file, so the main deploy and its plan check are untouched. The image carries headless Chromium 158 (the `@sparticuz/chromium` arm64 pack) and Playwright Core; Chromium and its Amazon Linux 2023 libraries are unpacked at image build time. See [vision/README.md](../vision/README.md) for the request and reply contract.
+
+With Docker, Terraform and the account's profile in your shell, `vision/deploy.sh` builds the image from `vision/`, pushes it to the `untl-vision-v1` repository, shows the plan and asks before applying. The first run creates the repository before the function. The Studio role's policy in `infra/operator.tf` grants `lambda:InvokeFunction` on that one function, and the Studio environment sets `UNTL_VISION_FUNCTION=untl-vision-v1`. Without that variable (self-hosted, local, tests) the builder uses the local `agent-browser` CLI as before. The renderer is fail-open: a render error or timeout only skips the screenshot review and never fails a build.
+
 ## Operations
 
 - Every action creates a new bounded QuickJS instance inside a worker in a shared Lambda function. It is suitable for short JSON transformations. There is no long-lived application VM, package manager or outbound service access in guest code.

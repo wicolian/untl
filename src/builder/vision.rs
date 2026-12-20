@@ -122,11 +122,26 @@ static SLOTS_LOCK: std::sync::LazyLock<tokio::sync::Semaphore> =
 
 async fn render(html: &str, renderer: &Renderer) -> Result<Rendered, String> {
     match renderer {
-        Renderer::Browser => render_browser(html).await.map(|shots| Rendered { shots }),
+        Renderer::Browser => {
+            if let Some(function) = render_function() {
+                render_lambda(html, &function).await.map(|shots| Rendered { shots })
+            } else {
+                render_browser(html).await.map(|shots| Rendered { shots })
+            }
+        }
         Renderer::Off => Err("off".into()),
         #[cfg(test)]
         Renderer::Fake(fake) => fake(html).map(|shots| Rendered { shots }),
     }
+}
+
+/// Hosted builds set `UNTL_VISION_FUNCTION` to the render Lambda; without it
+/// the local `agent-browser` CLI renders the preview.
+fn render_function() -> Option<String> {
+    std::env::var("UNTL_VISION_FUNCTION")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
 }
 
 /// The measured issues from the rendered page: the cheap check that runs even
@@ -360,6 +375,63 @@ fn locked_page(html: &str) -> String {
         trimmed
     };
     format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{LOCKED_CSP}\">{rest}")
+}
+
+/// Render through the hosted `untl-vision-v1` Lambda (vision/README.md). The
+/// Lambda gets the locked page and the same measurement scripts, so it returns
+/// the contract `render_browser` produces.
+async fn render_lambda(html: &str, function: &str) -> Result<Vec<Shot>, String> {
+    let viewports: Vec<Value> = VIEWPORTS
+        .iter()
+        .enumerate()
+        .map(|(at, (w, h, label))| {
+            json!({"width": w, "height": h, "label": label, "settleMs": SETTLE[at].as_millis() as u64})
+        })
+        .collect();
+    let body = json!({
+        "html": locked_page(html),
+        "viewports": viewports,
+        "metricsScript": METRICS,
+        "pixelsScript": PIXELS,
+    });
+    let reply = crate::cloud::call_function(function, body, Duration::from_secs(25))
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    parse_rendered(&reply)
+}
+
+/// Read the render Lambda's reply: one shot per viewport with its JPEG and the
+/// measured page facts.
+fn parse_rendered(reply: &Value) -> Result<Vec<Shot>, String> {
+    use base64::Engine as _;
+    if let Some(error) = reply["error"].as_str() {
+        let short: String = error.chars().take(200).collect();
+        return Err(format!("renderer: {short}"));
+    }
+    let list = reply["shots"].as_array().ok_or("renderer reply has no shots")?;
+    let mut shots = Vec::new();
+    for item in list {
+        let label = match item["label"].as_str() {
+            Some("desktop") => "desktop",
+            Some("phone") => "phone",
+            _ => continue,
+        };
+        let width = item["width"].as_u64().unwrap_or_default() as u32;
+        let jpeg = base64::engine::general_purpose::STANDARD
+            .decode(item["jpeg"].as_str().unwrap_or_default())
+            .map_err(|_| "renderer sent a bad screenshot".to_owned())?;
+        if jpeg.is_empty() {
+            continue;
+        }
+        let metrics = item["metrics"].clone();
+        let pixels = item["pixels"].clone();
+        let thumb = pixels["thumb"].as_str().unwrap_or_default().to_owned();
+        shots.push(Shot { label, width, jpeg, metrics, pixels, thumb });
+    }
+    if shots.is_empty() {
+        return Err("renderer returned no screenshots".into());
+    }
+    Ok(shots)
 }
 
 async fn render_browser(html: &str) -> Result<Vec<Shot>, String> {
@@ -706,6 +778,24 @@ mod tests {
         assert!(issues.iter().any(|f| f.category == "contrast"));
         assert!(parse_issues("I cannot see the image.").is_empty());
         assert!(parse_issues("[not json]").is_empty());
+    }
+
+    #[test]
+    fn the_render_lambda_reply_becomes_shots_and_errors_stay_plain() {
+        let reply = json!({"shots": [
+            {"label": "desktop", "width": 1440, "jpeg": b64(b"SHOT"), "metrics": {"vw": 1440},
+             "pixels": {"h": 900, "thumb": "data:image/jpeg;base64,VEhVTUI="}},
+            {"label": "other", "width": 1, "jpeg": b64(b"X"), "metrics": {}, "pixels": {}}
+        ]});
+        let shots = parse_rendered(&reply).unwrap();
+        assert_eq!(shots.len(), 1);
+        assert_eq!(shots[0].label, "desktop");
+        assert_eq!(shots[0].width, 1440);
+        assert_eq!(shots[0].jpeg, b"SHOT".to_vec());
+        assert_eq!(shots[0].thumb, "data:image/jpeg;base64,VEhVTUI=");
+        let Err(error) = parse_rendered(&json!({"error": "boom"})) else { panic!("an error reply must fail") };
+        assert!(error.contains("boom"));
+        assert!(parse_rendered(&json!({"shots": []})).is_err());
     }
 
     #[test]
