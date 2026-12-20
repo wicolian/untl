@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isDemo } from "../Account";
+import { demoEnd } from "../api";
 import { optional } from "../optional";
 import { shortDate } from "../until";
 import type { AppRun } from "../v2types";
@@ -11,7 +13,55 @@ import "./close.css";
 // promote it to a spec). The end of the flow should read as a result.
 
 type Step = "crm" | "template" | "spec";
-type DealResult = { app: string; name: string; stage: string; outcome: string; pushed: boolean; at: number };
+type DealUsage = {
+  opens?: number;
+  saves?: number;
+  actions?: number;
+  people?: number;
+  peopleList?: { who?: string }[];
+  topActions?: { label?: string; count?: number }[];
+};
+type DealResult = {
+  app: string;
+  name: string;
+  stage: string;
+  outcome: string;
+  pushed: boolean;
+  at: number;
+  usage?: DealUsage | null;
+  note?: string | null;
+};
+// The same text the server writes on the deal when the result is pushed
+// (note_text in src/crm.rs). The results route carries the usage counts but
+// not the note itself, so the page composes it from those counts.
+function dealNote(deal: DealResult, title: string, ranFor: string, rows: number): string {
+  if (deal.note) return deal.note;
+  const lines = [`Untl POC: ${title}`, "Status: closed"];
+  const u = deal.usage;
+  const hasCounts =
+    u != null &&
+    (u.people != null || u.opens != null || u.actions != null || u.saves != null);
+  if (hasCounts) {
+    const one = (n: number | undefined, a: string, b: string) => {
+      const v = n ?? 0;
+      return `${v} ${v === 1 ? a : b}`;
+    };
+    lines.push(
+      `Usage: ${one(u.people, "person", "people")}, ${one(u.opens, "open", "opens")}, ${one(u.actions, "action", "actions")}, ${one(u.saves, "save", "saves")}.`,
+    );
+    const top = (u.topActions ?? []).filter((a) => a.label).slice(0, 5);
+    if (top.length) {
+      lines.push(`Top actions: ${top.map((a) => `${a.label} (${a.count ?? 0})`).join(", ")}.`);
+    }
+    const who = (u.peopleList ?? []).map((p) => p.who).filter(Boolean).slice(0, 10);
+    if (who.length) lines.push(`Opened by: ${who.join(", ")}.`);
+  } else {
+    lines.push(
+      `Ran ${ranFor} and saved ${rows.toLocaleString()} ${rows === 1 ? "record" : "records"}.`,
+    );
+  }
+  return lines.join("\n");
+}
 const OUTCOME: Record<string, string> = { won: "Closed won", lost: "Closed lost" };
 type StepState = { state: "idle" | "busy" | "done" | "missing" | "error"; text?: string };
 
@@ -56,6 +106,7 @@ export function ClosePage({
   reuse?: (app: AppRun) => void;
   onRecords: () => void;
 }) {
+  const demo = isDemo || demoEnd() != null;
   const [steps, setSteps] = useState<Record<Step, StepState>>({
     crm: { state: "idle" },
     template: { state: "idle" },
@@ -134,6 +185,17 @@ export function ClosePage({
               ? `Untl wrote the result on the deal on ${new Date(deal.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}: how long it ran and who used it.`
               : "The result is not on the deal yet."}
           </p>
+          {deal.pushed && (
+            <figure className="close-note">
+              <figcaption>
+                Note on the deal
+                {demo && <span className="close-note-demo">Staged CRM in this demo</span>}
+              </figcaption>
+              <pre className="close-note-text">
+                {dealNote(deal, app.title, ranFor, rows)}
+              </pre>
+            </figure>
+          )}
         </section>
       )}
       <section className="close-sec">
@@ -181,9 +243,20 @@ export function ClosePage({
             const st = steps[k];
             if (st.state === "done")
               return (
-                <span className="close-step close-step-note is-done" key={k} role="status">
-                  <Check size={14} aria-hidden="true" />
-                  {st.text}
+                <span className="close-step" key={k}>
+                  <span className="close-step-note is-done" role="status">
+                    <Check size={14} aria-hidden="true" />
+                    {st.text}
+                  </span>
+                  {k === "spec" && (
+                    <a
+                      className="u-link close-step-link"
+                      href={`/api/apps/${encodeURIComponent(app.id)}/manifest`}
+                      download
+                    >
+                      Download the spec
+                    </a>
+                  )}
                 </span>
               );
             return (
