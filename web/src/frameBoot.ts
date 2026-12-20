@@ -23,7 +23,7 @@ export type PreviewTables = {
 // Only pass an explicit data projection into the frame. No cookies, links, keys or host requests.
 export function documentFor(
   html: string,
-  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; tables?: boolean; assist?: boolean; listen?: boolean; grow?: boolean; user?: { id: string; email: string } | null; previewTables?: PreviewTables | null; rowsScoped?: boolean; signInAt?: string },
+  initial: Snapshot & { state: SharedState; server: boolean; records?: boolean; tables?: boolean; assist?: boolean; listen?: boolean; grow?: boolean; user?: { id: string; email: string; name?: string; role?: string } | null; people?: { id: string; name: string; email: string; role: string }[] | null; previewTables?: PreviewTables | null; rowsScoped?: boolean; signInAt?: string },
   check: boolean,
 ) {
   const encoded = JSON.stringify(JSON.stringify({ ...initial, check })).replaceAll(
@@ -48,7 +48,7 @@ export function documentFor(
  </style>
  <meta name="referrer" content="no-referrer"><script>
  (()=>{
- const {data,links,state,server,check,records:recordsOn,tables:tablesOn,assist:assistOn,listen:listenOn,grow,user,previewTables:previewCfg,rowsScoped:scopedOn,signInAt}=JSON.parse(${encoded});
+ const {data,links,state,server,check,records:recordsOn,tables:tablesOn,assist:assistOn,listen:listenOn,grow,user,people,previewTables:previewCfg,rowsScoped:scopedOn,signInAt}=JSON.parse(${encoded});
  const from=Array.from, string=String, later=setTimeout;
  function freeze(v){if(v&&typeof v==='object'){Object.values(v).forEach(freeze);Object.freeze(v)}return v}
  let current=state;
@@ -160,7 +160,8 @@ export function documentFor(
  const tablesObject=previewTablesApi?Object.freeze(previewTablesApi):tablesApi?Object.freeze(tablesApi):undefined;
  const recordsObject=recordsApi?Object.freeze(recordsApi):undefined;
  const bridgeObj={data:freeze(data),links:freeze(links),get state(){return current},server,save,run};
- if(user&&typeof user==='object')bridgeObj.user=freeze({id:String(user.id),email:String(user.email)});
+ if(user&&typeof user==='object')bridgeObj.user=freeze({id:String(user.id),email:String(user.email),...(typeof user.name==='string'?{name:user.name}:{}),...(typeof user.role==='string'?{role:user.role}:{})});
+ if(Array.isArray(people))bridgeObj.people=freeze(people.map(p=>({id:String(p&&p.id||''),name:String(p&&p.name||''),email:String(p&&p.email||''),role:String(p&&p.role||'')})));
  if(scopedOn===true)bridgeObj.rowsScoped=true;
  if(typeof signInAt==='string'&&signInAt)bridgeObj.signInAt=string(signInAt);
  if(recordsApi)Object.defineProperty(bridgeObj,'records',{enumerable:true,get(){touchRecords();return recordsObject}});

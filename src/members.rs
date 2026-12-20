@@ -189,6 +189,23 @@ fn resolve(db: &Connection, user: i64, chosen: Option<i64>) -> Outcome<Access> {
     }
 }
 
+/// The role `user` holds in `workspace`, independent of the workspace the
+/// session is currently acting on. The creator is always an owner; anyone
+/// else must have a membership row. No row means no access.
+pub fn role_of(db: &Connection, workspace: i64, user: i64) -> Outcome<Option<Role>> {
+    if user == workspace {
+        return Ok(Some(Role::Owner));
+    }
+    let role: Option<String> = db
+        .query_row(
+            "SELECT role FROM members WHERE workspace=?1 AND user=?2",
+            params![workspace, user],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(role.as_deref().and_then(Role::parse))
+}
+
 /// True when `token` is an open invite for exactly this email. Sign-up uses it
 /// so an invited person can make an account on a server whose sign-up is
 /// closed. The email alone is never enough: whoever signs up must hold the

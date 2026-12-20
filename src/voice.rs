@@ -215,8 +215,9 @@ async fn guest(
     if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::gone());
     }
-    // An app that chose sign-in never answers its share link, voice included.
-    crate::apps::link_open(&db, &token).await?;
+    // An app that chose sign-in never answers its share link, voice included;
+    // workspace-shared apps need the signed-in member's session.
+    crate::apps::share_open(&db, &headers, &token).await?;
     let token_for_tx = token.clone();
     db.transact(move |conn, now| {
         active_app(conn, &token_for_tx, now)?;

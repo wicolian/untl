@@ -103,6 +103,18 @@ function sketchFrom(file: string, app: AppRun): AppRun {
 }
 
 // The owner's editor for a running or closed app. Guests never see this.
+// Who can open a workspace-shared app, shown in the share panel and the
+// Access sheet in place of the public link and sign-in pickers.
+function SharedAccess({ app }: { app: AppRun }) {
+  return (
+    <p className="studio-note">
+      {app.shareWith === "owner"
+        ? "Only owners of this workspace can open this link after signing in. It is a private preview."
+        : "Only members of this workspace can open this link after signing in. Nobody outside the workspace can."}
+    </p>
+  );
+}
+
 export function LiveEditor({
   app,
   setApp,
@@ -154,8 +166,14 @@ export function LiveEditor({
 }) {
   const finished = !!app.closedAt;
   const assigned = !!app.accessPlan;
-  const canChange = !finished && !assigned;
-  const origin = (app.guestOrigin || location.origin).replace(/\/+$/, "");
+  // Shared with the workspace (or only its owners): the link opens on this
+  // origin, where the member's session is checked.
+  const shared = !!app.shareWith;
+  const canChange = !finished && !assigned && !shared;
+  const origin = (shared || !app.guestOrigin ? location.origin : app.guestOrigin).replace(
+    /\/+$/,
+    "",
+  );
   const url = app.token ? origin + "/a/" + app.token : "";
   const external = origin !== location.origin;
   const serverApp = app.serverEnabled ?? hasServer(app);
@@ -685,9 +703,13 @@ export function LiveEditor({
 
   const linkNote = assigned
     ? "Only the people you chose can open it. They sign in first."
-    : external
-      ? "Anyone with the link. The link is public: people can open it and save answers until it ends."
-      : "Anyone with the link. Works for people who can reach this server.";
+    : app.shareWith === "owner"
+      ? "Only owners of this workspace can open it after signing in. This is a private preview."
+      : app.shareWith === "workspace"
+        ? "Only members of this workspace can open it after signing in. Nobody outside the workspace can."
+        : external
+          ? "Anyone with the link. The link is public: people can open it and save answers until it ends."
+          : "Anyone with the link. Works for people who can reach this server.";
   const verified = app.verification
     ? ` ${app.verification.checks.length} ${app.verification.checks.length === 1 ? "view" : "views"} reviewed before launch${app.verification.checks.every((c) => c.compared) ? ", replay matched" : ""}.`
     : "";
@@ -758,7 +780,13 @@ export function LiveEditor({
       ends={ends}
       ownerLine="Owner: you"
       onOpenAccess={openAccess}
-      access={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+      access={
+        assigned ? (
+          <AccessManager app={app} reload={load} />
+        ) : shared ? (
+          <SharedAccess app={app} />
+        ) : undefined
+      }
     />
   );
   const shareSheet = finished ? null : (
@@ -773,15 +801,21 @@ export function LiveEditor({
         linkNote={linkNote + linkFacts}
         onSaveEnds={assigned ? undefined : changeEnds}
         embed={
-          !assigned && app.token ? (
+          !assigned && !shared && app.token ? (
             <>
               <EmbedLinkSnippet app={app} bare />
               <EmbedAuth app={app} />
             </>
           ) : undefined
         }
-        domain={!assigned && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
-        assigned={assigned ? <AccessManager app={app} reload={load} /> : undefined}
+        domain={!assigned && !shared && app.token ? <SiteDomain app={app} reload={load} /> : undefined}
+        assigned={
+          assigned ? (
+            <AccessManager app={app} reload={load} />
+          ) : shared ? (
+            <SharedAccess app={app} />
+          ) : undefined
+        }
         reload={load}
         loadFields={async () => textFields((await baseFile()).parts.tables)}
         loadDefaultRule={async () => defaultRuleOf((await baseFile()).parts.html)}

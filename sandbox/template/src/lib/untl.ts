@@ -98,6 +98,24 @@ export type TablesBridge = {
 /** What a named action may ask for besides its input (see "reason" and "confirm" in src/untl.json). */
 export type ActionOptions = { reason?: string; confirmed?: boolean };
 
+/** The signed-in person opening this app. Present when the app is shared with
+ * the workspace or its owners; undefined on a public link. */
+export type UntlUser = Readonly<{
+  id: string;
+  email: string;
+  name?: string;
+  role?: string;
+}>;
+
+/** Someone who can open this app, by name and email. Only present for an app
+ * shared with the workspace or its owners, never on a public link. */
+export type UntlPerson = Readonly<{
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+}>;
+
 /** The bridge exactly as the host defines it on window.untl. */
 export type UntlBridge = {
   readonly data: Readonly<Record<string, readonly Row[]>>;
@@ -106,6 +124,8 @@ export type UntlBridge = {
   readonly server: boolean;
   save(next: Record<string, unknown>): Promise<Record<string, unknown>>;
   run(input: Record<string, unknown>): Promise<unknown>;
+  readonly user?: UntlUser;
+  readonly people?: readonly UntlPerson[];
   readonly records?: RecordsBridge;
   readonly tables?: TablesBridge;
   readonly connections?: Connections;
@@ -124,6 +144,28 @@ declare global {
 /** The bridge, or undefined when the page is opened outside Untl. */
 export function bridge(): UntlBridge | undefined {
   return typeof window === "undefined" ? undefined : window.untl;
+}
+
+/** The signed-in person opening this app, or undefined on a public link or in
+ * preview. Stamp every write with this person: never hard-code "team". */
+export function viewer(): UntlUser | undefined {
+  const user = bridge()?.user;
+  return user && typeof user.email === "string" ? user : undefined;
+}
+
+/** The display name of the signed-in person, or a fallback the page asks for
+ * on a public link where nobody signs in. */
+export function viewerName(fallback?: string): string {
+  const user = viewer();
+  return (user?.name || user?.email || fallback || "").trim();
+}
+
+/** People who can open this app: workspace members for a workspace-shared app,
+ * owners for an owner-only preview. Empty on a public link, where there is no
+ * list to show. Use it for owner pickers instead of asking for emails. */
+export function people(): readonly UntlPerson[] {
+  const list = bridge()?.people;
+  return Array.isArray(list) ? list : [];
 }
 
 function need(): UntlBridge {

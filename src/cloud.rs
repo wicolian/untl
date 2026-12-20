@@ -491,11 +491,36 @@ pub async fn reclaim(db: Database) {
         }
     }
 }
-pub async fn proxy(
+/// A short-lived runtime session for a signed-in workspace viewer. The runtime
+/// trusts it only for apps shared with the workspace or its owners, and only
+/// the private operator can mint one (IAM).
+pub async fn viewer_session(app: &str, viewer: &crate::apps::ShareViewer) -> Outcome<String> {
+    if origin().is_none() {
+        return Err(Error::bad("The AWS runtime is offline."));
+    }
+    let reply = invoke(
+        "untl-runtime-v1",
+        json!({"op":"viewer","id":app,"email":viewer.email,"name":viewer.name,
+            "member":viewer.id,"role":viewer.role}),
+    )
+    .await?;
+    if reply["ok"] == true {
+        return reply["result"]["token"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(Error::internal);
+    }
+    Err(Error::bad("Could not open this app. Try again."))
+}
+
+/// Proxy a share-link call to the hosted runtime. `bearer` is the viewer
+/// session minted by `viewer_session` for apps shared with the workspace.
+pub async fn proxy_as(
     db: &Database,
     key: &str,
     path: &str,
     body: Option<Value>,
+    bearer: Option<&str>,
 ) -> Outcome<Option<Value>> {
     let id = key.to_string();
     let endpoint=db.transact(move|conn,_|{
@@ -514,10 +539,14 @@ pub async fn proxy(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| Error::internal())?;
-    let reply = match body {
+    let mut request = match body {
         Some(b) => client.post(url).json(&b),
         None => client.get(url),
+    };
+    if let Some(token) = bearer {
+        request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
     }
+    let reply = request
     .send()
     .await
     .map_err(|_| Error::bad("The runtime did not respond."))?;
