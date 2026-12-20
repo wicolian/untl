@@ -15,6 +15,34 @@
       "license": "MIT"
     },
     {
+      "name": "ActivityHeatmap",
+      "import": "import { ActivityHeatmap } from \"@/kit/hairline/activity-heatmap\";",
+      "path": "src/kit/hairline/activity-heatmap.tsx",
+      "use": "Calendar heatmap of daily counts and streaks.",
+      "props": "data:{date:YYYY-MM-DD,value:number}[], end?:YYYY-MM-DD, weeks?, title?, onDayClick?(day)",
+      "example": "<ActivityHeatmap title=\"Daily visits\" data={visits} weeks={18} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@hairline/activity-heatmap",
+      "license": "MIT"
+    },
+    {
+      "name": "ActivityRings",
+      "import": "import { ActivityRings } from \"@/kit/hairline/activity-rings\";",
+      "path": "src/kit/hairline/activity-rings.tsx",
+      "use": "Daily goal rings. Values follow goal order.",
+      "props": "goals:{id,label,goal:number}[], days:{key,label,values:number[]}[]",
+      "example": "<ActivityRings goals={[{id:\"km\",label:\"Distance\",goal:10},{id:\"up\",label:\"Ascent\",goal:500}]} days={[{key:\"m\",label:\"Mon\",values:[7,240]},{key:\"t\",label:\"Tue\",values:[9,410]}]} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@hairline/activity-rings",
+      "license": "MIT"
+    },
+    {
       "name": "Alert",
       "import": "import { Alert, AlertTitle, AlertDescription } from \"@/components/ui/alert\";",
       "path": "src/components/ui/alert.tsx",
@@ -42,6 +70,20 @@
       "license": "MIT"
     },
     {
+      "name": "AnnouncementPill",
+      "import": "import { AnnouncementPill } from \"@/kit/hairline/announcement-pill\";",
+      "path": "src/kit/hairline/announcement-pill.tsx",
+      "use": "News that opens into a short notice.",
+      "props": "badge?, children, card?: ReactNode",
+      "example": "<AnnouncementPill badge=\"Sunday\" card=\"Doors open at 9 at the north gate.\">New trail hours</AnnouncementPill>",
+      "tags": [
+        "feedback",
+        "overlay"
+      ],
+      "source": "@hairline/announcement-pill",
+      "license": "MIT"
+    },
+    {
       "name": "AppHeader",
       "import": "import { AppHeader, PageBody } from \"@/kit/layout\";",
       "path": "src/kit/layout.tsx",
@@ -54,6 +96,34 @@
       ],
       "source": "untl",
       "license": "Untl"
+    },
+    {
+      "name": "AreaChart",
+      "import": "import { AreaChart } from \"@/kit/hairline/area-chart\";",
+      "path": "src/kit/hairline/area-chart.tsx",
+      "use": "Dashboard stacked area chart with selectable series.",
+      "props": "labels:string[], series:{id,label,values:number[]}[], title?, caption?",
+      "example": "<AreaChart title=\"Visitors\" labels={[\"Apr\",\"May\",\"Jun\"]} series={[{id:\"day\",label:\"Day passes\",values:[20,32,27]}]} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@hairline/area-chart",
+      "license": "MIT"
+    },
+    {
+      "name": "Armature",
+      "import": "import { Armature, ArmatureRing } from \"@/kit/crucible/armature\";",
+      "path": "src/kit/crucible/armature.tsx",
+      "use": "Orbit icons around a central mark.",
+      "props": "center?:ReactNode, className, children: ArmatureRing radius:number",
+      "example": "<Armature center=\"Base\" className=\"h-52\"><ArmatureRing radius={72}><span>A</span><span>B</span></ArmatureRing></Armature>",
+      "tags": [
+        "motion",
+        "layout"
+      ],
+      "source": "@crucible/armature",
+      "license": "MIT"
     },
     {
       "name": "Avatar",
@@ -93,6 +163,20 @@
         "feedback"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "BalanceMeter",
+      "import": "import { BalanceMeter } from \"@/kit/hairline/balance-meter\";",
+      "path": "src/kit/hairline/balance-meter.tsx",
+      "use": "Net movement between two positive totals.",
+      "props": "inflow and outflow:{label,value:number}, title?, unit?",
+      "example": "<BalanceMeter title=\"Today\" inflow={{label:\"Arrived\",value:52}} outflow={{label:\"Left\",value:12}} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@hairline/balance-meter",
       "license": "MIT"
     },
     {
@@ -176,6 +260,34 @@
       "license": "MIT"
     },
     {
+      "name": "ChangelogTimeline",
+      "import": "import { ChangelogTimeline } from \"@/kit/hairline/changelog-timeline\";",
+      "path": "src/kit/hairline/changelog-timeline.tsx",
+      "use": "Dated product releases and updates.",
+      "props": "entries:{id,date:ISO string,title,body?:ReactNode,tags?:string[]}[]",
+      "example": "<ChangelogTimeline entries={[{id:\"1\",date:\"2026-08-01\",title:\"Ridge path reopened\",body:\"The new bridge is ready.\"}]} />",
+      "tags": [
+        "data",
+        "layout"
+      ],
+      "source": "@hairline/changelog-timeline",
+      "license": "MIT"
+    },
+    {
+      "name": "ChartTooltip",
+      "import": "import { ChartTooltip } from \"@/kit/charts\";",
+      "path": "src/kit/charts.tsx",
+      "use": "Floating readout for a custom chart. Show inside a relative container only for the active point. Kit charts already have readouts.",
+      "props": "label, items:{name,value:number,color:string}[], x?:px, format?(number)",
+      "example": "<div className=\"relative h-24\"><ChartTooltip label=\"Friday\" items={[{name:\"Visitors\",value:36,color:\"var(--chart-1)\"}]} /></div>",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@shadcn/chart-tooltip-default",
+      "license": "MIT"
+    },
+    {
       "name": "Checkbox",
       "import": "import { Checkbox } from \"@/components/ui/checkbox\";",
       "path": "src/components/ui/checkbox.tsx",
@@ -189,6 +301,19 @@
       "license": "MIT"
     },
     {
+      "name": "Cipher",
+      "import": "import { Cipher } from \"@/kit/crucible/cipher\";",
+      "path": "src/kit/crucible/cipher.tsx",
+      "use": "Animated text that resolves from scrambled characters.",
+      "props": "children:string, trigger?:mount/hover/view",
+      "example": "<Cipher trigger=\"view\">Checkpoint reached</Cipher>",
+      "tags": [
+        "motion"
+      ],
+      "source": "@crucible/cipher",
+      "license": "MIT"
+    },
+    {
       "name": "Collapsible",
       "import": "import { Collapsible, CollapsibleTrigger, CollapsibleContent } from \"@/components/ui/collapsible\";",
       "path": "src/components/ui/collapsible.tsx",
@@ -199,6 +324,20 @@
         "layout"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "ComboChart",
+      "import": "import { ComboChart } from \"@/kit/hairline/combo-chart\";",
+      "path": "src/kit/hairline/combo-chart.tsx",
+      "use": "Bars against a moving average.",
+      "props": "title?, days:{key,label,value:number}[], rolling?:number",
+      "example": "<ComboChart title=\"Nightly stays\" days={points} rolling={3} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@hairline/combo-chart",
       "license": "MIT"
     },
     {
@@ -228,6 +367,47 @@
         "motion"
       ],
       "source": "@hairline/compare-bars",
+      "license": "MIT"
+    },
+    {
+      "name": "ComparisonTable",
+      "import": "import { ComparisonTable } from \"@/kit/hairline/comparison-table\";",
+      "path": "src/kit/hairline/comparison-table.tsx",
+      "use": "Pricing comparison table with grouped features keyed by plan id.",
+      "props": "plans:{id,name,price:number}[], groups:{title,rows:{label,values:Record<string,boolean>}[]}[]",
+      "example": "<ComparisonTable plans={[{id:\"day\",name:\"Day\",price:9},{id:\"week\",name:\"Week\",price:32}]} groups={[{title:\"Access\",rows:[{label:\"Cabins\",values:{day:false,week:true}}]}]} />",
+      "tags": [
+        "data",
+        "layout"
+      ],
+      "source": "@hairline/comparison-table",
+      "license": "MIT"
+    },
+    {
+      "name": "computeWaffleLayout",
+      "import": "import { computeWaffleLayout } from \"@/kit/hairline/waffle-chart-layout\";",
+      "path": "src/kit/hairline/waffle-chart-layout.ts",
+      "use": "Allocate exactly 100 cells proportionally.",
+      "props": "segments:{id,label,value:number}[]",
+      "example": "const layout = computeWaffleLayout([{id:\"x\",label:\"Open\",value:8}])",
+      "tags": [
+        "chart"
+      ],
+      "source": "@hairline/waffle-chart",
+      "license": "MIT"
+    },
+    {
+      "name": "Confetti",
+      "import": "import { Confetti } from \"@/kit/crucible/confetti\";",
+      "path": "src/kit/crucible/confetti.tsx",
+      "use": "Celebration background for a win.",
+      "props": "paused?, count?, parent relative isolate",
+      "example": "<div className=\"relative isolate h-48\"><Confetti /></div>",
+      "tags": [
+        "motion",
+        "feedback"
+      ],
+      "source": "@crucible/confetti",
       "license": "MIT"
     },
     {
@@ -395,6 +575,20 @@
       "license": "Untl"
     },
     {
+      "name": "FeatureTabs",
+      "import": "import { FeatureTabs } from \"@/kit/hairline/feature-tabs\";",
+      "path": "src/kit/hairline/feature-tabs.tsx",
+      "use": "Switch between short product demos in place.",
+      "props": "tabs: {id,label,content:ReactNode}[], defaultValue?",
+      "example": "<FeatureTabs tabs={[{id:\"lake\",label:\"Lake\",content:\"An easy waterside path.\"},{id:\"hill\",label:\"Summit\",content:\"Allow four hours.\"}]} />",
+      "tags": [
+        "layout",
+        "navigation"
+      ],
+      "source": "@hairline/feature-tabs",
+      "license": "MIT"
+    },
+    {
       "name": "Field",
       "import": "import { Field, FieldLabel, FieldDescription, FieldError, FieldGroup, FieldLegend, FieldSeparator, FieldSet, FieldContent, FieldTitle } from \"@/components/ui/field\";",
       "path": "src/components/ui/field.tsx",
@@ -405,6 +599,20 @@
         "form"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "Filament",
+      "import": "import { Filament } from \"@/kit/crucible/filament\";",
+      "path": "src/kit/crucible/filament.tsx",
+      "use": "Fine moving border around one featured panel.",
+      "props": "children, paused?, thickness?:px",
+      "example": "<Filament><div className=\"p-6\">First ascent</div></Filament>",
+      "tags": [
+        "motion",
+        "layout"
+      ],
+      "source": "@crucible/filament",
       "license": "MIT"
     },
     {
@@ -421,6 +629,47 @@
       ],
       "source": "untl",
       "license": "Untl"
+    },
+    {
+      "name": "GameHUD",
+      "import": "import { GameHUD } from \"@/kit/game-hud\";",
+      "path": "src/kit/game-hud.tsx",
+      "use": "Score and lives on top of a game canvas in a relative parent.",
+      "props": "score:number, lives?:number, level?, pause?:ReactNode",
+      "example": "<div className=\"relative h-24\"><GameHUD score={420} lives={3} level=\"Ridge\" /></div>",
+      "tags": [
+        "overlay",
+        "data"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
+      "name": "Gild",
+      "import": "import { Gild } from \"@/kit/crucible/gild\";",
+      "path": "src/kit/crucible/gild.tsx",
+      "use": "Soft light passing over a short title.",
+      "props": "children, hoverOnly?, paused?",
+      "example": "<Gild>Alpine club</Gild>",
+      "tags": [
+        "motion"
+      ],
+      "source": "@crucible/gild",
+      "license": "MIT"
+    },
+    {
+      "name": "Haze",
+      "import": "import { Haze } from \"@/kit/crucible/haze\";",
+      "path": "src/kit/crucible/haze.tsx",
+      "use": "Fade the edge of a scrolling preview.",
+      "props": "edge?:top/bottom/left/right, depth?:px, parent relative",
+      "example": "<div className=\"relative h-24\">Next stop: Ridge House<Haze depth={70} /></div>",
+      "tags": [
+        "overlay",
+        "layout"
+      ],
+      "source": "@crucible/haze",
+      "license": "MIT"
     },
     {
       "name": "HeroBand",
@@ -448,6 +697,33 @@
         "data"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "IngotGrid",
+      "import": "import { IngotGrid, IngotCell } from \"@/kit/crucible/ingot-grid\";",
+      "path": "src/kit/crucible/ingot-grid.tsx",
+      "use": "Responsive bento tiles with different spans.",
+      "props": "columns?:2 to 6, rowHeight?:px, children:IngotCell colSpan?, rowSpan?",
+      "example": "<IngotGrid columns={2}><IngotCell>North</IngotCell><IngotCell>South</IngotCell></IngotGrid>",
+      "tags": [
+        "layout"
+      ],
+      "source": "@crucible/ingot-grid",
+      "license": "MIT"
+    },
+    {
+      "name": "InlineEdit",
+      "import": "import { InlineEdit } from \"@/kit/hairline/inline-edit\";",
+      "path": "src/kit/hairline/inline-edit.tsx",
+      "use": "Edit a row name in place. Return a rejected promise on failure.",
+      "props": "label, defaultValue?, onSave?(text,previous):Promise<void>",
+      "example": "<InlineEdit label=\"Trail\" defaultValue=\"North ridge\" onSave={rename} />",
+      "tags": [
+        "form",
+        "data"
+      ],
+      "source": "@hairline/inline-edit",
       "license": "MIT"
     },
     {
@@ -531,6 +807,19 @@
       "license": "MIT"
     },
     {
+      "name": "KitIcon",
+      "import": "import { KitIcon } from \"@/kit/hairline/icons\";",
+      "path": "src/kit/hairline/icons.tsx",
+      "use": "Outline icons for games, rewards, wayfinding and events.",
+      "props": "name: activity, award, bell, box, calendar, coins, compass, crosshair, crown, flag, flame, gamepad, gauge, gift, globe, heart, layers, lightbulb, map-pin, medal, mountain, orbit, package, rocket, route, shield, sparkles, star, swords, target, ticket, timer, trending-up, trophy, users, wand, zap; size?, label?",
+      "example": "<KitIcon name=\"compass\" label=\"Explore\" />",
+      "tags": [
+        "layout"
+      ],
+      "source": "@hairline/icons",
+      "license": "MIT"
+    },
+    {
       "name": "Label",
       "import": "import { Label } from \"@/components/ui/label\";",
       "path": "src/components/ui/label.tsx",
@@ -541,6 +830,20 @@
         "form"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "Latticework",
+      "import": "import { Latticework } from \"@/kit/crucible/latticework\";",
+      "path": "src/kit/crucible/latticework.tsx",
+      "use": "Interactive animated dot grid hero background.",
+      "props": "spacing?, paused?, parent relative isolate with height",
+      "example": "<div className=\"relative isolate h-52\"><Latticework /></div>",
+      "tags": [
+        "motion",
+        "layout"
+      ],
+      "source": "@crucible/latticework",
       "license": "MIT"
     },
     {
@@ -556,6 +859,20 @@
       ],
       "source": "untl",
       "license": "Untl"
+    },
+    {
+      "name": "LensBars",
+      "import": "import { LensBars } from \"@/kit/hairline/lens-bars\";",
+      "path": "src/kit/hairline/lens-bars.tsx",
+      "use": "Inspect individual bars in a dense series.",
+      "props": "data:{key,label,value:number}[], title?, caption?",
+      "example": "<LensBars title=\"Visitors by day\" data={points} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@hairline/lens-bars",
+      "license": "MIT"
     },
     {
       "name": "LineChart",
@@ -599,6 +916,20 @@
       "license": "Untl"
     },
     {
+      "name": "LiveActivity",
+      "import": "import { LiveActivity } from \"@/kit/hairline/live-activity\";",
+      "path": "src/kit/hairline/live-activity.tsx",
+      "use": "Expandable pill for a background task.",
+      "props": "activity:null or {id,label,status?:running/done/error,progress?:0 to 1,detail?}",
+      "example": "<LiveActivity activity={{id:\"sync\",label:\"Saving routes\",progress:0.62,detail:\"8 of 13 saved\"}} />",
+      "tags": [
+        "feedback",
+        "motion"
+      ],
+      "source": "@hairline/live-activity",
+      "license": "MIT"
+    },
+    {
       "name": "MultiStepForm",
       "import": "import { MultiStepForm } from \"@/kit/showcase\";",
       "path": "src/kit/showcase.tsx",
@@ -613,6 +944,20 @@
       "license": "Untl"
     },
     {
+      "name": "NewsletterFooter",
+      "import": "import { NewsletterFooter } from \"@/kit/hairline/newsletter-footer\";",
+      "path": "src/kit/hairline/newsletter-footer.tsx",
+      "use": "Landing footer with links and optional email signup.",
+      "props": "brand:{name,tagline?}, columns?:{title,links:{label,href}[]}[], newsletter?:{onSubscribe(email)}",
+      "example": "<NewsletterFooter brand={{name:\"Fieldwork\",tagline:\"On the trail since 1984\"}} columns={[{title:\"Explore\",links:[{label:\"Routes\",href:\"#routes\"}]}]} />",
+      "tags": [
+        "navigation",
+        "layout"
+      ],
+      "source": "@hairline/newsletter-footer",
+      "license": "MIT"
+    },
+    {
       "name": "NumberRoll",
       "import": "import { NumberRoll } from \"@/kit/hairline/number-roll\";",
       "path": "src/kit/hairline/number-roll.tsx",
@@ -624,6 +969,20 @@
         "data"
       ],
       "source": "@hairline/number-roll",
+      "license": "MIT"
+    },
+    {
+      "name": "OnboardingChecklist",
+      "import": "import { OnboardingChecklist } from \"@/kit/hairline/onboarding-checklist\";",
+      "path": "src/kit/hairline/onboarding-checklist.tsx",
+      "use": "First run onboarding tasks with progress.",
+      "props": "tasks:{id,title,done?,action?:{label,onClick}}[], onTaskComplete?(id)",
+      "example": "<OnboardingChecklist tasks={[{id:\"1\",title:\"Choose a trail\",done:true},{id:\"2\",title:\"Pack water\",action:{label:\"Packed\",onClick:pack}}]} />",
+      "tags": [
+        "feedback",
+        "layout"
+      ],
+      "source": "@hairline/onboarding-checklist",
       "license": "MIT"
     },
     {
@@ -653,6 +1012,20 @@
         "data"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "PieChart",
+      "import": "import { PieChart } from \"@/kit/charts\";",
+      "path": "src/kit/charts.tsx",
+      "use": "Parts of a positive total with values and percentage legend. Hover, tap or focus to inspect.",
+      "props": "data:{label,value:number,color?}[], size?, format?(number), emptyText?",
+      "example": "<PieChart data={[{label:\"Forest\",value:51},{label:\"Lake\",value:34},{label:\"Ridge\",value:15}]} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@shadcn/chart-pie-label",
       "license": "MIT"
     },
     {
@@ -698,6 +1071,20 @@
       "license": "Untl"
     },
     {
+      "name": "PricingToggle",
+      "import": "import { PricingToggle, Price } from \"@/kit/hairline/pricing-toggle\";",
+      "path": "src/kit/hairline/pricing-toggle.tsx",
+      "use": "Choose billing period and animate price. Supply accurate savings labels.",
+      "props": "value, onValueChange(string), options: {value,label}[], Price amount:number",
+      "example": "<PricingToggle value={period} onValueChange={setPeriod} options={[{value:\"monthly\",label:\"Monthly\"},{value:\"yearly\",label:\"Yearly\"}]} />",
+      "tags": [
+        "form",
+        "data"
+      ],
+      "source": "@hairline/pricing-toggle",
+      "license": "MIT"
+    },
+    {
       "name": "Progress",
       "import": "import { Progress } from \"@/components/ui/progress\";",
       "path": "src/components/ui/progress.tsx",
@@ -712,6 +1099,34 @@
       "license": "MIT"
     },
     {
+      "name": "RadarChart",
+      "import": "import { RadarChart } from \"@/kit/charts\";",
+      "path": "src/kit/charts.tsx",
+      "use": "Spider or radar profile of three to eight non-negative measures sharing one scale.",
+      "props": "data:{label,value:number}[], max?:shared scale, size?, format?(number)",
+      "example": "<RadarChart max={10} data={[{label:\"Views\",value:8},{label:\"Access\",value:5},{label:\"Shade\",value:9},{label:\"Quiet\",value:6},{label:\"Water\",value:7}]} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@shadcn/chart-radar-grid-circle",
+      "license": "MIT"
+    },
+    {
+      "name": "RadialChart",
+      "import": "import { RadialChart } from \"@/kit/charts\";",
+      "path": "src/kit/charts.tsx",
+      "use": "Progress toward one positive goal as a circular gauge with a central value.",
+      "props": "value:number, max:number, label:string, size?, format?(number)",
+      "example": "<RadialChart label=\"Trails walked\" value={18} max={24} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@shadcn/chart-radial-text",
+      "license": "MIT"
+    },
+    {
       "name": "RadioGroup",
       "import": "import { RadioGroup, RadioGroupItem } from \"@/components/ui/radio-group\";",
       "path": "src/components/ui/radio-group.tsx",
@@ -722,6 +1137,46 @@
         "form"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "RangeBrush",
+      "import": "import { RangeBrush } from \"@/kit/hairline/range-brush\";",
+      "path": "src/kit/hairline/range-brush.tsx",
+      "use": "Select an interval by brushing over a series.",
+      "props": "data:{key,label,value:number}[], onValueChange?([start,end])",
+      "example": "<RangeBrush data={points} title=\"Travel dates\" />",
+      "tags": [
+        "chart",
+        "form"
+      ],
+      "source": "@hairline/range-brush",
+      "license": "MIT"
+    },
+    {
+      "name": "RangeRuler",
+      "import": "import { RangeRuler } from \"@/kit/hairline/range-ruler\";",
+      "path": "src/kit/hairline/range-ruler.tsx",
+      "use": "Dual handle numeric range filter.",
+      "props": "min, max, defaultValue?:[number,number], unit?, onValueChange?([low,high])",
+      "example": "<RangeRuler label=\"Distance\" min={0} max={50} defaultValue={[8,24]} unit=\"km\" />",
+      "tags": [
+        "form"
+      ],
+      "source": "@hairline/range-ruler",
+      "license": "MIT"
+    },
+    {
+      "name": "RatingInput",
+      "import": "import { RatingInput } from \"@/kit/hairline/rating-input\";",
+      "path": "src/kit/hairline/rating-input.tsx",
+      "use": "Star rating with optional half steps.",
+      "props": "label?, defaultValue?, max?, allowHalf?, onValueChange?(number or null)",
+      "example": "<RatingInput label=\"Trail rating\" defaultValue={4} allowHalf />",
+      "tags": [
+        "form"
+      ],
+      "source": "@hairline/rating-input",
       "license": "MIT"
     },
     {
@@ -779,6 +1234,20 @@
       ],
       "source": "untl",
       "license": "Untl"
+    },
+    {
+      "name": "SegmentedControl",
+      "import": "import { SegmentedControl } from \"@/kit/hairline/segmented-control\";",
+      "path": "src/kit/hairline/segmented-control.tsx",
+      "use": "Pick a filter from a short list.",
+      "props": "label, options:{value,label}[], defaultValue?, onValueChange?(value)",
+      "example": "<SegmentedControl label=\"Difficulty\" options={[{value:\"easy\",label:\"Easy\"},{value:\"hard\",label:\"Hard\"}]} />",
+      "tags": [
+        "navigation",
+        "form"
+      ],
+      "source": "@hairline/segmented-control",
+      "license": "MIT"
     },
     {
       "name": "Select",
@@ -875,6 +1344,47 @@
       "license": "MIT"
     },
     {
+      "name": "snapRulerValue",
+      "import": "import { snapRulerValue } from \"@/kit/hairline/use-range-ruler\";",
+      "path": "src/kit/hairline/use-range-ruler.ts",
+      "use": "Round a quantity to the closest allowed step.",
+      "props": "value, min, max, step",
+      "example": "const distance = snapRulerValue(42,0,100,5)",
+      "tags": [
+        "form"
+      ],
+      "source": "@hairline/range-ruler",
+      "license": "MIT"
+    },
+    {
+      "name": "Sonar",
+      "import": "import { Sonar } from \"@/kit/crucible/sonar\";",
+      "path": "src/kit/crucible/sonar.tsx",
+      "use": "Decorative radar background for a game HUD. Blips are fictional.",
+      "props": "hud?:boolean, paused?, parent relative isolate with height",
+      "example": "<div className=\"relative isolate h-64\"><Sonar hud /></div>",
+      "tags": [
+        "motion",
+        "layout"
+      ],
+      "source": "@crucible/sonar",
+      "license": "MIT"
+    },
+    {
+      "name": "SortableList",
+      "import": "import { SortableList } from \"@/kit/hairline/sortable-list\";",
+      "path": "src/kit/hairline/sortable-list.tsx",
+      "use": "Reorder priorities by dragging or keyboard.",
+      "props": "items:{id:string}[], onReorder(items), renderItem(item)",
+      "example": "<SortableList items={stops} onReorder={setStops} renderItem={s=>s.name} />",
+      "tags": [
+        "data",
+        "layout"
+      ],
+      "source": "@hairline/sortable-list",
+      "license": "MIT"
+    },
+    {
       "name": "Sparkline",
       "import": "import { Sparkline } from \"@/kit/charts\";",
       "path": "src/kit/charts.tsx",
@@ -888,6 +1398,20 @@
       "license": "Untl"
     },
     {
+      "name": "Sparks",
+      "import": "import { Sparks } from \"@/kit/crucible/sparks\";",
+      "path": "src/kit/crucible/sparks.tsx",
+      "use": "Burst on an achievement. Call ref.current?.fire() on success.",
+      "props": "ref:useRef<import(\"@/kit/crucible/sparks\").SparksHandle>(null), parent relative",
+      "example": "<div className=\"relative h-48\"><Sparks ref={burst} /><button onClick={()=>burst.current?.fire()}>Celebrate</button></div>",
+      "tags": [
+        "motion",
+        "feedback"
+      ],
+      "source": "@crucible/sparks",
+      "license": "MIT"
+    },
+    {
       "name": "Spinner",
       "import": "import { Spinner } from \"@/components/ui/spinner\";",
       "path": "src/components/ui/spinner.tsx",
@@ -899,6 +1423,33 @@
         "motion"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "SplitPane",
+      "import": "import { SplitPane } from \"@/kit/hairline/split-pane\";",
+      "path": "src/kit/hairline/split-pane.tsx",
+      "use": "Resizable panes for a desktop inspector.",
+      "props": "first, second:ReactNode, defaultSplit?:percent",
+      "example": "<SplitPane first=\"Lake trail\" second=\"8 km, mostly flat\" />",
+      "tags": [
+        "layout"
+      ],
+      "source": "@hairline/split-pane",
+      "license": "MIT"
+    },
+    {
+      "name": "StageBars",
+      "import": "import { StageBars } from \"@/kit/hairline/stage-bars\";",
+      "path": "src/kit/hairline/stage-bars.tsx",
+      "use": "Funnel by stage for one or more time periods.",
+      "props": "stages:{id,label}[], periods:{id,label,values:number[]}[], title?",
+      "example": "<StageBars stages={[{id:\"a\",label:\"Applied\"},{id:\"b\",label:\"Joined\"}]} periods={[{id:\"1\",label:\"June\",values:[90,42]}]} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@hairline/stage-bars",
       "license": "MIT"
     },
     {
@@ -917,6 +1468,34 @@
       "license": "Untl"
     },
     {
+      "name": "StatsBand",
+      "import": "import { StatsBand } from \"@/kit/hairline/stats-band\";",
+      "path": "src/kit/hairline/stats-band.tsx",
+      "use": "A strip of live totals below a portal hero.",
+      "props": "stats: {label,value:number,prefix?,suffix?}[]",
+      "example": "<StatsBand stats={[{label:\"Hikes\",value:24},{label:\"Distance\",value:128,suffix:\" km\"}]} />",
+      "tags": [
+        "data",
+        "layout"
+      ],
+      "source": "@hairline/stats-band",
+      "license": "MIT"
+    },
+    {
+      "name": "StatusButton",
+      "import": "import { StatusButton } from \"@/kit/hairline/status-button\";",
+      "path": "src/kit/hairline/status-button.tsx",
+      "use": "Save action with pending and success states.",
+      "props": "status: idle/pending/success/error, labels?, onClick",
+      "example": "<StatusButton status={status} labels={{idle:\"Save route\"}} onClick={save} />",
+      "tags": [
+        "form",
+        "feedback"
+      ],
+      "source": "@hairline/status-button",
+      "license": "MIT"
+    },
+    {
       "name": "StatusDot",
       "import": "import { StatusDot } from \"@/kit/layout\";",
       "path": "src/kit/layout.tsx",
@@ -929,6 +1508,33 @@
       ],
       "source": "untl",
       "license": "Untl"
+    },
+    {
+      "name": "StepperInput",
+      "import": "import { StepperInput } from \"@/kit/hairline/stepper-input\";",
+      "path": "src/kit/hairline/stepper-input.tsx",
+      "use": "Increment a quantity or guest count.",
+      "props": "label, defaultValue?, min?, max?, unit?, onValueChange?(number)",
+      "example": "<StepperInput label=\"Hikers\" min={1} max={8} defaultValue={3} unit=\"people\" />",
+      "tags": [
+        "form"
+      ],
+      "source": "@hairline/stepper-input",
+      "license": "MIT"
+    },
+    {
+      "name": "Swell",
+      "import": "import { Swell } from \"@/kit/crucible/swell\";",
+      "path": "src/kit/crucible/swell.tsx",
+      "use": "Animated wave background for a portal or landing hero.",
+      "props": "paused?, interactive?, parent relative isolate with height",
+      "example": "<div className=\"relative isolate h-56\"><Swell /></div>",
+      "tags": [
+        "motion",
+        "layout"
+      ],
+      "source": "@crucible/swell",
+      "license": "MIT"
     },
     {
       "name": "Switch",
@@ -971,6 +1577,20 @@
       "license": "MIT"
     },
     {
+      "name": "Testimonials",
+      "import": "import { Testimonials } from \"@/kit/hairline/testimonials\";",
+      "path": "src/kit/hairline/testimonials.tsx",
+      "use": "Landing page quotes with selectable author avatars.",
+      "props": "items: {quote,name,role?}[], autoplay?: ms",
+      "example": "<Testimonials items={[{quote:\"We saw the whole valley before breakfast.\",name:\"Lina Moss\",role:\"Hiker\"},{quote:\"Worth the early start.\",name:\"Sam Lake\"}]} />",
+      "tags": [
+        "layout",
+        "motion"
+      ],
+      "source": "@hairline/testimonials",
+      "license": "MIT"
+    },
+    {
       "name": "Textarea",
       "import": "import { Textarea } from \"@/components/ui/textarea\";",
       "path": "src/components/ui/textarea.tsx",
@@ -997,6 +1617,34 @@
       "license": "MIT"
     },
     {
+      "name": "ThresholdLine",
+      "import": "import { ThresholdLine } from \"@/kit/hairline/threshold-line\";",
+      "path": "src/kit/hairline/threshold-line.tsx",
+      "use": "Drag an alert threshold over data.",
+      "props": "data:{key,label,value:number}[], defaultValue?, onValueCommit?(number)",
+      "example": "<ThresholdLine data={points} title=\"Daily capacity\" defaultValue={48} />",
+      "tags": [
+        "chart",
+        "form"
+      ],
+      "source": "@hairline/threshold-line",
+      "license": "MIT"
+    },
+    {
+      "name": "TickTape",
+      "import": "import { TickTape } from \"@/kit/hairline/tick-tape\";",
+      "path": "src/kit/hairline/tick-tape.tsx",
+      "use": "Recent events arriving in real time. Push each event via ref.",
+      "props": "title?, seconds?, ref:useRef<import(\"@/kit/hairline/tick-tape\").TickTapeHandle>(null); tape.current?.push({value:1})",
+      "example": "<TickTape ref={tape} title=\"Check-ins\" />",
+      "tags": [
+        "chart",
+        "motion"
+      ],
+      "source": "@hairline/tick-tape",
+      "license": "MIT"
+    },
+    {
       "name": "Timeline",
       "import": "import { Timeline } from \"@/kit/showcase\";",
       "path": "src/kit/showcase.tsx",
@@ -1009,6 +1657,20 @@
       ],
       "source": "untl",
       "license": "Untl"
+    },
+    {
+      "name": "TimeOverlap",
+      "import": "import { TimeOverlap } from \"@/kit/hairline/time-overlap\";",
+      "path": "src/kit/hairline/time-overlap.tsx",
+      "use": "Schedule a meeting across time zones.",
+      "props": "people:{id,name,timeZone:IANA string}[], duration?:minutes, onValueChange?(Date)",
+      "example": "<TimeOverlap people={[{id:\"1\",name:\"Arun\",timeZone:\"Asia/Kolkata\"},{id:\"2\",name:\"Lee\",timeZone:\"Europe/London\"}]} />",
+      "tags": [
+        "data",
+        "form"
+      ],
+      "source": "@hairline/time-overlap",
+      "license": "MIT"
     },
     {
       "name": "Toaster",
@@ -1060,6 +1722,126 @@
         "overlay"
       ],
       "source": "shadcn",
+      "license": "MIT"
+    },
+    {
+      "name": "UsageMeter",
+      "import": "import { UsageMeter } from \"@/kit/hairline/usage-meter\";",
+      "path": "src/kit/hairline/usage-meter.tsx",
+      "use": "Capacity or remaining quota against a limit.",
+      "props": "used:number, limit:number, unit?, label?, variant?:bar/ring",
+      "example": "<UsageMeter used={32} limit={50} label=\"Summer trips\" unit=\"seats\" />",
+      "tags": [
+        "data",
+        "feedback"
+      ],
+      "source": "@hairline/usage-meter",
+      "license": "MIT"
+    },
+    {
+      "name": "useCanvasPalette",
+      "import": "import { useCanvasPalette } from \"@/kit/crucible/palette\";",
+      "path": "src/kit/crucible/palette.ts",
+      "use": "Read current theme as hex for canvas drawing.",
+      "props": "no arguments",
+      "example": "const {ink,paper,accent,muted} = useCanvasPalette()",
+      "tags": [
+        "motion"
+      ],
+      "source": "untl",
+      "license": "Untl"
+    },
+    {
+      "name": "useFieldIds",
+      "import": "import { useFieldIds } from \"@/kit/hairline/field\";",
+      "path": "src/kit/hairline/field.tsx",
+      "use": "Accessible control ids.",
+      "props": "id?:string",
+      "example": "const ids = useFieldIds()",
+      "tags": [
+        "form"
+      ],
+      "source": "@hairline/rating-input",
+      "license": "MIT"
+    },
+    {
+      "name": "useInteractionActivity",
+      "import": "import { useInteractionActivity } from \"@/kit/hairline/ui-interaction-motion\";",
+      "path": "src/kit/hairline/ui-interaction-motion.ts",
+      "use": "Pause custom animation when offscreen.",
+      "props": "no arguments",
+      "example": "const activity = useInteractionActivity<HTMLDivElement>()",
+      "tags": [
+        "motion"
+      ],
+      "source": "@hairline/segmented-control",
+      "license": "MIT"
+    },
+    {
+      "name": "useReducedMotion",
+      "import": "import { useReducedMotion } from \"@/kit/crucible/use-reduced-motion\";",
+      "path": "src/kit/crucible/use-reduced-motion.ts",
+      "use": "Check device motion preference before starting animations.",
+      "props": "no arguments",
+      "example": "const reduced = useReducedMotion()",
+      "tags": [
+        "motion"
+      ],
+      "source": "@crucible/use-reduced-motion",
+      "license": "MIT"
+    },
+    {
+      "name": "useSplitPane",
+      "import": "import { useSplitPane } from \"@/kit/hairline/use-split-pane\";",
+      "path": "src/kit/hairline/use-split-pane.ts",
+      "use": "Custom divider gestures. Prefer SplitPane for a complete view.",
+      "props": "{split?:percent, onChange?(percent), reduced?}",
+      "example": "const panes = useSplitPane({split:40, reduced:true})",
+      "tags": [
+        "layout"
+      ],
+      "source": "@hairline/split-pane",
+      "license": "MIT"
+    },
+    {
+      "name": "useVisibilityPause",
+      "import": "import { useVisibilityPause } from \"@/kit/crucible/use-visibility-pause\";",
+      "path": "src/kit/crucible/use-visibility-pause.ts",
+      "use": "Run animation frames only while visible.",
+      "props": "tick(elapsedSeconds), {paused?:boolean}; returns element ref",
+      "example": "const ref = useVisibilityPause<HTMLDivElement>(draw, {paused:reduced})",
+      "tags": [
+        "motion"
+      ],
+      "source": "@crucible/use-visibility-pause",
+      "license": "MIT"
+    },
+    {
+      "name": "WaffleChart",
+      "import": "import { WaffleChart } from \"@/kit/hairline/waffle-chart\";",
+      "path": "src/kit/hairline/waffle-chart.tsx",
+      "use": "Share of a total as a hundred cells.",
+      "props": "title, segments:{id,label,value:number}[]",
+      "example": "<WaffleChart title=\"Campsites\" segments={[{id:\"a\",label:\"Booked\",value:64},{id:\"b\",label:\"Free\",value:36}]} />",
+      "tags": [
+        "chart",
+        "data"
+      ],
+      "source": "@hairline/waffle-chart",
+      "license": "MIT"
+    },
+    {
+      "name": "WaitlistField",
+      "import": "import { WaitlistField } from \"@/kit/hairline/waitlist-field\";",
+      "path": "src/kit/hairline/waitlist-field.tsx",
+      "use": "Collect an email for a waitlist. Reject the promise if saving fails.",
+      "props": "onSubmit(email):Promise<void or {position:number}>",
+      "example": "<WaitlistField onSubmit={join} />",
+      "tags": [
+        "form",
+        "feedback"
+      ],
+      "source": "@hairline/waitlist-field",
       "license": "MIT"
     }
   ]

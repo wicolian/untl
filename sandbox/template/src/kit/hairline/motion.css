@@ -1,0 +1,33 @@
+/* Hairline UI, MIT. See NOTICE. */
+@keyframes ui-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ui-ring-fill {
+  from { stroke-dashoffset: var(--ui-ring); }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes ui-note-in {
+  from { opacity: 0; transform: translateY(var(--ui-from)); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ui-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes ui-breathe {
+  0%, 100% { transform: scale(0.82); opacity: 0.55; }
+  50% { transform: scale(1); opacity: 1; }
+}
+@keyframes ui-scan {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+@keyframes ui-slide-from-right {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ui-slide-from-left {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: none; }
+}

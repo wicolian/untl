@@ -395,7 +395,7 @@ pub async fn route(
     h: HeaderMap,
     Json(input): Json<PlanRequest>,
 ) -> Outcome<Json<Value>> {
-    let mut prepared = db
+    let prepared = db
         .transact(move |conn, _| prepare_input(conn, &h, input))
         .await?;
     if !crate::engine::enabled() {
@@ -403,9 +403,13 @@ pub async fn route(
     }
     let key = crate::engine::reserve()?;
     let nexus = Nexus::new(crate::engine::NEXUS_ENDPOINT, &key).map_err(Error::bad_text)?;
-    let (references, ticket) = crate::oauth::mobbin::references(&db, prepared.owner, &prepared.prompt, None).await;
-    prepared.connections.push_str(&references.digest());
-    let made = plan_at(&prepared, &nexus).await;
+    // The Mobbin search runs beside the plan model call, so it adds no wall
+    // time. Its cards show under the plan and reach the build through the
+    // sealed ticket, where the builder reads them.
+    let ((references, ticket), made) = tokio::join!(
+        crate::oauth::mobbin::references(&db, prepared.owner, &prepared.prompt, None),
+        plan_at(&prepared, &nexus),
+    );
     match made {
         Ok((plan, mut receipt)) => {
             references.count(&mut receipt);

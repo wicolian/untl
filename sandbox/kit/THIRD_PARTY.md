@@ -23,3 +23,8 @@ The display and label faces in `src/kit/fonts.css` are offline subsets of the re
 The embedded stylesheet includes the SIL Open Font License 1.1. To reproduce with
 FontTools, instantiate the weight axis at 600 and 500 respectively, subset to U+0020-00FF
 and U+0020-007E respectively without hinting, and encode the resulting WOFF2 as base64.
+
+See [the template NOTICE](../template/NOTICE) for individual registry URLs and
+MIT terms for the additional Hairline UI components, Hairline Icons and free
+Crucible effects. The page packer includes the MIT notice in the offline page. The outline glyphs are static JSX. GameHUD and
+useCanvasPalette are local compositions.

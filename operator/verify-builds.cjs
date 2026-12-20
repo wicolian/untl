@@ -122,3 +122,96 @@ test("a refusal gives back only its own credit even when the failure write is lo
   const { refund } = await runBuild("demo:" + "f".repeat(64), "lostProgress");
   assert.equal(refund.length, 1);
 });
+
+// A small in-memory DynamoDB item that applies the SET / ADD / REMOVE update
+// and AND / OR condition shapes the demo counter uses, so the shipped
+// reservation and refund expressions run against one shared workspace item.
+function counterTable() {
+  const items = new Map();
+  const nameOf = (input, token) => input.ExpressionAttributeNames?.[token] || token;
+  const valueOf = (input, token) => Number(input.ExpressionAttributeValues[token].N);
+  const holds = (input, item, condition) =>
+    !condition ||
+    condition.split(" OR ").some((any) =>
+      any.split(" AND ").every((term) => {
+        term = term.trim();
+        let m = /^attribute_exists\((\S+)\)$/.exec(term);
+        if (m) return item[nameOf(input, m[1])] !== undefined;
+        m = /^attribute_not_exists\((\S+)\)$/.exec(term);
+        if (m) return item[nameOf(input, m[1])] === undefined;
+        m = /^(\S+) ([<>]) (:\w+)$/.exec(term);
+        if (!m) throw Error("Unsupported condition: " + term);
+        const have = item[nameOf(input, m[1])];
+        if (have === undefined) return false;
+        return m[2] === "<" ? have < valueOf(input, m[3]) : have > valueOf(input, m[3]);
+      }),
+    );
+  function apply(input) {
+    const id = input.Key.id.S;
+    const item = { ...(items.get(id) || {}) };
+    if (!holds(input, item, input.ConditionExpression)) {
+      const e = Error("The conditional request failed");
+      e.name = "ConditionalCheckFailedException";
+      throw e;
+    }
+    for (const [, verb, body] of input.UpdateExpression.matchAll(/(SET|ADD|REMOVE)\s+(.*?)(?=\s+(?:SET|ADD|REMOVE)\s|$)/g)) {
+      for (const part of body.split(",").map((p) => p.trim())) {
+        if (verb === "SET") {
+          const [name, value] = part.split(/\s*=\s*/);
+          item[nameOf(input, name)] = valueOf(input, value);
+        } else if (verb === "ADD") {
+          const [name, value] = part.split(/\s+/);
+          item[nameOf(input, name)] = (item[nameOf(input, name)] || 0) + valueOf(input, value);
+        } else {
+          delete item[nameOf(input, part)];
+        }
+      }
+    }
+    items.set(id, item);
+  }
+  return { items, apply, db: { async send(command) { apply(command.input); return {}; } } };
+}
+
+test("a plan or another run reserved in between never takes a failed build's refund", async () => {
+  const table = counterTable();
+  const builds = makeBuilds({
+    db: table.db,
+    TableName: "workspaces",
+    key: (id) => ({ id: { S: id } }),
+    get: async () => null,
+    load: async () => null,
+    save: async () => true,
+    readNexusKey: async () => "key",
+    releaseBuildSlot: async () => {},
+    invokeSelf: async () => {},
+    nonce: () => "c".repeat(64),
+    hash: (value) => value,
+    bin,
+  });
+  const scope = "demo:" + "9".repeat(64);
+  const counter = () => table.items.get("nexus:workspace:" + scope);
+  const reserve = (run) => table.apply(builds.reserveDemo(scope, run, 4102444800, 5).Update);
+  // Build A starts, then Plan mode (B) reserves while A is still running.
+  reserve("build-a");
+  reserve("plan-b");
+  assert.equal(counter().attempts, 2);
+  // Build A fails: its own credit comes back, the plan's charge stays.
+  await builds.refundDemo(scope, "build-a");
+  assert.equal(counter().attempts, 1);
+  assert.equal(counter()["run_build-a"], undefined);
+  assert.equal(counter()["run_plan-b"], 1);
+  // A second refund for the same run (expire after work) changes nothing.
+  await builds.refundDemo(scope, "build-a");
+  assert.equal(counter().attempts, 1);
+  // Two runs that both fail each get their own credit back, in any order.
+  reserve("build-c");
+  reserve("build-d");
+  assert.equal(counter().attempts, 3);
+  await builds.refundDemo(scope, "build-d");
+  await builds.refundDemo(scope, "build-c");
+  assert.equal(counter().attempts, 1);
+  // The cap still holds: five reservations at most.
+  for (const run of ["e", "f", "g", "h"]) reserve("build-" + run);
+  assert.equal(counter().attempts, 5);
+  assert.throws(() => reserve("build-i"), { name: "ConditionalCheckFailedException" });
+});

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, PanelsTopLeft } from "lucide-react";
 import { api } from "./api";
+import { statusFailure } from "./mobbinState";
 import "./mobbin.css";
 
 type Status = { connected: boolean; manage: boolean };
@@ -13,6 +14,7 @@ export function MobbinConnection() {
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [locked, setLocked] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -23,9 +25,11 @@ export function MobbinConnection() {
       params.delete("result");
       history.replaceState(null, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
     }
-    void api<Status>("/api/oauth/mobbin/status").then(setStatus).catch(() =>
-      setError("Could not check Mobbin. Reload Connections to try again."),
-    );
+    void api<Status>("/api/oauth/mobbin/status").then(setStatus).catch((e) => {
+      const failure = statusFailure(e);
+      if (failure.locked) setLocked(true);
+      else setError(failure.message);
+    });
   }, []);
 
   async function change() {
@@ -54,8 +58,17 @@ export function MobbinConnection() {
           <strong>Mobbin</strong>
           <span className="cx-quiet" role="status">{status?.connected ? "Connected" : "Design references"}</span>
         </div>
-        <p className="cx-meta">Uses your own Mobbin Pro account. Untl only searches references; nothing is saved to your Mobbin account.</p>
-        <p className="cx-quiet">Searches use Mobbin AI credits. Team and Enterprise plans work too.</p>
+        {locked ? (
+          <>
+            <p className="cx-meta">Sign up to connect Mobbin.</p>
+            <p className="cx-quiet">Create a free account to use your Mobbin Pro account for design references.</p>
+          </>
+        ) : (
+          <>
+            <p className="cx-meta">Uses your own Mobbin Pro account. Untl only searches references; nothing is saved to your Mobbin account.</p>
+            <p className="cx-quiet">This is a workspace connection: plans and builds by anyone who can build in this workspace search Mobbin with it. Untl uses Mobbin standard search, which uses no AI credits. Team and Enterprise plans work too.</p>
+          </>
+        )}
         {status && !status.manage && <p className="cx-quiet">The workspace owner manages this connection.</p>}
         {error && <p className="cx-error" role="alert">{error}</p>}
       </div>

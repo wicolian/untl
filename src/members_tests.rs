@@ -135,6 +135,21 @@ async fn builder_cannot_manage_members_billing_domains_or_shared_object_grants()
 }
 
 #[tokio::test]
+async fn builder_can_use_plan_mode_and_the_intent_step_but_a_viewer_cannot() {
+    let fx = Fixture::new();
+    let owner = signup(&fx.app, "owner").await;
+    let builder = join(&fx.app, &owner, "builder", "builder").await;
+    let viewer = join(&fx.app, &owner, "viewer", "viewer").await;
+    for path in ["/api/builder/plan", "/api/builder/intent"] {
+        // The handler may reject the empty body, but not the role.
+        let (code, out) = call(&fx.app, &builder, path, json!({})).await;
+        assert!(!refused(code, &out), "{path}: builder refused: {code} {out}");
+        let (code, out) = call(&fx.app, &viewer, path, json!({})).await;
+        assert!(refused(code, &out), "{path}: viewer allowed: {code} {out}");
+    }
+}
+
+#[tokio::test]
 async fn removed_member_loses_the_shared_workspace_at_once() {
     let fx = Fixture::new();
     let owner = signup(&fx.app, "owner").await;

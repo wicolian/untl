@@ -75,6 +75,27 @@ test("an anonymous preview cannot publish an app or connect an outside source", 
   }
 });
 
+test("an anonymous preview can start, follow and stop an AG-UI build run", () => {
+  // Studio builds only through AG-UI, so these must stay open for the
+  // try-before-signup flow; publishing stays closed.
+  const run = "a".repeat(64);
+  for (const [method, route] of [
+    ["POST", "/api/agui/run"],
+    ["POST", "/api/agui/runs/" + run + "/cancel"],
+    ["GET", "/api/agui/runs/" + run + "/events?after=0"],
+  ]) {
+    assert.equal(sandbox.blocked(method, route), null, method + " " + route);
+  }
+  for (const route of [
+    "/api/agui/runs/" + run + "/events",
+    "/api/agui/runs/not-a-run/cancel",
+    "/api/agui",
+  ]) {
+    assert.ok(sandbox.blocked("POST", route), "POST " + route);
+  }
+  assert.equal(sandbox.blocked("POST", "/api/apps").code, "ACCOUNT_REQUIRED");
+});
+
 test("a draft is adopted only by a signup in the same browser session", () => {
   const sandboxSid = { scope: { S: "demo:" + "b".repeat(64) } };
   const accountSid = { scope: { S: "account:" + "c".repeat(64) } };

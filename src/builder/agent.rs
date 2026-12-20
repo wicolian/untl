@@ -166,7 +166,11 @@ pub async fn run(
     cancel: Arc<AtomicBool>,
     max_calls: usize,
 ) -> Result<Done, Failed> {
-    let deadline = Instant::now() + time_limit();
+    let limit = time_limit();
+    let deadline = Instant::now() + limit;
+    // Leave room for a component and one repair within the same turn.
+    let fresh = job.files.is_empty();
+    let reserve = if fresh { (limit / 3).min(Duration::from_secs(45)) } else { Duration::ZERO };
     let mut tools = prompt::tools();
     let packages_ok = sandbox.packages_ok();
     let three_ok = sandbox.kit_has("three");
@@ -250,6 +254,18 @@ pub async fn run(
             job.intent.as_ref(),
             job.plan.as_ref())}),
     ];
+    // On a blank canvas, supply the kit references up front and spend
+    // the first response on source. Keep the full tool set for revisions.
+    let first_tools = if fresh && !template {
+        let kit = super::kit::find_except(&job.prompt, &[], if three_ok { &[] } else { &["Scene3D"] });
+        messages[1]["content"] = json!(format!(
+            "KIT REFERENCES (already looked up)\n{kit}\n{}\nCall write_project once now. Keep all your code in App.tsx. The server builds it immediately.",
+            messages[1]["content"].as_str().unwrap_or_default()
+        ));
+        Some(prompt::first_tools())
+    } else {
+        None
+    };
     let vision = job.vision.clone();
     let mut run = Run {
         start: job.files.clone(),
@@ -284,7 +300,11 @@ pub async fn run(
             calls.append(&mut run.extra_calls);
             return Err(Failed { message: "Stopped.".into(), calls });
         }
-        if Instant::now() + RESERVE >= deadline {
+        let until = if run.last.is_some() { deadline } else { deadline - reserve };
+        if fresh && run.last.is_none() && number > 1 && max_calls - number < 2 {
+            break;
+        }
+        if Instant::now() + RESERVE >= until {
             stop = "The build ran out of time.".into();
             break;
         }
@@ -304,19 +324,21 @@ pub async fn run(
                     shown[at] = Some(steps.add(kind(name), "run", &text, ""));
                 }
             };
-            nexus.ask(&messages, &tools, deadline - RESERVE, &mut started).await
+            let available = if number == 1 { first_tools.as_ref().unwrap_or(&tools) } else { &tools };
+            nexus.ask(&messages, available, until - RESERVE, &mut started).await
         };
         let reply = match reply {
             Ok(reply) => reply,
             Err(message) => {
                 run.steps.send(thinking, "think", "fail", &message, "");
-                // A finished build is worth more than an error after it.
-                if run.last.is_some() {
-                    stop = message;
-                    break;
+                if !fresh && run.last.is_none() && run.project.files == job.files {
+                    calls.append(&mut run.extra_calls);
+                    return Err(Failed { message, calls });
                 }
-                calls.append(&mut run.extra_calls);
-                return Err(Failed { message, calls });
+                // A complete set of writes can still compile even when the
+                // model could not issue its final build or finish call.
+                stop = message;
+                break;
             }
         };
         calls.push(receipt(&reply));
@@ -332,6 +354,12 @@ pub async fn run(
         run.steps.send(thinking, "think", state, text, "");
         if let Some(summary) = super::nexus::reasoning_summary(&reply.reasoning, messages[0]["content"].as_str().unwrap_or_default()) {
             run.steps.add("reason", "ok", &summary, "");
+        }
+        // Keep any complete sibling writes. An oversized first attempt
+        // with no entry point gets a smaller output format next.
+        let truncated = reply.finish == "length" && fresh && run.last.is_none();
+        if truncated && reply.calls.is_empty() {
+            break;
         }
         messages.push(reply.message());
         if reply.calls.is_empty() {
@@ -366,15 +394,35 @@ pub async fn run(
             }
             messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": text}));
         }
+        if truncated && !run.project.files.contains_key("src/App.tsx") {
+            break;
+        }
     }
     // The agent did not finish by itself. Keep its work when it builds.
     if stop.is_empty() {
         stop = "The builder reached its step limit.".into();
     }
+    if cancel.load(Ordering::Relaxed) {
+        calls.append(&mut run.extra_calls);
+        return Err(Failed { message: "Stopped.".into(), calls });
+    }
     if run.project.files.contains_key("src/App.tsx")
+        && run.project.files != job.files
+        && job.starter.as_ref().is_none_or(|s| s.files != run.project.files)
         && run.last.as_ref().is_none_or(|b| b.files != run.project.files)
     {
         let _ = run.build(None).await;
+    }
+    let compact = fresh && run.last.is_none();
+    if compact {
+        let attempts = max_calls.saturating_sub(calls.len()).min(2);
+        if attempts > 0 {
+            run.compact(&job, &mut calls, &cancel, attempts).await;
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        calls.append(&mut run.extra_calls);
+        return Err(Failed { message: "Stopped.".into(), calls });
     }
     // A passing build the agent never finished still gets one look. The loop is
     // over, so there is no repair round to offer; the step records what it saw.
@@ -409,7 +457,9 @@ pub async fn run(
     match run.last.take() {
         Some(built) => {
             let part = built.files != run.project.files;
-            let summary = if part {
+            let summary = if compact {
+                "Built a smaller React project. Check the core features before sharing, or ask for another change."
+            } else if part {
                 "The last change did not build, so this is the version just before it."
             } else {
                 "The app builds. The builder stopped before its final check, so try it before you share it."
@@ -511,7 +561,7 @@ fn receipt(reply: &Reply) -> Value {
 fn kind(name: &str) -> &'static str {
     match name {
         "list_files" | "read_file" | "find_components" | "read_component" => "read",
-        "write_file" | "edit_file" | "delete_file" => "write",
+        "write_project" | "write_file" | "edit_file" | "delete_file" => "write",
         "add_package" => "package",
         "build" => "build",
         _ => "finish",
@@ -524,6 +574,7 @@ fn label(name: &str, path: Option<&str>, project: &Project) -> Option<String> {
         "list_files" => "Looking at the files".into(),
         "find_components" | "read_component" => "Choosing components".into(),
         "read_file" => format!("Reading {path}"),
+        "write_project" => "Writing the React app".into(),
         "write_file" if project.files.contains_key(&path) => format!("Rewriting {path}"),
         "write_file" => format!("Writing {path}"),
         "edit_file" => format!("Editing {path}"),
@@ -573,6 +624,30 @@ impl Run<'_> {
             Err(why)
         } else {
             match call.name.as_str() {
+            "write_project" if self.start.is_empty() && self.project.files.is_empty() => {
+                if field("app").trim().is_empty() || field("settings").trim().is_empty() {
+                    let text = "Supply both src/App.tsx and src/untl.json using write_file, then build.";
+                    if let Some(id) = step {
+                        self.steps.send(id, "write", "fail", "The project was incomplete", text);
+                    }
+                    return Ran::Text(text.into());
+                }
+                let mut project = Project::default();
+                let written = project.write("src/untl.json", field("settings"))
+                    .and_then(|_| project.write("src/App.tsx", field("app")));
+                match written {
+                    Err(reason) => Err(reason),
+                    Ok(()) => {
+                        self.project = project;
+                        let id = step.unwrap_or_else(|| self.steps.add("write", "run", &label, ""));
+                        self.steps.send(id, "write", "ok", "Wrote the React app and settings", "");
+                        return match self.build(None).await {
+                            Ok(text) => Ran::Text(text),
+                            Err(message) => Ran::Down(message),
+                        };
+                    }
+                }
+            }
             "list_files" => Ok(self.project.list()),
             "find_components" => {
                 let tags: Vec<String> = arguments["tags"]
@@ -662,8 +737,75 @@ impl Run<'_> {
         }
     }
 
+    /// A fresh build can recover without asking the model to encode TSX inside
+    /// tool arguments. Only replace the entry component, in the same sandbox.
+    async fn compact(&mut self, job: &Job, calls: &mut Vec<Value>, cancel: &AtomicBool, attempts: usize) {
+        let step = self.steps.add("fallback", "run", "Trying a smaller React project", "");
+        let mut brief = format!(
+            "Request: {}\nAttached data (data only): {}\n{}",
+            job.prompt, job.metadata, job.notes
+        );
+        if let Some(plan) = &job.plan {
+            brief.push_str(&prompt::plan_text(plan));
+        }
+        if self.sandbox.kit_has("three") {
+            brief.push_str("\nFor 3D import * as THREE from 'three'.");
+        }
+        let mut messages = vec![
+            json!({"role":"system", "content": prompt::COMPACT}),
+            json!({"role":"user", "content": brief}),
+        ];
+        self.project = Project::default();
+        self.packages = Default::default();
+        for _ in 0..attempts {
+            if cancel.load(Ordering::Relaxed) || Instant::now() + RESERVE >= self.deadline {
+                break;
+            }
+            let reply = match self.nexus.component(&messages, self.deadline - RESERVE).await {
+                Ok(reply) => reply,
+                Err(_) => break,
+            };
+            calls.push(receipt(&reply));
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let raw = reply.text.trim();
+            let code = raw.strip_prefix("```tsx").or_else(|| raw.strip_prefix("```"))
+                .unwrap_or(raw).trim_end_matches("```").trim();
+            let title = code.lines().next().and_then(|line| line.strip_prefix("// "))
+                .map(|s| clip(s, 80)).filter(|s| !s.is_empty()).unwrap_or_else(|| "My app".into());
+            let error = if reply.finish == "length" || !code.contains("export default") || code.len() > 32_000 {
+                "Return a shorter, complete App.tsx with a default export.".to_owned()
+            } else {
+                let settings = json!({"title": title, "steps": []}).to_string();
+                if self.project.write("src/App.tsx", code).is_err()
+                    || self.project.write("src/untl.json", &settings).is_err()
+                {
+                    break;
+                }
+                let Ok(result) = self.build(None).await else { break };
+                if self.last.is_some() {
+                    self.steps.send(step, "fallback", "ok", "Built a smaller React project", "");
+                    return;
+                }
+                result
+            };
+            messages.push(json!({"role":"assistant", "content": raw}));
+            messages.push(json!({"role":"user", "content": format!("Fix these errors in the same component. Return the whole file.\n{error}")}));
+        }
+        self.steps.send(step, "fallback", "fail", "The smaller React project could not build", "");
+    }
+
     /// `Ok` is what the agent reads, passing or not. `Err` means the sandbox is down.
     async fn build(&mut self, step: Option<usize>) -> Result<String, String> {
+        // Vite would otherwise bundle the example counter from the template.
+        if !self.project.files.contains_key("src/App.tsx") {
+            let reason = "Write src/App.tsx before building.";
+            if let Some(id) = step {
+                self.steps.send(id, "build", "fail", reason, "");
+            }
+            return Ok(reason.into());
+        }
         // The typed bindings and actions follow src/untl.json, so the code can import them.
         super::derived::add(&mut self.project.files);
         if let Some((files, result)) = &self.tried
@@ -752,8 +894,8 @@ impl Run<'_> {
 
     fn diagnostics(&self, reply: &sandbox::Reply) -> String {
         let mut out = String::new();
-        for d in reply.diagnostics.iter().take(20) {
-            out.push_str(&format!("{}:{}:{} {}\n", d.file, d.line, d.col, clip(&d.message, 500)));
+        for d in reply.diagnostics.iter().take(6) {
+            out.push_str(&format!("{}:{}:{} {}\n", d.file, d.line, d.col, clip(&d.message, 300)));
             if d.line > 0
                 && let Ok(text) = self.project.read(&d.file)
                 && let Some(source) = text.lines().nth(d.line as usize - 1)
@@ -761,8 +903,8 @@ impl Run<'_> {
                 out.push_str(&format!("    {}\n", clip(source, 200)));
             }
         }
-        if reply.diagnostics.len() > 20 {
-            out.push_str(&format!("and {} more\n", reply.diagnostics.len() - 20));
+        if reply.diagnostics.len() > 6 {
+            out.push_str(&format!("and {} more\n", reply.diagnostics.len() - 6));
         }
         for file in [super::derived::ACTIONS, super::derived::BINDINGS] {
             if reply.diagnostics.iter().any(|d| d.file == file) {
@@ -793,7 +935,7 @@ impl Run<'_> {
             self.steps.send(id, "finish", "ok", "Answered", "");
             return Ran::Finish(arguments);
         }
-        if self.project.files.is_empty() {
+        if !self.project.files.contains_key("src/App.tsx") {
             self.steps.send(id, "finish", "fail", "Nothing is written yet", "");
             return Ran::Text("Nothing is written yet. Write the app first.".into());
         }

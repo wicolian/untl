@@ -58,6 +58,10 @@ const BUILD_WRITES = [
   /^\/api\/projects\/[^/]+\/(?:versions|restore|files)$/,
   /^\/api\/builds(?:\/ask|\/sample)?$/,
   /^\/api\/builds\/[^/]+\/cancel$/,
+  // Studio builds through AG-UI: start a run and stop it. Following its events
+  // is a GET, which is always allowed.
+  /^\/api\/agui\/run$/,
+  /^\/api\/agui\/runs\/[0-9a-f]{64}\/cancel$/,
   /^\/api\/builder\/(?:intent|plan)$/,
   /^\/api\/templates\/(?:starter|import)$/,
   /^\/api\/(?:plan|guide|generate|datasets)$/,
