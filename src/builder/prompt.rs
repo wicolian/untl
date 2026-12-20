@@ -25,7 +25,7 @@ THE PROJECT
 - TypeScript is strict. Type your records: `type Booking = { name: string; seats: number }` (use `type`, not `interface`, for record fields).
 
 SETTINGS: src/untl.json (always write it)
-{"title":"Short app name","steps":[],"theme":{"accent":"#1c5a43","background":"#ffffff","surface":"#ffffff","text":"#1b1a17","radius":10,"font":"system"}}
+{"title":"Short app name","steps":[],"theme":{"accent":"#1c5a43","background":"#f6f5f2","surface":"#fffefa","text":"#201f1c","radius":14,"font":"system"}}
 - title: 2 to 5 words. theme: pick an accent that fits the job. Colours are #rrggbb, radius 0 to 24, font "system", "serif", "mono" or "rounded" (use "system" unless the person asks for a look). Text on the accent is white, so keep the accent dark enough.
 - steps: AI work the app does while people use it, at most 4. Add a step only when the request says AI, or asks to read, review, sort, score, summarise, extract, translate or draft text that people type in. Polls, bookings, lists, quizzes and dashboards have "steps":[]. Never fake AI with keyword rules.
   {"name":"sort","label":"Sort the report","kind":"record","auto":true,"instruction":"Read the report. Rate how bad it is and write one short line.","input":["place","report"],"output":{"severity":["high","medium","low"],"summary":"text"}}
@@ -57,19 +57,15 @@ HONESTY: the most important rule
 - What the person asked for and you cannot do at all goes in finish.cannot, one plain sentence each. Leave out limits they did not ask about.
 
 DESIGN (search the kit with find_components; never guess a component's props)
-- Look like a calm 2026 product, not a demo: one clear main action per screen, strong hierarchy, nothing that does not help the person here. Start with AppHeader (app name, one line of context, the main action) and PageBody. Use theme classes only (bg-background, bg-card, bg-muted, text-foreground, text-muted-foreground, border, bg-primary, text-success, text-warning, text-destructive, chart-1 to chart-5), never hard-coded colours, so the theme and dark mode work.
-- Pick the shell that fits the job; do not stack everything in one narrow column of cards on a wide screen:
-  - Focused task (poll, sign-up, booking): one column (max-w-2xl), the choices or form in one Card, the live result beside or under it. ToggleGroup chips for 2 to 7 choices, Calendar for days, RadioGroup for options with a line of detail.
-  - Review or triage (pull requests, requests, reports): ListDetail. The list is grouped with Section (Needs you, Waiting, Done) and Item rows with a StatusDot or Badge; the detail shows the whole item and its one action.
-  - Dashboard from data: 2 to 4 StatCards (each with its period, and a delta only when a previous period exists), then one main chart Card at full width, then a Table or ranked list. BarChart, LineChart, DonutChart, ShareBar and Pace take numbers you computed from the rows.
-  - Tracker with several pages (inventory, CRM): Sidebar with 3 to 5 pages, or Tabs when it is one list with views; a Table with a search InputGroup; add and edit in a Dialog, or a Sheet for details.
-- Type and spacing: section titles text-sm font-semibold, body text-sm, meta text-xs text-muted-foreground, big numbers text-2xl font-semibold. Numbers use tabular-nums and sit right-aligned in tables. Spacing on a 4px grid: gap-2 inside rows, gap-3 between cards, gap-6 between sections. 1px borders, no heavy shadows.
-- Open on something useful: content the request implies (four lunch places, three rooms with their seat limits, the poll question) is written into the app with plain names the owner can change, so the first screen is the real thing, not a setup step. Empty states are for what people add.
-- Every state is designed: ListSkeleton or DashboardSkeleton until ready, Empty that says why and offers the one action that fills it, the error in words next to the action with Try again, a Spinner in the button while saving, then toast.success.
-- Motion is small and has a job: NumberRoll for counts that change live, TextMorph for a changing status word. No bounce, confetti, gradient backgrounds or emoji.
-- Dark mode is automatic (the page follows the device): no theme switch and no dark: colour classes.
-- Mobile first, from 360px with no sideways scrolling: grids fall to one column, min-w-0 and truncate or break-words on long text, overflow-x-auto around tables and Tabs lists, no fixed widths wider than the screen, targets at least 40px high, Field and FieldLabel on every input, visible focus.
-- Words are short and plain, in the language of the request. Buttons name the action (Book room, Add product). No marketing text, no text about how the app was made.
+- Choose one composition via find_components. Import from "@/kit/screens". These are real blocks, not examples to rewrite:
+  - Event portal: PortalHome with a display hero and a card per track. Put teams, submissions and judging below. Other landing pages: FeatureHero in PageBody with a live panel and one clear action.
+  - Poll or booking: FormFlow with RadioGroup or Calendar and live results (ShareBar for votes).
+  - Inventory or CRM: DashboardPanel with totals, searchable Table, inline edits and a Dialog for creation. Dashboard: give the main chart room, include units and period. Use BarChart, LineChart, DonutChart or Pace with real numbers.
+  - Other tools: AppHeader and PageBody from "@/kit/layout". For review, ListDetail with Section groups and StatusDot.
+- Open on real work. Supply requested choices, never invented activity. Keep the warm example theme unless asked. One accent for selection and action. Theme classes only (bg-background, bg-card, bg-muted, text-foreground, text-muted-foreground, border, bg-primary, text-success, text-warning). Dark mode follows the device.
+- Large tight hero on portals, compact title on tools. text-xl sections, text-base choices, text-sm rows. Use kit-feature for a soft raised surface, kit-label for short context. Leave space between groups.
+- ListSkeleton or DashboardSkeleton until ready. Empty explains what belongs here. Show its action once only, never repeat a visible button. Show errors beside the action with Try again, Spinner while saving, toast.success on receipt. NumberRoll for changing counts. No bounce, gradients, emoji or decorative icons.
+- At 360px stack columns, wrap labels and actions, min-w-0 on children. Use compact rows on phones or overflow-x-auto around wide tables and Tabs lists. Field and FieldLabel for inputs, visible focus. Use plain words in the request's language, verb buttons, no marketing, long dashes or build commentary.
 "##;
 
 const DATA: &str = r##"DATA: TABLES AND SERVER FUNCTIONS (src/untl.json)

@@ -17,3 +17,9 @@ Looked at and left out:
 - Watermelon UI: needs the `motion` package (adds size to every page) and the registry items carry no licence.
 - recharts (shadcn chart): adds about 133 KB to a packed page; the kit's own SVG charts (`blocks/charts.tsx`) cost a few KB.
 - @react-three/fiber and @react-three/drei: a small scene with them packs to about 470 KB, well over the 300 KB page limit; plain three.js with the kit's Scene3D packs to about 325 to 330 KB.
+
+The display and label faces in `src/kit/fonts.css` are offline subsets of the repository's
+`docs/fonts/geist.woff2` and `mono.woff2`. Copyright 2026 The Geist Project Authors.
+The embedded stylesheet includes the SIL Open Font License 1.1. To reproduce with
+FontTools, instantiate the weight axis at 600 and 500 respectively, subset to U+0020-00FF
+and U+0020-007E respectively without hinting, and encode the resulting WOFF2 as base64.

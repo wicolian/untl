@@ -18,7 +18,7 @@ const DESIGN: Skill = Skill {
     id: "design",
     title: "Visual craft for business apps",
     body: include_str!("design.md"),
-    digest: "Use theme tokens and 1px borders, text-2xl at most, tight spacing on a 4px grid, designed loading, empty, error and ready states, and a single column at 390px.",
+    digest: "Give portals a FeatureHero and soft kit-feature panels. Keep tools compact. Use theme tokens, stack on phones and cover loading, empty and error states.",
 };
 const UX: Skill = Skill {
     id: "ux",
@@ -30,7 +30,7 @@ const ANTI_SLOP: Skill = Skill {
     id: "anti-slop",
     title: "AI-UI tells to avoid",
     body: include_str!("anti-slop.md"),
-    digest: "No gradient text or backgrounds, glassmorphism, heavy shadows on cards, rounded-3xl, side-stripe callouts, hero-size numbers, emoji or sparkle icons, or decorative marketing copy. No fake or filler rows. No dead controls: every button, filter and search does what its words say. Use the kit's components, never raw HTML tables or unstyled buttons.",
+    digest: "Use one accent and the kit's depth scale. No gradient text, emoji, slogans, icon tiles, filler or dead controls. Use kit components, never raw tables or unstyled buttons.",
 };
 const DATA_APPS: Skill = Skill {
     id: "data-apps",
@@ -156,14 +156,13 @@ pub fn vision_digest() -> String {
         .join("\n")
 }
 
-const TELLS: [(&str, &str); 12] = [
+const TELLS: [(&str, &str); 11] = [
     ("bg-gradient-to-", "Gradient backgrounds are an AI-UI tell. Use one solid accent and neutral surfaces."),
     ("bg-clip-text", "Gradient text is an AI-UI tell. Use one solid text colour."),
     ("border-l-4", "Side-stripe callouts are an AI-UI tell. Use one quiet muted note or an empty state."),
-    ("shadow-xl", "Heavy shadows on cards are an AI-UI tell. Use a 1px border; shadows are for overlays only."),
-    ("shadow-2xl", "Heavy shadows on cards are an AI-UI tell. Use a 1px border; shadows are for overlays only."),
+    ("shadow-xl", "Heavy shadows on cards are an AI-UI tell. Use kit-feature for soft layered depth."),
+    ("shadow-2xl", "Heavy shadows on cards are an AI-UI tell. Use kit-feature for soft layered depth."),
     ("backdrop-blur", "Glassmorphism is an AI-UI tell. Use a solid card surface."),
-    ("rounded-3xl", "Oversized rounding reads as a template. Use the theme radius."),
     ("hover:scale-", "Scale-on-hover is decoration. Keep motion for values that change."),
     ("animate-bounce", "Bounce animation is an AI-UI tell. Remove it."),
     ("bg-white", "Hard-coded colour. Use theme classes (bg-background, bg-card, bg-muted) so dark mode works."),
@@ -198,9 +197,16 @@ pub fn review(files: &Files) -> Vec<String> {
             seen.push(tell);
             out.push(format!("{path}:{} uses {tell}. {why}", line(text, at)));
         }
-        if let Some(at) = ["text-5xl", "text-6xl", "text-7xl", "text-8xl"].iter().find_map(|c| text.find(c)) {
+        // Display sizes belong on real headings. Gradient type remains a
+        // violation regardless of whether it is used in a hero or a tool.
+        if let Some(at) = ["text-5xl", "text-6xl", "text-7xl", "text-8xl"]
+            .iter()
+            .flat_map(|size| text.match_indices(size))
+            .map(|(at, _)| at)
+            .find(|&at| !allowed("display", text, at))
+        {
             out.push(format!(
-                "{path}:{} uses hero-size type. Use text-2xl for the largest number or title in an app screen.",
+                "{path}:{} uses hero-size type. Use a solid heading or FeatureHero for display text.",
                 line(text, at)
             ));
         }
@@ -227,7 +233,16 @@ fn allowed(tell: &str, text: &str, at: usize) -> bool {
     const OVERLAYS: [&str; 8] =
         ["Dialog", "Sheet", "Popover", "DropdownMenu", "Tooltip", "Overlay", "Drawer", "fixed inset-0"];
     match tell {
-        "shadow-xl" | "shadow-2xl" | "backdrop-blur" => OVERLAYS.iter().any(|o| row.contains(o)),
+        "display" => {
+            ["<h1", "<h2", "kit-hero", "kit-feature"]
+                .iter().any(|s| row.contains(s))
+                && !row.contains("bg-clip-text") && !row.contains("bg-gradient-to-")
+        }
+        "shadow-xl" | "shadow-2xl" | "backdrop-blur" => {
+            OVERLAYS.iter().any(|o| row.contains(o))
+                || row.contains("kit-feature")
+                || row.contains("<FeatureHero")
+        }
         "bg-black" => text[at + tell.len()..].starts_with('/'),
         _ => false,
     }

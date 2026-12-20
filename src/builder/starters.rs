@@ -462,7 +462,7 @@ fn untl_json(shape: &Shape) -> String {
     let settings = json!({
         "title": shape.title,
         "steps": [],
-        "theme": {"accent": accent, "background": "#ffffff", "surface": "#ffffff", "text": "#1b1a17", "radius": 10, "font": "system"},
+        "theme": {"accent": accent, "background": "#f6f5f2", "surface": "#fffefa", "text": "#201f1c", "radius": 14, "font": "system"},
         "tables": Value::Object(tables),
         "functions": Value::Object(functions),
         "actions": [{

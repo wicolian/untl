@@ -4,18 +4,21 @@ import * as React from "react";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import "./fonts.css";
 
 /** The top bar: app name, one line of context, and the main action on the right. */
 export function AppHeader({ title, description, icon, actions, className }: { title: string; description?: string; icon?: React.ReactNode; actions?: React.ReactNode; className?: string }) {
   return (
-    <header className={cn("sticky top-0 z-20 border-b bg-background/85 backdrop-blur", className)}>
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-6">
-        {icon && <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground [&_svg]:size-4">{icon}</div>}
-        <div className="min-w-40 flex-1">
-          <h1 className="truncate text-base font-semibold leading-tight">{title}</h1>
-          {description && <p className="truncate text-xs text-muted-foreground">{description}</p>}
+    <header className={cn("mx-auto w-full max-w-6xl px-4 pt-8 sm:px-8 sm:pt-14", className)}>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-6 sm:pb-8">
+        <div className="min-w-0 flex-auto basis-64 wrap-anywhere">
+          <div className="flex items-center gap-3">
+            {icon && <span className="shrink-0 text-primary [&_svg]:size-6 sm:[&_svg]:size-8">{icon}</span>}
+            <h1 className="kit-title min-w-0 font-semibold">{title}</h1>
+          </div>
+          {description && <p className="mt-2 max-w-prose text-base text-muted-foreground">{description}</p>}
         </div>
-        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
       </div>
     </header>
   );
@@ -23,20 +26,20 @@ export function AppHeader({ title, description, icon, actions, className }: { ti
 
 /** The page body under AppHeader: centred, padded, with room between sections. */
 export function PageBody({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <main className={cn("mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8", className)}>{children}</main>;
+  return <main className={cn("mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-8 px-4 py-6 sm:gap-10 sm:p-8 [&>*]:min-w-0", className)}>{children}</main>;
 }
 
 /** A titled group with a count, e.g. "Needs your review 3", and optional actions. */
 export function Section({ title, count, description, actions, children, className }: { title: string; count?: number; description?: string; actions?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <section className={cn("flex flex-col gap-3", className)}>
-      <div className="flex items-end justify-between gap-3">
+    <section className={cn("flex min-w-0 flex-col gap-4", className)}>
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
+          <h2 className="flex flex-wrap items-center gap-2 text-xl font-semibold tracking-tight wrap-anywhere">
             {title}
             {count !== undefined && <span className="rounded-full bg-muted px-1.5 text-xs font-medium tabular-nums text-muted-foreground">{count}</span>}
           </h2>
-          {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
+          {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
         </div>
         {actions}
       </div>
@@ -69,7 +72,7 @@ export function StatusDot({ tone = "neutral", children, className }: { tone?: ke
  */
 export function ListDetail({ list, detail, selected, onBack, empty, className }: { list: React.ReactNode; detail: React.ReactNode; selected: boolean; onBack: () => void; empty?: React.ReactNode; className?: string }) {
   return (
-    <div className={cn("grid min-h-[60vh] gap-4 md:grid-cols-[minmax(260px,360px)_1fr] md:gap-0 md:overflow-hidden md:rounded-xl md:border", className)}>
+    <div className={cn("grid min-h-[60vh] gap-4 md:grid-cols-[minmax(260px,360px)_1fr] md:gap-0 md:overflow-hidden md:rounded-xl md:bg-card md:border", className)}>
       <div className={cn("min-w-0 md:overflow-y-auto md:border-r", selected && "hidden md:block")}>{list}</div>
       <div className={cn("min-w-0 md:overflow-y-auto", !selected && "hidden md:block")}>
         {selected ? (

@@ -11,13 +11,13 @@
  * locked src/kit/kit.css, which main.tsx loads first; the @theme lines below name them for Tailwind.
  */
 :root {
-  --background: var(--untl-background, #ffffff);
-  --foreground: var(--untl-text, #1b1a17);
-  --card: var(--untl-surface, #ffffff);
+  --background: var(--kit-paper);
+  --foreground: var(--kit-ink);
+  --card: var(--kit-panel);
   --card-foreground: var(--foreground);
-  --popover: var(--untl-surface, #ffffff);
+  --popover: var(--kit-panel);
   --popover-foreground: var(--foreground);
-  --primary: var(--untl-accent, #1c5a43);
+  --primary: var(--kit-accent);
   --primary-foreground: #ffffff;
   --secondary: color-mix(in oklab, var(--foreground) 6%, var(--background));
   --secondary-foreground: var(--foreground);
@@ -29,7 +29,7 @@
   --border: color-mix(in oklab, var(--foreground) 14%, var(--background));
   --input: color-mix(in oklab, var(--foreground) 18%, var(--background));
   --ring: color-mix(in oklab, var(--primary) 55%, var(--background));
-  --radius: var(--untl-radius, 12px);
+  --radius: var(--kit-corner);
   --font: var(--untl-font, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif);
 }
 

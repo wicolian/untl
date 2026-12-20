@@ -27,14 +27,14 @@ export type StatCardProps = {
 export function StatCard({ label, value, format, delta, lowerIsBetter, hint, trend, icon, className }: StatCardProps) {
   const good = delta === undefined ? null : lowerIsBetter ? delta <= 0 : delta >= 0;
   return (
-    <Card className={cn("gap-3 p-4 shadow-none", className)}>
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+    <Card className={cn("min-w-0 gap-3 p-5 shadow-none sm:p-6", className)}>
+      <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
         {icon && <span className="[&_svg]:size-4">{icon}</span>}
-        <span className="truncate">{label}</span>
+        <span className="wrap-anywhere">{label}</span>
       </div>
       <div className="flex items-end justify-between gap-3">
         <div className="min-w-0 overflow-hidden text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">
-          {typeof value === "number" ? <NumberRoll value={value} format={format} from={0} /> : value}
+          {typeof value === "number" ? <NumberRoll value={value} format={format} /> : value}
         </div>
         {trend && <Sparkline values={trend} className="mb-1 hidden shrink-0 sm:block" />}
       </div>
@@ -46,7 +46,7 @@ export function StatCard({ label, value, format, delta, lowerIsBetter, hint, tre
               {Math.abs(delta).toFixed(Math.abs(delta) < 10 ? 1 : 0)}%
             </span>
           )}
-          {hint && <span className="truncate">{hint}</span>}
+          {hint && <span className="wrap-anywhere">{hint}</span>}
         </div>
       )}
     </Card>
