@@ -306,7 +306,7 @@ export function Account({ onReady }: { onReady: (s: State) => void }) {
           )}
           {error && <p role="alert">{error}</p>}
           <button
-            className={isDemo || signing ? "u-primary" : "studio-tool"}
+            className="u-primary"
             disabled={busy}
           >
             <span aria-live="polite">
